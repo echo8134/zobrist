@@ -7,11 +7,11 @@ import type { GameResult } from "../generated/GameResult";
 import { Notation } from "../Notation";
 import { Tablebase } from "../Tablebase";
 import { Board } from "./Board";
+import styles from "./BoardPage.module.css";
 import { GameDataForm } from "./GameDataForm";
 import { NotationTools } from "./NotationTools";
 import { PositionPanel, PositionTools } from "./PositionTools";
 import type { SetupEdit } from "./positionSetup";
-import styles from "./TabArea.module.css";
 import {
   type Annotation,
   type Change,
@@ -54,7 +54,7 @@ type Props = {
   onSetResult: (result: GameResult) => void;
 };
 
-export function TabArea({
+export function BoardPage({
   tab,
   change,
   onEditSetup,

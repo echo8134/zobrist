@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BoardPage } from "../board/BoardPage";
 import { boardSession } from "../board/boardSession";
 import { editSetup } from "../board/positionSetup";
-import { TabArea } from "../board/TabArea";
 import {
   annotate,
   apply,
@@ -226,7 +226,7 @@ export function Frame() {
       {tab === undefined ? (
         <PageArea page={page} change={change} listed={listed} />
       ) : (
-        <TabArea
+        <BoardPage
           key={tab.game}
           tab={tab}
           change={change}
