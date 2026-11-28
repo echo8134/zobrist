@@ -1,9 +1,19 @@
-import type { MoveSymbol } from "./generated/MoveSymbol";
-import type { NotationMove } from "./generated/NotationMove";
+import type { GamePicture } from "../../generated/GamePicture";
+import type { MoveSymbol } from "../../generated/MoveSymbol";
+import type { NotationMove } from "../../generated/NotationMove";
 import styles from "./Notation.module.css";
 
-const { notation, line, step, moveNumber, moveText, comment, variation } =
-  styles;
+const {
+  notation,
+  line,
+  step,
+  moveNumber,
+  moveText,
+  comment,
+  variation,
+  recordedValues,
+  notationScroller,
+} = styles;
 
 /** A move symbol stands right after its move. Every other symbol stands after a space. */
 const moveSymbols: Record<MoveSymbol, true> = {
@@ -22,12 +32,44 @@ type Props = {
   onGoTo: (place: number[]) => void;
 };
 
-export function Notation({
-  mainLine,
-  startComments,
-  currentPlace,
+/** The recorded evaluation and clock of the current move, then the moves of the game. */
+export function NotationFace({
+  picture,
   onGoTo,
-}: Props) {
+}: {
+  picture: GamePicture;
+  onGoTo: Props["onGoTo"];
+}) {
+  return (
+    <>
+      {(picture.evaluation !== undefined || picture.clock !== undefined) && (
+        <ul className={recordedValues} aria-label="Recorded move values">
+          {picture.evaluation !== undefined && (
+            <li>
+              Evaluation <strong>{picture.evaluation}</strong>
+            </li>
+          )}
+          {picture.clock !== undefined && (
+            <li>
+              {picture.clock.side === "white" ? "White clock" : "Black clock"}{" "}
+              <strong>{picture.clock.time}</strong>
+            </li>
+          )}
+        </ul>
+      )}
+      <div className={notationScroller}>
+        <Notation
+          mainLine={picture.notation}
+          startComments={picture.startComments}
+          currentPlace={picture.place}
+          onGoTo={onGoTo}
+        />
+      </div>
+    </>
+  );
+}
+
+function Notation({ mainLine, startComments, currentPlace, onGoTo }: Props) {
   return (
     <ol className={notation}>
       {startComments.length > 0 && (

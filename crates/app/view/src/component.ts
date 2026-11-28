@@ -7,19 +7,33 @@ import type { Response } from "./generated/Response";
 
 /** One topic of the app. It offers faces. The frame decides where a face stands and whether it shows. */
 export type Component = {
-  /** Unique. The label in the icon bar and the heading of the page. */
+  /** Unique. The label in the icon bar, the heading of the page, and the key of the layout. */
   name: string;
-  page: Page;
-  /** A section on Home, in the order of the list. */
-  home?: (props: { app: PageApp }) => ReactNode;
-  /** What the component does when a fact is told. It runs also while no face of the component is shown. */
-  hears?: {
-    [Notice in keyof Notices]?: (detail: Notices[Notice], app: PageApp) => void;
-  };
   /** The PGN file that takes a game without a file. At most one component answers. */
   saveTarget?: () => string | undefined;
-};
+} & (
+  | { beside: Beside; page?: undefined; home?: undefined; hears?: undefined }
+  | {
+      beside?: Beside;
+      page: Page;
+      /** A section on Home, in the order of the list. */
+      home?: (props: { app: PageApp }) => ReactNode;
+      /** What the component does when a fact is told. It runs also while no face of the component is shown. */
+      hears?: {
+        [Notice in keyof Notices]?: (
+          detail: Notices[Notice],
+          app: PageApp,
+        ) => void;
+      };
+    }
+);
 
+type Beside = {
+  /** The face beside the board. It lives while its board is shown. */
+  view: (props: { game: Game; app: App }) => ReactNode;
+  /** In a mode of the board the frame removes the faces. A face that says this is only hidden, so its running task goes on. */
+  keepAlive?: true;
+};
 type Page = { icon: LucideIcon; view: (props: { app: PageApp }) => ReactNode };
 
 /** The game on the board as one render of a face sees it. */

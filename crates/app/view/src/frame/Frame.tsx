@@ -10,11 +10,12 @@ import {
   type Shown,
   tabName,
 } from "../board/tabs";
-import type { App, Notices } from "../component";
+import type { App, Component, Notices } from "../component";
 import { components } from "../components/list";
 import { ask } from "../ipc";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
+import { placed, startLayout } from "./layout";
 import { type Listed, PageArea } from "./PageArea";
 import { TopBar } from "./TopBar";
 
@@ -25,6 +26,9 @@ declare global {
 }
 
 const { frame, startup, waiting: waitingLine, problem: problemLine } = styles;
+
+const listedComponents: readonly Component[] = components;
+const faces = placed(startLayout);
 
 export function Frame() {
   const [shown, setShown] = useState<Shown>();
@@ -47,7 +51,7 @@ export function Frame() {
     },
     [session],
   );
-  const { tell, listed } = useMemo(() => {
+  const { tell, app, pages } = useMemo(() => {
     const heard: {
       [Notice in keyof Notices]?: (detail: Notices[Notice]) => void;
     } = {
@@ -58,31 +62,37 @@ export function Frame() {
       change({ type: "openTab", game, picture });
     const tell: App["tell"] = (notice, detail) => {
       heard[notice]?.(detail);
-      for (const { component, app } of listed) {
+      for (const { component, app } of pages) {
         component.hears?.[notice]?.(detail, app);
       }
     };
-    const listed: readonly Listed[] = components.map((entry) => ({
-      component: entry,
-      app: {
-        openOnBoard,
-        tell,
-        showPage: () => change({ type: "showPage", page: entry.name }),
-      },
-    }));
-    return { tell, listed };
+    const app: App = { openOnBoard, tell };
+    const pages: readonly Listed[] = components.flatMap((entry) =>
+      "page" in entry
+        ? [
+            {
+              component: entry,
+              app: {
+                ...app,
+                showPage: () => change({ type: "showPage", page: entry.name }),
+              },
+            },
+          ]
+        : [],
+    );
+    return { tell, app, pages };
   }, [change]);
   const boards = useMemo<Boards>(
     () => ({
       change,
       now: (game) => newest.current.tabs.find((each) => each.game === game),
       saveTarget: () =>
-        listed
-          .find(({ component }) => component.saveTarget !== undefined)
-          ?.component.saveTarget?.(),
-      tell,
+        listedComponents
+          .find(({ saveTarget }) => saveTarget !== undefined)
+          ?.saveTarget?.(),
+      app,
     }),
-    [change, listed, tell],
+    [change, app],
   );
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
@@ -214,9 +224,9 @@ export function Frame() {
         onChoose={(chosen) => change({ type: "showPage", page: chosen })}
       />
       {tab === undefined ? (
-        <PageArea page={page} change={change} listed={listed} />
+        <PageArea page={page} change={change} pages={pages} />
       ) : (
-        <BoardPage key={tab.game} tab={tab} boards={boards} />
+        <BoardPage key={tab.game} tab={tab} boards={boards} faces={faces} />
       )}
     </div>
   );

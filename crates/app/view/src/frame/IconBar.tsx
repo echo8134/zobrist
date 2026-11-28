@@ -6,10 +6,9 @@ const { iconBar, collapsed, group, entry, name } = styles;
 
 const pages: readonly { page: PageName; icon: LucideIcon }[] = [
   { page: "Home", icon: House },
-  ...components.map((listed) => ({
-    page: listed.name,
-    icon: listed.page.icon,
-  })),
+  ...components.flatMap((entry) =>
+    "page" in entry ? [{ page: entry.name, icon: entry.page.icon }] : [],
+  ),
   { page: "Settings", icon: Settings },
 ];
 /** The pages whose entries stand at the bottom of the icon bar. */

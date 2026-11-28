@@ -1,7 +1,3 @@
-.setupArea {
-  --notation-area-width: var(--setup-area-width);
-}
-
 .textButton {
   flex: none;
   height: var(--button-height);
@@ -44,13 +40,6 @@
 
 .problem {
   margin: 0;
-  color: var(--refusal-color);
-  font-size: var(--refused-save-size);
-}
-
-.openingProblem {
-  margin: 0;
-  padding: var(--refused-save-padding);
   color: var(--refusal-color);
   font-size: var(--refused-save-size);
 }
