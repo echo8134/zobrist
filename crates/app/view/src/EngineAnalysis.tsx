@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { sameBoardPlace } from "./board/tabs";
 import type { BoardPlace, Game } from "./component";
+import { sameBoardPlace } from "./component";
 import styles from "./EngineAnalysis.module.css";
 import type { Response } from "./generated/Response";
 import { ask } from "./ipc";

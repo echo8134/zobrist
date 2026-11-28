@@ -1,7 +1,7 @@
 import { ArrowUpDown } from "lucide-react";
 import { useEffect, useLayoutEffect } from "react";
 import { AnnotationPanel } from "../AnnotationPanel";
-import type { App } from "../component";
+import { type App, isSaveKey } from "../component";
 import { IconButton } from "../controls/IconButton";
 import { Notation } from "../Notation";
 import { Tablebase } from "../Tablebase";
@@ -14,7 +14,6 @@ import { editSetup, type SetupEdit } from "./positionSetup";
 import {
   type Change,
   gameOf,
-  isSaveKey,
   placeToAskFor,
   refusedSaveLine,
   type SaveTool,

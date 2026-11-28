@@ -1,9 +1,19 @@
-import { moveSymbolNames } from "./AnnotationPanel";
+import type { MoveSymbol } from "./generated/MoveSymbol";
 import type { NotationMove } from "./generated/NotationMove";
 import styles from "./Notation.module.css";
 
 const { notation, line, step, moveNumber, moveText, comment, variation } =
   styles;
+
+/** A move symbol stands right after its move. Every other symbol stands after a space. */
+const moveSymbols: Record<MoveSymbol, true> = {
+  "!": true,
+  "?": true,
+  "!!": true,
+  "??": true,
+  "!?": true,
+  "?!": true,
+};
 
 type Props = {
   mainLine: readonly NotationMove[];
@@ -54,7 +64,7 @@ function Moves({ moves, currentPlace, onGoTo }: MovesProps) {
       moveBefore.commentsAfter.length > 0 ||
       move.commentsBefore.length > 0;
     const symbols = move.symbols
-      .map((symbol) => (symbol in moveSymbolNames ? symbol : ` ${symbol}`))
+      .map((symbol) => (symbol in moveSymbols ? symbol : ` ${symbol}`))
       .join("");
     return (
       <li key={move.place.join()}>

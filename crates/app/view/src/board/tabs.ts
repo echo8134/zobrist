@@ -1,24 +1,16 @@
-import type { BoardPlace, Game } from "../component";
+import { type BoardPlace, type Game, sameBoardPlace } from "../component";
 import type { PageName } from "../components/list";
 import type { ChangedGameFile } from "../generated/ChangedGameFile";
 import type { EditableTag } from "../generated/EditableTag";
 import type { GameFileRefusal } from "../generated/GameFileRefusal";
 import type { GamePicture } from "../generated/GamePicture";
-import type { MoveSymbol } from "../generated/MoveSymbol";
 import type { NotationMove } from "../generated/NotationMove";
-import type { PositionSymbol } from "../generated/PositionSymbol";
 import type { Promotion } from "../generated/Promotion";
 import type { Response } from "../generated/Response";
 import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
 import type { Side } from "../generated/Side";
 import { answersOnTheirWay, ask } from "../ipc";
 import type { PositionSetup } from "./positionSetup";
-
-export function sameBoardPlace(left: BoardPlace, right: BoardPlace) {
-  return (
-    left.revision === right.revision && left.place.join() === right.place.join()
-  );
-}
 
 /** The value of a tag of the game, or the empty text when the game has no such tag. */
 export function tagValue(picture: GamePicture, name: EditableTag) {
@@ -312,11 +304,6 @@ export function placeToAskFor(
   }
 }
 
-export type Annotation =
-  | { type: "SetComment"; text: string }
-  | { type: "SetMoveSymbol"; symbol: MoveSymbol | null }
-  | { type: "SetPositionSymbol"; symbol: PositionSymbol | null };
-
 /**
  * Sends the text of one field of the game data and draws the answer. Tells whether Rust took
  * the text. A text that Rust refused leaves the tag of the picture as it was.
@@ -329,14 +316,6 @@ export async function setTag(game: Game, tag: EditableTag, text: string) {
 }
 
 export type SaveTool = "Save" | "SaveAsNewGame" | "ConfirmSave";
-
-export function isSaveKey({
-  key,
-  ctrlKey,
-  shiftKey,
-}: Pick<KeyboardEvent, "key" | "ctrlKey" | "shiftKey">) {
-  return ctrlKey && !shiftKey && key.toLowerCase() === "s";
-}
 
 /**
  * Saves the game of a tab. Save writes a game from a file back into its place. A game without

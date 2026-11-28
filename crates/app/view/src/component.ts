@@ -50,6 +50,21 @@ export type GameEdit = {
 /** Where the board stands: the revision of the game and the place in it. */
 export type BoardPlace = Pick<GamePicture, "revision" | "place">;
 
+export function sameBoardPlace(left: BoardPlace, right: BoardPlace) {
+  return (
+    left.revision === right.revision && left.place.join() === right.place.join()
+  );
+}
+
+/** The key of Save. It works in a field too, so a field sends its text before the save. */
+export function isSaveKey({
+  key,
+  ctrlKey,
+  shiftKey,
+}: Pick<KeyboardEvent, "key" | "ctrlKey" | "shiftKey">) {
+  return ctrlKey && !shiftKey && key.toLowerCase() === "s";
+}
+
 export type App = {
   /** Puts a game that Rust opened on a board and shows that board. */
   openOnBoard(opened: { game: number; picture: GamePicture }): void;
