@@ -1,9 +1,8 @@
 import { ArrowUpDown } from "lucide-react";
 import { useEffect, useLayoutEffect } from "react";
 import { AnnotationPanel } from "../AnnotationPanel";
+import type { App } from "../component";
 import { IconButton } from "../controls/IconButton";
-import type { EditableTag } from "../generated/EditableTag";
-import type { GameResult } from "../generated/GameResult";
 import { Notation } from "../Notation";
 import { Tablebase } from "../Tablebase";
 import { Board } from "./Board";
@@ -11,17 +10,16 @@ import styles from "./BoardPage.module.css";
 import { GameDataForm } from "./GameDataForm";
 import { NotationTools } from "./NotationTools";
 import { PositionPanel, PositionTools } from "./PositionTools";
-import type { SetupEdit } from "./positionSetup";
+import { editSetup, type SetupEdit } from "./positionSetup";
 import {
-  type Annotation,
   type Change,
+  gameOf,
   isSaveKey,
-  type Move,
-  type NotationTool,
   placeToAskFor,
   refusedSaveLine,
   type SaveTool,
-  type Shapes,
+  save,
+  setTag,
   type Tab,
   toolForKey,
 } from "./tabs";
@@ -38,38 +36,30 @@ const {
   notationScroller,
 } = styles;
 
-type Props = {
-  tab: Tab;
+/** What the board page needs from the frame. */
+export type Boards = {
   change: (change: Change) => void;
-  onEditSetup: (edit: SetupEdit) => void;
-  onTurnBoard: () => void;
-  onMove: (move: Move) => void;
-  onGoTo: (place: number[]) => void;
-  onTool: (tool: NotationTool) => void;
-  onSave: (tool: SaveTool) => void;
-  onSetGameData: (gameData: Tab["gameData"]) => void;
-  onAnnotate: (annotation: Annotation) => void;
-  onShapes: (shapes: Shapes) => void;
-  onSetTag: (tag: EditableTag, text: string) => Promise<boolean>;
-  onSetResult: (result: GameResult) => void;
+  /** The tab as it is now, also before React drew it. */
+  now: (game: number) => Tab | undefined;
+  /** The PGN file that takes a game without a file. */
+  saveTarget: () => string | undefined;
+  tell: App["tell"];
 };
 
-export function BoardPage({
-  tab,
-  change,
-  onEditSetup,
-  onTurnBoard,
-  onMove,
-  onGoTo,
-  onTool,
-  onSave,
-  onSetGameData,
-  onAnnotate,
-  onShapes,
-  onSetTag,
-  onSetResult,
-}: Props) {
+export function BoardPage({ tab, boards }: { tab: Tab; boards: Boards }) {
+  const { change, now } = boards;
   const { panel, picture } = tab;
+  const game = gameOf(tab, change);
+  const saveGame = async (tool: SaveTool) => {
+    if (await save(tab.game, tool, boards.saveTarget(), now, change)) {
+      const path = now(tab.game)?.picture.file?.path;
+      if (path !== undefined) boards.tell("gamesWritten", { path });
+    }
+  };
+  const onEditSetup = (edit: SetupEdit) =>
+    editSetup(tab.game, edit, now, change);
+  const setGameData = (gameData: Tab["gameData"]) =>
+    change({ type: "setGameData", game: tab.game, gameData });
   const saveMessage = tab.refusedSave
     ? refusedSaveLine(tab.refusedSave)
     : tab.saveWarning;
@@ -81,7 +71,7 @@ export function BoardPage({
       // The key of Save works in a field too. The field sends its text first.
       if (isSaveKey(event)) {
         event.preventDefault();
-        onSave("Save");
+        saveGame("Save");
         return;
       }
       const { target } = event;
@@ -96,15 +86,15 @@ export function BoardPage({
       const place = placeToAskFor(event.key, picture);
       if (tool !== undefined) {
         event.preventDefault();
-        onTool(tool);
+        game.edit({ type: tool });
       } else if (place !== undefined) {
         event.preventDefault();
-        onGoTo(place);
+        game.edit({ type: "GoTo", place });
       }
     };
     document.addEventListener("keydown", act);
     return () => document.removeEventListener("keydown", act);
-  }, [panel, picture, onGoTo, onTool, onSave]);
+  }, [panel, picture, game, saveGame]);
 
   // The board keeps focus on a mouse press. A button can also receive a click without a
   // mouse press. In both cases the field must send its text before the action.
@@ -147,14 +137,14 @@ export function BoardPage({
               }
               picture={picture}
               bottomSide={tab.bottomSide}
-              onMove={onMove}
-              onShapes={onShapes}
+              onMove={(move) => game.edit({ type: "PlayMove", ...move })}
+              onShapes={(shapes) => game.edit({ type: "SetShapes", ...shapes })}
             />
             <div className={buttonRow}>
               <IconButton
                 name="Turn the board"
                 icon={ArrowUpDown}
-                onClick={onTurnBoard}
+                onClick={() => change({ type: "turnBoard", game: tab.game })}
               />
               <PositionTools tab={tab} change={change} />
             </div>
@@ -166,20 +156,24 @@ export function BoardPage({
       </div>
       <PositionPanel
         onEditSetup={onEditSetup}
+        draw={game.draw}
         tab={tab}
         change={change}
         className={notationArea}
         annotations={
-          <AnnotationPanel picture={picture} onAnnotate={onAnnotate} />
+          <AnnotationPanel
+            picture={picture}
+            onAnnotate={(annotation) => game.edit(annotation)}
+          />
         }
       >
         <NotationTools
           picture={picture}
-          onUse={onTool}
-          onSave={onSave}
+          onUse={(tool) => game.edit({ type: tool })}
+          onSave={saveGame}
           gameDataOpen={tab.gameData !== "closed"}
           onToggleGameData={() =>
-            onSetGameData(tab.gameData === "closed" ? "open" : "closed")
+            setGameData(tab.gameData === "closed" ? "open" : "closed")
           }
         />
         {saveMessage && (
@@ -190,10 +184,10 @@ export function BoardPage({
         <GameDataForm
           mode={tab.gameData}
           picture={picture}
-          onSetTag={onSetTag}
-          onSetResult={onSetResult}
-          onSave={() => onSave("ConfirmSave")}
-          onCancel={() => onSetGameData("closed")}
+          onSetTag={(tag, text) => setTag(game, tag, text)}
+          onSetResult={(result) => game.edit({ type: "SetResult", result })}
+          onSave={() => saveGame("ConfirmSave")}
+          onCancel={() => setGameData("closed")}
         />
         {(picture.evaluation !== undefined || picture.clock !== undefined) && (
           <ul className={recordedValues} aria-label="Recorded move values">
@@ -215,7 +209,7 @@ export function BoardPage({
             mainLine={picture.notation}
             startComments={picture.startComments}
             currentPlace={picture.place}
-            onGoTo={onGoTo}
+            onGoTo={(place) => game.edit({ type: "GoTo", place })}
           />
         </div>
       </PositionPanel>

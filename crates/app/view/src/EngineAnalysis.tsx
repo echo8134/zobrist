@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { type BoardPlace, type Change, sameBoardPlace } from "./board/tabs";
+import { sameBoardPlace } from "./board/tabs";
+import type { BoardPlace, Game } from "./component";
 import styles from "./EngineAnalysis.module.css";
 import type { Response } from "./generated/Response";
 import { ask } from "./ipc";
@@ -106,12 +107,12 @@ export function followAnalysis(
 export function EngineAnalysis({
   game,
   origin,
-  change,
+  draw,
   hidden,
 }: {
   game: number;
   origin: BoardPlace;
-  change: (change: Change) => void;
+  draw: Game["draw"];
   hidden: boolean;
 }) {
   const search = useRef<ReturnType<typeof followAnalysis> | undefined>(
@@ -136,7 +137,7 @@ export function EngineAnalysis({
       moves,
     });
     if (answer.type === "Added") {
-      change({ type: "drawPicture", game, picture: answer.picture, from: row });
+      draw(answer.picture, row);
     }
   }
 

@@ -4,22 +4,17 @@ import type { NotationMove } from "../generated/NotationMove";
 import { answersOnTheirWay, ask, finishRequests, prepareToClose } from "../ipc";
 import { boardSession } from "./boardSession";
 import {
-  annotate,
   apply,
-  askForTool,
   type Change,
   closeOrAsk,
   closeTab,
-  goTo,
+  gameOf,
   isSaveKey,
   openTab,
   placeToAskFor,
-  playMove,
   refusedSaveLine,
   type Shown,
   save,
-  setResult,
-  setShapes,
   setTag,
   tabName,
   toolForKey,
@@ -88,7 +83,10 @@ test("a burst of edits asks for one checkpoint and an idle board asks for none",
       type: "SetComment",
       picture: { ...picture, place: [] },
     });
-    await annotate(7, { type: "SetComment", text: "Final move" }, change);
+    await gameOf({ game: 7, picture }, change).edit({
+      type: "SetComment",
+      text: "Final move",
+    });
     await vi.advanceTimersByTimeAsync(200);
     change({
       type: "drawPlace",
@@ -235,7 +233,12 @@ test("a move goes to Rust, and its tab takes the picture of the answer", async (
     picture: pictureAfterE4,
   });
 
-  await playMove(7, { from: "e2", to: "e4", promotion: null }, change);
+  await gameOf({ game: 7, picture }, change).edit({
+    type: "PlayMove",
+    from: "e2",
+    to: "e4",
+    promotion: null,
+  });
 
   expect(vi.mocked(ask).mock.calls).toEqual([
     [{ type: "PlayMove", game: 7, from: "e2", to: "e4", promotion: null }],
@@ -264,7 +267,12 @@ test("an answer without a picture changes no tab", async () => {
   const { change, shown } = tabState(atStart);
   vi.mocked(ask).mockResolvedValueOnce({ type: "PlayMove", picture: null });
 
-  await playMove(7, { from: "e2", to: "e4", promotion: null }, change);
+  await gameOf({ game: 7, picture }, change).edit({
+    type: "PlayMove",
+    from: "e2",
+    to: "e4",
+    promotion: null,
+  });
 
   expect(shown()).toEqual(atStart);
 });
@@ -280,7 +288,7 @@ test("a walk to a place goes to Rust, and its tab takes the picture of the answe
     picture: pictureAfterE4,
   });
 
-  await goTo(7, [0], change);
+  await gameOf({ game: 7, picture }, change).edit({ type: "GoTo", place: [0] });
 
   expect(vi.mocked(ask).mock.calls).toEqual([
     [{ type: "GoTo", game: 7, place: [0] }],
@@ -377,7 +385,7 @@ test("a text of the game data goes to Rust, and the answer says whether Rust too
   const taken = withPlayers("Alpha", "Beta");
   vi.mocked(ask).mockResolvedValueOnce({ type: "SetTag", picture: taken });
 
-  expect(await setTag(tab, "Black", "Beta", change)).toBe(true);
+  expect(await setTag(gameOf(tab, change), "Black", "Beta")).toBe(true);
   expect(vi.mocked(ask).mock.calls).toEqual([
     [{ type: "SetTag", game: 7, tag: "Black", text: "Beta" }],
   ]);
@@ -385,11 +393,11 @@ test("a text of the game data goes to Rust, and the answer says whether Rust too
 
   // Rust answers a text that it refused with the tag as it was.
   vi.mocked(ask).mockResolvedValueOnce({ type: "SetTag", picture: atStart });
-  expect(await setTag(tab, "Date", "26.11.2026", change)).toBe(false);
+  expect(await setTag(gameOf(tab, change), "Date", "26.11.2026")).toBe(false);
   expect(shown().tabs[0]?.picture).toBe(atStart);
 
   vi.mocked(ask).mockResolvedValueOnce({ type: "SetTag", picture: null });
-  expect(await setTag(tab, "Date", "2026.11.26", change)).toBe(true);
+  expect(await setTag(gameOf(tab, change), "Date", "2026.11.26")).toBe(true);
   expect(shown().tabs[0]?.picture).toBe(atStart);
 });
 
@@ -402,7 +410,10 @@ test("a result goes to Rust, and the tab takes the picture of the answer", async
   const won = { ...picture, result: "whiteWin" } as GamePicture;
   vi.mocked(ask).mockResolvedValueOnce({ type: "SetResult", picture: won });
 
-  await setResult(7, "whiteWin", change);
+  await gameOf({ game: 7, picture }, change).edit({
+    type: "SetResult",
+    result: "whiteWin",
+  });
 
   expect(vi.mocked(ask).mock.calls).toEqual([
     [{ type: "SetResult", game: 7, result: "whiteWin" }],
@@ -427,7 +438,11 @@ test("all shapes of the board go to Rust, and the tab takes the picture of the a
     picture: withShapes,
   });
 
-  await setShapes(7, { squares: [...squares], arrows: [...arrows] }, change);
+  await gameOf({ game: 7, picture }, change).edit({
+    type: "SetShapes",
+    squares: [...squares],
+    arrows: [...arrows],
+  });
 
   expect(vi.mocked(ask).mock.calls).toEqual([
     [{ type: "SetShapes", game: 7, squares, arrows }],
@@ -438,7 +453,11 @@ test("all shapes of the board go to Rust, and the tab takes the picture of the a
   ]);
 
   vi.mocked(ask).mockResolvedValueOnce({ type: "SetShapes", picture: null });
-  await setShapes(9, { squares: [], arrows: [] }, change);
+  await gameOf({ game: 9, picture }, change).edit({
+    type: "SetShapes",
+    squares: [],
+    arrows: [],
+  });
   expect(shown().tabs[0]?.picture).toBe(withShapes);
 });
 
@@ -461,7 +480,7 @@ test.each([
       picture: pictureAfterE4,
     });
 
-    await askForTool(7, tool, change);
+    await gameOf({ game: 7, picture }, change).edit({ type: tool });
 
     expect(vi.mocked(ask).mock.calls).toEqual([[{ type: tool, game: 7 }]]);
     expect(shown().tabs).toEqual([
@@ -515,7 +534,7 @@ test.each([
       picture: pictureAfterE4,
     });
 
-    await annotate(7, annotation, change);
+    await gameOf({ game: 7, picture }, change).edit(annotation);
 
     expect(vi.mocked(ask).mock.calls).toEqual([[{ ...annotation, game: 7 }]]);
     expect(shown().tabs).toEqual([
@@ -863,14 +882,19 @@ test("a refused save stays as a line until the game changes or a save works", as
     type: "GoTo",
     picture: changedFromFile,
   });
-  await goTo(7, [0], change);
+  await gameOf({ game: 7, picture }, change).edit({ type: "GoTo", place: [0] });
   expect(shown().tabs[0]?.refusedSave).toEqual(refusal);
 
   vi.mocked(ask).mockResolvedValueOnce({
     type: "PlayMove",
     picture: changedFromFile,
   });
-  await playMove(7, { from: "e2", to: "e4", promotion: null }, change);
+  await gameOf({ game: 7, picture }, change).edit({
+    type: "PlayMove",
+    from: "e2",
+    to: "e4",
+    promotion: null,
+  });
   expect(shown().tabs[0]).not.toHaveProperty("refusedSave");
 
   vi.mocked(ask).mockResolvedValueOnce(refused);

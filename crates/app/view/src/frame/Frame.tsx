@@ -1,23 +1,13 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BoardPage } from "../board/BoardPage";
+import { BoardPage, type Boards } from "../board/BoardPage";
 import { boardSession } from "../board/boardSession";
-import { editSetup } from "../board/positionSetup";
 import {
-  annotate,
   apply,
-  askForTool,
   type Change,
   closeOrAsk,
   closeTab,
-  goTo,
   openTab,
-  playMove,
-  type SaveTool,
   type Shown,
-  save,
-  setResult,
-  setShapes,
-  setTag,
   tabName,
 } from "../board/tabs";
 import type { App, Notices } from "../component";
@@ -82,6 +72,18 @@ export function Frame() {
     }));
     return { tell, listed };
   }, [change]);
+  const boards = useMemo<Boards>(
+    () => ({
+      change,
+      now: (game) => newest.current.tabs.find((each) => each.game === game),
+      saveTarget: () =>
+        listed
+          .find(({ component }) => component.saveTarget !== undefined)
+          ?.component.saveTarget?.(),
+      tell,
+    }),
+    [change, listed, tell],
+  );
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
     if (restoring.current !== undefined) return;
@@ -169,18 +171,6 @@ export function Frame() {
   const { tabs, page, shownTab, asksToClose } = shown;
   const tab = tabs.find(({ game }) => game === shownTab);
 
-  const tabNow = (game: number) =>
-    newest.current.tabs.find((each) => each.game === game);
-  const saveGame = async (game: number, tool: SaveTool) => {
-    const target = listed
-      .find(({ component }) => component.saveTarget !== undefined)
-      ?.component.saveTarget?.();
-    if (await save(game, tool, target, tabNow, change)) {
-      const path = tabNow(game)?.picture.file?.path;
-      if (path !== undefined) tell("gamesWritten", { path });
-    }
-  };
-
   return (
     <div className={frame}>
       {waiting && (
@@ -214,7 +204,7 @@ export function Frame() {
         asksToClose={asksToClose}
         onOpenTab={() => openTab(change)}
         onShowTab={(game) => change({ type: "showTab", game })}
-        onCloseTab={(game) => closeOrAsk(game, tabNow, change)}
+        onCloseTab={(game) => closeOrAsk(game, boards.now, change)}
         onCloseWithoutSaving={(game) => closeTab(game, change)}
         onKeepTab={() => change({ type: "keepTab" })}
       />
@@ -226,24 +216,7 @@ export function Frame() {
       {tab === undefined ? (
         <PageArea page={page} change={change} listed={listed} />
       ) : (
-        <BoardPage
-          key={tab.game}
-          tab={tab}
-          change={change}
-          onEditSetup={(edit) => editSetup(tab.game, edit, tabNow, change)}
-          onTurnBoard={() => change({ type: "turnBoard", game: tab.game })}
-          onMove={(move) => playMove(tab.game, move, change)}
-          onGoTo={(place) => goTo(tab.game, place, change)}
-          onTool={(tool) => askForTool(tab.game, tool, change)}
-          onSave={(tool) => saveGame(tab.game, tool)}
-          onSetGameData={(gameData) =>
-            change({ type: "setGameData", game: tab.game, gameData })
-          }
-          onAnnotate={(annotation) => annotate(tab.game, annotation, change)}
-          onShapes={(shapes) => setShapes(tab.game, shapes, change)}
-          onSetTag={(tag, text) => setTag(tab, tag, text, change)}
-          onSetResult={(result) => setResult(tab.game, result, change)}
-        />
+        <BoardPage key={tab.game} tab={tab} boards={boards} />
       )}
     </div>
   );

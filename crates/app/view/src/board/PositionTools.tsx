@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
+import type { Game } from "../component";
 import { EngineAnalysis } from "../EngineAnalysis";
 import { answersOnTheirWay, ask } from "../ipc";
 import { PositionSetupPanel } from "./PositionSetupPanel";
@@ -140,11 +141,13 @@ export function PositionPanel({
   children,
   annotations,
   onEditSetup,
+  draw,
 }: Props & {
   className: string | undefined;
   children: ReactNode;
   annotations: ReactNode;
   onEditSetup: (edit: SetupEdit) => void;
+  draw: Game["draw"];
 }) {
   const { game, panel } = tab;
   const setPanel = (next: PositionPanelState | undefined) =>
@@ -249,7 +252,7 @@ export function PositionPanel({
       <EngineAnalysis
         game={game}
         origin={tab.picture}
-        change={change}
+        draw={draw}
         hidden={panel !== undefined}
       />
       {panel === undefined && annotations}
