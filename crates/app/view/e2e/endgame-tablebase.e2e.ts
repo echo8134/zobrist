@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool } from "./board";
+import { chooseBoardTool, showBoardPane } from "./board";
 import { exportPaths, releaseTablebase } from "./game-export";
 
 const position = "4k3/3Q4/8/8/8/8/8/K7 b - - 17 42";
@@ -106,6 +106,7 @@ describe("asking the Lichess endgame tablebase", () => {
     const count = await tabs().length;
     await newBoard().click();
     await expect(tabs()).toBeElementsArrayOfSize(count + 1);
+    await showBoardPane("Endgame tablebase");
   });
 
   it("names the recipient before the click and shows the outcome for Black", async () => {

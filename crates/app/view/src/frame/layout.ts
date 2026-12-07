@@ -1,9 +1,8 @@
-import type { Face, Faces } from "../board/BoardPage";
-import type { Component } from "../component";
 import { type BesideName, components } from "../components/list";
 
 /** Component names in column order. Only the frame reads it. */
 export type Layout = readonly BesideName[];
+export type PaneName = Exclude<BesideName, "Notation">;
 
 export const startLayout: Layout = [
   "Notation",
@@ -12,13 +11,11 @@ export const startLayout: Layout = [
   "Endgame tablebase",
 ];
 
-const listedComponents: readonly Component[] = components;
-
 /** A face that the layout does not name goes to the end of the column. */
-export function placed(layout: Layout): Faces {
+export function placed(layout: Layout) {
   const unplaced = new Map(
-    listedComponents.flatMap(({ name, beside }): [string, Face][] =>
-      beside === undefined ? [] : [[name, { name, beside }]],
+    components.flatMap((component) =>
+      "beside" in component ? [[component.name, component] as const] : [],
     ),
   );
   const column = layout.flatMap((name) => {

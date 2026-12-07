@@ -10,6 +10,7 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
+import { showBoardPane } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
 
@@ -88,6 +89,7 @@ describe("an engine line in the notation", () => {
         await session.$("nav").$("aria/Files").click();
         await pick("File", file, session);
         await session.$("main table tbody tr").click();
+        await showBoardPane("Engines", session);
         await tool("Start engine").click();
         await expect(row().$("span")).toHaveText(sicilian);
         await holdClick(1);

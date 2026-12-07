@@ -15,7 +15,7 @@ import { components } from "../components/list";
 import { ask } from "../ipc";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
-import { placed, startLayout } from "./layout";
+import { type PaneName, placed, startLayout } from "./layout";
 import { type Listed, PageArea } from "./PageArea";
 import { TopBar } from "./TopBar";
 
@@ -36,6 +36,17 @@ export function Frame() {
   const [waiting, setWaiting] = useState<string | null>(null);
   const [checkpointProblem, setCheckpointProblem] = useState<string>();
   const [iconBarOpen, setIconBarOpen] = useState(true);
+  const [openPanes, setOpenPanes] = useState<ReadonlySet<PaneName>>(
+    () => new Set(["Comments"]),
+  );
+  function togglePane(name: PaneName) {
+    setOpenPanes((current) => {
+      const next = new Set(current);
+      if (current.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
   // A save or a close reads changes that React may not have drawn yet.
   const newest = useRef<Shown>({ tabs: [], page: "Home", shownTab: undefined });
   const session = useMemo(
@@ -226,7 +237,22 @@ export function Frame() {
       {tab === undefined ? (
         <PageArea page={page} change={change} pages={pages} />
       ) : (
-        <BoardPage key={tab.game} tab={tab} boards={boards} faces={faces} />
+        <BoardPage
+          key={tab.game}
+          tab={tab}
+          boards={boards}
+          faces={faces.map(({ name, beside }) => ({
+            name,
+            beside,
+            pane:
+              name === "Notation"
+                ? undefined
+                : {
+                    checked: openPanes.has(name),
+                    toggle: () => togglePane(name),
+                  },
+          }))}
+        />
       )}
     </div>
   );

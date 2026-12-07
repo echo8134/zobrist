@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool } from "./board";
+import { chooseBoardTool, showBoardPane } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
 
@@ -81,6 +81,7 @@ describe("the default engine on the board", () => {
         chmodSync(executable, 0o700);
       }
       await browser.$("header").$("aria/New board").click();
+      await showBoardPane("Engines");
       await control("Start engine").click();
       await expect(panel().$('[role="alert"]')).toHaveText(
         "Choose a default engine on the Engines page.",
@@ -169,6 +170,15 @@ describe("the default engine on the board", () => {
     (session: WebdriverIO.Browser) => Promise<unknown>,
   ][] = [
     [
+      "switches off the engine pane",
+      async (session) => {
+        await chooseBoardTool("View", "Engines", session);
+        await expect(
+          session.$('section[aria-label="Engine analysis"]'),
+        ).not.toExist();
+      },
+    ],
+    [
       "opens another page",
       (session) => session.$("nav").$("aria/Home").click(),
     ],
@@ -203,6 +213,7 @@ describe("the default engine on the board", () => {
           await expect(session.$$("header [role=tab]")).toBeElementsArrayOfSize(
             2,
           );
+          await showBoardPane("Engines", session);
           const analysis = session.$('section[aria-label="Engine analysis"]');
           await analysis.$("aria/Start engine").click();
           await expect(analysis.$("li span")).toHaveText("1. e4 e5");
