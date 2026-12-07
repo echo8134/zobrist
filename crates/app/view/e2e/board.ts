@@ -16,6 +16,18 @@ export const drawnBoard = (app: WebdriverIO.Browser = browser) =>
     }
     return rows.map((row) => row.join(""));
   `);
+export async function expectBoard(
+  rows: string[],
+  app: WebdriverIO.Browser = browser,
+) {
+  await app.waitUntil(
+    async () => isDeepStrictEqual(await drawnBoard(app), rows),
+    {
+      timeoutMsg: `Expected board ranks ${rows.join("/")}`,
+    },
+  );
+}
+
 export const startPositionWithWhiteAtBottom = [
   "rnbqkbnr",
   "pppppppp",
@@ -63,4 +75,26 @@ export async function waitForSession(
       timeoutMsg: `The board session did not reach ${JSON.stringify(expected)}`,
     },
   );
+}
+
+export async function boardMenuEntry(
+  menu: "Game" | "Edit" | "View",
+  name: string,
+  app: WebdriverIO.Browser = browser,
+) {
+  const title = app.$("main").$(`button=${menu}`);
+  if ((await title.getAttribute("aria-expanded")) !== "true")
+    await title.click();
+  return app
+    .$('[role="menu"]')
+    .$(`[role="menuitem"][aria-label="${name}"]`)
+    .getElement();
+}
+
+export async function chooseBoardTool(
+  menu: "Game" | "Edit" | "View",
+  name: string,
+  app: WebdriverIO.Browser = browser,
+) {
+  await (await boardMenuEntry(menu, name, app)).click();
 }

@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
+import { chooseBoardTool } from "./board";
 import { pick } from "./file-picker";
 import { exportOrigin, exportPaths, replyWithPlayerGames } from "./game-export";
 
@@ -266,7 +267,7 @@ describe("the page Files", () => {
     expect(readFileSync(path, "utf8")).toBe("");
 
     await browser.$("header").$("aria/New board").click();
-    await tool("Show the game data").click();
+    await chooseBoardTool("Game", "Edit game data…");
     await form().$("aria/White").setValue("Alpha");
     await browser.keys("Enter");
     await form().$("button=Close").click();
@@ -284,7 +285,7 @@ describe("the page Files", () => {
       "aria-selected",
       "true",
     );
-    await tool("Show the game data").click();
+    await chooseBoardTool("Game", "Edit game data…");
     await form().$("aria/Black").setValue("Beta");
     await browser.keys(["Control", "s"]);
     await expect(browser.$('header [role="tab"]')).toHaveText("Alpha - Beta");

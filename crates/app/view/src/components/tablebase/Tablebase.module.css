@@ -1,7 +1,7 @@
 .panel {
   flex: none;
-  align-self: center;
-  max-width: 100%;
+  padding: var(--annotation-panel-padding);
+  border-top: 1px solid var(--annotation-panel-line-color);
 }
 
 .controls {

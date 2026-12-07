@@ -1,8 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
-import { drawnBoard, startPositionWithWhiteAtBottom } from "./board";
+import {
+  boardMenuEntry,
+  chooseBoardTool,
+  expectBoard,
+  startPositionWithWhiteAtBottom,
+} from "./board";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 
@@ -13,7 +17,7 @@ const named = (name: string) => browser.$("main").$(`aria/${name}`);
 const fen = () => named("FEN");
 const notation = () => browser.$("main aside ol");
 const tabs = () => browser.$$("header [role=tab]");
-const tools = ["Set up position", "Copy FEN", "Copy PGN", "Paste PGN"];
+const tools = ["Set up position…", "Copy FEN", "Copy PGN", "Paste PGN…"];
 
 const afterWhitePawn =
   "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
@@ -68,15 +72,6 @@ async function play(from: string, to: string) {
   await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(before + 1);
 }
 
-async function expectBoard(rows: string[]) {
-  await browser.waitUntil(
-    async () => isDeepStrictEqual(await drawnBoard(), rows),
-    {
-      timeoutMsg: `Expected board ranks ${rows.join("/")}`,
-    },
-  );
-}
-
 async function expectMoves(moves: string[]) {
   await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(
     moves.length,
@@ -88,21 +83,27 @@ async function expectMoves(moves: string[]) {
   ).toEqual(moves);
 }
 
+async function expectSetupAvailable() {
+  await expect(await boardMenuEntry("Edit", "Set up position…")).toBeEnabled();
+  await browser.keys("Escape");
+}
+
 async function expectPanelTools() {
   expect(await named("Turn the board").isEnabled()).toBe(true);
   for (const name of tools) {
-    expect(await named(name).isEnabled()).toBe(false);
+    expect(await (await boardMenuEntry("Edit", name)).isEnabled()).toBe(false);
   }
+  await browser.keys("Escape");
   expect(await notation().isDisplayed()).toBe(false);
 }
 
 async function copyFrom(name: string) {
-  const button = await named(name).getElement();
+  const button = await boardMenuEntry("Edit", name);
   await expect(button).toBeEnabled();
   await browser.execute("arguments[0].focus()", button);
   await expect(button).toBeFocused();
   nativeKey("enter");
-  return button;
+  return browser.$("main output");
 }
 
 async function pasteInto(name: string) {
@@ -195,8 +196,8 @@ describe("recorded evaluation and clock in a PGN file", () => {
     await expect(readings()).toBeElementsArrayOfSize(0);
 
     const copy = await copyFrom("Copy PGN");
-    await expect(copy).toHaveText("Copied");
-    await named("Paste PGN").click();
+    await expect(copy).toHaveText("Copied PGN");
+    await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue(
       expect.stringContaining("1. e4 {Centre. [%eval 0.34,18] [%clk 0:04:59]}"),
@@ -222,12 +223,12 @@ describe("setting up a position and exchanging game text", () => {
     const before = await tabs().length;
     await browser.$("header").$("aria/New board").click();
     await expect(tabs()).toBeElementsArrayOfSize(before + 1);
-    await expect(named("Set up position")).toBeEnabled();
+    await expectSetupAvailable();
   });
 
   it("sets up pieces, plays from the position, and restores the old game with undo", async () => {
     await play("e2", "e4");
-    await named("Set up position").click();
+    await chooseBoardTool("Edit", "Set up position…");
     await expectPanelTools();
     await expect(fen()).toHaveValue(afterWhitePawn);
     await expectBoard(drawnAfterWhitePawn);
@@ -275,7 +276,7 @@ describe("setting up a position and exchanging game text", () => {
 
     const setupTab = await tabs().length;
     await browser.$("header").$("aria/New board").click();
-    await expect(named("Set up position")).toBeEnabled();
+    await expectSetupAvailable();
     await browser
       .$(`header [role=tablist] > :nth-child(${setupTab}) [role=tab]`)
       .click();
@@ -283,7 +284,7 @@ describe("setting up a position and exchanging game text", () => {
     await expectBoard(drawnThreePieces);
 
     await named("Use position").click();
-    await expect(named("Set up position")).toBeEnabled();
+    await expectSetupAvailable();
     await expectMoves([]);
     await expectBoard(drawnThreePieces);
     await browser.keys(["Control", "z"]);
@@ -310,7 +311,7 @@ describe("setting up a position and exchanging game text", () => {
 
   it("keeps an illegal position in setup until the player cancels", async () => {
     await play("e2", "e4");
-    await named("Set up position").click();
+    await chooseBoardTool("Edit", "Set up position…");
     await named("Empty board").click();
     await named("Use position").click();
     await expect(browser.$("main aside [role=alert]")).toHaveText(
@@ -318,13 +319,13 @@ describe("setting up a position and exchanging game text", () => {
     );
     await expect(fen()).toHaveValue(empty);
     await named("Cancel").click();
-    await expect(named("Set up position")).toBeEnabled();
+    await expectSetupAvailable();
     await expectMoves(["1.e4"]);
     await expectBoard(drawnAfterWhitePawn);
   });
 
   it("updates the board and its fields from FEN and restores the start position", async () => {
-    await named("Set up position").click();
+    await chooseBoardTool("Edit", "Set up position…");
     await pasteText("FEN", "4k3/4p3/8/8/8/8/8/4K3 b - - 0 12");
     const pasted = [
       "....k...",
@@ -343,9 +344,9 @@ describe("setting up a position and exchanging game text", () => {
     await expectBoard(pasted);
     await expect(named("Use position")).toBeEnabled();
     await named("Use position").click();
-    await expect(named("Set up position")).toBeEnabled();
+    await expectSetupAvailable();
     await expectBoard(pasted);
-    await named("Set up position").click();
+    await chooseBoardTool("Edit", "Set up position…");
     await expect(fen()).toHaveValue("4k3/4p3/8/8/8/8/8/4K3 b - - 0 12");
     await named("Start position").click();
     await expectBoard(startPositionWithWhiteAtBottom);
@@ -367,16 +368,16 @@ describe("setting up a position and exchanging game text", () => {
       "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b Qkq e3 0 1",
     );
     await named("Cancel").click();
-    await expect(named("Set up position")).toBeEnabled();
+    await expectSetupAvailable();
   });
 
-  it("pastes the exact FEN and PGN copied by the board buttons", async () => {
+  it("pastes the exact FEN and PGN copied from the Edit menu", async () => {
     await play("e2", "e4");
     await play("e7", "e5");
     const copyFen = await copyFrom("Copy FEN");
-    await expect(copyFen).toHaveText("Copied");
-    await expect(copyFen).toHaveText("Copy FEN");
-    await named("Paste PGN").click();
+    await expect(copyFen).toHaveText("Copied FEN");
+    await expect(copyFen).toHaveText("");
+    await chooseBoardTool("Edit", "Paste PGN…");
     await expectPanelTools();
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue(
@@ -385,8 +386,8 @@ describe("setting up a position and exchanging game text", () => {
     await named("Cancel").click();
 
     const copyPgn = await copyFrom("Copy PGN");
-    await expect(copyPgn).toHaveText("Copied");
-    await named("Paste PGN").click();
+    await expect(copyPgn).toHaveText("Copied PGN");
+    await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue("1. e4 e5 *\n", {
       trim: false,
@@ -397,7 +398,7 @@ describe("setting up a position and exchanging game text", () => {
 
   it("opens named and partial games in new tabs and explains unreadable text", async () => {
     const before = await tabs().length;
-    await named("Paste PGN").click();
+    await chooseBoardTool("Edit", "Paste PGN…");
     await pasteText(
       "PGN text",
       '[White "Alpha"]\n[Black "Beta"]\n\n1. d4 d5 2. c4 *',
@@ -409,7 +410,7 @@ describe("setting up a position and exchanging game text", () => {
     );
     await expectMoves(["1.d4", "d5", "2.c4"]);
 
-    await named("Paste PGN").click();
+    await chooseBoardTool("Edit", "Paste PGN…");
     await pasteText("PGN text", "hello");
     await named("Open as new game").click();
     await expect(browser.$("main aside [role=alert]")).toHaveText(
@@ -427,16 +428,16 @@ describe("setting up a position and exchanging game text", () => {
   });
 
   it("shows the writer's reason and keeps the clipboard when a game cannot be copied", async () => {
-    await named("Paste PGN").click();
+    await chooseBoardTool("Edit", "Paste PGN…");
     await pasteText("PGN text", '[FEN "broken"]\n\n*');
     await named("Open as new game").click();
-    await expect(named("Set up position")).toBeEnabled();
+    await expectSetupAvailable();
     await play("e2", "e4");
     await copyFrom("Copy PGN");
-    await expect(browser.$("main > div [role=alert]")).toHaveText(
+    await expect(browser.$("main aside [role=alert]:first-of-type")).toHaveText(
       "This game cannot be written as PGN. invalid FEN would discard the move text",
     );
-    await named("Paste PGN").click();
+    await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue('[FEN "broken"]\n\n*');
     await named("Cancel").click();

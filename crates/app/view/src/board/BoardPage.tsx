@@ -3,10 +3,11 @@ import { useEffect, useLayoutEffect } from "react";
 import { type App, type Component, isSaveKey } from "../component";
 import { IconButton } from "../controls/IconButton";
 import { Board } from "./Board";
+import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
 import { GameDataForm } from "./GameDataForm";
 import { NotationTools } from "./NotationTools";
-import { PositionPanel, PositionTools } from "./PositionTools";
+import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
 import {
   type Change,
@@ -23,9 +24,7 @@ import {
 const {
   area,
   boardPart,
-  boardStage,
   boardColumn,
-  buttonRow,
   notationArea,
   setupArea,
   refusedSave,
@@ -49,8 +48,8 @@ export type Face = {
   name: string;
   beside: NonNullable<Component["beside"]>;
 };
-/** The faces of each place, in order. The frame decides them. */
-export type Faces = Record<"column" | "underTheBoard", readonly Face[]>;
+/** The faces in column order. The frame decides their order. */
+export type Faces = readonly Face[];
 
 export function BoardPage({
   tab,
@@ -70,6 +69,12 @@ export function BoardPage({
       if (path !== undefined) app.tell("gamesWritten", { path });
     }
   };
+  const tools = useBoardMenus(
+    tab,
+    change,
+    (tool) => game.edit({ type: tool }),
+    saveGame,
+  );
   const face = ({ name, beside }: Face) =>
     beside.keepAlive ? (
       <div key={name} className={keptFace} hidden={panel !== undefined}>
@@ -152,37 +157,32 @@ export function BoardPage({
 
   return (
     <main className={area}>
+      <BoardMenus menus={tools.menus} copied={tools.copied} />
       <div className={boardPart}>
-        <div className={boardStage}>
-          <div className={boardColumn}>
-            <Board
-              key={panel?.type === "setup" ? "setup" : "game"}
-              inert={panel?.type !== "paste" && panel?.status === "pending"}
-              setup={
-                panel?.type === "setup"
-                  ? {
-                      draft: panel.draft,
-                      onPieces: (pieces) =>
-                        onEditSetup({ type: "Fields", fields: { pieces } }),
-                    }
-                  : undefined
-              }
-              picture={picture}
-              bottomSide={tab.bottomSide}
-              onMove={(move) => game.edit({ type: "PlayMove", ...move })}
-              onShapes={(shapes) => game.edit({ type: "SetShapes", ...shapes })}
-            />
-            <div className={buttonRow}>
-              <IconButton
-                name="Turn the board"
-                icon={ArrowUpDown}
-                onClick={() => change({ type: "turnBoard", game: tab.game })}
-              />
-              <PositionTools tab={tab} change={change} />
-            </div>
-          </div>
+        <div className={boardColumn}>
+          <Board
+            key={panel?.type === "setup" ? "setup" : "game"}
+            inert={panel?.type !== "paste" && panel?.status === "pending"}
+            setup={
+              panel?.type === "setup"
+                ? {
+                    draft: panel.draft,
+                    onPieces: (pieces) =>
+                      onEditSetup({ type: "Fields", fields: { pieces } }),
+                  }
+                : undefined
+            }
+            picture={picture}
+            bottomSide={tab.bottomSide}
+            onMove={(move) => game.edit({ type: "PlayMove", ...move })}
+            onShapes={(shapes) => game.edit({ type: "SetShapes", ...shapes })}
+          />
+          <IconButton
+            name={tools.turn.name}
+            icon={ArrowUpDown}
+            onClick={tools.turn.run}
+          />
         </div>
-        {faces.underTheBoard.map(face)}
       </div>
       <aside
         className={
@@ -194,18 +194,18 @@ export function BoardPage({
       >
         {panel === undefined ? (
           <>
-            <NotationTools
-              picture={picture}
-              onUse={(tool) => game.edit({ type: tool })}
-              onSave={saveGame}
-              onShowGameData={() => setGameData("open")}
-            />
+            <NotationTools groups={tools.notation} />
+            {tools.exportError && (
+              <p className={refusedSave} role="alert">
+                This game cannot be written as PGN. {tools.exportError}
+              </p>
+            )}
             {tab.gameData === "closed" && saveMessage}
           </>
         ) : (
           <PositionPanel tab={tab} change={change} onEditSetup={onEditSetup} />
         )}
-        {faces.column.map(face)}
+        {faces.map(face)}
         {panel === undefined && tab.openingProblem && (
           <p className={openingProblem} role="alert">
             {tab.openingProblem}

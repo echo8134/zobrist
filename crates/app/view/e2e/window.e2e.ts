@@ -462,7 +462,7 @@ describe("the window", () => {
     });
   });
 
-  it("lays out the board, the button under it, and the empty notation area", async () => {
+  it("lays out the board, the button at its upper right, and the empty notation area", async () => {
     const notationArea = browser.$("main aside");
     expect(await notationArea.getSize("width")).toBe(320);
     expect(await notationArea.getLocation("x")).toBe(1280 - 320);
@@ -471,13 +471,13 @@ describe("the window", () => {
     const board = browser.$("main cg-board");
     expect(await board.getSize()).toEqual({ width: 672, height: 672 });
     expect(await board.getLocation()).toEqual({
-      x: 208 + 24 + (1280 - 208 - 320 - 2 * 24 - 672) / 2,
-      y: 40 + 24,
+      x: 248,
+      y: 104,
     });
     expect(await turnButton().getSize()).toEqual({ width: 32, height: 28 });
     expect(await turnButton().getLocation()).toEqual({
-      x: 208 + 24 + (1280 - 208 - 320 - 2 * 24 - 672) / 2,
-      y: 40 + 24 + 672 + 12,
+      x: 248 + 672 + 6,
+      y: 104,
     });
 
     expect(await screenshot("board")).toEqual({ width: 1280, height: 800 });
@@ -521,7 +521,7 @@ describe("the window", () => {
     await browser.setWindowSize(900, 600);
 
     const board = browser.$("main cg-board");
-    await expect(board).toHaveSize({ width: 320, height: 320 });
+    await expect(board).toHaveSize({ width: 296, height: 296 });
     expect(await browser.$("main aside").getSize("width")).toBe(320);
     expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
 
@@ -802,8 +802,8 @@ describe("the window", () => {
     expect(await choices()).toEqual(["Queen", "Knight", "Rook", "Bishop"]);
     expect(await chooser().getSize()).toEqual({ width: 84, height: 4 * 84 });
     expect(await chooser().getLocation()).toEqual({
-      x: 208 + 24 + 16 + 6 * 84,
-      y: 40 + 24,
+      x: 248 + 6 * 84,
+      y: 104,
     });
     expect(await chooser().$("aria/Queen").getLocation("y")).toBeLessThan(
       await chooser().$("aria/Bishop").getLocation("y"),
@@ -827,8 +827,8 @@ describe("the window", () => {
 
     await expect(chooser()).toBeDisplayed();
     expect(await chooser().getLocation()).toEqual({
-      x: 208 + 24 + 16 + 1 * 84,
-      y: 40 + 24 + 4 * 84,
+      x: 248 + 84,
+      y: 104 + 4 * 84,
     });
     expect(await chooser().$("aria/Queen").getLocation("y")).toBeGreaterThan(
       await chooser().$("aria/Bishop").getLocation("y"),
@@ -929,7 +929,7 @@ describe("the window", () => {
 
     await expect(browser.$("main aside")).toHaveSize({
       width: 320,
-      height: 268,
+      height: 268 - 40,
     });
     expect(
       await browser.execute(`
@@ -946,7 +946,7 @@ describe("the window", () => {
     ).toEqual({
       heightOfThePage: 40 + 268,
       notationScrolledDown: true,
-      topOfTheRowOfButtons: 40,
+      topOfTheRowOfButtons: 40 + 40,
       heightOfTheRowOfButtons: 40,
     });
 

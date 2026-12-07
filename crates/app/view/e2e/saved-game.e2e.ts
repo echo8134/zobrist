@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
+import { chooseBoardTool } from "./board";
 import { pick } from "./file-picker";
 
 const screenshots = fileURLToPath(
@@ -157,7 +158,6 @@ describe("the games of a file in tabs", () => {
       "Promote variation",
       "Delete variation",
       "Delete the rest",
-      "Show the game data",
     ]);
     expect(await tool("Save").isEnabled()).toBe(false);
     expect(await tool("Save as new game").isEnabled()).toBe(false);
@@ -186,7 +186,10 @@ describe("the games of a file in tabs", () => {
       "Open a file on the page Files first.",
     );
     expect(await form().isDisplayed()).toBe(false);
-    expect(await refusedSave().getLocation()).toEqual({ x: 961, y: 40 + 40 });
+    expect(await refusedSave().getLocation()).toEqual({
+      x: 961,
+      y: 40 + 40 + 40,
+    });
     expect((await refusedSave().getCSSProperty("font-size")).value).toBe(
       "12px",
     );
@@ -219,7 +222,7 @@ describe("the games of a file in tabs", () => {
     expect(await browser.$$("main cg-board piece").length).toBe(32);
     expect(await browser.$$("main cg-board square.last-move").length).toBe(0);
     expect(await form().isDisplayed()).toBe(false);
-    await tool("Show the game data").click();
+    await chooseBoardTool("Game", "Edit game data…");
     expect(await shownData()).toEqual({
       White: "Gamma",
       Black: "Delta",
@@ -294,7 +297,7 @@ describe("the games of a file in tabs", () => {
   });
 
   it("saves with Ctrl+S what a field of the form holds, and the list shows it", async () => {
-    await tool("Show the game data").click();
+    await chooseBoardTool("Game", "Edit game data…");
     await form().$("aria/White").setValue("Epsilon");
     await browser.keys(["Control", "s"]);
 
@@ -338,7 +341,7 @@ describe("the games of a file in tabs", () => {
     await tab(2).click();
     await expect(tab(2)).toHaveAttribute("aria-selected", "true");
 
-    await tool("Save as new game").click();
+    await chooseBoardTool("Game", "Save as new game");
 
     await browser.waitUntil(
       async () =>
@@ -449,7 +452,7 @@ describe("the games of a file in tabs", () => {
     await tab(1).click();
     await expect(tab(1)).toHaveAttribute("aria-selected", "true");
     await expect(dot(1)).not.toExist();
-    await tool("Show the game data").click();
+    await chooseBoardTool("Game", "Edit game data…");
     await form().$("aria/Site").setValue("Amsterdam");
 
     // Send the field and close the tab before Rust can answer its edit.

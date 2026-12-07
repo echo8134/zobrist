@@ -1,109 +1,30 @@
-import {
-  ArrowUp,
-  ChevronDown,
-  type LucideIcon,
-  Redo,
-  Save,
-  SavePlus,
-  Scissors,
-  Trash2,
-  Undo,
-} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { IconButton } from "../controls/IconButton";
-import type { GamePicture } from "../generated/GamePicture";
+import type { MenuAction } from "../controls/Menu";
 import styles from "./NotationTools.module.css";
-import type { NotationTool, SaveTool } from "./tabs";
 
 const { notationTools, group } = styles;
 
-type Button = {
-  tool: NotationTool;
-  name: string;
+type Button = MenuAction & {
   icon: LucideIcon;
-  hasWork: keyof Pick<
-    GamePicture,
-    "canUndo" | "canRedo" | "inVariation" | "hasNextMove"
-  >;
+  run: (clickCount: number) => void;
 };
-
-const groups: readonly (readonly Button[])[] = [
-  [
-    { tool: "Undo", name: "Undo", icon: Undo, hasWork: "canUndo" },
-    { tool: "Redo", name: "Redo", icon: Redo, hasWork: "canRedo" },
-  ],
-  [
-    {
-      tool: "PromoteVariation",
-      name: "Promote variation",
-      icon: ArrowUp,
-      hasWork: "inVariation",
-    },
-    {
-      tool: "DeleteVariation",
-      name: "Delete variation",
-      icon: Trash2,
-      hasWork: "inVariation",
-    },
-    {
-      tool: "DeleteRest",
-      name: "Delete the rest",
-      icon: Scissors,
-      hasWork: "hasNextMove",
-    },
-  ],
-];
-
-type Props = {
-  picture: GamePicture;
-  onUse: (tool: NotationTool) => void;
-  onSave: (tool: SaveTool) => void;
-  onShowGameData: () => void;
-};
-
-export function NotationTools({
-  picture,
-  onUse,
-  onSave,
-  onShowGameData,
-}: Props) {
-  const { file, unsaved } = picture;
+export function NotationTools({ groups }: { groups: readonly Button[][] }) {
   return (
     <div className={notationTools}>
-      <div className={group}>
-        <IconButton
-          name="Save"
-          icon={Save}
-          disabled={!unsaved}
-          onClick={() => onSave("Save")}
-        />
-        <IconButton
-          name="Save as new game"
-          icon={SavePlus}
-          // A game without a file and without changes is empty.
-          disabled={file === null && !unsaved}
-          onClick={({ detail }) => {
-            if (detail <= 1) onSave("SaveAsNewGame");
-          }}
-        />
-      </div>
       {groups.map((buttons) => (
-        <div key={buttons[0]?.tool} className={group}>
-          {buttons.map(({ tool, name, icon, hasWork }) => (
+        <div key={buttons[0]?.name} className={group}>
+          {buttons.map(({ name, icon, disabled, run }) => (
             <IconButton
-              key={tool}
+              key={name}
               name={name}
               icon={icon}
-              disabled={!picture[hasWork]}
-              onClick={() => onUse(tool)}
+              disabled={disabled}
+              onClick={({ detail }) => run(detail)}
             />
           ))}
         </div>
       ))}
-      <IconButton
-        name="Show the game data"
-        icon={ChevronDown}
-        onClick={onShowGameData}
-      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
+import { boardMenuEntry } from "./board";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -77,18 +78,19 @@ describe("the tools above the notation", () => {
     await expect(board()).toExist();
   });
 
-  it("shows seven dim tools and the game data button above a new game", async () => {
+  it("shows seven dim tools above a new game", async () => {
     expect(
       await browser
         .$$("main aside > div:first-child button")
         .map((button) => button.getComputedLabel()),
-    ).toEqual([...saveTools, ...allTools, "Show the game data"]);
+    ).toEqual([...saveTools, ...allTools]);
     expect(await seen()).toEqual({
       notation: "",
       dimTools: [...saveTools, ...allTools],
     });
     expect(await tool("Undo").isEnabled()).toBe(false);
-    expect(await tool("Show the game data").isEnabled()).toBe(true);
+    await expect(await boardMenuEntry("Game", "Edit game data…")).toBeEnabled();
+    await browser.keys("Escape");
   });
 
   it("takes back the last change with Undo and brings it back with Redo", async () => {
@@ -259,7 +261,7 @@ describe("the tools above the notation", () => {
   it("lays out the row of buttons", async () => {
     const row = browser.$("main aside > div");
     expect(await row.getSize()).toEqual({ width: 320 - 1, height: 40 });
-    expect(await row.getLocation()).toEqual({ x: 1280 - 320 + 1, y: 40 });
+    expect(await row.getLocation()).toEqual({ x: 1280 - 320 + 1, y: 40 + 40 });
     const left = async (name: string) => tool(name).getLocation("x");
     expect({
       undo: await left("Undo"),
@@ -267,7 +269,6 @@ describe("the tools above the notation", () => {
       promote: await left("Promote variation"),
       deleteVariation: await left("Delete variation"),
       deleteTheRest: await left("Delete the rest"),
-      showGameData: await left("Show the game data"),
     }).toEqual({
       // The two save buttons and the gap behind them stand before Undo.
       undo: 960 + 1 + 8 + 2 * 32 + 2 + 12,
@@ -275,7 +276,6 @@ describe("the tools above the notation", () => {
       promote: 960 + 1 + 8 + 4 * 32 + 2 * 2 + 2 * 12,
       deleteVariation: 960 + 1 + 8 + 5 * 32 + 3 * 2 + 2 * 12,
       deleteTheRest: 960 + 1 + 8 + 6 * 32 + 4 * 2 + 2 * 12,
-      showGameData: 1280 - 8 - 32,
     });
   });
 });
