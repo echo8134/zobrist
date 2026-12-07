@@ -104,7 +104,7 @@ summary.row:focus-visible {
   color: var(--game-data-chevron-color);
 }
 
-.provider[open] .chevron {
+.provider details[open] .chevron {
   transform: rotate(180deg);
 }
 

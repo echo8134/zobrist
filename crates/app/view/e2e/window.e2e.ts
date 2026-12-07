@@ -1,8 +1,10 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
 import { drawnBoard, startPositionWithWhiteAtBottom } from "./board";
+import { nativeKey } from "./native-key";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -311,6 +313,50 @@ describe("the window", () => {
     await expect(accounts.$$("details")).toBeElementsArrayOfSize(0);
     expect(await screenshot("user")).toEqual({ width: 1280, height: 800 });
     await expect(heading()).toHaveText("User");
+  });
+
+  it("opens and closes the connected Lichess description with the keyboard", async () => {
+    const { ZOBRIST_TEST_DATA: data } = process.env;
+    if (!data) throw new Error("The window test needs its own data directory.");
+    const accounts = join(data, "io.github.echo8134.zobrist", "accounts.json");
+    await entry("Home").click();
+    writeFileSync(
+      accounts,
+      JSON.stringify({
+        lichess: {
+          id: "rookexample",
+          username: "RookExample",
+          token: "fixture-only-grant",
+        },
+      }),
+      { flag: "wx", mode: 0o600 },
+    );
+    try {
+      await entry("User").click();
+      const lichess = browser.$("main details");
+      const summary = lichess.$("summary");
+      const description = lichess.$("p");
+      await expect(summary).toHaveText(
+        expect.stringContaining("Connected as RookExample"),
+      );
+      await expect(lichess).not.toHaveAttribute("open");
+      await browser.execute(
+        `document.querySelector('nav [aria-label="Settings"]').focus()`,
+      );
+      nativeKey("tab");
+      await expect(summary).toBeFocused();
+      nativeKey("enter");
+      await expect(lichess).toHaveAttribute("open");
+      await expect(description).toBeDisplayed();
+      await expect(description).toHaveText(
+        "Download public games. Dates are in UTC. Overlapping downloads can add the same game twice.",
+      );
+      nativeKey("enter");
+      await expect(lichess).not.toHaveAttribute("open");
+      await expect(description).not.toBeDisplayed();
+    } finally {
+      rmSync(accounts);
+    }
   });
 
   it("shows on Settings the version that Rust answered", async () => {

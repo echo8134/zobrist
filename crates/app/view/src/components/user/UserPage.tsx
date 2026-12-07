@@ -104,26 +104,26 @@ export function UserPage({
           Connected accounts
         </h2>
         <div className={list}>
-          {account?.state === "Connected" ? (
-            <details className={provider}>
-              <summary className={row}>
-                {lichess}
-                <span className={status}>Connected as {account.name}</span>
-                <ChevronDown aria-hidden="true" className={chevron} />
-              </summary>
-              <p className={description}>
-                Download public games. Dates are in UTC. Overlapping downloads
-                can add the same game twice.
-              </p>
-              <LichessDownload
-                name={account.name}
-                writing={busy}
-                onGamesWritten={onGamesWritten}
-                onDisconnect={() => void change("Disconnect")}
-              />
-            </details>
-          ) : (
-            <div className={provider}>
+          <div className={provider}>
+            {account?.state === "Connected" ? (
+              <details>
+                <summary className={row}>
+                  {lichess}
+                  <span className={status}>Connected as {account.name}</span>
+                  <ChevronDown aria-hidden="true" className={chevron} />
+                </summary>
+                <p className={description}>
+                  Download public games. Dates are in UTC. Overlapping downloads
+                  can add the same game twice.
+                </p>
+                <LichessDownload
+                  name={account.name}
+                  writing={busy}
+                  onGamesWritten={onGamesWritten}
+                  onDisconnect={() => void change("Disconnect")}
+                />
+              </details>
+            ) : (
               <div className={row}>
                 {lichess}
                 <div className={connection}>
@@ -149,13 +149,13 @@ export function UserPage({
                   )}
                 </div>
               </div>
-              {message && (
-                <p role="alert" className={refusal}>
-                  {message}
-                </p>
-              )}
-            </div>
-          )}
+            )}
+            {message && (
+              <p role="alert" className={refusal}>
+                {message}
+              </p>
+            )}
+          </div>
           <div className={provider}>
             <div className={row}>
               <span className={piece}>

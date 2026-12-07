@@ -215,6 +215,32 @@ describe("connecting a Lichess account", () => {
     );
   });
 
+  it("shows a failed Disconnect beside the account that is still connected", async () => {
+    await visitPage(
+      work,
+      "User",
+      async (app) => {
+        const url = await openBrowser(app, work);
+        await fetch(
+          `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+        );
+        const summary = app.$("main summary");
+        await summary.click();
+        mkdirSync(join(directory(work), "accounts.tmp"));
+        await app.$("button=Disconnect").click();
+        await expect(summary).toHaveText(
+          expect.stringContaining("Connected as RookExample"),
+        );
+        const alert = app.$(
+          'section[aria-labelledby="chess-accounts"] [role="alert"]',
+        );
+        await expect(alert).toBeDisplayed();
+        await expect(alert).toHaveText("Is a directory (os error 21)");
+      },
+      env(),
+    );
+  });
+
   it("finishes an accepted callback when Cancel arrives during exchange", async () => {
     await visitPage(
       work,
