@@ -212,7 +212,7 @@ impl AccountConnection {
                 let address = attempt
                     .browser_address()
                     .map_err(|_| io::Error::other(DID_NOT_CONNECT))?;
-                open_browser(directory, address.as_str())?;
+                open_browser(address.as_str())?;
                 let control = attempt.control();
                 let directory = directory.to_owned();
                 let worker = std::thread::spawn(move || {
@@ -240,20 +240,17 @@ impl AccountConnection {
     }
 }
 
-#[cfg(not(feature = "webdriver"))]
-fn open_browser(_directory: &Path, address: &str) -> io::Result<()> {
+fn open_browser(address: &str) -> io::Result<()> {
+    #[cfg(feature = "webdriver")]
+    if let Some(directory) = std::env::var_os("ZOBRIST_TEST_BROWSER_DIR") {
+        use std::io::Write as _;
+        let mut browser = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(Path::new(&directory).join("browser-addresses"))?;
+        return writeln!(browser, "{address}");
+    }
     open::that_detached(address).map_err(|_| io::Error::other("Could not open the browser."))
-}
-
-#[cfg(feature = "webdriver")]
-fn open_browser(directory: &Path, address: &str) -> io::Result<()> {
-    use std::fs;
-    use std::io::Write as _;
-    let mut browser = fs::File::options()
-        .create(true)
-        .append(true)
-        .open(directory.join("browser-addresses"))?;
-    writeln!(browser, "{address}")
 }
 
 fn read(path: &Path) -> io::Result<Accounts> {

@@ -138,6 +138,14 @@ export function visitPage(
       await session.$("nav").$(`aria/${page}`).click();
       await visit(session, window);
     },
-    { ...env, XDG_CACHE_HOME: join(work, "cache") },
+    {
+      ...env,
+      XDG_CACHE_HOME: join(work, "cache"),
+      ZOBRIST_TEST_BROWSER_DIR: join(
+        work,
+        "data",
+        "io.github.echo8134.zobrist",
+      ),
+    },
   );
 }
