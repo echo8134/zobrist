@@ -1,41 +1,26 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BoardPage, type Boards } from "../board/BoardPage";
 import { boardSession } from "../board/boardSession";
-import { editSetup } from "../board/positionSetup";
-import { TabArea } from "../board/TabArea";
 import {
-  annotate,
   apply,
-  askForTool,
   type Change,
   closeOrAsk,
   closeTab,
-  goTo,
   openTab,
-  playMove,
-  type SaveTool,
   type Shown,
-  save,
-  setResult,
-  setShapes,
-  setTag,
   tabName,
 } from "../board/tabs";
-import type { App } from "../component";
-import {
-  type DroppedPaths,
-  fileOfThePage,
-  openPgnPath,
-  readFileAgain,
-} from "../FilesPage";
+import type { App, Notices } from "../component";
+import { components } from "../components/list";
 import { ask } from "../ipc";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
-import { PageArea } from "./PageArea";
+import { type Listed, PageArea } from "./PageArea";
 import { TopBar } from "./TopBar";
 
 declare global {
   interface WindowEventMap {
-    "zobrist-file-drop": CustomEvent<DroppedPaths>;
+    "zobrist-file-drop": CustomEvent<Notices["pathsDropped"]>;
   }
 }
 
@@ -62,12 +47,42 @@ export function Frame() {
     },
     [session],
   );
-  const app = useMemo<App>(
+  const { tell, listed } = useMemo(() => {
+    const heard: {
+      [Notice in keyof Notices]?: (detail: Notices[Notice]) => void;
+    } = {
+      gameFileChanged: (changed) =>
+        change({ type: "updateGameFile", ...changed }),
+    };
+    const openOnBoard: App["openOnBoard"] = ({ game, picture }) =>
+      change({ type: "openTab", game, picture });
+    const tell: App["tell"] = (notice, detail) => {
+      heard[notice]?.(detail);
+      for (const { component, app } of listed) {
+        component.hears?.[notice]?.(detail, app);
+      }
+    };
+    const listed: readonly Listed[] = components.map((entry) => ({
+      component: entry,
+      app: {
+        openOnBoard,
+        tell,
+        showPage: () => change({ type: "showPage", page: entry.name }),
+      },
+    }));
+    return { tell, listed };
+  }, [change]);
+  const boards = useMemo<Boards>(
     () => ({
-      openOnBoard: ({ game, picture }) =>
-        change({ type: "openTab", game, picture }),
+      change,
+      now: (game) => newest.current.tabs.find((each) => each.game === game),
+      saveTarget: () =>
+        listed
+          .find(({ component }) => component.saveTarget !== undefined)
+          ?.component.saveTarget?.(),
+      tell,
     }),
-    [change],
+    [change, listed, tell],
   );
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
@@ -93,11 +108,10 @@ export function Frame() {
       const focused = document.activeElement;
       if (focused instanceof HTMLElement) focused.blur();
     };
-    const onDrop = async (event: CustomEvent<DroppedPaths>) => {
+    const onDrop = async (event: CustomEvent<Notices["pathsDropped"]>) => {
       if (!(await restoring.current) || document.body.inert) return;
       leaveFocusedField();
-      change({ type: "showPage", page: "Files" });
-      await openPgnPath(event.detail);
+      tell("pathsDropped", event.detail);
     };
     const close = async () => {
       if (closing) {
@@ -136,7 +150,7 @@ export function Frame() {
       window.removeEventListener("zobrist-file-drop", onDrop);
       session.cancel();
     };
-  }, [change, restore, session]);
+  }, [change, restore, session, tell]);
 
   if (shown === undefined) {
     return (
@@ -156,14 +170,6 @@ export function Frame() {
   }
   const { tabs, page, shownTab, asksToClose } = shown;
   const tab = tabs.find(({ game }) => game === shownTab);
-
-  const tabNow = (game: number) =>
-    newest.current.tabs.find((each) => each.game === game);
-  const saveGame = async (game: number, tool: SaveTool) => {
-    if (await save(game, tool, fileOfThePage(), tabNow, change)) {
-      await readFileAgain();
-    }
-  };
 
   return (
     <div className={frame}>
@@ -198,7 +204,7 @@ export function Frame() {
         asksToClose={asksToClose}
         onOpenTab={() => openTab(change)}
         onShowTab={(game) => change({ type: "showTab", game })}
-        onCloseTab={(game) => closeOrAsk(game, tabNow, change)}
+        onCloseTab={(game) => closeOrAsk(game, boards.now, change)}
         onCloseWithoutSaving={(game) => closeTab(game, change)}
         onKeepTab={() => change({ type: "keepTab" })}
       />
@@ -208,26 +214,9 @@ export function Frame() {
         onChoose={(chosen) => change({ type: "showPage", page: chosen })}
       />
       {tab === undefined ? (
-        <PageArea page={page} change={change} app={app} />
+        <PageArea page={page} change={change} listed={listed} />
       ) : (
-        <TabArea
-          key={tab.game}
-          tab={tab}
-          change={change}
-          onEditSetup={(edit) => editSetup(tab.game, edit, tabNow, change)}
-          onTurnBoard={() => change({ type: "turnBoard", game: tab.game })}
-          onMove={(move) => playMove(tab.game, move, change)}
-          onGoTo={(place) => goTo(tab.game, place, change)}
-          onTool={(tool) => askForTool(tab.game, tool, change)}
-          onSave={(tool) => saveGame(tab.game, tool)}
-          onSetGameData={(gameData) =>
-            change({ type: "setGameData", game: tab.game, gameData })
-          }
-          onAnnotate={(annotation) => annotate(tab.game, annotation, change)}
-          onShapes={(shapes) => setShapes(tab.game, shapes, change)}
-          onSetTag={(tag, text) => setTag(tab, tag, text, change)}
-          onSetResult={(result) => setResult(tab.game, result, change)}
-        />
+        <BoardPage key={tab.game} tab={tab} boards={boards} />
       )}
     </div>
   );

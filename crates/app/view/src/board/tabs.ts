@@ -1,9 +1,9 @@
+import type { BoardPlace, Game } from "../component";
 import type { PageName } from "../components/list";
 import type { ChangedGameFile } from "../generated/ChangedGameFile";
 import type { EditableTag } from "../generated/EditableTag";
 import type { GameFileRefusal } from "../generated/GameFileRefusal";
 import type { GamePicture } from "../generated/GamePicture";
-import type { GameResult } from "../generated/GameResult";
 import type { MoveSymbol } from "../generated/MoveSymbol";
 import type { NotationMove } from "../generated/NotationMove";
 import type { PositionSymbol } from "../generated/PositionSymbol";
@@ -13,8 +13,6 @@ import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
 import type { Side } from "../generated/Side";
 import { answersOnTheirWay, ask } from "../ipc";
 import type { PositionSetup } from "./positionSetup";
-
-export type BoardPlace = Pick<GamePicture, "revision" | "place">;
 
 export function sameBoardPlace(left: BoardPlace, right: BoardPlace) {
   return (
@@ -85,7 +83,7 @@ export type Change =
       game: number;
       picture: GamePicture;
       saveWarning?: string | undefined;
-      from?: BoardPlace;
+      from?: BoardPlace | undefined;
     }
   | { type: "drawPlace"; game: number; picture: GamePicture }
   | ({ type: "updateGameFile" } & ChangedGameFile)
@@ -230,54 +228,28 @@ export async function openTab(change: (change: Change) => void) {
   change({ type: "openTab", game, picture });
 }
 
-/**
- * Opens a game of a PGN file in a tab, or shows the tab that holds it already. Tells whether
- * Rust opened the game.
- */
-export async function openGame(
-  path: string,
-  number: number,
+/** The game of a tab, as one render of the board page sees it. */
+export function gameOf(
+  { game, picture }: Pick<Tab, "game" | "picture">,
   change: (change: Change) => void,
-) {
-  const { answer } = await ask({ type: "OpenGame", path, number });
-  if (answer.type === "Refusal") {
-    return false;
-  }
-  change({ type: "openTab", game: answer.game, picture: answer.picture });
-  return true;
-}
-
-async function drawAnswer(
-  game: number,
-  answer: Promise<{ picture: GamePicture | null }>,
-  change: (change: Change) => void,
-  type: "drawPicture" | "drawPlace" = "drawPicture",
-) {
-  const { picture } = await answer;
-  if (picture !== null) {
-    change({ type, game, picture });
-  }
-}
-
-export function playMove(
-  game: number,
-  move: Move,
-  change: (change: Change) => void,
-) {
-  return drawAnswer(game, ask({ type: "PlayMove", game, ...move }), change);
-}
-
-export function goTo(
-  game: number,
-  place: number[],
-  change: (change: Change) => void,
-) {
-  return drawAnswer(
-    game,
-    ask({ type: "GoTo", game, place }),
-    change,
-    "drawPlace",
-  );
+): Game {
+  return {
+    id: game,
+    picture,
+    async edit(request) {
+      const answer = await ask({ ...request, game });
+      if (answer.picture !== null) {
+        change({
+          type: request.type === "GoTo" ? "drawPlace" : "drawPicture",
+          game,
+          picture: answer.picture,
+        });
+      }
+      return answer.picture;
+    },
+    draw: (drawn, from) =>
+      change({ type: "drawPicture", game, picture: drawn, from }),
+  };
 }
 
 export type NotationTool =
@@ -286,14 +258,6 @@ export type NotationTool =
   | "PromoteVariation"
   | "DeleteVariation"
   | "DeleteRest";
-
-export function askForTool(
-  game: number,
-  tool: NotationTool,
-  change: (change: Change) => void,
-) {
-  return drawAnswer(game, ask({ type: tool, game }), change);
-}
 
 export function toolForKey({
   key,
@@ -353,54 +317,15 @@ export type Annotation =
   | { type: "SetMoveSymbol"; symbol: MoveSymbol | null }
   | { type: "SetPositionSymbol"; symbol: PositionSymbol | null };
 
-export function annotate(
-  game: number,
-  annotation: Annotation,
-  change: (change: Change) => void,
-) {
-  return drawAnswer(game, ask({ ...annotation, game }), change);
-}
-
-/** Sends all shapes that the board shows at the current place and draws the answer. */
-export async function setShapes(
-  game: number,
-  shapes: Shapes,
-  change: (change: Change) => void,
-) {
-  const { picture } = await ask({ type: "SetShapes", game, ...shapes });
-  if (picture !== null) {
-    change({ type: "drawPicture", game, picture });
-  }
-}
-
 /**
  * Sends the text of one field of the game data and draws the answer. Tells whether Rust took
  * the text. A text that Rust refused leaves the tag of the picture as it was.
  */
-export async function setTag(
-  tab: Tab,
-  tag: EditableTag,
-  text: string,
-  change: (change: Change) => void,
-) {
-  const { game } = tab;
-  const { picture } = await ask({ type: "SetTag", game, tag, text });
-  if (picture === null) {
-    return true;
-  }
-  change({ type: "drawPicture", game, picture });
-  return tagValue(picture, tag) !== tagValue(tab.picture, tag);
-}
-
-export async function setResult(
-  game: number,
-  result: GameResult,
-  change: (change: Change) => void,
-) {
-  const { picture } = await ask({ type: "SetResult", game, result });
-  if (picture !== null) {
-    change({ type: "drawPicture", game, picture });
-  }
+export async function setTag(game: Game, tag: EditableTag, text: string) {
+  const picture = await game.edit({ type: "SetTag", tag, text });
+  return (
+    picture === null || tagValue(picture, tag) !== tagValue(game.picture, tag)
+  );
 }
 
 export type SaveTool = "Save" | "SaveAsNewGame" | "ConfirmSave";

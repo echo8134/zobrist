@@ -1,17 +1,73 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import type { ChangedGameFile } from "./generated/ChangedGameFile";
+import type { DesktopRequest } from "./generated/DesktopRequest";
 import type { GamePicture } from "./generated/GamePicture";
+import type { Response } from "./generated/Response";
 
 /** One topic of the app. It offers faces. The frame decides where a face stands and whether it shows. */
 export type Component = {
   /** Unique. The label in the icon bar and the heading of the page. */
   name: string;
   page: Page;
+  /** A section on Home, in the order of the list. */
+  home?: (props: { app: PageApp }) => ReactNode;
+  /** What the component does when a fact is told. It runs also while no face of the component is shown. */
+  hears?: {
+    [Notice in keyof Notices]?: (detail: Notices[Notice], app: PageApp) => void;
+  };
+  /** The PGN file that takes a game without a file. At most one component answers. */
+  saveTarget?: () => string | undefined;
 };
 
-type Page = { icon: LucideIcon; view: (props: { app: App }) => ReactNode };
+type Page = { icon: LucideIcon; view: (props: { app: PageApp }) => ReactNode };
+
+/** The game on the board as one render of a face sees it. */
+export type Game = {
+  id: number;
+  /** The whole game as Rust last answered. */
+  picture: GamePicture;
+  /**
+   * Sends one edit or one walk to Rust and draws the picture of the answer. Resolves to that
+   * picture, or to null when Rust answered none. A walk keeps the line of a refused save, and
+   * an edit clears it.
+   */
+  edit(request: GameEdit): Promise<GamePicture | null>;
+  /** Draws a picture that Rust answered to a request of the component's own. With `from`, only while the board still stands there. */
+  draw(picture: GamePicture, from?: BoardPlace): void;
+};
+
+type AskedOfGame = Extract<DesktopRequest, { game: number }>;
+/** Every request about one game that Rust answers with the new picture, without the game. */
+export type GameEdit = {
+  [Type in AskedOfGame["type"]]: Extract<Response, { type: Type }> extends {
+    picture: GamePicture | null;
+  }
+    ? Omit<Extract<AskedOfGame, { type: Type }>, "game">
+    : never;
+}[AskedOfGame["type"]];
+
+/** Where the board stands: the revision of the game and the place in it. */
+export type BoardPlace = Pick<GamePicture, "revision" | "place">;
 
 export type App = {
   /** Puts a game that Rust opened on a board and shows that board. */
   openOnBoard(opened: { game: number; picture: GamePicture }): void;
+  /** Tells a fact to the frame and to every component that hears it. */
+  tell<Notice extends keyof Notices>(
+    notice: Notice,
+    detail: Notices[Notice],
+  ): void;
+};
+/** Only a component with a page can show a page, and only its own. */
+export type PageApp = App & { showPage(): void };
+
+/** The facts that cross components. A component never calls another one. */
+export type Notices = {
+  /** Games were written into this PGN file. */
+  gamesWritten: { path: string };
+  /** A game of a file moved in its file or left it. */
+  gameFileChanged: ChangedGameFile;
+  /** The player dropped paths on the window. */
+  pathsDropped: { paths: string[] };
 };
