@@ -129,8 +129,10 @@ export function PositionPanel({
   tab,
   change,
   onEditSetup,
+  draw,
 }: Props & {
   onEditSetup: (edit: SetupEdit) => void;
+  draw: Game["draw"];
 }) {
   const { game, panel } = tab;
   const setPanel = (next: PositionPanelState | undefined) =>
