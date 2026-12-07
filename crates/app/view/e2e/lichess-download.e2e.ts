@@ -21,7 +21,9 @@ const january =
   "/api/games/user/RookExample?since=1767225600000&until=1769904000000&pgnInJson=true";
 
 async function connectForDownload(app: WebdriverIO.Browser, work: string) {
-  await app.$("button=Connect").click();
+  const connect = app.$("button=Connect");
+  await expect(connect).toBeEnabled();
+  await connect.click();
   await expect(app.$("button=Cancel")).toBeDisplayed();
   const address = new URL(
     readFileSync(
