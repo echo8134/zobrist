@@ -36,6 +36,17 @@ const tab = (positionFromLeft: number) =>
 const tabNames = () =>
   browser.$$('header [role="tab"]').map((each) => each.getText());
 
+async function tabTo(button: ReturnType<typeof browser.$>) {
+  await browser.waitUntil(
+    async () => {
+      if (await button.isFocused()) return true;
+      nativeKey("tab");
+      return false;
+    },
+    { interval: 50 },
+  );
+}
+
 /** The text that the choice shows. The test code has no types of the window. */
 async function chosenResult() {
   const text: unknown = await browser.execute(`
@@ -103,6 +114,24 @@ describe("the data of a game", () => {
     await browser.$("header").$("aria/New board").click();
     await expect(board()).toExist();
   });
+
+  for (const dismiss of ["Escape", "Close"]) {
+    it(`returns focus to Show the game data after ${dismiss}`, async () => {
+      await tabTo(showData());
+      nativeKey("enter");
+      await expect(browser.$("dialog:modal h2")).toHaveText("Game data");
+
+      if (dismiss === "Escape") {
+        nativeKey("escape");
+      } else {
+        await tabTo(closeButton());
+        nativeKey("enter");
+      }
+
+      await expect(form()).not.toExist();
+      await expect(showData()).toBeFocused();
+    });
+  }
 
   it("opens the empty game data in an editing dialog", async () => {
     expect(await form().isDisplayed()).toBe(false);

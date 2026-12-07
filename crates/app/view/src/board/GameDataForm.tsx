@@ -64,7 +64,9 @@ export function GameDataForm({
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    dialogRef.current?.showModal();
+    const element = dialogRef.current;
+    element?.showModal();
+    return () => element?.close();
   }, []);
 
   return (
