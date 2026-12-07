@@ -8,6 +8,7 @@ keys = {
     "escape": (b"Escape",),
     "enter": (b"Return",),
     "tab": (b"Tab",),
+    "shift-tab": (b"Shift_L", b"Tab"),
     "copy-selection": (b"Control_L", b"c"),
     "paste": (b"Control_L", b"v"),
 }[sys.argv[1]]

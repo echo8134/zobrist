@@ -24,6 +24,47 @@ export function Menu({
   const menu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => menu.current?.focus(), []);
 
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (element === null) return;
+    const handleKey = (event: KeyboardEvent) => {
+      switch (event.key) {
+        case "Escape":
+          onClose();
+          break;
+        case "ArrowDown":
+        case "ArrowUp": {
+          const enabled = Array.from(
+            element.querySelectorAll<HTMLButtonElement>("button:enabled"),
+          );
+          const focused = document.activeElement;
+          const current =
+            focused instanceof HTMLButtonElement
+              ? enabled.indexOf(focused)
+              : -1;
+          const next =
+            event.key === "ArrowDown"
+              ? (enabled[current + 1] ?? enabled[0])
+              : (enabled[current - 1] ?? enabled.at(-1));
+          next?.focus();
+          break;
+        }
+        case "ArrowLeft":
+        case "ArrowRight":
+        case "Home":
+        case "End":
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // A disabled menu item can lose focus. Capture these keys before the board sees them.
+    document.addEventListener("keydown", handleKey, true);
+    return () => document.removeEventListener("keydown", handleKey, true);
+  }, [onClose]);
+
   return (
     <div
       ref={menu}
@@ -31,29 +72,6 @@ export function Menu({
       aria-label={name}
       tabIndex={-1}
       className={menuList}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose();
-        }
-        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-        event.preventDefault();
-        event.stopPropagation();
-        const enabled = Array.from(
-          event.currentTarget.querySelectorAll<HTMLButtonElement>(
-            "button:enabled",
-          ),
-        );
-        const focused = document.activeElement;
-        const current =
-          focused instanceof HTMLButtonElement ? enabled.indexOf(focused) : -1;
-        const next =
-          event.key === "ArrowDown"
-            ? (enabled[current + 1] ?? enabled[0])
-            : (enabled[current - 1] ?? enabled.at(-1));
-        next?.focus();
-      }}
     >
       {entries.map((entry) => {
         if ("separator" in entry) {

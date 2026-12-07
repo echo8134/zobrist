@@ -245,6 +245,64 @@ describe("the board menus", () => {
   );
 
   onNewBoard(
+    "closes Edit on Escape after Ctrl+Z disables the focused Undo entry",
+    async (app) => {
+      await play(app, "e2", "e4", "e4");
+      const edit = app.$("main").$("button=Edit");
+      await edit.click();
+      await app.keys("ArrowDown");
+      const undo = menu(app).$("aria/Undo");
+      await expect(undo).toBeFocused();
+      await app.keys(["Control", "z"]);
+      await expect(undo).toBeDisabled();
+      await expect(app.$$("main aside ol li")).toBeElementsArrayOfSize(0);
+      nativeKey("escape");
+      await expect(edit).toHaveAttribute("aria-expanded", "false");
+    },
+  );
+
+  onNewBoard(
+    "closes Edit on Escape after Shift+Tab focuses its title",
+    async (app) => {
+      const edit = app.$("main").$("button=Edit");
+      await edit.click();
+      nativeKey("shift-tab");
+      await expect(edit).toBeFocused();
+      await expect(edit).toHaveAttribute("aria-expanded", "true");
+      nativeKey("escape");
+      await expect(edit).toHaveAttribute("aria-expanded", "false");
+    },
+  );
+
+  for (const key of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
+    onNewBoard(
+      `keeps the e5 position when pressing ${key} in Edit`,
+      async (app) => {
+        await play(app, "e2", "e4", "e4");
+        await play(app, "e7", "e5", "e5");
+        await play(app, "g1", "f3", "Nf3");
+        const notation = app.$("main aside ol");
+        await notation.$("button=e5").click();
+        await expect(notation.$("button=e5")).toHaveAttribute(
+          "aria-current",
+          "true",
+        );
+        const edit = app.$("main").$("button=Edit");
+        await edit.click();
+        await app.keys("ArrowDown");
+        await expect(menu(app).$("aria/Undo")).toBeFocused();
+        await app.keys(key);
+        await expect(edit).toHaveAttribute("aria-expanded", "true");
+        expect(
+          await notation
+            .$$('[aria-current="true"]')
+            .map((move) => move.getText()),
+        ).toEqual(["e5"]);
+      },
+    );
+  }
+
+  onNewBoard(
     "puts the tablebase last in the column, below the comments",
     async (app) => {
       const tablebase = app.$(

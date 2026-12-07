@@ -2,6 +2,8 @@
   grid-area: area;
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--notation-area-width);
+  /* Without this the row of the frame grows with a long notation and pushes the board out of
+     the window. */
   min-height: 0;
 }
 
