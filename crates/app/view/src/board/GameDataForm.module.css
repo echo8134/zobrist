@@ -1,10 +1,29 @@
+.dialog {
+  width: min(var(--dialog-width), 90vw);
+  padding: 0;
+  border: 1px solid var(--game-data-line-color);
+  border-radius: var(--entry-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+}
+
+.dialog::backdrop {
+  background: color-mix(in srgb, var(--text-color) 25%, transparent);
+}
+
+.heading {
+  margin: 0;
+  padding: var(--game-data-padding);
+  padding-bottom: 0;
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
 .form {
   display: grid;
-  flex: none;
   grid-template-columns: 1fr 1fr;
   gap: var(--game-data-gap);
   padding: var(--game-data-padding);
-  border-bottom: 1px solid var(--game-data-line-color);
 }
 
 .actions {

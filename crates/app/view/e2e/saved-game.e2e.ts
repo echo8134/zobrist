@@ -33,7 +33,7 @@ const closeButton = (positionFromLeft: number) =>
   );
 const tool = (name: string) => browser.$("main aside").$(`aria/${name}`);
 const refusedSave = () => browser.$('main aside [role="alert"]');
-const form = () => browser.$("main aside form");
+const form = () => browser.$("dialog:modal form");
 const confirmSave = () => form().$("aria/Save").click();
 const commentField = () => browser.$("main aside").$("aria/Comment");
 
@@ -89,7 +89,7 @@ async function listedGames() {
 /** The text of every field of the form and of its choice. */
 async function shownData() {
   const result: unknown = await browser.execute(`
-    return document.querySelector("main aside form select").selectedOptions[0].textContent;
+    return document.querySelector("dialog:modal form select").selectedOptions[0].textContent;
   `);
   const texts: Record<string, unknown> = { Result: result };
   for (const name of ["White", "Black", "Event", "Site", "Date", "Round"]) {
@@ -229,7 +229,7 @@ describe("the games of a file in tabs", () => {
       Round: "2",
       Result: "0-1",
     });
-    await tool("Hide the game data").click();
+    await form().$("button=Close").click();
     expect(await tool("Save").isEnabled()).toBe(false);
     expect(await tool("Save as new game").isEnabled()).toBe(true);
   });
@@ -305,6 +305,7 @@ describe("the games of a file in tabs", () => {
     );
     await expect(dot(2)).not.toExist();
 
+    await form().$("button=Close").click();
     await showFilesPage();
     expect(await listedGames()).toEqual([
       ["1", "Alpha", "Beta", "1-0", "2024.01.01", "Example"],
@@ -448,17 +449,16 @@ describe("the games of a file in tabs", () => {
     await tab(1).click();
     await expect(tab(1)).toHaveAttribute("aria-selected", "true");
     await expect(dot(1)).not.toExist();
+    await tool("Show the game data").click();
     await form().$("aria/Site").setValue("Amsterdam");
 
-    // The field sends its text when the mouse goes down on the close button. The driver of
-    // the test is too slow to click before Rust answers that text, so the script does both
-    // in one go.
+    // Send the field and close the tab before Rust can answer its edit.
     await browser.execute(`
-      const close = document.querySelector(
-        'header [role="tablist"] > :nth-child(1) > [aria-label^="Close "]',
-      );
-      close.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      close.click();
+      document.querySelector("dialog:modal form button").click();
+      return Promise.resolve().then(() => {
+        if (document.querySelector("dialog:modal")) throw Error("Game data is still open");
+        document.querySelector('header [role="tablist"] > :nth-child(1) > [aria-label^="Close "]').click();
+      });
     `);
 
     await expect(tab(1)).toHaveText("Close without saving?");

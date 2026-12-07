@@ -77,9 +77,8 @@ function firstHistoryFolder(work: string) {
 }
 
 async function editWhite(session: WebdriverIO.Browser, name: string) {
-  const form = session.$("main aside form");
-  if (!(await form.isDisplayed()))
-    await session.$("main aside").$("aria/Show the game data").click();
+  const form = session.$("dialog:modal form");
+  await session.$("main aside").$("aria/Show the game data").click();
   await form.$("aria/White").setValue(name);
   await session.keys("Enter");
   await expect(session.$('header [aria-selected="true"] span:empty')).toExist();
@@ -89,7 +88,7 @@ async function appendGame(session: WebdriverIO.Browser, name: string) {
   await session.$("header").$("aria/New board").click();
   await editWhite(session, name);
   await session.keys(["Control", "s"]);
-  await session.$("main aside form").$("aria/Save").click();
+  await session.$("dialog:modal form").$("aria/Save").click();
   await expect(
     session.$('header [aria-selected="true"] span:empty'),
   ).not.toExist();
@@ -101,6 +100,7 @@ async function replaceGame(session: WebdriverIO.Browser, name: string) {
   await expect(
     session.$('header [aria-selected="true"] span:empty'),
   ).not.toExist();
+  await dialog(session).$("button=Close").click();
 }
 
 async function restore(session: WebdriverIO.Browser, number: number) {
@@ -223,10 +223,11 @@ describe("earlier PGN states", function () {
       await tab.click();
       await editWhite(session, "22");
       await session.keys(["Control", "s"]);
-      await expect(session.$('main aside [role="alert"]')).toHaveText(
+      await expect(dialog(session).$('[role="alert"]')).toHaveText(
         "The file changed since this game was opened. Save it as a new game.",
       );
       expect(contents(path)).toBe(game("01"));
+      await dialog(session).$("button=Close").click();
       await showHistory(session);
       await checkStateNumbers(session, afterRestore);
       await restore(session, 22);
@@ -253,7 +254,7 @@ describe("earlier PGN states", function () {
         });
         const started = performance.now();
         await session.keys(["Control", "s"]);
-        await expect(session.$('main aside [role="alert"]')).toHaveText(
+        await expect(dialog(session).$('[role="alert"]')).toHaveText(
           "Another change to this file is still running. Try again.",
           { wait: 8_000 },
         );
@@ -265,6 +266,7 @@ describe("earlier PGN states", function () {
           session.$('header [aria-selected="true"] span:empty'),
         ).toExist();
 
+        await dialog(session).$("button=Close").click();
         await session.$("nav").$("aria/Files").click();
         await selectFile(session, other, "New");
         await appendGame(session, "Cy");

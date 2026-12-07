@@ -292,7 +292,7 @@ describe("deleting one PGN game on Files", function () {
       );
       await session.$("main").$("button=Cancel").click();
       await session.$("main aside").$("aria/Save as new game").click();
-      await session.$("main aside form").$("aria/Save").click();
+      await session.$("dialog:modal form").$("aria/Save").click();
       await expect(
         session.$('header [aria-selected="true"] span:empty'),
       ).not.toExist();

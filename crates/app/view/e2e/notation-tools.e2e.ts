@@ -77,7 +77,7 @@ describe("the tools above the notation", () => {
     await expect(board()).toExist();
   });
 
-  it("shows seven dim tools and the game data toggle above a new game", async () => {
+  it("shows seven dim tools and the game data button above a new game", async () => {
     expect(
       await browser
         .$$("main aside > div:first-child button")
@@ -163,7 +163,7 @@ describe("the tools above the notation", () => {
   it("makes the variation of the current move the line", async () => {
     await playMoves("g1f3");
     await expect(board().$("piece.anim")).not.toExist();
-    expect(await browser.$("main aside form").isDisplayed()).toBe(false);
+    expect(await browser.$("dialog:modal form").isDisplayed()).toBe(false);
     const mainLine = await browser.saveScreenshot(
       `${screenshots}/notation.png`,
     );

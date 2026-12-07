@@ -247,7 +247,7 @@ describe("the page Files", () => {
     const path = `${folder}/test.pgn`;
     const files = () => browser.$("nav").$("aria/Files").click();
     const tool = (name: string) => browser.$("main aside").$(`aria/${name}`);
-    const form = () => browser.$("main aside form");
+    const form = () => browser.$("dialog:modal form");
     await files();
     await expect(button("New PGN…")).toBeDisplayed();
     await pick("Folder", folder);
@@ -269,6 +269,7 @@ describe("the page Files", () => {
     await tool("Show the game data").click();
     await form().$("aria/White").setValue("Alpha");
     await browser.keys("Enter");
+    await form().$("button=Close").click();
     await tool("Save").click();
     await form().$("aria/Save").click();
     await expect(browser.$('header [role="tab"] span:empty')).not.toExist();
@@ -288,6 +289,7 @@ describe("the page Files", () => {
     await browser.keys(["Control", "s"]);
     await expect(browser.$('header [role="tab"]')).toHaveText("Alpha - Beta");
     await expect(browser.$('header [role="tab"] span:empty')).not.toExist();
+    await form().$("button=Close").click();
     await files();
     await expect(count("1 game")).toBeDisplayed();
     await expect(list().$("td=Beta")).toBeDisplayed();

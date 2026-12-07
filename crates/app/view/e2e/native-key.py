@@ -5,6 +5,7 @@ import sys
 
 
 keys = {
+    "escape": (b"Escape",),
     "enter": (b"Return",),
     "tab": (b"Tab",),
     "copy-selection": (b"Control_L", b"c"),

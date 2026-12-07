@@ -1,5 +1,11 @@
 import { ChevronDown } from "lucide-react";
-import { useId, useLayoutEffect, useState } from "react";
+import {
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { isSaveKey } from "../component";
 import type { EditableTag } from "../generated/EditableTag";
 import type { GamePicture } from "../generated/GamePicture";
@@ -7,8 +13,18 @@ import type { GameResult } from "../generated/GameResult";
 import styles from "./GameDataForm.module.css";
 import { type Tab, tagValue } from "./tabs";
 
-const { form, field, fieldName, control, refused, hint, choice, actions } =
-  styles;
+const {
+  dialog,
+  heading,
+  form,
+  field,
+  fieldName,
+  control,
+  refused,
+  hint,
+  choice,
+  actions,
+} = styles;
 
 /** The fields in the order of the form, two in a row. */
 const fields = ["White", "Black", "Event", "Site", "Date", "Round"] as const;
@@ -25,112 +41,103 @@ const refusedDate =
 const refusedText = "This text cannot be written into a game file.";
 
 type Props = {
-  mode: Tab["gameData"];
+  mode: Exclude<Tab["gameData"], "closed">;
+  children: ReactNode;
   picture: GamePicture;
   /** Sends the text of a field and tells whether Rust took it. */
   onSetTag: (tag: EditableTag, text: string) => Promise<boolean>;
   onSetResult: (result: GameResult) => void;
   onSave: () => void;
-  onCancel: () => void;
+  onClose: () => void;
 };
 
 export function GameDataForm({
   mode,
+  children,
   picture,
   onSetTag,
   onSetResult,
   onSave,
-  onCancel,
+  onClose,
 }: Props) {
   const resultId = useId();
+  const headingId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    if (mode !== "openToSave") {
-      return;
-    }
-    const act = (event: KeyboardEvent) => {
-      const target = event.target;
-      const inField =
-        target instanceof HTMLElement &&
-        (target.matches("input, textarea, select") || target.isContentEditable);
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (inField) {
-          target.blur();
-        }
-        onCancel();
-      } else if (event.key === "Enter" && target === document.body) {
-        event.preventDefault();
-        onSave();
-      }
-    };
-    // Escape must also reach the form while a field keeps other keys to itself.
-    document.addEventListener("keydown", act, true);
-    return () => document.removeEventListener("keydown", act, true);
-  }, [mode, onSave, onCancel]);
-
-  if (mode === "closed") {
-    return null;
-  }
+    dialogRef.current?.showModal();
+  }, []);
 
   return (
-    <form
-      className={form}
-      aria-label="Game data"
-      onSubmit={(event) => event.preventDefault()}
-      // A key that is pressed in the form belongs to the form. It does not reach the keys
-      // that walk through the game or change it. Only the key of Save goes on to the tab.
-      onKeyDown={(event) => {
-        if (!isSaveKey(event)) {
-          event.stopPropagation();
-        }
+    <dialog
+      className={dialog}
+      ref={dialogRef}
+      aria-labelledby={headingId}
+      onCancel={(event) => {
+        event.preventDefault();
+        const focused = document.activeElement;
+        if (focused instanceof HTMLInputElement) focused.blur();
+        onClose();
       }}
     >
-      {fields.map((name) => (
-        <Field
-          key={name}
-          name={name}
-          value={tagValue(picture, name)}
-          onSend={(text) => onSetTag(name, text)}
-        />
-      ))}
-      <div className={field}>
-        <label className={fieldName} htmlFor={resultId}>
-          Result
-        </label>
-        <div className={choice}>
-          <select
-            id={resultId}
-            className={control}
-            value={picture.result}
-            onChange={(event) => {
-              const chosen = results.find(
-                ({ result }) => result === event.target.value,
-              );
-              if (chosen !== undefined) {
-                onSetResult(chosen.result);
-              }
-            }}
-          >
-            {results.map(({ result, text }) => (
-              <option key={result} value={result}>
-                {text}
-              </option>
-            ))}
-          </select>
-          <ChevronDown aria-hidden="true" />
+      <h2 className={heading} id={headingId}>
+        {mode === "openToSave" ? "Save game" : "Game data"}
+      </h2>
+      {children}
+      <form
+        className={form}
+        aria-label="Game data"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (mode === "openToSave") onSave();
+        }}
+      >
+        {fields.map((name) => (
+          <Field
+            key={name}
+            name={name}
+            value={tagValue(picture, name)}
+            onSend={(text) => onSetTag(name, text)}
+          />
+        ))}
+        <div className={field}>
+          <label className={fieldName} htmlFor={resultId}>
+            Result
+          </label>
+          <div className={choice}>
+            <select
+              id={resultId}
+              className={control}
+              value={picture.result}
+              onChange={(event) => {
+                const chosen = results.find(
+                  ({ result }) => result === event.target.value,
+                );
+                if (chosen !== undefined) {
+                  onSetResult(chosen.result);
+                }
+              }}
+            >
+              {results.map(({ result, text }) => (
+                <option key={result} value={result}>
+                  {text}
+                </option>
+              ))}
+            </select>
+            <ChevronDown aria-hidden="true" />
+          </div>
         </div>
-      </div>
-      {mode === "openToSave" && (
         <div className={actions}>
-          <button className="actionButton" type="button" onClick={onSave}>
-            Save
-          </button>
-          <button className="actionButton" type="button" onClick={onCancel}>
-            Cancel
+          {mode === "openToSave" && (
+            <button className="actionButton" type="submit">
+              Save
+            </button>
+          )}
+          <button className="actionButton" type="button" onClick={onClose}>
+            {mode === "openToSave" ? "Cancel" : "Close"}
           </button>
         </div>
-      )}
-    </form>
+      </form>
+    </dialog>
   );
 }
 

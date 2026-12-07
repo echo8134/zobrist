@@ -1,7 +1,16 @@
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
+import { drawnBoard } from "./board";
 import { pick } from "./file-picker";
+import { nativeKey } from "./native-key";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -13,9 +22,9 @@ const names = ["White", "Black", "Event", "Site", "Date", "Round"] as const;
 type Name = (typeof names)[number];
 
 const board = () => browser.$("main cg-board");
-const form = () => browser.$("main aside form");
+const form = () => browser.$("dialog:modal form");
 const showData = () => browser.$("aria/Show the game data");
-const hideData = () => browser.$("aria/Hide the game data");
+const closeButton = () => form().$("button=Close");
 const saveButton = () => form().$("aria/Save");
 const cancelButton = () => form().$("aria/Cancel");
 const field = (name: Name) => form().$(`aria/${name}`);
@@ -30,7 +39,7 @@ const tabNames = () =>
 /** The text that the choice shows. The test code has no types of the window. */
 async function chosenResult() {
   const text: unknown = await browser.execute(`
-    return document.querySelector("main aside form select").selectedOptions[0].textContent;
+    return document.querySelector("dialog:modal form select").selectedOptions[0].textContent;
   `);
   return text;
 }
@@ -47,12 +56,6 @@ async function shownData() {
 async function typeAndPressEnter(name: Name, text: string) {
   await field(name).setValue(text);
   await browser.keys("Enter");
-}
-
-/** A click on an empty square, which moves no piece. */
-async function clickOnTheBoard() {
-  const squareSide = (await board().getSize("width")) / 8;
-  await board().click({ x: 0.5 * squareSide, y: -0.5 * squareSide });
 }
 
 async function clickSquare(square: string) {
@@ -80,7 +83,7 @@ async function playMove(from: string, to: string) {
  */
 async function choose(result: string) {
   await browser.execute(`
-    const choice = document.querySelector("main aside form select");
+    const choice = document.querySelector("dialog:modal form select");
     choice.value = [...choice.options].find((option) => option.textContent === "${result}").value;
     choice.dispatchEvent(new Event("change", { bubbles: true }));
   `);
@@ -101,9 +104,9 @@ describe("the data of a game", () => {
     await expect(board()).toExist();
   });
 
-  it("opens the empty game data above the notation", async () => {
+  it("opens the empty game data in an editing dialog", async () => {
     expect(await form().isDisplayed()).toBe(false);
-    await expect(showData()).toHaveAttribute("aria-pressed", "false");
+    expect(await showData().getAttribute("aria-pressed")).toBeNull();
     await expect(browser.$("main aside div:has(> ol)")).toBeDisplayed();
     await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(0);
     await expect(browser.$("aria/Comment")).toBeDisplayed();
@@ -111,7 +114,7 @@ describe("the data of a game", () => {
     await showData().click();
 
     await expect(form()).toBeDisplayed();
-    await expect(hideData()).toHaveAttribute("aria-pressed", "true");
+    expect(await showData().getAttribute("aria-pressed")).toBeNull();
     expect(await saveButton().isDisplayed()).toBe(false);
     expect(await cancelButton().isDisplayed()).toBe(false);
     expect(await shownData()).toEqual({
@@ -129,14 +132,23 @@ describe("the data of a game", () => {
         .map((name) => name.getText()),
     ).toEqual(["White", "Black", "Event", "Site", "Date", "Round", "Result"]);
 
-    // The notation area is 320 px wide with a line of 1 px at its left. The form stands
-    // under the top bar and the row of buttons, which are 40 px high each.
-    expect(await form().getLocation()).toEqual({ x: 1280 - 319, y: 40 + 40 });
-    expect(await form().getSize("width")).toBe(319);
+    const dialog = browser.$("dialog:modal");
+    await expect(dialog.$("h2")).toHaveText("Game data");
+    expect(await dialog.getComputedLabel()).toBe("Game data");
+    expect(await dialog.$$("button").map((button) => button.getText())).toEqual(
+      ["Close"],
+    );
+    const heading = dialog.$("h2");
+    const location = await form().getLocation();
+    expect(location).toEqual({
+      x: (1280 - 480) / 2 + 1,
+      y: (await heading.getLocation("y")) + (await heading.getSize("height")),
+    });
+    expect(await form().getSize("width")).toBe(478);
     const whiteName = form().$("label=White");
     expect(await whiteName.getLocation()).toEqual({
-      x: 961 + 16,
-      y: 40 + 40 + 12,
+      x: location.x + 16,
+      y: location.y + 12,
     });
     expect((await whiteName.getCSSProperty("font-size")).value).toBe("11px");
     expect((await whiteName.getCSSProperty("color")).parsed.hex).toBe(
@@ -144,7 +156,7 @@ describe("the data of a game", () => {
     );
     const white = await field("White").getLocation();
     const whiteSize = await field("White").getSize();
-    expect(whiteSize).toEqual({ width: (319 - 2 * 16 - 8) / 2, height: 28 });
+    expect(whiteSize).toEqual({ width: (478 - 2 * 16 - 8) / 2, height: 28 });
     const nameBottom =
       (await whiteName.getLocation("y")) + (await whiteName.getSize("height"));
     expect(white.y - nameBottom).toBeCloseTo(2);
@@ -156,12 +168,12 @@ describe("the data of a game", () => {
     expect(await choice().getSize()).toEqual(whiteSize);
     expect(await lineColor("White")).toBe("#e2e2e2");
     expect(
-      (await form().getCSSProperty("border-bottom-color")).parsed.hex,
+      (await dialog.getCSSProperty("border-bottom-color")).parsed.hex,
     ).toBe("#e6e6e6");
     const formBottom =
       (await form().getLocation("y")) + (await form().getSize("height"));
-    const resultBottom = (await choice().getLocation("y")) + 28;
-    expect(formBottom - resultBottom).toBeCloseTo(12 + 1);
+    const lastButtonBottom = (await closeButton().getLocation("y")) + 28;
+    expect(formBottom - lastButtonBottom).toBeCloseTo(12);
   });
 
   it("names the tab after both players as soon as both are set", async () => {
@@ -170,11 +182,11 @@ describe("the data of a game", () => {
     expect(await tabNames()).toEqual(["New game"]);
 
     await field("Black").setValue("Beta");
-    await clickOnTheBoard();
+    await field("Event").click();
     await expect(tab(1)).toHaveText("Alpha - Beta");
     await expect(browser.$("header").$("aria/Close Alpha - Beta")).toExist();
 
-    await hideData().click();
+    await closeButton().click();
     expect(await form().isDisplayed()).toBe(false);
     await expect(tab(1)).toHaveText("Alpha - Beta");
     await showData().click();
@@ -183,14 +195,15 @@ describe("the data of a game", () => {
   });
 
   it("keeps a date that Rust refuses, marks its field, and says how to write it", async () => {
-    await typeAndPressEnter("Date", "26.11.2026");
+    await field("Date").setValue("abc");
+    await field("Round").click();
 
     await expect(field("Date")).toHaveAttribute("aria-invalid", "true");
     const hint = await hintOf("Date");
     await expect(hint).toHaveText(
       "Write the date as 2026.11.26. Use ?? for a part that is unknown.",
     );
-    await expect(field("Date")).toHaveValue("26.11.2026");
+    await expect(field("Date")).toHaveValue("abc");
     expect(await lineColor("Date")).toBe("#b3261e");
     expect((await hint.getCSSProperty("font-size")).value).toBe("11px");
     expect((await hint.getCSSProperty("color")).parsed.hex).toBe("#b3261e");
@@ -198,6 +211,12 @@ describe("the data of a game", () => {
     expect(await hint.getLocation("x")).toBe(date.x);
     expect((await hint.getLocation("y")) - (date.y + 28)).toBeCloseTo(2);
 
+    await typeAndPressEnter("Date", "26.11.2026");
+    await expect(field("Date")).toHaveValue("26.11.2026");
+    await expect(field("Date")).toHaveAttribute("aria-invalid", "true");
+    await expect(await hintOf("Date")).toHaveText(
+      "Write the date as 2026.11.26. Use ?? for a part that is unknown.",
+    );
     await typeAndPressEnter("Date", "2026.11.26");
 
     await expect(field("Date")).toHaveAttribute("aria-invalid", "false");
@@ -211,7 +230,7 @@ describe("the data of a game", () => {
     await expect(field("Event")).toHaveValue("Club match");
     await typeAndPressEnter("Site", "Amsterdam");
     await typeAndPressEnter("Round", "2");
-    await clickOnTheBoard();
+    await field("Event").click();
 
     expect(await shownData()).toEqual({
       White: "Alpha",
@@ -228,32 +247,56 @@ describe("the data of a game", () => {
     await choose("1-0");
     await browser.waitUntil(async () => (await chosenResult()) === "1-0");
 
+    await closeButton().click();
     await playMove("e2", "e4");
     await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(1);
+    await showData().click();
     expect(await chosenResult()).toBe("1-0");
 
-    await clickOnTheBoard();
+    await closeButton().click();
     await browser.keys(["Control", "z"]);
     await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(0);
+    await showData().click();
     expect(await chosenResult()).toBe("1-0");
+    await closeButton().click();
     await browser.keys(["Control", "z"]);
+    await showData().click();
     await browser.waitUntil(async () => (await chosenResult()) === "*");
 
+    await closeButton().click();
     await browser.keys(["Control", "y"]);
+    await showData().click();
     await browser.waitUntil(async () => (await chosenResult()) === "1-0");
+    await closeButton().click();
     await browser.keys(["Control", "y"]);
     await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(1);
   });
 
-  it("keeps a key from the game while a field of the form has the focus", async () => {
+  it("keeps arrows and board clicks from changing the game while the dialog is open", async () => {
     const currentMoves = () => browser.$$("main aside [aria-current]");
+    await showData().click();
     await field("Site").click();
     await browser.keys("ArrowLeft");
+    await clickSquare("a7");
+    await clickSquare("a5");
     // Nothing is to happen, so there is nothing to wait for but time.
     await browser.pause(300);
     await expect(currentMoves()).toBeElementsArrayOfSize(1);
 
-    await clickOnTheBoard();
+    expect(await drawnBoard()).toEqual([
+      "rnbqkbnr",
+      "pppppppp",
+      "........",
+      "........",
+      "....P...",
+      "........",
+      "PPPP.PPP",
+      "RNBQKBNR",
+    ]);
+    await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(1);
+    await expect(browser.$("main aside [aria-current]")).toHaveText("e4");
+    await closeButton().click();
+    await clickSquare("a5");
     await browser.keys("ArrowLeft");
     await expect(currentMoves()).toBeElementsArrayOfSize(0);
     await browser.keys("ArrowRight");
@@ -261,10 +304,11 @@ describe("the data of a game", () => {
   });
 
   it("keeps what the player types on while Rust answers the text before", async () => {
+    await showData().click();
     // The driver of the test is too slow to type between a text and its answer. So the
     // script sends a text with Enter and types on in the same moment, before Rust can answer.
     await browser.execute(`
-      const white = document.querySelector("main aside form input");
+      const white = document.querySelector("dialog:modal form input");
       const type = (text) => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(white, text);
         white.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -279,14 +323,15 @@ describe("the data of a game", () => {
     await expect(tab(1)).toHaveText("Gamma - Beta");
     await expect(field("White")).toHaveValue("Gammas");
 
-    await clickOnTheBoard();
+    await field("Black").click();
     await expect(tab(1)).toHaveText("Gammas - Beta");
 
     await typeAndPressEnter("White", "Alpha");
     await expect(tab(1)).toHaveText("Alpha - Beta");
   });
 
-  it("gives each tab a form of its own", async () => {
+  it("shows the data of each tab when its dialog opens", async () => {
+    await closeButton().click();
     await browser.$("header").$("aria/New board").click();
     await expect(tab(2)).toHaveAttribute("aria-selected", "true");
 
@@ -303,7 +348,10 @@ describe("the data of a game", () => {
       Result: "*",
     });
 
+    await closeButton().click();
     await tab(1).click();
+    await expect(form()).not.toExist();
+    await showData().click();
     await expect(field("White")).toHaveValue("Alpha");
     expect(await shownData()).toEqual({
       White: "Alpha",
@@ -314,6 +362,7 @@ describe("the data of a game", () => {
       Round: "2",
       Result: "1-0",
     });
+    await closeButton().click();
   });
 
   it("asks for the game data before the first save and writes the focused field", async () => {
@@ -334,7 +383,7 @@ describe("the data of a game", () => {
 
     await expect(saveButton()).toBeDisplayed();
     await expect(cancelButton()).toBeDisplayed();
-    await expect(hideData()).toHaveAttribute("aria-pressed", "true");
+    expect(await showData().getAttribute("aria-pressed")).toBeNull();
     expect(fileText()).toBe("");
     await field("White").setValue("Gamma");
     expect(await saveButton().getSize("height")).toBe(28);
@@ -372,19 +421,21 @@ describe("the data of a game", () => {
 
     await browser.$("aria/Save as new game").click();
     await expect(saveButton()).toBeDisplayed();
-    await hideData().click();
+    await cancelButton().click();
     expect(await form().isDisplayed()).toBe(false);
     expect(fileText()).toBe(firstGame);
 
     await browser.keys(["Control", "s"]);
-    await field("White").click();
-    await browser.keys("Escape");
-    expect(await form().isDisplayed()).toBe(false);
+    await field("White").setValue("Anand");
+    nativeKey("escape");
+    await expect(form()).not.toExist();
+    await expect(tab(4).$("span:empty")).toExist();
     expect(fileText()).toBe(firstGame);
 
     await browser.keys(["Control", "s"]);
     await expect(saveButton()).toBeDisplayed();
     await expect(cancelButton()).toBeDisplayed();
+    await expect(field("White")).toHaveValue("Anand");
     expect(fileText()).toBe(firstGame);
     await cancelButton().click();
 
@@ -394,11 +445,12 @@ describe("the data of a game", () => {
 
     await browser.keys(["Control", "s"]);
     await expect(saveButton()).toBeDisplayed();
-    await browser.keys("Enter");
+    await browser.$("dialog:modal h2").click();
+    nativeKey("enter");
 
     await expect(tab(4).$("span:empty")).not.toExist();
     expect(await form().isDisplayed()).toBe(false);
-    expect(fileText()).toBe(`${firstGame}\n1. d4 *\n`);
+    expect(fileText()).toBe(`${firstGame}\n[White "Anand"]\n\n1. d4 *\n`);
   });
 
   it("saves the next move in place as soon as the player clicks Save", async () => {
@@ -410,7 +462,9 @@ describe("the data of a game", () => {
 
     await expect(tab(3).$("span:empty")).not.toExist();
     expect(await form().isDisplayed()).toBe(false);
-    expect(fileText()).toBe('[White "Gamma"]\n\n1. e4 e5 *\n\n1. d4 *\n');
+    expect(fileText()).toBe(
+      '[White "Gamma"]\n\n1. e4 e5 *\n\n[White "Anand"]\n\n1. d4 *\n',
+    );
   });
 
   it("cancels the first save when Enter is pressed on Cancel", async () => {
@@ -423,21 +477,126 @@ describe("the data of a game", () => {
     await browser.execute("arguments[0].focus();", await cancelButton());
     await expect(cancelButton()).toBeFocused();
 
-    // A synthetic Enter does not activate a button. Apply its default click only if
-    // the key reaches the focused button and the app leaves it uncancelled.
-    await browser.execute(`
-      const button = document.activeElement;
-      button.addEventListener("keydown", (event) => {
-        queueMicrotask(() => {
-          if (event.key === "Enter" && !event.defaultPrevented) button.click();
-        });
-      }, { once: true });
-    `);
-    await browser.keys("Enter");
+    nativeKey("enter");
 
     await expect(showData()).toBeDisplayed();
     expect(await form().isDisplayed()).toBe(false);
     expect(fileText()).toBe(before);
     await expect(tab(5).$("span:empty")).toExist();
+  });
+
+  it("keeps a refused first save in the dialog and lets the player retry", async () => {
+    await browser.keys(["Control", "s"]);
+    await expect(saveButton()).toBeDisplayed();
+    renameSync(file, `${file}.backup`);
+    mkdirSync(file);
+    try {
+      await saveButton().click();
+      await expect(browser.$('dialog:modal [role="alert"]')).toHaveText(
+        "The file cannot be written. Is a directory (os error 21)",
+      );
+      await expect(browser.$('main aside [role="alert"]')).not.toExist();
+      await expect(tab(5).$("span:empty")).toExist();
+    } finally {
+      rmdirSync(file);
+      renameSync(`${file}.backup`, file);
+    }
+    await browser.keys(["Control", "s"]);
+    await expect(form()).not.toExist();
+    await expect(tab(5).$("span:empty")).not.toExist();
+    expect(fileText()).toContain("1. c4 *");
+  });
+
+  it("opens Save game in the middle of the window on the first Ctrl+S", async () => {
+    const destination = `${screenshots}/game-data/match.pgn`;
+    mkdirSync(`${screenshots}/game-data`, { recursive: true });
+    copyFileSync(
+      new URL("../../../cli/tests/fixtures/clean.pgn", import.meta.url),
+      destination,
+    );
+    await browser.$("nav").$("aria/Files").click();
+    await pick("File", destination);
+    await expect(browser.$('section[aria-label="Selection"] h2')).toHaveText(
+      "match.pgn",
+    );
+    await browser.$("header").$("aria/New board").click();
+    await playMove("e2", "e4");
+    const notation = browser.$("main aside ol");
+    const location = await notation.getLocation();
+
+    await browser.keys(["Control", "s"]);
+
+    const dialog = browser.$("dialog:modal");
+    await expect(dialog.$("h2")).toHaveText("Save game");
+    expect(await dialog.getComputedLabel()).toBe("Save game");
+    const { x, y } = await dialog.getLocation();
+    const { width, height } = await dialog.getSize();
+    expect(x + width / 2).toBeCloseTo(640, 0);
+    expect(y + height / 2).toBeCloseTo(400, 0);
+    expect(await dialog.$$("label").map((label) => label.getText())).toEqual([
+      "White",
+      "Black",
+      "Event",
+      "Site",
+      "Date",
+      "Round",
+      "Result",
+    ]);
+    expect(await dialog.$$("button").map((button) => button.getText())).toEqual(
+      ["Save", "Cancel"],
+    );
+    await expect(notation.$("[aria-current]")).toHaveText("e4");
+    expect(await notation.getLocation()).toEqual(location);
+    await expect(browser.$("main aside form")).not.toExist();
+    await expect(notation.$("span=1.")).toBeDisplayed();
+    await field("White").setValue("Carlsen");
+    await field("Black").setValue("Caruana");
+    nativeKey("enter");
+    await expect(dialog).not.toExist();
+    const selected = browser.$('header [role="tab"][aria-selected="true"]');
+    await expect(selected).toHaveText("Carlsen - Caruana");
+    await expect(selected.$("span:empty")).not.toExist();
+    await browser.$("nav").$("aria/Files").click();
+    const last = browser.$("main table tbody tr:last-child");
+    expect(await last.$$("td").map((cell) => cell.getText())).toEqual([
+      "3",
+      "Carlsen",
+      "Caruana",
+      "*",
+      "?",
+      "?",
+    ]);
+  });
+
+  it("saves a move and edited game data in place for a game opened from Files", async () => {
+    const first = browser.$("main table tbody tr:first-child");
+    await first.click();
+    const selected = browser.$('header [role="tab"][aria-selected="true"]');
+    await expect(selected).toHaveText("Alpha - Beta");
+    await playMove("d2", "d4");
+    await expect(selected.$("span:empty")).toExist();
+    await browser.keys(["Control", "s"]);
+    await expect(selected.$("span:empty")).not.toExist();
+    await expect(browser.$("dialog:modal")).not.toExist();
+
+    await showData().click();
+    await expect(browser.$("dialog:modal h2")).toHaveText("Game data");
+    await field("White").setValue("Kramnik");
+    await closeButton().click();
+    await expect(form()).not.toExist();
+    await expect(selected).toHaveText("Kramnik - Beta");
+    await expect(selected.$("span:empty")).toExist();
+    await browser.keys(["Control", "s"]);
+    await expect(selected.$("span:empty")).not.toExist();
+    await expect(browser.$("dialog:modal")).not.toExist();
+    await browser.$("nav").$("aria/Files").click();
+    expect(await first.$$("td").map((cell) => cell.getText())).toEqual([
+      "1",
+      "Kramnik",
+      "Beta",
+      "1-0",
+      "2024.01.01",
+      "Example",
+    ]);
   });
 });

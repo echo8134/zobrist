@@ -82,21 +82,31 @@ export function BoardPage({
     editSetup(tab.game, edit, now, change);
   const setGameData = (gameData: Tab["gameData"]) =>
     change({ type: "setGameData", game: tab.game, gameData });
-  const saveMessage = tab.refusedSave
+  const message = tab.refusedSave
     ? refusedSaveLine(tab.refusedSave)
     : tab.saveWarning;
+  const saveMessage = message && (
+    <p className={refusedSave} role="alert">
+      {message}
+    </p>
+  );
   // A layout effect, so that a key right after a new picture is drawn starts from that picture.
   // A plain effect runs later, and until then the key would start from the picture before.
   useLayoutEffect(() => {
     if (panel !== undefined) return;
     const act = (event: KeyboardEvent) => {
+      const { target } = event;
+      const confirmFromDialog =
+        tab.gameData === "openToSave" &&
+        event.key === "Enter" &&
+        (target === document.body || target instanceof HTMLDialogElement);
       // The key of Save works in a field too. The field sends its text first.
-      if (isSaveKey(event)) {
+      if (isSaveKey(event) || confirmFromDialog) {
         event.preventDefault();
-        saveGame("Save");
+        saveGame(tab.gameData === "openToSave" ? "ConfirmSave" : "Save");
         return;
       }
-      const { target } = event;
+      if (tab.gameData !== "closed") return;
       if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
@@ -116,7 +126,7 @@ export function BoardPage({
     };
     document.addEventListener("keydown", act);
     return () => document.removeEventListener("keydown", act);
-  }, [panel, picture, game, saveGame]);
+  }, [panel, picture, game, saveGame, tab.gameData]);
 
   // The board keeps focus on a mouse press. A button can also receive a click without a
   // mouse press. In both cases the field must send its text before the action.
@@ -188,24 +198,9 @@ export function BoardPage({
               picture={picture}
               onUse={(tool) => game.edit({ type: tool })}
               onSave={saveGame}
-              gameDataOpen={tab.gameData !== "closed"}
-              onToggleGameData={() =>
-                setGameData(tab.gameData === "closed" ? "open" : "closed")
-              }
+              onShowGameData={() => setGameData("open")}
             />
-            {saveMessage && (
-              <p className={refusedSave} role="alert">
-                {saveMessage}
-              </p>
-            )}
-            <GameDataForm
-              mode={tab.gameData}
-              picture={picture}
-              onSetTag={(tag, text) => setTag(game, tag, text)}
-              onSetResult={(result) => game.edit({ type: "SetResult", result })}
-              onSave={() => saveGame("ConfirmSave")}
-              onCancel={() => setGameData("closed")}
-            />
+            {tab.gameData === "closed" && saveMessage}
           </>
         ) : (
           <PositionPanel tab={tab} change={change} onEditSetup={onEditSetup} />
@@ -217,6 +212,18 @@ export function BoardPage({
           </p>
         )}
       </aside>
+      {tab.gameData !== "closed" && (
+        <GameDataForm
+          mode={tab.gameData}
+          picture={picture}
+          onSetTag={(tag, text) => setTag(game, tag, text)}
+          onSetResult={(result) => game.edit({ type: "SetResult", result })}
+          onSave={() => saveGame("ConfirmSave")}
+          onClose={() => setGameData("closed")}
+        >
+          {saveMessage}
+        </GameDataForm>
+      )}
     </main>
   );
 }
