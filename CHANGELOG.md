@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/echo8134/zobrist/compare/v0.2.0...v0.3.0) - 2026-12-07
+
+### Added
+
+- *(app)* connect a Lichess account from User in the browser ([#167](https://github.com/echo8134/zobrist/pull/167))
+- *(app)* enter the game data in a dialog in the middle of the window ([#168](https://github.com/echo8134/zobrist/pull/168))
+
 ## [0.2.0](https://github.com/echo8134/zobrist/compare/v0.1.0...v0.2.0) - 2026-12-07
 
 ### Added
