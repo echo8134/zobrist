@@ -28,7 +28,9 @@ const addresses = (work: string) => join(directory(work), "browser-addresses");
 async function openBrowser(app: WebdriverIO.Browser, work: string) {
   const file = addresses(work);
   const previous = existsSync(file) ? readFileSync(file, "utf8") : "";
-  await app.$("button=Connect").click();
+  const connect = app.$("button=Connect");
+  await expect(connect).toBeEnabled();
+  await connect.click();
   await expect(app.$("main")).toHaveText(
     expect.stringContaining("Waiting for Lichess in your browser"),
   );
