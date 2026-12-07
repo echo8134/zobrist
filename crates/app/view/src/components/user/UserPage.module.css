@@ -69,6 +69,9 @@
   min-height: var(--user-row-height);
   padding: var(--user-row-padding);
   list-style: none;
+}
+
+summary.row {
   cursor: pointer;
 }
 
@@ -76,8 +79,8 @@
   display: none;
 }
 
-.row:hover,
-.row:focus-visible {
+summary.row:hover,
+summary.row:focus-visible {
   background: var(--top-bar-background-color);
 }
 
@@ -133,6 +136,14 @@
   margin-top: var(--user-caption-gap);
 }
 
+.connection {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--user-row-gap);
+}
+
+.connection button,
 .actions button {
   height: var(--button-height);
   padding: var(--button-padding);
@@ -142,6 +153,7 @@
   color: var(--button-color);
   font: inherit;
 }
+.connection button:disabled,
 .actions button:disabled {
   color: var(--dim-icon-button-color);
 }

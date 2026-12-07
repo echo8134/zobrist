@@ -57,11 +57,13 @@ async function download(
 }
 
 export function LichessDownload({
-  savedName,
+  name,
+  onDisconnect,
   writing,
   onGamesWritten,
 }: {
-  savedName: string | null | undefined;
+  name: string;
+  onDisconnect: () => void;
   writing: boolean;
   onGamesWritten: (path: string) => void;
 }) {
@@ -69,16 +71,14 @@ export function LichessDownload({
   const [to, setTo] = useState("");
   const job = useSyncExternalStore(subscribe, () => current);
   const reversed = from !== "" && to !== "" && from > to;
-  const disabled =
-    !savedName || writing || !from || !to || reversed || job?.busy;
+  const disabled = writing || !from || !to || reversed || job?.busy;
   return (
     <form
       className={nameForm}
       aria-label="Public Lichess games"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled && savedName)
-          void download(savedName, from, to, onGamesWritten);
+        if (!disabled) void download(name, from, to, onGamesWritten);
       }}
     >
       <div className={dateRange}>
@@ -106,6 +106,16 @@ export function LichessDownload({
       <div className={actions}>
         <button type="submit" disabled={disabled}>
           Download games
+        </button>
+        <button
+          type="button"
+          disabled={writing || job?.busy}
+          onClick={() => {
+            show(null);
+            onDisconnect();
+          }}
+        >
+          Disconnect
         </button>
       </div>
       {reversed && (

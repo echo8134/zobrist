@@ -11,6 +11,7 @@ import type { EngineEntry } from "./EngineEntry";
 import type { FileCollection } from "./FileCollection";
 import type { GamePicture } from "./GamePicture";
 import type { GameRow } from "./GameRow";
+import type { LichessRow } from "./LichessRow";
 import type { OpenGameAnswer } from "./OpenGameAnswer";
 import type { OpenGameLinkAnswer } from "./OpenGameLinkAnswer";
 import type { OpenedGame } from "./OpenedGame";
@@ -49,15 +50,11 @@ answer: VariationAnswer, } | { "type": "Analysis",
 /**
  * Tagged with the game, revision and search generation.
  */
-snapshot: AnalysisSnapshot, } | { "type": "GetLichessName", 
+snapshot: AnalysisSnapshot, } | { "type": "LichessAccount", 
 /**
- * Absent when the player has not saved a name.
+ * The row shown on User.
  */
-name: string | null, } | { "type": "SaveLichessName", 
-/**
- * The exact name now on disk.
- */
-name: string, } | { "type": "RemoveLichessName" } | { "type": "DownloadLichessGames", 
+row: LichessRow, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.
  */

@@ -16,7 +16,7 @@ mod pgn_file;
 mod session;
 mod tablebase;
 
-pub use accounts::AccountRequest;
+pub use accounts::{AccountConnection, AccountRequest, LichessRow};
 pub use analysis::{AnalysisRequest, AnalysisSnapshot, VariationAnswer};
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use database_collection::{DatabaseEntry, DatabaseRequest};
@@ -70,7 +70,7 @@ pub enum DesktopRequest {
     Analysis(AnalysisRequest),
     /// Requests about the player's collection or the system picker.
     Collection(CollectionRequest),
-    /// Requests about the name saved on this device.
+    /// Requests about the linked account on this device.
     Account(AccountRequest),
     /// Read or save the board preferences for this device.
     Appearance(AppearanceRequest),
@@ -543,18 +543,11 @@ pub enum Response {
         /// Tagged with the game, revision and search generation.
         snapshot: AnalysisSnapshot,
     },
-    /// The public Lichess name saved on this device.
-    GetLichessName {
-        /// Absent when the player has not saved a name.
-        name: Option<String>,
+    /// The state of the linked Lichess account.
+    LichessAccount {
+        /// The row shown on User.
+        row: LichessRow,
     },
-    /// The name after trimming and saving.
-    SaveLichessName {
-        /// The exact name now on disk.
-        name: String,
-    },
-    /// The name has been removed from this device.
-    RemoveLichessName,
     /// Public games added to the chosen PGN.
     DownloadLichessGames {
         /// Number published, including zero for an empty export.
