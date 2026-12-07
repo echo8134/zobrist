@@ -1,8 +1,10 @@
 //! Fetch public games and endgame tablebase results from Lichess.
 
+mod account;
 mod player;
 mod tablebase;
 
+pub use account::{LichessGrant, LichessSignIn, SignInControl, SignInError, revoke_grant};
 pub use player::{
     PlayerExportError, download_player_games, download_player_games_for_task,
     download_player_games_with_history,
@@ -119,6 +121,28 @@ fn read_response(response: Response) -> Result<Vec<u8>, FetchError> {
 enum Endpoint<'a> {
     Export(&'a str),
     Tablebase(&'a str),
+    Exchange(&'a [(&'a str, &'a str)]),
+    Account(&'a str),
+    Withdraw(&'a str),
+}
+
+#[cfg(not(feature = "fixture"))]
+fn origin(tablebase: bool) -> Result<String, FetchError> {
+    let host = if tablebase {
+        "https://tablebase.lichess.org"
+    } else {
+        "https://lichess.org"
+    };
+    Ok(host.to_owned())
+}
+
+#[cfg(feature = "fixture")]
+fn origin(_tablebase: bool) -> Result<String, FetchError> {
+    let port = std::env::var("ZOBRIST_TEST_EXPORT_PORT")
+        .ok()
+        .and_then(|value| value.parse::<std::num::NonZeroU16>().ok())
+        .ok_or(FetchError::Unavailable)?;
+    Ok(format!("http://127.0.0.1:{port}"))
 }
 
 // A player export may run longer than a single lookup while reads keep succeeding.
@@ -138,38 +162,31 @@ fn request<T, E: From<FetchError>>(
         .timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never());
-    #[cfg(not(feature = "fixture"))]
-    let host = match endpoint {
-        Endpoint::Export(_) => "https://lichess.org",
-        Endpoint::Tablebase(_) => "https://tablebase.lichess.org",
-    };
     #[cfg(feature = "fixture")]
-    let (client, host) = {
-        let port = std::env::var("ZOBRIST_TEST_EXPORT_PORT")
-            .ok()
-            .and_then(|value| value.parse::<std::num::NonZeroU16>().ok())
-            .ok_or(FetchError::Unavailable)?;
-        (client.no_proxy(), format!("http://127.0.0.1:{port}"))
-    };
-    let url = match endpoint {
-        Endpoint::Export(path) => Url::parse(&format!("{host}{path}")),
-        Endpoint::Tablebase(fen) => {
+    let client = client.no_proxy();
+    let client = client.build().map_err(|_| FetchError::Unavailable)?;
+    let host = origin(matches!(endpoint, Endpoint::Tablebase(_)))?;
+    let request = match endpoint {
+        Endpoint::Export(path) => client.get(format!("{host}{path}")),
+        Endpoint::Tablebase(fen) => client.get(
             Url::parse_with_params(&format!("{host}/standard"), [("fen", fen)])
-        }
+                .map_err(|_| FetchError::Unavailable)?,
+        ),
+        Endpoint::Exchange(fields) => client.post(format!("{host}/api/token")).form(fields),
+        Endpoint::Account(token) => client.get(format!("{host}/api/account")).bearer_auth(token),
+        Endpoint::Withdraw(token) => client
+            .delete(format!("{host}/api/token"))
+            .bearer_auth(token),
     }
-    .map_err(|_| FetchError::Unavailable)?;
-    let request = client
-        .build()
-        .map_err(|_| FetchError::Unavailable)?
-        .get(url)
-        .header(ACCEPT, accept);
+    .header(ACCEPT, accept);
     let request = match deadline {
         Some(timeout) => request.timeout(timeout),
         None => request,
     };
     let response = request.send().map_err(|_| FetchError::Unavailable)?;
     match response.status() {
-        StatusCode::OK => consume(response),
+        StatusCode::NO_CONTENT if matches!(endpoint, Endpoint::Withdraw(_)) => consume(response),
+        StatusCode::OK if !matches!(endpoint, Endpoint::Withdraw(_)) => consume(response),
         StatusCode::NOT_FOUND => Err(FetchError::NotFound.into()),
         StatusCode::TOO_MANY_REQUESTS => {
             *cooldown = Some((

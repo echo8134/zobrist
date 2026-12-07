@@ -3108,6 +3108,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-native-tls",
@@ -5398,8 +5399,11 @@ version = "0.2.0"
 name = "zobrist-online"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.3",
  "reqwest",
  "serde_json",
+ "sha2 0.11.1",
  "time",
  "zobrist-core",
  "zobrist-store",
