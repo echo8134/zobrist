@@ -1,9 +1,9 @@
 import { expect, test, vi } from "vitest";
+import type { Response } from "../../generated/Response";
 import { followAnalysis } from "./EngineAnalysis";
-import type { Response } from "./generated/Response";
 
 const ask = vi.hoisted(() => vi.fn());
-vi.mock("./ipc", () => ({ ask }));
+vi.mock("../../ipc", () => ({ ask }));
 
 type Answer = Extract<Response, { type: "Analysis" }>;
 

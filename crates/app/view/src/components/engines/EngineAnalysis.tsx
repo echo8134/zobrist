@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { sameBoardPlace } from "./board/tabs";
-import type { BoardPlace, Game } from "./component";
+import type { BoardPlace, Game } from "../../component";
+import { sameBoardPlace } from "../../component";
+import type { Response } from "../../generated/Response";
+import { ask } from "../../ipc";
 import styles from "./EngineAnalysis.module.css";
-import type { Response } from "./generated/Response";
-import { ask } from "./ipc";
 
 type Snapshot = Extract<Response, { type: "Analysis" }>["snapshot"];
 const { panel } = styles;
@@ -108,12 +108,10 @@ export function EngineAnalysis({
   game,
   origin,
   draw,
-  hidden,
 }: {
   game: number;
   origin: BoardPlace;
   draw: Game["draw"];
-  hidden: boolean;
 }) {
   const search = useRef<ReturnType<typeof followAnalysis> | undefined>(
     undefined,
@@ -142,7 +140,7 @@ export function EngineAnalysis({
   }
 
   return (
-    <section className={panel} aria-label="Engine analysis" hidden={hidden}>
+    <section className={panel} aria-label="Engine analysis">
       <header>
         <h2>Engine analysis</h2>
         <button

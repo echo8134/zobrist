@@ -1,7 +1,7 @@
 import { useState } from "react";
-import type { GamePicture } from "./generated/GamePicture";
-import type { TablebaseAnswer } from "./generated/TablebaseAnswer";
-import { ask } from "./ipc";
+import type { GamePicture } from "../../generated/GamePicture";
+import type { TablebaseAnswer } from "../../generated/TablebaseAnswer";
+import { ask } from "../../ipc";
 import styles from "./Tablebase.module.css";
 
 const { panel, controls, refusal, summary, moveList } = styles;

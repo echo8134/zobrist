@@ -16,13 +16,16 @@ function VersionLine() {
   return <p className={versionLine}>zobrist {use(version).version}</p>;
 }
 
-/** A component of the list with the handle that the frame made for it. */
-export type Listed = { component: Component; app: PageApp };
+/** A component with a page, and the handle that the frame made for it. */
+export type Listed = {
+  component: Extract<Component, { page: object }>;
+  app: PageApp;
+};
 
 type Props = {
   page: PageName;
   change: (change: Change) => void;
-  listed: readonly Listed[];
+  pages: readonly Listed[];
 };
 
 function GameLinkForm({ change }: Pick<Props, "change">) {
@@ -64,15 +67,15 @@ function GameLinkForm({ change }: Pick<Props, "change">) {
   );
 }
 
-export function PageArea({ page, change, listed }: Props) {
-  const shown = listed.find(({ component }) => component.name === page);
+export function PageArea({ page, change, pages }: Props) {
+  const shown = pages.find(({ component }) => component.name === page);
   return (
     <main className={area}>
       <h1 className={heading}>{page}</h1>
       {page === "Home" ? (
         <>
           <GameLinkForm change={change} />
-          {listed.map(
+          {pages.map(
             ({ component: { name, home: Home }, app }) =>
               Home && <Home key={name} app={app} />,
           )}

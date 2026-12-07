@@ -1,13 +1,18 @@
 import { useLayoutEffect, useRef } from "react";
+import { type GameEdit, isSaveKey } from "../../component";
+import type { GamePicture } from "../../generated/GamePicture";
+import type { MoveSymbol } from "../../generated/MoveSymbol";
+import type { PositionSymbol } from "../../generated/PositionSymbol";
 import styles from "./AnnotationPanel.module.css";
-import { type Annotation, isSaveKey } from "./board/tabs";
-import type { GamePicture } from "./generated/GamePicture";
-import type { MoveSymbol } from "./generated/MoveSymbol";
-import type { PositionSymbol } from "./generated/PositionSymbol";
 
 const { annotationPanel, commentField, symbolRow, symbolButton } = styles;
 
-export const moveSymbolNames: Record<MoveSymbol, string> = {
+type Annotation = Extract<
+  GameEdit,
+  { type: "SetComment" | "SetMoveSymbol" | "SetPositionSymbol" }
+>;
+
+const moveSymbolNames: Record<MoveSymbol, string> = {
   "!": "Good move",
   "?": "Mistake",
   "!!": "Brilliant move",

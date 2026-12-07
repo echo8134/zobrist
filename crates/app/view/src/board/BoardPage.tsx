@@ -1,10 +1,7 @@
 import { ArrowUpDown } from "lucide-react";
 import { useEffect, useLayoutEffect } from "react";
-import { AnnotationPanel } from "../AnnotationPanel";
-import type { App } from "../component";
+import { type App, type Component, isSaveKey } from "../component";
 import { IconButton } from "../controls/IconButton";
-import { Notation } from "../Notation";
-import { Tablebase } from "../Tablebase";
 import { Board } from "./Board";
 import styles from "./BoardPage.module.css";
 import { GameDataForm } from "./GameDataForm";
@@ -14,7 +11,6 @@ import { editSetup, type SetupEdit } from "./positionSetup";
 import {
   type Change,
   gameOf,
-  isSaveKey,
   placeToAskFor,
   refusedSaveLine,
   type SaveTool,
@@ -31,9 +27,10 @@ const {
   boardColumn,
   buttonRow,
   notationArea,
+  setupArea,
   refusedSave,
-  recordedValues,
-  notationScroller,
+  openingProblem,
+  keptFace,
 } = styles;
 
 /** What the board page needs from the frame. */
@@ -43,19 +40,44 @@ export type Boards = {
   now: (game: number) => Tab | undefined;
   /** The PGN file that takes a game without a file. */
   saveTarget: () => string | undefined;
-  tell: App["tell"];
+  /** The handle that every face beside the board gets. */
+  app: App;
 };
 
-export function BoardPage({ tab, boards }: { tab: Tab; boards: Boards }) {
-  const { change, now } = boards;
+/** A face beside the board, with the name of its component. */
+export type Face = {
+  name: string;
+  beside: NonNullable<Component["beside"]>;
+};
+/** The faces of each place, in order. The frame decides them. */
+export type Faces = Record<"column" | "underTheBoard", readonly Face[]>;
+
+export function BoardPage({
+  tab,
+  boards,
+  faces,
+}: {
+  tab: Tab;
+  boards: Boards;
+  faces: Faces;
+}) {
+  const { change, now, app } = boards;
   const { panel, picture } = tab;
   const game = gameOf(tab, change);
   const saveGame = async (tool: SaveTool) => {
     if (await save(tab.game, tool, boards.saveTarget(), now, change)) {
       const path = now(tab.game)?.picture.file?.path;
-      if (path !== undefined) boards.tell("gamesWritten", { path });
+      if (path !== undefined) app.tell("gamesWritten", { path });
     }
   };
+  const face = ({ name, beside }: Face) =>
+    beside.keepAlive ? (
+      <div key={name} className={keptFace} hidden={panel !== undefined}>
+        <beside.view game={game} app={app} />
+      </div>
+    ) : (
+      panel === undefined && <beside.view key={name} game={game} app={app} />
+    );
   const onEditSetup = (edit: SetupEdit) =>
     editSetup(tab.game, edit, now, change);
   const setGameData = (gameData: Tab["gameData"]) =>
@@ -150,69 +172,51 @@ export function BoardPage({ tab, boards }: { tab: Tab; boards: Boards }) {
             </div>
           </div>
         </div>
-        {panel === undefined && (
-          <Tablebase key={picture.revision} game={tab.game} picture={picture} />
-        )}
+        {faces.underTheBoard.map(face)}
       </div>
-      <PositionPanel
-        onEditSetup={onEditSetup}
-        draw={game.draw}
-        tab={tab}
-        change={change}
-        className={notationArea}
-        annotations={
-          <AnnotationPanel
-            picture={picture}
-            onAnnotate={(annotation) => game.edit(annotation)}
-          />
+      <aside
+        className={
+          panel?.type === "setup"
+            ? `${notationArea} ${setupArea}`
+            : notationArea
         }
+        inert={panel?.status === "pending"}
       >
-        <NotationTools
-          picture={picture}
-          onUse={(tool) => game.edit({ type: tool })}
-          onSave={saveGame}
-          gameDataOpen={tab.gameData !== "closed"}
-          onToggleGameData={() =>
-            setGameData(tab.gameData === "closed" ? "open" : "closed")
-          }
-        />
-        {saveMessage && (
-          <p className={refusedSave} role="alert">
-            {saveMessage}
+        {panel === undefined ? (
+          <>
+            <NotationTools
+              picture={picture}
+              onUse={(tool) => game.edit({ type: tool })}
+              onSave={saveGame}
+              gameDataOpen={tab.gameData !== "closed"}
+              onToggleGameData={() =>
+                setGameData(tab.gameData === "closed" ? "open" : "closed")
+              }
+            />
+            {saveMessage && (
+              <p className={refusedSave} role="alert">
+                {saveMessage}
+              </p>
+            )}
+            <GameDataForm
+              mode={tab.gameData}
+              picture={picture}
+              onSetTag={(tag, text) => setTag(game, tag, text)}
+              onSetResult={(result) => game.edit({ type: "SetResult", result })}
+              onSave={() => saveGame("ConfirmSave")}
+              onCancel={() => setGameData("closed")}
+            />
+          </>
+        ) : (
+          <PositionPanel tab={tab} change={change} onEditSetup={onEditSetup} />
+        )}
+        {faces.column.map(face)}
+        {panel === undefined && tab.openingProblem && (
+          <p className={openingProblem} role="alert">
+            {tab.openingProblem}
           </p>
         )}
-        <GameDataForm
-          mode={tab.gameData}
-          picture={picture}
-          onSetTag={(tag, text) => setTag(game, tag, text)}
-          onSetResult={(result) => game.edit({ type: "SetResult", result })}
-          onSave={() => saveGame("ConfirmSave")}
-          onCancel={() => setGameData("closed")}
-        />
-        {(picture.evaluation !== undefined || picture.clock !== undefined) && (
-          <ul className={recordedValues} aria-label="Recorded move values">
-            {picture.evaluation !== undefined && (
-              <li>
-                Evaluation <strong>{picture.evaluation}</strong>
-              </li>
-            )}
-            {picture.clock !== undefined && (
-              <li>
-                {picture.clock.side === "white" ? "White clock" : "Black clock"}{" "}
-                <strong>{picture.clock.time}</strong>
-              </li>
-            )}
-          </ul>
-        )}
-        <div className={notationScroller}>
-          <Notation
-            mainLine={picture.notation}
-            startComments={picture.startComments}
-            currentPlace={picture.place}
-            onGoTo={(place) => game.edit({ type: "GoTo", place })}
-          />
-        </div>
-      </PositionPanel>
+      </aside>
     </main>
   );
 }

@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { isSaveKey } from "../component";
 import type { GamePicture } from "../generated/GamePicture";
 import type { NotationMove } from "../generated/NotationMove";
 import { answersOnTheirWay, ask, finishRequests, prepareToClose } from "../ipc";
@@ -9,7 +10,6 @@ import {
   closeOrAsk,
   closeTab,
   gameOf,
-  isSaveKey,
   openTab,
   placeToAskFor,
   refusedSaveLine,

@@ -1,21 +1,11 @@
 import { type ReactNode, useEffect, useState } from "react";
-import type { Game } from "../component";
-import { EngineAnalysis } from "../EngineAnalysis";
 import { answersOnTheirWay, ask } from "../ipc";
 import { PositionSetupPanel } from "./PositionSetupPanel";
 import styles from "./PositionTools.module.css";
 import type { SetupEdit } from "./positionSetup";
 import type { Change, PositionPanelState, Tab } from "./tabs";
 
-const {
-  actions,
-  openingProblem,
-  pastePanel,
-  pgnField,
-  problem,
-  setupArea,
-  textButton,
-} = styles;
+const { actions, pastePanel, pgnField, problem, textButton } = styles;
 
 type Props = {
   tab: Tab;
@@ -134,25 +124,18 @@ export function PositionTools({
   );
 }
 
+/** The panel of a mode of the board, in place of the tool row and the faces. */
 export function PositionPanel({
   tab,
   change,
-  className,
-  children,
-  annotations,
   onEditSetup,
-  draw,
 }: Props & {
-  className: string | undefined;
-  children: ReactNode;
-  annotations: ReactNode;
   onEditSetup: (edit: SetupEdit) => void;
-  draw: Game["draw"];
 }) {
   const { game, panel } = tab;
   const setPanel = (next: PositionPanelState | undefined) =>
     change({ type: "setPanel", game, panel: next });
-  let controls: ReactNode;
+  let controls: ReactNode = null;
   if (panel?.type === "setup") {
     controls = (
       <PositionSetupPanel
@@ -238,29 +221,6 @@ export function PositionPanel({
         </div>
       </div>
     );
-  } else {
-    controls = children;
   }
-  return (
-    <aside
-      className={
-        panel?.type === "setup" ? `${className} ${setupArea}` : className
-      }
-      inert={panel?.status === "pending"}
-    >
-      {controls}
-      <EngineAnalysis
-        game={game}
-        origin={tab.picture}
-        draw={draw}
-        hidden={panel !== undefined}
-      />
-      {panel === undefined && annotations}
-      {panel === undefined && tab.openingProblem && (
-        <p className={openingProblem} role="alert">
-          {tab.openingProblem}
-        </p>
-      )}
-    </aside>
-  );
+  return controls;
 }
