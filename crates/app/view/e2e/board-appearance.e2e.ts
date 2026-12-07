@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { drawnBoard, startPositionWithWhiteAtBottom } from "./board";
+import {
+  boardMenuEntry,
+  chooseBoardTool,
+  drawnBoard,
+  startPositionWithWhiteAtBottom,
+} from "./board";
 
 import { withDesktopApp } from "./desktop-session";
 
@@ -234,7 +239,7 @@ describe("board appearance", () => {
       await shownTab(app).click();
       await expectChessnutBoard(app);
       await expectCoordinates(app, "abcdefgh", "12345678");
-      await app.$("main").$("aria/Set up position").click();
+      await chooseBoardTool("Edit", "Set up position…", app);
       await expectPiece(
         app,
         'button[aria-label="White knight"] piece',
@@ -243,7 +248,10 @@ describe("board appearance", () => {
       await control(app, "FEN").setValue("7k/P7/8/8/8/8/8/4K3 w - - 0 1");
       await expect(app.$$("cg-board piece")).toBeElementsArrayOfSize(3);
       await app.$("main").$("aria/Use position").click();
-      await expect(app.$("main").$("aria/Set up position")).toBeEnabled();
+      await expect(
+        await boardMenuEntry("Edit", "Set up position…", app),
+      ).toBeEnabled();
+      await app.keys("Escape");
       const board = app.$("main cg-board");
       const square = (await board.getSize("width")) / 8;
       await board.click({ x: -3.5 * square, y: -2.5 * square });

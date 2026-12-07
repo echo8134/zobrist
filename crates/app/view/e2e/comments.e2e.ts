@@ -313,27 +313,37 @@ describe("the comments and the symbols of a game", () => {
     });
   });
 
-  it("lays out the panel below the notation", async () => {
+  it("lays out the panel below the notation and above the tablebase", async () => {
+    const tablebase = browser.$(
+      'main aside > section:last-child[aria-label="Lichess endgame tablebase"]',
+    );
+    const tablebaseTop = await tablebase.getLocation("y");
+    expect(
+      await browser.execute(
+        "return arguments[0].getBoundingClientRect().bottom",
+        await tablebase.getElement(),
+      ),
+    ).toBe(800);
     expect(await commentField().getSize()).toEqual({
       width: 320 - 1 - 2 * 16,
       height: 64,
     });
     expect(await commentField().getLocation()).toEqual({
       x: 960 + 1 + 16,
-      y: 800 - 12 - 28 - 8 - 28 - 8 - 64,
+      y: tablebaseTop - 12 - 28 - 8 - 28 - 8 - 64,
     });
     const goodMove = inNotationArea("Good move");
     expect(await goodMove.getSize()).toEqual({ width: 28, height: 28 });
     expect(await goodMove.getLocation()).toEqual({
       x: 960 + 1 + 16,
-      y: 800 - 12 - 28 - 8 - 28,
+      y: tablebaseTop - 12 - 28 - 8 - 28,
     });
     expect(await inNotationArea("Mistake").getLocation("x")).toBe(
       960 + 1 + 16 + 28 + 2,
     );
     expect(await inNotationArea("Equal position").getLocation()).toEqual({
       x: 960 + 1 + 16,
-      y: 800 - 12 - 28,
+      y: tablebaseTop - 12 - 28,
     });
   });
 });

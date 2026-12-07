@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { play, waitForSession } from "./board";
+import { chooseBoardTool, play, waitForSession } from "./board";
 import { visitPage, withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
 
@@ -286,7 +286,7 @@ describe("deleting one PGN game on Files", function () {
         "d4",
         "d5",
       ]);
-      await session.$("main").$("aria/Set up position").click();
+      await chooseBoardTool("Edit", "Set up position…", session);
       await expect(session.$("main").$("aria/FEN")).toHaveValue(
         "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2",
       );

@@ -1,0 +1,33 @@
+.row {
+  grid-column: 1 / -1;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: var(--notation-tools-height);
+  padding: 0 var(--notation-tools-padding);
+  border-bottom: 1px solid var(--notation-tools-line-color);
+}
+
+.group {
+  position: relative;
+}
+
+.title {
+  height: var(--button-height);
+  padding: var(--position-button-padding);
+  border: none;
+  border-radius: var(--button-corner-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.title:hover,
+.title[aria-expanded="true"] {
+  background: var(--current-entry-background-color);
+}
+
+.copied {
+  margin-left: auto;
+  color: var(--file-line-color);
+}

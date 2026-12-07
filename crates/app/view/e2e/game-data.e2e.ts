@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { drawnBoard } from "./board";
+import { chooseBoardTool, drawnBoard } from "./board";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 
@@ -23,7 +23,7 @@ type Name = (typeof names)[number];
 
 const board = () => browser.$("main cg-board");
 const form = () => browser.$("dialog:modal form");
-const showData = () => browser.$("aria/Show the game data");
+const gameMenu = () => browser.$("main").$("button=Game");
 const closeButton = () => form().$("button=Close");
 const saveButton = () => form().$("aria/Save");
 const cancelButton = () => form().$("aria/Cancel");
@@ -116,8 +116,14 @@ describe("the data of a game", () => {
   });
 
   for (const dismiss of ["Escape", "Close"]) {
-    it(`returns focus to Show the game data after ${dismiss}`, async () => {
-      await tabTo(showData());
+    it(`returns focus to the Game menu after ${dismiss}`, async () => {
+      await tabTo(gameMenu());
+      nativeKey("enter");
+      await expect(gameMenu()).toHaveAttribute("aria-expanded", "true");
+      await browser.keys("ArrowUp");
+      await expect(
+        browser.$('[role="menuitem"][aria-label="Edit game data…"]'),
+      ).toBeFocused();
       nativeKey("enter");
       await expect(browser.$("dialog:modal h2")).toHaveText("Game data");
 
@@ -129,21 +135,21 @@ describe("the data of a game", () => {
       }
 
       await expect(form()).not.toExist();
-      await expect(showData()).toBeFocused();
+      await expect(gameMenu()).toBeFocused();
     });
   }
 
   it("opens the empty game data in an editing dialog", async () => {
     expect(await form().isDisplayed()).toBe(false);
-    expect(await showData().getAttribute("aria-pressed")).toBeNull();
+    await expect(gameMenu()).toHaveAttribute("aria-expanded", "false");
     await expect(browser.$("main aside div:has(> ol)")).toBeDisplayed();
     await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(0);
     await expect(browser.$("aria/Comment")).toBeDisplayed();
 
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
 
     await expect(form()).toBeDisplayed();
-    expect(await showData().getAttribute("aria-pressed")).toBeNull();
+    await expect(gameMenu()).toHaveAttribute("aria-expanded", "false");
     expect(await saveButton().isDisplayed()).toBe(false);
     expect(await cancelButton().isDisplayed()).toBe(false);
     expect(await shownData()).toEqual({
@@ -218,7 +224,7 @@ describe("the data of a game", () => {
     await closeButton().click();
     expect(await form().isDisplayed()).toBe(false);
     await expect(tab(1)).toHaveText("Alpha - Beta");
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     await expect(field("White")).toHaveValue("Alpha");
     await expect(field("Black")).toHaveValue("Beta");
   });
@@ -279,22 +285,22 @@ describe("the data of a game", () => {
     await closeButton().click();
     await playMove("e2", "e4");
     await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(1);
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     expect(await chosenResult()).toBe("1-0");
 
     await closeButton().click();
     await browser.keys(["Control", "z"]);
     await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(0);
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     expect(await chosenResult()).toBe("1-0");
     await closeButton().click();
     await browser.keys(["Control", "z"]);
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     await browser.waitUntil(async () => (await chosenResult()) === "*");
 
     await closeButton().click();
     await browser.keys(["Control", "y"]);
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     await browser.waitUntil(async () => (await chosenResult()) === "1-0");
     await closeButton().click();
     await browser.keys(["Control", "y"]);
@@ -303,7 +309,7 @@ describe("the data of a game", () => {
 
   it("keeps arrows and board clicks from changing the game while the dialog is open", async () => {
     const currentMoves = () => browser.$$("main aside [aria-current]");
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     await field("Site").click();
     await browser.keys("ArrowLeft");
     await clickSquare("a7");
@@ -333,7 +339,7 @@ describe("the data of a game", () => {
   });
 
   it("keeps what the player types on while Rust answers the text before", async () => {
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     // The driver of the test is too slow to type between a text and its answer. So the
     // script sends a text with Enter and types on in the same moment, before Rust can answer.
     await browser.execute(`
@@ -366,7 +372,7 @@ describe("the data of a game", () => {
 
     expect(await tabNames()).toEqual(["Alpha - Beta", "New game"]);
     expect(await form().isDisplayed()).toBe(false);
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     expect(await shownData()).toEqual({
       White: "",
       Black: "",
@@ -380,7 +386,7 @@ describe("the data of a game", () => {
     await closeButton().click();
     await tab(1).click();
     await expect(form()).not.toExist();
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     await expect(field("White")).toHaveValue("Alpha");
     expect(await shownData()).toEqual({
       White: "Alpha",
@@ -412,7 +418,7 @@ describe("the data of a game", () => {
 
     await expect(saveButton()).toBeDisplayed();
     await expect(cancelButton()).toBeDisplayed();
-    expect(await showData().getAttribute("aria-pressed")).toBeNull();
+    await expect(gameMenu()).toHaveAttribute("aria-expanded", "false");
     expect(fileText()).toBe("");
     await field("White").setValue("Gamma");
     expect(await saveButton().getSize("height")).toBe(28);
@@ -508,7 +514,7 @@ describe("the data of a game", () => {
 
     nativeKey("enter");
 
-    await expect(showData()).toBeDisplayed();
+    await expect(gameMenu()).toBeDisplayed();
     expect(await form().isDisplayed()).toBe(false);
     expect(fileText()).toBe(before);
     await expect(tab(5).$("span:empty")).toExist();
@@ -608,7 +614,7 @@ describe("the data of a game", () => {
     await expect(selected.$("span:empty")).not.toExist();
     await expect(browser.$("dialog:modal")).not.toExist();
 
-    await showData().click();
+    await chooseBoardTool("Game", "Edit game data…");
     await expect(browser.$("dialog:modal h2")).toHaveText("Game data");
     await field("White").setValue("Kramnik");
     await closeButton().click();

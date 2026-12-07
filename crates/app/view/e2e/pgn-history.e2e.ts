@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
+import { chooseBoardTool } from "./board";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
 
@@ -78,7 +79,7 @@ function firstHistoryFolder(work: string) {
 
 async function editWhite(session: WebdriverIO.Browser, name: string) {
   const form = session.$("dialog:modal form");
-  await session.$("main aside").$("aria/Show the game data").click();
+  await chooseBoardTool("Game", "Edit game data…", session);
   await form.$("aria/White").setValue(name);
   await session.keys("Enter");
   await expect(session.$('header [aria-selected="true"] span:empty')).toExist();

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
+import { chooseBoardTool } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
 
@@ -150,7 +151,7 @@ describe("the default engine on the board", () => {
       await browser.$("header").$("aria/New board").click();
       await control("Start engine").click();
       await expectLines([["+0.34", "1. e4 e5"]]);
-      await named("Set up position").click();
+      await chooseBoardTool("Edit", "Set up position…");
       await named("FEN").setValue(matePosition);
       await expect(named("Black")).toBeSelected();
       await named("Use position").click();

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
+import { chooseBoardTool } from "./board";
 import { withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
 import { expectRecent } from "./recent-files";
@@ -169,7 +170,7 @@ describe("dropping files on the window", () => {
     writeFileSync(club, game);
     await withDesktopApp(join(work.path, "data"), async (app) => {
       await app.$("header").$("aria/New board").click();
-      await app.$("main aside").$("aria/Show the game data").click();
+      await chooseBoardTool("Game", "Edit game data…", app);
       const form = () => app.$("dialog:modal form");
       await form().$("aria/Black").setValue("Bo");
       await form().$("aria/White").setValue("Ada");
@@ -178,7 +179,7 @@ describe("dropping files on the window", () => {
       await app.$('header [role="tab"]').click();
       await expect(app.$('header [role="tab"]')).toHaveText("Ada - Bo");
       await expect(form()).not.toExist();
-      await app.$("main aside").$("aria/Show the game data").click();
+      await chooseBoardTool("Game", "Edit game data…", app);
       await expect(form().$("aria/White")).toHaveValue("Ada");
     });
   });

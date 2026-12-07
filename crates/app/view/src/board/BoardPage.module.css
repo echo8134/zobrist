@@ -1,71 +1,52 @@
 .area {
   grid-area: area;
-  display: flex;
-  /* Without this the row of the frame grows with a long notation and pushes the board out of
-     the window. */
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--notation-area-width);
   min-height: 0;
 }
 
 .boardPart {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  flex: 1;
-  padding: var(--board-part-padding);
-  container-type: size;
-}
-
-.boardPart:has(section) {
-  padding-bottom: 0;
-}
-
-.boardStage {
   display: grid;
-  place-content: center;
-  flex: 0 1 calc(100cqw + var(--button-row-gap) + var(--button-row-height));
-  min-height: 0;
+  place-items: center;
+  padding: var(--board-part-padding)
+    calc(var(--icon-button-width) + var(--position-button-gap));
   container-type: size;
 }
 
 .boardColumn {
-  display: flex;
-  flex-direction: column;
-  gap: var(--button-row-gap);
+  position: relative;
   width: round(
     down,
-    min(100cqw, 100cqh - var(--button-row-gap) - var(--button-row-height)),
+    min(100cqw, 100cqh),
     calc(var(--board-squares-per-side) * 1px)
   );
 }
 
-.buttonRow {
-  display: flex;
-  align-items: center;
-  gap: var(--position-button-gap);
-  height: var(--button-row-height);
+.boardColumn > button {
+  position: absolute;
+  top: 0;
+  left: calc(100% + var(--position-button-gap));
 }
 
 /* In a window that is too low for the parts above the notation, the area scrolls as a whole
    and does not make the page higher. */
 .notationArea {
   display: flex;
-  flex: none;
   flex-direction: column;
-  width: var(--notation-area-width);
+  min-width: 0;
   border-left: 1px solid var(--notation-area-line-color);
   overflow-y: auto;
   background-color: var(--notation-area-background-color);
 }
 
 .refusedSave {
-  flex: none;
   margin: 0;
   padding: var(--refused-save-padding);
   color: var(--refusal-color);
   font-size: var(--refused-save-size);
 }
 
-.setupArea {
+.area:has(.setupArea) {
   --notation-area-width: var(--setup-area-width);
 }
 

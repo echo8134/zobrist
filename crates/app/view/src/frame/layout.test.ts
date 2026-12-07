@@ -4,18 +4,19 @@ import { placed, startLayout } from "./layout";
 const names = (faces: readonly { name: string }[]) =>
   faces.map(({ name }) => name);
 
-test("the start layout puts the notation, the engine and the comments beside the board and the tablebase under it", () => {
-  const { column, underTheBoard } = placed(startLayout);
+test("the start layout puts the tablebase at the end of the column after the comments", () => {
+  const column = placed(startLayout);
 
-  expect(names(column)).toEqual(["Notation", "Engines", "Comments"]);
-  expect(names(underTheBoard)).toEqual(["Endgame tablebase"]);
+  expect(names(column)).toEqual([
+    "Notation",
+    "Engines",
+    "Comments",
+    "Endgame tablebase",
+  ]);
 });
 
-test("a face that no place names goes to the end of the column", () => {
-  const { column, underTheBoard } = placed({
-    column: ["Comments"],
-    underTheBoard: [],
-  });
+test("a face that the layout does not name goes to the end of the column", () => {
+  const column = placed(["Comments"]);
 
   expect(names(column)).toEqual([
     "Comments",
@@ -23,5 +24,4 @@ test("a face that no place names goes to the end of the column", () => {
     "Engines",
     "Endgame tablebase",
   ]);
-  expect(names(underTheBoard)).toEqual([]);
 });

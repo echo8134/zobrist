@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
+import { chooseBoardTool } from "./board";
 import { exportPaths, releaseTablebase } from "./game-export";
 
 const position = "4k3/3Q4/8/8/8/8/8/K7 b - - 17 42";
@@ -20,7 +21,7 @@ const requests = async () => (await exportPaths()).slice(firstRequest);
 
 async function openPosition(fen: string) {
   const count = await tabs().length;
-  await browser.$("main").$("button=Paste PGN").click();
+  await chooseBoardTool("Edit", "Paste PGN…");
   await browser
     .$("main")
     .$("aria/PGN text")
