@@ -1,0 +1,385 @@
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import { expect } from "@wdio/globals";
+import { visitPage } from "./desktop-session";
+import { exportOrigin } from "./game-export";
+
+const pictures = fileURLToPath(
+  new URL("../../../../target/e2e", import.meta.url),
+);
+const identifier = "io.github.echo8134.zobrist";
+const fixtureToken = "fixture-only-grant";
+const env = () => ({ ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port });
+const directory = (work: string) => join(work, "data", identifier);
+const addresses = (work: string) => join(directory(work), "browser-addresses");
+
+async function openBrowser(app: WebdriverIO.Browser, work: string) {
+  const file = addresses(work);
+  const previous = existsSync(file) ? readFileSync(file, "utf8") : "";
+  await app.$("button=Connect").click();
+  await expect(app.$("main")).toHaveText(
+    expect.stringContaining("Waiting for Lichess in your browser"),
+  );
+  await app.waitUntil(
+    () => existsSync(file) && readFileSync(file, "utf8") !== previous,
+  );
+  const added = readFileSync(file, "utf8")
+    .slice(previous.length)
+    .trimEnd()
+    .split("\n");
+  expect(added).toHaveLength(1);
+  return new URL(added[0] ?? "");
+}
+
+async function capture(app: WebdriverIO.Browser, file: string) {
+  const image = await app.saveScreenshot(join(pictures, file));
+  expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([1280, 800]);
+}
+
+describe("connecting a Lichess account", () => {
+  let work: string;
+  beforeEach(async () => {
+    mkdirSync(pictures, { recursive: true });
+    work = mkdtempSync(join(pictures, "connect-"));
+    await fetch(new URL("/account-requests", exportOrigin()), {
+      method: "PUT",
+      body: "204",
+    });
+  });
+  afterEach(() => rmSync(work, { recursive: true, force: true }));
+
+  it("uses the browser and PKCE, remembers the account and withdraws access", async () => {
+    const records = async () =>
+      (await fetch(new URL("/account-requests", exportOrigin()))).json();
+    const accounts = join(directory(work), "accounts.json");
+    let challenge = "";
+    let redirect = "";
+    await visitPage(
+      work,
+      "User",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await expect(app.$("h2=Connected accounts")).toBeDisplayed();
+        await expect(app.$("main input")).not.toExist();
+        await expect(app.$("main summary")).not.toExist();
+        await expect(app.$("main")).toHaveText(
+          expect.stringContaining("Planned"),
+        );
+        await expect(app.$$("main button")).toBeElementsArrayOfSize(1);
+        await capture(app, "user-connected-accounts.png");
+        await app.execute(`
+        const fetch = window.fetch;
+        const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+        window.accountAnswers = [];
+        window.fetch = async (...args) => {
+          const response = await fetch(...args);
+          if (String(args[0]) === endpoint) window.accountAnswers.push(await response.clone().text());
+          return response;
+        };
+      `);
+        const url = await openBrowser(app, work);
+        const second = await app.execute(
+          'return window.__TAURI_INTERNALS__.invoke("answer", {request:{type:"LichessAccount",action:"Connect"}})',
+        );
+        expect(second).toEqual({
+          type: "LichessAccount",
+          row: { state: "Waiting" },
+        });
+        expect(
+          readFileSync(addresses(work), "utf8").trimEnd().split("\n"),
+        ).toHaveLength(1);
+        expect(url.origin).toBe(exportOrigin().origin);
+        expect(url.pathname).toBe("/oauth");
+        const state = url.searchParams.get("state") ?? "";
+        challenge = url.searchParams.get("code_challenge") ?? "";
+        redirect = url.searchParams.get("redirect_uri") ?? "";
+        expect(state).toMatch(/^[\w-]+$/);
+        expect(challenge).toMatch(/^[\w-]{43}$/);
+        expect(Object.fromEntries(url.searchParams)).toEqual({
+          response_type: "code",
+          client_id: identifier,
+          code_challenge_method: "S256",
+          code_challenge: challenge,
+          state,
+          redirect_uri: redirect,
+        });
+        expect(redirect).toMatch(
+          /^http:\/\/127\.0\.0\.1:\d+\/oauth\/callback$/,
+        );
+        const reply = await fetch(
+          `${redirect}?code=fixture-code&state=${state}`,
+        );
+        const page = await reply.text();
+        expect(page).toContain("Connected. You can close this tab.");
+        expect(page.includes(state) || page.includes("fixture-code")).toBe(
+          false,
+        );
+        await expect(app.$("main summary")).toHaveText(
+          expect.stringContaining("Connected as RookExample"),
+        );
+        const answers: unknown = await app.execute(
+          "return JSON.stringify(window.accountAnswers)",
+        );
+        if (typeof answers !== "string")
+          throw new Error("Missing IPC answers.");
+        expect(answers.includes("RookExample")).toBe(true);
+        expect(answers.includes(fixtureToken)).toBe(false);
+        await capture(app, "user-lichess-connected.png");
+      },
+      env(),
+    );
+    const requests = await records();
+    if (
+      !Array.isArray(requests) ||
+      typeof requests[0]?.fields?.code_verifier !== "string"
+    ) {
+      throw new Error("The token request must include the verifier.");
+    }
+    const verifier: string = requests[0].fields.code_verifier;
+    expect(createHash("sha256").update(verifier).digest("base64url")).toBe(
+      challenge,
+    );
+    const exchange = {
+      method: "POST",
+      path: "/api/token",
+      bearer: null,
+      fields: {
+        grant_type: "authorization_code",
+        code: "fixture-code",
+        code_verifier: verifier,
+        redirect_uri: redirect,
+        client_id: identifier,
+      },
+    };
+    const account = {
+      method: "GET",
+      path: "/api/account",
+      bearer: `Bearer ${fixtureToken}`,
+    };
+    const revoke = {
+      method: "DELETE",
+      path: "/api/token",
+      bearer: `Bearer ${fixtureToken}`,
+    };
+    expect(isDeepStrictEqual(requests, [exchange, account])).toBe(true);
+    expect(
+      isDeepStrictEqual(JSON.parse(readFileSync(accounts, "utf8")), {
+        lichess: {
+          id: "rookexample",
+          username: "RookExample",
+          token: fixtureToken,
+        },
+      }),
+    ).toBe(true);
+    expect(statSync(accounts).mode & 0o777).toBe(0o600);
+    await visitPage(
+      work,
+      "User",
+      async (app) => {
+        const row = app.$("main summary");
+        await expect(row).toHaveText(
+          expect.stringContaining("Connected as RookExample"),
+        );
+        expect(isDeepStrictEqual(await records(), [exchange, account])).toBe(
+          true,
+        );
+        await row.click();
+        await app.$("button=Disconnect").click();
+        await expect(app.$("button=Connect")).toBeDisplayed();
+      },
+      env(),
+    );
+    expect(
+      isDeepStrictEqual(await records(), [exchange, account, revoke]),
+    ).toBe(true);
+    expect(readFileSync(accounts, "utf8").includes(fixtureToken)).toBe(false);
+    await visitPage(
+      work,
+      "User",
+      async (app) => {
+        await expect(app.$("button=Connect")).toBeDisplayed();
+      },
+      env(),
+    );
+  });
+
+  it("shows a failed Disconnect beside the account that is still connected", async () => {
+    await visitPage(
+      work,
+      "User",
+      async (app) => {
+        const url = await openBrowser(app, work);
+        await fetch(
+          `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+        );
+        const summary = app.$("main summary");
+        await summary.click();
+        mkdirSync(join(directory(work), "accounts.tmp"));
+        await app.$("button=Disconnect").click();
+        await expect(summary).toHaveText(
+          expect.stringContaining("Connected as RookExample"),
+        );
+        const alert = app.$(
+          'section[aria-labelledby="chess-accounts"] [role="alert"]',
+        );
+        await expect(alert).toBeDisplayed();
+        await expect(alert).toHaveText("Is a directory (os error 21)");
+      },
+      env(),
+    );
+  });
+
+  it("finishes an accepted callback when Cancel arrives during exchange", async () => {
+    await visitPage(
+      work,
+      "User",
+      async (app) => {
+        const url = await openBrowser(app, work);
+        const hold = new URL("/hold-exchange", exportOrigin());
+        await fetch(hold, { method: "PUT", body: "hold" });
+        const callback = fetch(
+          `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+        );
+        try {
+          await app.waitUntil(async () => {
+            const records = await (
+              await fetch(new URL("/account-requests", exportOrigin()))
+            ).json();
+            return Array.isArray(records) && records.length === 1;
+          });
+          await app.execute(
+            `window.__TAURI_INTERNALS__.invoke("answer", {request:{type:"LichessAccount",action:"Cancel"}}).then(row => {window.cancelAnswer = row;});`,
+          );
+          await app.waitUntil(
+            () =>
+              app.execute<boolean, []>("return Boolean(window.cancelAnswer)"),
+            { timeout: 2000 },
+          );
+          expect(await app.execute("return window.cancelAnswer")).toEqual({
+            type: "LichessAccount",
+            row: { state: "Waiting" },
+          });
+        } finally {
+          await fetch(hold, { method: "PUT", body: "release" });
+        }
+        expect(await (await callback).text()).toBe(
+          "Connected. You can close this tab.",
+        );
+        await expect(app.$("main summary")).toHaveText(
+          expect.stringContaining("Connected as RookExample"),
+        );
+      },
+      env(),
+    );
+  });
+
+  it("preserves a file damaged during authorization and withdraws the unsaved grant once", async () => {
+    const records = new URL("/account-requests", exportOrigin());
+    await fetch(records, { method: "PUT", body: "503" });
+    await visitPage(
+      work,
+      "User",
+      async (app) => {
+        const url = await openBrowser(app, work);
+        const accounts = join(directory(work), "accounts.json");
+        writeFileSync(accounts, "{damaged");
+        const result = await fetch(
+          `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+        );
+        expect(await result.text()).toBe(
+          "Lichess did not connect the account.",
+        );
+        await expect(app.$('main [role="alert"]')).toHaveText(
+          `Could not read the account list at ${accounts}. Your PGN files and online accounts are untouched. Restore the list from a backup or move it aside, then reopen User.`,
+        );
+        expect(readFileSync(accounts, "utf8")).toBe("{damaged");
+        const history = await (await fetch(records)).json();
+        if (!Array.isArray(history))
+          throw new Error("Missing fixture requests.");
+        expect(history.map((record) => [record.method, record.path])).toEqual([
+          ["POST", "/api/token"],
+          ["GET", "/api/account"],
+          ["DELETE", "/api/token"],
+        ]);
+        expect(history[2]?.bearer === `Bearer ${fixtureToken}`).toBe(true);
+      },
+      env(),
+    );
+  });
+
+  it("ignores an old name, declines a wrong state, cancels and forgets a grant even if withdrawal fails", async () => {
+    mkdirSync(directory(work), { recursive: true });
+    const accounts = join(directory(work), "accounts.json");
+    writeFileSync(accounts, '{"lichessUsername":"OldName"}');
+    chmodSync(accounts, 0o644);
+    const staged = join(directory(work), "accounts.tmp");
+    writeFileSync(staged, "leftover");
+    chmodSync(staged, 0o644);
+    await visitPage(
+      work,
+      "User",
+      async (app) => {
+        await expect(app.$("button=Connect")).toBeDisplayed();
+        await expect(app.$("main")).not.toHaveText(
+          expect.stringContaining("OldName"),
+        );
+        const first = await openBrowser(app, work);
+        const callback = first.searchParams.get("redirect_uri");
+        const state = first.searchParams.get("state");
+        expect(
+          (await fetch(`${callback}?code=fixture-code&state=wrong`)).status,
+        ).toBe(400);
+        await expect(app.$("button=Cancel")).toBeDisplayed();
+        await fetch(`${callback}?error=access_denied&state=${state}`);
+        await expect(app.$("main")).toHaveText(
+          expect.stringContaining("Lichess did not connect the account."),
+        );
+        const second = await openBrowser(app, work);
+        await app.$("button=Cancel").click();
+        await expect(app.$("button=Connect")).toBeDisplayed();
+        await expect(
+          fetch(
+            `${second.searchParams.get("redirect_uri")}?code=late&state=${second.searchParams.get("state")}`,
+          ),
+        ).rejects.toThrow();
+        const control = new URL("/account-requests", exportOrigin());
+        expect(await (await fetch(control)).json()).toEqual([]);
+        await fetch(control, { method: "PUT", body: "503" });
+        const third = await openBrowser(app, work);
+        await fetch(
+          `${third.searchParams.get("redirect_uri")}?code=fixture-code&state=${third.searchParams.get("state")}`,
+        );
+        await expect(app.$("main summary")).toHaveText(
+          expect.stringContaining("Connected as RookExample"),
+        );
+        expect(readFileSync(accounts, "utf8").includes("lichessUsername")).toBe(
+          false,
+        );
+        expect(statSync(accounts).mode & 0o777).toBe(0o600);
+        expect(existsSync(staged)).toBe(false);
+        await app.$("main summary").click();
+        await app.$("button=Disconnect").click();
+        await expect(app.$("button=Connect")).toBeDisplayed();
+        await expect(app.$("main")).toHaveText(
+          expect.stringContaining(
+            "Removed from this device. To withdraw the access, open Security in your Lichess account.",
+          ),
+        );
+      },
+      env(),
+    );
+    expect(readFileSync(accounts, "utf8").includes(fixtureToken)).toBe(false);
+  });
+});

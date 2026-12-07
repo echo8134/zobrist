@@ -634,6 +634,24 @@ fn closing_names_the_import_until_it_finishes_or_is_abandoned() -> io::Result<()
 }
 
 #[test]
+fn disconnect_waits_for_the_running_player_download() -> io::Result<()> {
+    let games = SharedGames::default();
+    let download = serde_json::from_value(
+        json!({"type":"DownloadLichessGames","name":"RookExample","from":"2024-01-01","to":"2024-01-02","path":"games.pgn"}),
+    )?;
+    let disconnect =
+        serde_json::from_value(json!({"type":"LichessAccount","action":"Disconnect"}))?;
+    let running = games.start_write(&download)?.unwrap();
+    let blocked = games.start_write(&disconnect);
+    assert!(
+        matches!(blocked, Err(error) if error.to_string() == "Wait for the download to finish.")
+    );
+    drop(running);
+    assert!(games.start_write(&disconnect)?.is_none());
+    Ok(())
+}
+
+#[test]
 fn closing_again_abandons_both_the_download_and_the_import() -> io::Result<()> {
     let games = SharedGames::default();
     let download = serde_json::from_value(

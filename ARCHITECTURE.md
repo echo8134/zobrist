@@ -36,6 +36,8 @@ Tauri shell with a React view. The view lives in `crates/app/view` and reaches R
 
 Before starting the window toolkit, the shell takes an exclusive OS lock on app.lock in its local data directory. It resolves this folder with `dirs` and the identifier from Tauri's app configuration. It holds the lock until exit so only one process can use the boards and file collection in that directory.
 
+On User, the shell opens the Lichess authorization address in the system browser and keeps one sign-in pending across page changes. A matching callback finishes the attempt even if the player selects Cancel during the exchange. The browser receives confirmation after the shell publishes the account file. If that write fails, the app requests withdrawal once. The view requests the account row through typed IPC. The shell stores the account id, display name and grant together in accounts.json in its local data directory. On Unix it creates the staging file with mode 0600 and renames it into place under the accounts lock. The grant stays in Rust and is used to identify the account and withdraw access. Public game downloads use the connected name. Revisit credential storage before requesting permission to change anything on a Lichess account.
+
 The shell keeps the open boards in boards.json beside files.json in the app's local data directory. It writes the session after board changes settle and flushes pending changes on a normal quit. For a board from a PGN file it also keeps the game as last read or saved there, so Save can detect a change to the file even after a restart. When the player deletes that game, the board retains its moves and its session origin becomes `"deleted"`, so it can be saved as a new game after a restart.
 Closing the window waits for a running PGN import or player download. Closing it again discards unfinished work and still saves the open boards. Once a task starts publishing its result, it finishes that write before the app exits.
 If a saved session is damaged, the app keeps the original, saves the boards it can read for the next start, and tells the player where it kept the original file.
@@ -120,7 +122,9 @@ The CLI and desktop both open public Lichess links through `zobrist-online`. The
 
 For a player download, `online` uses `time` to convert the selected UTC dates and `serde_json` to extract the PGN from each export record. Its dependency on `store` lets both interfaces call one operation that publishes the entire batch or reports a refusal. The PGN keeps its variant tags and annotations, and the local destination path stays on the device. After the export is complete, the batch uses the same staged write as other PGN saves. A desktop caller can supply its history folder and receive a capture warning. The CLI supplies no history folder.
 
-Future connections to chess sites, including account features, belong in this crate. Revisit the client choice if a provider requires a transport it cannot support.
+For Lichess sign-in, `online` creates a PKCE challenge and binds a temporary listener on the loopback interface. It checks the callback path and state before exchanging the code and reading the account. The same HTTP client serializes these operations and grant withdrawal with other site requests. It sends a bearer token only to the account or withdrawal endpoint and disables redirects.
+
+Future connections to chess sites belong in this crate. Revisit the client choice if a provider requires a transport it cannot support.
 
 ### An own file format for the game store
 

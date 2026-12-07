@@ -28,7 +28,55 @@ export async function startGameExports() {
   let playerReply = "refused";
   let releaseTablebase: ((status: number) => void) | undefined;
   const requests: string[] = [];
+  const accountRequests: {
+    method: string;
+    path: string;
+    bearer: string | null;
+    fields?: Record<string, string>;
+  }[] = [];
+  let withdrawal = 204;
+  let holdExchange = false;
   const server = createServer(async (request, response) => {
+    if (request.method === "PUT" && request.url === "/hold-exchange") {
+      holdExchange = (await text(request)) === "hold";
+      if (!holdExchange) server.emit("release-exchange");
+      response.writeHead(204).end();
+      return;
+    }
+    if (request.url === "/account-requests") {
+      if (request.method === "PUT") {
+        accountRequests.length = 0;
+        withdrawal = Number(await text(request));
+        response.writeHead(204).end();
+      } else {
+        response.end(JSON.stringify(accountRequests));
+      }
+      return;
+    }
+    if (request.url === "/api/token" || request.url === "/api/account") {
+      const method = request.method ?? "";
+      const path = request.url;
+      const bearer = request.headers.authorization ?? null;
+      const record = { method, path, bearer };
+      if (method === "POST") {
+        const fields = Object.fromEntries(
+          new URLSearchParams(await text(request)),
+        );
+        accountRequests.push({ ...record, fields });
+        if (holdExchange) await once(server, "release-exchange");
+        response.end(JSON.stringify({ access_token: "fixture-only-grant" }));
+      } else {
+        accountRequests.push(record);
+        if (bearer !== "Bearer fixture-only-grant")
+          response.writeHead(401).end();
+        else if (method === "DELETE") response.writeHead(withdrawal).end();
+        else
+          response.end(
+            JSON.stringify({ id: "rookexample", username: "RookExample" }),
+          );
+      }
+      return;
+    }
     if (request.method === "PUT") {
       if (request.url === "/release-tablebase") {
         if (releaseTablebase === undefined) {

@@ -53,6 +53,21 @@ impl Drop for RunningWrite {
 impl SharedGames {
     /// Registers a long request before it enters the blocking worker queue.
     pub fn start_write(&self, request: &DesktopRequest) -> io::Result<Option<RunningWrite>> {
+        if matches!(
+            request,
+            DesktopRequest::Account(AccountRequest::LichessAccount {
+                action: super::accounts::LichessAction::Disconnect
+            })
+        ) && self
+            .long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .running
+            .iter()
+            .any(|(task, write)| matches!(task, Task::Download) && write.strong_count() > 0)
+        {
+            return Err(io::Error::other("Wait for the download to finish."));
+        }
         let kind = if matches!(
             request,
             DesktopRequest::Databases(DatabaseRequest::ImportDatabase { .. })

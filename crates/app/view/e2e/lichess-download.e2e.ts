@@ -20,6 +20,23 @@ const original =
 const january =
   "/api/games/user/RookExample?since=1767225600000&until=1769904000000&pgnInJson=true";
 
+async function connectForDownload(app: WebdriverIO.Browser, work: string) {
+  await app.$("button=Connect").click();
+  await expect(app.$("button=Cancel")).toBeDisplayed();
+  const address = new URL(
+    readFileSync(
+      join(work, "data", "io.github.echo8134.zobrist", "browser-addresses"),
+      "utf8",
+    ).trim(),
+  );
+  await fetch(
+    `${address.searchParams.get("redirect_uri")}?code=fixture-code&state=${address.searchParams.get("state")}`,
+  );
+  await expect(app.$("main summary")).toHaveText(
+    expect.stringContaining("Connected as RookExample"),
+  );
+}
+
 describe("downloading public games from User", () => {
   it("appends only the chosen dates, keeps earlier states, and allows a retry", async () => {
     mkdirSync(screenshots, { recursive: true });
@@ -39,6 +56,7 @@ describe("downloading public games from User", () => {
         "User",
         async (app) => {
           await app.setWindowSize(1280, 800);
+          await connectForDownload(app, work);
           await app.$("main summary").click();
           const form = app.$('form[aria-label="Public Lichess games"]');
           const submit = form.$("button=Download games");
@@ -54,15 +72,11 @@ describe("downloading public games from User", () => {
               await app.execute("return window.pickerRequest.choice"),
             ).toBe("File");
           };
+          await expect(submit).toBeDisabled();
           await date("From").setValue("2026-01-01");
           await date("To").setValue("2026-01-31");
-          await expect(submit).toBeDisabled();
-          const username = app.$("aria/Lichess username");
-          await username.setValue("RookExample");
-          await app.$("button=Save").click();
           const summaryName = app.$("main summary span:last-of-type");
-          await expect(summaryName).toHaveText("RookExample");
-          await username.setValue("UnsavedExample");
+          await expect(summaryName).toHaveText("Connected as RookExample");
           await expect(submit).toBeEnabled();
           expect(await exportPaths()).toEqual([]);
           await choose(null);
@@ -76,7 +90,6 @@ describe("downloading public games from User", () => {
           await expect(submit).toBeDisabled();
           expect(await exportPaths()).toEqual([]);
           await date("From").setValue("2026-01-01");
-          await username.setValue("RookExample");
           await choose(study);
           await expect(status).toHaveText(
             "RookExample: Added 2 games to study.pgn.",
@@ -99,7 +112,7 @@ describe("downloading public games from User", () => {
           await expect(status).toHaveText("RookExample: Player not found.");
           expect(await exportPaths()).toEqual([january]);
           expect(bytes()).toEqual(first);
-          await expect(summaryName).toHaveText("RookExample");
+          await expect(summaryName).toHaveText("Connected as RookExample");
           await replyWithPlayerGames("empty");
           await choose(study);
           await expect(status).toHaveText(
@@ -108,7 +121,6 @@ describe("downloading public games from User", () => {
           expect(await exportPaths()).toEqual([january]);
           expect(bytes()).toEqual(first);
           await replyWithPlayerGames("hold");
-          await username.setValue("UnsavedExample");
           try {
             await answerNextPicker("PickPgnPath", study, app);
             // Deliver both clicks while the first picker answer is still pending.
@@ -117,8 +129,12 @@ describe("downloading public games from User", () => {
               await submit.getElement(),
             );
             await app.waitUntil(async () => (await exportPaths()).length > 0);
-            await app.$("button=Save").click();
-            await expect(summaryName).toHaveText("UnsavedExample");
+            await expect(app.$("button=Disconnect")).toBeDisabled();
+            await app.$("nav").$("aria/Home").click();
+            await app.$("nav").$("aria/User").click();
+            await app.$("main summary").click();
+            await expect(app.$("button=Disconnect")).toBeDisabled();
+            await expect(summaryName).toHaveText("Connected as RookExample");
             await expect(status).toHaveText("RookExample: Downloading games…");
           } finally {
             await replyWithPlayerGames("games");
@@ -126,11 +142,13 @@ describe("downloading public games from User", () => {
           await expect(status).toHaveText(
             "RookExample: Added 2 games to study.pgn.",
           );
-          await app.$("button=Remove name").click();
-          await expect(summaryName).toHaveText("Not connected");
-          await expect(status).toHaveText(
-            "RookExample: Added 2 games to study.pgn.",
+          const completed = bytes();
+          await app.$("button=Disconnect").click();
+          await expect(app.$("button=Connect")).toBeDisplayed();
+          await expect(app.$("main")).not.toHaveText(
+            expect.stringContaining("Added 2 games"),
           );
+          expect(bytes()).toEqual(completed);
           expect(await exportPaths()).toEqual([january]);
           expect(bytes().subarray(0, first.length)).toEqual(first);
           expect(events()).toEqual([
@@ -184,9 +202,8 @@ describe("downloading public games from User", () => {
             await app.$("header").$("aria/New board").click();
             await expect(app.$('header [role="tab"]')).toHaveText("New game");
             await app.$("nav").$("aria/User").click();
+            await connectForDownload(app, work);
             await app.$("main summary").click();
-            await app.$("aria/Lichess username").setValue("RookExample");
-            await app.$("button=Save").click();
             const form = app.$('form[aria-label="Public Lichess games"]');
             await form.$("aria/From").setValue("2026-01-01");
             await form.$("aria/To").setValue("2026-01-31");

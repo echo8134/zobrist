@@ -1,10 +1,14 @@
-import { ChessKnight, ChessPawn, ChevronDown, Monitor } from "lucide-react";
-import { useEffect, useState } from "react";
-import { ask } from "../../ipc";
+import { ChessKnight, ChevronDown, Construction, Monitor } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { LichessAction } from "../../generated/LichessAction";
+import type { LichessRow } from "../../generated/LichessRow";
+import { ask, errorText } from "../../ipc";
 import { LichessDownload } from "./LichessDownload";
 import styles from "./UserPage.module.css";
 
 const {
+  piece,
+  name,
   content,
   profile,
   profileIcon,
@@ -14,88 +18,76 @@ const {
   list,
   provider,
   row,
-  piece,
-  name: providerName,
   status,
   chevron,
-  description: providerDescription,
-  nameForm,
-  actions,
+  description,
+  connection,
   refusal,
 } = styles;
 
-const providers = [
-  {
-    name: "Lichess",
-    icon: ChessKnight,
-    description:
-      "Download public games for your saved username. Dates are in UTC. Overlapping downloads can add the same game twice.",
-  },
-  {
-    name: "Chess.com",
-    icon: ChessPawn,
-    description:
-      "You can already download your games as PGN from Chess.com and open them in Files.",
-  },
-];
-
-// Returning to User while a save finishes must read the name after that write.
-let lastWrite: Promise<void> = Promise.resolve();
+// On returning to User, the first read must follow the player's last action.
+let lastAction: Promise<unknown> = Promise.resolve();
 
 export function UserPage({
   onGamesWritten,
 }: {
   onGamesWritten: (path: string) => void;
 }) {
-  const [savedName, setSavedName] = useState<string | null>();
-  const [draft, setDraft] = useState("");
+  const [account, setAccount] = useState<LichessRow>();
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [writing, setWriting] = useState(false);
+  const generation = useRef(0);
 
   useEffect(() => {
-    let active = true;
-    lastWrite
-      .then(() => ask({ type: "GetLichessName" }))
-      .then(
-        ({ name }) => {
-          if (active) {
-            setSavedName(name);
-            setDraft(name ?? "");
-          }
-        },
-        (reason: unknown) => {
-          if (active) setError(String(reason));
-        },
-      );
+    if (busy) return;
+    const current = ++generation.current;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        await lastAction.catch(() => {});
+        const { row } = await ask({ type: "LichessAccount", action: "State" });
+        if (generation.current !== current) return;
+        setAccount(row);
+        if (row.state === "Waiting") timer = setTimeout(read, 150);
+      } catch (reason) {
+        if (generation.current === current) {
+          setAccount(undefined);
+          setError(errorText(reason));
+        }
+      }
+    }
+    void read();
     return () => {
-      active = false;
+      ++generation.current;
+      clearTimeout(timer);
     };
-  }, []);
+  }, [busy]);
 
-  function changeName(name: string | null) {
-    setWriting(true);
+  async function change(action: LichessAction) {
+    ++generation.current;
+    setBusy(true);
     setError("");
-    const result =
-      name === null
-        ? ask({ type: "RemoveLichessName" }).then(() => null)
-        : ask({ type: "SaveLichessName", name }).then((answer) => answer.name);
-    lastWrite = result
-      .then(
-        (saved) => {
-          setSavedName(saved);
-          setDraft(saved ?? "");
-        },
-        (reason: unknown) => setError(String(reason)),
-      )
-      .finally(() => setWriting(false));
+    try {
+      const result = ask({ type: "LichessAccount", action });
+      lastAction = result;
+      setAccount((await result).row);
+    } catch (reason) {
+      setAccount(undefined);
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  const errorMessage = error && (
-    <span role="alert" className={refusal}>
-      {error}
-    </span>
+  const lichess = (
+    <>
+      <span className={piece}>
+        <ChessKnight aria-hidden="true" />
+      </span>
+      <span className={name}>Lichess</span>
+    </>
   );
-
+  const message = error || (account?.state === "Refused" && account.message);
   return (
     <div className={content}>
       <div className={profile}>
@@ -109,75 +101,70 @@ export function UserPage({
       </div>
       <section aria-labelledby="chess-accounts" className={accounts}>
         <h2 className={title} id="chess-accounts">
-          Chess accounts
+          Connected accounts
         </h2>
-        <p className={secondary}>Account linking is not available yet.</p>
-        {savedName === undefined && errorMessage}
         <div className={list}>
-          {providers.map(({ name, icon: Icon, description }) => (
-            <details key={name} className={provider}>
-              <summary className={row}>
-                <span className={piece}>
-                  <Icon aria-hidden="true" />
-                </span>
-                <span className={providerName}>{name}</span>
-                <span className={status}>
-                  {name === "Lichess" && savedName != null
-                    ? savedName
-                    : "Not connected"}
-                </span>
-                <ChevronDown aria-hidden="true" className={chevron} />
-              </summary>
-              <p className={providerDescription}>{description}</p>
-              {name === "Lichess" && (
-                <>
-                  <form
-                    className={nameForm}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      changeName(draft);
-                    }}
-                  >
-                    <label htmlFor="lichess-username">Lichess username</label>
-                    <input
-                      id="lichess-username"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={draft}
-                      disabled={savedName === undefined || writing}
-                      onChange={(event) => {
-                        setDraft(event.target.value);
-                        setError("");
-                      }}
-                    />
-                    <div className={actions}>
+          <div className={provider}>
+            {account?.state === "Connected" ? (
+              <details>
+                <summary className={row}>
+                  {lichess}
+                  <span className={status}>Connected as {account.name}</span>
+                  <ChevronDown aria-hidden="true" className={chevron} />
+                </summary>
+                <p className={description}>
+                  Download public games. Dates are in UTC. Overlapping downloads
+                  can add the same game twice.
+                </p>
+                <LichessDownload
+                  name={account.name}
+                  writing={busy}
+                  onGamesWritten={onGamesWritten}
+                  onDisconnect={() => void change("Disconnect")}
+                />
+              </details>
+            ) : (
+              <div className={row}>
+                {lichess}
+                <div className={connection}>
+                  {account?.state === "Waiting" ? (
+                    <>
+                      <span>Waiting for Lichess in your browser</span>
                       <button
-                        type="submit"
-                        disabled={savedName === undefined || writing}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void change("Cancel")}
                       >
-                        Save
+                        Cancel
                       </button>
-                      {savedName != null && (
-                        <button
-                          type="button"
-                          disabled={writing}
-                          onClick={() => changeName(null)}
-                        >
-                          Remove name
-                        </button>
-                      )}
-                    </div>
-                    {savedName !== undefined && errorMessage}
-                  </form>
-                  <LichessDownload
-                    savedName={savedName}
-                    writing={writing}
-                    onGamesWritten={onGamesWritten}
-                  />
-                </>
-              )}
-            </details>
-          ))}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || !account}
+                      onClick={() => void change("Connect")}
+                    >
+                      Connect
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {message && (
+              <p role="alert" className={refusal}>
+                {message}
+              </p>
+            )}
+          </div>
+          <div className={provider}>
+            <div className={row}>
+              <span className={piece}>
+                <Construction aria-hidden="true" />
+              </span>
+              <span className={name}>Chess.com</span>
+              <span className={status}>Planned</span>
+            </div>
+          </div>
         </div>
       </section>
     </div>

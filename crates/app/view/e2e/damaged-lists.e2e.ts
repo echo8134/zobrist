@@ -46,27 +46,27 @@ describe("damaged local lists", () => {
     await screenshot("damaged-engines.png");
   });
 
-  it("shows how to recover the account list on opening User and keeps Save disabled", async () => {
+  it("shows how to recover the account list on opening User and keeps Connect disabled", async () => {
     writeFileSync(accounts, broken);
     await browser.$("nav").$("aria/User").click();
     await expect(alert()).toBeDisplayed();
     await expect(alert()).toHaveText(accountMessage);
     await screenshot("damaged-accounts.png");
-    await browser.$("main summary").click();
-    await expect(browser.$("button=Save")).toBeDisabled();
+    await expect(browser.$("button=Connect")).toBeDisabled();
     expect(readFileSync(accounts)).toEqual(broken);
   });
 
   it("preserves an account list damaged while User is open", async () => {
     writeFileSync(accounts, '{"lichessUsername":"OldName"}');
     await browser.$("nav").$("aria/User").click();
-    await browser.$("main summary").click();
-    const field = browser.$("aria/Lichess username");
-    await expect(field).toHaveValue("OldName");
-    await field.setValue("NewName");
+    const connect = browser.$("button=Connect");
+    await expect(connect).toBeEnabled();
+    await expect(browser.$("main")).not.toHaveText(
+      expect.stringContaining("OldName"),
+    );
     writeFileSync(accounts, broken);
-    await browser.$("button=Save").click();
-    await expect(field).toBeEnabled();
+    await connect.click();
+    await expect(browser.$("button=Cancel")).not.toExist();
     expect(readFileSync(accounts)).toEqual(broken);
     await expect(alert()).toHaveText(accountMessage);
   });

@@ -709,7 +709,13 @@ fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     {
         return Err(error);
     }
-    let mut file = File::create_new(&staged)?;
+    let mut options = File::options();
+    #[cfg(unix)]
+    if path.file_name() == Some("accounts.json".as_ref()) {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.write(true).create_new(true).open(&staged)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
