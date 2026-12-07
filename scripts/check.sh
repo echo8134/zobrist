@@ -47,7 +47,13 @@ need cargo-nextest "Install with: cargo install --locked cargo-nextest"
 need cargo-deny "Install with: cargo install --locked cargo-deny"
 need python3 "Install Python 3 with the system package manager"
 need jq "Install it with the system package manager"
-need node "Install Node.js $(jq --raw-output .engines.node "$view/package.json")"
+pinned_node_version=$(jq --raw-output .engines.node "$view/package.json")
+need node "Install Node.js $pinned_node_version"
+active_node_version=$(node --version)
+if [ "$active_node_version" != "v$pinned_node_version" ]; then
+  echo "check.sh: Node.js $active_node_version is active. Activate Node.js $pinned_node_version (pinned in $view/package.json) and run the gate again." >&2
+  exit 2
+fi
 need pnpm "Install with: npm install --global $(jq --raw-output .packageManager "$view/package.json")"
 need docker "Install Docker. The end-to-end test runs its display in a container"
 if ! docker info >/dev/null 2>&1; then
