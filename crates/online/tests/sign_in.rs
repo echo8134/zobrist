@@ -14,54 +14,150 @@ use zobrist_online::{LichessSignIn, revoke_grant};
 const CLIENT_ID: &str = "test.chess";
 const CHILD: &str = "ZOBRIST_SIGN_IN_TEST_CHILD";
 
-#[test]
-fn exchanges_the_browser_code_identifies_the_player_and_withdraws_the_grant()
--> Result<(), Box<dyn std::error::Error>> {
-    if std::env::var_os(CHILD).is_some() {
-        let attempt = LichessSignIn::listen(CLIENT_ID)?;
-        let url = attempt.browser_address().unwrap();
-        let browser = std::thread::spawn(move || {
-            Client::builder()
-                .no_proxy()
-                .build()
-                .unwrap()
-                .get(url)
-                .send()
-                .unwrap()
-                .text()
-                .unwrap()
-        });
-        let mut stored = String::new();
-        assert!(attempt.finish(Duration::from_secs(5), |account| {
-            assert_eq!(account.id, "rookexample");
-            assert_eq!(account.username, "RookExample");
-            stored.clone_from(&account.token);
-            Ok(())
-        })?);
-        assert!(matches!(stored.as_str(), "fixture-only-grant"));
-        revoke_grant(&stored).unwrap();
-        assert_eq!(
-            browser.join().unwrap(),
-            "Connected. You can close this tab."
-        );
-        return Ok(());
-    }
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+const GRANT_REQUESTS: &[&str] = &[
+    "POST /api/token HTTP/1.1",
+    "GET /api/account HTTP/1.1",
+    "DELETE /api/token HTTP/1.1",
+];
 
+#[test]
+fn exchanges_the_browser_code_identifies_the_player_and_withdraws_the_grant() -> TestResult {
+    with_site(
+        &[r#"{"id":"rookexample","username":"RookExample"}"#],
+        GRANT_REQUESTS,
+        || {
+            let attempt = LichessSignIn::listen(CLIENT_ID)?;
+            let browser = authorize(attempt.browser_address().unwrap());
+            let mut stored = String::new();
+            assert!(attempt.finish(Duration::from_secs(5), |account| {
+                assert_eq!(account.id, "rookexample");
+                assert_eq!(account.username, "RookExample");
+                stored.clone_from(&account.token);
+                Ok(())
+            })?);
+            assert!(matches!(stored.as_str(), "fixture-only-grant"));
+            revoke_grant(&stored).unwrap();
+            assert_eq!(
+                browser.join().unwrap()?,
+                "Connected. You can close this tab."
+            );
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn withdraws_the_grant_when_the_account_cannot_be_read() -> TestResult {
+    with_site(
+        &[
+            "",
+            r#"{"id":"rookexample"}"#,
+            r#"{"username":"RookExample"}"#,
+        ],
+        GRANT_REQUESTS,
+        || {
+            let attempt = LichessSignIn::listen(CLIENT_ID)?;
+            let browser = authorize(attempt.browser_address().unwrap());
+            assert!(
+                !attempt.finish(Duration::from_secs(5), |_| Err(io::Error::other(
+                    "Unexpected account"
+                )))?
+            );
+            assert_eq!(
+                browser.join().unwrap()?,
+                "Lichess did not connect the account."
+            );
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn wrong_state_denial_and_cancel_while_waiting_send_no_request() -> TestResult {
+    with_site(&[""], &[], || {
+        let client = Client::builder().no_proxy().build()?;
+        for cancel in [false, true] {
+            let attempt = LichessSignIn::listen(CLIENT_ID)?;
+            let url = attempt.browser_address().unwrap();
+            let fields: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
+            let callback = &fields["redirect_uri"];
+            let state = &fields["state"];
+            let control = attempt.control();
+            let worker = std::thread::spawn(move || {
+                attempt.finish(Duration::from_secs(5), |_| {
+                    Err(io::Error::other("Unexpected account"))
+                })
+            });
+            let wrong = client
+                .get(format!("{callback}?code=fixture-code&state=wrong"))
+                .send()?;
+            assert_eq!(wrong.status(), 400);
+            assert_eq!(wrong.text()?, "Invalid callback.");
+            if cancel {
+                assert!(control.cancel());
+            } else {
+                let refusal = client
+                    .get(format!("{callback}?error=access_denied&state={state}"))
+                    .send()?;
+                assert_eq!(refusal.text()?, "Lichess did not connect the account.");
+            }
+            assert!(!worker.join().unwrap()?);
+            assert!(
+                client
+                    .get(format!("{callback}?code=late&state={state}"))
+                    .send()
+                    .unwrap_err()
+                    .is_connect()
+            );
+        }
+        Ok(())
+    })
+}
+
+fn authorize(url: Url) -> std::thread::JoinHandle<reqwest::Result<String>> {
+    std::thread::spawn(move || {
+        Client::builder()
+            .no_proxy()
+            .build()?
+            .get(url)
+            .send()?
+            .text()
+    })
+}
+
+fn with_site(
+    accounts: &[&'static str],
+    expected: &'static [&'static str],
+    exercise: fn() -> TestResult,
+) -> TestResult {
+    if std::env::var_os(CHILD).is_some() {
+        return exercise();
+    }
     // Only the child uses the fixture port, so concurrent tests keep their own origin.
-    let site = TcpListener::bind(("127.0.0.1", 0))?;
-    let port = site.local_addr()?.port();
-    let fixture = std::thread::spawn(move || serve(&site));
-    let child = Command::new(std::env::current_exe()?)
-        .env(CHILD, "1")
-        .env("ZOBRIST_TEST_EXPORT_PORT", port.to_string())
-        .status()?;
-    drop(TcpStream::connect(("127.0.0.1", port))?);
-    fixture.join().unwrap()?;
-    assert!(child.success());
+    for &account in accounts {
+        let site = TcpListener::bind(("127.0.0.1", 0))?;
+        let port = site.local_addr()?.port();
+        let fixture = std::thread::spawn(move || serve(&site, account, expected));
+        let thread = std::thread::current();
+        let test_name = thread
+            .name()
+            .ok_or_else(|| io::Error::other("Missing test name"))?;
+        let child = Command::new(std::env::current_exe()?)
+            .args(["--exact", test_name])
+            .env(CHILD, "1")
+            .env("ZOBRIST_TEST_EXPORT_PORT", port.to_string())
+            .status()?;
+        drop(TcpStream::connect(("127.0.0.1", port))?);
+        fixture
+            .join()
+            .map_err(|_| io::Error::other("Fixture failed"))??;
+        assert!(child.success());
+    }
     Ok(())
 }
 
-fn serve(site: &TcpListener) -> io::Result<()> {
+fn serve(site: &TcpListener, account: &str, expected: &[&str]) -> io::Result<()> {
     let mut redirect = String::new();
     let mut challenge = String::new();
     let mut received = Vec::new();
@@ -137,12 +233,16 @@ fn serve(site: &TcpListener) -> io::Result<()> {
                 header("Authorization"),
                 Some("Bearer fixture-only-grant")
             ));
-            r#"{"id":"rookexample","username":"RookExample"}"#
+            account
         };
         assert_eq!(header("User-Agent"), Some("zobrist"));
         received.push(first.clone());
         if first == "DELETE /api/token HTTP/1.1" {
             stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")?;
+        } else if first == "GET /api/account HTTP/1.1" && body.is_empty() {
+            stream.write_all(
+                b"HTTP/1.1 503 Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            )?;
         } else {
             write!(
                 stream,
@@ -151,13 +251,6 @@ fn serve(site: &TcpListener) -> io::Result<()> {
             )?;
         }
     }
-    assert_eq!(
-        received,
-        [
-            "POST /api/token HTTP/1.1",
-            "GET /api/account HTTP/1.1",
-            "DELETE /api/token HTTP/1.1"
-        ]
-    );
+    assert_eq!(received, expected);
     Ok(())
 }

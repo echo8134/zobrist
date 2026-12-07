@@ -199,10 +199,19 @@ impl LichessSignIn {
         };
         let response = json(Endpoint::Exchange(&fields))?;
         let token = text_field(&response, "access_token")?;
-        let account = json(Endpoint::Account(&token))?;
+        let (id, username) = json(Endpoint::Account(&token))
+            .and_then(|account| {
+                Ok((
+                    text_field(&account, "id")?,
+                    text_field(&account, "username")?,
+                ))
+            })
+            .inspect_err(|_| {
+                let _withdrawn = revoke_grant(&token);
+            })?;
         Ok(LichessGrant {
-            id: text_field(&account, "id")?,
-            username: text_field(&account, "username")?,
+            id,
+            username,
             token,
         })
     }
@@ -244,9 +253,13 @@ struct BrowserConnection {
 }
 
 impl BrowserConnection {
+    const HEADER_LIMIT: usize = 65536;
+
     // Browsers can open speculative connections. Read each without holding up the others.
     fn ready(&mut self) -> bool {
-        if self.opened.elapsed() >= Duration::from_secs(2) || self.headers.len() >= 8192 {
+        if self.opened.elapsed() >= Duration::from_secs(2)
+            || self.headers.len() >= Self::HEADER_LIMIT
+        {
             self.headers.clear();
             return true;
         }
@@ -262,7 +275,7 @@ impl BrowserConnection {
     }
 
     fn target(&self, redirect: &Url) -> Option<Url> {
-        if self.headers.len() > 8192 || !self.headers.ends_with(b"\r\n\r\n") {
+        if self.headers.len() > Self::HEADER_LIMIT || !self.headers.ends_with(b"\r\n\r\n") {
             return None;
         }
         let request = std::str::from_utf8(&self.headers)
@@ -309,7 +322,7 @@ mod tests {
         let worker =
             std::thread::spawn(move || attempt.finish(Duration::from_secs(3), |_| unreachable!()));
         let mut oversized = TcpStream::connect(address)?;
-        oversized.write_all(&[b'x'; 9000])?;
+        oversized.write_all(&vec![b'x'; 65_537])?;
         assert!(
             browser(address, &format!("/other?code=unused&state={state}"))?
                 .starts_with("HTTP/1.1 404")
@@ -329,6 +342,38 @@ mod tests {
             TcpStream::connect(address).unwrap_err().kind(),
             io::ErrorKind::ConnectionRefused
         );
+        Ok(())
+    }
+
+    #[test]
+    fn callback_accepts_65536_header_bytes_and_rejects_one_more() -> io::Result<()> {
+        let attempt = LichessSignIn::listen("io.github.example.chess")?;
+        let address = attempt.listener.local_addr()?;
+        let head = format!(
+            "GET /oauth/callback?state={}&error=access_denied HTTP/1.1\r\nHost: {address}\r\nCookie: local=",
+            attempt.state
+        );
+        let worker =
+            std::thread::spawn(move || attempt.finish(Duration::from_secs(8), |_| unreachable!()));
+        for size in [65537, 65536] {
+            let mut connection = TcpStream::connect(address)?;
+            connection.set_read_timeout(Some(Duration::from_secs(4)))?;
+            let padding = "a".repeat(size - head.len() - 4);
+            write!(connection, "{head}{padding}\r\n\r\n")?;
+            let mut reply = String::new();
+            match connection.read_to_string(&mut reply) {
+                Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {}
+                result => {
+                    result?;
+                }
+            }
+            if size == 65537 {
+                assert_eq!(reply, "");
+            } else {
+                assert_eq!(reply.split("\r\n").next(), Some("HTTP/1.1 200 OK"));
+            }
+        }
+        assert!(!worker.join().unwrap()?);
         Ok(())
     }
 
