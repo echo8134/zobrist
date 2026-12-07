@@ -67,6 +67,19 @@ describe("the board menus", () => {
       const view = app.$("main").$("button=View");
       await view.click();
       expect(await entries(app)).toEqual(viewEntries);
+      expect(await menu(app).$("aria/Turn the board").getComputedRole()).toBe(
+        "menuitem",
+      );
+      const nameOffset = await app.execute(`
+        const left = (label) => {
+          const entry = document.querySelector('[role="menu"] [aria-label="' + label + '"]');
+          const name = document.createRange();
+          name.selectNodeContents(document.createTreeWalker(entry, NodeFilter.SHOW_TEXT).nextNode());
+          return name.getBoundingClientRect().left;
+        };
+        return left("Engines") - left("Turn the board");
+      `);
+      expect(nameOffset).toBe(0);
       for (const [name, checked] of [
         ["Engines", false],
         ["Comments", true],

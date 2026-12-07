@@ -43,13 +43,14 @@
   color: var(--dim-icon-button-color);
 }
 
-.menu button[role="menuitemcheckbox"] {
+.menu button[role="menuitemcheckbox"],
+.menu:has([aria-checked="true"]) button {
   display: grid;
   grid-template-columns: var(--icon-button-icon-size) 1fr;
-}
 
-.menu button[aria-checked="false"]::before {
-  content: "";
+  &:not([aria-checked="true"])::before {
+    content: "";
+  }
 }
 
 .menu button svg {
