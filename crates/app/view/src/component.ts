@@ -1,7 +1,9 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ChangedGameFile } from "./generated/ChangedGameFile";
+import type { DesktopRequest } from "./generated/DesktopRequest";
 import type { GamePicture } from "./generated/GamePicture";
+import type { Response } from "./generated/Response";
 
 /** One topic of the app. It offers faces. The frame decides where a face stands and whether it shows. */
 export type Component = {
@@ -19,6 +21,34 @@ export type Component = {
 };
 
 type Page = { icon: LucideIcon; view: (props: { app: PageApp }) => ReactNode };
+
+/** The game on the board as one render of a face sees it. */
+export type Game = {
+  id: number;
+  /** The whole game as Rust last answered. */
+  picture: GamePicture;
+  /**
+   * Sends one edit or one walk to Rust and draws the picture of the answer. Resolves to that
+   * picture, or to null when Rust answered none. A walk keeps the line of a refused save, and
+   * an edit clears it.
+   */
+  edit(request: GameEdit): Promise<GamePicture | null>;
+  /** Draws a picture that Rust answered to a request of the component's own. With `from`, only while the board still stands there. */
+  draw(picture: GamePicture, from?: BoardPlace): void;
+};
+
+type AskedOfGame = Extract<DesktopRequest, { game: number }>;
+/** Every request about one game that Rust answers with the new picture, without the game. */
+export type GameEdit = {
+  [Type in AskedOfGame["type"]]: Extract<Response, { type: Type }> extends {
+    picture: GamePicture | null;
+  }
+    ? Omit<Extract<AskedOfGame, { type: Type }>, "game">
+    : never;
+}[AskedOfGame["type"]];
+
+/** Where the board stands: the revision of the game and the place in it. */
+export type BoardPlace = Pick<GamePicture, "revision" | "place">;
 
 export type App = {
   /** Puts a game that Rust opened on a board and shows that board. */
