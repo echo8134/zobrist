@@ -1,7 +1,6 @@
 import {
   ArrowUp,
   ChevronDown,
-  ChevronUp,
   type LucideIcon,
   Redo,
   Save,
@@ -58,16 +57,14 @@ type Props = {
   picture: GamePicture;
   onUse: (tool: NotationTool) => void;
   onSave: (tool: SaveTool) => void;
-  gameDataOpen: boolean;
-  onToggleGameData: () => void;
+  onShowGameData: () => void;
 };
 
 export function NotationTools({
   picture,
   onUse,
   onSave,
-  gameDataOpen,
-  onToggleGameData,
+  onShowGameData,
 }: Props) {
   const { file, unsaved } = picture;
   return (
@@ -103,10 +100,9 @@ export function NotationTools({
         </div>
       ))}
       <IconButton
-        name={gameDataOpen ? "Hide the game data" : "Show the game data"}
-        icon={gameDataOpen ? ChevronUp : ChevronDown}
-        pressed={gameDataOpen}
-        onClick={onToggleGameData}
+        name="Show the game data"
+        icon={ChevronDown}
+        onClick={onShowGameData}
       />
     </div>
   );

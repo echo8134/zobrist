@@ -170,13 +170,15 @@ describe("dropping files on the window", () => {
     await withDesktopApp(join(work.path, "data"), async (app) => {
       await app.$("header").$("aria/New board").click();
       await app.$("main aside").$("aria/Show the game data").click();
-      const form = () => app.$("main aside form");
+      const form = () => app.$("dialog:modal form");
       await form().$("aria/Black").setValue("Bo");
       await form().$("aria/White").setValue("Ada");
       await expect(form().$("aria/White")).toBeFocused();
       await drop(app, [club]);
       await app.$('header [role="tab"]').click();
       await expect(app.$('header [role="tab"]')).toHaveText("Ada - Bo");
+      await expect(form()).not.toExist();
+      await app.$("main aside").$("aria/Show the game data").click();
       await expect(form().$("aria/White")).toHaveValue("Ada");
     });
   });

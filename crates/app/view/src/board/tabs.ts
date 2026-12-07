@@ -100,6 +100,20 @@ function withChangedTab(
   };
 }
 
+function selectTab(shown: Shown, game: number | undefined): Shown {
+  return {
+    ...shown,
+    shownTab: game,
+    tabs: shown.tabs.map((tab) =>
+      tab.game === shown.shownTab &&
+      tab.game !== game &&
+      tab.gameData !== "closed"
+        ? { ...tab, gameData: "closed" }
+        : tab,
+    ),
+  };
+}
+
 /** A tab asks only while it is open and its game has changes. */
 function withoutQuestionOf(shown: Shown, game: number | undefined): Shown {
   if (shown.asksToClose !== game) {
@@ -117,29 +131,26 @@ export function apply(shown: Shown, change: Change): Shown {
         shownTab: change.selected ?? undefined,
         page: "Home",
       };
-    case "openTab":
+    case "openTab": {
+      const selected = selectTab(shown, change.game);
+      // Rust answers a game of a file that is open already with that open game.
+      if (selected.tabs.some((tab) => tab.game === change.game))
+        return selected;
       return {
-        ...shown,
-        // Rust answers a game of a file that is open already with that open game, and one
-        // game has one tab.
-        tabs: shown.tabs.some((tab) => tab.game === change.game)
-          ? shown.tabs
-          : [
-              ...shown.tabs,
-              {
-                ...newTab(change),
-                openingProblem: change.openingProblem,
-              },
-            ],
-        shownTab: change.game,
+        ...selected,
+        tabs: [
+          ...selected.tabs,
+          { ...newTab(change), openingProblem: change.openingProblem },
+        ],
       };
+    }
     case "setPanel":
       return withChangedTab(shown, change.game, (tab) => ({
         ...tab,
         panel: change.panel,
       }));
     case "showTab":
-      return { ...shown, shownTab: change.game };
+      return selectTab(shown, change.game);
     case "setGameData":
       return withChangedTab(shown, change.game, (tab) => ({
         ...tab,
@@ -211,7 +222,7 @@ export function apply(shown: Shown, change: Change): Shown {
       };
     }
     case "showPage":
-      return { ...shown, page: change.page, shownTab: undefined };
+      return selectTab({ ...shown, page: change.page }, undefined);
   }
 }
 

@@ -197,7 +197,7 @@
 }
 
 .confirmation {
-  width: min(var(--restore-dialog-width), 90vw);
+  width: min(var(--dialog-width), 90vw);
   padding: var(--collection-gap);
   border: 1px solid var(--button-line-color);
   border-radius: var(--entry-corner-radius);
