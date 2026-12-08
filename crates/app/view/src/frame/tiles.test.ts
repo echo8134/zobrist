@@ -622,14 +622,32 @@ test("in a custom layout a new tile takes the lower half of a fellow that is hig
       [
         0.555,
         column([
-          [0.7403, "Board"],
-          [0.1298, "Engine"],
-          [0.1298, "Engine 2"],
+          [0.7449, "Board"],
+          [0.1276, "Engine"],
+          [0.1276, "Engine 2"],
         ]),
       ],
       [0.445, "Notation"],
     ]),
   );
+});
+
+test("in a custom layout a new tile below a tile of a column takes the new gap from that tile alone", () => {
+  const start = custom(startTiling, high);
+  const one = addTile(start, "Engine", drawn(start, high));
+  const two = addTile(one, "Engine", drawn(one, high));
+
+  expect(drawn(one, high).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 585, height: 727 },
+    Engine: { x: 6, y: 739, width: 585, height: 255 },
+    Notation: { x: 597, y: 6, width: 469, height: 988 },
+  });
+  expect(drawn(two, high).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 585, height: 727 },
+    Engine: { x: 6, y: 739, width: 585, height: 125 },
+    "Engine 2": { x: 6, y: 870, width: 585, height: 124 },
+    Notation: { x: 597, y: 6, width: 469, height: 988 },
+  });
 });
 
 test("in a custom layout a new tile takes half of the largest tile of its zone when its kind is not open", () => {
