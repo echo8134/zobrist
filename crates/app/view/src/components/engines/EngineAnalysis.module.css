@@ -13,7 +13,9 @@
 
 .panel header {
   align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--position-button-gap);
+  white-space: nowrap;
 }
 
 .panel h2 {
@@ -22,7 +24,19 @@
   font-weight: var(--top-bar-name-weight);
 }
 
-.panel button {
+.lineControls {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.lineControls button {
+  width: var(--icon-button-height);
+}
+
+.panel header > button,
+.panel li button {
   height: var(--button-height);
   padding: var(--button-padding);
   border: 1px solid var(--button-line-color);
@@ -33,7 +47,7 @@
   cursor: pointer;
 }
 
-.panel button:hover {
+.panel button:enabled:hover {
   background: var(--top-bar-background-color);
 }
 

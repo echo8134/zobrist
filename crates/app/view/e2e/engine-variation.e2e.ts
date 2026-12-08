@@ -90,7 +90,6 @@ describe("an engine line in the notation", () => {
         await pick("File", file, session);
         await session.$("main table tbody tr").click();
         await showBoardPane("Engines", session);
-        await tool("Start engine").click();
         await expect(row().$("span")).toHaveText(sicilian);
         await holdClick(1);
         expect(await release()).toBe("Present");

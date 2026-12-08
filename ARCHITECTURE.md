@@ -114,7 +114,9 @@ Revisit if a need between components cannot be told as a notice, or if a compone
 
 The desktop starts the registered program as a child and speaks UCI over its standard streams. This lets players choose an installed executable independently of how zobrist was built. Linking engine libraries would require a new build for each choice.
 
-While the engine runs, the view polls through the typed request. Each answer identifies the game, its position revision and the search, so a line arriving after a move or restart cannot appear on the wrong board. Sending unsolicited updates would change the one-request, one-answer contract. Revisit polling if delivering analysis to an active board measurably delays play or navigation.
+While the engine runs, the view polls through the typed request. Opening the engine pane starts analysis. The view remembers the requested number of lines across boards while the app runs, starting at two. Each poll carries that count. The engine limits it to the program's maximum or five, whichever is smaller, and returns both the effective count and the limit.
+
+Each answer identifies the game, its position revision and the search, so a line arriving after a move or restart cannot appear on the wrong board. Sending unsolicited updates would change the one-request, one-answer contract. Revisit polling if delivering analysis to an active board measurably delays play or navigation.
 
 ### One client for outgoing connections to chess sites
 

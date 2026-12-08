@@ -110,7 +110,7 @@ fn reopens_dirty_and_clean_boards_in_tab_order_and_saves_to_the_original_game() 
 
     let send = |request| ask(&restored, &directory, request);
     assert_eq!(
-        send(json!({"type":"Analysis","action":"Status","game":3,"generation":0}))?,
+        send(json!({"type":"Analysis","action":"Status","game":3,"generation":0,"line_count":2}))?,
         json!({"type":"Analysis","snapshot":{
             "game":3,"place":[0,1],"revision":0,"generation":0,"state":{"type":"Stopped"}
         }})

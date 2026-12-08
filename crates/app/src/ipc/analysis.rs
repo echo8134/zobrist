@@ -14,7 +14,7 @@ use zobrist_core::{
     editor::{GameEditor, Place},
     game::Move,
 };
-use zobrist_engine::{Engine, Line, Position as EnginePosition, Score};
+use zobrist_engine::{Engine, Line, LineCount, Position as EnginePosition, Score};
 
 use super::{GamePicture, Response, SharedGames, engines::default_program};
 
@@ -28,11 +28,25 @@ pub enum AnalysisRequest {
         game: usize,
         /// Identifies the run even when a stop overtakes its start.
         generation: usize,
+        /// Number of principal variations requested by the player.
+        #[serde(with = "line_count")]
+        #[ts(as = "u8")]
+        line_count: LineCount,
         /// The operation for this run.
         action: AnalysisAction,
     },
     /// Keep the exact continuation selected in the engine panel.
     AddEngineVariation(EngineVariation),
+}
+
+mod line_count {
+    use super::{Deserialize, LineCount};
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        input: D,
+    ) -> Result<LineCount, D::Error> {
+        LineCount::try_from(u8::deserialize(input)?).map_err(serde::de::Error::custom)
+    }
 }
 
 /// A clicked row and the board position and search that produced it.
@@ -85,8 +99,14 @@ pub struct AnalysisSnapshot {
 #[serde(tag = "type")]
 enum AnalysisState {
     Stopped,
-    Searching { lines: Vec<AnalysisLine> },
-    Failed { message: String },
+    Searching {
+        line_count: u8,
+        maximum_lines: u8,
+        lines: Vec<AnalysisLine>,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -216,12 +236,13 @@ pub(super) fn close(analysis: &Mutex<BoardAnalysis>) {
 impl AnalysisRequest {
     /// Snapshot the editor before doing file or process work on a blocking thread.
     pub async fn answer(self, games: &SharedGames, directory: PathBuf) -> tauri::Result<Response> {
-        let (game, generation, action) = match self {
+        let (game, generation, action, line_count) = match self {
             Self::Analysis {
                 game,
                 generation,
                 action,
-            } => (game, generation, action),
+                line_count,
+            } => (game, generation, action, line_count),
             Self::AddEngineVariation(row) => {
                 let games = games.games.clone();
                 let answer = spawn_blocking(move || row.insert(&games)).await?;
@@ -258,7 +279,9 @@ impl AnalysisRequest {
                     analysis.run = None;
                     analysis.run = Some(
                         default_program(&directory)
-                            .and_then(|path| Engine::start(&path, revision, command.clone()))
+                            .and_then(|path| {
+                                Engine::start(&path, revision, command.clone(), line_count)
+                            })
                             .map_err(|error| error.to_string()),
                     );
                 }
@@ -277,11 +300,14 @@ impl AnalysisRequest {
                     message: message.clone(),
                 },
                 Some(Ok(engine)) => {
-                    engine.set_position(revision, command);
+                    engine.set_search(revision, command, line_count);
                     match engine.snapshot() {
-                        Ok((seen, lines)) => AnalysisState::Searching {
-                            lines: if seen == revision {
-                                lines
+                        Ok(snapshot) => AnalysisState::Searching {
+                            line_count: snapshot.line_count.into(),
+                            maximum_lines: snapshot.maximum_lines.into(),
+                            lines: if snapshot.revision == revision {
+                                snapshot
+                                    .lines
                                     .into_iter()
                                     .filter_map(|line| AnalysisLine::at(line, &position))
                                     .collect()
@@ -340,7 +366,7 @@ impl EngineVariation {
             || analysis.generation != self.generation
             || !engine
                 .snapshot()
-                .is_ok_and(|(revision, _)| revision == self.revision)
+                .is_ok_and(|snapshot| snapshot.revision == self.revision)
         {
             return VariationAnswer::Refused;
         }
@@ -381,6 +407,15 @@ impl SharedGames {
 mod tests {
     use super::*;
     use crate::ipc::{Games, Request};
+
+    #[test]
+    fn analysis_requests_refuse_counts_outside_one_to_five() {
+        for count in [0, 6] {
+            let request = serde_json::json!({"type":"Analysis","game":1,"generation":1,
+                "action":"Start","line_count":count});
+            assert!(serde_json::from_value::<AnalysisRequest>(request).is_err());
+        }
+    }
 
     #[cfg(unix)]
     #[test]
@@ -426,7 +461,9 @@ mod tests {
             unreachable!()
         };
         assert!(before.can_undo && before.can_redo);
-        let start = ask(json!({"type":"Analysis","game":game,"generation":1,"action":"Start"}))?;
+        let start = ask(
+            json!({"type":"Analysis","game":game,"generation":1,"action":"Start","line_count":2}),
+        )?;
         assert!(matches!(
             start,
             Response::Analysis {
