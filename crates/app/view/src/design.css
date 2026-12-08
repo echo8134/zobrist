@@ -228,6 +228,30 @@
   --game-data-chevron-inset: 8px;
   --game-data-chevron-color: #555555;
   --game-data-chevron-stroke: 1.6;
+
+  --tile-gap: 6px;
+  --tile-corner-radius: 8px;
+  --tile-ground-color: #f0f0ef;
+  --tile-name-color: #6b6b6b;
+  --tile-name-padding: 0 28px;
+  --tile-board-margin: 28px;
+  --tile-board-square-color: #eef0f5;
+  --tile-board-square-corner-radius: 4px;
+  --tile-close-inset: 8px;
+  --tile-close-color: #a9a9a9;
+  --tile-scrollbar-color: #c4c4c4;
+  --tile-status-gap: 12px;
+  /* A gap takes a press this far inside the two tiles beside it. */
+  --tile-gap-reach: 2px;
+  --tile-gap-knob-length: 36px;
+  --tile-gap-knob-width: 4px;
+  --tile-gap-knob-color: #b4b4b4;
+  --tile-gap-pressed-knob-color: #8f8f8f;
+  --tile-glide-time: 180ms;
+  --tile-glide-curve: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --tile-appear-time: 200ms;
+  --tile-leave-time: 160ms;
+  --tile-control-fade-time: 120ms;
 }
 
 /* A size in this file is the outer size of its part, with the line at its edge. */

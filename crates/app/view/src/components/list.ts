@@ -26,5 +26,6 @@ export type BesideName = Extract<Listed, { beside: object }>["name"];
 /** A page of the frame, or the page of a component. */
 export type PageName =
   | "Home"
+  | "Tiles"
   | "Settings"
   | Extract<Listed, { page: object }>["name"];

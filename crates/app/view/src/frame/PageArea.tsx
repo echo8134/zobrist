@@ -23,7 +23,7 @@ export type Listed = {
 };
 
 type Props = {
-  page: PageName;
+  page: Exclude<PageName, "Tiles">;
   change: (change: Change) => void;
   pages: readonly Listed[];
 };

@@ -227,6 +227,7 @@ describe("the window", () => {
       await browser.$$("nav button").map((button) => button.getText()),
     ).toEqual([
       "Home",
+      "Tiles",
       "Files",
       "Databases",
       "Events",
@@ -235,6 +236,7 @@ describe("the window", () => {
       "Settings",
     ]);
     expect(await entryNamesAreDisplayed()).toEqual([
+      true,
       true,
       true,
       true,
@@ -375,6 +377,7 @@ describe("the window", () => {
       await browser.$$("nav button").map((button) => button.getComputedLabel()),
     ).toEqual([
       "Home",
+      "Tiles",
       "Files",
       "Databases",
       "Events",
@@ -383,6 +386,7 @@ describe("the window", () => {
       "Settings",
     ]);
     expect(await entryNamesAreDisplayed()).toEqual([
+      false,
       false,
       false,
       false,
@@ -411,6 +415,7 @@ describe("the window", () => {
 
     await expect(browser.$("header")).toHaveText("zobrist");
     expect(await entryNamesAreDisplayed()).toEqual([
+      true,
       true,
       true,
       true,
@@ -919,17 +924,17 @@ describe("the window", () => {
     });
   });
 
-  // The icon bar needs 268 px, so the window is no lower than that and the top bar. Sixty moves
+  // The icon bar needs 304 px, so the window is no lower than that and the top bar. Sixty moves
   // fill ten lines, which is more than the notation area holds in that window.
   it("lets a notation that is longer than its area scroll, and keeps the window as it is", async () => {
     await openTabAndWait();
     await playMoves(Array(15).fill("g1f3 g8f6 f3g1 f6g8").join(" "));
 
-    await browser.setWindowSize(1280, 40 + 268);
+    await browser.setWindowSize(1280, 40 + 304);
 
     await expect(browser.$("main aside")).toHaveSize({
       width: 320,
-      height: 268 - 40,
+      height: 304 - 40,
     });
     expect(
       await browser.execute(`
@@ -944,7 +949,7 @@ describe("the window", () => {
         };
       `),
     ).toEqual({
-      heightOfThePage: 40 + 268,
+      heightOfThePage: 40 + 304,
       notationScrolledDown: true,
       topOfTheRowOfButtons: 40 + 40,
       heightOfTheRowOfButtons: 40,
