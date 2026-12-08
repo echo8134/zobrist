@@ -227,6 +227,7 @@ describe("the window", () => {
       await browser.$$("nav button").map((button) => button.getText()),
     ).toEqual([
       "Home",
+      "Tiles",
       "Files",
       "Databases",
       "Events",
@@ -235,6 +236,7 @@ describe("the window", () => {
       "Settings",
     ]);
     expect(await entryNamesAreDisplayed()).toEqual([
+      true,
       true,
       true,
       true,
@@ -375,6 +377,7 @@ describe("the window", () => {
       await browser.$$("nav button").map((button) => button.getComputedLabel()),
     ).toEqual([
       "Home",
+      "Tiles",
       "Files",
       "Databases",
       "Events",
@@ -383,6 +386,7 @@ describe("the window", () => {
       "Settings",
     ]);
     expect(await entryNamesAreDisplayed()).toEqual([
+      false,
       false,
       false,
       false,
@@ -411,6 +415,7 @@ describe("the window", () => {
 
     await expect(browser.$("header")).toHaveText("zobrist");
     expect(await entryNamesAreDisplayed()).toEqual([
+      true,
       true,
       true,
       true,
