@@ -1,0 +1,264 @@
+import { browser, expect } from "@wdio/globals";
+import { chooseBoardTool, expectBoard, expectMove, play } from "./board";
+import { nativeKey } from "./native-key";
+
+const move = (text: string) => browser.$("main aside ol").$(`button=${text}`);
+const menu = () => browser.$('[role="menu"]');
+const entry = (name: string) =>
+  browser.$(`[role^="menuitem"][aria-label="${name}"]`);
+
+async function rightClick(text: string) {
+  // The driver sends right-button presses and releases without the browser's contextmenu event.
+  return browser.execute(
+    `
+    const rect = arguments[0].getBoundingClientRect();
+    const x = Math.floor(rect.x + rect.width / 2);
+    const y = Math.floor(rect.y + rect.height / 2);
+    const event = new MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, button: 2, clientX: x, clientY: y,
+    });
+    document.elementFromPoint(x, y).dispatchEvent(event);
+    return { point: { x, y }, prevented: event.defaultPrevented };
+  `,
+    await move(text).getElement(),
+  );
+}
+
+describe("the menu on a move in the notation", () => {
+  before(async () => {
+    await browser.switchToWindow("main");
+    await browser.$("header").$("aria/New board").click();
+    await play(browser, "e2", "e4", "e4");
+    await play(browser, "e7", "e5", "e5");
+    await play(browser, "g1", "f3", "Nf3");
+  });
+
+  it("goes to e5 and displays its tools at the pointer", async () => {
+    const click = await rightClick("e5");
+    await expect(menu()).toBeDisplayed();
+    await expectMove(browser, "e5");
+    await expectBoard([
+      "rnbqkbnr",
+      "pppp.ppp",
+      "........",
+      "....p...",
+      "....P...",
+      "........",
+      "PPPP.PPP",
+      "RNBQKBNR",
+    ]);
+    expect(click).toEqual({
+      point: await menu().getLocation(),
+      prevented: true,
+    });
+    expect(
+      await menu()
+        .$$("button, hr")
+        .map(async (item) =>
+          (await item.getTagName()) === "hr"
+            ? "separator"
+            : [await item.getText(), await item.isEnabled()],
+        ),
+    ).toEqual([
+      ["Promote variation", false],
+      ["Delete variation", false],
+      ["Delete the rest", true],
+      "separator",
+      ["Move symbol", true],
+      ["Position symbol", true],
+    ]);
+  });
+
+  it("deletes only the moves after e5", async () => {
+    await entry("Delete the rest").click();
+    await expect(browser.$$("main aside ol button")).toBeElementsArrayOfSize(2);
+    expect(
+      await browser
+        .$$("main aside ol button")
+        .map((button) => button.getText()),
+    ).toEqual(["e4", "e5"]);
+    await expect(move("e5")).toBeFocused();
+    await expect(menu()).not.toExist();
+  });
+
+  it("opens all six move symbols on hover and puts Good move on e4", async () => {
+    await rightClick("e4");
+    await expect(entry("Move symbol")).toBeDisplayed();
+    await entry("Move symbol").moveTo();
+    const symbols = browser.$$('[role="menuitemcheckbox"]');
+    await expect(symbols).toBeElementsArrayOfSize(6);
+    expect(
+      await symbols.map(async (symbol) => [
+        await symbol.getText(),
+        await symbol.getAttribute("aria-checked"),
+      ]),
+    ).toEqual([
+      ["! Good move", "false"],
+      ["? Mistake", "false"],
+      ["!! Brilliant move", "false"],
+      ["?? Blunder", "false"],
+      ["!? Interesting move", "false"],
+      ["?! Dubious move", "false"],
+    ]);
+    await entry("! Good move").click();
+    await expectMove(browser, "e4!");
+    await expect(menu()).not.toExist();
+  });
+
+  it("shows a check beside Good move and removes it on a second click", async () => {
+    await rightClick("e4!");
+    await entry("Move symbol").click();
+    const good = entry("! Good move");
+    await expect(good).toHaveAttribute("aria-checked", "true");
+    await expect(good.$("svg")).toBeDisplayed();
+    await good.click();
+    await expectMove(browser, "e4");
+    await expect(menu()).not.toExist();
+  });
+
+  it("lists all eight position symbols and sets White is better on e5", async () => {
+    await rightClick("e5");
+    await entry("Position symbol").click();
+    const positions = browser.$('[role="menu"][aria-label="Position symbol"]');
+    expect(
+      await positions
+        .$$('[role="menuitemcheckbox"]')
+        .map((item) => item.getText()),
+    ).toEqual([
+      "= Equal position",
+      "∞ Unclear position",
+      "⩲ White is slightly better",
+      "⩱ Black is slightly better",
+      "± White is better",
+      "∓ Black is better",
+      "+- White is winning",
+      "-+ Black is winning",
+    ]);
+    expect(
+      await browser.execute(`
+      const [first, second] = [...document.querySelectorAll('[role="menu"]')].map(menu => menu.getBoundingClientRect());
+      return (second.right === first.left || second.left === first.right)
+        && second.left >= 0 && second.right <= innerWidth && second.top >= 0 && second.bottom <= innerHeight;
+    `),
+    ).toBe(true);
+    await entry("± White is better").click();
+    await expectMove(browser, "e5 ±");
+    await expect(menu()).not.toExist();
+  });
+
+  it("promotes c5 to the main line and leaves e5 in the variation", async () => {
+    await move("e4").click();
+    await expectMove(browser, "e4");
+    await play(browser, "c7", "c5", "c5");
+    await rightClick("c5");
+    await expect(entry("Promote variation")).toBeEnabled();
+    await expect(entry("Delete variation")).toBeEnabled();
+    await entry("Promote variation").click();
+    await expect(
+      browser.$("main aside ol ol").$("button=e5 ±"),
+    ).toBeDisplayed();
+    expect(
+      await browser
+        .$("main aside ol")
+        .$$(":scope > li > span > button")
+        .map((button) => button.getText()),
+    ).toEqual(["e4", "c5"]);
+    await expectMove(browser, "c5");
+    await expect(move("c5")).toBeFocused();
+    await expect(menu()).not.toExist();
+  });
+
+  it("deletes the e5 variation and keeps e4 and c5", async () => {
+    await rightClick("e5 ±");
+    await entry("Delete variation").click();
+    await expect(browser.$$("main aside ol button")).toBeElementsArrayOfSize(2);
+    expect(
+      await browser
+        .$$("main aside ol button")
+        .map((button) => button.getText()),
+    ).toEqual(["e4", "c5"]);
+    await expect(move("e4")).toBeFocused();
+    await expect(menu()).not.toExist();
+  });
+
+  it("walks both menus with the keyboard and returns focus to c5", async () => {
+    await rightClick("c5");
+    await expectMove(browser, "c5");
+    const parent = entry("Move symbol");
+    await expect(parent).toBeDisplayed();
+    const first = entry("! Good move");
+    await browser.keys("ArrowDown");
+    await expect(parent).toBeFocused();
+    await browser.keys("ArrowRight");
+    await expect(first).toBeFocused();
+    await browser.keys("ArrowUp");
+    await expect(entry("?! Dubious move")).toBeFocused();
+    await browser.keys("ArrowLeft");
+    await expect(parent).toBeFocused();
+    await expect(first).not.toExist();
+    nativeKey("enter");
+    await expect(entry("! Good move")).toBeFocused();
+    await browser.keys("Home");
+    await browser.keys("Escape");
+    await expect(parent).toBeFocused();
+    await browser.keys("Escape");
+    await expect(move("c5")).toBeFocused();
+    await expect(menu()).not.toExist();
+    // Copy PGN waits for pending board requests, including a navigation key that leaked through.
+    await chooseBoardTool("Edit", "Copy PGN");
+    await expect(browser.$("main output")).toHaveText("Copied PGN");
+    await expectMove(browser, "c5");
+  });
+
+  it("dismisses the menu from empty notation and keeps the game as it was", async () => {
+    await rightClick("e4");
+    await expectMove(browser, "e4");
+    await expect(entry("Move symbol")).toBeDisplayed();
+    await browser.keys("End");
+    const empty = browser.$("main aside div:has(> ol)");
+    await empty.click({
+      y: Math.floor((await empty.getSize("height")) / 2) - 4,
+    });
+    await expect(move("e4")).toBeFocused();
+    await expect(menu()).not.toExist();
+    await expect(browser.$("main output")).toHaveText("");
+    await chooseBoardTool("Edit", "Copy PGN");
+    await expect(browser.$("main output")).toHaveText("Copied PGN");
+    await expectMove(browser, "e4");
+    expect(
+      await browser
+        .$$("main aside ol button")
+        .map((button) => button.getText()),
+    ).toEqual(["e4", "c5"]);
+  });
+
+  it("uses a click on another move to dismiss the open menu", async () => {
+    await rightClick("c5");
+    await expect(entry("Move symbol")).toBeDisplayed();
+    await expectMove(browser, "c5");
+    await move("e4").click({ button: "left" });
+    await expect(menu()).not.toExist();
+    await expect(move("c5")).toBeFocused();
+    await expect(browser.$("main output")).toHaveText("");
+    await chooseBoardTool("Edit", "Copy PGN");
+    await expect(browser.$("main output")).toHaveText("Copied PGN");
+    await expectMove(browser, "c5");
+  });
+
+  it("chooses a symbol and a variation tool with Enter", async () => {
+    await rightClick("e4");
+    await entry("Move symbol").click();
+    await expect(entry("! Good move")).toBeFocused();
+    nativeKey("enter");
+    await expectMove(browser, "e4!");
+    await expect(menu()).not.toExist();
+    await rightClick("e4!");
+    await expect(entry("Delete the rest")).toBeDisplayed();
+    await browser.keys("ArrowDown");
+    await expect(entry("Delete the rest")).toBeFocused();
+    nativeKey("enter");
+    await expect(browser.$$("main aside ol button")).toBeElementsArrayOfSize(1);
+    await expectMove(browser, "e4!");
+    await expect(menu()).not.toExist();
+  });
+});

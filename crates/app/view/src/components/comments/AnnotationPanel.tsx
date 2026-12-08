@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { type GameEdit, isSaveKey } from "../../component";
+import { symbols } from "../../controls/moveTools";
 import type { GamePicture } from "../../generated/GamePicture";
-import type { MoveSymbol } from "../../generated/MoveSymbol";
-import type { PositionSymbol } from "../../generated/PositionSymbol";
 import styles from "./AnnotationPanel.module.css";
 
 const { annotationPanel, commentField, symbolRow, symbolButton } = styles;
@@ -12,27 +11,8 @@ type Annotation = Extract<
   { type: "SetComment" | "SetMoveSymbol" | "SetPositionSymbol" }
 >;
 
-const moveSymbolNames: Record<MoveSymbol, string> = {
-  "!": "Good move",
-  "?": "Mistake",
-  "!!": "Brilliant move",
-  "??": "Blunder",
-  "!?": "Interesting move",
-  "?!": "Dubious move",
-};
-const positionSymbolNames: Record<PositionSymbol, string> = {
-  "=": "Equal position",
-  "∞": "Unclear position",
-  "⩲": "White is slightly better",
-  "⩱": "Black is slightly better",
-  "±": "White is better",
-  "∓": "Black is better",
-  "+-": "White is winning",
-  "-+": "Black is winning",
-};
-
 type RowProps<Symbol extends string> = {
-  symbols: Record<Symbol, string>;
+  symbols: readonly (readonly [Symbol, string])[];
   setSymbol: Symbol | null;
   disabled: boolean;
   onSet: (symbol: Symbol | null) => void;
@@ -46,12 +26,12 @@ function SymbolRow<Symbol extends string>({
 }: RowProps<Symbol>) {
   return (
     <div className={symbolRow}>
-      {(Object.keys(symbols) as Symbol[]).map((symbol) => (
+      {symbols.map(([symbol, name]) => (
         <button
           key={symbol}
           type="button"
           className={symbolButton}
-          aria-label={symbols[symbol]}
+          aria-label={name}
           aria-pressed={symbol === setSymbol}
           disabled={disabled}
           onClick={() => onSet(symbol === setSymbol ? null : symbol)}
@@ -112,13 +92,13 @@ export function AnnotationPanel({ picture, onAnnotate }: Props) {
         }}
       />
       <SymbolRow
-        symbols={moveSymbolNames}
+        symbols={symbols.move}
         setSymbol={picture.moveSymbol}
         disabled={atStart}
         onSet={(symbol) => onAnnotate({ type: "SetMoveSymbol", symbol })}
       />
       <SymbolRow
-        symbols={positionSymbolNames}
+        symbols={symbols.position}
         setSymbol={picture.positionSymbol}
         disabled={atStart}
         onSet={(symbol) => onAnnotate({ type: "SetPositionSymbol", symbol })}

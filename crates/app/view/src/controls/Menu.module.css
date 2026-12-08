@@ -18,6 +18,16 @@
   outline: none;
 }
 
+.atPoint {
+  position: fixed;
+  max-width: 100vw;
+  max-height: 100vh;
+}
+
+.atPoint:empty {
+  visibility: hidden;
+}
+
 .menu button {
   display: flex;
   justify-content: space-between;
@@ -35,7 +45,8 @@
 }
 
 .menu button:enabled:hover,
-.menu button:focus-visible {
+.menu button:focus-visible,
+.menu button[aria-expanded="true"] {
   background: var(--current-entry-background-color);
 }
 

@@ -4,11 +4,6 @@ import { NotationFace } from "./Notation";
 export const notation = {
   name: "Notation",
   beside: {
-    view: ({ game }) => (
-      <NotationFace
-        picture={game.picture}
-        onGoTo={(place) => game.edit({ type: "GoTo", place })}
-      />
-    ),
+    view: NotationFace,
   },
 } as const satisfies Component;
