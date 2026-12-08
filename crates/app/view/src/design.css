@@ -235,9 +235,9 @@
   --tile-name-color: #6b6b6b;
   --tile-name-padding: 0 28px;
   --tile-board-margin: 28px;
-  --tile-board-square-color: #eef0f5;
-  --tile-board-square-corner-radius: 4px;
   --tile-close-inset: 8px;
+  --tile-control-gap: 2px;
+  --tile-message-line-height: 18px;
   --tile-close-color: #a9a9a9;
   --tile-scrollbar-color: #c4c4c4;
   --tile-status-gap: 12px;

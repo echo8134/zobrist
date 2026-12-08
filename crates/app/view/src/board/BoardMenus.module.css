@@ -31,3 +31,9 @@
   margin-left: auto;
   color: var(--file-line-color);
 }
+
+.layout {
+  margin: 0 var(--tile-status-gap);
+  color: var(--tile-name-color);
+  white-space: nowrap;
+}

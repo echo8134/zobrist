@@ -1,8 +1,7 @@
 import { X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
-import menuStyles from "../board/BoardMenus.module.css";
-import { Menu, type MenuEntries } from "../controls/Menu";
-import styles from "./TilesPage.module.css";
+import { useLayoutEffect, useState } from "react";
+import type { TileContents, Tiles } from "../board/BoardPage";
+import styles from "./TileLayer.module.css";
 import {
   addTile,
   arrange,
@@ -13,15 +12,13 @@ import {
   mayAdd,
   type Rectangle,
   resizeAtGap,
+  startTiling,
   type Tile,
   type TileKind,
   type Tiling,
 } from "./tiles";
 
-const { row, group, title } = menuStyles;
 const {
-  page: pageClass,
-  status,
   area: areaClass,
   layer: layerClass,
   gliding: glidingClass,
@@ -30,13 +27,12 @@ const {
   added: addedClass,
   leaving: leavingClass,
   name: nameClass,
-  boardPart,
-  square,
-  close: closeClass,
+  controls: controlsClass,
   gap: gapClass,
 } = styles;
 
 const kindNames = Object.keys(kinds) as TileKind[];
+const none: ReadonlySet<string> = new Set();
 
 const box = ({ x, y, width, height }: Rectangle) => ({
   left: x,
@@ -45,43 +41,38 @@ const box = ({ x, y, width, height }: Rectangle) => ({
   height,
 });
 
-/** In this step a tile is empty and shows its name. The board also shows where its squares will stand. */
-const face = ({ name, kind }: Tile) =>
-  kind === "Board" ? (
-    <div className={boardPart}>
-      <div className={square}>{name}</div>
-    </div>
-  ) : (
-    <p className={nameClass}>{name}</p>
-  );
-
-type Props = { tiling: Tiling; onChange: (tiling: Tiling) => void };
-
-export function TilesPage({ tiling, onChange }: Props) {
-  const menuRow = useRef<HTMLDivElement>(null);
-  const layer = useRef<HTMLDivElement>(null);
-  const [openMenu, setOpenMenu] = useState<string>();
+/**
+ * The tiles of the board tabs: which tiles are open, their layout, and whether a board tab
+ * shows them. It is one state for all board tabs while the app runs. The board page gets the
+ * menu entries of the tiles and one function that draws them around its content.
+ */
+export function useTiles(): Tiles {
+  const [shown, setShown] = useState(false);
+  const [tiling, setTiling] = useState(startTiling);
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   const [page, setPage] = useState<{
     width: number;
     height: number;
     gap: number;
   }>();
   const [gliding, setGliding] = useState(false);
-  // A tile that was open when the page was shown does not fade in.
-  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
+  const [added, setAdded] = useState(none);
   const [leaving, setLeaving] = useState<
     readonly { tile: Tile; rectangle: Rectangle }[]
   >([]);
 
   useLayoutEffect(() => {
-    const element = layer.current;
-    const area = element?.parentElement;
-    if (!element || !area) return;
+    const area = layer?.parentElement;
+    if (!layer || !area) return;
+    // The tiles of a layer that is shown again were open before, so none of them fades or glides.
+    setGliding(false);
+    setAdded(none);
+    setLeaving([]);
     const gap = Number.parseFloat(
-      getComputedStyle(element).getPropertyValue("--tile-gap"),
+      getComputedStyle(layer).getPropertyValue("--tile-gap"),
     );
     const measure = () => {
-      const { clientWidth: width, clientHeight: height } = element;
+      const { clientWidth: width, clientHeight: height } = layer;
       setPage((before) =>
         before?.width === width && before.height === height
           ? before
@@ -94,10 +85,10 @@ export function TilesPage({ tiling, onChange }: Props) {
       if (entries.some(({ target }) => target === area)) setGliding(false);
       measure();
     });
-    sizes.observe(element);
+    sizes.observe(layer);
     sizes.observe(area, { box: "border-box" });
     return () => sizes.disconnect();
-  }, []);
+  }, [layer]);
 
   const drawn = arrange(
     tiling,
@@ -106,7 +97,7 @@ export function TilesPage({ tiling, onChange }: Props) {
   );
   function change(next: Tiling) {
     setGliding(true);
-    onChange(next);
+    setTiling(next);
   }
   function add(kind: TileKind) {
     const next = addTile(tiling, kind, drawn);
@@ -129,88 +120,48 @@ export function TilesPage({ tiling, onChange }: Props) {
     change(closeTile(tiling, tile.name, drawn));
   }
 
-  const menus: readonly { name: string; entries: MenuEntries }[] = [
-    {
-      name: "View",
-      entries: [
-        ...kindNames
-          .filter((kind) => kinds[kind].limit === 1)
-          .map((kind) => {
-            const shown = tiling.tiles.find((tile) => tile.kind === kind);
-            return {
-              name: kind,
-              checked: shown !== undefined,
-              disabled: shown === undefined && !mayAdd(tiling, kind),
-              run: () => (shown ? close(shown) : add(kind)),
-            };
-          }),
-        { separator: "add" },
-        ...kindNames
-          .filter((kind) => kinds[kind].limit !== 1)
-          .map((kind) => ({
-            name: `Add ${kind.charAt(0).toLowerCase()}${kind.slice(1)}`,
-            disabled: !mayAdd(tiling, kind),
-            run: () => add(kind),
-          })),
-      ],
-    },
-    {
-      name: "Layout",
-      entries: [
-        {
-          name: "Automatic",
-          checked: tiling.layout === "Automatic",
-          disabled: false,
-          run: () => change(layOutAutomatically(tiling)),
-        },
-      ],
-    },
-  ];
   const count = tiling.tiles.length;
+  /** A kind without content shows the name of its tile. */
+  const face = (tile: Tile, contents: TileContents) =>
+    contents[tile.kind]?.content ?? <p className={nameClass}>{tile.name}</p>;
 
-  return (
-    <main className={pageClass}>
-      <div className={row} ref={menuRow}>
-        {menus.map(({ name, entries }) => (
-          <div className={group} key={name}>
-            <button
-              type="button"
-              className={title}
-              aria-haspopup="menu"
-              aria-expanded={openMenu === name}
-              onClick={() => setOpenMenu(openMenu === name ? undefined : name)}
-              onPointerMove={() => {
-                if (openMenu !== undefined && openMenu !== name)
-                  setOpenMenu(name);
-              }}
-            >
-              {name}
-            </button>
-            {openMenu === name && (
-              <Menu
-                name={name}
-                entries={entries}
-                placement={{ titles: menuRow }}
-                onClose={(reason) => {
-                  if (reason === "dismiss")
-                    menuRow.current
-                      ?.querySelector<HTMLButtonElement>(
-                        '[aria-expanded="true"]',
-                      )
-                      ?.focus();
-                  setOpenMenu(undefined);
-                }}
-              />
-            )}
-          </div>
-        ))}
-        <output className={status}>
-          {tiling.layout} · {count} {count === 1 ? "tile" : "tiles"}
-        </output>
-      </div>
+  return {
+    shown,
+    toggle: () => setShown(!shown),
+    view: [
+      ...kindNames
+        .filter((kind) => kinds[kind].limit === 1)
+        .map((kind) => {
+          const open = tiling.tiles.find((tile) => tile.kind === kind);
+          return {
+            name: kind,
+            checked: open !== undefined,
+            disabled: open === undefined && !mayAdd(tiling, kind),
+            run: () => (open ? close(open) : add(kind)),
+          };
+        }),
+      { separator: "add" },
+      ...kindNames
+        .filter((kind) => kinds[kind].limit !== 1)
+        .map((kind) => ({
+          name: `Add ${kind.charAt(0).toLowerCase()}${kind.slice(1)}`,
+          disabled: !mayAdd(tiling, kind),
+          run: () => add(kind),
+        })),
+    ],
+    layout: [
+      {
+        name: "Automatic",
+        checked: tiling.layout === "Automatic",
+        disabled: false,
+        run: () => change(layOutAutomatically(tiling)),
+      },
+    ],
+    status: `${tiling.layout} · ${count} ${count === 1 ? "tile" : "tiles"}`,
+    layer: (contents) => (
       <div className={areaClass}>
         <div
-          ref={layer}
+          ref={setLayer}
           className={gliding ? `${layerClass} ${glidingClass}` : layerClass}
           style={{
             minWidth: drawn.needs.width,
@@ -235,15 +186,28 @@ export function TilesPage({ tiling, onChange }: Props) {
                     }
                     style={box(rectangle)}
                   >
-                    {face(tile)}
-                    <button
-                      type="button"
-                      className={closeClass}
-                      aria-label={`Close ${tile.name}`}
-                      onClick={() => close(tile)}
-                    >
-                      <X />
-                    </button>
+                    {face(tile, contents)}
+                    <div className={controlsClass}>
+                      {contents[tile.kind]?.controls.map(
+                        ({ name, icon: Icon, run }) => (
+                          <button
+                            key={name}
+                            type="button"
+                            aria-label={name}
+                            onClick={run}
+                          >
+                            <Icon />
+                          </button>
+                        ),
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Close ${tile.name}`}
+                        onClick={() => close(tile)}
+                      >
+                        <X />
+                      </button>
+                    </div>
                   </section>
                 )
               );
@@ -252,13 +216,14 @@ export function TilesPage({ tiling, onChange }: Props) {
             <div
               key={ghost.tile.name}
               aria-hidden="true"
+              inert
               className={`${tileClass} ${leavingClass}`}
               style={box(ghost.rectangle)}
               onAnimationEnd={() =>
                 setLeaving((ghosts) => ghosts.filter((each) => each !== ghost))
               }
             >
-              {face(ghost.tile)}
+              {face(ghost.tile, contents)}
             </div>
           ))}
           {page &&
@@ -290,7 +255,7 @@ export function TilesPage({ tiling, onChange }: Props) {
                     window.addEventListener(
                       "pointermove",
                       (move) =>
-                        onChange(resizeAtGap(tiling, gap, move[along] - from)),
+                        setTiling(resizeAtGap(tiling, gap, move[along] - from)),
                       during,
                     );
                     window.addEventListener("pointerup", end, during);
@@ -302,6 +267,6 @@ export function TilesPage({ tiling, onChange }: Props) {
             })}
         </div>
       </div>
-    </main>
-  );
+    ),
+  };
 }

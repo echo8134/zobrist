@@ -192,10 +192,20 @@ export function Board({
       // glide there from the start position. Without `trustAllEvents` the board component
       // takes only the events of a real mouse, and the driver of the end-to-end test makes
       // its events in the page.
-      groundApi.current = Chessground(groundElement.current, {
+      const api = Chessground(groundElement.current, {
         ...drawn,
         trustAllEvents: true,
       });
+      groundApi.current = api;
+      // The board component remembers where the board stands in the window, and it looks
+      // again only after a new size or a scroll. A tile also moves the board at the same
+      // size, so every press looks again before the component reads the square under it.
+      for (const press of ["mousedown", "touchstart"])
+        groundElement.current.addEventListener(
+          press,
+          () => api.state.dom.bounds.clear(),
+          { capture: true, passive: true },
+        );
     } else {
       groundApi.current.set(drawn);
     }

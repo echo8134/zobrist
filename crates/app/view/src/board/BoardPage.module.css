@@ -7,12 +7,40 @@
   min-height: 0;
 }
 
-.boardPart {
+/* A board tab that shows tiles: the menu row, the messages of the page, and under them the
+   tiles, which take the rest. */
+.tiled {
+  grid-area: area;
+  display: flex;
+  flex-direction: column;
+  /* Without these the frame grows with the tiles, and the tiles cannot scroll. */
+  min-width: 0;
+  min-height: 0;
+}
+
+/* A message of the page stands in a line of whole pixels, so the tiles under it stay sharp. */
+.tiled > p {
+  line-height: var(--tile-message-line-height);
+}
+
+.boardPart,
+.tileBoard {
   display: grid;
   place-items: center;
+  container-type: size;
+}
+
+.boardPart {
   padding: var(--board-part-padding)
     calc(var(--icon-button-width) + var(--position-button-gap));
-  container-type: size;
+}
+
+/* The board in its tile gets its size from the tile, as the board beside the column gets it
+   from its part of the page. */
+.tileBoard {
+  flex: 1;
+  min-height: 0;
+  padding: var(--tile-board-margin);
 }
 
 .boardColumn {

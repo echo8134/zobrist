@@ -4,7 +4,7 @@ import { Menu, type MenuEntries } from "../controls/Menu";
 import { variationTools } from "../controls/moveTools";
 import { answersOnTheirWay, ask } from "../ipc";
 import styles from "./BoardMenus.module.css";
-import type { Faces } from "./BoardPage";
+import type { Faces, Tiles } from "./BoardPage";
 import {
   type Change,
   type NotationTool,
@@ -13,9 +13,18 @@ import {
   type Tab,
 } from "./tabs";
 
-const { row: menuRow, title, group, copied: status } = styles;
+const {
+  row: menuRow,
+  title,
+  group,
+  copied: status,
+  layout: layoutLine,
+} = styles;
 
-type BoardMenu = { name: "Game" | "Edit" | "View"; entries: MenuEntries };
+type BoardMenu = {
+  name: "Game" | "Edit" | "View" | "Layout";
+  entries: MenuEntries;
+};
 
 export function useBoardMenus(
   { game, panel, picture }: Tab,
@@ -23,6 +32,7 @@ export function useBoardMenus(
   useTool: (tool: NotationTool) => void,
   save: (tool: SaveTool) => void,
   faces: Faces,
+  tiles: Tiles,
 ) {
   const [copied, setCopied] = useState<{ format: "FEN" | "PGN" }>();
   const [exportError, setExportError] = useState<{
@@ -88,6 +98,9 @@ export function useBoardMenus(
     });
   }
   const inMode = panel !== undefined;
+  // Scaffolding for one step. A mode shows the board page of today, because its panel has no
+  // place among the tiles yet.
+  const asTiles = tiles.shown && !inMode;
   const saves = [
     {
       name: "Save",
@@ -170,23 +183,34 @@ export function useBoardMenus(
       entries: [
         turn,
         { separator: "panes" },
-        ...faces.flatMap(({ name, pane }) =>
-          pane
-            ? [
-                {
-                  name,
-                  checked: pane.checked,
-                  run: pane.toggle,
-                  disabled: inMode,
-                },
-              ]
-            : [],
-        ),
+        ...(asTiles
+          ? tiles.view
+          : faces.flatMap(({ name, pane }) =>
+              pane
+                ? [
+                    {
+                      name,
+                      checked: pane.checked,
+                      run: pane.toggle,
+                      disabled: inMode,
+                    },
+                  ]
+                : [],
+            )),
+        { separator: "tiles" },
+        {
+          name: "Show as tiles",
+          checked: tiles.shown,
+          disabled: inMode,
+          run: tiles.toggle,
+        },
       ],
     },
+    ...(asTiles ? [{ name: "Layout" as const, entries: tiles.layout }] : []),
   ];
   return {
     menus,
+    asTiles,
     turn,
     notation: [saves, history, variations],
     copied: copied?.format,
@@ -198,7 +222,11 @@ export function useBoardMenus(
 export function BoardMenus({
   menus,
   copied,
-}: Pick<ReturnType<typeof useBoardMenus>, "menus" | "copied">) {
+  layout,
+}: Pick<ReturnType<typeof useBoardMenus>, "menus" | "copied"> & {
+  /** The layout of the tiles and their number, for the right end of the row. */
+  layout: string | undefined;
+}) {
   const [open, setOpen] = useState<BoardMenu["name"]>();
   const row = useRef<HTMLDivElement>(null);
   return (
@@ -234,6 +262,7 @@ export function BoardMenus({
         </div>
       ))}
       <output className={status}>{copied && `Copied ${copied}`}</output>
+      {layout && <output className={layoutLine}>{layout}</output>}
     </div>
   );
 }
