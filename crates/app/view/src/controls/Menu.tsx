@@ -1,8 +1,8 @@
-import { Check } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { Check, ChevronRight } from "lucide-react";
+import { type RefObject, useLayoutEffect, useRef } from "react";
 import styles from "./Menu.module.css";
 
-const { menu: menuList } = styles;
+const { menu: menuList, atPoint } = styles;
 
 export type MenuAction = {
   name: string;
@@ -12,34 +12,138 @@ export type MenuAction = {
   run: () => void;
 };
 
-export type MenuEntries = readonly (MenuAction | { separator: string })[];
+type MenuLeaf = MenuAction | { separator: string };
+type Submenu = { name: string; entries: readonly MenuLeaf[] };
+export type MenuEntries = readonly (MenuLeaf | Submenu)[];
+
+export type MenuPoint = { x: number; y: number };
+
+type Placement =
+  | { titles: RefObject<HTMLDivElement | null> }
+  | {
+      point: MenuPoint;
+      submenu: string | null;
+      onSubmenu: (name: string | null) => void;
+    };
+
+function placeInWindow(element: HTMLElement, x: number, y: number) {
+  const { width, height } = element.getBoundingClientRect();
+  element.style.left = `${Math.max(0, Math.min(x, innerWidth - width))}px`;
+  element.style.top = `${Math.max(0, Math.min(y, innerHeight - height))}px`;
+}
 
 export function Menu({
   name,
   entries,
+  placement,
   onClose,
 }: {
   name: string;
   entries: MenuEntries;
-  onClose: () => void;
+  placement: Placement;
+  onClose: (reason: "dismiss" | "outside") => void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => menu.current?.focus(), []);
+  const second = useRef<HTMLDivElement>(null);
+  const point = "point" in placement ? placement.point : undefined;
+  const submenu = entries.find(
+    (entry): entry is Submenu =>
+      "entries" in entry &&
+      "submenu" in placement &&
+      entry.name === placement.submenu,
+  );
+  const ready = entries.length > 0;
+  useLayoutEffect(() => {
+    if (ready) menu.current?.focus();
+  }, [point, ready]);
+  useLayoutEffect(() => {
+    const first = menu.current;
+    if (!point || !first) return;
+    const position = () => {
+      placeInWindow(first, point.x, point.y);
+      const child = second.current;
+      const trigger = first.querySelector('[aria-expanded="true"]');
+      if (child && trigger) {
+        const { left, right } = first.getBoundingClientRect();
+        const { width } = child.getBoundingClientRect();
+        placeInWindow(
+          child,
+          right + width <= innerWidth ? right : left - width,
+          trigger.getBoundingClientRect().top,
+        );
+      }
+    };
+    position();
+    const sizes = new ResizeObserver(position);
+    sizes.observe(first);
+    if (second.current) sizes.observe(second.current);
+    window.addEventListener("resize", position);
+    first.addEventListener("scroll", position);
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener("resize", position);
+      first.removeEventListener("scroll", position);
+    };
+  }, [point, submenu?.name]);
 
   useLayoutEffect(() => {
-    const element = menu.current;
-    if (element === null) return;
+    if (submenu)
+      second.current
+        ?.querySelector<HTMLButtonElement>("button:enabled")
+        ?.focus();
+  }, [submenu?.name]);
+
+  useLayoutEffect(() => {
+    const closeOutside = (event: Event) => {
+      const { target } = event;
+      if (
+        !(target instanceof Element) ||
+        menu.current?.contains(target) ||
+        second.current?.contains(target)
+      )
+        return;
+      if (
+        "titles" in placement &&
+        placement.titles.current?.contains(
+          target.closest('button[aria-haspopup="menu"]'),
+        )
+      )
+        return;
+      if (point && event instanceof MouseEvent) {
+        // The dismissing press must not move a piece or activate the control beneath it.
+        event.preventDefault();
+        event.stopPropagation();
+        // The contextmenu event already handled a right click, possibly opening another move's menu.
+        if (event.type === "auxclick" && event.button === 2) return;
+      }
+      if (event.type !== "pointerdown") onClose("outside");
+    };
     const handleKey = (event: KeyboardEvent) => {
+      const focused = document.activeElement;
+      const active = second.current ?? menu.current;
       switch (event.key) {
         case "Escape":
-          onClose();
+        case "ArrowLeft":
+          if (submenu && "onSubmenu" in placement) {
+            menu.current
+              ?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')
+              ?.focus();
+            placement.onSubmenu(null);
+          } else if (event.key === "Escape") onClose("dismiss");
+          break;
+        case "ArrowRight":
+          if (
+            focused instanceof HTMLButtonElement &&
+            menu.current?.contains(focused) &&
+            focused.hasAttribute("aria-haspopup")
+          )
+            focused.click();
           break;
         case "ArrowDown":
         case "ArrowUp": {
           const enabled = Array.from(
-            element.querySelectorAll<HTMLButtonElement>("button:enabled"),
+            active?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? [],
           );
-          const focused = document.activeElement;
           const current =
             focused instanceof HTMLButtonElement
               ? enabled.indexOf(focused)
@@ -51,8 +155,6 @@ export function Menu({
           next?.focus();
           break;
         }
-        case "ArrowLeft":
-        case "ArrowRight":
         case "Home":
         case "End":
           break;
@@ -64,44 +166,100 @@ export function Menu({
     };
     // A disabled menu item can lose focus. Capture these keys before the board sees them.
     document.addEventListener("keydown", handleKey, true);
-    return () => document.removeEventListener("keydown", handleKey, true);
-  }, [onClose]);
+    if (point) {
+      document.addEventListener("pointerdown", closeOutside, true);
+      document.addEventListener("auxclick", closeOutside, true);
+      document.addEventListener("contextmenu", closeOutside);
+    }
+    document.addEventListener("click", closeOutside, Boolean(point));
+    document.addEventListener("focusin", closeOutside);
+    return () => {
+      document.removeEventListener("keydown", handleKey, true);
+      document.removeEventListener("pointerdown", closeOutside, true);
+      document.removeEventListener("auxclick", closeOutside, true);
+      document.removeEventListener("contextmenu", closeOutside);
+      document.removeEventListener("click", closeOutside, Boolean(point));
+      document.removeEventListener("focusin", closeOutside);
+    };
+  }, [onClose, placement, point, submenu]);
 
+  function list(
+    label: string,
+    items: MenuEntries,
+    ref: RefObject<HTMLDivElement | null>,
+  ) {
+    return (
+      <div
+        ref={ref}
+        role="menu"
+        aria-label={label}
+        tabIndex={-1}
+        className={point ? `${menuList} ${atPoint}` : menuList}
+      >
+        {items.map((entry) => {
+          if ("separator" in entry) return <hr key={entry.separator} />;
+          if ("entries" in entry) {
+            const open = () => {
+              if ("onSubmenu" in placement && submenu !== entry)
+                placement.onSubmenu(entry.name);
+            };
+            return (
+              <button
+                key={entry.name}
+                type="button"
+                role="menuitem"
+                aria-label={entry.name}
+                aria-haspopup="menu"
+                aria-expanded={submenu === entry}
+                tabIndex={-1}
+                onPointerMove={open}
+                onClick={() => {
+                  if (submenu === entry)
+                    second.current
+                      ?.querySelector<HTMLButtonElement>("button:enabled")
+                      ?.focus();
+                  else open();
+                }}
+              >
+                {entry.name}
+                <ChevronRight aria-hidden="true" />
+              </button>
+            );
+          }
+          const semantics =
+            entry.checked === undefined
+              ? { role: "menuitem" }
+              : { role: "menuitemcheckbox", "aria-checked": entry.checked };
+          return (
+            <button
+              key={entry.name}
+              type="button"
+              {...semantics}
+              aria-label={entry.name}
+              tabIndex={-1}
+              disabled={entry.disabled}
+              onPointerMove={() => {
+                if (ref === menu && submenu && "onSubmenu" in placement)
+                  placement.onSubmenu(null);
+              }}
+              onClick={() => {
+                onClose("dismiss");
+                entry.run();
+              }}
+            >
+              {entry.checked && <Check aria-hidden="true" />}
+              {entry.name}
+              {entry.shortcut && <span> {entry.shortcut}</span>}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   return (
-    <div
-      ref={menu}
-      role="menu"
-      aria-label={name}
-      tabIndex={-1}
-      className={menuList}
-    >
-      {entries.map((entry) => {
-        if ("separator" in entry) {
-          return <hr key={entry.separator} />;
-        }
-        const semantics =
-          entry.checked === undefined
-            ? { role: "menuitem" }
-            : { role: "menuitemcheckbox", "aria-checked": entry.checked };
-        return (
-          <button
-            key={entry.name}
-            type="button"
-            {...semantics}
-            aria-label={entry.name}
-            tabIndex={-1}
-            disabled={entry.disabled}
-            onClick={() => {
-              onClose();
-              entry.run();
-            }}
-          >
-            {entry.checked && <Check aria-hidden="true" />}
-            {entry.name}
-            {entry.shortcut && <span> {entry.shortcut}</span>}
-          </button>
-        );
-      })}
-    </div>
+    <>
+      {list(name, entries, menu)}
+      {submenu && list(submenu.name, submenu.entries, second)}
+    </>
   );
 }

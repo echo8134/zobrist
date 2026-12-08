@@ -1,14 +1,7 @@
-import {
-  ArrowUp,
-  Redo,
-  Save,
-  SavePlus,
-  Scissors,
-  Trash2,
-  Undo,
-} from "lucide-react";
+import { Redo, Save, SavePlus, Undo } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Menu, type MenuEntries } from "../controls/Menu";
+import { variationTools } from "../controls/moveTools";
 import { answersOnTheirWay, ask } from "../ipc";
 import styles from "./BoardMenus.module.css";
 import type { Faces } from "./BoardPage";
@@ -128,26 +121,7 @@ export function useBoardMenus(
       run: () => useTool("Redo"),
     },
   ];
-  const variations = [
-    {
-      name: "Promote variation",
-      icon: ArrowUp,
-      disabled: inMode || !picture.inVariation,
-      run: () => useTool("PromoteVariation"),
-    },
-    {
-      name: "Delete variation",
-      icon: Trash2,
-      disabled: inMode || !picture.inVariation,
-      run: () => useTool("DeleteVariation"),
-    },
-    {
-      name: "Delete the rest",
-      icon: Scissors,
-      disabled: inMode || !picture.hasNextMove,
-      run: () => useTool("DeleteRest"),
-    },
-  ];
+  const variations = variationTools(picture, useTool, inMode);
   const turn = {
     name: "Turn the board",
     disabled: false,
@@ -227,25 +201,6 @@ export function BoardMenus({
 }: Pick<ReturnType<typeof useBoardMenus>, "menus" | "copied">) {
   const [open, setOpen] = useState<BoardMenu["name"]>();
   const row = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (open === undefined) return;
-    const closeOutside = (event: Event) => {
-      if (
-        event.target instanceof Element &&
-        row.current?.contains(
-          event.target.closest('button[aria-haspopup="menu"], [role="menu"]'),
-        )
-      )
-        return;
-      setOpen(undefined);
-    };
-    document.addEventListener("click", closeOutside);
-    document.addEventListener("focusin", closeOutside);
-    return () => {
-      document.removeEventListener("click", closeOutside);
-      document.removeEventListener("focusin", closeOutside);
-    };
-  }, [open]);
   return (
     <div className={menuRow} ref={row}>
       {menus.map(({ name, entries }) => (
@@ -266,10 +221,12 @@ export function BoardMenus({
             <Menu
               name={name}
               entries={entries}
-              onClose={() => {
-                row.current
-                  ?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')
-                  ?.focus();
+              placement={{ titles: row }}
+              onClose={(reason) => {
+                if (reason === "dismiss")
+                  row.current
+                    ?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')
+                    ?.focus();
                 setOpen(undefined);
               }}
             />

@@ -1,5 +1,7 @@
-import type { GamePicture } from "../../generated/GamePicture";
-import type { MoveSymbol } from "../../generated/MoveSymbol";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { Game, GameEdit } from "../../component";
+import { Menu, type MenuAction, type MenuPoint } from "../../controls/Menu";
+import { symbols, variationTools } from "../../controls/moveTools";
 import type { NotationMove } from "../../generated/NotationMove";
 import styles from "./Notation.module.css";
 
@@ -15,31 +17,58 @@ const {
   notationScroller,
 } = styles;
 
-/** A move symbol stands right after its move. Every other symbol stands after a space. */
-const moveSymbols: Record<MoveSymbol, true> = {
-  "!": true,
-  "?": true,
-  "!!": true,
-  "??": true,
-  "!?": true,
-  "?!": true,
+type MoveMenu = {
+  place: string;
+  point: MenuPoint;
+  button: HTMLButtonElement;
+  revision: number | null;
+  submenu: string | null;
 };
 
-type Props = {
-  mainLine: readonly NotationMove[];
-  startComments: readonly string[];
-  currentPlace: readonly number[];
-  onGoTo: (place: number[]) => void;
-};
+function symbolEntries<Sign extends string>(
+  choices: readonly (readonly [Sign, string])[],
+  current: Sign | null,
+  set: (symbol: Sign | null) => void,
+): MenuAction[] {
+  return choices.map(([sign, name]) => ({
+    name: `${sign} ${name}`,
+    checked: sign === current,
+    disabled: false,
+    run: () => set(sign === current ? null : sign),
+  }));
+}
 
 /** The recorded evaluation and clock of the current move, then the moves of the game. */
-export function NotationFace({
-  picture,
-  onGoTo,
-}: {
-  picture: GamePicture;
-  onGoTo: Props["onGoTo"];
-}) {
+export function NotationFace({ game }: { game: Game }) {
+  const { picture } = game;
+  const [menu, setMenu] = useState<MoveMenu | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const place = picture.place.join();
+  const staleMenu =
+    menu !== null &&
+    menu.revision !== null &&
+    (menu.place !== place || menu.revision !== picture.revision);
+  const focusMove = () =>
+    scroller.current
+      ?.querySelector<HTMLButtonElement>("button[aria-current]")
+      ?.focus();
+  useLayoutEffect(() => {
+    if (staleMenu) {
+      setMenu(null);
+      focusMove();
+    }
+  }, [staleMenu]);
+  const edit = async (request: GameEdit) => {
+    await game.edit(request);
+    // A variation edit can replace the button that held focus when the menu closed.
+    requestAnimationFrame(() => {
+      if (
+        document.activeElement === document.body ||
+        scroller.current?.contains(document.activeElement)
+      )
+        focusMove();
+    });
+  };
   return (
     <>
       {(picture.evaluation !== undefined || picture.clock !== undefined) && (
@@ -57,32 +86,76 @@ export function NotationFace({
           )}
         </ul>
       )}
-      <div className={notationScroller}>
-        <Notation
-          mainLine={picture.notation}
-          startComments={picture.startComments}
-          currentPlace={picture.place}
-          onGoTo={onGoTo}
-        />
+      <div className={notationScroller} ref={scroller}>
+        <ol className={notation}>
+          {picture.startComments.length > 0 && (
+            <li>
+              <Comments texts={picture.startComments} />
+            </li>
+          )}
+          <Moves
+            moves={picture.notation}
+            currentPlace={place}
+            onGoTo={(place) => game.edit({ type: "GoTo", place })}
+            onMenu={async (place, point, button) => {
+              setMenu({
+                place: place.join(),
+                point,
+                button,
+                revision: null,
+                submenu: null,
+              });
+              const arrived = await game.edit({ type: "GoTo", place });
+              // A newer right click or a dismissal owns the menu while GoTo is in flight.
+              setMenu((current) => {
+                if (current?.point !== point) return current;
+                return arrived
+                  ? { ...current, revision: arrived.revision }
+                  : null;
+              });
+            }}
+          />
+        </ol>
       </div>
-    </>
-  );
-}
-
-function Notation({ mainLine, startComments, currentPlace, onGoTo }: Props) {
-  return (
-    <ol className={notation}>
-      {startComments.length > 0 && (
-        <li>
-          <Comments texts={startComments} />
-        </li>
+      {menu && !staleMenu && (
+        <Menu
+          name="Move tools"
+          placement={{
+            point: menu.point,
+            submenu: menu.submenu,
+            onSubmenu: (submenu) => setMenu({ ...menu, submenu }),
+          }}
+          entries={
+            menu.revision === picture.revision && menu.place === place
+              ? [
+                  ...variationTools(picture, (type) => edit({ type })),
+                  { separator: "symbols" },
+                  {
+                    name: "Move symbol",
+                    entries: symbolEntries(
+                      symbols.move,
+                      picture.moveSymbol,
+                      (symbol) => edit({ type: "SetMoveSymbol", symbol }),
+                    ),
+                  },
+                  {
+                    name: "Position symbol",
+                    entries: symbolEntries(
+                      symbols.position,
+                      picture.positionSymbol,
+                      (symbol) => edit({ type: "SetPositionSymbol", symbol }),
+                    ),
+                  },
+                ]
+              : []
+          }
+          onClose={() => {
+            setMenu(null);
+            menu.button.focus();
+          }}
+        />
       )}
-      <Moves
-        moves={mainLine}
-        currentPlace={currentPlace.join()}
-        onGoTo={onGoTo}
-      />
-    </ol>
+    </>
   );
 }
 
@@ -94,9 +167,14 @@ type MovesProps = {
   moves: readonly NotationMove[];
   currentPlace: string;
   onGoTo: (place: number[]) => void;
+  onMenu: (
+    place: number[],
+    point: MenuPoint,
+    button: HTMLButtonElement,
+  ) => void;
 };
 
-function Moves({ moves, currentPlace, onGoTo }: MovesProps) {
+function Moves({ moves, currentPlace, onGoTo, onMenu }: MovesProps) {
   return moves.map((move, index) => {
     const moveBefore = moves[index - 1];
     const numbered =
@@ -105,8 +183,10 @@ function Moves({ moves, currentPlace, onGoTo }: MovesProps) {
       moveBefore.variations.length > 0 ||
       moveBefore.commentsAfter.length > 0 ||
       move.commentsBefore.length > 0;
-    const symbols = move.symbols
-      .map((symbol) => (symbol in moveSymbols ? symbol : ` ${symbol}`))
+    const signs = move.symbols
+      .map((symbol) =>
+        symbols.move.some(([sign]) => sign === symbol) ? symbol : ` ${symbol}`,
+      )
       .join("");
     return (
       <li key={move.place.join()}>
@@ -124,8 +204,17 @@ function Moves({ moves, currentPlace, onGoTo }: MovesProps) {
               move.place.join() === currentPlace ? "true" : undefined
             }
             onClick={() => onGoTo(move.place)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onMenu(
+                move.place,
+                { x: event.clientX, y: event.clientY },
+                event.currentTarget,
+              );
+            }}
           >
-            {`${move.text}${symbols}`}
+            {`${move.text}${signs}`}
           </button>
         </span>
         <Comments texts={move.commentsAfter} />
@@ -137,6 +226,7 @@ function Moves({ moves, currentPlace, onGoTo }: MovesProps) {
                 moves={variationMoves}
                 currentPlace={currentPlace}
                 onGoTo={onGoTo}
+                onMenu={onMenu}
               />
             </ol>
             )
