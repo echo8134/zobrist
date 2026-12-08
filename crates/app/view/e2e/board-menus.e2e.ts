@@ -19,6 +19,7 @@ const viewEntries = [
   "Engines",
   "Comments",
   "Endgame tablebase",
+  "Databases",
 ];
 const entries = (app: WebdriverIO.Browser) =>
   menu(app)
@@ -62,6 +63,50 @@ function onNewBoard(
 
 describe("the board menus", () => {
   onNewBoard(
+    "shows the empty Databases pane at the end of the board column",
+    async (app) => {
+      await app.$("main").$("button=View").click();
+      expect(await entries(app)).toEqual(viewEntries);
+      const databases = menu(app).$("aria/Databases");
+      await expect(databases).toHaveAttribute("aria-checked", "false");
+      await expect(databases.$("svg")).not.toExist();
+      await expect(app.$('main aside [aria-label="Databases"]')).not.toExist();
+
+      await databases.click();
+      const pane = app.$("main aside > :last-child");
+      await expect(pane.$("h2=Databases")).toBeDisplayed();
+      await expect(pane.$("p=Nothing to show yet.")).toBeDisplayed();
+    },
+  );
+
+  onNewBoard(
+    "shows Databases on a second board, restores it after set-up and opens its collections page",
+    async (app) => {
+      const pane = () => app.$('main aside [aria-label="Databases"]');
+      await chooseBoardTool("View", "Databases", app);
+      await expect(pane()).toBeDisplayed();
+      await app.$("header").$("aria/New board").click();
+      const tabs = app.$$("header [role=tab]");
+      await expect(tabs).toBeElementsArrayOfSize(2);
+      await expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+      await expect(pane()).toBeDisplayed();
+
+      await chooseBoardTool("Edit", "Set up position…", app);
+      await expect(app.$("main").$("aria/FEN")).toBeDisplayed();
+      await expect(pane()).not.toExist();
+      await app.$("main").$("button=Cancel").click();
+      await expect(pane()).toBeDisplayed();
+
+      await chooseBoardTool("View", "Databases", app);
+      await expect(menu(app)).not.toExist();
+      await expect(pane()).not.toExist();
+      await app.$("nav").$("aria/Databases").click();
+      await expect(app.$("main h1")).toHaveText("Databases");
+      await expect(app.$("main").$("p=No collections yet.")).toBeDisplayed();
+    },
+  );
+
+  onNewBoard(
     "lists the panes in View and switches on engine analysis between notation and comments",
     async (app) => {
       const view = app.$("main").$("button=View");
@@ -84,6 +129,7 @@ describe("the board menus", () => {
         ["Engines", false],
         ["Comments", true],
         ["Endgame tablebase", false],
+        ["Databases", false],
       ] as const) {
         const entry = menu(app).$(`aria/${name}`);
         expect(await entry.getComputedRole()).toBe("menuitemcheckbox");
@@ -262,7 +308,12 @@ describe("the board menus", () => {
           await app.keys("Escape");
         }
         await app.$("main").$("button=View").click();
-        for (const pane of ["Engines", "Comments", "Endgame tablebase"]) {
+        for (const pane of [
+          "Engines",
+          "Comments",
+          "Endgame tablebase",
+          "Databases",
+        ]) {
           await expect(menu(app).$(`aria/${pane}`)).toBeDisabled();
         }
         await expect(menu(app).$("aria/Turn the board")).toBeEnabled();

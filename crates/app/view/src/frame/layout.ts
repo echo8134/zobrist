@@ -9,6 +9,7 @@ export const startLayout: Layout = [
   "Engines",
   "Comments",
   "Endgame tablebase",
+  "Databases",
 ];
 
 /** A face that the layout does not name goes to the end of the column. */
