@@ -251,17 +251,24 @@ const namesIn = (tree: Tree): string[] =>
     ? [tree]
     : tree.parts.flatMap((part) => namesIn(part.tree));
 
-/** The tree with `name` at one side of the tile `target`, where it takes `share` of the space of both. */
+/**
+ * The tree with `name` at one side of the tile `target`, where it takes `share` of the space
+ * of both. `kept` is the part of the target's length that is left beside one more gap. A
+ * target in a split of the same direction gets no split of its own, so that split gets the
+ * gap, and its shares must take the gap out of the target alone.
+ */
 function placedBeside(
   tree: Tree,
   name: string,
   target: string,
   side: "right" | "below",
   share: number,
+  kept: number,
 ): Tree | undefined {
+  const direction = side === "right" ? "row" : "column";
   if (typeof tree === "string")
     return tree === target
-      ? split(side === "right" ? "row" : "column", [
+      ? split(direction, [
           { share: 1 - share, tree },
           { share, tree: name },
         ])
@@ -269,8 +276,11 @@ function placedBeside(
   return split(
     tree.direction,
     tree.parts.map((part) => ({
-      share: part.share,
-      tree: placedBeside(part.tree, name, target, side, share),
+      share:
+        part.tree === target && tree.direction === direction
+          ? part.share * kept
+          : part.share,
+      tree: placedBeside(part.tree, name, target, side, share, kept),
     })),
   );
 }
@@ -279,7 +289,7 @@ function placedBeside(
 function placedInCustom(
   tile: Tile,
   others: readonly Tile[],
-  { tree, rectangles }: Arrangement,
+  { tree, rectangles, gaps }: Arrangement,
 ): Tree | undefined {
   const [first] = others;
   if (tree === undefined || first === undefined) return tile.name;
@@ -317,6 +327,20 @@ function placedInCustom(
         best === undefined || area(each) > area(best) ? each : best,
       undefined,
     );
+  const [between] = gaps;
+  const gap = between?.[between.direction === "row" ? "width" : "height"] ?? 0;
+  const beside = (target: Tile, side: "right" | "below", share: number) => {
+    const length =
+      rectangles[target.name]?.[side === "right" ? "width" : "height"];
+    return placedBeside(
+      tree,
+      tile.name,
+      target.name,
+      side,
+      share,
+      length ? (length - gap) / length : 1,
+    );
+  };
   const { zone, minimum } = kinds[tile.kind];
   const ofZone = others.filter(
     ({ kind }) => kinds[kind].zone === zone && kind !== zone,
@@ -332,19 +356,11 @@ function placedInCustom(
       rectangle.height < twoHeights * 1.2 &&
       rectangle.height / twoHeights <
         rectangle.width / (ofFellow.width + minimum.width);
-    return placedBeside(
-      tree,
-      tile.name,
-      fellow.name,
-      tooLowForBoth ? "right" : "below",
-      0.5,
-    );
+    return beside(fellow, tooLowForBoth ? "right" : "below", 0.5);
   }
   const main = others.find(({ kind }) => kind === zone);
-  return placedBeside(
-    tree,
-    tile.name,
-    (main ?? largest(others) ?? first).name,
+  return beside(
+    main ?? largest(others) ?? first,
     "below",
     main === undefined ? 0.4 : zone === "Board" ? 0.26 : 0.45,
   );
