@@ -107,6 +107,7 @@ describe("the default engine on the board", () => {
 
         await play(session, "e2", "e4", "e4");
         await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
+        await expect(count).toHaveText("1");
         await expect(lines()).toBeElementsArrayOfSize(1);
         expect(
           readFileSync(`${program}.commands`, "utf8").match(/^uci$/gm),
@@ -132,16 +133,30 @@ describe("the default engine on the board", () => {
         await expect(lines()).toBeElementsArrayOfSize(3);
         const limited = join(work, "two-lines");
         copyFileSync(program, limited);
-        await session.$("nav").$("aria/Engines").click();
+        const enginesPage = session.$("nav").$("aria/Engines");
+        async function useOtherEngine(name: string) {
+          await session.$("main").$("button=Make default").click();
+          await session.waitUntil(
+            async () => (await session.$("main li strong").getText()) === name,
+          );
+          await session
+            .$("header [role=tablist] > :last-child [role=tab]")
+            .click();
+        }
+        await enginesPage.click();
         await pick("Engine", limited, session);
-        await session.$("main").$("button=Make default").click();
-        await expect(session.$("main li strong")).toHaveText("two-lines");
-        await session
-          .$("header [role=tablist] > :last-child [role=tab]")
-          .click();
+        await useOtherEngine("two-lines");
         await expect(count).toHaveText("2");
         await expect(lines()).toBeElementsArrayOfSize(2);
         await expect(more).not.toBeEnabled();
+        await enginesPage.click();
+        await useOtherEngine("five-lines");
+        await expect(analysis.$("li span")).toHaveText("1. e4 e5");
+        expect(await count.getText()).toBe("3");
+        await expect(lines()).toBeElementsArrayOfSize(3);
+        await enginesPage.click();
+        await useOtherEngine("two-lines");
+        await expect(lines()).toBeElementsArrayOfSize(2);
         await fewer.click();
         await expect(count).toHaveText("1");
         await more.click();
@@ -311,6 +326,11 @@ describe("the default engine on the board", () => {
           expect(readFileSync(`${program}.${pid}.commands`, "utf8")).toMatch(
             /\nquit\n$/,
           );
+          if (description !== "switches board tabs") {
+            expect(readFileSync(`${program}.commands`, "utf8")).toMatch(
+              /\nquit\n$/,
+            );
+          }
         });
       } finally {
         rmSync(work, { recursive: true, force: true });
