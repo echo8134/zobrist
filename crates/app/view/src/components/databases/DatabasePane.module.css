@@ -1,0 +1,16 @@
+.panel {
+  flex: none;
+  padding: var(--annotation-panel-padding);
+  border-top: 1px solid var(--notation-area-line-color);
+}
+
+.panel h2 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--top-bar-name-weight);
+}
+
+.panel p {
+  margin: var(--annotation-panel-gap) 0 0;
+  color: var(--file-line-color);
+}
