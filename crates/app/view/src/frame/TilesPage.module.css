@@ -1,0 +1,212 @@
+.page {
+  grid-area: area;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  /* Without these the frame grows with the tiles, and the page cannot scroll. */
+  min-width: 0;
+  min-height: 0;
+}
+
+.status {
+  margin: 0 var(--tile-status-gap) 0 auto;
+  color: var(--tile-name-color);
+  white-space: nowrap;
+}
+
+/* The layer fills the area, or takes the size that the tiles need, and then the area scrolls. */
+.area {
+  display: grid;
+  overflow: auto;
+  /* A close control and a gap must not lie over an open menu of the row above. */
+  isolation: isolate;
+  background: var(--tile-ground-color);
+  scrollbar-color: var(--tile-scrollbar-color) transparent;
+}
+
+.layer {
+  position: relative;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--tile-name-color);
+}
+
+.tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--tile-corner-radius);
+  background: var(--background-color);
+}
+
+.leaving {
+  pointer-events: none;
+}
+
+.name,
+.square {
+  display: grid;
+  place-items: center;
+  color: var(--tile-name-color);
+  text-align: center;
+}
+
+.name {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--tile-name-padding);
+}
+
+.boardPart {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  margin: var(--tile-board-margin);
+  container-type: size;
+}
+
+.square {
+  width: round(
+    down,
+    min(100cqw, 100cqh),
+    calc(var(--board-squares-per-side) * 1px)
+  );
+  aspect-ratio: 1;
+  border-radius: var(--tile-board-square-corner-radius);
+  background: var(--tile-board-square-color);
+}
+
+.close {
+  position: absolute;
+  top: var(--tile-close-inset);
+  right: var(--tile-close-inset);
+  display: grid;
+  place-items: center;
+  width: var(--close-button-size);
+  height: var(--close-button-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--close-button-corner-radius);
+  background: transparent;
+  color: var(--tile-close-color);
+  opacity: 0;
+}
+
+.tile:hover .close,
+.tile:focus-within .close {
+  opacity: 1;
+}
+
+.close:hover {
+  background: var(--current-entry-background-color);
+  color: var(--icon-button-color);
+}
+
+.close svg {
+  width: var(--close-button-icon-size);
+  height: var(--close-button-icon-size);
+  stroke-width: var(--close-button-icon-stroke);
+}
+
+.gap {
+  position: absolute;
+  /* The browser gives a separator a line, a margin and a clipped box. */
+  margin: 0;
+  border: none;
+  overflow: visible;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.gap[aria-orientation="vertical"] {
+  cursor: col-resize;
+}
+
+.gap::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--tile-gap-reach)) 0;
+}
+
+.gap[aria-orientation="vertical"]::before {
+  inset: 0 calc(-1 * var(--tile-gap-reach));
+}
+
+.gap::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--tile-gap-knob-length);
+  height: var(--tile-gap-knob-width);
+  border-radius: calc(var(--tile-gap-knob-width) / 2);
+  background: var(--tile-gap-knob-color);
+  opacity: 0;
+  translate: -50% -50%;
+}
+
+.gap[aria-orientation="vertical"]::after {
+  width: var(--tile-gap-knob-width);
+  height: var(--tile-gap-knob-length);
+}
+
+.gap:hover::after,
+.gap:active::after {
+  opacity: 1;
+}
+
+.gap:active::after {
+  background: var(--tile-gap-pressed-knob-color);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Only a change of the layout glides. A drag at a gap and a new size of the window do not. */
+  .gliding .tile {
+    transition:
+      left var(--tile-glide-time) var(--tile-glide-curve),
+      top var(--tile-glide-time) var(--tile-glide-curve),
+      width var(--tile-glide-time) var(--tile-glide-curve),
+      height var(--tile-glide-time) var(--tile-glide-curve);
+  }
+
+  .added {
+    animation: appear var(--tile-appear-time) var(--tile-glide-curve);
+  }
+
+  .leaving {
+    animation: leave var(--tile-leave-time) ease-out forwards;
+  }
+
+  .close {
+    transition: opacity var(--tile-control-fade-time);
+  }
+
+  .gap::after {
+    transition:
+      opacity var(--tile-control-fade-time),
+      background-color var(--tile-control-fade-time);
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}

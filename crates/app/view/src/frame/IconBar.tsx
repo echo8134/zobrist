@@ -1,4 +1,9 @@
-import { House, type LucideIcon, Settings } from "lucide-react";
+import {
+  House,
+  LayoutDashboard,
+  type LucideIcon,
+  Settings,
+} from "lucide-react";
 import { components, type PageName } from "../components/list";
 import styles from "./IconBar.module.css";
 
@@ -6,6 +11,7 @@ const { iconBar, collapsed, group, entry, name } = styles;
 
 const pages: readonly { page: PageName; icon: LucideIcon }[] = [
   { page: "Home", icon: House },
+  { page: "Tiles", icon: LayoutDashboard },
   ...components.flatMap((entry) =>
     "page" in entry ? [{ page: entry.name, icon: entry.page.icon }] : [],
   ),
