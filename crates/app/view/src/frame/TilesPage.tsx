@@ -8,7 +8,6 @@ import {
   arrange,
   closeTile,
   evenOut,
-  type Gap,
   kinds,
   layOutAutomatically,
   mayAdd,
@@ -61,7 +60,6 @@ type Props = { tiling: Tiling; onChange: (tiling: Tiling) => void };
 export function TilesPage({ tiling, onChange }: Props) {
   const menuRow = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ tiling: Tiling; gap: Gap; from: number }>(undefined);
   const [openMenu, setOpenMenu] = useState<string>();
   const [page, setPage] = useState<{
     width: number;
@@ -275,25 +273,28 @@ export function TilesPage({ tiling, onChange }: Props) {
                   title="Drag to resize. Double-click to even out."
                   className={gapClass}
                   style={box(gap)}
-                  onPointerDown={(event) => {
-                    if (event.button !== 0) return;
-                    event.currentTarget.setPointerCapture(event.pointerId);
+                  onPointerDown={(press) => {
+                    if (press.button !== 0) return;
                     setGliding(false);
-                    drag.current = { tiling, gap, from: event[along] };
-                  }}
-                  onPointerMove={(event) => {
-                    const start = drag.current;
-                    if (start)
-                      onChange(
-                        resizeAtGap(
-                          start.tiling,
-                          start.gap,
-                          event[along] - start.from,
-                        ),
-                      );
-                  }}
-                  onLostPointerCapture={() => {
-                    drag.current = undefined;
+                    const from = press[along];
+                    // A tile at its minimum size stops the gap, so the pointer leaves the gap
+                    // during a drag. The window hears it everywhere and keeps the cursor.
+                    const drag = new AbortController();
+                    const during = { signal: drag.signal };
+                    const { style } = document.body;
+                    const end = () => {
+                      drag.abort();
+                      style.cursor = "";
+                    };
+                    style.cursor = getComputedStyle(press.currentTarget).cursor;
+                    window.addEventListener(
+                      "pointermove",
+                      (move) =>
+                        onChange(resizeAtGap(tiling, gap, move[along] - from)),
+                      during,
+                    );
+                    window.addEventListener("pointerup", end, during);
+                    window.addEventListener("pointercancel", end, during);
                   }}
                   onDoubleClick={() => change(evenOut(tiling, gap))}
                 />
