@@ -44,7 +44,7 @@
 }
 
 .menu button[role="menuitemcheckbox"],
-.menu:has([aria-checked="true"]) button {
+.menu:has([aria-checked]) button {
   display: grid;
   grid-template-columns: var(--icon-button-icon-size) 1fr;
 

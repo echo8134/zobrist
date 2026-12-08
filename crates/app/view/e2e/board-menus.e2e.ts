@@ -417,6 +417,16 @@ describe("the board menus", () => {
       ).toBe(true);
 
       await app.$("main").$("button=View").click();
+      const nameOffset = await app.execute(`
+        const left = (label) => {
+          const entry = document.querySelector('[role="menu"] [aria-label="' + label + '"]');
+          const name = document.createRange();
+          name.selectNodeContents(document.createTreeWalker(entry, NodeFilter.SHOW_TEXT).nextNode());
+          return name.getBoundingClientRect().left;
+        };
+        return left("Engines") - left("Turn the board");
+      `);
+      expect(nameOffset).toBe(0);
       for (const name of ["Turn the board", "Engines", "Comments"]) {
         await app.keys("ArrowDown");
         await expect(menu(app).$(`aria/${name}`)).toBeFocused();
