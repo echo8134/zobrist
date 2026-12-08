@@ -5,6 +5,7 @@ import {
   chooseBoardTool,
   expectBoard,
   play,
+  showBoardPane,
   startPositionWithWhiteAtBottom,
 } from "./board";
 import { visitPage } from "./desktop-session";
@@ -12,9 +13,16 @@ import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 
 const menu = (app: WebdriverIO.Browser) => app.$('main [role="menu"]');
+const viewEntries = [
+  "Turn the board",
+  "---",
+  "Engines",
+  "Comments",
+  "Endgame tablebase",
+];
 const entries = (app: WebdriverIO.Browser) =>
   menu(app)
-    .$$('[role="menuitem"], hr')
+    .$$('[role="menuitem"], [role="menuitemcheckbox"], hr')
     .map(async (entry) =>
       (await entry.getTagName()) === "hr"
         ? "---"
@@ -54,6 +62,53 @@ function onNewBoard(
 
 describe("the board menus", () => {
   onNewBoard(
+    "lists the panes in View and switches on engine analysis between notation and comments",
+    async (app) => {
+      const view = app.$("main").$("button=View");
+      await view.click();
+      expect(await entries(app)).toEqual(viewEntries);
+      expect(await menu(app).$("aria/Turn the board").getComputedRole()).toBe(
+        "menuitem",
+      );
+      const nameOffset = await app.execute(`
+        const left = (label) => {
+          const entry = document.querySelector('[role="menu"] [aria-label="' + label + '"]');
+          const name = document.createRange();
+          name.selectNodeContents(document.createTreeWalker(entry, NodeFilter.SHOW_TEXT).nextNode());
+          return name.getBoundingClientRect().left;
+        };
+        return left("Engines") - left("Turn the board");
+      `);
+      expect(nameOffset).toBe(0);
+      for (const [name, checked] of [
+        ["Engines", false],
+        ["Comments", true],
+        ["Endgame tablebase", false],
+      ] as const) {
+        const entry = menu(app).$(`aria/${name}`);
+        expect(await entry.getComputedRole()).toBe("menuitemcheckbox");
+        await expect(entry).toHaveAttribute("aria-checked", String(checked));
+        if (checked) await expect(entry.$("svg")).toBeDisplayed();
+        else await expect(entry.$("svg")).not.toExist();
+      }
+
+      await menu(app).$("aria/Engines").click();
+      const engine = app.$('main aside [aria-label="Engine analysis"]');
+      await expect(engine).toBeDisplayed();
+      await expect(menu(app)).not.toExist();
+      const top = await engine.getLocation("y");
+      expect(await app.$("main aside ol").getLocation("y")).toBeLessThan(top);
+      expect(
+        await app.$('main aside [aria-label="Comment"]').getLocation("y"),
+      ).toBeGreaterThan(top);
+      await view.click();
+      const engines = menu(app).$("aria/Engines");
+      await expect(engines).toHaveAttribute("aria-checked", "true");
+      await expect(engines.$("svg")).toBeDisplayed();
+    },
+  );
+
+  onNewBoard(
     "lists the Edit tools in order and opens View when the pointer reaches it",
     async (app) => {
       const edit = app.$("main").$("button=Edit");
@@ -79,7 +134,7 @@ describe("the board menus", () => {
       await expect(edit).toHaveAttribute("aria-expanded", "false");
       await expect(view).toHaveAttribute("aria-expanded", "true");
       await expect(app.$$('main [role="menu"]')).toBeElementsArrayOfSize(1);
-      expect(await entries(app)).toEqual(["Turn the board"]);
+      expect(await entries(app)).toEqual(viewEntries);
     },
   );
 
@@ -206,6 +261,11 @@ describe("the board menus", () => {
           );
           await app.keys("Escape");
         }
+        await app.$("main").$("button=View").click();
+        for (const pane of ["Engines", "Comments", "Endgame tablebase"]) {
+          await expect(menu(app).$(`aria/${pane}`)).toBeDisabled();
+        }
+        await expect(menu(app).$("aria/Turn the board")).toBeEnabled();
         await chooseBoardTool("View", "Turn the board", app);
         await expect(app.$("main .cg-wrap")).toHaveElementClass(
           action === "Set up position…"
@@ -303,16 +363,77 @@ describe("the board menus", () => {
   }
 
   onNewBoard(
-    "puts the tablebase last in the column, below the comments",
+    "starts with notation and comments and puts the enabled tablebase last on both boards",
     async (app) => {
-      const tablebase = app.$(
-        'main aside > section:last-child[aria-label="Lichess endgame tablebase"]',
+      const column = app.$("main aside");
+      const comment = () => app.$("main aside").$("aria/Comment");
+      await expect(column.$("ol")).toExist();
+      await expect(comment()).toBeDisplayed();
+      await expect(column.$('[aria-label="Engine analysis"]')).not.toExist();
+      await expect(
+        column.$('[aria-label="Lichess endgame tablebase"]'),
+      ).not.toExist();
+
+      await showBoardPane("Endgame tablebase", app);
+      const tablebase = () =>
+        app.$(
+          'main aside > section:last-child[aria-label="Lichess endgame tablebase"]',
+        );
+      await expect(tablebase()).toBeDisplayed();
+      expect(await tablebase().getLocation("y")).toBeGreaterThanOrEqual(
+        (await comment().getLocation("y")) +
+          (await comment().getSize("height")),
       );
-      await expect(tablebase).toBeDisplayed();
-      const comment = app.$("main aside").$("aria/Comment");
-      expect(await tablebase.getLocation("y")).toBeGreaterThanOrEqual(
-        (await comment.getLocation("y")) + (await comment.getSize("height")),
+
+      await app.$("header").$("aria/New board").click();
+      await expect(app.$$("header [role=tab]")).toBeElementsArrayOfSize(2);
+      await expect(app.$$("header [role=tab]")[1]).toHaveAttribute(
+        "aria-selected",
+        "true",
       );
+      await expect(comment()).toBeDisplayed();
+      await expect(tablebase()).toBeDisplayed();
+    },
+  );
+
+  onNewBoard(
+    "lets notation fill the column and restores comments with the keyboard",
+    async (app) => {
+      await showBoardPane("Endgame tablebase", app);
+      await chooseBoardTool("View", "Comments", app);
+      await chooseBoardTool("View", "Endgame tablebase", app);
+      const column = app.$("main aside");
+      await expect(
+        column.$('[aria-label="Lichess endgame tablebase"]'),
+      ).not.toExist();
+      await expect(column.$("aria/Comment")).not.toExist();
+      await expect(column.$('[aria-label="Engine analysis"]')).not.toExist();
+      expect(
+        await app.execute(`
+        const column = document.querySelector("main aside");
+        return column.querySelector("ol").parentElement.getBoundingClientRect().bottom
+          === column.getBoundingClientRect().bottom;
+      `),
+      ).toBe(true);
+
+      await app.$("main").$("button=View").click();
+      const nameOffset = await app.execute(`
+        const left = (label) => {
+          const entry = document.querySelector('[role="menu"] [aria-label="' + label + '"]');
+          const name = document.createRange();
+          name.selectNodeContents(document.createTreeWalker(entry, NodeFilter.SHOW_TEXT).nextNode());
+          return name.getBoundingClientRect().left;
+        };
+        return left("Engines") - left("Turn the board");
+      `);
+      expect(nameOffset).toBe(0);
+      for (const name of ["Turn the board", "Engines", "Comments"]) {
+        await app.keys("ArrowDown");
+        await expect(menu(app).$(`aria/${name}`)).toBeFocused();
+      }
+      nativeKey("enter");
+      await expect(column.$("aria/Comment")).toBeDisplayed();
+      await expect(menu(app)).not.toExist();
     },
   );
 

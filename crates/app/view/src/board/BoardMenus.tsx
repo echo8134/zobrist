@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { answersOnTheirWay, ask } from "../ipc";
 import styles from "./BoardMenus.module.css";
+import type { Faces } from "./BoardPage";
 import {
   type Change,
   type NotationTool,
@@ -28,6 +29,7 @@ export function useBoardMenus(
   change: (change: Change) => void,
   useTool: (tool: NotationTool) => void,
   save: (tool: SaveTool) => void,
+  faces: Faces,
 ) {
   const [copied, setCopied] = useState<{ format: "FEN" | "PGN" }>();
   const [exportError, setExportError] = useState<{
@@ -189,7 +191,25 @@ export function useBoardMenus(
         ...variations,
       ],
     },
-    { name: "View", entries: [turn] },
+    {
+      name: "View",
+      entries: [
+        turn,
+        { separator: "panes" },
+        ...faces.flatMap(({ name, pane }) =>
+          pane
+            ? [
+                {
+                  name,
+                  checked: pane.checked,
+                  run: pane.toggle,
+                  disabled: inMode,
+                },
+              ]
+            : [],
+        ),
+      ],
+    },
   ];
   return {
     menus,

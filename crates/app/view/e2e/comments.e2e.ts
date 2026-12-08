@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
+import { showBoardPane } from "./board";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -314,6 +315,7 @@ describe("the comments and the symbols of a game", () => {
   });
 
   it("lays out the panel below the notation and above the tablebase", async () => {
+    await showBoardPane("Endgame tablebase");
     const tablebase = browser.$(
       'main aside > section:last-child[aria-label="Lichess endgame tablebase"]',
     );

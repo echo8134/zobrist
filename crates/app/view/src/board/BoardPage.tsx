@@ -44,9 +44,10 @@ export type Boards = {
 };
 
 /** A face beside the board, with the name of its component. */
-export type Face = {
+type Face = {
   name: string;
   beside: NonNullable<Component["beside"]>;
+  pane: { checked: boolean; toggle: () => void } | undefined;
 };
 /** The faces in column order. The frame decides their order. */
 export type Faces = readonly Face[];
@@ -74,6 +75,7 @@ export function BoardPage({
     change,
     (tool) => game.edit({ type: tool }),
     saveGame,
+    faces,
   );
   const face = ({ name, beside }: Face) =>
     beside.keepAlive ? (
@@ -205,7 +207,7 @@ export function BoardPage({
         ) : (
           <PositionPanel tab={tab} change={change} onEditSetup={onEditSetup} />
         )}
-        {faces.map(face)}
+        {faces.filter(({ pane }) => pane?.checked !== false).map(face)}
         {panel === undefined && tab.openingProblem && (
           <p className={openingProblem} role="alert">
             {tab.openingProblem}

@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import styles from "./Menu.module.css";
 
@@ -6,6 +7,7 @@ const { menu: menuList } = styles;
 export type MenuAction = {
   name: string;
   shortcut?: string;
+  checked?: boolean;
   disabled: boolean;
   run: () => void;
 };
@@ -77,11 +79,15 @@ export function Menu({
         if ("separator" in entry) {
           return <hr key={entry.separator} />;
         }
+        const semantics =
+          entry.checked === undefined
+            ? { role: "menuitem" }
+            : { role: "menuitemcheckbox", "aria-checked": entry.checked };
         return (
           <button
             key={entry.name}
             type="button"
-            role="menuitem"
+            {...semantics}
             aria-label={entry.name}
             tabIndex={-1}
             disabled={entry.disabled}
@@ -90,6 +96,7 @@ export function Menu({
               entry.run();
             }}
           >
+            {entry.checked && <Check aria-hidden="true" />}
             {entry.name}
             {entry.shortcut && <span> {entry.shortcut}</span>}
           </button>

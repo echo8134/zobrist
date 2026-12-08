@@ -43,6 +43,22 @@
   color: var(--dim-icon-button-color);
 }
 
+.menu button[role="menuitemcheckbox"],
+.menu:has([aria-checked]) button {
+  display: grid;
+  grid-template-columns: var(--icon-button-icon-size) 1fr;
+
+  &:not([aria-checked="true"])::before {
+    content: "";
+  }
+}
+
+.menu button svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
 .menu hr {
   margin: var(--tab-strip-gap) 0;
   border: 0;

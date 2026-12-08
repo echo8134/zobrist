@@ -29,9 +29,9 @@ export type Component = {
 );
 
 type Beside = {
-  /** The face beside the board. It lives while its board is shown. */
+  /** The face beside the board. It lives while its board is shown and its pane is on. */
   view: (props: { game: Game; app: App }) => ReactNode;
-  /** In a mode of the board the frame removes the faces. A face that says this is only hidden, so its running task goes on. */
+  /** In a mode, the board page removes the faces. A face that says this is only hidden, so its running task goes on. */
   keepAlive?: true;
 };
 type Page = { icon: LucideIcon; view: (props: { app: PageApp }) => ReactNode };

@@ -87,7 +87,7 @@ export async function boardMenuEntry(
     await title.click();
   return app
     .$('[role="menu"]')
-    .$(`[role="menuitem"][aria-label="${name}"]`)
+    .$(`[role^="menuitem"][aria-label="${name}"]`)
     .getElement();
 }
 
@@ -97,4 +97,14 @@ export async function chooseBoardTool(
   app: WebdriverIO.Browser = browser,
 ) {
   await (await boardMenuEntry(menu, name, app)).click();
+}
+
+export async function showBoardPane(
+  name: string,
+  app: WebdriverIO.Browser = browser,
+) {
+  const entry = await boardMenuEntry("View", name, app);
+  if ((await entry.getAttribute("aria-checked")) === "true")
+    await app.keys("Escape");
+  else await entry.click();
 }
