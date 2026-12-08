@@ -159,10 +159,10 @@ export function EngineAnalysis({
     },
     [],
   );
-  const running = snapshot?.state.type === "Searching";
-  const shownLines = running
-    ? snapshot.state.line_count
-    : Math.min(askedLines, maximumLines);
+  const searching =
+    snapshot?.state.type === "Searching" ? snapshot.state : undefined;
+  const shownLines =
+    searching?.line_count ?? Math.min(askedLines, maximumLines);
   const displayed =
     snapshot && sameBoardPlace(snapshot, origin) ? snapshot : undefined;
   const state = displayed?.state;
@@ -204,7 +204,7 @@ export function EngineAnalysis({
         <button
           type="button"
           onClick={() => {
-            if (running) {
+            if (searching) {
               search.current?.stop();
               setSnapshot(undefined);
             } else {
@@ -212,7 +212,7 @@ export function EngineAnalysis({
             }
           }}
         >
-          {running ? "Stop engine" : "Start engine"}
+          {searching ? "Stop engine" : "Start engine"}
         </button>
       </header>
       {state?.type === "Failed" && <p role="alert">{state.message}</p>}
