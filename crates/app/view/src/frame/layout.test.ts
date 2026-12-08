@@ -4,7 +4,7 @@ import { placed, startLayout } from "./layout";
 const names = (faces: readonly { name: string }[]) =>
   faces.map(({ name }) => name);
 
-test("the start layout puts the tablebase at the end of the column after the comments", () => {
+test("the start layout puts Databases at the end of the column after the tablebase", () => {
   const column = placed(startLayout);
 
   expect(names(column)).toEqual([
@@ -12,6 +12,7 @@ test("the start layout puts the tablebase at the end of the column after the com
     "Engines",
     "Comments",
     "Endgame tablebase",
+    "Databases",
   ]);
 });
 
@@ -20,6 +21,7 @@ test("a face that the layout does not name goes to the end of the column", () =>
 
   expect(names(column)).toEqual([
     "Comments",
+    "Databases",
     "Notation",
     "Engines",
     "Endgame tablebase",
