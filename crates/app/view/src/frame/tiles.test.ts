@@ -775,20 +775,55 @@ test("in a custom layout a closed tile gives its space to the neighbour before i
   expect(rounded(close(tiling, "Database 2").tree)).toEqual(
     besideDatabases(
       column([
-        [0.6667, "Database"],
-        [0.3333, "Database 3"],
+        [0.6695, "Database"],
+        [0.3305, "Database 3"],
       ]),
     ),
   );
   expect(rounded(close(tiling, "Database").tree)).toEqual(
     besideDatabases(
       column([
-        [0.6667, "Database 2"],
-        [0.3333, "Database 3"],
+        [0.6695, "Database 2"],
+        [0.3305, "Database 3"],
       ]),
     ),
   );
   expect(close(tiling, "Database").layout).toBe("Custom");
+});
+
+test("in a custom layout a closed tile of a column gives its gap to the same neighbour, and no other tile changes", () => {
+  const start = custom(startTiling, high);
+  const one = addTile(start, "Engine", drawn(start, high));
+  const two = addTile(one, "Engine", drawn(one, high));
+  const closed = (name: string) =>
+    drawn(closeTile(two, name, drawn(two, high)), high).rectangles;
+
+  expect(closed("Engine 2")).toEqual({
+    Board: { x: 6, y: 6, width: 585, height: 727 },
+    Engine: { x: 6, y: 739, width: 585, height: 255 },
+    Notation: { x: 597, y: 6, width: 469, height: 988 },
+  });
+  expect(closed("Engine")).toEqual({
+    Board: { x: 6, y: 6, width: 585, height: 858 },
+    "Engine 2": { x: 6, y: 870, width: 585, height: 124 },
+    Notation: { x: 597, y: 6, width: 469, height: 988 },
+  });
+});
+
+test("in a custom layout the tiles that a closed tile leaves alone in its column join the row, and no other tile changes", () => {
+  const tiling = add(custom(startTiling), "Engine", "Engine");
+
+  expect(drawn(tiling).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 585, height: 519 },
+    Engine: { x: 6, y: 531, width: 290, height: 183 },
+    "Engine 2": { x: 302, y: 531, width: 289, height: 183 },
+    Notation: { x: 597, y: 6, width: 469, height: 708 },
+  });
+  expect(drawn(close(tiling, "Board")).rectangles).toEqual({
+    Engine: { x: 6, y: 6, width: 290, height: 708 },
+    "Engine 2": { x: 302, y: 6, width: 289, height: 708 },
+    Notation: { x: 597, y: 6, width: 469, height: 708 },
+  });
 });
 
 test("closing in a custom layout starts from the sizes on the page, so no other gap moves", () => {
