@@ -104,7 +104,7 @@ test("board and notation open once, and the page holds ten tiles", () => {
 });
 
 test("one tile under the board takes 18 percent of the height", () => {
-  expect(add(startTiling, "Engine").tree).toEqual(
+  expect(rounded(add(startTiling, "Engine").tree)).toEqual(
     row([
       [
         0.46,
@@ -285,7 +285,9 @@ test("a zone without its main tile gives its place to its other tiles", () => {
       [0.6, "Notation"],
     ]),
   );
-  expect(add(close(startTiling, "Notation"), "Engine", "Database").tree).toEqual(
+  expect(
+    rounded(add(close(startTiling, "Notation"), "Engine", "Database").tree),
+  ).toEqual(
     row([
       [
         0.46,
@@ -322,7 +324,7 @@ test("with no notation and no database, the tiles of the board zone stand beside
   const five = add(two, "Engine", "Engine", "Engine");
   const third = 0.3333;
 
-  expect(two.tree).toEqual(
+  expect(rounded(two.tree)).toEqual(
     row([
       [0.6, "Board"],
       [
@@ -416,10 +418,14 @@ test("the rectangles of the start fill the page with a gap of 6 pixels", () => {
         width: 6,
         height: 708,
         sizes: [485, 569],
-        minimums: [230, 230],
+        back: 255,
+        forward: 339,
       },
     ],
-    tree: startTiling.tree,
+    tree: row([
+      [485 / 1054, "Board"],
+      [569 / 1054, "Notation"],
+    ]),
   });
 });
 
@@ -533,12 +539,12 @@ test("evening out gives every part of the split the same share and makes the lay
       ],
     ]),
   );
-  expect(drawn(evenOut(startTiling, gapAt(startTiling, [], 0))).rectangles).toEqual(
-    {
-      Board: { x: 6, y: 6, width: 527, height: 708 },
-      Notation: { x: 539, y: 6, width: 527, height: 708 },
-    },
-  );
+  expect(
+    drawn(evenOut(startTiling, gapAt(startTiling, [], 0))).rectangles,
+  ).toEqual({
+    Board: { x: 6, y: 6, width: 527, height: 708 },
+    Notation: { x: 539, y: 6, width: 527, height: 708 },
+  });
 });
 
 test("evening out a split with equal shares changes nothing", () => {
@@ -551,9 +557,11 @@ test("laying out automatically places a custom layout again by the kinds of its 
   const tiling = add(custom(startTiling), "Engine", "Engine");
 
   expect(tiling.layout).toBe("Custom");
-  expect(rounded(layOutAutomatically(tiling))).toEqual({
-    tiles: tiling.tiles,
-    tree: row([
+  const automatic = layOutAutomatically(tiling);
+  expect(automatic.layout).toBe("Automatic");
+  expect(automatic.tiles).toEqual(tiling.tiles);
+  expect(rounded(automatic.tree)).toEqual(
+    row([
       [
         0.46,
         column([
@@ -564,8 +572,7 @@ test("laying out automatically places a custom layout again by the kinds of its 
       ],
       [0.54, "Notation"],
     ]),
-    layout: "Automatic",
-  });
+  );
 });
 
 test("in a custom layout the first engine stands under the board with 26 percent of its height", () => {
@@ -607,11 +614,8 @@ test("in a custom layout a new tile takes the lower half of a fellow that is hig
   const one = addTile(start, "Engine", drawn(start, high));
   const two = addTile(one, "Engine", drawn(one, high));
 
-  expect(drawn(one, high).rectangles.Engine).toEqual({
-    x: 6,
-    y: 739,
-    width: 585,
-    height: 255,
+  expect(drawn(one, high).rectangles).toMatchObject({
+    Engine: { x: 6, y: 739, width: 585, height: 255 },
   });
   expect(rounded(two.tree)).toEqual(
     row([
@@ -655,7 +659,9 @@ test("in a custom layout the first database stands under the notation with 45 pe
 });
 
 test("in a custom layout a board that is switched on takes 40 percent at the left of a row", () => {
-  const tiling = custom(add(close(startTiling, "Board"), "Database", "Database"));
+  const tiling = custom(
+    add(close(startTiling, "Board"), "Database", "Database"),
+  );
 
   expect(rounded(add(tiling, "Board").tree)).toEqual(
     row([
@@ -689,7 +695,9 @@ test("in a custom layout a board that is switched on takes 42 percent when the p
 });
 
 test("in a custom layout a notation that is switched on stands right of the column that holds the board", () => {
-  const tiling = custom(add(close(startTiling, "Notation"), "Engine", "Database"));
+  const tiling = custom(
+    add(close(startTiling, "Notation"), "Engine", "Database"),
+  );
 
   expect(rounded(add(tiling, "Notation").tree)).toEqual(
     row([
@@ -718,7 +726,11 @@ test("in a custom layout a notation that is switched on takes 30 percent at the 
 });
 
 test("in a custom layout without board and notation a new tile stands under the largest tile with 40 percent", () => {
-  const tiling = close(custom(add(startTiling, "Database")), "Board", "Notation");
+  const tiling = close(
+    custom(add(startTiling, "Database")),
+    "Board",
+    "Notation",
+  );
 
   expect(tiling.tree).toBe("Database");
   expect(add(tiling, "Engine").tree).toEqual(
