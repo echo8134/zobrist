@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Game, GameEdit } from "../../component";
 import { Menu, type MenuAction, type MenuPoint } from "../../controls/Menu";
 import { symbols, variationTools } from "../../controls/moveTools";
@@ -44,17 +44,20 @@ export function NotationFace({ game }: { game: Game }) {
   const [menu, setMenu] = useState<MoveMenu | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const place = picture.place.join();
-  if (
-    menu &&
+  const staleMenu =
+    menu !== null &&
     menu.revision !== null &&
-    (menu.place !== place || menu.revision !== picture.revision)
-  ) {
-    setMenu(null);
-  }
+    (menu.place !== place || menu.revision !== picture.revision);
   const focusMove = () =>
     scroller.current
       ?.querySelector<HTMLButtonElement>("button[aria-current]")
       ?.focus();
+  useLayoutEffect(() => {
+    if (staleMenu) {
+      setMenu(null);
+      focusMove();
+    }
+  }, [staleMenu]);
   const edit = async (request: GameEdit) => {
     await game.edit(request);
     // A variation edit can replace the button that held focus when the menu closed.
@@ -114,7 +117,7 @@ export function NotationFace({ game }: { game: Game }) {
           />
         </ol>
       </div>
-      {menu && (
+      {menu && !staleMenu && (
         <Menu
           name="Move tools"
           placement={{
@@ -203,6 +206,7 @@ function Moves({ moves, currentPlace, onGoTo, onMenu }: MovesProps) {
             onClick={() => onGoTo(move.place)}
             onContextMenu={(event) => {
               event.preventDefault();
+              event.stopPropagation();
               onMenu(
                 move.place,
                 { x: event.clientX, y: event.clientY },

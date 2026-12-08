@@ -109,10 +109,12 @@ export function Menu({
         )
       )
         return;
-      if (point && event instanceof MouseEvent && event.button === 0) {
+      if (point && event instanceof MouseEvent) {
         // The dismissing press must not move a piece or activate the control beneath it.
         event.preventDefault();
         event.stopPropagation();
+        // The contextmenu event already handled a right click, possibly opening another move's menu.
+        if (event.type === "auxclick" && event.button === 2) return;
       }
       if (event.type !== "pointerdown") onClose("outside");
     };
@@ -164,12 +166,18 @@ export function Menu({
     };
     // A disabled menu item can lose focus. Capture these keys before the board sees them.
     document.addEventListener("keydown", handleKey, true);
-    if (point) document.addEventListener("pointerdown", closeOutside, true);
+    if (point) {
+      document.addEventListener("pointerdown", closeOutside, true);
+      document.addEventListener("auxclick", closeOutside, true);
+      document.addEventListener("contextmenu", closeOutside);
+    }
     document.addEventListener("click", closeOutside, Boolean(point));
     document.addEventListener("focusin", closeOutside);
     return () => {
       document.removeEventListener("keydown", handleKey, true);
       document.removeEventListener("pointerdown", closeOutside, true);
+      document.removeEventListener("auxclick", closeOutside, true);
+      document.removeEventListener("contextmenu", closeOutside);
       document.removeEventListener("click", closeOutside, Boolean(point));
       document.removeEventListener("focusin", closeOutside);
     };
