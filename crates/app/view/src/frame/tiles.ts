@@ -88,21 +88,53 @@ type LoosePart = { readonly share: number; readonly tree: Tree | undefined };
 const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);
 
+const lengthAlong = (direction: Direction) =>
+  direction === "row" ? "width" : "height";
+
+/**
+ * What an add or a close in a custom layout takes from the page: the size of the tile that
+ * it splits or closes, and the gap between two tiles. A share is a part of the pixels of the
+ * tiles alone, so a split that gets or loses a gap keeps its other parts in place only when
+ * its shares count that gap.
+ */
+type Touched = { readonly size: Size; readonly gap: number };
+
+function touchedOn({ rectangles, gaps }: Arrangement, name: string): Touched {
+  const [between] = gaps;
+  return {
+    size: rectangles[name] ?? { width: 0, height: 0 },
+    gap: between?.[lengthAlong(between.direction)] ?? 0,
+  };
+}
+
+/** The share of a part of `length` pixels when it and its split get `pixels` more. */
+const stretched = (share: number, length: number, pixels: number) =>
+  length > 0 ? (share * (length + pixels)) / length : share;
+
 /**
  * Every split is built here, so no function returns a tree that breaks a rule. Drops a part
  * without a tree, takes the parts of a part in the same direction in, and returns the tree of
- * a single part in place of a split.
+ * a single part in place of a split. With `touched`, a part that is taken in is as long as
+ * the touched tile, and the gaps between its parts come out of that length.
  */
 function split(
   direction: Direction,
   loose: readonly LoosePart[],
+  touched?: Touched,
 ): Tree | undefined {
   const parts = loose.flatMap(({ share, tree }) => {
     if (tree === undefined) return [];
     if (typeof tree === "string" || tree.direction !== direction)
       return [{ share, tree }];
+    const kept = touched
+      ? stretched(
+          share,
+          touched.size[lengthAlong(direction)],
+          -touched.gap * (tree.parts.length - 1),
+        )
+      : share;
     return tree.parts.map((inner): { share: number; tree: Tree } => ({
-      share: share * inner.share,
+      share: kept * inner.share,
       tree: inner.tree,
     }));
   });
@@ -251,24 +283,18 @@ const namesIn = (tree: Tree): string[] =>
     ? [tree]
     : tree.parts.flatMap((part) => namesIn(part.tree));
 
-/**
- * The tree with `name` at one side of the tile `target`, where it takes `share` of the space
- * of both. `kept` is the part of the target's length that is left beside one more gap. A
- * target in a split of the same direction gets no split of its own, so that split gets the
- * gap, and its shares must take the gap out of the target alone.
- */
+/** The tree with `name` at one side of the tile `target`, where it takes `share` of the space of both. */
 function placedBeside(
   tree: Tree,
   name: string,
   target: string,
   side: "right" | "below",
   share: number,
-  kept: number,
+  touched: Touched,
 ): Tree | undefined {
-  const direction = side === "right" ? "row" : "column";
   if (typeof tree === "string")
     return tree === target
-      ? split(direction, [
+      ? split(side === "right" ? "row" : "column", [
           { share: 1 - share, tree },
           { share, tree: name },
         ])
@@ -276,12 +302,10 @@ function placedBeside(
   return split(
     tree.direction,
     tree.parts.map((part) => ({
-      share:
-        part.tree === target && tree.direction === direction
-          ? part.share * kept
-          : part.share,
-      tree: placedBeside(part.tree, name, target, side, share, kept),
+      share: part.share,
+      tree: placedBeside(part.tree, name, target, side, share, touched),
     })),
+    touched,
   );
 }
 
@@ -289,8 +313,9 @@ function placedBeside(
 function placedInCustom(
   tile: Tile,
   others: readonly Tile[],
-  { tree, rectangles, gaps }: Arrangement,
+  drawn: Arrangement,
 ): Tree | undefined {
+  const { tree, rectangles } = drawn;
   const [first] = others;
   if (tree === undefined || first === undefined) return tile.name;
   const columns =
@@ -327,20 +352,15 @@ function placedInCustom(
         best === undefined || area(each) > area(best) ? each : best,
       undefined,
     );
-  const [between] = gaps;
-  const gap = between?.[between.direction === "row" ? "width" : "height"] ?? 0;
-  const beside = (target: Tile, side: "right" | "below", share: number) => {
-    const length =
-      rectangles[target.name]?.[side === "right" ? "width" : "height"];
-    return placedBeside(
+  const beside = (target: Tile, side: "right" | "below", share: number) =>
+    placedBeside(
       tree,
       tile.name,
       target.name,
       side,
       share,
-      length ? (length - gap) / length : 1,
+      touchedOn(drawn, target.name),
     );
-  };
   const { zone, minimum } = kinds[tile.kind];
   const ofZone = others.filter(
     ({ kind }) => kinds[kind].zone === zone && kind !== zone,
@@ -390,11 +410,18 @@ export function addTile(
       };
 }
 
-/** The space of a closed tile goes to the part before it, or to the part after it when it was the first. */
-function without(tree: Tree, name: string): Tree | undefined {
+/**
+ * The space of a closed tile and of the gap beside it goes to the part before it, or to the
+ * part after it when it was the first.
+ */
+function without(tree: Tree, name: string, touched: Touched): Tree | undefined {
   if (typeof tree === "string") return tree === name ? undefined : tree;
   const closed = tree.parts.findIndex((part) => part.tree === name);
-  const freed = tree.parts[closed]?.share ?? 0;
+  const freed = stretched(
+    tree.parts[closed]?.share ?? 0,
+    touched.size[lengthAlong(tree.direction)],
+    touched.gap,
+  );
   const heir = closed === 0 ? 1 : closed - 1;
   return split(
     tree.direction,
@@ -403,9 +430,10 @@ function without(tree: Tree, name: string): Tree | undefined {
         ? { share: 0, tree: undefined }
         : {
             share: part.share + (place === heir ? freed : 0),
-            tree: without(part.tree, name),
+            tree: without(part.tree, name, touched),
           },
     ),
+    touched,
   );
 }
 
@@ -420,7 +448,7 @@ export function closeTile(
     ? automatic(tiles)
     : {
         tiles,
-        tree: drawn.tree && without(drawn.tree, name),
+        tree: drawn.tree && without(drawn.tree, name, touchedOn(drawn, name)),
         layout: "Custom",
       };
 }
@@ -548,7 +576,7 @@ export function arrange(
       rectangles[of] = box;
       return of;
     }
-    const along = of.direction === "row" ? "width" : "height";
+    const along = lengthAlong(of.direction);
     const from = of.direction === "row" ? "x" : "y";
     const parts = distribute(
       box[along] - gap * (of.parts.length - 1),
