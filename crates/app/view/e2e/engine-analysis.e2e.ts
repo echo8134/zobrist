@@ -13,35 +13,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool, play, showBoardPane } from "./board";
+import { withDesktopApp } from "./desktop-session";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
-const panel = () => browser.$('section[aria-label="Engine analysis"]');
-const control = (name: string) => panel().$(`aria/${name}`);
-const named = (name: string) => browser.$("main").$(`aria/${name}`);
-const rows = () => panel().$$("ol li");
 const matePosition = "8/8/8/8/8/5kq1/8/7K b - - 0 1";
-
-async function expectLines(expected: [string, string][]) {
-  await expect(rows()).toBeElementsArrayOfSize(expected.length);
-  for (const [index, [score, moves]] of expected.entries()) {
-    const row = panel().$(`ol li:nth-child(${index + 1})`);
-    await expect(row.$("strong")).toHaveText(score);
-    await expect(row.$("span")).toHaveText(moves);
-  }
-}
-
-async function clickSquare(square: string) {
-  const board = browser.$("main cg-board");
-  const side = (await board.getSize("width")) / 8;
-  await board.click({
-    x: ("abcdefgh".indexOf(square.charAt(0)) - 3.5) * side,
-    y: (4.5 - Number(square.charAt(1))) * side,
-  });
-}
 
 async function expectExit(pid: number) {
   await browser.waitUntil(
@@ -183,86 +162,119 @@ describe("the default engine on the board", () => {
         );
         chmodSync(executable, 0o700);
       }
-      await browser.$("header").$("aria/New board").click();
-      await showBoardPane("Engines");
-      await expect(panel().$('[role="alert"]')).toHaveText(
-        "Choose a default engine on the Engines page.",
-      );
-      await expect(control("Start engine")).toBeEnabled();
-      await browser.$("nav").$("aria/Engines").click();
-      await pick("Engine", two);
-      await expect(browser.$("main li").$("span=Default")).toBeDisplayed();
-      expect(existsSync(`${two}.pid`)).toBe(false);
-      await browser.$("header [role=tab]").click();
-      await expect(control("Stop engine")).toBeEnabled();
-      const opening: [string, string][] = [
-        ["+0.34", "1. e4 e5"],
-        ["+0.12", "1. d4 d5"],
-      ];
-      await expectLines(opening);
-      await expect(named("Save")).not.toBeEnabled();
-      await expect(
-        browser.$$("main aside ol li span > button"),
-      ).toBeElementsArrayOfSize(0);
-      const picture = await browser.saveScreenshot(
-        join(screenshots, "engine-analysis.png"),
-      );
-      expect([picture.readUInt32BE(16), picture.readUInt32BE(20)]).toEqual([
-        1280, 800,
-      ]);
+      await withDesktopApp(join(work, "data"), async (session) => {
+        const panel = () => session.$('section[aria-label="Engine analysis"]');
+        const control = (name: string) => panel().$(`aria/${name}`);
+        const named = (name: string) => session.$("main").$(`aria/${name}`);
+        const rows = () => panel().$$("ol li");
 
-      writeFileSync(`${two}.hold`, "");
-      await clickSquare("e2");
-      await clickSquare("e4");
-      await expect(named("e4")).toHaveAttribute("aria-current", "true");
-      await browser.waitUntil(() =>
-        readFileSync(`${two}.commands`, "utf8").includes(
-          "position startpos moves e2e4\n",
-        ),
-      );
-      await expectLines([]);
-      rmSync(`${two}.hold`);
-      await expectLines([["−0.27", "1... c5 2. Nf3"]]);
-      await browser.keys("ArrowLeft");
-      await expectLines(opening);
-      await browser.keys("ArrowRight");
-      await expectLines([["−0.27", "1... c5 2. Nf3"]]);
-      const twoPid = Number(readFileSync(`${two}.pid`, "utf8"));
-      await control("Stop engine").click();
-      await expect(control("Start engine")).toBeEnabled();
-      await expectLines([]);
-      await expectExit(twoPid);
-      await expect(named("e4")).toHaveAttribute("aria-current", "true");
-      await expect(named("Save")).toBeEnabled();
-      await clickSquare("e7");
-      await clickSquare("e5");
-      await expect(named("e5")).toHaveAttribute("aria-current", "true");
-      await expect(control("Start engine")).toBeEnabled();
-      await expectLines([]);
-      expect(
-        readFileSync(`${two}.commands`, "utf8")
-          .split("\n")
-          .filter((line) => line === "uci"),
-      ).toHaveLength(1);
+        async function expectLines(expected: [string, string][]) {
+          await expect(rows()).toBeElementsArrayOfSize(expected.length);
+          for (const [index, [score, moves]] of expected.entries()) {
+            const row = panel().$(`ol li:nth-child(${index + 1})`);
+            await expect(row.$("strong")).toHaveText(score);
+            await expect(row.$("span")).toHaveText(moves);
+          }
+        }
 
-      await browser.$("nav").$("aria/Engines").click();
-      await pick("Engine", one);
-      await browser.$("main").$("button=Make default").click();
-      await browser.waitUntil(
-        async () =>
-          (await browser.$("main li strong").getText()) === "single-line",
-      );
-      await browser.$("header").$("aria/New board").click();
-      await expectLines([["+0.34", "1. e4 e5"]]);
-      await chooseBoardTool("Edit", "Set up position…");
-      await named("FEN").setValue(matePosition);
-      await expect(named("Black")).toBeSelected();
-      await named("Use position").click();
-      await expectLines([["Black mates in 1", "1... Qg2#"]]);
-      const onePid = Number(readFileSync(`${one}.pid`, "utf8"));
-      await browser.$("header [role=tab][aria-selected=true] + button").click();
-      await browser.$("header").$("button=Close").click();
-      await expectExit(onePid);
+        async function clickSquare(square: string) {
+          const board = session.$("main cg-board");
+          const side = (await board.getSize("width")) / 8;
+          await board.click({
+            x: ("abcdefgh".indexOf(square.charAt(0)) - 3.5) * side,
+            y: (4.5 - Number(square.charAt(1))) * side,
+          });
+        }
+
+        await session.$("header").$("aria/New board").click();
+        await showBoardPane("Engines", session);
+        await expect(panel().$('[role="alert"]')).toHaveText(
+          "Choose a default engine on the Engines page.",
+        );
+        await expect(control("Start engine")).toBeEnabled();
+        await session.$("nav").$("aria/Engines").click();
+        await pick("Engine", two, session);
+        await expect(session.$("main li").$("span=Default")).toBeDisplayed();
+        expect(existsSync(`${two}.pid`)).toBe(false);
+        await session.$("header [role=tab]").click();
+        await expect(control("Stop engine")).toBeEnabled();
+        const opening: [string, string][] = [
+          ["+0.34", "1. e4 e5"],
+          ["+0.12", "1. d4 d5"],
+        ];
+        await expectLines(opening);
+        await expect(named("Save")).not.toBeEnabled();
+        await expect(
+          session.$$("main aside ol li span > button"),
+        ).toBeElementsArrayOfSize(0);
+        const picture = await session.saveScreenshot(
+          join(screenshots, "engine-analysis.png"),
+        );
+        expect([picture.readUInt32BE(16), picture.readUInt32BE(20)]).toEqual([
+          1280, 800,
+        ]);
+
+        writeFileSync(`${two}.hold`, "");
+        await clickSquare("e2");
+        await clickSquare("e4");
+        await expect(named("e4")).toHaveAttribute("aria-current", "true");
+        await session.waitUntil(() =>
+          readFileSync(`${two}.commands`, "utf8").includes(
+            "position startpos moves e2e4\n",
+          ),
+        );
+        await expectLines([]);
+        rmSync(`${two}.hold`);
+        await expectLines([["−0.27", "1... c5 2. Nf3"]]);
+        await session.keys("ArrowLeft");
+        await expectLines(opening);
+        await session.keys("ArrowRight");
+        await expectLines([["−0.27", "1... c5 2. Nf3"]]);
+        const twoPid = Number(readFileSync(`${two}.pid`, "utf8"));
+        await control("Stop engine").click();
+        await expect(control("Start engine")).toBeEnabled();
+        await expectLines([]);
+        await expectExit(twoPid);
+        await expect(named("e4")).toHaveAttribute("aria-current", "true");
+        await expect(named("Save")).toBeEnabled();
+        await clickSquare("e7");
+        await clickSquare("e5");
+        await expect(named("e5")).toHaveAttribute("aria-current", "true");
+        await expect(control("Start engine")).toBeEnabled();
+        await expectLines([]);
+        expect(
+          readFileSync(`${two}.commands`, "utf8")
+            .split("\n")
+            .filter((line) => line === "uci"),
+        ).toHaveLength(1);
+
+        await session.$("nav").$("aria/Engines").click();
+        await pick("Engine", one, session);
+        await session.$("main").$("button=Make default").click();
+        await session.waitUntil(
+          async () =>
+            (await session.$("main li strong").getText()) === "single-line",
+        );
+        await session.$("header").$("aria/New board").click();
+        await expectLines([["+0.34", "1. e4 e5"]]);
+        await chooseBoardTool("Edit", "Set up position…", session);
+        await named("FEN").setValue(matePosition);
+        await expect(named("Black")).toBeSelected();
+        await named("Use position").click();
+        await expectLines([["Black mates in 1", "1... Qg2#"]]);
+        const onePid = Number(readFileSync(`${one}.pid`, "utf8"));
+        await session
+          .$("header [role=tab][aria-selected=true] + button")
+          .click();
+        await session.$("header").$("button=Close").click();
+        await expectExit(onePid);
+        await session.waitUntil(() =>
+          readFileSync(`${one}.commands`, "utf8").includes(
+            "position startpos moves e2e4 e7e5\n",
+          ),
+        );
+      });
+      await expectExit(Number(readFileSync(`${one}.pid`, "utf8")));
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
