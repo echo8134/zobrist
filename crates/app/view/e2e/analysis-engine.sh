@@ -5,13 +5,16 @@ lines=1
 position=
 while IFS= read -r command; do
     printf '%s\n' "$command" >> "$0.commands"
+    printf '%s\n' "$command" >> "$0.$$.commands"
     case "$command" in
         uci)
-            if [ "${0##*/}" != single-line ]; then
-                echo 'option name MultiPV type spin default 1 min 1 max 2'
-            fi
+            case "${0##*/}" in
+                single-line) ;;
+                two-lines) echo 'option name MultiPV type spin default 1 min 1 max 2' ;;
+                *) echo 'option name MultiPV type spin default 1 min 1 max 5' ;;
+            esac
             echo uciok ;;
-        'setoption name MultiPV value 2') lines=2 ;;
+        'setoption name MultiPV value '*) lines=${command##* } ;;
         isready) echo readyok ;;
         position\ *) position=$command ;;
         'go infinite')
@@ -19,7 +22,7 @@ while IFS= read -r command; do
             while [ -e "$0.hold" ]; do sleep 0.02; done
             case "$position" in
                 'position startpos')
-                    if [ "$lines" = 2 ]; then
+                    if [ "$lines" -ge 2 ]; then
                         echo 'info depth 8 multipv 1 score cp 34 pv e2e4 e7e5'
                         if [ "${0##*/}" = variation ]; then
                             echo 'info depth 8 multipv 2 score cp 12 pv e2e4 c7c5 g1f3'
@@ -30,6 +33,9 @@ while IFS= read -r command; do
                         else
                             echo 'info depth 8 multipv 2 score cp 12 pv d2d4 d7d5'
                         fi
+                        if [ "$lines" -ge 3 ]; then echo 'info depth 8 multipv 3 score cp 10 pv g1f3'; fi
+                        if [ "$lines" -ge 4 ]; then echo 'info depth 8 multipv 4 score cp 8 pv c2c4'; fi
+                        if [ "$lines" -ge 5 ]; then echo 'info depth 8 multipv 5 score cp 6 pv g2g3'; fi
                     else
                         echo 'info depth 8 score cp 34 pv e2e4 e7e5'
                     fi ;;

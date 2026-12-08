@@ -17,7 +17,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
         answer = resolve;
       }),
   );
-  const search = followAnalysis(7, { revision: 10, place: [] }, (snapshot) =>
+  const search = followAnalysis(7, { revision: 10, place: [] }, 2, (snapshot) =>
     shown.push(snapshot),
   );
   try {
@@ -34,6 +34,8 @@ test("a poll from the first visit cannot put its lines on the board after the pl
           generation,
           state: {
             type: "Searching",
+            line_count: 2,
+            maximum_lines: 5,
             lines: [
               { evaluation, notation: "1. e4 e5", moves: ["e2e4", "e7e5"] },
             ],
@@ -50,16 +52,27 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       type: "Analysis",
       game: 7,
       action: "Status",
+      line_count: 2,
       generation,
     });
 
-    search.follow({ revision: 11, place: [0] });
-    search.follow({ revision: 12, place: [] });
-    expect(shown.at(-1)?.state).toEqual({ type: "Searching", lines: [] });
+    search.follow({ revision: 11, place: [0] }, 2);
+    search.follow({ revision: 12, place: [] }, 2);
+    expect(shown.at(-1)?.state).toEqual({
+      type: "Searching",
+      line_count: 2,
+      maximum_lines: 5,
+      lines: [],
+    });
     expect(ask).toHaveBeenCalledTimes(2);
     answer(lines(10, "+9.99"));
     await Promise.resolve();
-    expect(shown.at(-1)?.state).toEqual({ type: "Searching", lines: [] });
+    expect(shown.at(-1)?.state).toEqual({
+      type: "Searching",
+      line_count: 2,
+      maximum_lines: 5,
+      lines: [],
+    });
     expect(ask).toHaveBeenCalledTimes(3);
     answer(lines(12, "+0.41"));
     await Promise.resolve();
@@ -73,6 +86,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       type: "Analysis",
       game: 7,
       action: "Stop",
+      line_count: 2,
       generation,
     });
     late(lines(12, "+8.88"));

@@ -1,23 +1,28 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Minus, Plus } from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { BoardPlace, Game } from "../../component";
 import { sameBoardPlace } from "../../component";
+import { IconButton } from "../../controls/IconButton";
 import type { Response } from "../../generated/Response";
 import { ask } from "../../ipc";
 import styles from "./EngineAnalysis.module.css";
 
 type Snapshot = Extract<Response, { type: "Analysis" }>["snapshot"];
-const { panel } = styles;
+const { panel, lineControls } = styles;
 
 let lastGeneration = 0;
+let requestedLines = 2;
 
 export function followAnalysis(
   game: number,
   origin: BoardPlace,
+  lineCount: number,
   show: (snapshot: Snapshot) => void,
 ) {
   const generation = ++lastGeneration;
   let active = true;
   let pending = false;
+  let maximumLines = 5;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function stop() {
@@ -28,6 +33,7 @@ export function followAnalysis(
       type: "Analysis",
       game,
       action: "Stop",
+      line_count: lineCount,
       generation,
     }).catch(() => {
       // Closing the board can dispose of the game before this request arrives.
@@ -40,7 +46,12 @@ export function followAnalysis(
       generation,
       revision: origin.revision,
       place: origin.place,
-      state: { type: "Searching", lines: [] },
+      state: {
+        type: "Searching",
+        line_count: lineCount,
+        maximum_lines: maximumLines,
+        lines: [],
+      },
     });
   }
 
@@ -48,19 +59,26 @@ export function followAnalysis(
     clearTimeout(timer);
     pending = true;
     const askedAt = origin;
+    const askedCount = lineCount;
     try {
       const { snapshot } = await ask({
         type: "Analysis",
         game,
         action: type,
+        line_count: askedCount,
         generation,
       });
       if (!active) return;
       if (
         snapshot.game === game &&
         snapshot.generation === generation &&
+        askedCount === lineCount &&
         sameBoardPlace(snapshot, origin)
       ) {
+        if (snapshot.state.type === "Searching") {
+          lineCount = snapshot.state.line_count;
+          maximumLines = snapshot.state.maximum_lines;
+        }
         show(snapshot);
         if (snapshot.state.type !== "Searching") {
           stop();
@@ -84,7 +102,7 @@ export function followAnalysis(
     } finally {
       pending = false;
     }
-    if (origin !== askedAt) {
+    if (origin !== askedAt || askedCount !== lineCount) {
       void read("Status");
     } else {
       timer = setTimeout(() => void read("Status"), 250);
@@ -94,9 +112,11 @@ export function followAnalysis(
   waiting();
   void read("Start");
   return {
-    follow(next: BoardPlace) {
-      if (!active || sameBoardPlace(origin, next)) return;
+    follow(next: BoardPlace, count: number) {
+      if (!active || (sameBoardPlace(origin, next) && lineCount === count))
+        return;
       origin = next;
+      lineCount = count;
       waiting();
       if (!pending) void read("Status");
     },
@@ -117,8 +137,33 @@ export function EngineAnalysis({
     undefined,
   );
   const [snapshot, setSnapshot] = useState<Snapshot>();
-  useLayoutEffect(() => () => search.current?.stop(), []);
-  useLayoutEffect(() => search.current?.follow(origin), [origin]);
+  const [lineCount, setLineCount] = useState(requestedLines);
+  const [maximumLines, setMaximumLines] = useState(5);
+  const chooseLines = useCallback((count: number) => {
+    requestedLines = count;
+    setLineCount(count);
+  }, []);
+  const show = useCallback(
+    (next: Snapshot) => {
+      if (next.state.type === "Searching") {
+        chooseLines(next.state.line_count);
+        setMaximumLines(next.state.maximum_lines);
+      }
+      setSnapshot(next);
+    },
+    [chooseLines],
+  );
+  useLayoutEffect(() => {
+    if (search.current) search.current.follow(origin, lineCount);
+    else search.current = followAnalysis(game, origin, lineCount, show);
+  }, [game, origin, lineCount, show]);
+  useLayoutEffect(
+    () => () => {
+      search.current?.stop();
+      search.current = undefined;
+    },
+    [],
+  );
   const running = snapshot?.state.type === "Searching";
   const displayed =
     snapshot && sameBoardPlace(snapshot, origin) ? snapshot : undefined;
@@ -143,6 +188,21 @@ export function EngineAnalysis({
     <section className={panel} aria-label="Engine analysis">
       <header>
         <h2>Engine analysis</h2>
+        <div className={lineControls}>
+          <IconButton
+            name="Fewer lines"
+            icon={Minus}
+            disabled={lineCount <= 1}
+            onClick={() => chooseLines(lineCount - 1)}
+          />
+          <output aria-label="Engine lines">{lineCount}</output>
+          <IconButton
+            name="More lines"
+            icon={Plus}
+            disabled={lineCount >= maximumLines}
+            onClick={() => chooseLines(lineCount + 1)}
+          />
+        </div>
         <button
           type="button"
           onClick={() => {
@@ -150,7 +210,7 @@ export function EngineAnalysis({
               search.current?.stop();
               setSnapshot(undefined);
             } else {
-              search.current = followAnalysis(game, origin, setSnapshot);
+              search.current = followAnalysis(game, origin, lineCount, show);
             }
           }}
         >

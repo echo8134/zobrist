@@ -15,6 +15,10 @@ game: number,
  */
 generation: number, 
 /**
+ * Number of principal variations requested by the player.
+ */
+line_count: number, 
+/**
  * The operation for this run.
  */
 action: AnalysisAction, } | { "type": "AddEngineVariation" } & EngineVariation;

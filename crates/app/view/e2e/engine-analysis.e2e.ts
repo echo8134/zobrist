@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool, showBoardPane } from "./board";
+import { chooseBoardTool, play, showBoardPane } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
 
@@ -43,8 +43,7 @@ async function clickSquare(square: string) {
   });
 }
 
-async function expectExit(executable: string) {
-  const pid = Number(readFileSync(`${executable}.pid`, "utf8"));
+async function expectExit(pid: number) {
   await browser.waitUntil(
     () => {
       try {
@@ -66,6 +65,95 @@ async function expectExit(executable: string) {
 }
 
 describe("the default engine on the board", () => {
+  it("starts with the pane and follows the chosen number of lines", async function () {
+    this.timeout(60_000);
+    const work = mkdtempSync(join(tmpdir(), "zobrist-engine-lines-"));
+    const program = join(work, "five-lines");
+    try {
+      copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
+      chmodSync(program, 0o700);
+      await openEngines(work, async (session) => {
+        await pick("Engine", program, session);
+        await expect(session.$("main li").$("span=Default")).toBeDisplayed();
+        const newBoard = session.$("header").$("aria/New board");
+        await newBoard.click();
+        writeFileSync(`${program}.hold`, "");
+        await showBoardPane("Engines", session);
+        const analysis = session.$('section[aria-label="Engine analysis"]');
+        const count = analysis.$(
+          'header [aria-label="Fewer lines"] + output:has(+ [aria-label="More lines"])',
+        );
+        const more = analysis.$("aria/More lines");
+        const fewer = analysis.$("aria/Fewer lines");
+        const lines = () => analysis.$$("ol li");
+        await expect(analysis.$("p")).toHaveText("Analysing…");
+        await expect(analysis.$("aria/Stop engine")).toBeDisplayed();
+        rmSync(`${program}.hold`);
+        await expect(lines()).toBeElementsArrayOfSize(2);
+        await expect(count).toHaveText("2");
+        await expect(fewer).toBeEnabled();
+        await more.click();
+        await expect(count).toHaveText("3");
+        await expect(lines()).toBeElementsArrayOfSize(3);
+        await more.click();
+        await more.click();
+        await expect(count).toHaveText("5");
+        await expect(lines()).toBeElementsArrayOfSize(5);
+        await expect(more).not.toBeEnabled();
+        for (let click = 0; click < 4; click++) await fewer.click();
+        await expect(count).toHaveText("1");
+        await expect(lines()).toBeElementsArrayOfSize(1);
+        await expect(fewer).not.toBeEnabled();
+
+        await play(session, "e2", "e4", "e4");
+        await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
+        await expect(lines()).toBeElementsArrayOfSize(1);
+        expect(
+          readFileSync(`${program}.commands`, "utf8").match(/^uci$/gm),
+        ).toHaveLength(1);
+        await chooseBoardTool("View", "Engines", session);
+        await expect(analysis).not.toExist();
+        await showBoardPane("Engines", session);
+        await expect(count).toHaveText("1");
+        await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
+        await analysis.$("aria/Stop engine").click();
+        await expect(analysis.$("aria/Start engine")).toBeEnabled();
+        await expect(lines()).toBeElementsArrayOfSize(0);
+        await analysis.$("aria/Start engine").click();
+        await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
+        await expect(lines()).toBeElementsArrayOfSize(1);
+        await newBoard.click();
+        await expect(analysis.$("li span")).toHaveText("1. e4 e5");
+        await expect(count).toHaveText("1");
+        await expect(lines()).toBeElementsArrayOfSize(1);
+
+        await more.click();
+        await more.click();
+        await expect(lines()).toBeElementsArrayOfSize(3);
+        const limited = join(work, "two-lines");
+        copyFileSync(program, limited);
+        await session.$("nav").$("aria/Engines").click();
+        await pick("Engine", limited, session);
+        await session.$("main").$("button=Make default").click();
+        await expect(session.$("main li strong")).toHaveText("two-lines");
+        await session
+          .$("header [role=tablist] > :last-child [role=tab]")
+          .click();
+        await expect(count).toHaveText("2");
+        await expect(lines()).toBeElementsArrayOfSize(2);
+        await expect(more).not.toBeEnabled();
+        await fewer.click();
+        await expect(count).toHaveText("1");
+        await more.click();
+        await expect(count).toHaveText("2");
+        await expect(lines()).toBeElementsArrayOfSize(2);
+        await expect(more).not.toBeEnabled();
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   it("follows the position until stopped and exits when its board closes", async function () {
     this.timeout(60_000);
     mkdirSync(screenshots, { recursive: true });
@@ -82,17 +170,16 @@ describe("the default engine on the board", () => {
       }
       await browser.$("header").$("aria/New board").click();
       await showBoardPane("Engines");
-      await control("Start engine").click();
       await expect(panel().$('[role="alert"]')).toHaveText(
         "Choose a default engine on the Engines page.",
       );
+      await expect(control("Start engine")).toBeEnabled();
       await browser.$("nav").$("aria/Engines").click();
       await pick("Engine", two);
       await expect(browser.$("main li").$("span=Default")).toBeDisplayed();
-      await browser.$("header [role=tab]").click();
-      await expect(control("Start engine")).toBeEnabled();
       expect(existsSync(`${two}.pid`)).toBe(false);
-      await control("Start engine").click();
+      await browser.$("header [role=tab]").click();
+      await expect(control("Stop engine")).toBeEnabled();
       const opening: [string, string][] = [
         ["+0.34", "1. e4 e5"],
         ["+0.12", "1. d4 d5"],
@@ -125,10 +212,11 @@ describe("the default engine on the board", () => {
       await expectLines(opening);
       await browser.keys("ArrowRight");
       await expectLines([["−0.27", "1... c5 2. Nf3"]]);
+      const twoPid = Number(readFileSync(`${two}.pid`, "utf8"));
       await control("Stop engine").click();
       await expect(control("Start engine")).toBeEnabled();
       await expectLines([]);
-      await expectExit(two);
+      await expectExit(twoPid);
       await expect(named("e4")).toHaveAttribute("aria-current", "true");
       await expect(named("Save")).toBeEnabled();
       await clickSquare("e7");
@@ -150,16 +238,16 @@ describe("the default engine on the board", () => {
           (await browser.$("main li strong").getText()) === "single-line",
       );
       await browser.$("header").$("aria/New board").click();
-      await control("Start engine").click();
       await expectLines([["+0.34", "1. e4 e5"]]);
       await chooseBoardTool("Edit", "Set up position…");
       await named("FEN").setValue(matePosition);
       await expect(named("Black")).toBeSelected();
       await named("Use position").click();
       await expectLines([["Black mates in 1", "1... Qg2#"]]);
+      const onePid = Number(readFileSync(`${one}.pid`, "utf8"));
       await browser.$("header [role=tab][aria-selected=true] + button").click();
       await browser.$("header").$("button=Close").click();
-      await expectExit(one);
+      await expectExit(onePid);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -215,12 +303,12 @@ describe("the default engine on the board", () => {
           );
           await showBoardPane("Engines", session);
           const analysis = session.$('section[aria-label="Engine analysis"]');
-          await analysis.$("aria/Start engine").click();
           await expect(analysis.$("li span")).toHaveText("1. e4 e5");
 
+          const pid = Number(readFileSync(`${program}.pid`, "utf8"));
           await leave(session);
-          await expectExit(program);
-          expect(readFileSync(`${program}.commands`, "utf8")).toMatch(
+          await expectExit(pid);
+          expect(readFileSync(`${program}.${pid}.commands`, "utf8")).toMatch(
             /\nquit\n$/,
           );
         });
