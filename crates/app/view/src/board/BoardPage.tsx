@@ -1,7 +1,8 @@
-import { ArrowUpDown } from "lucide-react";
-import { useEffect, useLayoutEffect } from "react";
+import { ArrowUpDown, type LucideIcon } from "lucide-react";
+import { type ReactNode, useEffect, useLayoutEffect } from "react";
 import { type App, type Component, isSaveKey } from "../component";
 import { IconButton } from "../controls/IconButton";
+import type { MenuEntries } from "../controls/Menu";
 import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
@@ -23,7 +24,9 @@ import {
 
 const {
   area,
+  tiled,
   boardPart,
+  tileBoard,
   boardColumn,
   notationArea,
   setupArea,
@@ -52,14 +55,45 @@ type Face = {
 /** The faces in column order. The frame decides their order. */
 export type Faces = readonly Face[];
 
+/** What the board page puts into the tiles of a kind, by the name of the kind. */
+export type TileContents = Readonly<
+  Record<
+    string,
+    {
+      content: ReactNode;
+      /** The controls in the corner of the tile, beside its close control. */
+      controls: readonly { name: string; icon: LucideIcon; run: () => void }[];
+    }
+  >
+>;
+/**
+ * How the frame shows a board tab as tiles. The frame keeps the tiles and their layout, and
+ * the board page gives a tile its content.
+ */
+export type Tiles = {
+  /** Whether board tabs show tiles. */
+  shown: boolean;
+  toggle: () => void;
+  /** The entries of View that switch a tile on or add one. */
+  view: MenuEntries;
+  /** The entries of the menu Layout. */
+  layout: MenuEntries;
+  /** The layout and the number of tiles, as the menu row says them. */
+  status: string;
+  /** Draws the tiles. A tile of a kind without content shows its name. */
+  layer: (contents: TileContents) => ReactNode;
+};
+
 export function BoardPage({
   tab,
   boards,
   faces,
+  tiles,
 }: {
   tab: Tab;
   boards: Boards;
   faces: Faces;
+  tiles: Tiles;
 }) {
   const { change, now, app } = boards;
   const { panel, picture } = tab;
@@ -76,6 +110,7 @@ export function BoardPage({
     (tool) => game.edit({ type: tool }),
     saveGame,
     faces,
+    tiles,
   );
   const face = ({ name, beside }: Face) =>
     beside.keepAlive ? (
@@ -96,6 +131,35 @@ export function BoardPage({
     <p className={refusedSave} role="alert">
       {message}
     </p>
+  );
+  const exportMessage = tools.exportError && (
+    <p className={refusedSave} role="alert">
+      This game cannot be written as PGN. {tools.exportError}
+    </p>
+  );
+  const openingMessage = tab.openingProblem && (
+    <p className={openingProblem} role="alert">
+      {tab.openingProblem}
+    </p>
+  );
+  const board = (
+    <Board
+      key={panel?.type === "setup" ? "setup" : "game"}
+      inert={panel?.type !== "paste" && panel?.status === "pending"}
+      setup={
+        panel?.type === "setup"
+          ? {
+              draft: panel.draft,
+              onPieces: (pieces) =>
+                onEditSetup({ type: "Fields", fields: { pieces } }),
+            }
+          : undefined
+      }
+      picture={picture}
+      bottomSide={tab.bottomSide}
+      onMove={(move) => game.edit({ type: "PlayMove", ...move })}
+      onShapes={(shapes) => game.edit({ type: "SetShapes", ...shapes })}
+    />
   );
   // A layout effect, so that a key right after a new picture is drawn starts from that picture.
   // A plain effect runs later, and until then the key would start from the picture before.
@@ -158,62 +222,66 @@ export function BoardPage({
   }, []);
 
   return (
-    <main className={area}>
-      <BoardMenus menus={tools.menus} copied={tools.copied} />
-      <div className={boardPart}>
-        <div className={boardColumn}>
-          <Board
-            key={panel?.type === "setup" ? "setup" : "game"}
-            inert={panel?.type !== "paste" && panel?.status === "pending"}
-            setup={
+    <main className={tools.asTiles ? tiled : area}>
+      <BoardMenus
+        menus={tools.menus}
+        copied={tools.copied}
+        layout={tools.asTiles ? tiles.status : undefined}
+      />
+      {tools.asTiles ? (
+        <>
+          {exportMessage}
+          {tab.gameData === "closed" && saveMessage}
+          {openingMessage}
+          {tiles.layer({
+            Board: {
+              content: (
+                <div className={tileBoard}>
+                  <div className={boardColumn}>{board}</div>
+                </div>
+              ),
+              controls: [{ ...tools.turn, icon: ArrowUpDown }],
+            },
+          })}
+        </>
+      ) : (
+        <>
+          <div className={boardPart}>
+            <div className={boardColumn}>
+              {board}
+              <IconButton
+                name={tools.turn.name}
+                icon={ArrowUpDown}
+                onClick={tools.turn.run}
+              />
+            </div>
+          </div>
+          <aside
+            className={
               panel?.type === "setup"
-                ? {
-                    draft: panel.draft,
-                    onPieces: (pieces) =>
-                      onEditSetup({ type: "Fields", fields: { pieces } }),
-                  }
-                : undefined
+                ? `${notationArea} ${setupArea}`
+                : notationArea
             }
-            picture={picture}
-            bottomSide={tab.bottomSide}
-            onMove={(move) => game.edit({ type: "PlayMove", ...move })}
-            onShapes={(shapes) => game.edit({ type: "SetShapes", ...shapes })}
-          />
-          <IconButton
-            name={tools.turn.name}
-            icon={ArrowUpDown}
-            onClick={tools.turn.run}
-          />
-        </div>
-      </div>
-      <aside
-        className={
-          panel?.type === "setup"
-            ? `${notationArea} ${setupArea}`
-            : notationArea
-        }
-        inert={panel?.status === "pending"}
-      >
-        {panel === undefined ? (
-          <>
-            <NotationTools groups={tools.notation} />
-            {tools.exportError && (
-              <p className={refusedSave} role="alert">
-                This game cannot be written as PGN. {tools.exportError}
-              </p>
+            inert={panel?.status === "pending"}
+          >
+            {panel === undefined ? (
+              <>
+                <NotationTools groups={tools.notation} />
+                {exportMessage}
+                {tab.gameData === "closed" && saveMessage}
+              </>
+            ) : (
+              <PositionPanel
+                tab={tab}
+                change={change}
+                onEditSetup={onEditSetup}
+              />
             )}
-            {tab.gameData === "closed" && saveMessage}
-          </>
-        ) : (
-          <PositionPanel tab={tab} change={change} onEditSetup={onEditSetup} />
-        )}
-        {faces.filter(({ pane }) => pane?.checked !== false).map(face)}
-        {panel === undefined && tab.openingProblem && (
-          <p className={openingProblem} role="alert">
-            {tab.openingProblem}
-          </p>
-        )}
-      </aside>
+            {faces.filter(({ pane }) => pane?.checked !== false).map(face)}
+            {panel === undefined && openingMessage}
+          </aside>
+        </>
+      )}
       {tab.gameData !== "closed" && (
         <GameDataForm
           mode={tab.gameData}

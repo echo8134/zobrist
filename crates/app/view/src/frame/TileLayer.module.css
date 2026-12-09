@@ -1,21 +1,9 @@
-.page {
-  grid-area: area;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  /* Without these the frame grows with the tiles, and the page cannot scroll. */
-  min-width: 0;
-  min-height: 0;
-}
-
-.status {
-  margin: 0 var(--tile-status-gap) 0 auto;
-  color: var(--tile-name-color);
-  white-space: nowrap;
-}
-
-/* The layer fills the area, or takes the size that the tiles need, and then the area scrolls. */
+/* The area takes the room that the board page leaves under its menu row. The layer fills the
+   area, or takes the size that the tiles need, and then the area scrolls. */
 .area {
+  flex: 1;
   display: grid;
+  min-height: 0;
   overflow: auto;
   /* A close control and a gap must not lie over an open menu of the row above. */
   isolation: isolate;
@@ -49,45 +37,27 @@
   pointer-events: none;
 }
 
-.name,
-.square {
+.name {
+  flex: 1;
   display: grid;
   place-items: center;
+  min-height: 0;
+  margin: 0;
+  padding: var(--tile-name-padding);
   color: var(--tile-name-color);
   text-align: center;
 }
 
-.name {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: var(--tile-name-padding);
-}
-
-.boardPart {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  min-height: 0;
-  margin: var(--tile-board-margin);
-  container-type: size;
-}
-
-.square {
-  width: round(
-    down,
-    min(100cqw, 100cqh),
-    calc(var(--board-squares-per-side) * 1px)
-  );
-  aspect-ratio: 1;
-  border-radius: var(--tile-board-square-corner-radius);
-  background: var(--tile-board-square-color);
-}
-
-.close {
+/* The corner of a tile holds the controls of its content and, at the right, its close control. */
+.controls {
   position: absolute;
   top: var(--tile-close-inset);
   right: var(--tile-close-inset);
+  display: flex;
+  gap: var(--tile-control-gap);
+}
+
+.controls button {
   display: grid;
   place-items: center;
   width: var(--close-button-size);
@@ -100,17 +70,17 @@
   opacity: 0;
 }
 
-.tile:hover .close,
-.tile:focus-within .close {
+.tile:hover .controls button,
+.tile:focus-within .controls button {
   opacity: 1;
 }
 
-.close:hover {
+.controls button:hover {
   background: var(--current-entry-background-color);
   color: var(--icon-button-color);
 }
 
-.close svg {
+.controls svg {
   width: var(--close-button-icon-size);
   height: var(--close-button-icon-size);
   stroke-width: var(--close-button-icon-stroke);
@@ -186,7 +156,7 @@
     animation: leave var(--tile-leave-time) ease-out forwards;
   }
 
-  .close {
+  .controls button {
     transition: opacity var(--tile-control-fade-time);
   }
 
@@ -197,16 +167,16 @@
   }
 }
 
+/* A tile only fades. The board measures its box on the screen when it is made, and a tile
+   that is scaled in that moment would give it a board of the scaled size for good. */
 @keyframes appear {
   from {
     opacity: 0;
-    transform: scale(0.96);
   }
 }
 
 @keyframes leave {
   to {
     opacity: 0;
-    transform: scale(0.97);
   }
 }

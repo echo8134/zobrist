@@ -17,9 +17,8 @@ import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type PaneName, placed, startLayout } from "./layout";
 import { type Listed, PageArea } from "./PageArea";
-import { TilesPage } from "./TilesPage";
+import { useTiles } from "./TileLayer";
 import { TopBar } from "./TopBar";
-import { startTiling } from "./tiles";
 
 declare global {
   interface WindowEventMap {
@@ -41,7 +40,7 @@ export function Frame() {
   const [openPanes, setOpenPanes] = useState<ReadonlySet<PaneName>>(
     () => new Set(["Comments"]),
   );
-  const [tiling, setTiling] = useState(startTiling);
+  const tiles = useTiles();
   function togglePane(name: PaneName) {
     setOpenPanes((current) => {
       const next = new Set(current);
@@ -238,16 +237,13 @@ export function Frame() {
         onChoose={(chosen) => change({ type: "showPage", page: chosen })}
       />
       {tab === undefined ? (
-        page === "Tiles" ? (
-          <TilesPage tiling={tiling} onChange={setTiling} />
-        ) : (
-          <PageArea page={page} change={change} pages={pages} />
-        )
+        <PageArea page={page} change={change} pages={pages} />
       ) : (
         <BoardPage
           key={tab.game}
           tab={tab}
           boards={boards}
+          tiles={tiles}
           faces={faces.map(({ name, beside }) => ({
             name,
             beside,

@@ -20,6 +20,8 @@ const viewEntries = [
   "Comments",
   "Endgame tablebase",
   "Databases",
+  "---",
+  "Show as tiles",
 ];
 const entries = (app: WebdriverIO.Browser) =>
   menu(app)
