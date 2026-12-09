@@ -85,3 +85,36 @@
 .panel [role="alert"] {
   color: var(--refusal-color);
 }
+
+/* In a tile the header is the head of the tile, and the lines take the rest and scroll. */
+@container tile (min-width: 0) {
+  .panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0;
+    border-top: none;
+  }
+
+  .panel header {
+    flex: none;
+    min-height: var(--notation-tools-height);
+    padding: var(--tile-head-padding) var(--tile-corner-room)
+      var(--tile-head-padding) var(--tile-text-margin);
+    border-bottom: 1px solid var(--notation-tools-line-color);
+  }
+
+  .panel ol,
+  .panel p {
+    min-height: 0;
+    margin: var(--tile-content-margin) 0 var(--tile-scroll-end);
+    padding: 0 var(--tile-content-margin) 0 var(--tile-text-margin);
+    overflow-y: auto;
+  }
+
+  .panel ol {
+    flex: 1;
+    max-height: none;
+  }
+}

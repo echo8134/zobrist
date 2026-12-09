@@ -4,6 +4,7 @@ import {
   arrange,
   closeTile,
   evenOut,
+  kinds,
   layOutAutomatically,
   mayAdd,
   resizeAtGap,
@@ -15,7 +16,7 @@ import {
 
 /** The tile area of a window of 1280 by 800 pixels. */
 const page = { width: 1072, height: 720 };
-const high = { width: 1072, height: 1000 };
+const high = { width: 1072, height: 1200 };
 const narrow = { width: 560, height: 720 };
 
 const drawn = (tiling: Tiling, on = page) => arrange(tiling, on, 6);
@@ -101,6 +102,59 @@ test("board and notation open once, and the page holds ten tiles", () => {
   expect(mayAdd(ten, "Engine")).toBe(false);
   expect(mayAdd(ten, "Database")).toBe(false);
   expect(mayAdd(ten, "Endgame tablebase")).toBe(false);
+});
+
+test("the kinds are the board and one kind from the entry of each component with a face", () => {
+  expect(kinds).toEqual({
+    Board: {
+      limit: 1,
+      zone: "Board",
+      minimum: { width: 230, height: 270 },
+    },
+    Database: {
+      limit: Number.POSITIVE_INFINITY,
+      zone: "Notation",
+      minimum: { width: 270, height: 150 },
+    },
+    Notation: {
+      limit: 1,
+      zone: "Notation",
+      minimum: { width: 230, height: 170 },
+    },
+    Engine: {
+      limit: 1,
+      zone: "Board",
+      minimum: { width: 270, height: 124 },
+    },
+    Comments: {
+      limit: 1,
+      zone: "Notation",
+      minimum: { width: 230, height: 120 },
+    },
+    "Endgame tablebase": {
+      limit: 1,
+      zone: "Board",
+      minimum: { width: 210, height: 110 },
+    },
+  });
+});
+
+test("an engine, the comments and an endgame tablebase open once, and a database as often as the page has room", () => {
+  const all = add(
+    startTiling,
+    "Engine",
+    "Comments",
+    "Endgame tablebase",
+    "Database",
+  );
+
+  expect(mayAdd(startTiling, "Engine")).toBe(true);
+  expect(mayAdd(startTiling, "Comments")).toBe(true);
+  expect(mayAdd(startTiling, "Endgame tablebase")).toBe(true);
+  expect(mayAdd(all, "Engine")).toBe(false);
+  expect(mayAdd(all, "Comments")).toBe(false);
+  expect(mayAdd(all, "Endgame tablebase")).toBe(false);
+  expect(mayAdd(all, "Database")).toBe(true);
 });
 
 test("one tile under the board takes 18 percent of the height", () => {
@@ -401,6 +455,119 @@ test("with neither board nor notation, the tiles of a single zone stand in a gri
   );
 });
 
+test("the comments stand directly under the notation with 22 percent of the height of both", () => {
+  expect(add(startTiling, "Comments").tree).toEqual(
+    row([
+      [0.46, "Board"],
+      [
+        0.54,
+        column([
+          [0.78, "Notation"],
+          [0.22, "Comments"],
+        ]),
+      ],
+    ]),
+  );
+});
+
+test("the block of notation and comments stands where the notation stands alone", () => {
+  const block = column([
+    [0.78, "Notation"],
+    [0.22, "Comments"],
+  ]);
+  const one = add(startTiling, "Comments", "Database");
+  const two = add(one, "Database");
+  const three = add(two, "Database");
+  const third = 0.3333;
+
+  expect(rounded(one.tree)).toEqual(
+    row([
+      [0.46, "Board"],
+      [
+        0.54,
+        column([
+          [0.429, "Notation"],
+          [0.121, "Comments"],
+          [0.45, "Database"],
+        ]),
+      ],
+    ]),
+  );
+  expect(rounded(two.tree)).toEqual(
+    row([
+      [0.46, "Board"],
+      [
+        0.54,
+        column([
+          [0.39, "Notation"],
+          [0.11, "Comments"],
+          [
+            0.5,
+            row([
+              [0.5, "Database"],
+              [0.5, "Database 2"],
+            ]),
+          ],
+        ]),
+      ],
+    ]),
+  );
+  expect(rounded(three.tree)).toEqual(
+    row([
+      [0.38, "Board"],
+      [0.27, block],
+      [
+        0.35,
+        column([
+          [third, "Database"],
+          [third, "Database 2"],
+          [third, "Database 3"],
+        ]),
+      ],
+    ]),
+  );
+  expect(rounded(close(one, "Board").tree)).toEqual(
+    row([
+      [0.4, block],
+      [0.6, "Database"],
+    ]),
+  );
+});
+
+test("without the notation the comments are a tile of its zone, before the databases", () => {
+  const tiling = add(
+    close(startTiling, "Notation"),
+    "Database",
+    "Comments",
+    "Engine",
+  );
+
+  expect(rounded(tiling.tree)).toEqual(
+    row([
+      [
+        0.46,
+        column([
+          [0.82, "Board"],
+          [0.18, "Engine"],
+        ]),
+      ],
+      [
+        0.54,
+        column([
+          [0.5, "Comments"],
+          [0.5, "Database"],
+        ]),
+      ],
+    ]),
+  );
+  expect(close(tiling, "Database", "Engine").tree).toEqual(
+    row([
+      [0.46, "Board"],
+      [0.54, "Comments"],
+    ]),
+  );
+});
+
 test("the rectangles of the start fill the page with a gap of 6 pixels", () => {
   expect(drawn(startTiling)).toEqual({
     needs: { width: 478, height: 282 },
@@ -615,16 +782,16 @@ test("in a custom layout a new tile takes the lower half of a fellow that is hig
   const two = addTile(one, "Engine", drawn(one, high));
 
   expect(drawn(one, high).rectangles).toMatchObject({
-    Engine: { x: 6, y: 739, width: 585, height: 255 },
+    Engine: { x: 6, y: 887, width: 585, height: 307 },
   });
   expect(rounded(two.tree)).toEqual(
     row([
       [
         0.555,
         column([
-          [0.7449, "Board"],
-          [0.1276, "Engine"],
-          [0.1276, "Engine 2"],
+          [0.744, "Board"],
+          [0.128, "Engine"],
+          [0.128, "Engine 2"],
         ]),
       ],
       [0.445, "Notation"],
@@ -638,15 +805,15 @@ test("in a custom layout a new tile below a tile of a column takes the new gap f
   const two = addTile(one, "Engine", drawn(one, high));
 
   expect(drawn(one, high).rectangles).toEqual({
-    Board: { x: 6, y: 6, width: 585, height: 727 },
-    Engine: { x: 6, y: 739, width: 585, height: 255 },
-    Notation: { x: 597, y: 6, width: 469, height: 988 },
+    Board: { x: 6, y: 6, width: 585, height: 875 },
+    Engine: { x: 6, y: 887, width: 585, height: 307 },
+    Notation: { x: 597, y: 6, width: 469, height: 1188 },
   });
   expect(drawn(two, high).rectangles).toEqual({
-    Board: { x: 6, y: 6, width: 585, height: 727 },
-    Engine: { x: 6, y: 739, width: 585, height: 125 },
-    "Engine 2": { x: 6, y: 870, width: 585, height: 124 },
-    Notation: { x: 597, y: 6, width: 469, height: 988 },
+    Board: { x: 6, y: 6, width: 585, height: 875 },
+    Engine: { x: 6, y: 887, width: 585, height: 151 },
+    "Engine 2": { x: 6, y: 1044, width: 585, height: 150 },
+    Notation: { x: 597, y: 6, width: 469, height: 1188 },
   });
 });
 
@@ -799,14 +966,14 @@ test("in a custom layout a closed tile of a column gives its gap to the same nei
     drawn(closeTile(two, name, drawn(two, high)), high).rectangles;
 
   expect(closed("Engine 2")).toEqual({
-    Board: { x: 6, y: 6, width: 585, height: 727 },
-    Engine: { x: 6, y: 739, width: 585, height: 255 },
-    Notation: { x: 597, y: 6, width: 469, height: 988 },
+    Board: { x: 6, y: 6, width: 585, height: 875 },
+    Engine: { x: 6, y: 887, width: 585, height: 307 },
+    Notation: { x: 597, y: 6, width: 469, height: 1188 },
   });
   expect(closed("Engine")).toEqual({
-    Board: { x: 6, y: 6, width: 585, height: 858 },
-    "Engine 2": { x: 6, y: 870, width: 585, height: 124 },
-    Notation: { x: 597, y: 6, width: 469, height: 988 },
+    Board: { x: 6, y: 6, width: 585, height: 1032 },
+    "Engine 2": { x: 6, y: 1044, width: 585, height: 150 },
+    Notation: { x: 597, y: 6, width: 469, height: 1188 },
   });
 });
 

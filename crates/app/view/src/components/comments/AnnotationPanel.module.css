@@ -42,3 +42,26 @@
 .symbolButton:disabled {
   color: var(--dim-symbol-button-color);
 }
+
+/* In a tile the field takes the height that the symbols leave, and it ends before the
+   controls in the corner of the tile. A row of symbols gets narrower with the tile. */
+@container tile (min-width: 0) {
+  .annotationPanel {
+    flex: 1;
+    gap: var(--tile-scroll-end);
+    min-height: 0;
+    padding: var(--tile-content-margin);
+    border-top: none;
+    overflow-y: auto;
+  }
+
+  .commentField {
+    flex: 1 0 var(--tile-comment-field-height);
+    margin-right: calc(var(--tile-corner-room) - var(--tile-content-margin));
+  }
+
+  .symbolButton {
+    flex: 0 1 var(--symbol-button-size);
+    min-width: 0;
+  }
+}

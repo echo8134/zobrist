@@ -10,5 +10,11 @@ export const comments = {
         onAnnotate={(annotation) => game.edit(annotation)}
       />
     ),
+    tile: {
+      name: "Comments",
+      limit: 1,
+      minimum: { width: 230, height: 120 },
+      zone: "Notation",
+    },
   },
 } as const satisfies Component;

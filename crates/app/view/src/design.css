@@ -235,6 +235,19 @@
   --tile-name-color: #6b6b6b;
   --tile-name-padding: 0 28px;
   --tile-board-margin: 28px;
+  /* A box in a tile, such as a button, a field or a list, keeps this far from the sides of
+     the tile, and a text stands twice as far in. */
+  --tile-content-margin: 8px;
+  --tile-text-margin: 16px;
+  /* What scrolls in a tile ends this far above the edge of the tile. */
+  --tile-scroll-end: 6px;
+  /* The first row of a face leaves this much at its right end to the controls in the corner
+     of the tile: the close control with its inset at both sides. */
+  --tile-corner-room: 36px;
+  --tile-head-padding: 5px;
+  --tile-notation-padding: 12px var(--tile-text-margin) 8px;
+  /* One line of text in the field. */
+  --tile-comment-field-height: 36px;
   --tile-close-inset: 8px;
   --tile-control-gap: 2px;
   --tile-message-line-height: 18px;

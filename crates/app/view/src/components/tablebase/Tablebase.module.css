@@ -66,3 +66,26 @@
   color: var(--list-head-color);
   font-weight: var(--list-head-weight);
 }
+
+/* In a tile the pane scrolls as a whole. The line beside the button goes under it when the
+   tile is too narrow for both, and the list stands one margin inside the tile. */
+@container tile (min-width: 0) {
+  .panel {
+    flex: 1;
+    min-height: 0;
+    padding: var(--tile-content-margin) var(--tile-text-margin);
+    border-top: none;
+    overflow-y: auto;
+  }
+
+  .controls {
+    flex-wrap: wrap;
+    padding-right: calc(var(--tile-corner-room) - var(--tile-text-margin));
+  }
+
+  .moveList {
+    max-height: none;
+    margin: 0 calc(var(--tile-content-margin) - var(--tile-text-margin));
+    overflow-y: visible;
+  }
+}
