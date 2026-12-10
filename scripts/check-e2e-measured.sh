@@ -26,14 +26,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A gate or a compiler beside the run makes its time void, so the run records both. The name of
-# this script matches a look for a running gate (pgrep -f scripts/check) on purpose. Every other
-# match is a gate that this run did not start, and so is every compiler.
+# A gate, a window test run or a compiler beside the run makes its time void, so the run records
+# them. Every gate runs under its watchdog, and every window test run has an app. These two tell
+# a real run from a command line that only names the gate script, such as a wait for a CI run.
+# The name of this script matches a look for a running gate (pgrep -f scripts/check) on purpose.
 (
   while sleep 2; do
-    gates=$(pgrep -af 'scripts/[c]heck' | grep -vc 'check-e2e-measured')
+    watchdogs=$(pgrep -fc '^timeout --kill-after=10 540 ')
+    apps=$(for pid in $(pgrep -x zobrist-app); do readlink "/proc/$pid/exe"; done | grep -vcF "$PWD/")
     compilers=$(pgrep -c rustc)
-    echo "$(date +%s) gates=$gates compilers=$compilers load=$(cut -d' ' -f1 /proc/loadavg)"
+    echo "$(date +%s) gates=$((watchdogs + apps)) compilers=$compilers load=$(cut -d' ' -f1 /proc/loadavg)"
   done
 ) >"$out/watch.log" 2>/dev/null &
 watcher=$!
