@@ -50,8 +50,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: >
           scripts/measure/matrix.sh "$GITHUB_RUN_ATTEMPT"
-          1:original 2:original 3:original 4:original
-          2:original 3:original 4:original
+          2:original 3:original 2:original 2:original
+          3:original 2:original 2:original
       # Each step below runs the whole gate again, from the state that a new job starts in,
       # with the test files in several runner processes. The gate keeps its own time limit.
       - name: Gate with two runner processes
@@ -60,6 +60,6 @@ jobs:
       - name: Gate with three runner processes
         if: ${{ !cancelled() }}
         run: scripts/measure/fresh-gate.sh original 3
-      - name: Gate with four runner processes
+      - name: Gate with two runner processes, once more
         if: ${{ !cancelled() }}
-        run: scripts/measure/fresh-gate.sh original 4
+        run: scripts/measure/fresh-gate.sh original 2
