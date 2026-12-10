@@ -81,6 +81,7 @@ run() {
   "$@" || failed=1
 }
 
+export CARGO_BUILD_WARNINGS=deny
 run cargo fmt --all --check
 # zobrist-app embeds the built view when it compiles, so the view comes before every cargo
 # step that compiles the workspace.

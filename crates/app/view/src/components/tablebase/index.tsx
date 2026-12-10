@@ -11,5 +11,11 @@ export const tablebase = {
         picture={game.picture}
       />
     ),
+    tile: {
+      name: "Endgame tablebase",
+      limit: 1,
+      minimum: { width: 210, height: 110 },
+      zone: "Board",
+    },
   },
 } as const satisfies Component;

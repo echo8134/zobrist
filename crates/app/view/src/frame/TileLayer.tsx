@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
-import type { TileContents, Tiles } from "../board/BoardPage";
+import type { Tiles } from "../board/BoardPage";
 import styles from "./TileLayer.module.css";
 import {
   addTile,
@@ -73,6 +73,8 @@ export function useTiles(): Tiles {
     );
     const measure = () => {
       const { clientWidth: width, clientHeight: height } = layer;
+      // A layer that a mode hides has no size. The tiles keep their places for the time after it.
+      if (width === 0 && height === 0) return;
       setPage((before) =>
         before?.width === width && before.height === height
           ? before
@@ -101,12 +103,10 @@ export function useTiles(): Tiles {
   }
   function add(kind: TileKind) {
     const next = addTile(tiling, kind, drawn);
-    setAdded(
-      new Set([
-        ...added,
-        ...next.tiles.slice(tiling.tiles.length).map(({ name }) => name),
-      ]),
-    );
+    const names = next.tiles.slice(tiling.tiles.length).map(({ name }) => name);
+    setAdded(new Set([...added, ...names]));
+    // A tile that opens again while it fades out is the same tile, so its face goes on.
+    setLeaving(leaving.filter(({ tile }) => !names.includes(tile.name)));
     change(next);
   }
   function close(tile: Tile) {
@@ -121,9 +121,16 @@ export function useTiles(): Tiles {
   }
 
   const count = tiling.tiles.length;
-  /** A kind without content shows the name of its tile. */
-  const face = (tile: Tile, contents: TileContents) =>
-    contents[tile.kind]?.content ?? <p className={nameClass}>{tile.name}</p>;
+  // A closed tile stays the same element while it fades out, so its face lives until the end
+  // of the fade and no second face starts beside it.
+  const drawnTiles = [
+    ...tiling.tiles.map((tile) => ({
+      tile,
+      rectangle: drawn.rectangles[tile.name],
+      leaves: false,
+    })),
+    ...leaving.map((ghost) => ({ ...ghost, leaves: true })),
+  ];
 
   return {
     shown,
@@ -158,8 +165,8 @@ export function useTiles(): Tiles {
       },
     ],
     status: `${tiling.layout} · ${count} ${count === 1 ? "tile" : "tiles"}`,
-    layer: (contents) => (
-      <div className={areaClass}>
+    layer: (contents, hidden) => (
+      <div className={areaClass} hidden={hidden}>
         <div
           ref={setLayer}
           className={gliding ? `${layerClass} ${glidingClass}` : layerClass}
@@ -172,21 +179,43 @@ export function useTiles(): Tiles {
             <p className={empty}>No tile is open. The View menu adds one.</p>
           )}
           {page &&
-            tiling.tiles.map((tile) => {
-              const rectangle = drawn.rectangles[tile.name];
-              return (
+            drawnTiles.map(
+              ({ tile, rectangle, leaves }) =>
                 rectangle && (
                   <section
                     key={tile.name}
-                    aria-label={tile.name}
+                    aria-label={leaves ? undefined : tile.name}
+                    aria-hidden={leaves || undefined}
+                    inert={leaves}
                     className={
-                      added.has(tile.name)
-                        ? `${tileClass} ${addedClass}`
-                        : tileClass
+                      leaves
+                        ? `${tileClass} ${leavingClass}`
+                        : added.has(tile.name)
+                          ? `${tileClass} ${addedClass}`
+                          : tileClass
                     }
                     style={box(rectangle)}
+                    onAnimationEnd={({ target, currentTarget }) => {
+                      // An animation of the face ends here too.
+                      if (target !== currentTarget) return;
+                      if (leaves)
+                        setLeaving((ghosts) =>
+                          ghosts.filter((ghost) => ghost.tile !== tile),
+                        );
+                      // A tile that a mode hides and shows again must not fade in again.
+                      else
+                        setAdded(
+                          (names) =>
+                            new Set(
+                              [...names].filter((name) => name !== tile.name),
+                            ),
+                        );
+                    }}
                   >
-                    {face(tile, contents)}
+                    {/* A kind without content shows the name of its tile. */}
+                    {contents[tile.kind]?.content ?? (
+                      <p className={nameClass}>{tile.name}</p>
+                    )}
                     <div className={controlsClass}>
                       {contents[tile.kind]?.controls.map(
                         ({ name, icon: Icon, run }) => (
@@ -209,23 +238,8 @@ export function useTiles(): Tiles {
                       </button>
                     </div>
                   </section>
-                )
-              );
-            })}
-          {leaving.map((ghost) => (
-            <div
-              key={ghost.tile.name}
-              aria-hidden="true"
-              inert
-              className={`${tileClass} ${leavingClass}`}
-              style={box(ghost.rectangle)}
-              onAnimationEnd={() =>
-                setLeaving((ghosts) => ghosts.filter((each) => each !== ghost))
-              }
-            >
-              {face(ghost.tile, contents)}
-            </div>
-          ))}
+                ),
+            )}
           {page &&
             drawn.gaps.map((gap) => {
               const along = gap.direction === "row" ? "clientX" : "clientY";

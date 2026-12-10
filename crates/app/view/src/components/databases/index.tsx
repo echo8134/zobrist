@@ -14,6 +14,12 @@ export const databases = {
         <p>Nothing to show yet.</p>
       </section>
     ),
+    tile: {
+      name: "Database",
+      limit: Number.POSITIVE_INFINITY,
+      minimum: { width: 270, height: 150 },
+      zone: "Notation",
+    },
   },
   page: {
     icon: Database,

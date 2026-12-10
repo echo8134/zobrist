@@ -4,7 +4,9 @@ mod account;
 mod player;
 mod tablebase;
 
-pub use account::{LichessGrant, LichessSignIn, SignInControl, SignInError, revoke_grant};
+pub use account::{
+    LichessGrant, LichessSignIn, SignInControl, SignInError, SignInOutcome, revoke_grant,
+};
 pub use player::{
     PlayerExportError, download_player_games, download_player_games_for_task,
     download_player_games_with_history,

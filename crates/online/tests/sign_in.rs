@@ -9,7 +9,7 @@ use std::time::Duration;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Url, blocking::Client};
 use sha2::{Digest as _, Sha256};
-use zobrist_online::{LichessSignIn, revoke_grant};
+use zobrist_online::{LichessSignIn, SignInOutcome, revoke_grant};
 
 const CLIENT_ID: &str = "test.chess";
 const CHILD: &str = "ZOBRIST_SIGN_IN_TEST_CHILD";
@@ -30,12 +30,15 @@ fn exchanges_the_browser_code_identifies_the_player_and_withdraws_the_grant() ->
             let attempt = LichessSignIn::listen(CLIENT_ID)?;
             let browser = authorize(attempt.browser_address().unwrap());
             let mut stored = String::new();
-            assert!(attempt.finish(Duration::from_secs(5), |account| {
-                assert_eq!(account.id, "rookexample");
-                assert_eq!(account.username, "RookExample");
-                stored.clone_from(&account.token);
-                Ok(())
-            })?);
+            assert_eq!(
+                attempt.finish(Duration::from_secs(5), |account| {
+                    assert_eq!(account.id, "rookexample");
+                    assert_eq!(account.username, "RookExample");
+                    stored.clone_from(&account.token);
+                    Ok(())
+                })?,
+                SignInOutcome::Connected
+            );
             assert!(matches!(stored.as_str(), "fixture-only-grant"));
             revoke_grant(&stored).unwrap();
             assert_eq!(
@@ -59,10 +62,11 @@ fn withdraws_the_grant_when_the_account_cannot_be_read() -> TestResult {
         || {
             let attempt = LichessSignIn::listen(CLIENT_ID)?;
             let browser = authorize(attempt.browser_address().unwrap());
-            assert!(
-                !attempt.finish(Duration::from_secs(5), |_| Err(io::Error::other(
+            assert_eq!(
+                attempt.finish(Duration::from_secs(5), |_| Err(io::Error::other(
                     "Unexpected account"
-                )))?
+                )))?,
+                SignInOutcome::NotConnected
             );
             assert_eq!(
                 browser.join().unwrap()?,
@@ -102,7 +106,7 @@ fn wrong_state_denial_and_cancel_while_waiting_send_no_request() -> TestResult {
                     .send()?;
                 assert_eq!(refusal.text()?, "Lichess did not connect the account.");
             }
-            assert!(!worker.join().unwrap()?);
+            assert_eq!(worker.join().unwrap()?, SignInOutcome::NotConnected);
             assert!(
                 client
                     .get(format!("{callback}?code=late&state={state}"))

@@ -11,6 +11,11 @@
   scrollbar-color: var(--tile-scrollbar-color) transparent;
 }
 
+/* The grid above would show an area that a mode hides. */
+.area[hidden] {
+  display: none;
+}
+
 .layer {
   position: relative;
 }
@@ -24,10 +29,12 @@
   color: var(--tile-name-color);
 }
 
+/* A face asks the container `tile` for the rules of a tile and for the size of its box. */
 .tile {
   position: absolute;
   display: flex;
   flex-direction: column;
+  container: tile / size;
   overflow: hidden;
   border-radius: var(--tile-corner-radius);
   background: var(--background-color);
