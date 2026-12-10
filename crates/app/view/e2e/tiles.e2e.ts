@@ -509,30 +509,47 @@ async function expectRectangle(selector: string, expected: Rectangle) {
     .catch(() => undefined);
   expect(await rectangleOf(selector)).toEqual(expected);
 }
+type BoardNote = { y: number; width: number; height: number };
 /**
  * Notes where the board stands now and then in every frame, until the test takes the notes.
- * The first note is taken at once, because a face that starts in a new tile lays the page
- * out before the next frame, and by that frame the glide has begun.
+ * The first note is taken at once, so it is the place before the click. A glide can have run
+ * for a moment when its first frame comes, so in that frame the glides of the tiles go back
+ * to their start for one more note. That note tells a jump at the start of the glide.
  */
 const noteBoardFrames = () =>
   browser.execute(`
     window.boardFrames = [];
+    window.boardAtGlideStart = undefined;
     const note = () => {
       const board = document.querySelector("main cg-board");
       if (!board || !window.boardFrames) return;
-      const { y, width, height } = board.getBoundingClientRect();
-      window.boardFrames.push({ y, width, height });
+      const place = () => {
+        const { y, width, height } = board.getBoundingClientRect();
+        return { y, width, height };
+      };
+      const glides = document.getAnimations().filter((each) =>
+        ["left", "top", "width", "height"].includes(each.transitionProperty),
+      );
+      if (glides.length > 0 && !window.boardAtGlideStart) {
+        const times = glides.map((each) => each.currentTime);
+        for (const each of glides) each.currentTime = 0;
+        window.boardAtGlideStart = place();
+        glides.forEach((each, index) => {
+          each.currentTime = times[index];
+        });
+      }
+      window.boardFrames.push(place());
       requestAnimationFrame(note);
     };
     note();
   `);
 const boardFrames = () =>
-  inWindow<{ y: number; width: number; height: number }[]>(
+  inWindow<{ frames: BoardNote[]; glideStart: BoardNote | null }>(
     browser,
     `
     const frames = window.boardFrames;
     window.boardFrames = undefined;
-    return frames;
+    return { frames, glideStart: window.boardAtGlideStart ?? null };
   `,
   );
 const boardTile = 'main section[aria-label="Board"]';
@@ -755,12 +772,13 @@ describe("the board in its tile", () => {
     await choose("View", "Engine");
 
     await expectTiles(withEngine);
-    const frames = await boardFrames();
+    const { frames, glideStart } = await boardFrames();
     expect(
       frames.filter(({ width, height }) => width !== 296 || height !== 296),
     ).toEqual([]);
     // The board keeps its size and goes up with the middle of its tile, frame by frame.
     expect(frames.at(0)?.y).toBe(292);
+    expect(glideStart).toEqual({ y: 292, width: 296, height: 296 });
     expect(frames.at(-1)?.y).toBe(197.5);
     expect(frames.some((frame) => frame.y < 292 && frame.y > 197.5)).toBe(true);
 
@@ -964,11 +982,12 @@ describe("the board in its tile", () => {
       Engine: { x: 54, y: 668, width: 558, height: 126 },
       Notation: { x: 618, y: 86, width: 656, height: 708 },
     });
-    const frames = await boardFrames();
+    const { frames, glideStart } = await boardFrames();
     expect(
       frames.filter(({ width, height }) => width !== height || width % 8 !== 0),
     ).toEqual([]);
     expect(frames.at(0)?.width).toBe(400);
+    expect(glideStart).toEqual({ y: 240, width: 400, height: 400 });
     expect(frames.at(-1)?.width).toBe(496);
     expect(frames.some((frame) => frame.width > 400 && frame.width < 496)).toBe(
       true,
