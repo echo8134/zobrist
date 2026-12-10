@@ -25,9 +25,10 @@ fi
 
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
-# Without --all, skip the run when no file that the gate checks differs from HEAD. That keeps
-# the Stop hook cheap. It also means that the hook never checks a commit, so CI runs --all.
-paths=('*.rs' '*.toml' '*.md' 'Cargo.lock' '.github/workflows/ci.yml' 'scripts/*' 'crates/app/*')
+# Without --all, exclude only files the gate and its tests do not read. New paths
+# then start a run by default. CI uses --all to check committed changes too.
+# A bracketed letter makes Git match the exact name even if a directory replaces the file.
+paths=(':![L]ICENSE' ':!.github/[d]ependabot.yml' ':!.github/workflows/[p]r-title.yml')
 if [ "${1:-}" != "--all" ]; then
   if git rev-parse --verify --quiet HEAD >/dev/null \
     && git diff --quiet HEAD -- "${paths[@]}" \
