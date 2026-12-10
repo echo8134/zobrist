@@ -23,6 +23,67 @@ const choosePage = (app: WebdriverIO.Browser, page: "Home" | "Files") =>
   app.$("nav").$(`aria/${page}`).click();
 
 describe("recent PGN files on Home", () => {
+  it("keeps User and Settings in the window while long Home and Files lists scroll", async () => {
+    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
+    const data = join(work.path, "data");
+    const directory = join(data, "io.github.echo8134.zobrist");
+    mkdirSync(directory, { recursive: true });
+    const folder = join(
+      work.path,
+      "Regional team championships",
+      "Annotated tournament games from the autumn season",
+      "Open section",
+    );
+    mkdirSync(folder, { recursive: true });
+    const paths = Array.from({ length: 10 }, (_, index) =>
+      join(folder, `Round-${index + 1}.pgn`),
+    );
+    for (const path of paths) writeFileSync(path, `${game}\n`.repeat(32));
+    writeFileSync(join(directory, "recent-files.json"), JSON.stringify(paths));
+
+    await withDesktopApp(data, async (app) => {
+      await app.setWindowSize(1280, 800);
+      const scrollList = (lastItem: string) =>
+        app.execute(
+          `
+          const page = document.querySelector("main");
+          const last = page.querySelector(arguments[0]);
+          const inside = element => {
+            const rect = element.getBoundingClientRect();
+            return rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
+          };
+          window.scrollTo(0, 0);
+          page.scrollTop = 0;
+          const user = inside(document.querySelector('nav [aria-label="User"]'));
+          const settings = inside(document.querySelector('nav [aria-label="Settings"]'));
+          const lastInitiallyVisible = inside(last);
+          page.scrollTop = page.scrollHeight;
+          const lastVisibleAfterPageScroll = inside(last);
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          return { user, settings, lastInitiallyVisible, lastVisibleAfterPageScroll,
+            windowScroll: window.scrollY, viewport: [innerWidth, innerHeight] };
+        `,
+          lastItem,
+        );
+
+      const lastFile = recent(app).$("li:last-child button");
+      await expect(lastFile.$("span")).toHaveText("Round-10.pgn");
+      const home = await scrollList("li:last-child button");
+      await lastFile.click();
+      await expect(selection(app).$$("tbody tr")).toBeElementsArrayOfSize(32);
+      const files = await scrollList("tbody tr:last-child");
+      const expected = {
+        user: true,
+        settings: true,
+        lastInitiallyVisible: false,
+        lastVisibleAfterPageScroll: true,
+        windowScroll: 0,
+        viewport: [1280, 800],
+      };
+      expect({ home, files }).toEqual({ home: expected, files: expected });
+    });
+  });
+
   it("opens the selected Final.pgn and remembers it first after quitting", async function () {
     this.timeout(60_000);
     using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));

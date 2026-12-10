@@ -28,9 +28,10 @@ jobs:
         with:
           # A key of its own keeps the experiment away from the caches of main.
           cache-key: gate-time-experiments
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
-          tool: cargo-nextest,cargo-deny
+          tool: cargo-nextest@0.9.152,cargo-deny@0.22.3
+          fallback: none
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: crates/app/view/package.json
