@@ -492,6 +492,11 @@ describe("the faces in their tiles", () => {
     await dragGapAt("Board", "bottom", bottom);
     // The gap under the board stops where the engine under it reaches its minimum height.
     await expectTile("Engine", { x: 54, y: 539, width: 270, height: 124 });
+    // The line of analysis is what must fit, so the check waits for it.
+    await app.waitUntil(async () => (await analysisLines()).length > 0, {
+      timeoutMsg: "The smallest engine tile shows no line of analysis",
+    });
+    expect(await analysisLines()).toEqual([["+0.30", "2. Nf3 Nc6"]]);
     await expectWhole("Engine", "engine");
 
     await dragGapAt("Engine", "bottom", bottom);
