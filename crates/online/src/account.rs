@@ -25,6 +25,17 @@ pub struct LichessGrant {
 #[derive(Debug)]
 pub struct SignInError;
 
+/// What the app should report after a sign-in attempt ends.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SignInOutcome {
+    /// The account and its grant were saved.
+    Connected,
+    /// Sign-in ended without an outstanding grant.
+    NotConnected,
+    /// The account could not be read and withdrawal of the grant failed.
+    WithdrawManually,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Waiting,
@@ -112,12 +123,12 @@ impl LichessSignIn {
     }
 
     /// Confirm the link in the browser after the caller has stored the grant.
-    /// A refusal returns false. A failed write withdraws the grant and returns the storage error.
+    /// A failed write requests withdrawal and returns the storage error.
     pub fn finish(
         self,
         limit: Duration,
         store: impl FnOnce(&LichessGrant) -> io::Result<()>,
-    ) -> io::Result<bool> {
+    ) -> io::Result<SignInOutcome> {
         let mut connections = Vec::<BrowserConnection>::new();
         while self.started.elapsed() < limit
             && *self
@@ -153,33 +164,29 @@ impl LichessSignIn {
                 } else if field("state").as_deref() != Some(&self.state) {
                     browser.reply("400 Bad Request", "Invalid callback.");
                 } else if self.control.leave_waiting(Phase::Finishing) {
-                    let grant = match (field("error"), field("code")) {
-                        (None, Some(code)) if !code.is_empty() => self.exchange(&code),
-                        _ => Err(SignInError),
+                    let outcome = match (field("error"), field("code")) {
+                        (None, Some(code)) if !code.is_empty() => self.exchange(&code, store),
+                        _ => Ok(SignInOutcome::NotConnected),
                     };
-                    let stored = match grant {
-                        Ok(grant) => store(&grant)
-                            .inspect_err(|_| {
-                                let _withdrawn = revoke_grant(&grant.token);
-                            })
-                            .map(|()| true),
-                        Err(SignInError) => Ok(false),
-                    };
-                    let message = if matches!(stored, Ok(true)) {
+                    let message = if matches!(outcome, Ok(SignInOutcome::Connected)) {
                         "Connected. You can close this tab."
                     } else {
                         "Lichess did not connect the account."
                     };
                     browser.reply("200 OK", message);
-                    return stored;
+                    return outcome;
                 }
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        Ok(false)
+        Ok(SignInOutcome::NotConnected)
     }
 
-    fn exchange(&self, code: &str) -> Result<LichessGrant, SignInError> {
+    fn exchange(
+        &self,
+        code: &str,
+        store: impl FnOnce(&LichessGrant) -> io::Result<()>,
+    ) -> io::Result<SignInOutcome> {
         let fields = [
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -197,23 +204,32 @@ impl LichessSignIn {
             .map_err(|_| SignInError)?;
             serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|_| SignInError)
         };
-        let response = json(Endpoint::Exchange(&fields))?;
-        let token = text_field(&response, "access_token")?;
-        let (id, username) = json(Endpoint::Account(&token))
-            .and_then(|account| {
-                Ok((
-                    text_field(&account, "id")?,
-                    text_field(&account, "username")?,
-                ))
-            })
-            .inspect_err(|_| {
-                let _withdrawn = revoke_grant(&token);
-            })?;
-        Ok(LichessGrant {
+        let Ok(token) = json(Endpoint::Exchange(&fields))
+            .and_then(|response| text_field(&response, "access_token"))
+        else {
+            return Ok(SignInOutcome::NotConnected);
+        };
+        let Ok((id, username)) = json(Endpoint::Account(&token)).and_then(|account| {
+            Ok((
+                text_field(&account, "id")?,
+                text_field(&account, "username")?,
+            ))
+        }) else {
+            return Ok(if revoke_grant(&token).is_ok() {
+                SignInOutcome::NotConnected
+            } else {
+                SignInOutcome::WithdrawManually
+            });
+        };
+        let grant = LichessGrant {
             id,
             username,
             token,
-        })
+        };
+        store(&grant).inspect_err(|_| {
+            let _withdrawn = revoke_grant(&grant.token);
+        })?;
+        Ok(SignInOutcome::Connected)
     }
 }
 
@@ -298,7 +314,7 @@ impl BrowserConnection {
 
 #[cfg(test)]
 mod tests {
-    use super::LichessSignIn;
+    use super::{LichessSignIn, SignInOutcome};
     use std::io::{self, Read as _, Write as _};
     use std::net::SocketAddr;
     use std::net::TcpStream;
@@ -337,7 +353,7 @@ mod tests {
         )?;
         assert!(reply.contains("Lichess did not connect the account."));
         assert!(!reply.contains(&state));
-        assert!(!worker.join().unwrap()?);
+        assert_eq!(worker.join().unwrap()?, SignInOutcome::NotConnected);
         assert_eq!(
             TcpStream::connect(address).unwrap_err().kind(),
             io::ErrorKind::ConnectionRefused
@@ -373,7 +389,7 @@ mod tests {
                 assert_eq!(reply.split("\r\n").next(), Some("HTTP/1.1 200 OK"));
             }
         }
-        assert!(!worker.join().unwrap()?);
+        assert_eq!(worker.join().unwrap()?, SignInOutcome::NotConnected);
         Ok(())
     }
 
@@ -386,7 +402,10 @@ mod tests {
             if cancelled {
                 assert!(attempt.control().cancel());
             }
-            assert!(!attempt.finish(Duration::from_millis(40), |_| unreachable!())?);
+            assert_eq!(
+                attempt.finish(Duration::from_millis(40), |_| unreachable!())?,
+                SignInOutcome::NotConnected
+            );
             assert_eq!(
                 TcpStream::connect(address).unwrap_err().kind(),
                 io::ErrorKind::ConnectionRefused
