@@ -41,6 +41,8 @@ while IFS= read -r command; do
                     fi ;;
                 'position startpos moves e2e4')
                     echo 'info depth 8 score cp 27 pv c7c5 g1f3' ;;
+                'position startpos moves e2e4 e7e5')
+                    echo 'info depth 8 score cp 30 pv g1f3 b8c6' ;;
                 'position fen 8/8/8/8/8/5kq1/8/7K b - - 0 1')
                     echo 'info depth 8 score mate 1 pv g3g2' ;;
             esac ;;

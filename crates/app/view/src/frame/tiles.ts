@@ -1,37 +1,25 @@
+import { components } from "../components/list";
+
 type Size = { readonly width: number; readonly height: number };
 export type Rectangle = Size & { readonly x: number; readonly y: number };
 
 type Kind = { limit: number; zone: "Board" | "Notation"; minimum: Size };
 
+const ofComponents = components.flatMap((component) =>
+  "beside" in component ? [component.beside.tile] : [],
+);
+export type TileKind = "Board" | (typeof ofComponents)[number]["name"];
+
 /**
- * The kinds of tiles. A zone has the name of its main tile, and in the automatic layout the
- * tiles of a zone stand in the order of this table. The table is a stand-in: when a kind gets
- * its content, its row moves into the entry of its component.
+ * The kinds of tiles: the board, which is no component, and one kind for each component with
+ * a face, in the order of the list. A zone has the name of its main tile, and in the automatic
+ * layout the tiles of a zone stand in the order of the kinds.
  */
-export const kinds = {
-  Board: { limit: 1, zone: "Board", minimum: { width: 230, height: 270 } },
-  Notation: {
-    limit: 1,
-    zone: "Notation",
-    minimum: { width: 230, height: 170 },
-  },
-  Engine: {
-    limit: Number.POSITIVE_INFINITY,
-    zone: "Board",
-    minimum: { width: 270, height: 96 },
-  },
-  Database: {
-    limit: Number.POSITIVE_INFINITY,
-    zone: "Notation",
-    minimum: { width: 270, height: 150 },
-  },
-  "Endgame tablebase": {
-    limit: Number.POSITIVE_INFINITY,
-    zone: "Board",
-    minimum: { width: 210, height: 110 },
-  },
-} as const satisfies Record<string, Kind>;
-export type TileKind = keyof typeof kinds;
+export const kinds = Object.fromEntries<Kind>([
+  ["Board", { limit: 1, zone: "Board", minimum: { width: 230, height: 270 } }],
+  ...ofComponents.map(({ name, ...kind }) => [name, kind] as const),
+  // Object.fromEntries forgets which keys it got.
+]) as Readonly<Record<TileKind, Kind>>;
 const kindOrder = Object.keys(kinds);
 const pageLimit = 10;
 
@@ -179,14 +167,27 @@ function automatic(tiles: readonly Tile[]): Tiling {
       .map(({ name }) => name);
   const board = tiles.find(({ kind }) => kind === "Board")?.name;
   const notation = tiles.find(({ kind }) => kind === "Notation")?.name;
+  const comments = tiles.find(({ kind }) => kind === "Comments")?.name;
   const underBoard = others("Board");
-  const databases = others("Notation");
+  // The comments stand directly under the notation, and the two are one block. Without the
+  // notation they are the first tile of its zone.
+  const notationBlock =
+    notation &&
+    split("column", [
+      { share: 0.78, tree: notation },
+      { share: 0.22, tree: comments },
+    ]);
+  const databases = others("Notation").filter((name) => name !== comments);
+  const byNotation =
+    notation === undefined && comments !== undefined
+      ? [comments, ...databases]
+      : databases;
   const stack = (names: readonly string[]) => equalParts("column", names);
   const block = (names: readonly string[]) =>
     names.length <= 4 ? stack(names) : grid(names, 2);
   const square = (names: readonly string[]) =>
     grid(names, Math.ceil(Math.sqrt(names.length)));
-  const rightZoneIsEmpty = notation === undefined && databases.length === 0;
+  const rightZoneIsEmpty = notation === undefined && byNotation.length === 0;
 
   let leftZone: Tree | undefined;
   if (board === undefined)
@@ -220,43 +221,43 @@ function automatic(tiles: readonly Tile[]): Tiling {
   if (notation === undefined)
     columns = beside(
       leftZone === undefined
-        ? square(databases)
-        : databases.length <= 3
-          ? stack(databases)
-          : grid(databases, 2),
+        ? square(byNotation)
+        : byNotation.length <= 3
+          ? stack(byNotation)
+          : grid(byNotation, 2),
     );
   else if (leftZone === undefined)
     columns = [
-      { share: 0.4, tree: notation },
-      { share: 0.6, tree: block(databases) },
+      { share: 0.4, tree: notationBlock },
+      { share: 0.6, tree: block(byNotation) },
     ];
-  else if (databases.length <= 1)
+  else if (byNotation.length <= 1)
     columns = beside(
       split("column", [
-        { share: 0.55, tree: notation },
-        { share: 0.45, tree: databases[0] },
+        { share: 0.55, tree: notationBlock },
+        { share: 0.45, tree: byNotation[0] },
       ]),
     );
-  else if (databases.length === 2)
+  else if (byNotation.length === 2)
     columns = beside(
       split("column", [
-        { share: 0.5, tree: notation },
-        { share: 0.5, tree: equalParts("row", databases) },
+        { share: 0.5, tree: notationBlock },
+        { share: 0.5, tree: equalParts("row", byNotation) },
       ]),
     );
-  else if (databases.length <= 5)
+  else if (byNotation.length <= 5)
     columns = [
       { share: 0.38, tree: leftZone },
-      { share: 0.27, tree: notation },
-      { share: 0.35, tree: stack(databases) },
+      { share: 0.27, tree: notationBlock },
+      { share: 0.35, tree: stack(byNotation) },
     ];
   else {
-    const half = Math.ceil(databases.length / 2);
+    const half = Math.ceil(byNotation.length / 2);
     columns = [
       { share: 0.32, tree: leftZone },
-      { share: 0.2, tree: notation },
-      { share: 0.24, tree: stack(databases.slice(0, half)) },
-      { share: 0.24, tree: stack(databases.slice(half)) },
+      { share: 0.2, tree: notationBlock },
+      { share: 0.24, tree: stack(byNotation.slice(0, half)) },
+      { share: 0.24, tree: stack(byNotation.slice(half)) },
     ];
   }
   return { tiles, tree: split("row", columns), layout: "Automatic" };

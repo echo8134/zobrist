@@ -10,6 +10,12 @@ export const engines = {
     view: ({ game }) => (
       <EngineAnalysis game={game.id} origin={game.picture} draw={game.draw} />
     ),
+    tile: {
+      name: "Engine",
+      limit: 1,
+      minimum: { width: 270, height: 124 },
+      zone: "Board",
+    },
   },
   page: { icon: Cpu, view: () => <EnginesPage /> },
 } as const satisfies Component;

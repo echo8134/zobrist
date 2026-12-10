@@ -1,0 +1,651 @@
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import { expect } from "@wdio/globals";
+import { chooseBoardTool, expectBoard } from "./board";
+import { openEngines } from "./engine-session";
+import { pick } from "./file-picker";
+import {
+  choose,
+  expectTiles,
+  inWindow,
+  listed,
+  menu,
+  type Rectangle,
+  rectangleOf,
+  status,
+  tile,
+  tiles,
+  title,
+} from "./tiles";
+
+const screenshots = fileURLToPath(
+  new URL("../../../../target/e2e", import.meta.url),
+);
+
+const afterE4 = [
+  "rnbqkbnr",
+  "pppppppp",
+  "........",
+  "........",
+  "....P...",
+  "........",
+  "PPPP.PPP",
+  "RNBQKBNR",
+];
+const afterE5 = [
+  "rnbqkbnr",
+  "pppp.ppp",
+  "........",
+  "....p...",
+  "....P...",
+  "........",
+  "PPPP.PPP",
+  "RNBQKBNR",
+];
+
+// With the icon bar collapsed, the tile area of a window of 1280 by 800 pixels starts at
+// 48, 80 and is 1232 by 720 pixels.
+const board = { x: 54, y: 86, width: 558, height: 708 };
+const notation = { x: 618, y: 86, width: 656, height: 708 };
+const boardOverEngine = { x: 54, y: 86, width: 558, height: 576 };
+const engineUnderBoard = { x: 54, y: 668, width: 558, height: 126 };
+const notationOverComments = { x: 618, y: 86, width: 656, height: 548 };
+const commentsUnderNotation = { x: 618, y: 640, width: 656, height: 154 };
+// The comments keep their minimum height of 120 pixels, and the notation and the databases
+// share the rest of the column.
+const withDatabases = {
+  Notation: { x: 618, y: 86, width: 656, height: 252 },
+  Comments: { x: 618, y: 344, width: 656, height: 120 },
+  Database: { x: 618, y: 470, width: 325, height: 324 },
+  "Database 2": { x: 949, y: 470, width: 325, height: 324 },
+};
+// After the drags that bring each tile to its minimum size.
+const arranged = {
+  Board: { x: 54, y: 86, width: 984, height: 578 },
+  "Endgame tablebase": { x: 54, y: 670, width: 489, height: 124 },
+  Engine: { x: 549, y: 670, width: 489, height: 124 },
+  Notation: { x: 1044, y: 86, width: 230, height: 170 },
+  Comments: { x: 1044, y: 262, width: 230, height: 532 },
+};
+
+describe("the faces in their tiles", () => {
+  const work = mkdtempSync(join(tmpdir(), "zobrist-tile-faces-"));
+  const engine = join(work, "five-lines");
+  let app: WebdriverIO.Browser;
+  let leave: () => void;
+  let left: Promise<void>;
+
+  const moves = () => tile("Notation", app).$("ol");
+  const move = (text: string) => moves().$(`button=${text}`);
+  /** The moves as the notation writes them, with the current move in brackets. */
+  const written = () =>
+    inWindow<string[]>(
+      app,
+      `return [...document.querySelectorAll('main section[aria-label="Notation"] ol button')].map(
+        (move) => move.hasAttribute("aria-current") ? "[" + move.textContent + "]" : move.textContent,
+      );`,
+    );
+  /** The notation changes when Rust has answered, so it is right only after that answer. */
+  async function expectWritten(expected: string[]) {
+    await app
+      .waitUntil(async () => isDeepStrictEqual(await written(), expected))
+      .catch(() => undefined);
+    expect(await written()).toEqual(expected);
+  }
+  async function playOnBoard(from: string, to: string, text: string) {
+    const squares = app.$("main cg-board");
+    const side = (await squares.getSize("width")) / 8;
+    for (const square of [from, to])
+      await squares.click({
+        x: Math.round(("abcdefgh".indexOf(square.charAt(0)) - 3.5) * side),
+        y: Math.round((4.5 - Number(square.charAt(1))) * side),
+      });
+    // The mark of the current move goes to another button, and the button that carried it
+    // stays. So every look reads the notation anew.
+    const marked = async () =>
+      (await written()).filter((each) => each.startsWith("["));
+    await app
+      .waitUntil(async () => isDeepStrictEqual(await marked(), [`[${text}]`]))
+      .catch(() => undefined);
+    expect(await marked()).toEqual([`[${text}]`]);
+  }
+  const analysisLines = () =>
+    tile("Engine", app)
+      .$$("ol li")
+      .map(async (line) => [
+        await line.$("strong").getText(),
+        await line.$("span").getText(),
+      ]);
+  const enginePid = () => Number(readFileSync(`${engine}.pid`, "utf8"));
+  const commandsTo = (pid: number) =>
+    readFileSync(`${engine}.${pid}.commands`, "utf8").split("\n");
+  async function expectChecked(name: string, checked: boolean) {
+    await title("View", app).click();
+    await expect(menu(app).$(`aria/${name}`)).toHaveAttribute(
+      "aria-checked",
+      String(checked),
+    );
+    await title("View", app).click();
+    await expect(menu(app)).not.toExist();
+  }
+  async function expectTile(name: string, expected: Rectangle) {
+    await app
+      .waitUntil(async () =>
+        isDeepStrictEqual((await tiles(app))[name], expected),
+      )
+      .catch(() => undefined);
+    expect((await tiles(app))[name]).toEqual(expected);
+  }
+  /**
+   * Drags the gap at the right or the lower edge of a tile to a place in the window. The gap
+   * stops where a tile reaches its minimum size.
+   */
+  async function dragGapAt(name: string, edge: "right" | "bottom", to: number) {
+    const from = await inWindow<{ x: number; y: number }>(
+      app,
+      `const [name, edge] = arguments;
+      const tile = document.querySelector('main section[aria-label="' + name + '"]').getBoundingClientRect();
+      const orientation = edge === "right" ? "vertical" : "horizontal";
+      const gap = [...document.querySelectorAll('main hr[aria-orientation="' + orientation + '"]')]
+        .map((each) => each.getBoundingClientRect())
+        .find((each) =>
+          edge === "right"
+            ? each.x === tile.right && each.y <= tile.y && each.bottom >= tile.bottom
+            : each.y === tile.bottom && each.x <= tile.x && each.right >= tile.right,
+        );
+      return { x: Math.round(gap.x + gap.width / 2), y: Math.round(gap.y + gap.height / 2) };`,
+      name,
+      edge,
+    );
+    await app
+      .action("pointer")
+      .move(from)
+      .down()
+      .move({ ...from, [edge === "right" ? "x" : "y"]: to, duration: 100 })
+      .up()
+      .perform();
+  }
+  /**
+   * What is cut off in a tile: a control or a text that comes closer than 8 pixels to a side
+   * of the tile, that lies outside the tile or outside the control around it, or that a box
+   * clips at a side, or that lies under the close control of the tile. What scrolls inside
+   * the tile may lie above or below the part that shows, as long as that part is high enough
+   * to show it whole.
+   */
+  const cutOff = (name: string) =>
+    inWindow<string[]>(
+      app,
+      `const tile = document.querySelector('main section[aria-label="' + arguments[0] + '"]');
+      const box = tile.getBoundingClientRect();
+      const found = new Set();
+      const close = tile.querySelector('[aria-label="Close ' + arguments[0] + '"]');
+      const corner = close.getBoundingClientRect();
+      const scrollerOf = (element) => {
+        for (let each = element; each && each !== tile; each = each.parentElement)
+          if (["auto", "scroll"].includes(getComputedStyle(each).overflowY) && each.localName !== "textarea") return each;
+        return null;
+      };
+      const check = (what, rect, element) => {
+        if (rect.width === 0 || rect.height === 0) return;
+        if (rect.left < box.left + 8 || rect.right > box.right - 8)
+          found.add(what + " is less than 8 pixels from a side of the tile");
+        const scroller = scrollerOf(element.parentElement);
+        const frame = scroller ? scroller.getBoundingClientRect() : rect;
+        if (frame.top < box.top || frame.bottom > box.bottom)
+          found.add(what + " lies outside the tile");
+        if (scroller && scroller.clientHeight < Math.floor(rect.height))
+          found.add(what + " is higher than the part that scrolls");
+        const shown = scroller ? scroller.getBoundingClientRect() : box;
+        if (element !== close && !close.contains(element) &&
+            rect.left < corner.right && rect.right > corner.left &&
+            Math.max(rect.top, shown.top) < corner.bottom && Math.min(rect.bottom, shown.bottom) > corner.top)
+          found.add(what + " lies under the close control of the tile");
+      };
+      for (const control of tile.querySelectorAll("button, textarea, input, select, output, table"))
+        check(control.getAttribute("aria-label") ?? control.textContent, control.getBoundingClientRect(), control);
+      const texts = document.createTreeWalker(tile, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) {
+        const text = texts.currentNode;
+        if (!text.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const control = text.parentElement.closest("button")?.getBoundingClientRect();
+        for (const rect of range.getClientRects()) {
+          check('"' + text.textContent + '"', rect, text.parentElement);
+          if (control && (rect.left < control.left || rect.right > control.right))
+            found.add('"' + text.textContent + '" lies outside its button');
+        }
+      }
+      for (const each of tile.querySelectorAll("*"))
+        if (each.scrollWidth > each.clientWidth && getComputedStyle(each).overflowX !== "visible")
+          found.add("a " + each.localName + " clips its content at a side");
+      return [...found];`,
+      name,
+    );
+  /**
+   * Nothing in the tile is cut off. A picture of the window with the focus on the close
+   * control of the tile, which shows the control, lets the eye check what the numbers cannot.
+   */
+  async function expectWhole(name: string, picture: string) {
+    expect(await cutOff(name)).toEqual([]);
+    await inWindow(
+      app,
+      `document.querySelector('main section[aria-label="' + arguments[0] + '"] [aria-label^="Close "]').focus();`,
+      name,
+    );
+    await expect(tile(name, app).$(`aria/Close ${name}`)).toHaveStyle({
+      opacity: "1",
+    });
+    await app.saveScreenshot(`${screenshots}/tile-minimum-${picture}.png`);
+  }
+  async function expectAlive(pid: number) {
+    expect(() => process.kill(pid, 0)).not.toThrow();
+  }
+  async function expectExit(pid: number) {
+    await app.waitUntil(
+      () => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      },
+      { timeoutMsg: `The engine process ${pid} still exists` },
+    );
+  }
+
+  // One app with a default engine serves every check, so the checks build on each other.
+  before(async function () {
+    this.timeout(60_000);
+    mkdirSync(screenshots, { recursive: true });
+    copyFileSync(new URL("./analysis-engine.sh", import.meta.url), engine);
+    chmodSync(engine, 0o700);
+    await new Promise<void>((entered, failed) => {
+      left = openEngines(work, async (session) => {
+        app = session;
+        entered();
+        await new Promise<void>((done) => {
+          leave = done;
+        });
+      });
+      left.catch(failed);
+    });
+    await app.setWindowSize(1280, 800);
+    // The control takes a click only after the page has its list of engines.
+    await expect(app.$("main").$("aria/Add engine…")).toBeEnabled();
+    await pick("Engine", engine, app);
+    await expect(app.$("main li").$("span=Default")).toBeDisplayed();
+    await app.$("header").$("aria/Collapse the icon bar").click();
+    await app.$("header").$("aria/New board").click();
+    await choose("View", "Show as tiles", app);
+  });
+
+  after(async () => {
+    leave();
+    await left;
+    rmSync(work, { recursive: true, force: true });
+  });
+
+  it("shows the row of icons at the top of the tile Notation, and the notation follows the board", async () => {
+    await expectTiles({ Board: board, Notation: notation }, app);
+    await expect(status(app)).toHaveText("Automatic · 2 tiles");
+    expect(
+      await tile("Notation", app)
+        .$$("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "Save",
+      "Save as new game",
+      "Undo",
+      "Redo",
+      "Promote variation",
+      "Delete variation",
+      "Delete the rest",
+      "Close Notation",
+    ]);
+    // The row is 40 pixels high with a line under it, and it starts 8 pixels inside the tile.
+    expect(
+      await rectangleOf(
+        'main section[aria-label="Notation"] button[aria-label="Save"]',
+        app,
+      ),
+    ).toEqual({ x: 626, y: 91.5, width: 32, height: 28 });
+    expect(await written()).toEqual([]);
+
+    await playOnBoard("e2", "e4", "e4");
+    await playOnBoard("e7", "e5", "e5");
+
+    expect(await written()).toEqual(["e4", "[e5]"]);
+    await expect(moves().$("li")).toHaveText("1.e4");
+  });
+
+  it("goes to a move that is clicked in the tile, and the arrow keys walk the game from there", async () => {
+    await move("e4").click();
+
+    await expectBoard(afterE4, app);
+    expect(await written()).toEqual(["[e4]", "e5"]);
+
+    await app.keys("ArrowRight");
+
+    await expectBoard(afterE5, app);
+    expect(await written()).toEqual(["e4", "[e5]"]);
+  });
+
+  it("opens the menu of a move at the pointer and inside the window", async () => {
+    // The driver sends right-button presses and releases without the browser's contextmenu event.
+    const point = await inWindow<{ x: number; y: number }>(
+      app,
+      `const moves = document.querySelectorAll('main section[aria-label="Notation"] ol button');
+      const rect = moves[moves.length - 1].getBoundingClientRect();
+      const x = Math.floor(rect.x + rect.width / 2);
+      const y = Math.floor(rect.y + rect.height / 2);
+      document.elementFromPoint(x, y).dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, button: 2, clientX: x, clientY: y,
+      }));
+      return { x, y };`,
+    );
+
+    const tools = app.$('[role="menu"][aria-label="Move tools"]');
+    await expect(tools.$("aria/Delete the rest")).toBeDisplayed();
+    expect(await tools.getLocation()).toEqual(point);
+    const size = await tools.getSize();
+    expect(point.x + size.width).toBeLessThanOrEqual(1280);
+    expect(point.y + size.height).toBeLessThanOrEqual(800);
+    // No tile clips the menu: its last entry takes a click.
+    await tools.$("aria/Position symbol").click();
+    await expect(
+      app.$('[role="menu"][aria-label="Position symbol"]'),
+    ).toBeDisplayed();
+
+    await app.keys("Escape");
+    await app.keys("Escape");
+    await expect(tools).not.toExist();
+  });
+
+  it("lists every kind in View: one entry with a check mark for a kind that opens once, and Add database", async () => {
+    await title("View", app).click();
+
+    expect(await listed(app)).toEqual([
+      "Turn the board",
+      "---",
+      "Board",
+      "Notation",
+      "Engine",
+      "Comments",
+      "Endgame tablebase",
+      "---",
+      "Add database",
+      "---",
+      "Show as tiles",
+    ]);
+    expect(
+      await menu(app)
+        .$$('[aria-checked="true"]')
+        .map((entry) => entry.getText()),
+    ).toEqual(["Board", "Notation", "Show as tiles"]);
+    await title("View", app).click();
+    await expect(menu(app)).not.toExist();
+  });
+
+  it("puts the engine under the board with 18 percent of the height, and it analyses the position", async () => {
+    await choose("View", "Engine", app);
+
+    await expectTiles(
+      { Board: boardOverEngine, Engine: engineUnderBoard, Notation: notation },
+      app,
+    );
+    await expect(tile("Engine", app).$("h2")).toHaveText("Engine analysis");
+    await app.waitUntil(async () => (await analysisLines()).length > 0, {
+      timeoutMsg: "The engine tile shows no line of analysis",
+    });
+    expect(await analysisLines()).toEqual([["+0.30", "2. Nf3 Nc6"]]);
+    await expectChecked("Engine", true);
+    await app.saveScreenshot(`${screenshots}/tile-faces-engine.png`);
+  });
+
+  it("ends the engine process when the tile Engine is closed", async () => {
+    const pid = enginePid();
+
+    await tile("Engine", app).$("aria/Close Engine").click();
+
+    await expectTiles({ Board: board, Notation: notation }, app);
+    await expectExit(pid);
+    expect(commandsTo(pid).slice(-2)).toEqual(["quit", ""]);
+    await expectChecked("Engine", false);
+  });
+
+  it("puts the comments directly under the notation with 22 percent of the height of both, and a comment shows in the notation", async () => {
+    await choose("View", "Comments", app);
+
+    await expectTiles(
+      {
+        Board: board,
+        Notation: notationOverComments,
+        Comments: commentsUnderNotation,
+      },
+      app,
+    );
+
+    await tile("Comments", app).$("aria/Comment").setValue("good move");
+    await tile("Comments", app).$("aria/Good move").click();
+
+    await expectWritten(["e4", "[e5!]"]);
+    // The comment follows the move in the same step of the notation.
+    await expect(moves().$("li:nth-child(2) > span + span")).toHaveText(
+      "good move",
+    );
+  });
+
+  it("puts two databases side by side under the block of notation and comments", async () => {
+    await choose("View", "Add database", app);
+    await choose("View", "Add database", app);
+
+    await expectTiles({ Board: board, ...withDatabases }, app);
+    for (const name of ["Database", "Database 2"])
+      await expect(tile(name, app).$("p")).toHaveText("Nothing to show yet.");
+    await expect(status(app)).toHaveText("Automatic · 5 tiles");
+  });
+
+  it("puts the endgame tablebase under the engine, with the content of its pane", async () => {
+    await choose("View", "Engine", app);
+    await choose("View", "Endgame tablebase", app);
+
+    await expectTiles(
+      {
+        Board: { x: 54, y: 86, width: 558, height: 445 },
+        Engine: { x: 54, y: 537, width: 558, height: 126 },
+        "Endgame tablebase": { x: 54, y: 669, width: 558, height: 125 },
+        ...withDatabases,
+      },
+      app,
+    );
+    const tablebase = tile("Endgame tablebase", app);
+    await expect(tablebase.$("button=Ask Lichess")).toBeDisabled();
+    await expect(tablebase.$("span")).toHaveText(
+      "This lookup supports at most 7 pieces (32 on the board).",
+    );
+    await app.saveScreenshot(`${screenshots}/tile-faces-seven.png`);
+  });
+
+  it("cuts nothing off in a tile at its minimum size", async function () {
+    this.timeout(60_000);
+    for (const name of ["Database 2", "Database"])
+      await tile(name, app).$(`aria/Close ${name}`).click();
+    await expect(status(app)).toHaveText("Automatic · 5 tiles");
+    const leftEdge = 60;
+    const rightEdge = 1270;
+    const top = 90;
+    const bottom = 790;
+
+    await dragGapAt("Board", "right", leftEdge);
+    await dragGapAt("Board", "bottom", bottom);
+    // The gap under the board stops where the engine under it reaches its minimum height.
+    await expectTile("Engine", { x: 54, y: 539, width: 270, height: 124 });
+    // The line of analysis is what must fit, so the check waits for it.
+    await app.waitUntil(async () => (await analysisLines()).length > 0, {
+      timeoutMsg: "The smallest engine tile shows no line of analysis",
+    });
+    expect(await analysisLines()).toEqual([["+0.30", "2. Nf3 Nc6"]]);
+    await expectWhole("Engine", "engine");
+
+    await dragGapAt("Engine", "bottom", bottom);
+    await expectTile("Endgame tablebase", {
+      x: 54,
+      y: 684,
+      width: 270,
+      height: 110,
+    });
+    await expectWhole("Endgame tablebase", "tablebase-low");
+
+    // A tablebase is narrower than a board and an engine, so it reaches its minimum width
+    // only beside an engine, which is higher than the minimum height of a tablebase.
+    await tile("Engine", app).$("aria/Close Engine").click();
+    await dragGapAt("Board", "right", 630);
+    await choose("View", "Engine", app);
+    await dragGapAt("Board", "right", leftEdge);
+    await dragGapAt("Board", "bottom", bottom);
+    await expectTile("Endgame tablebase", {
+      x: 54,
+      y: 670,
+      width: 210,
+      height: 124,
+    });
+    await expectWhole("Endgame tablebase", "tablebase-narrow");
+
+    await dragGapAt("Board", "right", rightEdge);
+    await dragGapAt("Notation", "bottom", bottom);
+    await expectTile("Comments", { x: 1044, y: 674, width: 230, height: 120 });
+    await expectWhole("Comments", "comments");
+
+    await dragGapAt("Notation", "bottom", top);
+    await expectTiles(arranged, app);
+    await expectWhole("Notation", "notation");
+    await expect(status(app)).toHaveText("Custom · 5 tiles");
+  });
+
+  it("scrolls a long notation inside its tile under the row of icons, and the page does not scroll", async function () {
+    this.timeout(60_000);
+    const save =
+      'main section[aria-label="Notation"] button[aria-label="Save"]';
+    const icons = await rectangleOf(save, app);
+
+    for (let round = 2; round <= 6; round += 1) {
+      await playOnBoard("g1", "f3", "Nf3");
+      await playOnBoard("b8", "c6", "Nc6");
+      await playOnBoard("f3", "g1", "Ng1");
+      await playOnBoard("c6", "b8", "Nb8");
+    }
+
+    await expectTiles(arranged, app);
+    expect(await rectangleOf(save, app)).toEqual(icons);
+    const scroll = await inWindow<Record<string, number>>(
+      app,
+      `const tile = document.querySelector('main section[aria-label="Notation"]');
+      const scroller = tile.querySelector("ol").parentElement;
+      const area = document.querySelector("main > div:last-child");
+      scroller.scrollTop = scroller.scrollHeight;
+      const last = [...tile.querySelectorAll("ol button")].at(-1).getBoundingClientRect();
+      return {
+        notationScrolls: scroller.scrollHeight - scroller.clientHeight > 0 ? 1 : 0,
+        notationScrolledTo: scroller.scrollTop > 0 ? 1 : 0,
+        lastMoveBelowTile: Math.max(0, last.bottom - tile.getBoundingClientRect().bottom),
+        pageScrollsBy: area.scrollHeight - area.clientHeight + document.documentElement.scrollHeight - innerHeight,
+      };`,
+    );
+    expect(scroll).toEqual({
+      notationScrolls: 1,
+      notationScrolledTo: 1,
+      lastMoveBelowTile: 0,
+      pageScrollsBy: 0,
+    });
+    expect(await cutOff("Notation")).toEqual([]);
+    await app.saveScreenshot(`${screenshots}/tile-faces-long-notation.png`);
+  });
+
+  it("shows a second board tab as the same tiles with its own game, and its engine analyses its own position", async () => {
+    await app.$("header").$("aria/New board").click();
+
+    // The first tab shows the same tiles, so the empty notation is what tells the new tab.
+    await expectWritten([]);
+    await expectTiles(arranged, app);
+    await expect(status(app)).toHaveText("Custom · 5 tiles");
+    await app.waitUntil(async () => (await analysisLines()).length === 2, {
+      timeoutMsg: "The engine tile of the second tab shows no analysis",
+    });
+    expect(await analysisLines()).toEqual([
+      ["+0.34", "1. e4 e5"],
+      ["+0.12", "1. d4 d5"],
+    ]);
+  });
+
+  it("shows the board and the set-up panel during Set up position, and the engine goes on afterwards without a new start", async () => {
+    const pid = enginePid();
+
+    await chooseBoardTool("Edit", "Set up position…", app);
+
+    await expect(app.$("main aside").$("aria/FEN")).toBeDisplayed();
+    await expect(
+      app.$("main > div > div > cg-board, main cg-board"),
+    ).toBeDisplayed();
+    expect(await tiles(app)).toEqual({});
+    await expect(
+      app.$('main aside section[aria-label="Engine analysis"]'),
+    ).not.toExist();
+
+    await app.$("main aside").$("aria/Cancel").click();
+
+    await expectTiles(arranged, app);
+    await app.waitUntil(async () => (await analysisLines()).length === 2, {
+      timeoutMsg: "The engine tile shows no analysis after the mode",
+    });
+    expect(enginePid()).toBe(pid);
+    await expectAlive(pid);
+    expect(commandsTo(pid).filter((line) => line === "uci")).toHaveLength(1);
+    expect(commandsTo(pid)).not.toContain("quit");
+  });
+
+  it("shows the board page of today again after Show as tiles, with the same game and the panes that were on", async () => {
+    await app
+      .$('header [role="tablist"] > :nth-last-child(2) [role="tab"]')
+      .click();
+    await expect(moves().$("[aria-current]")).toHaveText("Nb8");
+
+    await choose("View", "Show as tiles", app);
+
+    expect(await tiles(app)).toEqual({});
+    await expect(app.$("main aside ol [aria-current]")).toHaveText("Nb8");
+    await expect(app.$("main aside").$("aria/Comment")).toBeDisplayed();
+    await expect(
+      app.$('main aside section[aria-label="Engine analysis"]'),
+    ).not.toExist();
+    await title("View", app).click();
+    expect(await listed(app)).toEqual([
+      "Turn the board",
+      "---",
+      "Engines",
+      "Comments",
+      "Endgame tablebase",
+      "Databases",
+      "---",
+      "Show as tiles",
+    ]);
+    expect(
+      await menu(app)
+        .$$('[aria-checked="true"]')
+        .map((entry) => entry.getText()),
+    ).toEqual(["Comments"]);
+    await title("View", app).click();
+    await expect(menu(app)).not.toExist();
+  });
+});

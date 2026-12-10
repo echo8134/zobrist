@@ -77,3 +77,10 @@
   color: var(--text-color);
   font-weight: var(--recorded-values-weight);
 }
+
+@container tile (min-width: 0) {
+  .notationScroller {
+    margin-bottom: var(--tile-scroll-end);
+    padding: var(--tile-notation-padding);
+  }
+}
