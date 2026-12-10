@@ -10,7 +10,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::{Manager as _, Window};
 use ts_rs::TS;
-use zobrist_online::{LichessSignIn, SignInControl, SignInOutcome, revoke_grant};
+use zobrist_online::{
+    LichessSignIn, SignInControl, SignInOutcome, WITHDRAW_MANUALLY, revoke_grant,
+};
 
 use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
@@ -97,7 +99,6 @@ fn required_text<'de, D: serde::Deserializer<'de>>(field: D) -> Result<String, D
 }
 
 const DID_NOT_CONNECT: &str = "Lichess did not connect the account.";
-const WITHDRAW_MANUALLY: &str = "To withdraw the access, open Security in your Lichess account.";
 
 /// The single sign-in shared by all requests in this app instance.
 #[derive(Default)]

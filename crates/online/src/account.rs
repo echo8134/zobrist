@@ -11,6 +11,10 @@ use sha2::{Digest as _, Sha256};
 
 use super::{Endpoint, REQUEST_TIMEOUT, origin, read_response, request};
 
+/// Instructions for the player when Lichess grant withdrawal fails.
+pub const WITHDRAW_MANUALLY: &str =
+    "To withdraw the access, open Security in your Lichess account.";
+
 /// The identity and access returned together by Lichess. Rust alone handles the grant.
 pub struct LichessGrant {
     /// The stable Lichess account identifier.
@@ -226,8 +230,12 @@ impl LichessSignIn {
             username,
             token,
         };
-        store(&grant).inspect_err(|_| {
-            let _withdrawn = revoke_grant(&grant.token);
+        store(&grant).map_err(|error| {
+            if revoke_grant(&grant.token).is_ok() {
+                error
+            } else {
+                io::Error::new(error.kind(), format!("{error} {WITHDRAW_MANUALLY}"))
+            }
         })?;
         Ok(SignInOutcome::Connected)
     }
