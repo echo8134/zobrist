@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/echo8134/zobrist/compare/v0.3.0...v0.4.0) - 2026-12-10
+
+### Added
+
+- *(app)* start the engine with its pane and choose how many lines it shows ([#187](https://github.com/echo8134/zobrist/pull/187))
+- *(app)* show the notation, the engine and the other panes as tiles ([#198](https://github.com/echo8134/zobrist/pull/198))
+- *(app)* show a board tab as tiles with the real board in its tile ([#196](https://github.com/echo8134/zobrist/pull/196))
+- *(app)* arrange empty tiles on the new page Tiles ([#191](https://github.com/echo8134/zobrist/pull/191))
+- *(app)* right-click a move for its variation tools and its symbols ([#186](https://github.com/echo8134/zobrist/pull/186))
+- *(app)* switch on an empty pane for databases beside the board ([#185](https://github.com/echo8134/zobrist/pull/185))
+- *(app)* switch the panes beside the board on and off in View ([#181](https://github.com/echo8134/zobrist/pull/181))
+- *(app)* find every tool of the board page in the menus Game, Edit, and View ([#177](https://github.com/echo8134/zobrist/pull/177))
+
+### Fixed
+
+- *(app)* say how to withdraw the Lichess access when the account cannot be saved ([#210](https://github.com/echo8134/zobrist/pull/210))
+- *(app)* say how to withdraw the Lichess access when Connect stops halfway ([#203](https://github.com/echo8134/zobrist/pull/203))
+- *(app)* keep User and Settings in the icon bar when Home lists many recent files ([#208](https://github.com/echo8134/zobrist/pull/208))
+
 ## [0.3.0](https://github.com/echo8134/zobrist/compare/v0.2.0...v0.3.0) - 2026-12-07
 
 ### Added
