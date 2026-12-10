@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::{Manager as _, Window};
 use ts_rs::TS;
-use zobrist_online::{LichessSignIn, SignInControl, revoke_grant};
+use zobrist_online::{LichessSignIn, SignInControl, SignInOutcome, revoke_grant};
 
 use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
@@ -46,7 +46,7 @@ pub enum LichessRow {
     /// The player may connect again after reading this message.
     Refused {
         /// A message without any credentials.
-        message: &'static str,
+        message: String,
     },
 }
 
@@ -97,8 +97,7 @@ fn required_text<'de, D: serde::Deserializer<'de>>(field: D) -> Result<String, D
 }
 
 const DID_NOT_CONNECT: &str = "Lichess did not connect the account.";
-const WITHDRAW_MANUALLY: &str =
-    "Removed from this device. To withdraw the access, open Security in your Lichess account.";
+const WITHDRAW_MANUALLY: &str = "To withdraw the access, open Security in your Lichess account.";
 
 /// The single sign-in shared by all requests in this app instance.
 #[derive(Default)]
@@ -110,9 +109,9 @@ enum Activity {
     Idle,
     Running {
         control: SignInControl,
-        worker: JoinHandle<io::Result<bool>>,
+        worker: JoinHandle<io::Result<SignInOutcome>>,
     },
-    Notice(&'static str),
+    Notice(String),
 }
 
 impl AccountRequest {
@@ -184,12 +183,18 @@ impl AccountConnection {
                 return Ok(LichessRow::Waiting);
             }
             if let Activity::Running { worker, .. } = std::mem::take(&mut *activity) {
-                let connected = worker
+                let outcome = worker
                     .join()
                     .map_err(|_| io::Error::other(DID_NOT_CONNECT))??;
-                if !connected && !cancelling {
-                    *activity = Activity::Notice(DID_NOT_CONNECT);
-                }
+                *activity = match outcome {
+                    SignInOutcome::WithdrawManually => {
+                        Activity::Notice(format!("{DID_NOT_CONNECT} {WITHDRAW_MANUALLY}"))
+                    }
+                    SignInOutcome::NotConnected if !cancelling => {
+                        Activity::Notice(DID_NOT_CONNECT.to_owned())
+                    }
+                    SignInOutcome::Connected | SignInOutcome::NotConnected => Activity::Idle,
+                };
             }
         }
         let account = read(&directory.join("accounts.json"))?.lichess;
@@ -199,7 +204,7 @@ impl AccountConnection {
                 *activity = if revoke_grant(&account.token).is_ok() {
                     Activity::Idle
                 } else {
-                    Activity::Notice(WITHDRAW_MANUALLY)
+                    Activity::Notice(format!("Removed from this device. {WITHDRAW_MANUALLY}"))
                 };
             }
             (_, Some(account)) => {
@@ -232,8 +237,10 @@ impl AccountConnection {
             }
             (_, None) => {}
         }
-        Ok(if let Activity::Notice(message) = *activity {
-            LichessRow::Refused { message }
+        Ok(if let Activity::Notice(message) = &*activity {
+            LichessRow::Refused {
+                message: message.clone(),
+            }
         } else {
             LichessRow::NotConnected
         })

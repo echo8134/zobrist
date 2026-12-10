@@ -80,8 +80,11 @@ export type Tiles = {
   layout: MenuEntries;
   /** The layout and the number of tiles, as the menu row says them. */
   status: string;
-  /** Draws the tiles. A tile of a kind without content shows its name. */
-  layer: (contents: TileContents) => ReactNode;
+  /**
+   * Draws the tiles. A tile of a kind without content shows its name. A hidden layer keeps
+   * its tiles and their content alive and takes no room.
+   */
+  layer: (contents: TileContents, hidden: boolean) => ReactNode;
 };
 
 export function BoardPage({
@@ -161,6 +164,33 @@ export function BoardPage({
       onShapes={(shapes) => game.edit({ type: "SetShapes", ...shapes })}
     />
   );
+  // In a mode the board stands beside the panel of the mode, and the layer of the tiles is
+  // hidden. Only a face that keeps a running task stays in its tile, as it stays in the column.
+  const tileContents: TileContents = Object.fromEntries([
+    [
+      "Board",
+      {
+        content: panel === undefined && (
+          <div className={tileBoard}>
+            <div className={boardColumn}>{board}</div>
+          </div>
+        ),
+        controls: [{ ...tools.turn, icon: ArrowUpDown }],
+      },
+    ],
+    ...faces.map(({ name, beside }) => [
+      beside.tile.name,
+      {
+        content: (beside.keepAlive || panel === undefined) && (
+          <>
+            {name === "Notation" && <NotationTools groups={tools.notation} />}
+            <beside.view game={game} app={app} />
+          </>
+        ),
+        controls: [],
+      },
+    ]),
+  ]);
   // A layout effect, so that a key right after a new picture is drawn starts from that picture.
   // A plain effect runs later, and until then the key would start from the picture before.
   useLayoutEffect(() => {
@@ -228,23 +258,15 @@ export function BoardPage({
         copied={tools.copied}
         layout={tools.asTiles ? tiles.status : undefined}
       />
-      {tools.asTiles ? (
+      {tools.asTiles && (
         <>
           {exportMessage}
           {tab.gameData === "closed" && saveMessage}
           {openingMessage}
-          {tiles.layer({
-            Board: {
-              content: (
-                <div className={tileBoard}>
-                  <div className={boardColumn}>{board}</div>
-                </div>
-              ),
-              controls: [{ ...tools.turn, icon: ArrowUpDown }],
-            },
-          })}
         </>
-      ) : (
+      )}
+      {tiles.shown && tiles.layer(tileContents, panel !== undefined)}
+      {!tools.asTiles && (
         <>
           <div className={boardPart}>
             <div className={boardColumn}>
@@ -277,7 +299,8 @@ export function BoardPage({
                 onEditSetup={onEditSetup}
               />
             )}
-            {faces.filter(({ pane }) => pane?.checked !== false).map(face)}
+            {!tiles.shown &&
+              faces.filter(({ pane }) => pane?.checked !== false).map(face)}
             {panel === undefined && openingMessage}
           </aside>
         </>

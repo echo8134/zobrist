@@ -34,7 +34,8 @@ export async function startGameExports() {
     bearer: string | null;
     fields?: Record<string, string>;
   }[] = [];
-  let withdrawal = 204;
+  let withdrawal = "204";
+  let accountStatus = 200;
   let holdExchange = false;
   const server = createServer(async (request, response) => {
     if (request.method === "PUT" && request.url === "/hold-exchange") {
@@ -46,7 +47,8 @@ export async function startGameExports() {
     if (request.url === "/account-requests") {
       if (request.method === "PUT") {
         accountRequests.length = 0;
-        withdrawal = Number(await text(request));
+        accountStatus = Number(request.headers["x-account-status"] ?? 200);
+        withdrawal = await text(request);
         response.writeHead(204).end();
       } else {
         response.end(JSON.stringify(accountRequests));
@@ -69,11 +71,15 @@ export async function startGameExports() {
         accountRequests.push(record);
         if (bearer !== "Bearer fixture-only-grant")
           response.writeHead(401).end();
-        else if (method === "DELETE") response.writeHead(withdrawal).end();
-        else
-          response.end(
-            JSON.stringify({ id: "rookexample", username: "RookExample" }),
-          );
+        else if (method === "DELETE") {
+          if (withdrawal === "disconnect") response.destroy();
+          else response.writeHead(Number(withdrawal)).end();
+        } else
+          response
+            .writeHead(accountStatus)
+            .end(
+              JSON.stringify({ id: "rookexample", username: "RookExample" }),
+            );
       }
       return;
     }

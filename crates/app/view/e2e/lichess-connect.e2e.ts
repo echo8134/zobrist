@@ -287,6 +287,45 @@ describe("connecting a Lichess account", () => {
     );
   });
 
+  for (const [failure, accountStatus, withdrawal] of [
+    ["Lichess rate limits the account request", "429", "204"],
+    ["Lichess refuses the delete request", "503", "503"],
+    ["the connection drops during the delete request", "503", "disconnect"],
+  ] as const) {
+    it(`shows how to withdraw access when ${failure}`, async () => {
+      const records = new URL("/account-requests", exportOrigin());
+      await fetch(records, {
+        method: "PUT",
+        headers: { "x-account-status": accountStatus },
+        body: withdrawal,
+      });
+      await visitPage(
+        work,
+        "User",
+        async (app) => {
+          const url = await openBrowser(app, work);
+          await fetch(
+            `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+          );
+          const history = await (await fetch(records)).json();
+          if (!Array.isArray(history))
+            throw new Error("Missing fixture requests.");
+          expect(history.map((record) => [record.method, record.path])).toEqual(
+            [
+              ["POST", "/api/token"],
+              ["GET", "/api/account"],
+              ...(accountStatus === "429" ? [] : [["DELETE", "/api/token"]]),
+            ],
+          );
+          await expect(app.$('main [role="alert"]')).toHaveText(
+            "Lichess did not connect the account. To withdraw the access, open Security in your Lichess account.",
+          );
+        },
+        env(),
+      );
+    });
+  }
+
   it("preserves a file damaged during authorization and withdraws the unsaved grant once", async () => {
     const records = new URL("/account-requests", exportOrigin());
     await fetch(records, { method: "PUT", body: "503" });

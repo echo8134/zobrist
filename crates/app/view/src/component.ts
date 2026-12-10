@@ -29,10 +29,26 @@ export type Component = {
 );
 
 type Beside = {
-  /** The face beside the board. It lives while its board is shown and its pane is on. */
+  /**
+   * The face beside the board, which is also the content of a tile. It lives while its board
+   * is shown and its pane is on or its tile is open. A tile is a container with the name
+   * `tile`, so the stylesheet of a face asks that container for the rules of a tile and for
+   * the size of its box. The code of a face does not know where it stands.
+   */
   view: (props: { game: Game; app: App }) => ReactNode;
   /** In a mode, the board page removes the faces. A face that says this is only hidden, so its running task goes on. */
   keepAlive?: true;
+  /** The facts of the tiles that show the face. The frame builds a kind of tile from them. */
+  tile: {
+    /** The word for one tile: `Engine` for the component Engines. Unique among the components. */
+    name: string;
+    /** How many tiles of the kind may be open. Infinity leaves it to the limit of the page. */
+    limit: number;
+    /** The smallest size in pixels at which nothing of the face is cut off. */
+    minimum: { width: number; height: number };
+    /** Where the automatic layout puts the tile: under the board, or by the notation. */
+    zone: "Board" | "Notation";
+  };
 };
 type Page = { icon: LucideIcon; view: (props: { app: PageApp }) => ReactNode };
 

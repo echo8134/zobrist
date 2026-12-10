@@ -12,3 +12,17 @@
   display: flex;
   gap: var(--notation-tools-gap);
 }
+
+/* As the head of a tile the row leaves the corner to the controls of the tile, and in a
+   narrow tile it wraps group by group. */
+@container tile (min-width: 0) {
+  .notationTools {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: var(--notation-tools-gap);
+    height: auto;
+    min-height: var(--notation-tools-height);
+    padding: var(--tile-head-padding) var(--tile-corner-room)
+      var(--tile-head-padding) var(--tile-content-margin);
+  }
+}

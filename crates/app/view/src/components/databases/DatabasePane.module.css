@@ -14,3 +14,13 @@
   margin: var(--annotation-panel-gap) 0 0;
   color: var(--file-line-color);
 }
+
+@container tile (min-width: 0) {
+  .panel {
+    flex: 1;
+    min-height: 0;
+    padding: var(--tile-notation-padding);
+    border-top: none;
+    overflow-y: auto;
+  }
+}
