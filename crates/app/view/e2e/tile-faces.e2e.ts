@@ -95,6 +95,13 @@ describe("the faces in their tiles", () => {
         (move) => move.hasAttribute("aria-current") ? "[" + move.textContent + "]" : move.textContent,
       );`,
     );
+  /** The notation changes when Rust has answered, so it is right only after that answer. */
+  async function expectWritten(expected: string[]) {
+    await app
+      .waitUntil(async () => isDeepStrictEqual(await written(), expected))
+      .catch(() => undefined);
+    expect(await written()).toEqual(expected);
+  }
   async function playOnBoard(from: string, to: string, text: string) {
     const squares = app.$("main cg-board");
     const side = (await squares.getSize("width")) / 8;
@@ -103,7 +110,14 @@ describe("the faces in their tiles", () => {
         x: Math.round(("abcdefgh".indexOf(square.charAt(0)) - 3.5) * side),
         y: Math.round((4.5 - Number(square.charAt(1))) * side),
       });
-    await expect(moves().$("[aria-current]")).toHaveText(text);
+    // The mark of the current move goes to another button, and the button that carried it
+    // stays. So every look reads the notation anew.
+    const marked = async () =>
+      (await written()).filter((each) => each.startsWith("["));
+    await app
+      .waitUntil(async () => isDeepStrictEqual(await marked(), [`[${text}]`]))
+      .catch(() => undefined);
+    expect(await marked()).toEqual([`[${text}]`]);
   }
   const analysisLines = () =>
     tile("Engine", app)
@@ -268,6 +282,8 @@ describe("the faces in their tiles", () => {
       left.catch(failed);
     });
     await app.setWindowSize(1280, 800);
+    // The control takes a click only after the page has its list of engines.
+    await expect(app.$("main").$("aria/Add engine…")).toBeEnabled();
     await pick("Engine", engine, app);
     await expect(app.$("main li").$("span=Default")).toBeDisplayed();
     await app.$("header").$("aria/Collapse the icon bar").click();
@@ -424,7 +440,7 @@ describe("the faces in their tiles", () => {
     await tile("Comments", app).$("aria/Comment").setValue("good move");
     await tile("Comments", app).$("aria/Good move").click();
 
-    expect(await written()).toEqual(["e4", "[e5!]"]);
+    await expectWritten(["e4", "[e5!]"]);
     // The comment follows the move in the same step of the notation.
     await expect(moves().$("li:nth-child(2) > span + span")).toHaveText(
       "good move",
@@ -555,9 +571,10 @@ describe("the faces in their tiles", () => {
   it("shows a second board tab as the same tiles with its own game, and its engine analyses its own position", async () => {
     await app.$("header").$("aria/New board").click();
 
+    // The first tab shows the same tiles, so the empty notation is what tells the new tab.
+    await expectWritten([]);
     await expectTiles(arranged, app);
     await expect(status(app)).toHaveText("Custom · 5 tiles");
-    expect(await written()).toEqual([]);
     await app.waitUntil(async () => (await analysisLines()).length === 2, {
       timeoutMsg: "The engine tile of the second tab shows no analysis",
     });
