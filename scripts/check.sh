@@ -99,6 +99,7 @@ run scripts/check-generated.sh
 run cargo nextest run --workspace --all-features --locked --no-tests=pass
 # nextest does not run doc tests. The same features as the run above let both share one build.
 run cargo test --workspace --doc --all-features --locked
+run cargo --config net.offline=false update --dry-run
 run cargo deny --locked --all-features check
 run scripts/check-e2e.sh
 
