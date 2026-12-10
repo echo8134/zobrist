@@ -19,15 +19,17 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # An experiment that never merges: the job also times the window tests in several
-    # configurations after the gate, so it needs more than the 30 minutes of main.
+    # An experiment that never merges: the job also times the window tests several times
+    # after the gate, so it needs more than the 30 minutes of main.
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          # A key of its own keeps the experiment away from the caches of main.
-          cache-key: gate-time-experiments
+          # A key that never gets a cache. Every attempt of this job starts without a build
+          # cache, as a job does when nothing fits the lock, and saves none.
+          cache-key: gate-time-no-cache
+          cache-save-if: false
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-nextest@0.9.152,cargo-deny@0.22.3
@@ -44,23 +46,21 @@ jobs:
           apt_options=(-o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1)
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends libwebkit2gtk-4.1-dev libdbus-1-dev
+      # The gate with the test files in two runner processes, and nothing built before it.
       - run: scripts/check.sh --all
-      # The order of the configurations moves with the attempt, so that a rerun does not
-      # measure the same one first.
-      - name: Time the window tests in each configuration
+        env:
+          ZOBRIST_E2E_SHARDS: 2
+      - name: Time the window tests with two runner processes
         if: ${{ !cancelled() }}
         run: >
           scripts/measure/matrix.sh "$GITHUB_RUN_ATTEMPT"
-          2:original 3:original 2:original 2:original
-          3:original 2:original 2:original
+          2:original 2:original 2:original 2:original
+          2:original 2:original 2:original 2:original
       # Each step below runs the whole gate again, from the state that a new job starts in,
-      # with the test files in several runner processes. The gate keeps its own time limit.
+      # with the test files in two runner processes. The gate keeps its own time limit.
       - name: Gate with two runner processes
         if: ${{ !cancelled() }}
         run: scripts/measure/fresh-gate.sh original 2
-      - name: Gate with three runner processes
-        if: ${{ !cancelled() }}
-        run: scripts/measure/fresh-gate.sh original 3
       - name: Gate with two runner processes, once more
         if: ${{ !cancelled() }}
         run: scripts/measure/fresh-gate.sh original 2
