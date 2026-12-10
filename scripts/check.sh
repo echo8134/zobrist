@@ -27,7 +27,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 
 # Without --all, skip the run when no file that the gate checks differs from HEAD. That keeps
 # the Stop hook cheap. It also means that the hook never checks a commit, so CI runs --all.
-paths=('*.rs' '*.toml' '*.md' 'Cargo.lock' 'scripts/*' 'crates/app/*')
+paths=('*.rs' '*.toml' '*.md' 'Cargo.lock' '.github/workflows/ci.yml' 'scripts/*' 'crates/app/*')
 if [ "${1:-}" != "--all" ]; then
   if git rev-parse --verify --quiet HEAD >/dev/null \
     && git diff --quiet HEAD -- "${paths[@]}" \
@@ -43,8 +43,21 @@ need() {
   echo "check.sh: $1 is missing. $2" >&2
   exit 2
 }
-need cargo-nextest "Install with: cargo install --locked cargo-nextest"
-need cargo-deny "Install with: cargo install --locked cargo-deny"
+workflow=.github/workflows/ci.yml
+for tool in cargo-nextest cargo-deny; do
+  pinned_version=$(sed -nE "/^[[:space:]]*tool:/s/.*[ ,]${tool}@([^,[:space:]]+).*/\1/p" "$workflow")
+  if [ -z "$pinned_version" ]; then
+    echo "check.sh: Pin $tool as $tool@VERSION on the tool line in $workflow." >&2
+    exit 2
+  fi
+  install_hint="Install with: cargo install --locked $tool --version $pinned_version"
+  need "$tool" "$install_hint"
+  active_version=$(cargo "${tool#cargo-}" --version | awk 'NR == 1 {print $2}')
+  if [ "$active_version" != "$pinned_version" ]; then
+    echo "check.sh: $tool $active_version is active. $workflow pins $pinned_version. $install_hint" >&2
+    exit 2
+  fi
+done
 need python3 "Install Python 3 with the system package manager"
 need jq "Install it with the system package manager"
 pinned_node_version=$(jq --raw-output .engines.node "$view/package.json")
