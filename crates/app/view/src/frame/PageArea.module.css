@@ -1,5 +1,6 @@
 .area {
   grid-area: area;
+  overflow: auto;
   padding: var(--area-padding);
 }
 
