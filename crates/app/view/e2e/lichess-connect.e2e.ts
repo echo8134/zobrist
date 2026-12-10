@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -9,12 +10,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
-import { exportOrigin } from "./game-export";
+import { exportOrigin, replyWith } from "./game-export";
 
 const pictures = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -326,39 +328,99 @@ describe("connecting a Lichess account", () => {
     });
   }
 
-  it("preserves a file damaged during authorization and withdraws the unsaved grant once", async () => {
-    const records = new URL("/account-requests", exportOrigin());
-    await fetch(records, { method: "PUT", body: "503" });
-    await visitPage(
-      work,
-      "User",
-      async (app) => {
-        const url = await openBrowser(app, work);
-        const accounts = join(directory(work), "accounts.json");
-        writeFileSync(accounts, "{damaged");
-        const result = await fetch(
-          `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
-        );
-        expect(await result.text()).toBe(
-          "Lichess did not connect the account.",
-        );
-        await expect(app.$('main [role="alert"]')).toHaveText(
-          `Could not read the account list at ${accounts}. Your PGN files and online accounts are untouched. Restore the list from a backup or move it aside, then reopen User.`,
-        );
-        expect(readFileSync(accounts, "utf8")).toBe("{damaged");
-        const history = await (await fetch(records)).json();
-        if (!Array.isArray(history))
-          throw new Error("Missing fixture requests.");
-        expect(history.map((record) => [record.method, record.path])).toEqual([
-          ["POST", "/api/token"],
-          ["GET", "/api/account"],
-          ["DELETE", "/api/token"],
-        ]);
-        expect(history[2]?.bearer === `Bearer ${fixtureToken}`).toBe(true);
-      },
-      env(),
-    );
-  });
+  for (const [name, withdrawal] of [
+    [
+      "preserves a file damaged during authorization and withdraws the unsaved grant once",
+      "503",
+    ],
+    [
+      "explains how to withdraw the unsaved grant when the connection drops",
+      "disconnect",
+    ],
+    [
+      "explains how to withdraw the unsaved grant during a request pause",
+      "paused",
+    ],
+    [
+      "shows only the account list error after withdrawing the unsaved grant",
+      "204",
+    ],
+  ] as const) {
+    it(name, async () => {
+      const records = new URL("/account-requests", exportOrigin());
+      await fetch(records, {
+        method: "PUT",
+        body: withdrawal === "paused" ? "204" : withdrawal,
+      });
+      await visitPage(
+        work,
+        "User",
+        async (app) => {
+          const url = await openBrowser(app, work);
+          const accounts = join(directory(work), "accounts.json");
+          writeFileSync(accounts, "{damaged");
+          await using lock =
+            withdrawal === "paused"
+              ? await open(join(directory(work), "accounts.lock"), "a")
+              : null;
+          if (lock) {
+            // Hold the save until a game request has put the shared client into cooldown.
+            execFileSync("flock", ["--exclusive", "--nonblock", "3"], {
+              stdio: ["ignore", "ignore", "pipe", lock.fd],
+            });
+          }
+          const callback = fetch(
+            `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+          );
+          if (lock) {
+            await app.waitUntil(async () => {
+              const history = await (await fetch(records)).json();
+              return (
+                Array.isArray(history) &&
+                history.at(-1)?.path === "/api/account"
+              );
+            });
+            await replyWith(429);
+            expect(
+              await app.execute(
+                'return window.__TAURI_INTERNALS__.invoke("answer", {request:{type:"OpenGameLink",link:"https://lichess.org/Ab12Cd34"}})',
+              ),
+            ).toEqual({
+              type: "OpenGameLink",
+              answer: {
+                type: "Refused",
+                reason: "Too many requests. Try again later.",
+              },
+            });
+            await lock.close();
+          }
+          expect(await (await callback).text()).toBe(
+            "Lichess did not connect the account.",
+          );
+          expect(readFileSync(accounts, "utf8")).toBe("{damaged");
+          const history = await (await fetch(records)).json();
+          if (!Array.isArray(history))
+            throw new Error("Missing fixture requests.");
+          expect(history.map((record) => [record.method, record.path])).toEqual(
+            [
+              ["POST", "/api/token"],
+              ["GET", "/api/account"],
+              ...(withdrawal === "paused" ? [] : [["DELETE", "/api/token"]]),
+            ],
+          );
+          if (withdrawal !== "paused")
+            expect(history[2]?.bearer === `Bearer ${fixtureToken}`).toBe(true);
+          const storageError = `Could not read the account list at ${accounts}. Your PGN files and online accounts are untouched. Restore the list from a backup or move it aside, then reopen User.`;
+          await expect(app.$('main [role="alert"]')).toHaveText(
+            withdrawal === "204"
+              ? storageError
+              : `${storageError} To withdraw the access, open Security in your Lichess account.`,
+          );
+        },
+        env(),
+      );
+    });
+  }
 
   it("ignores an old name, declines a wrong state, cancels and forgets a grant even if withdrawal fails", async () => {
     mkdirSync(directory(work), { recursive: true });
