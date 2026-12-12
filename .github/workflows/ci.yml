@@ -19,10 +19,17 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # An experiment that never merges: the job also times the window tests several times
+    # after the gate, so it needs more than the 30 minutes of main.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          # A key that never gets a cache. Every attempt of this job starts without a build
+          # cache, as a job does when nothing fits the lock, and saves none.
+          cache-key: gate-time-no-cache
+          cache-save-if: false
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-nextest@0.9.152,cargo-deny@0.22.3
@@ -39,25 +46,21 @@ jobs:
           apt_options=(-o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1)
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends libwebkit2gtk-4.1-dev libdbus-1-dev
+      # The gate with the test files in two runner processes, and nothing built before it.
       - run: scripts/check.sh --all
-
-  cross-check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: crates/app/view/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: crates/app/view/package.json
-      # zobrist-app embeds the built view when it compiles.
-      - run: pnpm --dir crates/app/view install --frozen-lockfile
-      - run: pnpm --dir crates/app/view build
-      - run: cargo check --workspace --all-targets --locked
+        env:
+          ZOBRIST_E2E_SHARDS: 2
+      - name: Time the window tests with two runner processes
+        if: ${{ !cancelled() }}
+        run: >
+          scripts/measure/matrix.sh "$GITHUB_RUN_ATTEMPT"
+          2:original 2:original 2:original 2:original
+          2:original 2:original 2:original 2:original
+      # Each step below runs the whole gate again, from the state that a new job starts in,
+      # with the test files in two runner processes. The gate keeps its own time limit.
+      - name: Gate with two runner processes
+        if: ${{ !cancelled() }}
+        run: scripts/measure/fresh-gate.sh original 2
+      - name: Gate with two runner processes, once more
+        if: ${{ !cancelled() }}
+        run: scripts/measure/fresh-gate.sh original 2

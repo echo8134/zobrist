@@ -6,6 +6,16 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 
 cargo build -p zobrist-app -p zobrist-cli --features webdriver --locked || exit 1
 
+# An experiment that never merges. ZOBRIST_E2E_SHARDS above 1 runs the test files in that many
+# runner processes at once, each with a display of its own, and prints their logs at the end.
+if [ "${ZOBRIST_E2E_SHARDS:-1}" -gt 1 ]; then
+  rm -rf target/measure/gate
+  scripts/check-e2e-measured.sh "$ZOBRIST_E2E_SHARDS" target/measure/gate
+  status=$?
+  cat target/measure/gate/shard-*.log
+  exit "$status"
+fi
+
 # The tag names the content of the Dockerfile, so the image is built again only when that changes.
 image="zobrist-display:$(sha256sum scripts/display.Dockerfile | cut -c 1-12)"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
