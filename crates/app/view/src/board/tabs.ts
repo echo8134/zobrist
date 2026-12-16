@@ -1,4 +1,9 @@
-import { type BoardPlace, type Game, sameBoardPlace } from "../component";
+import {
+  type BoardPlace,
+  type Game,
+  type GameSequence,
+  sameBoardPlace,
+} from "../component";
 import type { PageName } from "../components/list";
 import type { ChangedGameFile } from "../generated/ChangedGameFile";
 import type { EditableTag } from "../generated/EditableTag";
@@ -36,6 +41,10 @@ export type PositionPanelState = (
 export type Tab = {
   game: number;
   picture: GamePicture;
+  sequence?: GameSequence | undefined;
+  fromDocument?: string | undefined;
+  /** Only untouched copies can be replaced while browsing. */
+  keepCopy?: boolean;
   bottomSide: Side;
   panel?: PositionPanelState | undefined;
   openingProblem?: string | null | undefined;
@@ -45,10 +54,20 @@ export type Tab = {
   saveWarning?: string | undefined;
 };
 
+export type DocumentTab = { path: string; title: string; page: PageName };
+export type TabKey = number | string;
+type Split = readonly [number, TabKey] | readonly [TabKey, number];
+
 export type Shown = {
+  documents?: readonly DocumentTab[];
+  documentPath?: string | undefined;
   tabs: readonly Tab[];
   page: PageName;
   shownTab: Tab["game"] | undefined;
+  /** A component page hides both games without changing which half the player was using. */
+  awayFrom?: number | undefined;
+  /** Game numbers or a document path beside a game. Only the selected tab gets shortcuts. */
+  split?: Split | undefined;
   /** The tab that asks whether to close it with the changes of its game. */
   asksToClose?: Tab["game"];
 };
@@ -64,10 +83,20 @@ export type Change =
       type: "openTab";
       game: number;
       picture: GamePicture;
+      sequence?: GameSequence | undefined;
+      source?: object | undefined;
+      /** A face can finish opening a game after the player moved to another board. */
+      origin?: number;
+      background?: boolean;
+      replace?: number;
+      fromDocument?: string;
       openingProblem?: string | null;
     }
   | { type: "setPanel"; game: number; panel: PositionPanelState | undefined }
   | { type: "showTab"; game: number }
+  | { type: "toggleSplit" }
+  | { type: "placeTab"; game: number; side: 0 | 1 }
+  | { type: "placeDocument"; path: string; side: 0 | 1 }
   | { type: "turnBoard"; game: number }
   | { type: "setGameData"; game: number; gameData: Tab["gameData"] }
   | {
@@ -83,7 +112,16 @@ export type Change =
   | { type: "askToClose"; game: number }
   | { type: "keepTab" }
   | { type: "closeTab"; game: number }
+  | { type: "openDocument"; document: DocumentTab; background?: boolean }
+  | { type: "closeDocument"; path: string }
   | { type: "showPage"; page: PageName };
+
+export function tabOrigin(
+  shown: Shown,
+  change: Extract<Change, { type: "openTab" }>,
+) {
+  return change.replace ?? change.origin ?? shown.shownTab ?? shown.awayFrom;
+}
 
 function newTab({ game, picture }: Pick<Tab, "game" | "picture">): Tab {
   return { game, picture, bottomSide: "white", gameData: "closed" };
@@ -100,10 +138,54 @@ function withChangedTab(
   };
 }
 
+export function activeSplit({ split, shownTab, documentPath }: Shown) {
+  const active = shownTab ?? documentPath;
+  return split?.some((key) => key === active) ? split : undefined;
+}
+
+/** Dropping one half on the other swaps the pair. A list always needs a board beside it. */
+export function splitFor(
+  shown: Shown,
+  key: TabKey,
+  side: 0 | 1,
+): Split | undefined {
+  const split = activeSplit(shown);
+  const opposite = split
+    ? split[side === 0 ? 1 : 0]
+    : (shown.shownTab ?? shown.documentPath);
+  const other =
+    opposite !== key &&
+    !(typeof key === "string" && typeof opposite === "string")
+      ? opposite
+      : split?.[side];
+  if (typeof other === "number" && other !== key)
+    return side === 0 ? [key, other] : [other, key];
+  if (typeof key === "number" && typeof other === "string")
+    return side === 0 ? [key, other] : [other, key];
+  const board = shown.tabs.find((tab) => tab.game !== key)?.game;
+  if (board !== undefined) return side === 0 ? [key, board] : [board, key];
+  const document = shown.documents?.at(-1);
+  if (document && typeof key === "number")
+    return side === 0 ? [key, document.path] : [document.path, key];
+  return undefined;
+}
+
 function selectTab(shown: Shown, game: number | undefined): Shown {
+  const { split } = shown;
+  const previous = shown.shownTab ?? shown.awayFrom;
+  if (game !== undefined && split && !split.some((key) => key === game)) {
+    const replaceLeft =
+      typeof split[1] === "string" ||
+      (typeof split[0] === "number" && previous === split[0]);
+    shown = {
+      ...shown,
+      split: replaceLeft ? [game, split[1]] : [split[0], game],
+    };
+  }
   return {
     ...shown,
     shownTab: game,
+    awayFrom: split && game === undefined ? previous : undefined,
     tabs: shown.tabs.map((tab) =>
       tab.game === shown.shownTab &&
       tab.game !== game &&
@@ -124,6 +206,11 @@ function withoutQuestionOf(shown: Shown, game: number | undefined): Shown {
 }
 
 export function apply(shown: Shown, change: Change): Shown {
+  if (change.type === "drawPicture" || change.type === "drawPlace") {
+    const current = shown.tabs.find((tab) => tab.game === change.game);
+    if (current && current.picture.editRevision > change.picture.editRevision)
+      return shown;
+  }
   switch (change.type) {
     case "RestoreBoards":
       return {
@@ -132,16 +219,38 @@ export function apply(shown: Shown, change: Change): Shown {
         page: "Home",
       };
     case "openTab": {
-      const selected = selectTab(shown, change.game);
+      const selected =
+        change.background ||
+        (change.fromDocument !== undefined &&
+          (shown.shownTab !== undefined ||
+            change.fromDocument !== shown.documentPath)) ||
+        (change.origin !== undefined && change.origin !== shown.shownTab)
+          ? shown
+          : selectTab(shown, change.game);
       // Rust answers a game of a file that is open already with that open game.
       if (selected.tabs.some((tab) => tab.game === change.game))
         return selected;
+      const opened = {
+        ...newTab(change),
+        openingProblem: change.openingProblem,
+        sequence: change.sequence,
+        fromDocument:
+          change.fromDocument ??
+          shown.tabs.find((t) => t.game === change.replace)?.fromDocument,
+      };
+      if (change.replace !== undefined) {
+        return {
+          ...selected,
+          tabs: selected.tabs.map((tab) =>
+            tab.game === change.replace
+              ? { ...opened, bottomSide: tab.bottomSide }
+              : tab,
+          ),
+        };
+      }
       return {
         ...selected,
-        tabs: [
-          ...selected.tabs,
-          { ...newTab(change), openingProblem: change.openingProblem },
-        ],
+        tabs: [...selected.tabs, opened],
       };
     }
     case "setPanel":
@@ -151,6 +260,41 @@ export function apply(shown: Shown, change: Change): Shown {
       }));
     case "showTab":
       return selectTab(shown, change.game);
+    case "toggleSplit": {
+      if (activeSplit(shown))
+        return { ...shown, split: undefined, awayFrom: undefined };
+      const { tabs, shownTab } = shown;
+      if (shownTab === undefined) {
+        const board =
+          tabs.find((tab) => tab.fromDocument === shown.documentPath) ??
+          tabs.at(-1);
+        if (!board || !shown.documentPath) return shown;
+        return { ...shown, split: [shown.documentPath, board.game] };
+      }
+      const index = tabs.findIndex(({ game }) => game === shownTab);
+      const next = tabs[index + 1] ?? tabs[index - 1];
+      if (!next) return { ...shown, split: splitFor(shown, shownTab, 1) };
+      return {
+        ...shown,
+        split: tabs[index + 1] ? [shownTab, next.game] : [next.game, shownTab],
+      };
+    }
+    case "placeTab":
+    case "placeDocument": {
+      const key = change.type === "placeTab" ? change.game : change.path;
+      const split = splitFor(shown, key, change.side);
+      if (!split) return shown;
+      if (typeof key === "number") {
+        if (!shown.tabs.some((tab) => tab.game === key)) return shown;
+        return { ...selectTab(shown, key), split };
+      }
+      const document = shown.documents?.find((item) => item.path === key);
+      if (!document) return shown;
+      return selectTab(
+        { ...shown, split, page: document.page, documentPath: key },
+        undefined,
+      );
+    }
     case "setGameData":
       return withChangedTab(shown, change.game, (tab) => ({
         ...tab,
@@ -171,6 +315,7 @@ export function apply(shown: Shown, change: Change): Shown {
         change.game,
         ({ refusedSave: _, ...tab }) => ({
           ...tab,
+          ...(tab.sequence && { keepCopy: true }),
           picture: change.picture,
           saveWarning: change.saveWarning,
         }),
@@ -212,23 +357,143 @@ export function apply(shown: Shown, change: Change): Shown {
       const place = shown.tabs.findIndex((tab) => tab.game === change.game);
       const tabAtRight = shown.tabs[place + 1];
       const tabAtLeft = shown.tabs[place - 1];
+      const other = shown.split?.some((key) => key === change.game)
+        ? shown.split.find((game) => game !== change.game)
+        : undefined;
+      const origin =
+        shown.shownTab === change.game && typeof other !== "number"
+          ? shown.documents?.find(
+              (d) => d.path === (other ?? shown.tabs[place]?.fromDocument),
+            )
+          : undefined;
       return {
         ...withoutQuestionOf(shown, change.game),
+        ...(origin && { page: origin.page, documentPath: origin.path }),
+        split: other === undefined ? shown.split : undefined,
+        awayFrom: other === undefined ? shown.awayFrom : undefined,
         tabs: shown.tabs.filter((tab) => tab.game !== change.game),
         shownTab:
           shown.shownTab === change.game
-            ? (tabAtRight ?? tabAtLeft)?.game
+            ? origin
+              ? undefined
+              : typeof other === "number"
+                ? other
+                : (tabAtRight ?? tabAtLeft)?.game
             : shown.shownTab,
       };
     }
+    case "openDocument": {
+      const current = shown.documents ?? [];
+      const { document } = change;
+      const documents = current.some((d) => d.path === document.path)
+        ? current.map((d) => (d.path === document.path ? document : d))
+        : [...current, document];
+      if (change.background) return { ...shown, documents };
+      const { split } = shown;
+      return selectTab(
+        {
+          ...shown,
+          split:
+            split &&
+            typeof split[0] === "string" &&
+            typeof split[1] === "number"
+              ? [document.path, split[1]]
+              : split &&
+                  typeof split[1] === "string" &&
+                  typeof split[0] === "number"
+                ? [split[0], document.path]
+                : split,
+          documents,
+          page: document.page,
+          documentPath: document.path,
+        },
+        undefined,
+      );
+    }
+    case "closeDocument": {
+      const documents = (shown.documents ?? []).filter(
+        (d) => d.path !== change.path,
+      );
+      const paired = shown.split?.some((key) => key === change.path);
+      const board = paired
+        ? shown.split?.find((key) => typeof key === "number")
+        : undefined;
+      const remaining = paired
+        ? { ...shown, documents, split: undefined, awayFrom: undefined }
+        : { ...shown, documents };
+      if (shown.documentPath !== change.path) return remaining;
+      return {
+        ...remaining,
+        page: "Home",
+        documentPath: undefined,
+        shownTab: shown.shownTab ?? board,
+      };
+    }
     case "showPage":
-      return selectTab({ ...shown, page: change.page }, undefined);
+      return selectTab(
+        { ...shown, page: change.page, documentPath: undefined },
+        undefined,
+      );
   }
 }
 
 export async function openTab(change: (change: Change) => void) {
   const { game, picture } = await ask({ type: "NewGame" });
   change({ type: "openTab", game, picture });
+  return { game, picture };
+}
+
+export async function browseGames(
+  game: number,
+  direction: -1 | 1,
+  now: (game: number) => Tab | undefined,
+  selected: () => number | undefined,
+  change: (change: Change) => void,
+  signal?: AbortSignal,
+  protectCopy?: () => boolean,
+) {
+  const sequence = now(game)?.sequence;
+  if (!sequence || selected() !== game) return;
+  const position = sequence.position + direction;
+  if (position < 1 || position > sequence.total) return;
+  const opened = await sequence.open(position);
+  // Chessground delivers a completed move on the next timer turn.
+  await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  // An edit can have started while a large database was being read.
+  let pending = answersOnTheirWay(game);
+  while (pending) {
+    await pending;
+    pending = answersOnTheirWay(game);
+  }
+  const tab = now(game);
+  if (
+    signal?.aborted ||
+    selected() !== game ||
+    !tab ||
+    tab.sequence !== sequence ||
+    tab.panel ||
+    tab.gameData !== "closed"
+  ) {
+    await ask({ type: "CloseGame", game: opened.game });
+    return;
+  }
+  const next = {
+    game: opened.game,
+    picture: opened.picture,
+    sequence: { ...sequence, position },
+  };
+  if (
+    protectCopy?.() ||
+    tab.keepCopy ||
+    tab.picture.file ||
+    tab.picture.canUndo ||
+    tab.picture.canRedo
+  ) {
+    change({ type: "openTab", ...next });
+  } else {
+    change({ type: "openTab", ...next, replace: game });
+    await ask({ type: "CloseGame", game });
+  }
 }
 
 /** The game of a tab, as one render of the board page sees it. */
@@ -276,22 +541,46 @@ export function toolForKey({
   return letter === "y" && !shiftKey ? "Redo" : undefined;
 }
 
-function lineThatHolds(
-  place: readonly number[],
-  line: readonly NotationMove[],
-): readonly NotationMove[] | undefined {
-  for (const move of line) {
-    if (move.place.join() === place.join()) {
-      return line;
-    }
-    for (const variation of move.variations) {
-      const found = lineThatHolds(place, variation);
-      if (found !== undefined) {
-        return found;
-      }
+// A reply can have its own alternative at the same ply. Rust gives each
+// of these lines a distinct place, regardless of the parentheses in the PGN.
+function alternativeLines(move: NotationMove): NotationMove[][] {
+  return move.variations.flatMap((line) => {
+    const first = line[0];
+    return first ? [line, ...alternativeLines(first)] : [];
+  });
+}
+
+function lineAtPlace({
+  place,
+  notation,
+}: Pick<GamePicture, "place" | "notation">) {
+  let line = notation;
+  let next = 0;
+  for (const choice of place) {
+    const move = line[next];
+    if (!move) return;
+    if (choice === 0) {
+      next++;
+    } else {
+      const branch = alternativeLines(move).find(
+        (candidate) => candidate[0]?.place.at(-1) === choice,
+      );
+      if (!branch) return;
+      line = branch;
+      next = 1;
     }
   }
-  return undefined;
+  return { line, next };
+}
+
+export function continuations(
+  picture: Pick<GamePicture, "place" | "notation">,
+) {
+  const position = lineAtPlace(picture);
+  const move = position?.line[position.next];
+  return move
+    ? [move, ...alternativeLines(move).flatMap((branch) => branch.slice(0, 1))]
+    : [];
 }
 
 export function placeToAskFor(
@@ -305,11 +594,8 @@ export function placeToAskFor(
       return [...place, 0];
     case "Home":
       return [];
-    case "End": {
-      const line =
-        place.length === 0 ? notation : lineThatHolds(place, notation);
-      return line?.at(-1)?.place ?? place;
-    }
+    case "End":
+      return lineAtPlace({ place, notation })?.line.at(-1)?.place ?? place;
     default:
       return undefined;
   }
@@ -327,6 +613,14 @@ export async function setTag(game: Game, tag: EditableTag, text: string) {
 }
 
 export type SaveTool = "Save" | "SaveAsNewGame" | "ConfirmSave";
+
+export function canSave(picture: GamePicture, tool: SaveTool) {
+  return (
+    picture.unsaved ||
+    picture.canSaveCopy ||
+    (tool !== "Save" && picture.file !== null)
+  );
+}
 
 /**
  * Saves the game of a tab. Save writes a game from a file back into its place. A game without
@@ -350,11 +644,10 @@ export async function save(
   }
   const tab = tabNow(game);
   const picture = tab?.picture;
-  // A game without a file and without changes is empty, and nothing saves it.
   if (
     picture === undefined ||
     (tool === "ConfirmSave" && tab?.gameData !== "openToSave") ||
-    (!picture.unsaved && (tool === "Save" || picture.file === null))
+    !canSave(picture, tool)
   ) {
     return false;
   }
@@ -391,7 +684,7 @@ export async function save(
 const refusedSaves: Record<GameFileRefusal, string> = {
   cannotRead: "The file cannot be read.",
   noSuchGame: "The file has no game with this number.",
-  noFile: "Open a file on the page Files first.",
+  noFile: "Open a PGN in Files first.",
   fileChanged:
     "The file changed since this game was opened. Save it as a new game.",
   changeInProgress: "Another change to this file is still running. Try again.",
@@ -415,19 +708,24 @@ export function closeTab(game: number, change: (change: Change) => void) {
  * Closes the tab of a game without changes. A tab whose game has changes asks first. A change
  * that the player made right before counts, also while its answer is still on its way.
  */
-export function closeOrAsk(
+export async function closeOrAsk(
   game: number,
   tabNow: (game: number) => Tab | undefined,
   change: (change: Change) => void,
+  hasDraft?: () => boolean,
 ) {
-  const decide = () => {
-    const unsaved = tabNow(game)?.picture.unsaved;
-    if (unsaved === true) {
-      change({ type: "askToClose", game });
-    } else if (unsaved === false) {
-      closeTab(game, change);
-    }
-  };
-  // Without an answer on its way the tab closes in the same moment, as a click expects.
-  return answersOnTheirWay(game)?.then(decide) ?? decide();
+  // A copy may still look clean until Chessground delivers the completed move.
+  if (tabNow(game)?.picture.canSaveCopy)
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  let pending = answersOnTheirWay(game);
+  while (pending) {
+    await pending;
+    pending = answersOnTheirWay(game);
+  }
+  const unsaved = tabNow(game)?.picture.unsaved;
+  if (unsaved === true || (unsaved === false && hasDraft?.())) {
+    change({ type: "askToClose", game });
+  } else if (unsaved === false) {
+    closeTab(game, change);
+  }
 }

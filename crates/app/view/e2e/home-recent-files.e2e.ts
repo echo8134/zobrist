@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { withDesktopApp } from "./desktop-session";
-import { pick } from "./file-picker";
+import { answerNextPicker, pick } from "./file-picker";
+import { documentTab, showBoardActions } from "./library";
 import { expectRecent, recent } from "./recent-files";
 
 const screenshots = fileURLToPath(
@@ -18,15 +19,70 @@ const screenshots = fileURLToPath(
 );
 const game = '[White "Ada"]\n[Black "Bo"]\n[Result "1-0"]\n\n1. e4 1-0\n';
 const selection = (app: WebdriverIO.Browser) =>
-  app.$('main section[aria-label="Selection"]');
-const choosePage = (app: WebdriverIO.Browser, page: "Home" | "Files") =>
-  app.$("nav").$(`aria/${page}`).click();
+  app.$('main:not([hidden]) section[aria-label="Selection"]');
+async function showRecentFiles(app: WebdriverIO.Browser) {
+  await app.$("nav").$("aria/Files").click();
+  await showBoardActions(app);
+}
 
-describe("recent PGN files on Home", () => {
-  it("keeps User and Settings in the window while long Home and Files lists scroll", async () => {
+describe("recent PGN files in Files", () => {
+  it("opens a PGN directly from Files and leaves it in place on cancellation", async () => {
+    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
+    const path = join(work.path, "Local.pgn");
+    writeFileSync(path, game);
+    await withDesktopApp(join(work.path, "data"), async (app) => {
+      await showBoardActions(app);
+      await answerNextPicker("PickPgnPath", null, app);
+      await app.$("main:not([hidden])").$("button=Open folder…").click();
+      await app.waitUntil(async () =>
+        app.execute("return window.pickerRequest?.choice === 'Folder'"),
+      );
+      await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
+      await pick("File", path, app);
+      await expect(selection(app).$("h1")).toHaveText("Local.pgn");
+      await expect(selection(app).$("td=Ada")).toBeDisplayed();
+      await showRecentFiles(app);
+      await expectRecent(app, [path]);
+      await recent(app).$(`button[title="${path}"]`).click();
+      await expect(selection(app).$(`p=${path}`)).toBeDisplayed();
+    });
+  });
+
+  it("opens a pasted game once and resumes it after starting a separate position", async () => {
+    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
+    await withDesktopApp(join(work.path, "data"), async (app) => {
+      const tabs = () => app.$$('header [role="tab"][data-board-tab]');
+      const selected = () => app.$('header [aria-selected="true"]');
+      await showBoardActions(app);
+      await app.$("main:not([hidden])").$("button=Paste PGN…").click();
+      await app.$("main:not([hidden])").$("aria/PGN text").setValue(game);
+      await app.$("main:not([hidden])").$("button=Open as new game").click();
+      await expect(selected()).toHaveText("Ada - Bo");
+      await expect(tabs()).toBeElementsArrayOfSize(1);
+      await showRecentFiles(app);
+      await app.$("main:not([hidden])").$("button=Set up position…").click();
+      await expect(app.$("main:not([hidden])").$("aria/FEN")).toHaveValue(
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      );
+      await expect(tabs()).toBeElementsArrayOfSize(2);
+      await showRecentFiles(app);
+      const boards = app.$(
+        'main:not([hidden]) section[aria-label="Open boards"]',
+      );
+      await expect(boards.$$("button")).toBeElementsArrayOfSize(2);
+      await boards.$("li:first-child button").click();
+      await expect(selected()).toHaveText("Ada - Bo");
+      await showRecentFiles(app);
+      await app.$("main:not([hidden])").$("button=New board").click();
+      await expect(selected()).toHaveText("New game");
+      await expect(tabs()).toBeElementsArrayOfSize(3);
+    });
+  });
+
+  it("keeps User and Settings in the window while long file and game lists scroll", async () => {
     using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
     const data = join(work.path, "data");
-    const directory = join(data, "io.github.echo8134.zobrist");
+    const directory = join(data, "io.github.echo8134.zobrist.nightly");
     mkdirSync(directory, { recursive: true });
     const folder = join(
       work.path,
@@ -43,10 +99,11 @@ describe("recent PGN files on Home", () => {
 
     await withDesktopApp(data, async (app) => {
       await app.setWindowSize(1280, 800);
+      await showBoardActions(app);
       const scrollList = (lastItem: string) =>
         app.execute(
           `
-          const page = document.querySelector("main");
+          const page = document.querySelector("main:not([hidden])");
           const last = page.querySelector(arguments[0]);
           const inside = element => {
             const rect = element.getBoundingClientRect();
@@ -57,7 +114,7 @@ describe("recent PGN files on Home", () => {
           const user = inside(document.querySelector('nav [aria-label="User"]'));
           const settings = inside(document.querySelector('nav [aria-label="Settings"]'));
           const lastInitiallyVisible = inside(last);
-          page.scrollTop = page.scrollHeight;
+          last.scrollIntoView({block:"end"});
           const lastVisibleAfterPageScroll = inside(last);
           window.scrollTo(0, document.documentElement.scrollHeight);
           return { user, settings, lastInitiallyVisible, lastVisibleAfterPageScroll,
@@ -68,7 +125,9 @@ describe("recent PGN files on Home", () => {
 
       const lastFile = recent(app).$("li:last-child button");
       await expect(lastFile.$("span")).toHaveText("Round-10.pgn");
-      const home = await scrollList("li:last-child button");
+      const library = await scrollList(
+        'section[aria-label="Recent files"] li:last-child button',
+      );
       await lastFile.click();
       await expect(selection(app).$$("tbody tr")).toBeElementsArrayOfSize(32);
       const files = await scrollList("tbody tr:last-child");
@@ -80,7 +139,10 @@ describe("recent PGN files on Home", () => {
         windowScroll: 0,
         viewport: [1280, 800],
       };
-      expect({ home, files }).toEqual({ home: expected, files: expected });
+      expect({ library, files }).toEqual({
+        library: expected,
+        files: expected,
+      });
     });
   });
 
@@ -95,20 +157,24 @@ describe("recent PGN files on Home", () => {
     writeFileSync(league, '[White "Lea"]\n\n1. d4 *\n');
 
     await withDesktopApp(join(work.path, "data"), async (app) => {
-      await expect(app.$("main h1")).toHaveText("Home");
+      await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
+      await showBoardActions(app);
       await expect(recent(app).$("h2")).toHaveText("Recent files");
       await expect(recent(app).$("p")).toHaveText("No recent files yet.");
-      await choosePage(app, "Files");
+      await app.$("nav").$("aria/Files").click();
       for (const path of [club, league]) {
         await pick("File", path, app);
         await expect(selection(app).$(`p=${path}`)).toBeDisplayed();
       }
-      await choosePage(app, "Home");
+      await showRecentFiles(app);
       await expectRecent(app, [league, club]);
 
       await recent(app).$(`button[title="${club}"]`).click();
-      await expect(app.$("main h1")).toHaveText("Files");
-      await expect(selection(app).$("h2")).toHaveText("Final.pgn");
+      await expect(documentTab(app, club)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(selection(app).$("h1")).toHaveText("Final.pgn");
       await expect(selection(app).$(`p=${club}`)).toBeDisplayed();
       await expect(selection(app).$$("tbody tr")).toBeElementsArrayOfSize(1);
       expect(
@@ -119,7 +185,8 @@ describe("recent PGN files on Home", () => {
     });
 
     await withDesktopApp(join(work.path, "data"), async (app) => {
-      await expect(app.$("main h1")).toHaveText("Home");
+      await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
+      await showBoardActions(app);
       await expect(app.$("aria/Lichess game link")).toBeDisplayed();
       await expectRecent(app, [club, league]);
       mkdirSync(screenshots, { recursive: true });
@@ -129,10 +196,12 @@ describe("recent PGN files on Home", () => {
       expect([picture.readUInt32BE(16), picture.readUInt32BE(20)]).toEqual([
         1280, 800,
       ]);
-      await choosePage(app, "Files");
-      await app.$(`main button[title="${league}"]`).click();
+      await app.$("nav").$("aria/Files").click();
+      await app
+        .$(`section[aria-label="Collection"] button[title="${league}"]`)
+        .click();
       await expect(selection(app).$(`p=${league}`)).toBeDisplayed();
-      await choosePage(app, "Home");
+      await showRecentFiles(app);
       await expectRecent(app, [league, club]);
     });
   });
@@ -147,14 +216,15 @@ describe("recent PGN files on Home", () => {
     );
     for (const path of paths) writeFileSync(path, game);
     await withDesktopApp(join(work.path, "data"), async (app) => {
-      await choosePage(app, "Files");
+      await app.$("nav").$("aria/Files").click();
       await pick("Folder", folder, app);
       for (const path of paths) {
-        await app.$(`main button[title="${path}"]`).click();
+        await documentTab(app, folder).click();
+        await app.$(`main:not([hidden]) button[title="${path}"]`).click();
         await expect(selection(app).$(`p=${path}`)).toBeDisplayed();
       }
       await pick("File", null, app);
-      await choosePage(app, "Home");
+      await showRecentFiles(app);
       const latest = [
         "11",
         "10",
@@ -171,35 +241,40 @@ describe("recent PGN files on Home", () => {
       const first = join(folder, "11.pgn");
       await recent(app).$(`button[title="${first}"]`).click();
       await expect(selection(app).$(`p=${first}`)).toBeDisplayed();
-      await expect(app.$(`main button[title="${first}"]`)).toHaveAttribute(
-        "aria-current",
+      await expect(documentTab(app, first)).toHaveAttribute(
+        "aria-selected",
         "true",
       );
-      await choosePage(app, "Home");
+      await showRecentFiles(app);
       const missing = join(folder, "02.pgn");
       renameSync(missing, `${missing}.moved`);
       await recent(app).$(`button[title="${missing}"]`).click();
       await expect(selection(app).$('[role="status"]')).toHaveText(
         "This file cannot be opened. No such file or directory (os error 2)",
       );
-      await choosePage(app, "Home");
+      await showRecentFiles(app);
       await expectRecent(app, latest);
     });
   });
 
   it("explains how to restore a damaged list and still opens a PGN", async () => {
     using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
-    const directory = join(work.path, "data", "io.github.echo8134.zobrist");
+    const directory = join(
+      work.path,
+      "data",
+      "io.github.echo8134.zobrist.nightly",
+    );
     const list = join(directory, "recent-files.json");
     const path = join(work.path, "Club.pgn");
     mkdirSync(directory, { recursive: true });
     writeFileSync(list, "[[");
     writeFileSync(path, game);
     await withDesktopApp(join(work.path, "data"), async (app) => {
+      await showBoardActions(app);
       await expect(recent(app).$("p")).toHaveText(
-        `Could not read the recent files list at ${list}. Your existing PGN files are untouched. Restore the list from a backup or move it aside, then reopen Home.`,
+        `Could not read the recent files list at ${list}. Your existing PGN files are untouched. Restore the list from a backup or move it aside, then reopen Files.`,
       );
-      await choosePage(app, "Files");
+      await app.$("nav").$("aria/Files").click();
       await pick("File", path, app);
       await expect(selection(app).$(`p=${path}`)).toBeDisplayed();
       await expect(selection(app).$("td=Ada")).toBeDisplayed();

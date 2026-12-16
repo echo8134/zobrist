@@ -90,7 +90,7 @@ export async function withDesktopApp(
           // The app holds this lock until exit, including after its last window closes.
           const lock = spawnSync("flock", [
             "--nonblock",
-            join(data, "io.github.echo8134.zobrist", "app.lock"),
+            join(data, "io.github.echo8134.zobrist.nightly", "app.lock"),
             "true",
           ]);
           if (lock.error) throw lock.error;
@@ -144,7 +144,7 @@ export function visitPage(
       ZOBRIST_TEST_BROWSER_DIR: join(
         work,
         "data",
-        "io.github.echo8134.zobrist",
+        "io.github.echo8134.zobrist.nightly",
       ),
     },
   );

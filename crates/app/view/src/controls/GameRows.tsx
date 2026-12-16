@@ -1,19 +1,234 @@
-import type { ReactNode } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { CloseTile } from "../component";
 import type { GameRow } from "../generated/GameRow";
+import { Menu, type MenuPoint } from "./Menu";
+
+export type GameSelection = {
+  anchor: number;
+  current: number | undefined;
+  numbers: ReadonlySet<number>;
+};
+
+type Modifiers = { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean };
+
+export function selectGames(
+  rows: GameRow[],
+  selection: GameSelection | undefined,
+  number: number,
+  { ctrlKey, metaKey, shiftKey }: Modifiers,
+): GameSelection {
+  const toggle = ctrlKey || metaKey;
+  const numbers = new Set(toggle ? selection?.numbers : undefined);
+  if (shiftKey && selection) {
+    const start = rows.findIndex((row) => row.number === selection.anchor);
+    const end = rows.findIndex((row) => row.number === number);
+    for (const row of rows.slice(
+      Math.min(start, end),
+      Math.max(start, end) + 1,
+    ))
+      numbers.add(row.number);
+    return { anchor: selection.anchor, current: number, numbers };
+  }
+  if (toggle && numbers.delete(number))
+    return { anchor: number, current: [...numbers].at(-1), numbers };
+  numbers.add(number);
+  return { anchor: number, current: number, numbers };
+}
 
 type Props = {
   rows: GameRow[];
   renderEvent?: (row: GameRow) => ReactNode;
-  open: (number: number) => void;
+  extraColumns?: readonly ("eco" | "whiteElo" | "blackElo")[];
+  inactive?: boolean;
+  open: (number: number, background?: boolean) => void;
+  browse?:
+    | {
+        selection: GameSelection | undefined;
+        select: (next: GameSelection) => void;
+        copy: (number: number) => void;
+        showPreview?: () => void;
+      }
+    | undefined;
 };
 
-export function GameRows({ rows, open, renderEvent }: Props) {
+export function GameLine({
+  children,
+  open,
+  button,
+  row,
+}: {
+  button?: { title: string; disabled: boolean };
+  row?:
+    | {
+        selected: boolean;
+        select: (event: Modifiers) => void;
+        copy?: () => void;
+        preview?: () => void;
+      }
+    | undefined;
+  children: ReactNode;
+  open: (background: boolean) => void;
+}) {
+  const [menu, setMenu] = useState<{
+    point: MenuPoint;
+    trigger: HTMLElement;
+  }>();
+  const closeTile = useContext(CloseTile);
+  const Element = button ? "button" : "tr";
   return (
-    <tbody>
-      {rows.map((row) => (
-        <tr key={row.number} onClick={() => open(row.number)}>
+    <>
+      <Element
+        {...(button && { type: "button" as const, ...button })}
+        aria-selected={row?.selected}
+        onClick={(event) => {
+          if (row) row.select(event);
+          else open(event.ctrlKey || event.metaKey);
+        }}
+        onDoubleClick={(event) => {
+          if (row && !event.ctrlKey && !event.metaKey && !event.shiftKey)
+            open(false);
+        }}
+        onMouseDown={(event) => {
+          if (event.button === 1) event.preventDefault();
+        }}
+        onAuxClick={(event) => {
+          if (event.button !== 1) return;
+          event.preventDefault();
+          event.stopPropagation();
+          open(true);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (button?.disabled) return;
+          const trigger =
+            event.currentTarget.querySelector("button") ?? event.currentTarget;
+          const bounds = trigger.getBoundingClientRect();
+          setMenu({
+            trigger,
+            point: event.clientX
+              ? { x: event.clientX, y: event.clientY }
+              : { x: bounds.left, y: bounds.bottom },
+          });
+        }}
+      >
+        {children}
+      </Element>
+      {menu && (
+        <Menu
+          name="Game actions"
+          placement={{ point: menu.point }}
+          entries={[
+            ...(row?.preview
+              ? [{ name: "Preview game", disabled: false, run: row.preview }]
+              : []),
+            {
+              name: "Open in new tab",
+              disabled: false,
+              run: () => open(false),
+            },
+            {
+              name: "Open in background tab",
+              disabled: false,
+              run: () => open(true),
+            },
+            ...(row?.copy
+              ? [
+                  {
+                    name: row.selected ? "Copy selected rows" : "Copy row",
+                    disabled: false,
+                    run: row.copy,
+                  },
+                ]
+              : []),
+            ...(closeTile
+              ? [
+                  { separator: "tile" },
+                  { name: "Close tile", disabled: false, run: closeTile },
+                ]
+              : []),
+          ]}
+          onClose={(reason) => {
+            setMenu(undefined);
+            if (reason === "dismiss")
+              menu.trigger.focus({ preventScroll: true });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+export function GameRows({
+  rows,
+  open,
+  renderEvent,
+  extraColumns,
+  inactive,
+  browse,
+}: Props) {
+  const selection = browse?.selection;
+  const focused = useRef<HTMLButtonElement>(null);
+  const current = selection?.current ?? selection?.anchor ?? rows[0]?.number;
+  useLayoutEffect(() => {
+    if (!selection || !focused.current) return;
+    focused.current.focus({ preventScroll: true });
+    focused.current.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [selection]);
+  return (
+    <tbody inert={inactive}>
+      {rows.map((row, index) => (
+        <GameLine
+          key={row.number}
+          open={(background) => open(row.number, background)}
+          row={
+            browse && {
+              selected: selection?.numbers.has(row.number) ?? false,
+              select: (event) =>
+                browse.select(selectGames(rows, selection, row.number, event)),
+              copy: () => browse.copy(row.number),
+              preview: () => {
+                browse.select(selectGames(rows, selection, row.number, {}));
+                browse.showPreview?.();
+              },
+            }
+          }
+        >
           <td>
-            <button type="button" aria-label={`Open game ${row.number}`}>
+            <button
+              type="button"
+              aria-label={`${browse ? "Preview" : "Open"} game ${row.number}`}
+              ref={browse && current === row.number ? focused : undefined}
+              tabIndex={browse ? (current === row.number ? 0 : -1) : undefined}
+              onKeyDown={(event) => {
+                if (!browse || event.altKey) return;
+                const key = event.key;
+                if (key === "Enter") {
+                  if (!event.repeat) open(row.number);
+                } else if (
+                  (event.ctrlKey || event.metaKey) &&
+                  key.toLowerCase() === "c"
+                ) {
+                  browse.copy(row.number);
+                } else if (key === "ArrowUp" || key === "ArrowDown") {
+                  const next = rows[index + (key === "ArrowUp" ? -1 : 1)];
+                  if (next)
+                    browse.select(
+                      selectGames(rows, selection, next.number, {
+                        shiftKey: event.shiftKey,
+                      }),
+                    );
+                } else return;
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
               {row.number}
             </button>
           </td>
@@ -22,7 +237,10 @@ export function GameRows({ rows, open, renderEvent }: Props) {
           <td>{row.result}</td>
           <td>{row.date}</td>
           <td>{renderEvent ? renderEvent(row) : row.event}</td>
-        </tr>
+          {extraColumns?.map((column) => (
+            <td key={column}>{row[column] ?? "–"}</td>
+          ))}
+        </GameLine>
       ))}
     </tbody>
   );

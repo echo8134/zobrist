@@ -68,13 +68,14 @@ fn a_deleted_game_without_moves_can_still_be_saved_as_a_new_game() -> io::Result
     fs::remove_dir_all(directory)
 }
 
-fn notation_move(ply: usize, text: &str, comments_after: &[&str]) -> Value {
+fn notation_move(ply: usize, text: &str, has_next_move: bool, comments_after: &[&str]) -> Value {
     let side = if ply.is_multiple_of(2) {
         "white"
     } else {
         "black"
     };
     json!({"place": vec![0; ply + 1], "number": ply / 2 + 1, "side": side, "text": text,
+           "inVariation": false, "hasNextMove": has_next_move, "moveSymbol": null, "positionSymbol": null,
            "commentsBefore": [], "commentsAfter": comments_after, "symbols": [],
            "variations": []})
 }
@@ -84,7 +85,7 @@ fn second_game_at_its_start(path: &Path, number: u64) -> Value {
     let mut legal_moves = start_moves();
     legal_moves.sort_by_key(Value::to_string);
     json!({
-        "revision": 0, "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "revision": 0, "editRevision": 0, "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (32 on the board).",
         "turn": "white", "inCheck": false,
         "legalMoves": legal_moves,
@@ -99,8 +100,8 @@ fn second_game_at_its_start(path: &Path, number: u64) -> Value {
         "comment": "", "startComments": [], "moveSymbol": null, "positionSymbol": null,
         "lastMove": null, "place": [],
         "notation": [
-            notation_move(0, "f3", &[]), notation_move(1, "e5", &[]),
-            notation_move(2, "g4", &[]), notation_move(3, "Qh4#", &[]),
+            notation_move(0, "f3", true, &[]), notation_move(1, "e5", true, &[]),
+            notation_move(2, "g4", true, &[]), notation_move(3, "Qh4#", false, &[]),
         ],
         "file": {"path": path.to_string_lossy(), "number": number},
         "unsaved": false,
@@ -148,6 +149,539 @@ fn opening_a_game_again_answers_with_the_game_that_is_open() -> io::Result<()> {
 }
 
 #[test]
+fn searches_the_current_board_in_a_native_collection_and_opens_a_matching_game() -> io::Result<()> {
+    let directory = folder("native-position")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    fs::write(
+        &source,
+        concat!(
+            "[White \"Alpha\"]\n\n1. e4 e5 1-0\n\n",
+            "[White \"Beta\"]\n\n1. d4 d5 0-1\n\n",
+            "[White \"Gamma\"]\n\n1. e4 e5 1/2-1/2\n\n",
+            "[White \"Delta\"]\n\n1. c4 *\n\n",
+            "[White \"Epsilon\"]\n\n1. Nf3 Nf6 2. Ng1 Ng8 3. e4 e5 *\n",
+        ),
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    let search = |revision, san: Option<&str>| {
+        ask(
+            &games,
+            json!({
+                "type": "SearchDatabasePosition", "path": path, "game": 1,
+                "revision": revision, "san": san, "page": 1
+            }),
+        )
+    };
+    ask(&games, json!({"type": "NewGame"}))?;
+    let selected = search(0, Some("e4"))?;
+    assert_eq!(
+        selected,
+        json!({"type":"SearchDatabasePosition","answer":{
+            "type":"Matches",
+            "moves":[
+                {"san":"e4","games":2,"whiteScore":"75%","draws":"50%",
+                 "play":{"from":"e2","to":"e4","promotion":null}},
+                {"san":"Nf3","games":1,"whiteScore":null,"draws":null,
+                 "play":{"from":"g1","to":"f3","promotion":null}},
+                {"san":"c4","games":1,"whiteScore":null,"draws":null,
+                 "play":{"from":"c2","to":"c4","promotion":null}},
+                {"san":"d4","games":1,"whiteScore":"0%","draws":"0%",
+                 "play":{"from":"d2","to":"d4","promotion":null}}
+            ],
+            "total":2, "rows":[
+                {"number":1,"white":"Alpha","black":"?","result":"1-0","date":"?","event":"?","ply":0},
+                {"number":3,"white":"Gamma","black":"?","result":"1/2-1/2","date":"?","event":"?","ply":0}
+            ]
+        }})
+    );
+    let number = &selected["answer"]["rows"][1]["number"];
+    let opened = ask(
+        &games,
+        json!({"type":"OpenDatabaseGame","path":path,"number":number}),
+    )?;
+    assert_eq!(opened["answer"]["picture"]["tags"][0]["value"], "Gamma");
+    let board = ask(
+        &games,
+        json!({"type":"PlayMove","game":1,"from":"e2","to":"e4","promotion":null}),
+    )?;
+    assert_eq!(
+        search(1, None)?["answer"]["moves"],
+        json!([
+            {"san":"e5","games":3,"whiteScore":"75%","draws":"50%",
+             "play":{"from":"e7","to":"e5","promotion":null}}
+        ])
+    );
+    let filtered = search(1, Some("e5"))?;
+    let rows = &filtered["answer"]["rows"];
+    assert_eq!(rows[0]["ply"], 1);
+    assert_eq!(rows[2]["ply"], 5);
+    let opened = ask(
+        &games,
+        json!({
+            "type":"OpenDatabaseGame","path":path,"number":rows[2]["number"],
+            "ply":rows[2]["ply"],"expectedFen":board["picture"]["fen"]
+        }),
+    )?;
+    assert_eq!(opened["answer"]["picture"]["place"], json!([0, 0, 0, 0, 0]));
+    let changed = json!({"type":"Refused","reason":"The board position has changed."});
+    assert_eq!(search(0, None)?["answer"], changed);
+    ask(&games, json!({"type":"GoTo","game":1,"place":[]}))?;
+    assert_eq!(search(1, None)?["answer"], changed);
+    assert_eq!(search(2, None)?["answer"]["total"], 5);
+    fs::rename(&path, directory.join("Moved.zobrist"))?;
+    assert_eq!(
+        search(2, None)?["answer"],
+        json!({"type":"Refused","reason":"File unavailable"})
+    );
+    ask(&games, json!({"type":"CloseGame","game":1}))?;
+    assert_eq!(search(2, None)?["answer"], changed);
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn frozen_position_pages_survive_moving_or_closing_the_board() -> io::Result<()> {
+    let directory = folder("frozen-position")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    let games_in_range = "[Date \"2020.??.??\"]\n\n1. e4 e5 *\n\n".repeat(101);
+    fs::write(
+        &source,
+        format!("1. e4 e5 *\n\n[Date \"2020.??.??\"]\n\n1. e4 c5 *\n\n{games_in_range}"),
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    ask(&games, json!({"type":"NewGame"}))?;
+    let board = ask(
+        &games,
+        json!({"type":"PlayMove","game":1,"from":"e2","to":"e4","promotion":null}),
+    )?;
+    let single = json!({
+        "type":"SearchDatabasePosition","path":path,"game":1,"revision":1,
+        "since":2020,"san":"e5","page":1,
+    });
+    let comparison = json!({
+        "type":"CompareDatabasePosition","paths":[path],"source":path,"game":1,
+        "revision":1,"since":2020,"san":"e5","page":1,
+    });
+    for query in [&single, &comparison] {
+        assert_eq!(ask(&games, query.clone())?["answer"]["total"], 101);
+    }
+    for action in [
+        json!({"type":"GoTo","game":1,"place":[]}),
+        json!({"type":"CloseGame","game":1}),
+    ] {
+        ask(&games, action)?;
+        for mut query in [single.clone(), comparison.clone()] {
+            query["page"] = json!(2);
+            assert_eq!(
+                ask(&games, query.clone())?["answer"],
+                json!({"type":"Refused","reason":"The board position has changed."})
+            );
+            query["positionFen"] = board["picture"]["fen"].clone();
+            let result = ask(&games, query.clone())?;
+            let matches = &result["answer"];
+            assert_eq!(matches["type"], "Matches");
+            assert_eq!(matches["total"], 101);
+            let row = &matches["rows"][0];
+            assert_eq!(row["ply"], 1);
+            if query["type"] == "SearchDatabasePosition" {
+                assert_eq!(row["number"], 103);
+            } else {
+                assert_eq!(row["origins"], json!([{"path":path,"number":103}]));
+            }
+            query["positionFen"] = json!("invalid");
+            assert_eq!(
+                ask(&games, query)?["answer"],
+                json!({"type":"Refused","reason":"Invalid search position."})
+            );
+        }
+    }
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn position_years_filter_games_and_continuations_before_counting_copies() -> io::Result<()> {
+    let directory = folder("native-years")?;
+    let source = directory.join("Examples.pgn");
+    let first = directory.join("First.zobrist");
+    let second = directory.join("Second.zobrist");
+    let repeated = "[White \"Alpha\"]\n[Black \"Beta\"]\n[Date \"2020.??.??\"]\n\n1. e4 e5 1-0\n";
+    fs::write(
+        &source,
+        format!(
+            "{repeated}\n[Date \"2019.11.27\"]\n\n1. e4 e5 0-1\n\n\
+             [Date \"2021.01.01\"]\n\n1. e4 c5 1/2-1/2\n\n1. e4 d5 *\n"
+        ),
+    )?;
+    zobrist_store::import_pgn(&source, &first, |_| Ok(())).unwrap();
+    fs::write(
+        &source,
+        format!(
+            "{repeated}\n[Date \"2022.??.??\"]\n\n1. e4 c5 *\n\n[Date \"202?.??.??\"]\n\n1. e4 *\n"
+        ),
+    )?;
+    zobrist_store::import_pgn(&source, &second, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    ask(&games, json!({"type":"NewGame"}))?;
+    ask(
+        &games,
+        json!({"type":"PlayMove","game":1,"from":"e2","to":"e4","promotion":null}),
+    )?;
+    let single = json!({
+        "type":"SearchDatabasePosition","path":first,"game":1,"revision":1,
+        "since":2020,"until":2021,"san":"e5","page":1,
+    });
+    let mut comparison = json!({
+        "type":"CompareDatabasePosition","paths":[first,second],"game":1,"revision":1,
+        "since":2020,"until":2021,"source":null,"san":null,"page":1,
+    });
+    let result = ask(&games, single.clone())?;
+    let matches = &result["answer"];
+    assert_eq!(matches["total"], 1);
+    assert_eq!(matches["rows"][0]["number"], 1);
+    assert_eq!(matches["rows"][0]["ply"], 1);
+    assert_eq!(
+        matches["moves"],
+        json!([
+            {"san":"c5","games":1,"whiteScore":"50%","draws":"100%",
+             "play":{"from":"c7","to":"c5","promotion":null}},
+            {"san":"e5","games":1,"whiteScore":"100%","draws":"0%",
+             "play":{"from":"e7","to":"e5","promotion":null}}
+        ])
+    );
+    let compared = ask(&games, comparison.clone())?;
+    let matches = &compared["answer"];
+    assert_eq!(matches["total"], 2);
+    assert_eq!(
+        matches["rows"][0]["origins"],
+        json!([{"path":first,"number":1},{"path":second,"number":1}])
+    );
+    assert_eq!(matches["rows"][1]["row"]["number"], 3);
+    assert_eq!(
+        matches["moves"][0]["cells"],
+        json!([
+            {"san":"e5","games":1,"whiteScore":"100%","draws":"0%"},
+            {"san":"e5","games":1,"whiteScore":"100%","draws":"0%"}
+        ])
+    );
+    assert_eq!(matches["moves"][1]["cells"][1], Value::Null);
+    comparison["source"] = json!(second);
+    comparison["until"] = Value::Null;
+    assert_eq!(ask(&games, comparison.clone())?["answer"]["total"], 2);
+    comparison["since"] = Value::Null;
+    comparison["until"] = json!(2020);
+    assert_eq!(ask(&games, comparison.clone())?["answer"]["total"], 1);
+    for mut request in [single, comparison] {
+        request["since"] = json!(2022);
+        assert_eq!(
+            ask(&games, request)?["answer"],
+            json!({"type":"Refused","reason":"The first year must not be later than the last year."})
+        );
+    }
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn pgn_and_position_rows_keep_openings_and_ratings_when_present() -> io::Result<()> {
+    let directory = folder("native-tags")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    fs::write(
+        &source,
+        "[ECO \"B20\"]\n[WhiteElo \"2431\"]\n[BlackElo \"2500\"]\n\n1. e4 c5 0-1\n",
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    ask(&games, json!({"type":"NewGame"}))?;
+    for query in [
+        json!({"type":"OpenPgnFile","path":source}),
+        json!({"type":"SearchDatabasePosition","game":1,"revision":0,"path":path,"page":1}),
+    ] {
+        let response = ask(&games, query)?;
+        let row = &response["answer"]["rows"][0];
+        assert_eq!(row["eco"], "B20");
+        assert_eq!(row["whiteElo"], "2431");
+        assert_eq!(row["blackElo"], "2500");
+    }
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn compares_native_collections_and_opens_the_selected_copy_at_its_match() -> io::Result<()> {
+    let directory = folder("native-comparison")?;
+    let source = directory.join("Examples.pgn");
+    let first = directory.join("First.zobrist");
+    let second = directory.join("Second.zobrist");
+    let annotated = concat!(
+        "[White \"Alpha\"]\n[Black \"Beta\"]\n\n",
+        "1. e4 {Plan [%csl Rd4] [%cal Ge2e4]} 1... e5 (1... c5) 1-0\n",
+    );
+    fs::write(&source, format!("{annotated}\n1. e4 c5 0-1\n"))?;
+    zobrist_store::import_pgn(&source, &first, |_| Ok(())).unwrap();
+    fs::write(
+        &source,
+        concat!(
+            "1. d4 d5 *\n\n",
+            "[White \"Alpha\"]\n[Black \"Beta\"]\n\n1. e4 e5 1-0\n\n",
+            "1. e4 1/2-1/2\n",
+        ),
+    )?;
+    zobrist_store::import_pgn(&source, &second, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    ask(&games, json!({"type": "NewGame"}))?;
+    let board = ask(
+        &games,
+        json!({"type":"PlayMove","game":1,"from":"e2","to":"e4","promotion":null}),
+    )?;
+    let query = json!({
+        "type":"CompareDatabasePosition", "game":1, "revision":1,
+        "paths":[first, second], "source":null, "san":null, "page":1,
+    });
+    let compared = ask(&games, query.clone())?;
+    assert_eq!(compared["type"], "CompareDatabasePosition");
+    let matches = &compared["answer"];
+    assert_eq!(matches["type"], "Matches");
+    assert_eq!(
+        matches["moves"],
+        json!([
+            {"san":"e5", "play":{"from":"e7","to":"e5","promotion":null}, "cells":[
+                {"san":"e5","games":1,"whiteScore":"100%","draws":"0%"},
+                {"san":"e5","games":1,"whiteScore":"100%","draws":"0%"}
+            ]},
+            {"san":"c5", "play":{"from":"c7","to":"c5","promotion":null}, "cells":[
+                {"san":"c5","games":1,"whiteScore":"0%","draws":"0%"},null
+            ]}
+        ])
+    );
+    assert_eq!(matches["total"], 3);
+    let example = &matches["rows"][0];
+    assert_eq!(
+        example,
+        &json!({
+            "row":{"number":1,"white":"Alpha","black":"Beta","result":"1-0","date":"?","event":"?"},
+            "san":"e5","ply":1,
+            "origins":[{"path":first,"number":1},{"path":second,"number":2}],
+        })
+    );
+    assert_eq!(matches["rows"][2]["san"], Value::Null);
+    let mut scoped = query.clone();
+    scoped["source"] = json!(second);
+    scoped["san"] = json!("e5");
+    let selected = ask(&games, scoped)?;
+    assert_eq!(selected["answer"]["total"], 1);
+    assert_eq!(selected["answer"]["moves"], matches["moves"]);
+    assert_eq!(
+        selected["answer"]["rows"][0]["origins"],
+        json!([
+            {"path":second,"number":2},{"path":first,"number":1}
+        ])
+    );
+    let origin = &example["origins"][0];
+    let opened = ask(
+        &games,
+        json!({
+            "type":"OpenDatabaseGame", "path":origin["path"], "number":origin["number"], "ply":example["ply"]
+        }),
+    )?;
+    let picture = &opened["answer"]["picture"];
+    assert_eq!(picture["place"], json!([0]));
+    assert_eq!(picture["fen"], board["picture"]["fen"]);
+    assert_eq!(picture["file"], Value::Null);
+    assert_eq!(picture["comment"], "Plan");
+    assert_eq!(picture["squares"], json!([{"color":"red","square":"d4"}]));
+    assert_eq!(
+        picture["arrows"],
+        json!([{"color":"green","from":"e2","to":"e4"}])
+    );
+    assert_eq!(picture["notation"][1]["variations"][0][0]["text"], "c5");
+    assert_eq!(
+        ask(&games, json!({"type":"GamePgn","game":2}))?["text"],
+        annotated
+    );
+    ask(&games, json!({"type":"GoTo","game":1,"place":[]}))?;
+    assert_eq!(
+        ask(&games, query)?["answer"],
+        json!({"type":"Refused","reason":"The board position has changed."})
+    );
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn comparison_continuations_use_editor_coordinates_and_leave_null_moves_unplayable()
+-> io::Result<()> {
+    let directory = folder("native-continuations")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    let castles = "[FEN \"4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1\"]\n\n";
+    let promotion = "[FEN \"7k/P7/8/8/8/8/8/7K w - - 0 1\"]\n\n";
+    fs::write(
+        &source,
+        format!("{castles}1. O-O *\n\n{promotion}1. a8=N *\n\n1. -- *\n"),
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    for (header, san, expected) in [
+        (
+            castles,
+            "O-O",
+            json!({"from":"e1","to":"g1","promotion":null}),
+        ),
+        (
+            promotion,
+            "a8=N",
+            json!({"from":"a7","to":"a8","promotion":"knight"}),
+        ),
+        ("", "--", Value::Null),
+    ] {
+        let games = SharedGames::default();
+        ask(
+            &games,
+            json!({"type":"OpenPgnText", "text":format!("{header}*")}),
+        )?;
+        let comparison = ask(
+            &games,
+            json!({
+                "type":"CompareDatabasePosition", "game":1, "revision":0,
+                "paths":[path], "source":null, "san":null, "page":1,
+            }),
+        )?;
+        let continuation = &comparison["answer"]["moves"][0];
+        assert_eq!(continuation["san"], san);
+        assert_eq!(continuation["play"], expected);
+        if !expected.is_null() {
+            let mut request = continuation["play"].clone();
+            request["type"] = json!("PlayMove");
+            request["game"] = json!(1);
+            assert_eq!(ask(&games, request)?["picture"]["notation"][0]["text"], san);
+        }
+    }
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn a_replaced_collection_cannot_open_an_unrelated_position_or_create_a_board() -> io::Result<()> {
+    let directory = folder("native-replaced")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    fs::write(&source, "1. e4 e5 *\n\n1. c4 *\n")?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    let start = ask(&games, json!({"type":"NewGame"}))?;
+    let after = ask(
+        &games,
+        json!({
+            "type":"PlayMove", "game":1, "from":"e2", "to":"e4", "promotion":null
+        }),
+    )?;
+    let matches = ask(
+        &games,
+        json!({
+            "type":"CompareDatabasePosition", "game":1, "revision":1,
+            "paths":[path], "source":null, "san":null, "page":1,
+        }),
+    )?;
+    assert_eq!(matches["answer"]["rows"][0]["ply"], 1);
+    let open = |number, ply, expected: &Value| {
+        ask(
+            &games,
+            json!({
+                "type":"OpenDatabaseGame", "path":path, "number":number, "ply":ply, "expectedFen":expected
+            }),
+        )
+    };
+    let different_clocks = json!("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 6 42");
+    assert_eq!(open(1, 1, &different_clocks)?["answer"]["game"], 2);
+    fs::rename(&path, directory.join("Previous.zobrist"))?;
+    fs::write(
+        &source,
+        concat!(
+            "1. d4 d5 *\n\n",
+            "[FEN \"7k/P7/8/8/8/8/8/7K w - - 0 1\"]\n\n1. a8=N *\n"
+        ),
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let refused = json!({
+        "type":"Refusal", "reason":"fileChanged", "system":"The game no longer reaches that position."
+    });
+    assert_eq!(open(1, 1, &after["picture"]["fen"])?["answer"], refused);
+    assert_eq!(open(2, 0, &start["picture"]["fen"])?["answer"], refused);
+    assert_eq!(ask(&games, json!({"type":"NewGame"}))?["game"], 3);
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn refuses_invalid_comparison_sources_and_out_of_range_opening_plies() -> io::Result<()> {
+    let directory = folder("native-comparison-invalid")?;
+    let path = directory.join("Study.zobrist");
+    fs::write(
+        &path,
+        include_bytes!("../../store/tests/fixtures/clean.zobrist"),
+    )?;
+    let games = SharedGames::default();
+    ask(&games, json!({"type":"NewGame"}))?;
+    for (paths, source) in [
+        (json!([]), Value::Null),
+        (json!([path, path]), Value::Null),
+        (json!([path]), json!(directory.join("Other.zobrist"))),
+    ] {
+        let refusal = ask(
+            &games,
+            json!({
+                "type":"CompareDatabasePosition", "game":1, "revision":0,
+                "paths":paths, "source":source, "san":null, "page":1
+            }),
+        )?;
+        assert_eq!(
+            refusal["answer"],
+            json!({"type":"Refused","reason":"Choose distinct collections to compare."})
+        );
+    }
+    let open = ask(
+        &games,
+        json!({"type":"OpenDatabaseGame", "path":path, "number":1, "ply":usize::MAX}),
+    )?;
+    assert_eq!(
+        open["answer"],
+        json!({
+            "type":"Refusal", "reason":"cannotRead", "system":"The game no longer reaches that position."
+        })
+    );
+    assert_eq!(ask(&games, json!({"type":"NewGame"}))?["game"], 2);
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn a_native_copy_tracks_edits_against_the_game_opened_then_the_game_saved() -> io::Result<()> {
+    let directory = folder("native-copy-edits")?;
+    let path = directory.join("Study.zobrist");
+    fs::write(
+        &path,
+        include_bytes!("../../store/tests/fixtures/clean.zobrist"),
+    )?;
+    let games = SharedGames::default();
+    let send = |request| ask(&games, request);
+    let opened = send(json!({"type":"OpenDatabaseGame","path":path,"number":2,"ply":2}))?;
+    assert_eq!(opened["answer"]["picture"]["place"], json!([0, 0]));
+    assert_eq!(opened["answer"]["picture"]["unsaved"], false);
+    assert_eq!(opened["answer"]["picture"]["canSaveCopy"], true);
+    let walk = send(json!({"type":"GoTo","game":1,"place":[0]}))?;
+    assert_eq!(walk["picture"]["unsaved"], false);
+    let edit = send(json!({"type":"SetComment","game":1,"text":"My note"}))?;
+    assert_eq!(edit["picture"]["unsaved"], true);
+    let undo = json!({"type":"Undo","game":1});
+    let redo = json!({"type":"Redo","game":1});
+    assert_eq!(send(undo.clone())?["picture"]["unsaved"], false);
+    assert_eq!(send(redo.clone())?["picture"]["unsaved"], true);
+    let saved = save_as(&games, 1, &directory.join("copy.pgn"))?;
+    assert_eq!(saved["answer"]["picture"]["unsaved"], false);
+    assert_eq!(saved["answer"]["picture"]["file"]["number"], 1);
+    assert_eq!(send(undo)?["picture"]["unsaved"], true);
+    assert_eq!(send(redo)?["picture"]["unsaved"], false);
+    fs::remove_dir_all(directory)
+}
+
+#[test]
 fn opens_a_native_game_as_a_copy_without_a_pgn_save_target() -> io::Result<()> {
     let path = folder("native-copy")?.join("Study.zobrist");
     let original = include_bytes!("../../store/tests/fixtures/clean.zobrist");
@@ -161,7 +695,7 @@ fn opens_a_native_game_as_a_copy_without_a_pgn_save_target() -> io::Result<()> {
     };
     let mut picture = second_game_at_its_start(&path, 2);
     picture["file"] = Value::Null;
-    picture["unsaved"] = json!(true);
+    picture["canSaveCopy"] = json!(true);
     assert_eq!(
         with_sorted_moves(open(2)?),
         json!({"type": "OpenDatabaseGame", "answer": {
@@ -253,6 +787,7 @@ fn open_and_comment(games: &SharedGames, clean: &Path) -> io::Result<Value> {
 fn second_game_with_comment(path: &Path, unsaved: bool) -> Value {
     let mut picture = second_game_at_its_start(path, 2);
     picture["revision"] = json!(1);
+    picture["editRevision"] = json!(1);
     picture["fen"] = json!("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3");
     picture["inCheck"] = json!(true);
     picture["legalMoves"] = json!([]);
@@ -261,7 +796,7 @@ fn second_game_with_comment(path: &Path, unsaved: bool) -> Value {
     picture["lastMove"] = json!({"from": "d8", "to": "h4"});
     picture["place"] = json!([0, 0, 0, 0]);
     picture["comment"] = json!("Fool's mate");
-    picture["notation"][3] = notation_move(3, "Qh4#", &["Fool's mate"]);
+    picture["notation"][3] = notation_move(3, "Qh4#", false, &["Fool's mate"]);
     picture["unsaved"] = json!(unsaved);
     picture
 }
@@ -296,7 +831,10 @@ fn a_game_with_a_problem_opens_with_its_kept_moves_and_a_save_replaces_it() -> i
     let opened = open(&games, &damaged, 2)?;
     assert_eq!(
         opened["answer"]["picture"]["notation"],
-        json!([notation_move(0, "e4", &[]), notation_move(1, "e5", &[])])
+        json!([
+            notation_move(0, "e4", true, &[]),
+            notation_move(1, "e5", false, &[])
+        ])
     );
     assert_eq!(opened["answer"]["picture"]["unsaved"], json!(false));
 

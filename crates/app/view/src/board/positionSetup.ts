@@ -4,6 +4,33 @@ import type { Side } from "../generated/Side";
 import { ask } from "../ipc";
 import type { Change, Tab } from "./tabs";
 
+export async function openSetup(
+  game: number,
+  fen: string,
+  change: (change: Change) => void,
+) {
+  change({
+    type: "setPanel",
+    game,
+    panel: { type: "openingSetup", status: "pending" },
+  });
+  const { draft } = await ask({
+    type: "DescribePosition",
+    input: { type: "Fen", fen },
+  });
+  change({
+    type: "setPanel",
+    game,
+    panel:
+      draft === null
+        ? undefined
+        : {
+            type: "setup",
+            draft: { position: draft, raw: null, tool: null },
+          },
+  });
+}
+
 export const roles = [
   "king",
   "queen",

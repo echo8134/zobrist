@@ -5,17 +5,28 @@ export type Rectangle = { x: number; y: number; width: number; height: number };
 export type Tiles = Record<string, Rectangle>;
 
 // A face can be a section with a name of its own, so a tile is a section of the layer itself.
-const tileSections = "main > div > div > section[aria-label]";
+const tileSections = "main:not([hidden]) > div > div > section[aria-label]";
 
 export const tile = (name: string, app: WebdriverIO.Browser = browser) =>
-  app.$(`main > div > div > section[aria-label="${name}"]`);
+  app.$(`main:not([hidden]) > div > div > section[aria-label="${name}"]`);
 export const title = (name: string, app: WebdriverIO.Browser = browser) =>
-  app.$("main").$(`button=${name}`);
+  app.$(
+    `main:not([hidden]) button[aria-haspopup="menu"][aria-label="${name}"]`,
+  );
 export const menu = (app: WebdriverIO.Browser = browser) =>
   app.$('main [role="menu"]');
-// The menu row of a board tab also holds the line that says what was copied.
-export const status = (app: WebdriverIO.Browser = browser) =>
-  app.$("main output:last-of-type");
+export const viewEntries = [
+  "Turn the board",
+  "Board appearance…",
+  "---",
+  "Board",
+  "Notation",
+  "Engine",
+  "Comments",
+  "Endgame tablebase",
+  "---",
+  "Add database",
+];
 
 export async function choose(
   menuName: string,

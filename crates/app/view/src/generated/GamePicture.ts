@@ -15,7 +15,11 @@ import type { Tag } from "./Tag";
 /**
  * Everything the view draws for one game, taken from the same editor position.
  */
-export type GamePicture = { revision: number, tablebaseUnavailableReason: string | null, tags: Array<Tag>, result: GameResult, fen: string, turn: Side, inCheck: boolean, legalMoves: Array<LegalMove>, comment: string, canUndo: boolean, canRedo: boolean, startComments: Array<string>, place: Array<number>, notation: Array<NotationMove>, inVariation: boolean, hasNextMove: boolean, lastMove: MoveSquares | null, moveSymbol: MoveSymbol | null, positionSymbol: PositionSymbol | null, evaluation?: string, clock?: RecordedClock, squares: Array<ColoredSquare>, arrows: Array<Arrow>, 
+export type GamePicture = { revision: number, editRevision: number, tablebaseUnavailableReason: string | null, tags: Array<Tag>, result: GameResult, fen: string, turn: Side, inCheck: boolean, legalMoves: Array<LegalMove>, comment: string, canUndo: boolean, canRedo: boolean, 
+/**
+ * A loaded copy can be saved to a PGN even before the first edit.
+ */
+canSaveCopy?: boolean, startComments: Array<string>, place: Array<number>, notation: Array<NotationMove>, inVariation: boolean, hasNextMove: boolean, lastMove: MoveSquares | null, moveSymbol: MoveSymbol | null, positionSymbol: PositionSymbol | null, evaluation?: string, clock?: RecordedClock, squares: Array<ColoredSquare>, arrows: Array<Arrow>, 
 /**
  * Where the game came from. A game that was never in a file has none.
  */

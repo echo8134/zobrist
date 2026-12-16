@@ -1,0 +1,85 @@
+.group {
+  --accent: var(--analysis-accent);
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  margin-left: var(--tile-content-margin);
+}
+
+.group > button,
+.group > :where([role="alert"]) button {
+  display: grid;
+  place-items: center;
+  height: var(--button-height);
+  width: var(--icon-button-width);
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: var(--icon-button-color);
+  border-radius: var(--icon-button-corner-radius) 0 0
+    var(--icon-button-corner-radius);
+  cursor: pointer;
+}
+
+.group > button + button {
+  width: var(--close-button-size);
+  border-radius: 0 var(--icon-button-corner-radius)
+    var(--icon-button-corner-radius) 0;
+}
+
+.group > :where([role="alert"]) svg,
+.group > button svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.group > button + button svg {
+  width: var(--close-button-icon-size);
+}
+
+.group > button:disabled {
+  cursor: default;
+  color: var(--dim-icon-button-color);
+}
+
+.group > button[aria-pressed="true"],
+.group > button[aria-pressed="true"] + button {
+  color: var(--analysis-accent);
+  background: var(--analysis-tint);
+}
+
+.group > button:enabled:hover,
+.group > button[aria-expanded="true"] {
+  background: var(--current-entry-background-color);
+  color: var(--analysis-accent);
+}
+
+.group > [role="menu"],
+.group > [role="alert"] {
+  left: 0;
+  right: auto;
+  max-width: min(var(--settings-width), 90vw);
+  box-shadow: var(--popover-shadow);
+  overflow-wrap: anywhere;
+}
+
+.group > [role="alert"] {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  top: 100%;
+  width: max-content;
+  border: 1px solid var(--button-line-color);
+  background: var(--background-color);
+  padding: var(--entry-padding);
+}
+
+@container workspace (max-width: 640px) {
+  .group > [role="menu"],
+  .group > [role="alert"] {
+    left: auto;
+    right: 0;
+    max-width: min(230px, 85cqw);
+  }
+}

@@ -8,9 +8,10 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { chooseBoardTool } from "./board";
+import { chooseBoardTool, clickSquare, showBoardTile } from "./board";
 import { withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
+import { documentTab } from "./library";
 import { expectRecent } from "./recent-files";
 
 const screenshots = fileURLToPath(
@@ -18,16 +19,22 @@ const screenshots = fileURLToPath(
 );
 const game = '[White "Ada"]\n[Black "Bo"]\n[Result "1-0"]\n\n1. e4 1-0\n';
 
-async function drop(app: WebdriverIO.Browser, paths: string[]) {
+async function drop(
+  app: WebdriverIO.Browser,
+  paths: string[],
+  refused = false,
+) {
   await app.execute(
     'window.dispatchEvent(new CustomEvent("zobrist-file-drop", { detail: { paths: arguments[0] } }));',
     paths,
   );
-  await expect(app.$("main h1")).toHaveText("Files");
+  await expect(app.$("main:not([hidden]) h1")).toHaveText(
+    refused ? "Files" : basename(paths[0] ?? ""),
+  );
 }
 
 describe("dropping files on the window", () => {
-  it("opens a PGN from the board or Home and explains each refused drop", async function () {
+  it("opens a PGN from the board or Files and explains each refused drop", async function () {
     this.timeout(90_000);
     using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
     const club = join(work.path, "Club", "Final.PGN");
@@ -56,13 +63,17 @@ describe("dropping files on the window", () => {
     unlinkSync(missing);
 
     await withDesktopApp(join(work.path, "data"), async (app) => {
-      const selection = () => app.$('main section[aria-label="Selection"]');
-      const collection = () => app.$('main section[aria-label="Collection"]');
-      const status = () => selection().$('[role="status"]');
-      const tab = () => app.$('header [role="tab"]');
-      const move = () => app.$('main aside ol [aria-current="true"]');
-      const choose = (page: "Files" | "Home") =>
-        app.$("nav").$(`aria/${page}`).click();
+      const selection = () =>
+        app.$('main:not([hidden]) section[aria-label="Selection"]');
+      const collection = () =>
+        app.$('main:not([hidden]) section[aria-label="Collection"]');
+      const status = () => collection().$('[role="status"]');
+      const tab = () => app.$('header [role="tab"][data-board-tab]');
+      const move = () =>
+        app.$(
+          'main:not([hidden]) section[aria-label=Notation] ol [aria-current="true"]',
+        );
+      const showFiles = () => app.$("nav").$("aria/Files").click();
 
       async function expectSelection(
         path: string,
@@ -70,11 +81,11 @@ describe("dropping files on the window", () => {
         black: string,
         result: string,
       ) {
-        await expect(collection().$(`button[title="${path}"]`)).toHaveAttribute(
-          "aria-current",
+        await expect(documentTab(app, path)).toHaveAttribute(
+          "aria-selected",
           "true",
         );
-        await expect(selection().$("h2")).toHaveText(basename(path));
+        await expect(selection().$("h1")).toHaveText(basename(path));
         await expect(selection().$(`p=${path}`)).toBeDisplayed();
         await expect(selection().$$("tbody tr")).toBeElementsArrayOfSize(1);
         expect(
@@ -85,24 +96,28 @@ describe("dropping files on the window", () => {
       }
 
       async function expectBothFiles() {
-        await expect(collection().$$("button")).toBeElementsArrayOfSize(2);
+        await expect(
+          collection().$$("ul button[title]"),
+        ).toBeElementsArrayOfSize(2);
         for (const path of [club, league]) {
-          await expect(collection().$(`button[title="${path}"]`)).toHaveText(
-            basename(path),
-          );
+          await expect(
+            collection().$(`button[title="${path}"] span:first-of-type`),
+          ).toHaveText(basename(path));
         }
       }
 
       await app.$("header").$("aria/New board").click();
-      const board = app.$("main cg-board");
+      await showBoardTile("Comments", app);
+      const board = app.$("main:not([hidden]) cg-board");
       await expect(board).toBeDisplayed();
-      const square = (await board.getSize("width")) / 8;
-      for (const rank of [2, 4]) {
-        await board.click({ x: square / 2, y: (4.5 - rank) * square });
-      }
+      await clickSquare("e2", app);
+      await clickSquare("e4", app);
       await expect(move()).toHaveText("e4");
       await expect(tab()).toHaveAttribute("aria-label", "New game, not saved");
-      const comment = () => app.$("main aside").$("aria/Comment");
+      const comment = () =>
+        app
+          .$("main:not([hidden]) section[aria-label=Comments]")
+          .$("aria/Comment");
       await comment().setValue("Take the centre");
       await expect(comment()).toBeFocused();
       await drop(app, [club]);
@@ -117,19 +132,21 @@ describe("dropping files on the window", () => {
       await tab().click();
       await expect(move()).toHaveText("e4");
       await expect(
-        app.$("main aside ol").$("span=Take the centre"),
+        app
+          .$("main:not([hidden]) section[aria-label=Notation] ol")
+          .$("span=Take the centre"),
       ).toBeDisplayed();
       await expect(comment()).toHaveValue("Take the centre");
       await expect(tab()).toHaveAttribute("aria-label", "New game, not saved");
 
-      await choose("Files");
+      await showFiles();
       await pick("File", league, app);
       await expectSelection(league, "Lea", "Ivo", "0-1");
-      await choose("Home");
+      await showFiles();
       await drop(app, [club]);
       await expectSelection(club, "Ada", "Bo", "1-0");
+      await showFiles();
       await expectBothFiles();
-      await choose("Home");
       await expectRecent(app, [club, league]);
 
       for (const { paths, message } of [
@@ -137,29 +154,30 @@ describe("dropping files on the window", () => {
         { paths: [first, notes], message: "Drop one PGN file at a time." },
         {
           paths: [archive],
-          message: "To open a folder, use the Folder… option under Open.",
+          message: "Choose Open folder… in Files to open a folder.",
         },
         { paths: [notes], message: "Drop a file with the .pgn extension." },
       ]) {
-        await drop(app, paths);
+        await drop(app, paths, true);
         await expect(status()).toHaveText(message);
-        await expectSelection(club, "Ada", "Bo", "1-0");
         await expectBothFiles();
-        await choose("Home");
+        await documentTab(app, club).click();
+        await expectSelection(club, "Ada", "Bo", "1-0");
+        await showFiles();
         await expectRecent(app, [club, league]);
       }
 
-      await drop(app, [missing]);
+      await drop(app, [missing], true);
       await expect(status()).toHaveText(
         "This file cannot be opened. No such file or directory (os error 2)",
       );
       await expectBothFiles();
-      await choose("Home");
+      await showFiles();
       await expectRecent(app, [club, league]);
       await drop(app, [league]);
       await expectSelection(league, "Lea", "Ivo", "0-1");
+      await showFiles();
       await expect(status()).not.toExist();
-      await choose("Home");
       await expectRecent(app, [league, club]);
     });
   });
@@ -176,8 +194,10 @@ describe("dropping files on the window", () => {
       await form().$("aria/White").setValue("Ada");
       await expect(form().$("aria/White")).toBeFocused();
       await drop(app, [club]);
-      await app.$('header [role="tab"]').click();
-      await expect(app.$('header [role="tab"]')).toHaveText("Ada - Bo");
+      await app.$('header [role="tab"][data-board-tab]').click();
+      await expect(app.$('header [role="tab"][data-board-tab]')).toHaveText(
+        "Ada - Bo",
+      );
       await expect(form()).not.toExist();
       await chooseBoardTool("Game", "Edit game data…", app);
       await expect(form().$("aria/White")).toHaveValue("Ada");
@@ -193,13 +213,14 @@ describe("dropping files on the window", () => {
     await withDesktopApp(join(work.path, "data"), async (app) => {
       for (const path of [club, league]) {
         await drop(app, [path]);
-        await expect(app.$('section[aria-label="Selection"] h2')).toHaveText(
-          basename(path),
-        );
+        await expect(
+          app.$('main:not([hidden]) section[aria-label="Selection"] h1'),
+        ).toHaveText(basename(path));
       }
+      await app.$("nav").$("aria/Files").click();
       const clubEntry = await app
         .$('section[aria-label="Collection"]')
-        .$("button=Club.pgn");
+        .$(`button[title="${club}"]`);
       // Deliver both actions in one turn, before the window can receive the read's answer.
       await app.execute(
         `
@@ -209,13 +230,18 @@ describe("dropping files on the window", () => {
         clubEntry,
         [club, league],
       );
-      const selection = app.$('section[aria-label="Selection"]');
-      await expect(selection.$('[role="status"]')).toHaveText(
-        "Drop one PGN file at a time.",
+      await expect(
+        app.$(
+          'main:not([hidden]) section[aria-label="Collection"] [role="status"]',
+        ),
+      ).toHaveText("Drop one PGN file at a time.");
+      await documentTab(app, club).click();
+      const selection = app.$(
+        'main:not([hidden]) section[aria-label="Selection"]',
       );
-      await expect(selection.$("h2")).toHaveText("Club.pgn");
+      await expect(selection.$("h1")).toHaveText("Club.pgn");
       await expect(selection.$("td=Ada")).toBeDisplayed();
-      await app.$("nav").$("aria/Home").click();
+      await app.$("nav").$("aria/Files").click();
       await expectRecent(app, [club, league]);
     });
   });

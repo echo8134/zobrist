@@ -1,6 +1,24 @@
-import { PanelLeft, Plus, X } from "lucide-react";
-import { useId } from "react";
+import {
+  Columns2,
+  Database,
+  FileText,
+  Folder,
+  PanelLeft,
+  Plus,
+  Square,
+  X,
+} from "lucide-react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { DocumentTab, Shown, TabKey } from "../board/tabs";
 import { IconButton } from "../controls/IconButton";
+import { Menu, type MenuPoint } from "../controls/Menu";
 import styles from "./TopBar.module.css";
 
 const {
@@ -16,37 +34,145 @@ const {
   dot,
   closeButton,
   answers,
+  splitButton,
+  badge,
+  tabLabel,
+  filesTab,
 } = styles;
 
 const question = "Close without saving?";
 
 type Props = {
+  filesVisible: boolean;
+  onShowFiles: () => void;
+  documents: readonly DocumentTab[];
+  selectedDocument: string | undefined;
+  onShowDocument: (document: DocumentTab) => void;
+  onCloseDocument: (path: string) => void;
   iconBarOpen: boolean;
   onToggleIconBar: () => void;
   tabs: readonly { game: number; name: string; unsaved: boolean }[];
   shownTab: number | undefined;
+  split: Shown["split"];
+  onToggleSplit: () => void;
+  onDragTab: (key: TabKey, event: PointerEvent) => void;
+  onDropTab: (key: TabKey, event: PointerEvent) => void;
+  onPlaceTab: (key: TabKey, side: 0 | 1) => void;
+  onCancelDrag: () => void;
   /** The tab that asks whether to close it with the changes of its game. */
   asksToClose: number | undefined;
   onOpenTab: () => void;
   onShowTab: (tab: number) => void;
+  onBeforeTabPress: () => void;
   onCloseTab: (tab: number) => void;
   onCloseWithoutSaving: (tab: number) => void;
   onKeepTab: () => void;
 };
 
 export function TopBar({
+  filesVisible,
+  onShowFiles,
+  documents,
+  selectedDocument,
+  onShowDocument,
+  onCloseDocument,
   iconBarOpen,
   onToggleIconBar,
   tabs,
   shownTab,
+  split,
+  onToggleSplit,
+  onDragTab,
+  onDropTab,
+  onPlaceTab,
+  onCancelDrag,
   asksToClose,
   onOpenTab,
   onShowTab,
+  onBeforeTabPress,
   onCloseTab,
   onCloseWithoutSaving,
   onKeepTab,
 }: Props) {
   const questionId = useId();
+  const selected = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    selected.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [shownTab, asksToClose, selectedDocument, filesVisible]);
+  const [menu, setMenu] = useState<{
+    key: TabKey;
+    point: MenuPoint;
+    trigger: HTMLElement;
+  }>();
+  const current = shownTab ?? selectedDocument;
+  const canSplit =
+    current !== undefined &&
+    tabs.length > 0 &&
+    tabs.length + documents.length > 1;
+  const dragging = useRef<{ element: Element; id: number } | undefined>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    function cancel(event: KeyboardEvent) {
+      if (event.key !== "Escape" || !dragging.current) return;
+      event.preventDefault();
+      const { element, id } = dragging.current;
+      if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
+      dragging.current = undefined;
+      onCancelDrag();
+    }
+    window.addEventListener("keydown", cancel, true);
+    return () => window.removeEventListener("keydown", cancel, true);
+  }, [onCancelDrag]);
+  function close(key: TabKey) {
+    if (typeof key === "number") onCloseTab(key);
+    else onCloseDocument(key);
+  }
+  function gestures(key: TabKey) {
+    return {
+      onMouseDown(event: MouseEvent) {
+        if (event.button === 1) event.preventDefault();
+      },
+      onAuxClick(event: MouseEvent) {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        close(key);
+      },
+      onContextMenu(event: MouseEvent<HTMLElement>) {
+        event.preventDefault();
+        const trigger = event.currentTarget;
+        const bounds = trigger.getBoundingClientRect();
+        setMenu({
+          key,
+          trigger,
+          point: event.clientX
+            ? { x: event.clientX, y: event.clientY }
+            : { x: bounds.left, y: bounds.bottom },
+        });
+      },
+      onPointerDown(event: PointerEvent) {
+        if (!canSplit || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        dragging.current = {
+          element: event.currentTarget,
+          id: event.pointerId,
+        };
+      },
+      onPointerMove(event: PointerEvent) {
+        if (event.currentTarget.hasPointerCapture(event.pointerId))
+          onDragTab(key, event);
+      },
+      onPointerUp(event: PointerEvent) {
+        if (event.currentTarget.hasPointerCapture(event.pointerId))
+          onDropTab(key, event);
+      },
+      onLostPointerCapture() {
+        dragging.current = undefined;
+        onCancelDrag();
+      },
+    };
+  }
+  const SplitIcon = split ? Square : Columns2;
   return (
     <header className={topBar}>
       <div className={iconBarOpen ? leftPart : `${leftPart} ${collapsed}`}>
@@ -58,60 +184,175 @@ export function TopBar({
         {iconBarOpen && <span className={name}>zobrist</span>}
       </div>
       <div className={tabStrip}>
-        {tabs.length > 0 && (
-          <div className={tabList} role="tablist">
-            {tabs.map(({ game, name: tabName, unsaved }) => {
-              const asks = game === asksToClose;
-              return (
-                <div
-                  key={game}
-                  className={asks ? `${closableTab} ${asking}` : closableTab}
+        <div className={tabList} role="tablist" aria-label="Open tabs">
+          <div
+            className={filesTab}
+            ref={filesVisible && !asksToClose ? selected : undefined}
+          >
+            <button
+              type="button"
+              className={tabButton}
+              role="tab"
+              aria-selected={filesVisible}
+              onClick={onShowFiles}
+            >
+              <Folder aria-hidden="true" />
+              Files
+            </button>
+          </div>
+          {documents.map((document) => {
+            const Icon = document.page === "Databases" ? Database : FileText;
+            const active = document.path === selectedDocument;
+            return (
+              <div
+                key={document.path}
+                className={closableTab}
+                ref={active && !asksToClose ? selected : undefined}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  className={tabButton}
+                  title={document.path}
+                  aria-selected={active}
+                  onClick={() => onShowDocument(document)}
+                  {...gestures(document.path)}
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    className={tabButton}
-                    aria-selected={game === shownTab}
-                    aria-label={unsaved ? `${tabName}, not saved` : undefined}
-                    onClick={() => onShowTab(game)}
-                  >
-                    {unsaved && <span className={dot} />}
-                    {asks ? <span id={questionId}>{question}</span> : tabName}
-                  </button>
+                  {split?.some((key) => key === document.path) && (
+                    <span className={badge} aria-hidden="true">
+                      {split[0] === document.path ? "A" : "B"}
+                    </span>
+                  )}
+                  <Icon aria-hidden="true" />
+                  <span className={tabLabel}>{document.title}</span>
+                </button>
+                <button
+                  className={closeButton}
+                  type="button"
+                  aria-label={`Close ${document.title}`}
+                  onClick={() => onCloseDocument(document.path)}
+                >
+                  <X />
+                </button>
+              </div>
+            );
+          })}
+          {tabs.map(({ game, name: tabName, unsaved }) => {
+            const asks = game === asksToClose;
+            const half =
+              split?.[0] === game ? "A" : split?.[1] === game ? "B" : undefined;
+            return (
+              <div
+                key={game}
+                onPointerDownCapture={onBeforeTabPress}
+                ref={game === (asksToClose ?? shownTab) ? selected : undefined}
+                className={asks ? `${closableTab} ${asking}` : closableTab}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  data-board-tab=""
+                  className={tabButton}
+                  aria-selected={game === shownTab}
+                  aria-label={unsaved ? `${tabName}, not saved` : undefined}
+                  title={
+                    canSplit ? `${tabName} · Drag to either side` : tabName
+                  }
+                  {...(!asks && gestures(game))}
+                  onClick={() => onShowTab(game)}
+                >
+                  {half && !asks && (
+                    <span className={badge} aria-hidden="true">
+                      {half}
+                    </span>
+                  )}
+                  {unsaved && <span className={dot} />}
                   {asks ? (
-                    <div className={answers}>
-                      <button
-                        type="button"
-                        aria-describedby={questionId}
-                        onClick={() => onCloseWithoutSaving(game)}
-                      >
-                        Close
-                      </button>
-                      <button
-                        type="button"
-                        aria-describedby={questionId}
-                        onClick={onKeepTab}
-                      >
-                        Keep
-                      </button>
-                    </div>
+                    <span id={questionId}>{question}</span>
                   ) : (
+                    <span className={tabLabel}>{tabName}</span>
+                  )}
+                </button>
+                {asks ? (
+                  <div className={answers}>
                     <button
                       type="button"
-                      className={closeButton}
-                      aria-label={`Close ${tabName}`}
-                      onClick={() => onCloseTab(game)}
+                      aria-describedby={questionId}
+                      onClick={() => onCloseWithoutSaving(game)}
                     >
-                      <X />
+                      Close
                     </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+                    <button
+                      type="button"
+                      aria-describedby={questionId}
+                      onClick={onKeepTab}
+                    >
+                      Keep
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className={closeButton}
+                    aria-label={`Close ${tabName}`}
+                    onClick={() => onCloseTab(game)}
+                  >
+                    <X />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
         <IconButton name="New board" icon={Plus} onClick={onOpenTab} />
       </div>
+      {menu && (
+        <Menu
+          name="Tab actions"
+          placement={{ point: menu.point }}
+          entries={[
+            {
+              name: "Place on left",
+              disabled: !canSplit,
+              run: () => onPlaceTab(menu.key, 0),
+            },
+            {
+              name: "Place on right",
+              disabled: !canSplit,
+              run: () => onPlaceTab(menu.key, 1),
+            },
+            { separator: "close" },
+            {
+              name: "Close tab",
+              ...(menu.key === current && { shortcut: "Ctrl+W" }),
+              disabled: false,
+              run: () => close(menu.key),
+            },
+          ]}
+          onClose={(reason) => {
+            if (reason === "dismiss") menu.trigger.focus();
+            setMenu(undefined);
+          }}
+        />
+      )}
+      {current !== undefined && (
+        <button
+          type="button"
+          className={splitButton}
+          disabled={!canSplit}
+          title={
+            !canSplit
+              ? "Open a board and another tab to split the view"
+              : split
+                ? "Keep both tabs open"
+                : "Show tabs side by side"
+          }
+          onClick={onToggleSplit}
+        >
+          <SplitIcon aria-hidden="true" />
+          {split ? "Single view" : "Split view"}
+        </button>
+      )}
     </header>
   );
 }

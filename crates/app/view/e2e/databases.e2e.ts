@@ -4,11 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { answerNextPicker } from "./file-picker";
+import { openFile } from "./file-picker";
+import {
+  allCollections,
+  documentTab,
+  expectSelectedCollection,
+  showFiles,
+} from "./library";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
-const main = () => browser.$("main");
-const entry = () => main().$("button=Masters.zobrist");
+const main = () => browser.$("main:not([hidden])");
+const entry = () =>
+  main().$(
+    'section[aria-label="Collections"] button[aria-label="Masters.zobrist"]',
+  );
+const refresh = () =>
+  main().$('section[aria-label="Selected collection"] h2 button');
 const count = () => main().$("span=2 games");
 
 function databaseCommand(...args: string[]) {
@@ -20,16 +31,7 @@ function databaseCommand(...args: string[]) {
 }
 
 async function choose(path: string | null) {
-  await answerNextPicker("PickDatabasePath", path);
-  await main().$("aria/Add collection…").click();
-  await browser.waitUntil(async () =>
-    Boolean(await browser.execute("return window.pickerRequest")),
-  );
-}
-
-async function showDatabases() {
-  await browser.$("nav").$("aria/Databases").click();
-  await expect(main().$("h1")).toHaveText("Databases");
+  await openFile(browser, path ? { path, kind: "Zobrist" } : null);
 }
 
 describe("local databases", () => {
@@ -44,11 +46,10 @@ describe("local databases", () => {
         database,
       );
       writeFileSync(invalid, "invalid");
-      await showDatabases();
+      await showFiles(browser);
       await choose(database);
-      await expect(entry()).toBeDisplayed();
-      await expect(main().$("h2=This device")).toBeDisplayed();
-      await expect(main().$(`p=${database}`)).toBeDisplayed();
+      await expectSelectedCollection(browser, database);
+      await expect(refresh()).toBeDisplayed();
       await expect(count()).toBeDisplayed();
       const picture = await browser.saveScreenshot(
         join(root, "target/e2e/databases-local.png"),
@@ -58,34 +59,63 @@ describe("local databases", () => {
       ]);
 
       await choose(database);
+      await expectSelectedCollection(browser, database);
       await choose(null);
-      await browser.refresh();
-      await showDatabases();
-      await expect(main().$$("button=Masters.zobrist")).toBeElementsArrayOfSize(
-        1,
+      await expect(main().$("h1")).toHaveText("Files");
+      await expect(documentTab(browser, database)).toHaveAttribute(
+        "aria-selected",
+        "false",
       );
-      await entry().click();
+      await browser.refresh();
+      await showFiles(browser);
+      const overview = main().$('section[aria-label="Collections"]');
+      await expect(overview.$("h2")).toHaveText(/^Databases\s*1$/);
+      await expect(overview.$("h2 span")).toHaveText("1");
+      await expect(
+        overview.$$('button[aria-label="Masters.zobrist"]'),
+      ).toBeElementsArrayOfSize(1);
+      await expect(entry()).toBeEnabled();
+      await entry().click({ button: "middle" });
+      await expect(documentTab(browser, database)).toHaveAttribute(
+        "aria-selected",
+        "false",
+      );
+      await expect(entry()).toBeDisplayed();
+      await documentTab(browser, database).click();
+      await expectSelectedCollection(browser, database);
       await expect(count()).toBeDisplayed();
 
       await choose(invalid);
-      await expect(main().$('[role="status"]')).toHaveText(
+      await expect(main().$("div > p[role=status]")).toHaveText(
         "Not a zobrist database",
       );
       await expect(main().$("button=Invalid.zobrist")).not.toExist();
+      await documentTab(browser, database).click();
       const moved = join(directory, "Moved.zobrist");
       renameSync(database, moved);
-      await entry().click();
-      await expect(main().$('[role="status"]')).toHaveText("File unavailable");
+      await refresh().click();
+      await expect(
+        main().$('section[aria-label="Selected collection"] p[role="status"]'),
+      ).toHaveText("File unavailable");
       await expect(count()).not.toExist();
       renameSync(moved, database);
-      await entry().click();
+      await refresh().click();
       await expect(count()).toBeDisplayed();
 
-      await main().$("aria/Remove from list").click();
+      await allCollections(browser);
+      await expect(
+        main().$('button[aria-label="Invalid.zobrist"]'),
+      ).not.toExist();
+      await main().$("aria/Manage Masters.zobrist").click();
+      await browser
+        .$('[role="menu"][aria-label="Manage collection"]')
+        .$("button=Remove from Files")
+        .click();
       await expect(entry()).not.toExist();
+      await expect(documentTab(browser, database)).not.toExist();
       await browser.refresh();
-      await showDatabases();
-      await expect(main().$("p=No collections yet.")).toBeDisplayed();
+      await showFiles(browser);
+      await expect(main().$("h2=Open a file to get started")).toBeDisplayed();
       await expect(entry()).not.toExist();
       expect(databaseCommand("info", database)).toBe("games: 2\n");
     } finally {

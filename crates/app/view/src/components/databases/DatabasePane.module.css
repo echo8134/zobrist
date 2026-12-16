@@ -1,26 +1,327 @@
 .panel {
+  --accent: var(--analysis-accent);
+  --track-color: color-mix(in srgb, var(--accent) 10%, var(--background-color));
   flex: none;
-  padding: var(--annotation-panel-padding);
+  display: flex;
+  flex-direction: column;
+  max-height: var(--collection-min-height);
   border-top: 1px solid var(--notation-area-line-color);
+  overflow: auto;
 }
 
-.panel h2 {
+.panel > h2 {
   margin: 0;
+  padding: var(--annotation-panel-padding);
   font-size: inherit;
   font-weight: var(--top-bar-name-weight);
 }
 
-.panel p {
-  margin: var(--annotation-panel-gap) 0 0;
+.tabs > button,
+.moves button,
+.lineCheck button,
+.refusal button,
+.paging button,
+.heading select {
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--notation-tools-height);
+  gap: var(--files-toolbar-gap);
+  padding: 0 var(--tile-text-margin);
+  border-bottom: 1px solid var(--list-line-color);
+}
+
+.heading select {
+  flex: 1;
+  min-width: 0;
+  height: var(--field-height);
+  font-weight: var(--top-bar-name-weight);
+  text-overflow: ellipsis;
+  border-radius: var(--move-corner-radius);
+}
+
+.heading select:hover {
+  background-color: var(--top-bar-background-color);
+}
+
+.tabs {
+  align-self: stretch;
+  font-size: var(--analysis-subtitle-size);
+  display: flex;
+  gap: var(--files-toolbar-gap);
   color: var(--file-line-color);
+}
+
+.tabs > button[aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: var(--top-bar-name-weight);
+  box-shadow: inset 0 calc(-1 * var(--move-gap)) currentColor;
+}
+
+.tabs .year {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tab-strip-gap);
+}
+.tabs > button:where(:not(.year)) svg {
+  display: none;
+}
+@container tile (width < 380px) {
+  .heading {
+    gap: var(--tab-strip-gap);
+    padding-left: var(--tile-content-margin);
+  }
+  .tabs {
+    gap: var(--move-gap);
+  }
+  .tabs > button:where(:not(.year)) svg {
+    display: block;
+  }
+  .tabs > button {
+    min-width: var(--close-button-size);
+    display: grid;
+    place-items: center;
+  }
+  .tabs > button:not(.year) span {
+    display: none;
+  }
+}
+.year[aria-pressed="true"] svg {
+  color: var(--analysis-accent);
+  fill: var(--analysis-tint);
+}
+.year span {
+  display: none;
+}
+@container tile (min-width: 700px) {
+  .year span {
+    display: inline;
+  }
+}
+.bounds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--files-toolbar-gap);
+}
+.bounds label {
+  flex-direction: column;
+}
+.bounds input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--field-height);
+  font: inherit;
+  color: inherit;
+  background: var(--background-color);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  padding: var(--field-padding);
+}
+.bounds :where(button[type="submit"]) {
+  background: var(--analysis-tint);
+}
+
+.content {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--tile-content-margin);
+}
+
+.lineCheck {
+  display: flex;
+  align-items: baseline;
+  gap: var(--files-toolbar-gap);
+  padding: var(--tile-content-margin);
+  border-bottom: 1px solid var(--list-line-color);
+  font-size: var(--refused-save-size);
+  color: var(--file-line-color);
+  overflow-wrap: anywhere;
+}
+
+.lineCheck button {
+  flex: none;
+  color: var(--accent);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.lineCheck button:enabled:hover {
+  text-decoration: underline;
+}
+
+.lineCheck strong {
+  color: var(--text-color);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.lineCheck span {
+  padding: 0;
+}
+
+.message,
+.refusal {
+  margin: 0;
+  padding: var(--annotation-panel-padding);
+  overflow-wrap: anywhere;
+  color: var(--file-line-color);
+}
+
+.panel > p {
+  padding-top: 0;
+}
+
+.content p {
+  padding-inline: var(--tile-content-margin);
+}
+
+.refusal {
+  color: var(--refusal-color);
+}
+
+.refusal button,
+.paging button {
+  color: var(--text-color);
+  text-decoration: underline;
+}
+
+.panel button:disabled {
+  cursor: default;
+  color: var(--dim-icon-button-color);
+}
+
+.moves {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.moves caption {
+  padding: var(--tile-content-margin) var(--tile-content-margin) 0;
+  font-size: var(--refused-save-size);
+  color: var(--file-line-color);
+  text-align: left;
+}
+
+.moves th:nth-child(2) {
+  width: 40%;
+}
+
+.frequency {
+  width: 100%;
+  display: grid;
+  align-items: center;
+  gap: var(--tab-strip-gap);
+}
+
+.track {
+  height: var(--tab-dot-size);
+  background: var(--track-color);
+  border-radius: var(--move-corner-radius);
+}
+
+.track span {
+  display: block;
+  height: 100%;
+  background: color-mix(in srgb, var(--accent) 70%, var(--background-color));
+  border-radius: inherit;
+}
+
+.moves th,
+.moves td {
+  height: var(--list-row-height);
+  padding: var(--list-cell-padding);
+  border-bottom: 1px solid var(--list-line-color);
+}
+
+.moves th {
+  position: sticky;
+  top: 0;
+  background: var(--background-color);
+  font-size: var(--game-data-name-size);
+  font-weight: var(--heading-weight);
+  text-transform: uppercase;
+  color: var(--list-head-color);
+}
+
+.moves :is(th, td):first-child {
+  text-align: left;
+}
+
+.moves tbody tr:hover,
+.moves tbody tr:focus-within {
+  background: var(--track-color);
+}
+
+.moves button:enabled:hover {
+  color: var(--accent);
+}
+
+.content[data-list="true"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.content[data-list="true"] > .lineCheck {
+  display: none;
+}
+.paging {
+  color: var(--list-head-color);
+  font-variant-numeric: tabular-nums;
+  position: sticky;
+  top: 0;
+  background: var(--background-color);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  min-height: var(--list-row-height);
+  padding: var(--list-cell-padding);
+  font-size: var(--refused-save-size);
+}
+
+.paging span {
+  margin-right: auto;
+}
+
+.moves caption span {
+  float: right;
+}
+
+.moves tbody button {
+  font-weight: var(--top-bar-name-weight);
 }
 
 @container tile (min-width: 0) {
   .panel {
     flex: 1;
     min-height: 0;
-    padding: var(--tile-notation-padding);
+    max-height: none;
+    padding-bottom: var(--tile-scroll-end);
     border-top: none;
-    overflow-y: auto;
+  }
+
+  .heading {
+    padding-right: var(--tile-corner-room);
+  }
+}
+
+@container tile (max-width: 320px) {
+  .moves :is(td, th) {
+    padding-inline: var(--tab-strip-gap);
+  }
+
+  .moves th:nth-child(2) {
+    width: 32%;
   }
 }

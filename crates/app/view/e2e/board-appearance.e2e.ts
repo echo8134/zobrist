@@ -6,38 +6,27 @@ import {
   boardMenuEntry,
   chooseBoardTool,
   drawnBoard,
+  expectMove,
+  play,
   startPositionWithWhiteAtBottom,
 } from "./board";
 
 import { withDesktopApp } from "./desktop-session";
+import { tile } from "./tiles";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
 
 const settings = (app: WebdriverIO.Browser) => app.$("nav").$("aria/Settings");
 async function openBoard(app: WebdriverIO.Browser, tabCount: number) {
   await app.$("header").$("aria/New board").click();
-  await expect(app.$$("header [role=tab]")).toBeElementsArrayOfSize(tabCount);
+  await expect(
+    app.$$("header [role=tab][data-board-tab]"),
+  ).toBeElementsArrayOfSize(tabCount);
 }
-const shownTab = (app: WebdriverIO.Browser) => app.$("header [role=tab]");
+const shownTab = (app: WebdriverIO.Browser) =>
+  app.$("header [role=tab][data-board-tab]");
 const control = (app: WebdriverIO.Browser, label: string) =>
-  app.$(
-    `//main//label[normalize-space(text())="${label}"]/*[self::select or self::input]`,
-  );
-
-// The native select menu is outside the web view.
-async function choose(app: WebdriverIO.Browser, label: string, text: string) {
-  const select = await control(app, label).getElement();
-  await expect(select).toBeEnabled();
-  await app.execute(
-    `
-      const select = arguments[0];
-      select.value = [...select.options].find(option => option.text === arguments[1]).value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    `,
-    select,
-    text,
-  );
-}
+  app.$(`//main//label[normalize-space(text())="${label}"]/input`);
 
 async function expectCoordinates(
   app: WebdriverIO.Browser,
@@ -80,6 +69,16 @@ async function expectPiece(
   );
 }
 
+async function expectPieceSize(app: WebdriverIO.Browser, percent: number) {
+  const size = `${percent}% ${percent}%`;
+  await app.waitUntil(
+    async () =>
+      (await app.$("main cg-board piece").getCSSProperty("background-size"))
+        .value === size,
+    { timeoutMsg: `Expected pieces scaled to ${percent}%` },
+  );
+}
+
 async function expectChessnutBoard(app: WebdriverIO.Browser) {
   await expectPiece(
     app,
@@ -110,7 +109,10 @@ async function expectDefaultBoard(app: WebdriverIO.Browser) {
     "/pieces/cburnett/wN.svg",
   );
   const colour = await board.getCSSProperty("background-color");
-  expect(colour.parsed.hex).toBe("#f0d9b5");
+  expect(colour.parsed.hex).toBe("#fbfcff");
+  const gradient = await board.getCSSProperty("background-image");
+  expect(gradient.value).toContain("rgb(70, 120, 185)");
+  expect(gradient.value).toContain("rgb(251, 252, 255)");
   await expectCoordinates(app, "abcdefgh", "12345678");
 }
 
@@ -120,6 +122,30 @@ describe("board appearance", () => {
     throw new Error("The window test needs its isolated data folder");
 
   for (const set of [
+    {
+      name: "merida",
+      credit: "Merida chess pieces by Armando Hernandez Marroquin",
+      license: "GPL-2.0-or-later",
+      heading: "GNU GENERAL PUBLIC LICENSE",
+      licenseDigest:
+        "00d857bed08903a4f02325061f98ded6340800f1a18706e0473f656ecb884bbe",
+    },
+    {
+      name: "firi",
+      credit: "Firi chess pieces by James Faure",
+      license: "CC-BY-4.0",
+      heading: "Attribution 4.0 International",
+      licenseDigest:
+        "1f5a529dc95849305307f0d6861169d8cae9e99807e4abcec68ef9ad19235652",
+    },
+    {
+      name: "mpchess",
+      credit: "MPChess chess pieces by Maxime Chupin",
+      license: "GPL-3.0-or-later",
+      heading: "GNU GENERAL PUBLIC LICENSE",
+      licenseDigest:
+        "972a178adadacfbdddec346b16d45fd4ed9937ec5e4a5bb46d8685ba4e73a0b1",
+    },
     {
       name: "cburnett",
       credit: "Cburnett chess pieces by Colin M.L. Burnett",
@@ -135,6 +161,14 @@ describe("board appearance", () => {
       heading: "Apache License",
       licenseDigest:
         "0ffddef9e48f8a09aed5caf2d44f7ba1c1be2d9b8e0a6f693b1635b2d5566645",
+    },
+    {
+      name: "studio",
+      credit: "Studio chess pieces for zobrist",
+      license: "GPL-3.0-or-later",
+      heading: "GNU GENERAL PUBLIC LICENSE",
+      licenseDigest:
+        "972a178adadacfbdddec346b16d45fd4ed9937ec5e4a5bb46d8685ba4e73a0b1",
     },
   ]) {
     it(`bundles every ${set.name} piece, its credit and the full ${set.license} text`, () => {
@@ -172,34 +206,130 @@ describe("board appearance", () => {
     });
   }
 
+  it("previews the choices in View without navigating or saving the game", async () => {
+    await withDesktopApp(`${runDirectory}/board-designs`, async (app) => {
+      await openBoard(app, 1);
+      await play(app, "e2", "e4", "e4");
+      await chooseBoardTool("View", "Board appearance…", app);
+      const dialog = app.$('dialog[aria-label="Board appearance"]');
+      await expect(dialog).toBeDisplayed();
+      const size = dialog.$('input[type="range"]');
+      await expect(size).toHaveValue("100");
+      await size.click();
+      await app.keys("Home");
+      await expect(size).toHaveValue("75");
+      await expectPieceSize(app, 75);
+      await dialog.$('button[aria-label="Reset piece size"]').click();
+      await expect(size).toHaveValue("100");
+      await expectPieceSize(app, 100);
+      await app.keys("ArrowLeft");
+      await app.keys(["Control", "s"]);
+      await expect(app.$$("dialog[open]")).toBeElementsArrayOfSize(1);
+      await expectMove(app, "e4");
+      await control(app, "Ocean").click();
+      await control(app, "Studio").click();
+      const preview = dialog.$('[aria-label="Board preview"]');
+      await expect(
+        preview.$$('img[src^="/pieces/studio/"]'),
+      ).toBeElementsArrayOfSize(32);
+      await expect(preview.$$("[data-file]")).toBeElementsArrayOfSize(8);
+      await control(app, "Show coordinates").click();
+      await expect(preview.$$("[data-file]")).toBeElementsArrayOfSize(0);
+      await expectPiece(
+        app,
+        "cg-board piece.black.queen",
+        "/pieces/studio/bQ.svg",
+      );
+      const background = await preview.getCSSProperty("background-image");
+      expect(background.value).toContain("rgb(222, 234, 240)");
+      expect(background.value).toContain("rgb(113, 149, 174)");
+      await app.keys("Escape");
+      await expect(dialog).not.toExist();
+      await expectCoordinates(app, "", "");
+      expect(
+        (await app.$("cg-board").getCSSProperty("background-image")).value,
+      ).toBe(background.value);
+      await expectMove(app, "e4");
+      await settings(app).click();
+      await expect(control(app, "Ocean")).toBeChecked();
+      await expect(control(app, "Studio")).toBeChecked();
+      await expect(control(app, "Show coordinates")).not.toBeChecked();
+    });
+  });
+
   it("uses the choices on open and new boards and after quitting the app", async function () {
     this.timeout(60000);
     const data = `${runDirectory}/board-appearance`;
     await withDesktopApp(data, async (app) => {
       await settings(app).click();
-      await expect(control(app, "Piece set")).toHaveValue("cburnett");
-      for (const label of ["Piece set", "Board colours", "Show coordinates"]) {
+      for (const label of ["Piece set", "Board colours"]) {
+        const group = app.$(`//main//fieldset[legend="${label}"]`);
+        expect(await group.getComputedLabel()).toBe(label);
+      }
+      for (const label of [
+        "Merida",
+        "MPChess",
+        "Firi",
+        "Azure",
+        "Fjord",
+        "Cburnett",
+        "Chessnut",
+        "Studio",
+        "Brown",
+        "Green",
+        "Ocean",
+        "Slate",
+        "Jade",
+        "Walnut",
+        "Lavender",
+        "Rose",
+        "Show coordinates",
+      ]) {
         expect(await control(app, label).getComputedLabel()).toBe(label);
       }
-      await expect(control(app, "Board colours")).toHaveValue("brown");
-      await expect(
-        control(app, "Piece set").$("option:checked"),
-      ).toHaveElementProperty("label", "Cburnett");
-      await expect(
-        control(app, "Board colours").$("option:checked"),
-      ).toHaveElementProperty("label", "Brown");
+      await expect(control(app, "Cburnett")).toHaveValue("cburnett");
+      await expect(control(app, "Cburnett")).toBeChecked();
+      await expect(control(app, "Brown")).toHaveValue("brown");
+      await expect(control(app, "Fjord")).toHaveValue("fjord");
+      await expect(control(app, "Azure")).toHaveValue("azure");
+      await expect(control(app, "Azure")).toBeChecked();
       await expect(control(app, "Show coordinates")).toBeChecked();
       await openBoard(app, 1);
       await expectDefaultBoard(app);
-      const board = app.$("main cg-board");
-      const square = (await board.getSize("width")) / 8;
-      await board.click({ x: 0.5 * square, y: 2.5 * square });
-      await board.click({ x: 0.5 * square, y: 0.5 * square });
-      await expect(app.$("main aside").$("aria/e4")).toBeDisplayed();
+      await chooseBoardTool("View", "Board appearance…", app);
+      const size = app.$('dialog input[type="range"]');
+      await size.click();
+      await app.keys("End");
+      await expect(size).toHaveValue("105");
+      await expectPieceSize(app, 105);
+      for (const name of ["Merida", "MPChess", "Firi"]) {
+        await control(app, name).click();
+        await expectPiece(
+          app,
+          "cg-board piece.white.knight",
+          `/pieces/${name.toLowerCase()}/wN.svg`,
+        );
+      }
+      await control(app, "Cburnett").click();
+      await control(app, "Brown").click();
+      await app.keys("Escape");
+      await expectPiece(
+        app,
+        "cg-board piece.white.knight",
+        "/pieces/cburnett/wN.svg",
+      );
+      await app.waitUntil(
+        async () =>
+          (await app.$("cg-board").getCSSProperty("background-color")).parsed
+            .hex === "#f0d9b5",
+        { timeoutMsg: "The board did not switch to Brown" },
+      );
+      await play(app, "e2", "e4", "e4");
+      await expect(tile("Notation", app).$("aria/e4")).toBeDisplayed();
 
       await settings(app).click();
-      await choose(app, "Piece set", "Chessnut");
-      await choose(app, "Board colours", "Green");
+      await control(app, "Chessnut").click();
+      await control(app, "Green").click();
       await control(app, "Show coordinates").click();
       await shownTab(app).click();
       await expectChessnutBoard(app);
@@ -216,14 +346,18 @@ describe("board appearance", () => {
       ]);
       await openBoard(app, 2);
       await expectChessnutBoard(app);
+      await expectPieceSize(app, 105);
       expect(await drawnBoard(app)).toEqual(startPositionWithWhiteAtBottom);
       await expectCoordinates(app, "", "");
     });
 
     await withDesktopApp(data, async (app) => {
-      await expect(app.$$("header [role=tab]")).toBeElementsArrayOfSize(2);
+      await expect(
+        app.$$("header [role=tab][data-board-tab]"),
+      ).toBeElementsArrayOfSize(2);
       await openBoard(app, 3);
       await expectChessnutBoard(app);
+      await expectPieceSize(app, 105);
       await expectCoordinates(app, "", "");
       const image = await app.saveScreenshot(
         `${target}/e2e/board-appearance.png`,
@@ -232,8 +366,10 @@ describe("board appearance", () => {
         1280, 800,
       ]);
       await settings(app).click();
-      await expect(control(app, "Piece set")).toHaveValue("chessnut");
-      await expect(control(app, "Board colours")).toHaveValue("green");
+      await expect(control(app, "Chessnut")).toHaveValue("chessnut");
+      await expect(control(app, "Chessnut")).toBeChecked();
+      await expect(control(app, "Green")).toHaveValue("green");
+      await expect(control(app, "Green")).toBeChecked();
       await expect(control(app, "Show coordinates")).not.toBeChecked();
       await control(app, "Show coordinates").click();
       await shownTab(app).click();
@@ -247,15 +383,18 @@ describe("board appearance", () => {
       );
       await control(app, "FEN").setValue("7k/P7/8/8/8/8/8/4K3 w - - 0 1");
       await expect(app.$$("cg-board piece")).toBeElementsArrayOfSize(3);
-      await app.$("main").$("aria/Use position").click();
+      await app.$("main:not([hidden])").$("aria/Use position").click();
       await expect(
         await boardMenuEntry("Edit", "Set up position…", app),
       ).toBeEnabled();
       await app.keys("Escape");
       const board = app.$("main cg-board");
       const square = (await board.getSize("width")) / 8;
-      await board.click({ x: -3.5 * square, y: -2.5 * square });
-      await board.click({ x: -3.5 * square, y: -3.5 * square });
+      for (const rank of [7, 8])
+        await board.click({
+          x: Math.round(-3.5 * square),
+          y: Math.round((4.5 - rank) * square),
+        });
       for (const [role, file] of Object.entries({
         Queen: "wQ.svg",
         Knight: "wN.svg",
@@ -280,7 +419,7 @@ describe("board appearance", () => {
   })) {
     it(`shows the default board and explains how to recover settings with ${problem}`, async () => {
       const data = `${runDirectory}/damaged-board-settings-${problem}`;
-      const directory = `${data}/io.github.echo8134.zobrist`;
+      const directory = `${data}/io.github.echo8134.zobrist.nightly`;
       const path = `${directory}/settings.json`;
       mkdirSync(directory, { recursive: true });
       writeFileSync(path, contents);

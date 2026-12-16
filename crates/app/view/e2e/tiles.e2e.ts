@@ -5,10 +5,13 @@ import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
 import {
   chooseBoardTool,
+  clickSquare,
   expectBoard,
+  fromMiddleOfBoard,
   play,
   startPositionWithWhiteAtBottom,
 } from "./board";
+import { nativeKey } from "./native-key";
 import {
   choose,
   expectTiles,
@@ -17,11 +20,11 @@ import {
   menu,
   type Rectangle,
   rectangleOf,
-  status,
   type Tiles,
   tile,
   tiles,
   title,
+  viewEntries,
 } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -34,7 +37,7 @@ const tabFromRight = (place: number) =>
   browser.$(`header [role="tablist"] > :nth-last-child(${place}) [role="tab"]`);
 
 /** The part of the page that the tiles stand on. It is larger than its window when the page scrolls. */
-const layer = () => rectangleOf("main > div:last-child > div");
+const layer = () => rectangleOf("main:not([hidden]) > div:last-child > div");
 
 const minimums: Record<string, { width: number; height: number }> = {
   Board: { width: 230, height: 270 },
@@ -112,6 +115,18 @@ async function expectFilledBy(count: number) {
 }
 
 const gapBesideBoard = 'main hr[aria-orientation="vertical"]';
+async function expectGrip(opacity: 0 | 1) {
+  await browser.waitUntil(
+    async () =>
+      (await inWindow<string>(
+        browser,
+        'return getComputedStyle(document.querySelector(arguments[0]), "::after").opacity;',
+        gapBesideBoard,
+      )) === String(opacity),
+    { timeoutMsg: `Expected a resize grip opacity of ${opacity}` },
+  );
+}
+
 async function dragGap(distance: number) {
   const { x, y, width, height } = await rectangleOf(gapBesideBoard);
   const from = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
@@ -138,7 +153,7 @@ async function point(selector: string, clicks: number) {
   ]);
 }
 const hover = (name: string) => point(`main section[aria-label="${name}"]`, 0);
-const square = () => rectangleOf('main section[aria-label="Board"] div div');
+const square = () => rectangleOf('main section[aria-label="Board"] cg-board');
 const closeControl = (name: string) => tile(name).$(`aria/Close ${name}`);
 const opacity = async (name: string) =>
   Number((await closeControl(name).getCSSProperty("opacity")).value);
@@ -150,14 +165,50 @@ const boardAndNotation = {
   Notation: { x: 705, y: 86, width: 569, height: 708 },
 };
 
-/** A refresh keeps the board tab and forgets the tiles and that the tab shows them. */
+/** A refresh keeps the tab and restores the default layout. */
 async function startAgain() {
   await browser.refresh();
   await tabFromRight(1).click();
-  await choose("View", "Show as tiles");
-  await expect(status()).toHaveText("Automatic · 2 tiles");
   await expectTiles(boardAndNotation);
 }
+
+describe("the Compare layout", () => {
+  it("resizes below the board and notation by keyboard, and keeps each tab's proportions", async () => {
+    await browser.setWindowSize(1280, 800);
+    await browser.$("header").$("aria/New board").click();
+    await browser.$('main:not([hidden]) button[aria-label="Compare"]').click();
+    const original = {
+      Board: { x: 54, y: 86, width: 400, height: 442 },
+      Notation: { x: 460, y: 86, width: 814, height: 442 },
+      Database: { x: 54, y: 534, width: 1220, height: 260 },
+    };
+    await expectTiles(original);
+    const gap = browser.$('main hr[aria-label="Resize tile heights"]');
+    await gap.click();
+    await browser.keys("ArrowDown");
+    const resized = {
+      Board: { ...original.Board, height: 452 },
+      Notation: { ...original.Notation, height: 452 },
+      Database: { ...original.Database, y: 544, height: 250 },
+    };
+    await expectTiles(resized);
+    await expect(gap).toHaveAttribute("aria-valuenow", "452");
+    await browser.$("header").$("aria/New board").click();
+    await expectTiles(resized);
+    await choose("Layout", "Compare below board");
+    await expectTiles(original);
+    await tabFromRight(2).click();
+    await expectTiles(resized);
+    await browser
+      .$('main:not([hidden]) button[aria-label="Close comparison"]')
+      .click();
+    await expect(tile("Database")).not.toExist();
+    await expectFilledBy(2);
+    await tabFromRight(1).click();
+    await expectTiles(original);
+    await browser.refresh();
+  });
+});
 
 describe("a board tab as tiles", () => {
   before(async () => {
@@ -166,13 +217,14 @@ describe("a board tab as tiles", () => {
     await browser.$("header").$("aria/New board").click();
   });
 
-  it("shows the board at the left with 46 percent of the width and the notation at the right", async () => {
-    await choose("View", "Show as tiles");
-
-    await expect(status()).toHaveText("Automatic · 2 tiles");
+  it("starts with the board at the left using 46 percent of the width and notation at the right", async () => {
     await expectTiles(boardAndNotation);
     await expect(tile("Board").$("cg-board")).toExist();
     await expect(tile("Notation").$("aria/Save")).toBeDisplayed();
+    await expect(
+      browser.$('main [aria-label="Engine analysis"]'),
+    ).not.toExist();
+    await expect(browser.$("main aside")).not.toExist();
     expect(await square()).toEqual({
       x: 244.5,
       y: 228,
@@ -181,23 +233,43 @@ describe("a board tab as tiles", () => {
     });
   });
 
+  it("reveals the resize grip on hover and keyboard focus without moving either tile", async () => {
+    await hover("Board");
+    await expectGrip(0);
+    expect(
+      await inWindow<boolean[]>(
+        browser,
+        `const gap = document.querySelector(arguments[0]);
+      const { left, right, y, height } = gap.getBoundingClientRect();
+      return [left - 3, left - 2, right + 1, right + 2].map(
+        (x) => document.elementFromPoint(x, y + height / 2) === gap,
+      );`,
+        gapBesideBoard,
+      ),
+    ).toEqual([false, true, true, false]);
+    await point(gapBesideBoard, 0);
+    await expectGrip(1);
+    await hover("Notation");
+    await expectGrip(0);
+
+    await browser.execute(
+      "arguments[0].focus();",
+      await closeControl("Notation").getElement(),
+    );
+    nativeKey("tab");
+    await expect(browser.$(gapBesideBoard)).toBeFocused();
+    await expectGrip(1);
+    nativeKey("shift-tab");
+    await expect(closeControl("Notation")).toBeFocused();
+    await expectGrip(0);
+    await expectTiles(boardAndNotation);
+  });
+
   it("lists board and notation with check marks and the kinds to add in View", async () => {
     await title("View").click();
 
-    expect(await listed()).toEqual([
-      "Turn the board",
-      "---",
-      "Board",
-      "Notation",
-      "Engine",
-      "Comments",
-      "Endgame tablebase",
-      "---",
-      "Add database",
-      "---",
-      "Show as tiles",
-    ]);
-    for (const name of ["Board", "Notation", "Show as tiles"]) {
+    expect(await listed()).toEqual(viewEntries);
+    for (const name of ["Board", "Notation"]) {
       const checked = menu().$(`aria/${name}`);
       await expect(checked).toHaveAttribute("aria-checked", "true");
       await expect(checked.$("svg")).toBeDisplayed();
@@ -213,7 +285,6 @@ describe("a board tab as tiles", () => {
       Engine: { x: 214, y: 668, width: 485, height: 126 },
       Notation: boardAndNotation.Notation,
     });
-    await expect(status()).toHaveText("Automatic · 3 tiles");
   });
 
   it("puts one database under the notation and two side by side under it", async () => {
@@ -235,7 +306,6 @@ describe("a board tab as tiles", () => {
       Database: { x: 705, y: 443, width: 282, height: 351 },
       "Database 2": { x: 993, y: 443, width: 281, height: 351 },
     });
-    await expect(status()).toHaveText("Automatic · 5 tiles");
   });
 
   it("lays out ten tiles without an overlap, with gaps of 6 pixels and no tile under its minimum size", async () => {
@@ -243,8 +313,15 @@ describe("a board tab as tiles", () => {
     for (let database = 3; database <= 6; database += 1)
       await choose("View", "Add database");
 
-    await expect(status()).toHaveText("Automatic · 10 tiles");
     await expectFilledBy(10);
+    await title("Add tile").click();
+    expect(await listed()).toEqual(["Comments", "Add database"]);
+    await expect(menu().$$("button:disabled")).toBeElementsArrayOfSize(2);
+    await title("Add tile").click();
+    await title("Layout").click();
+    await expect(menu().$("aria/Compare below board")).toBeDisabled();
+    await expect(menu().$("aria/Arrange automatically")).toBeEnabled();
+    await title("Layout").click();
     expect(Object.keys(await tiles()).sort()).toEqual([
       "Board",
       "Database",
@@ -286,7 +363,6 @@ describe("a board tab as tiles", () => {
     );
     await closeControl("Endgame tablebase").click();
 
-    await expect(status()).toHaveText("Automatic · 9 tiles");
     await expect(tile("Endgame tablebase")).not.toExist();
     await expectFilledBy(9);
     expect(await layer()).toEqual(wholeArea);
@@ -306,7 +382,7 @@ describe("a board tab as tiles", () => {
     expect(
       await browser.execute(`
         const { clientWidth, clientHeight, scrollWidth, scrollHeight } =
-          document.querySelector("main > div:last-child");
+          document.querySelector("main:not([hidden]) > div:last-child");
         return { clientWidth, clientHeight, scrollWidth, scrollHeight };
       `),
     ).toEqual({
@@ -315,7 +391,6 @@ describe("a board tab as tiles", () => {
       scrollWidth: 1070,
       scrollHeight: 528,
     });
-    await expect(status()).toHaveText("Automatic · 10 tiles");
 
     await browser.setWindowSize(1280, 800);
     await browser.waitUntil(async () => (await layer()).width === 1072, {
@@ -332,7 +407,7 @@ describe("a board tab as tiles", () => {
     await expectTiles({
       Notation: { x: 214, y: 86, width: 1060, height: 708 },
     });
-    await expect(status()).toHaveText("Automatic · 1 tile");
+    await expect(title("Add tile")).toBeDisplayed();
     await title("View").click();
     await expect(menu().$("aria/Board")).toHaveAttribute(
       "aria-checked",
@@ -342,7 +417,6 @@ describe("a board tab as tiles", () => {
     await menu().$("aria/Board").click();
 
     await expectTiles(boardAndNotation);
-    await expect(status()).toHaveText("Automatic · 2 tiles");
   });
 
   it("resizes at the gap, which makes the layout custom, and evens out on a double click", async () => {
@@ -352,7 +426,6 @@ describe("a board tab as tiles", () => {
       Board: { x: 214, y: 86, width: 585, height: 708 },
       Notation: { x: 805, y: 86, width: 469, height: 708 },
     });
-    await expect(status()).toHaveText("Custom · 2 tiles");
     expect(await square()).toEqual({
       x: 242.5,
       y: 176,
@@ -366,10 +439,9 @@ describe("a board tab as tiles", () => {
       Board: { x: 214, y: 86, width: 527, height: 708 },
       Notation: { x: 747, y: 86, width: 527, height: 708 },
     });
-    await expect(status()).toHaveText("Custom · 2 tiles");
   });
 
-  it("splits a tile for a new tile in the custom layout and keeps the page while Home is shown", async () => {
+  it("splits a tile for a new tile in the custom layout and keeps the page while Files is shown", async () => {
     await choose("View", "Engine");
 
     await expectTiles({
@@ -377,7 +449,6 @@ describe("a board tab as tiles", () => {
       Engine: { x: 214, y: 611, width: 527, height: 183 },
       Notation: { x: 747, y: 86, width: 527, height: 708 },
     });
-    await expect(status()).toHaveText("Custom · 3 tiles");
 
     await choose("View", "Endgame tablebase");
 
@@ -389,23 +460,29 @@ describe("a board tab as tiles", () => {
       Notation: { x: 747, y: 86, width: 527, height: 708 },
     };
     await expectTiles(custom);
-    await expect(status()).toHaveText("Custom · 4 tiles");
     await browser.saveScreenshot(`${screenshots}/tiles-custom.png`);
 
-    await entry("Home").click();
-    await expect(browser.$("main h1")).toHaveText("Home");
+    await entry("Files").click();
+    await expect(browser.$("main:not([hidden]) h1")).toHaveText("Files");
     await tabFromRight(1).click();
 
-    await expect(status()).toHaveText("Custom · 4 tiles");
     await expectTiles(custom);
   });
 
-  it("lays out all tiles again after Automatic in Layout", async () => {
+  it("offers two layout actions and restores automatic sizing after a drag", async () => {
     await title("Layout").click();
-    const automatic = menu().$("aria/Automatic");
-    await expect(automatic).toHaveAttribute("aria-checked", "false");
-
-    await automatic.click();
+    expect(await listed()).toEqual([
+      "Compare below board",
+      "Arrange automatically",
+    ]);
+    for (const entry of ["Compare below board", "Arrange automatically"]) {
+      const action = menu().$(`aria/${entry}`);
+      expect(await action.getComputedRole()).toBe("menuitem");
+      await expect(action).not.toHaveAttribute("aria-checked");
+      await expect(action).toBeEnabled();
+    }
+    await menu().$("aria/Arrange automatically").click();
+    await expect(menu()).not.toExist();
 
     await expectTiles({
       Board: { x: 214, y: 86, width: 485, height: 445 },
@@ -413,14 +490,12 @@ describe("a board tab as tiles", () => {
       "Endgame tablebase": { x: 214, y: 669, width: 485, height: 125 },
       Notation: { x: 705, y: 86, width: 569, height: 708 },
     });
-    await expect(status()).toHaveText("Automatic · 4 tiles");
-    await title("Layout").click();
-    await expect(menu().$("aria/Automatic")).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    await title("Layout").click();
-    await expect(menu()).not.toExist();
+    await choose("View", "Endgame tablebase");
+    await expectTiles({
+      Board: { x: 214, y: 86, width: 485, height: 576 },
+      Engine: { x: 214, y: 668, width: 485, height: 126 },
+      Notation: boardAndNotation.Notation,
+    });
   });
 
   it("stops a drag at the gap where the board reaches its minimum width", async () => {
@@ -432,19 +507,31 @@ describe("a board tab as tiles", () => {
       Board: { x: 214, y: 86, width: 230, height: 708 },
       Notation: { x: 450, y: 86, width: 824, height: 708 },
     });
-    await expect(status()).toHaveText("Custom · 2 tiles");
+  });
+
+  it("can rebuild an empty workspace from Add tile", async () => {
+    await choose("View", "Board");
+    await choose("View", "Notation");
+    await expectTiles({});
+    await title("Add tile").click();
+    expect(await listed()).toEqual([
+      "Board",
+      "Notation",
+      "Engine",
+      "Comments",
+      "Endgame tablebase",
+      "Add database",
+    ]);
+    await menu().$("aria/Board").click();
+    await expectFilledBy(1);
+    await expect(tile("Board").$("cg-board")).toBeDisplayed();
+    await choose("Add tile", "Notation");
+    await choose("Layout", "Arrange automatically");
+    await expectTiles(boardAndNotation);
   });
 });
 
 const board = () => browser.$("main cg-board");
-/** Where the middle of a square lies from the middle of the board, with White at the bottom. */
-async function fromMiddleOfBoard(square: string) {
-  const squareSide = (await board().getSize("width")) / 8;
-  return {
-    x: Math.round(("abcdefgh".indexOf(square.charAt(0)) - 3.5) * squareSide),
-    y: Math.round((4.5 - Number(square.charAt(1))) * squareSide),
-  };
-}
 // The board works out the square under the pointer once per frame, so the pointer rests
 // before the button goes up.
 const oneFrame = 100;
@@ -482,9 +569,6 @@ const marked = (mark: "last-move" | "selected" | "move-dest") =>
       .sort();`,
     mark,
   );
-async function clickSquare(square: string) {
-  await board().click(await fromMiddleOfBoard(square));
-}
 /**
  * Clicks a piece of the side to move. The side changes only with the answer of Rust, so the
  * click is tried until the board shows where the piece may go.
@@ -557,7 +641,11 @@ const boardTile = 'main section[aria-label="Board"]';
 const shows = async (control: ReturnType<typeof tile>) =>
   Number((await control.getCSSProperty("opacity")).value);
 const titles = () =>
-  browser.$$('main button[aria-haspopup="menu"]').map((each) => each.getText());
+  browser
+    .$$(
+      'main:not([hidden]) > div:has(> output) button[aria-haspopup="menu"]:not([aria-label="Engine options"],[aria-label="Database options"])',
+    )
+    .map((each) => each.getText());
 
 const afterE4 = [
   "rnbqkbnr",
@@ -620,70 +708,71 @@ const withEngine = {
 describe("the board in its tile", () => {
   before(async () => {
     await browser.setWindowSize(1280, 800);
-    // A refresh opens the icon bar and switches Show as tiles off.
+    // A refresh opens the icon bar and restores the default tiles.
     await browser.refresh();
     await browser.$("header").$("aria/Collapse the icon bar").click();
     await browser.$("header").$("aria/New board").click();
     await expect(board()).toBeDisplayed();
   });
 
-  it("has no page Tiles, and View ends with Show as tiles, which is off on the board page of today", async () => {
+  it("keeps tiles on the board page and offers only unopened kinds and more databases under Add tile", async () => {
     expect(
-      await browser.$$("nav button").map((button) => button.getComputedLabel()),
+      await browser
+        .$$('nav[aria-label="Pages"] button')
+        .map((button) => button.getComputedLabel()),
     ).toEqual([
-      "Home",
       "Files",
-      "Databases",
       "Events",
       "Engines",
+      "Opening repertoire",
+      "My games",
+      "Tactics",
       "User",
       "Settings",
     ]);
 
     await title("View").click();
-
+    expect(await listed()).toEqual(viewEntries);
+    await title("View").click();
+    await title("Add tile").click();
     expect(await listed()).toEqual([
-      "Turn the board",
-      "---",
-      "Engines",
+      "Engine",
       "Comments",
       "Endgame tablebase",
-      "Databases",
-      "---",
-      "Show as tiles",
+      "Add database",
     ]);
-    const showAsTiles = menu().$("aria/Show as tiles");
-    await expect(showAsTiles).toHaveAttribute("aria-checked", "false");
-    await expect(showAsTiles.$("svg")).not.toExist();
-    expect(await titles()).toEqual(["Game", "Edit", "View"]);
-    expect(await rectangleOf("main aside")).toEqual({
-      x: 960,
-      y: 80,
-      width: 320,
-      height: 720,
-    });
-    expect(await rectangleOf("main cg-board")).toEqual({
-      x: 168,
-      y: 104,
-      width: 672,
-      height: 672,
-    });
-    expect(await tiles()).toEqual({});
+    await menu().$("aria/Comments").click();
+    await expect(tile("Comments").$("aria/Comment")).toBeDisplayed();
+    await title("Add tile").click();
+    expect(await listed()).toEqual([
+      "Engine",
+      "Endgame tablebase",
+      "Add database",
+    ]);
+    await title("Add tile").click();
+    await choose("View", "Comments");
+    await expect(tile("Comments")).not.toExist();
   });
 
-  it("shows the tab as the tiles Board and Notation, with the start position on the real board", async () => {
-    await menu().$("aria/Show as tiles").click();
-
+  it("shows Board and Notation with the start position and no layout readout", async () => {
     await expectTiles({
       Board: { x: 54, y: 86, width: 558, height: 708 },
       Notation: { x: 618, y: 86, width: 656, height: 708 },
     });
-    expect(await titles()).toEqual(["Game", "Edit", "View", "Layout"]);
-    await expect(status()).toHaveText("Automatic · 2 tiles");
-    // The line ends 20 pixels before the right edge of the window, as it did on the page.
-    expect(await status().getLocation("x")).toBe(
-      1260 - (await status().getSize("width")),
-    );
+    expect(await titles()).toEqual([
+      "Game",
+      "Edit",
+      "View",
+      "Layout",
+      "Add tile",
+    ]);
+    await expect(
+      browser.$$("main:not([hidden]) > div:first-child output"),
+    ).toBeElementsArrayOfSize(1);
+    await expect(browser.$("main output")).toHaveText("");
+    await expect(
+      browser.$('main [aria-label="Analysis layout"]'),
+    ).not.toExist();
     await expectBoard(startPositionWithWhiteAtBottom);
     expect(await rectangleOf("main cg-board")).toEqual({
       x: 85,
@@ -750,7 +839,6 @@ describe("the board in its tile", () => {
       Board: { x: 54, y: 86, width: 358, height: 708 },
       Notation: { x: 418, y: 86, width: 856, height: 708 },
     });
-    await expect(status()).toHaveText("Custom · 2 tiles");
     // The tile leaves 302 by 652 pixels inside its margins of 28. The board takes 296 of
     // them, which is 8 times 37, and stands in the middle of the tile at 233, 440.
     await expectRectangle("main cg-board", {
@@ -786,25 +874,30 @@ describe("the board in its tile", () => {
     await dragPiece("g1", "f3");
 
     await expectBoard(afterNf3);
-    await expect(status()).toHaveText("Custom · 3 tiles");
   });
 
-  it("shows Turn the board beside the close control of the tile, and it turns the board as View does", async () => {
+  it("keeps Turn the board beside move navigation, and it turns the board as View does", async () => {
     const turn = tile("Board").$("aria/Turn the board");
     await hover("Notation");
-    await browser.waitUntil(async () => (await shows(turn)) === 0, {
-      timeoutMsg: "Turn the board shows while the pointer is over another tile",
-    });
+    await expect(turn).toBeDisplayed();
+    await expect(
+      tile("Board").$('nav[aria-label="Move navigation"] > button:first-child'),
+    ).toHaveAttribute("aria-label", "Turn the board");
 
     await hover("Board");
 
-    for (const control of [turn, closeControl("Board")])
-      await browser.waitUntil(async () => (await shows(control)) === 1, {
-        timeoutMsg: "A control of the board tile does not show",
-      });
-    expect(
-      await rectangleOf(`${boardTile} button[aria-label="Turn the board"]`),
-    ).toEqual({ x: 362, y: 94, width: 20, height: 20 });
+    await browser.waitUntil(
+      async () => (await shows(closeControl("Board"))) === 1,
+      {
+        timeoutMsg: "The close control of the board tile does not show",
+      },
+    );
+    const bottom = await rectangleOf(`${boardTile} cg-board`);
+    const flip = await rectangleOf(
+      `${boardTile} button[aria-label="Turn the board"]`,
+    );
+    expect(flip.y).toBeGreaterThanOrEqual(bottom.y + bottom.height);
+    expect(flip.x + flip.width).toBeLessThanOrEqual(bottom.x + bottom.width);
     expect(
       await rectangleOf(`${boardTile} button[aria-label="Close Board"]`),
     ).toEqual({ x: 384, y: 94, width: 20, height: 20 });
@@ -834,7 +927,6 @@ describe("the board in its tile", () => {
     await expectBoard(startPositionWithWhiteAtBottom);
     await expect(tabFromRight(1)).toHaveAttribute("aria-selected", "true");
     await expectTiles(withEngine);
-    await expect(status()).toHaveText("Custom · 3 tiles");
 
     await tabFromRight(2).click();
 
@@ -845,8 +937,7 @@ describe("the board in its tile", () => {
   it("asks for the piece of a promotion over the board in the tile", async () => {
     await tabFromRight(1).click();
     await expectBoard(startPositionWithWhiteAtBottom);
-    // The notation of the board page of today says when Rust has answered a move.
-    await choose("View", "Show as tiles");
+    await expectTiles(withEngine);
     for (const [from, to, move] of [
       ["h2", "h4", "h4"],
       ["g7", "g5", "g5"],
@@ -858,7 +949,6 @@ describe("the board in its tile", () => {
       ["a6", "a5", "a5"],
     ] as const)
       await play(browser, from, to, move);
-    await choose("View", "Show as tiles");
     await expectTiles(withEngine);
 
     await dragPiece("h7", "g8");
@@ -883,22 +973,26 @@ describe("the board in its tile", () => {
     ["Set up position…", "FEN"],
     ["Paste PGN…", "PGN text"],
   ] as const)
-    it(`shows the board page of today during ${tool}, and the tiles are back afterwards`, async () => {
+    it(`shows the board and panel during ${tool}, and the tiles are back afterwards`, async () => {
       await chooseBoardTool("Edit", tool);
 
       await expect(browser.$("main aside").$(`aria/${field}`)).toBeDisplayed();
       expect(await tiles()).toEqual({});
       expect(await titles()).toEqual(["Game", "Edit", "View"]);
       await title("View").click();
-      const showAsTiles = menu().$("aria/Show as tiles");
-      await expect(showAsTiles).toHaveAttribute("aria-checked", "true");
-      await expect(showAsTiles).toBeDisabled();
+      expect(await listed()).toEqual(viewEntries);
+      await expect(menu().$$("button:enabled")).toBeElementsArrayOfSize(1);
+      await expect(menu().$("aria/Turn the board")).toBeEnabled();
+      for (const name of ["Board", "Notation", "Engine"]) {
+        const entry = menu().$(`aria/${name}`);
+        await expect(entry).toHaveAttribute("aria-checked", "true");
+        await expect(entry).toBeDisabled();
+      }
       await title("View").click();
 
       await browser.$("main aside").$("aria/Cancel").click();
 
       await expectTiles(withEngine);
-      await expect(status()).toHaveText("Custom · 3 tiles");
       await expectBoard(afterPromotion);
     });
 
@@ -906,7 +1000,7 @@ describe("the board in its tile", () => {
     await chooseBoardTool("Game", "Save");
 
     await expect(browser.$('main [role="alert"]')).toHaveText(
-      "Open a file on the page Files first.",
+      "Open a PGN in Files first.",
     );
     // The menu row ends at 80, and the line is 30 pixels high.
     expect(await rectangleOf('main [role="alert"]')).toEqual({
@@ -948,8 +1042,8 @@ describe("the board in its tile", () => {
     );
     await closeControl("Board").click();
 
-    await expect(status()).toHaveText("Custom · 2 tiles");
     await expect(board()).not.toExist();
+    await expectFilledBy(2);
 
     await browser.keys("ArrowLeft");
     await choose("View", "Board");
@@ -960,7 +1054,6 @@ describe("the board in its tile", () => {
       Engine: { x: 516, y: 86, width: 270, height: 708 },
       Notation: { x: 792, y: 86, width: 482, height: 708 },
     });
-    await expect(status()).toHaveText("Custom · 3 tiles");
     await expect(tile("Board").$("cg-board")).toExist();
     await expectBoard(afterPromotion);
     // The board measures itself while its tile fades in, and it has the size of the tile.
@@ -975,7 +1068,7 @@ describe("the board in its tile", () => {
   it("keeps the board square at every size while the tiles glide to the automatic layout", async () => {
     await noteBoardFrames();
 
-    await choose("Layout", "Automatic");
+    await choose("Layout", "Arrange automatically");
 
     await expectTiles({
       Board: { x: 54, y: 86, width: 558, height: 576 },
@@ -994,31 +1087,44 @@ describe("the board in its tile", () => {
     );
   });
 
-  it("shows the board page of today again after Show as tiles, with the same position and side", async () => {
+  it("keeps the position and side after closing and reopening the board", async () => {
     await tile("Board").$("aria/Turn the board").click();
     await expectBoard(afterPromotionWithBlackAtBottom);
-
-    await choose("View", "Show as tiles");
-
-    await expectBoard(afterPromotionWithBlackAtBottom);
-    expect(await tiles()).toEqual({});
-    expect(await titles()).toEqual(["Game", "Edit", "View"]);
-    expect(await rectangleOf("main aside")).toEqual({
-      x: 960,
-      y: 80,
-      width: 320,
-      height: 720,
+    await choose("View", "Board");
+    await expect(tile("Board")).not.toExist();
+    await expectFilledBy(2);
+    await title("Add tile").click();
+    expect(await listed()).toEqual([
+      "Board",
+      "Comments",
+      "Endgame tablebase",
+      "Add database",
+    ]);
+    await menu().$("aria/Board").click();
+    await expect(menu()).not.toExist();
+    await expectTiles({
+      Board: { x: 54, y: 86, width: 558, height: 576 },
+      Engine: { x: 54, y: 668, width: 558, height: 126 },
+      Notation: { x: 618, y: 86, width: 656, height: 708 },
     });
+    await expectBoard(afterPromotionWithBlackAtBottom);
+    expect(await titles()).toEqual([
+      "Game",
+      "Edit",
+      "View",
+      "Layout",
+      "Add tile",
+    ]);
     expect(await rectangleOf("main cg-board")).toEqual({
-      x: 168,
-      y: 104,
-      width: 672,
-      height: 672,
+      x: 85,
+      y: 126,
+      width: 496,
+      height: 496,
     });
     await title("View").click();
-    await expect(menu().$("aria/Show as tiles")).toHaveAttribute(
+    await expect(menu().$("aria/Board")).toHaveAttribute(
       "aria-checked",
-      "false",
+      "true",
     );
     await title("View").click();
     await expect(menu()).not.toExist();

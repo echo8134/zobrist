@@ -1,12 +1,13 @@
 import { Cpu } from "lucide-react";
 import type { Component } from "../../component";
 import { EngineAnalysis } from "./EngineAnalysis";
-import { EnginesPage } from "./EnginesPage";
+import { EnginesPage, EngineTools } from "./EnginesPage";
 
 export const engines = {
   name: "Engines",
   beside: {
     keepAlive: true,
+    analysisTools: EngineTools,
     view: ({ game }) => (
       <EngineAnalysis game={game.id} origin={game.picture} draw={game.draw} />
     ),

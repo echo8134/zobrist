@@ -1,14 +1,46 @@
 /* The design values of the view. Every other stylesheet takes its colors and sizes from here. */
 :root {
+  color-scheme: dark;
+  --popover-shadow: 0 8px 26px rgb(0 0 0 / 28%);
+  --player-stone-light: #f4f6f7;
   --text-font: "Inter Variable", sans-serif;
   --text-size: 13px;
   --text-line-height: 1.45;
-  --text-color: #222222;
-  --background-color: #ffffff;
+  --text-color: #edf1f4;
+  --background-color: #1e2225;
+  --analysis-accent: #79d7c1;
+  --analysis-tint: #203e38;
+  --analysis-muted: #adbbc3;
+  --analysis-line: #364046;
+  --analysis-heading-size: 14px;
+  --analysis-subtitle-size: 12px;
+  --analysis-heading-weight: 630;
+  --analysis-main-weight: 570;
+  --analysis-reading-size: 13px;
+  --analysis-reading-line: 25px;
+  --analysis-branch-padding: 5px 10px;
+  --analysis-branch-gap: 5px;
+  --analysis-branch-line: 2px;
+  --analysis-hairline: 1px;
+  --analysis-label-gap: 8px;
+  --analysis-heading-gap: 12px;
+  --analysis-turn-size: 6px;
+  --player-height: 28px;
+  --player-stone-size: 13px;
+  --player-stone-edge: #8c979d;
+  --player-stone-dark: #101315;
+  --player-control-width: 28px;
+  --player-control-compact-width: 23px;
+  --board-label-padding: 2px;
+  --board-top-room: calc(
+    48px +
+    var(--close-button-size) +
+    var(--tile-control-gap)
+  );
 
   --top-bar-height: 40px;
-  --top-bar-background-color: #f6f6f6;
-  --top-bar-line-color: #e2e2e2;
+  --top-bar-background-color: #14181b;
+  --top-bar-line-color: #333b40;
   --top-bar-padding: 8px;
   --top-bar-gap: 8px;
   --top-bar-name-weight: 600;
@@ -16,10 +48,10 @@
   --icon-button-width: 32px;
   --icon-button-height: 28px;
   --icon-button-corner-radius: 4px;
-  --icon-button-color: #555555;
+  --icon-button-color: #b9c5cb;
   --icon-button-icon-size: 16px;
   --icon-button-icon-stroke: 1.6;
-  --dim-icon-button-color: #bbbbbb;
+  --dim-icon-button-color: #69767d;
 
   --tab-strip-padding: 8px;
   --tab-strip-gap: 4px;
@@ -29,20 +61,20 @@
   --tab-padding-left: 10px;
   --tab-padding-right: 4px;
   --tab-corner-radius: 5px;
-  --tab-color: #444444;
-  --current-tab-background-color: #ffffff;
-  --current-tab-line-color: #e2e2e2;
-  --current-tab-color: #222222;
+  --tab-color: #bfcad1;
+  --current-tab-background-color: #202629;
+  --current-tab-line-color: #48555a;
+  --current-tab-color: var(--text-color);
 
   --close-button-size: 20px;
   --close-button-corner-radius: 4px;
-  --close-button-color: #555555;
+  --close-button-color: #b4c0c6;
   --close-button-icon-size: 14px;
   --close-button-icon-stroke: 1.6;
 
   --tab-dot-size: 6px;
   --tab-dot-gap: 6px;
-  --tab-dot-color: #444444;
+  --tab-dot-color: var(--analysis-accent);
 
   --asking-tab-width: 280px;
   --tab-question-size: 12px;
@@ -53,17 +85,17 @@
   --icon-bar-width: 208px;
   --icon-bar-padding: 10px 8px;
   --icon-bar-gap: 2px;
-  --icon-bar-line-color: #e6e6e6;
+  --icon-bar-line-color: var(--top-bar-line-color);
 
   --entry-height: 34px;
   --entry-padding: 0 9px;
   --entry-gap: 11px;
   --entry-corner-radius: 5px;
-  --entry-color: #444444;
+  --entry-color: #aebac0;
   --entry-icon-size: 17px;
   --entry-icon-stroke: 1.6;
-  --current-entry-background-color: #efefef;
-  --current-entry-color: #222222;
+  --current-entry-background-color: #2b3639;
+  --current-entry-color: var(--analysis-accent);
 
   --collapsed-icon-bar-width: 48px;
   /* With the line at the right, an entry has 7 px at both sides, so its middle is the middle of
@@ -75,14 +107,43 @@
   --heading-size: 18px;
   --heading-weight: 500;
   --version-line-gap: 8px;
-  --version-line-color: #6b6b6b;
+  --version-line-color: var(--analysis-muted);
 
   --settings-width: 440px;
+  --board-settings-width: 736px;
   --settings-gap: 24px;
-  --settings-row-height: 48px;
   --settings-choice-width: 144px;
+  --board-preview-width: 312px;
+  --board-sample-height: 36px;
+  --board-piece-height: 48px;
+  --board-azure-light: #fbfcff;
+  --board-azure-dark: #4678b9;
+  --board-azure-last: #ffda70bf;
+  --board-azure-selection: #55e2c6b3;
+  --board-azure-target: #092444a6;
+  --board-azure-label: #254c83;
+  --board-fjord-light: #e1e9e5;
+  --board-fjord-dark: #708e8c;
+  --board-fjord-last: #ffd175a6;
+  --board-fjord-selection: #53cbb0a6;
+  --board-fjord-target: #113d42a6;
+  --board-fjord-label: #365454;
+  --board-brown-light: #f0d9b5;
+  --board-brown-dark: #c0ae91;
   --board-green-light: #eeeed2;
   --board-green-dark: #769656;
+  --board-ocean-light: #deeaf0;
+  --board-ocean-dark: #7195ae;
+  --board-slate-light: #e1e4e6;
+  --board-slate-dark: #858e98;
+  --board-jade-light: #d8ece3;
+  --board-jade-dark: #518a81;
+  --board-walnut-light: #ead4b5;
+  --board-walnut-dark: #926044;
+  --board-rose-light: #f2dfda;
+  --board-rose-dark: #b67571;
+  --board-lavender-light: #e9e3f2;
+  --board-lavender-dark: #9482ad;
 
   --user-content-width: 560px;
   --user-section-gap: 28px;
@@ -123,20 +184,20 @@
     )
   );
 
-  --coordinate-size: 11px;
+  --coordinate-size: clamp(11px, 1.25cqw, 16px);
   --coordinate-weight: 600;
   --coordinate-padding: 3px 4px;
 
   --notation-area-width: 320px;
-  --notation-area-line-color: #e6e6e6;
-  --notation-area-background-color: #ffffff;
+  --notation-area-line-color: var(--analysis-line);
+  --notation-area-background-color: var(--background-color);
   --notation-area-padding: 20px 16px 16px;
 
   --notation-tools-height: 40px;
   --notation-tools-padding: 8px;
   --notation-tools-gap: 2px;
   --notation-tools-group-gap: 12px;
-  --notation-tools-line-color: #e6e6e6;
+  --notation-tools-line-color: var(--analysis-line);
 
   --recorded-values-gap: 4px 16px;
   --recorded-values-padding: 8px 16px;
@@ -150,33 +211,33 @@
   --move-line-height: 24px;
   --move-padding: 1px 4px;
   --move-corner-radius: 4px;
-  --move-number-color: #6b6b6b;
-  --current-move-background-color: #efefef;
-  --current-move-color: #222222;
-  --variation-color: #6b6b6b;
+  --move-number-color: #9faeb6;
+  --current-move-background-color: var(--analysis-accent);
+  --current-move-color: #101b19;
+  --variation-color: #becbd0;
   --variation-indent: 16px;
-  --comment-color: #3f7a56;
+  --comment-color: #9ec9bb;
   --comment-gap: 6px;
 
   --annotation-panel-padding: 12px 16px;
   --annotation-panel-gap: 8px;
-  --annotation-panel-line-color: #e6e6e6;
+  --annotation-panel-line-color: var(--analysis-line);
 
   --comment-field-height: 64px;
   --comment-field-padding: 8px;
-  --comment-field-line-color: #e2e2e2;
+  --comment-field-line-color: var(--analysis-line);
   --comment-field-corner-radius: 5px;
 
   --symbol-button-size: 28px;
   --symbol-button-gap: 2px;
   --symbol-button-corner-radius: 4px;
-  --symbol-button-color: #444444;
+  --symbol-button-color: var(--analysis-muted);
   --symbol-button-weight: 500;
-  --set-symbol-button-background-color: #efefef;
-  --set-symbol-button-color: #222222;
-  --dim-symbol-button-color: #bbbbbb;
+  --set-symbol-button-background-color: var(--analysis-tint);
+  --set-symbol-button-color: var(--analysis-accent);
+  --dim-symbol-button-color: var(--dim-icon-button-color);
 
-  --promotion-chooser-line-color: #e2e2e2;
+  --promotion-chooser-line-color: #bfcad1;
   --promotion-chooser-background-color: #ffffff;
 
   --files-toolbar-gap-above: 16px;
@@ -193,25 +254,25 @@
   --game-link-width: 480px;
   --field-height: 28px;
   --field-padding: 0 8px;
-  --field-line-color: #e2e2e2;
+  --field-line-color: #414c51;
   --field-corner-radius: 5px;
 
   --button-height: 28px;
   --button-padding: 0 12px;
-  --button-line-color: #e2e2e2;
+  --button-line-color: #3e474b;
   --button-corner-radius: 5px;
-  --button-background-color: #ffffff;
-  --button-color: #222222;
+  --button-background-color: #22292d;
+  --button-color: var(--text-color);
 
   --file-line-gap-above: 8px;
-  --file-line-color: #6b6b6b;
-  --refusal-color: #b3261e;
+  --file-line-color: var(--analysis-muted);
+  --refusal-color: #ff9b90;
 
   --list-gap-above: 16px;
-  --list-head-color: #6b6b6b;
+  --list-head-color: var(--analysis-muted);
   --list-head-weight: 400;
   --list-row-height: 28px;
-  --list-line-color: #e6e6e6;
+  --list-line-color: #343c41;
   --list-cell-padding: 0 8px;
   --list-number-width: 48px;
   --list-result-width: 72px;
@@ -220,21 +281,24 @@
   --game-data-padding: 12px 16px;
   --game-data-gap: 8px;
   --game-data-actions-gap-above: 12px;
-  --game-data-line-color: #e6e6e6;
+  --game-data-line-color: var(--list-line-color);
   --game-data-name-size: 11px;
-  --game-data-name-color: #6b6b6b;
+  --game-data-name-color: var(--analysis-muted);
   --game-data-name-gap: 2px;
   --game-data-chevron-size: 14px;
   --game-data-chevron-inset: 8px;
-  --game-data-chevron-color: #555555;
+  --game-data-chevron-color: var(--icon-button-color);
   --game-data-chevron-stroke: 1.6;
 
   --tile-gap: 6px;
-  --tile-corner-radius: 8px;
-  --tile-ground-color: #f0f0ef;
-  --tile-name-color: #6b6b6b;
+  --tile-corner-radius: 4px;
+  --tile-ground-color: #121619;
+  --tile-name-color: var(--analysis-muted);
   --tile-name-padding: 0 28px;
-  --tile-board-margin: 28px;
+  --tile-board-margin: 0 28px;
+  --tile-compare-board-margin: 7px 12px;
+  --coordinate-compact-size: 9px;
+  --coordinate-compact-padding: 2px 3px;
   /* A box in a tile, such as a button, a field or a list, keeps this far from the sides of
      the tile, and a text stands twice as far in. */
   --tile-content-margin: 8px;
@@ -243,7 +307,11 @@
   --tile-scroll-end: 6px;
   /* The first row of a face leaves this much at its right end to the controls in the corner
      of the tile: the close control with its inset at both sides. */
-  --tile-corner-room: 36px;
+  --tile-corner-room: calc(
+    36px +
+    var(--close-button-size) +
+    var(--tile-control-gap)
+  );
   --tile-head-padding: 5px;
   --tile-notation-padding: 12px var(--tile-text-margin) 8px;
   /* One line of text in the field. */
@@ -251,15 +319,14 @@
   --tile-close-inset: 8px;
   --tile-control-gap: 2px;
   --tile-message-line-height: 18px;
-  --tile-close-color: #a9a9a9;
-  --tile-scrollbar-color: #c4c4c4;
-  --tile-status-gap: 12px;
+  --tile-close-color: #9fadb4;
+  --tile-scrollbar-color: #414a50;
   /* A gap takes a press this far inside the two tiles beside it. */
   --tile-gap-reach: 2px;
   --tile-gap-knob-length: 36px;
-  --tile-gap-knob-width: 4px;
-  --tile-gap-knob-color: #b4b4b4;
-  --tile-gap-pressed-knob-color: #8f8f8f;
+  --tile-gap-knob-width: 2px;
+  --tile-gap-knob-color: #475156;
+  --tile-gap-pressed-knob-color: var(--analysis-accent);
   --tile-glide-time: 180ms;
   --tile-glide-curve: cubic-bezier(0.2, 0.75, 0.25, 1);
   --tile-appear-time: 200ms;

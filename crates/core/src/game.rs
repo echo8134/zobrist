@@ -340,6 +340,14 @@ impl<'game> Step<'game> {
         &self.before
     }
 
+    /// The resulting position, including the correct counters after a null move.
+    #[must_use]
+    pub fn position_after(&self) -> Chess {
+        let mut position = self.before.clone();
+        self.node.replay(&mut position);
+        position
+    }
+
     /// The move in standard notation with its check or mate suffix, like `Qxf7#` or `--`.
     #[must_use]
     pub fn notation(&self) -> SanPlus {
@@ -421,6 +429,17 @@ impl GameBuilder {
         match line.last_node() {
             Some(last) if last.variations.is_empty() => last.comments_after.push(text),
             Some(_) | None => line.waiting_comments.push(text),
+        }
+    }
+
+    /// Reads a comment encoded by [`crate::comment::movetext`].
+    pub fn movetext_comment(&mut self, text: String) {
+        if let Some(before) = text.strip_prefix(crate::comment::BEFORE) {
+            self.innermost().waiting_comments.push(before.to_owned());
+        } else if let Some(literal) = text.strip_prefix(crate::comment::LITERAL) {
+            self.comment(literal.to_owned());
+        } else {
+            self.comment(text);
         }
     }
 

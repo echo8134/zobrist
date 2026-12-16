@@ -273,9 +273,10 @@ fn reads_one_game_by_its_number_and_none_behind_the_last_game() -> io::Result<()
 }
 
 #[test]
-fn a_row_holds_the_number_and_five_values_each_in_one_field() -> io::Result<()> {
+fn a_row_holds_the_number_and_each_tag_in_one_field() -> io::Result<()> {
     let game = game(
-        b"[White \"First\tLast\"]\n[Event \"two\\\nlines\"]\n[Result \"1-0\"]\n\n1. d4 1/2-1/2\n",
+        b"[White \"First\tLast\"]\n[Event \"two\\\nlines\"]\n[Result \"1-0\"]\n\
+          [ECO \"D00\"]\n[WhiteElo \"2120\"]\n\n1. d4 1/2-1/2\n",
     )?;
     assert_eq!(
         PgnGameRow::new(7, &game),
@@ -286,6 +287,9 @@ fn a_row_holds_the_number_and_five_values_each_in_one_field() -> io::Result<()> 
             result: "1/2-1/2".to_owned(),
             date: "?".to_owned(),
             event: "two\\ lines".to_owned(),
+            eco: Some("D00".to_owned()),
+            white_elo: Some("2120".to_owned()),
+            black_elo: None,
         }
     );
     Ok(())

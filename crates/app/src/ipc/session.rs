@@ -13,6 +13,7 @@ use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::Game;
 
+use super::game_file::OriginalGame;
 use super::{GamePicture, GameSource, Games, OpenGame, Response, SharedGames};
 
 /// An operation on the board tabs kept across app restarts.
@@ -62,14 +63,24 @@ struct SavedBoard {
     place: Vec<usize>,
     #[serde(default)]
     origin: GameSource,
+    // Older versions reopen a copy as a board without a PGN target and ignore its original.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original: Option<Box<OriginalGame>>,
 }
 
 impl From<&OpenGame> for SavedBoard {
     fn from(open: &OpenGame) -> Self {
+        let (origin, original) = match &open.file {
+            GameSource::Copy(original) => (GameSource::New, Some(original.clone())),
+            GameSource::Listed(_) | GameSource::Deleted | GameSource::New => {
+                (open.file.clone(), None)
+            }
+        };
         Self {
             game: open.editor.game().clone(),
             place: open.editor.place().0.clone(),
-            origin: open.file.clone(),
+            origin,
+            original,
         }
     }
 }
@@ -296,14 +307,15 @@ impl ReopenedBoards {
             .enumerate()
             .filter_map(|(index, value)| {
                 let board: SavedBoard = serde_json::from_value(value).ok()?;
-                if let GameSource::Listed(file) = &board.origin
-                    && !file.path.is_absolute()
-                {
-                    return None;
-                }
+                let source = match (board.origin, board.original) {
+                    (GameSource::New, Some(original)) => GameSource::Copy(original),
+                    (_, Some(_)) => return None,
+                    (GameSource::Listed(file), None) if !file.path.is_absolute() => return None,
+                    (origin, None) => origin,
+                };
                 let mut editor = GameEditor::new(board.game);
                 editor.go_to(Place(board.place)).ok()?;
-                Some((index, OpenGame::new(editor, board.origin)))
+                Some((index, OpenGame::new(editor, source)))
             })
             .collect();
         match count - self.boards.len() {

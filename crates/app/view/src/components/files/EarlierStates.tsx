@@ -26,12 +26,14 @@ const {
 } = styles;
 
 export function FileConfirmation({
+  active,
   question,
   action,
   children,
   onCancel,
   onConfirm,
 }: {
+  active: boolean;
   question: string;
   action: "Restore" | "Delete";
   children?: ReactNode;
@@ -41,11 +43,13 @@ export function FileConfirmation({
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+    if (active) dialog.current?.showModal();
+  }, [active]);
+  if (!active) return null;
   return (
     <dialog
       className={confirmation}
+      data-block-file-drop
       aria-labelledby={heading}
       ref={dialog}
       onClose={({ currentTarget }) => {
@@ -79,11 +83,12 @@ type Action =
   | { kind: "Error"; message: string };
 
 type Props = {
+  active: boolean;
   file: { path: string };
   onRestored: (path: string) => Promise<void>;
 };
 
-export function EarlierStates({ file, onRestored }: Props) {
+export function EarlierStates({ active, file, onRestored }: Props) {
   const [listing, setListing] = useState<
     { states: EarlierState[] } | { error: string } | null
   >(null);
@@ -181,6 +186,7 @@ export function EarlierStates({ file, onRestored }: Props) {
       )}
       {action?.kind === "Confirm" && (
         <FileConfirmation
+          active={active}
           question={`Restore State ${action.number}?`}
           action="Restore"
           onCancel={() => setAction(null)}

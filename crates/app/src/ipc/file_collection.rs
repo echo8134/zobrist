@@ -32,8 +32,29 @@ pub enum CollectionRequest {
         /// The selected folder, when choosing a new file.
         folder: Option<PathBuf>,
     },
+    /// Choose a file to open in place or import into a new database.
+    PickCollectionFile,
     /// Choose a native database to add to the Databases page.
     PickDatabasePath,
+    /// Choose a PGN or compressed game collection for import only.
+    PickDatabaseSource,
+    /// Read the counts of an active PGN import.
+    PollDatabaseImport {
+        /// The pending collection's path.
+        destination: PathBuf,
+    },
+    /// Stop a PGN import before publication.
+    CancelDatabaseImport {
+        /// The pending collection's path.
+        destination: PathBuf,
+    },
+    /// Choose a CBH or 2CBH header and keep its companion files in place.
+    PickChessBaseSource,
+    /// Stop a pending CBH or 2CBH import without affecting other tasks.
+    CancelChessBaseImport {
+        /// Destination of the conversion shown in this dialog.
+        destination: PathBuf,
+    },
     /// Choose a destination for a collection imported from PGN.
     PickNewDatabasePath,
     /// Load the references the player has kept.
@@ -136,6 +157,47 @@ pub enum PickerChoice {
     New,
 }
 
+/// A selection from the Files dialog, before opening or importing anything.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+pub struct CollectionFile {
+    path: PathBuf,
+    kind: CollectionFileKind,
+}
+
+impl CollectionFile {
+    fn pick(window: &Window) -> io::Result<Response> {
+        let extensions: &[&str] = if cfg!(windows) {
+            &["zobrist", "pgn", "zip", "zst", "cbh", "2cbh"]
+        } else {
+            &["zobrist", "pgn", "zip", "zst"]
+        };
+        let dialog = window
+            .dialog()
+            .file()
+            .set_parent(window)
+            .add_filter("Game collections", extensions);
+        // Linux file filters can hide mixed-case extensions.
+        #[cfg(target_os = "linux")]
+        let dialog = dialog.add_filter("All files", &["*"]);
+        collection_file(dialog.blocking_pick_file())
+    }
+}
+
+/// The format that determines which action follows the file selection.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+pub enum CollectionFileKind {
+    /// Open an existing native database.
+    Zobrist,
+    /// Edit a plain PGN in place.
+    Pgn,
+    /// Choose a PGN member before importing.
+    Zip,
+    /// Import a compressed PGN.
+    Zstandard,
+    /// Convert a CBH or 2CBH header with its companions on Windows.
+    ChessBase,
+}
+
 /// The kind of item shown in the file collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, TS)]
 pub enum EntryKind {
@@ -226,38 +288,35 @@ impl CollectionRequest {
             Self::EngineInventory { action } => Ok(Response::EngineInventory {
                 entries: action.apply(&data_directory()?)?,
             }),
-            Self::PickPgnPath { choice, folder } => {
-                let dialog = file_dialog();
-                let selected = match choice {
-                    PickerChoice::Folder => dialog.blocking_pick_folder(),
-                    PickerChoice::File => dialog
-                        .add_filter("PGN files", &["pgn"])
-                        .blocking_pick_file(),
-                    PickerChoice::New => {
-                        let mut dialog = dialog
-                            .add_filter("PGN files", &["pgn"])
-                            .set_file_name("Untitled.pgn");
-                        if let Some(directory) = folder.or_else(|| {
-                            suggested_folder(window.path().document_dir().ok().as_deref())
-                        }) {
-                            dialog = dialog.set_directory(directory);
-                        }
-                        dialog.blocking_save_file()
-                    }
-                };
-                let path = picker_path(selected)?;
-                if matches!(choice, PickerChoice::File)
-                    && path.as_deref().is_some_and(|file| !is_pgn(file))
-                {
-                    return Err(io::Error::new(
-                        ErrorKind::InvalidInput,
-                        "Choose a PGN file.",
-                    ));
-                }
-                Ok(Response::PickPgnPath { path })
-            }
+            Self::PickPgnPath { choice, folder } => Ok(Response::PickPgnPath {
+                path: choice.pick(window, folder)?,
+            }),
+            Self::PickCollectionFile => CollectionFile::pick(window),
             Self::PickDatabasePath => Ok(Response::PickDatabasePath {
                 path: picker_path(database_dialog().blocking_pick_file())?,
+            }),
+            Self::PickDatabaseSource => Ok(Response::PickDatabaseSource {
+                path: pick_database_source(window)?,
+            }),
+            Self::PollDatabaseImport { destination } => Ok(window
+                .state::<super::SharedGames>()
+                .poll_database_import(&destination)),
+            Self::CancelDatabaseImport { destination } => Ok(Response::CancelDatabaseImport {
+                abandoned: window
+                    .state::<super::SharedGames>()
+                    .cancel_database_import(&destination),
+            }),
+            Self::PickChessBaseSource => Ok(Response::PickChessBaseSource {
+                path: picker_path(
+                    file_dialog()
+                        .add_filter("ChessBase databases", &["cbh", "2cbh"])
+                        .blocking_pick_file(),
+                )?,
+            }),
+            Self::CancelChessBaseImport { destination } => Ok(Response::CancelChessBaseImport {
+                running: window
+                    .state::<super::SharedGames>()
+                    .cancel_chess_base_import(&destination),
             }),
             Self::PickNewDatabasePath => Ok(Response::PickNewDatabasePath {
                 path: picker_path(
@@ -471,6 +530,111 @@ fn open_listed(directory: io::Result<PathBuf>, path: PathBuf) -> io::Result<PgnF
         recent_files::record(&directory, &entry.path);
     }
     Ok(answer)
+}
+
+impl PickerChoice {
+    fn pick(self, window: &Window, folder: Option<PathBuf>) -> io::Result<Option<PathBuf>> {
+        let dialog = window.dialog().file().set_parent(window);
+        let selected = match self {
+            Self::Folder => dialog.blocking_pick_folder(),
+            Self::File => dialog
+                .add_filter("PGN files", &["pgn"])
+                .blocking_pick_file(),
+            Self::New => {
+                let mut dialog = dialog
+                    .add_filter("PGN files", &["pgn"])
+                    .set_file_name("Untitled.pgn");
+                if let Some(directory) = folder
+                    .or_else(|| suggested_folder(window.path().document_dir().ok().as_deref()))
+                {
+                    dialog = dialog.set_directory(directory);
+                }
+                dialog.blocking_save_file()
+            }
+        };
+        let path = picker_path(selected)?;
+        if self == Self::File && path.as_deref().is_some_and(|file| !is_pgn(file)) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "Choose a PGN file.",
+            ));
+        }
+        Ok(path)
+    }
+}
+
+fn pick_database_source(window: &Window) -> io::Result<Option<PathBuf>> {
+    let path = picker_path(
+        window
+            .dialog()
+            .file()
+            .set_parent(window)
+            .add_filter("Game collections", &["pgn", "zip", "zst"])
+            .blocking_pick_file(),
+    )?;
+    if path
+        .as_deref()
+        .is_some_and(|file| !is_database_source(file))
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "Choose a .pgn, .zip or .pgn.zst file.",
+        ));
+    }
+    Ok(path)
+}
+
+fn collection_file(selected: Option<tauri_plugin_dialog::FilePath>) -> io::Result<Response> {
+    let Some(path) = picker_path(selected)? else {
+        return Ok(Response::PickCollectionFile { file: None });
+    };
+    let kind = collection_kind(&path).ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::InvalidInput,
+            if cfg!(windows) {
+                "Choose a .zobrist, .pgn, .zip, .pgn.zst, .cbh or .2cbh file."
+            } else {
+                "Choose a .zobrist, .pgn, .zip or .pgn.zst file."
+            },
+        )
+    })?;
+    if kind == CollectionFileKind::ChessBase && !cfg!(windows) {
+        return Err(io::Error::other("ChessBase import requires Windows."));
+    }
+    Ok(Response::PickCollectionFile {
+        file: Some(CollectionFile { path, kind }),
+    })
+}
+
+fn collection_kind(file: &Path) -> Option<CollectionFileKind> {
+    let extension = file.extension().unwrap_or_default();
+    if is_pgn(file) {
+        Some(CollectionFileKind::Pgn)
+    } else if extension.eq_ignore_ascii_case("zip") {
+        Some(CollectionFileKind::Zip)
+    } else if extension.eq_ignore_ascii_case("zst")
+        && file.file_stem().is_some_and(|stem| is_pgn(Path::new(stem)))
+    {
+        Some(CollectionFileKind::Zstandard)
+    } else if extension.eq_ignore_ascii_case("zobrist") {
+        Some(CollectionFileKind::Zobrist)
+    } else if is_chess_base(file) {
+        Some(CollectionFileKind::ChessBase)
+    } else {
+        None
+    }
+}
+
+pub(super) fn is_chess_base(file: &Path) -> bool {
+    let extension = file.extension().unwrap_or_default();
+    extension.eq_ignore_ascii_case("cbh") || extension.eq_ignore_ascii_case("2cbh")
+}
+
+pub(super) fn is_database_source(file: &Path) -> bool {
+    matches!(
+        collection_kind(file),
+        Some(CollectionFileKind::Pgn | CollectionFileKind::Zip | CollectionFileKind::Zstandard)
+    )
 }
 
 fn picker_path(selected: Option<tauri_plugin_dialog::FilePath>) -> io::Result<Option<PathBuf>> {
@@ -729,6 +893,63 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn collection_picker_identifies_the_source_without_opening_it() -> io::Result<()> {
+        assert!(matches!(
+            serde_json::from_value(json!({"type":"PickCollectionFile"}))?,
+            super::super::DesktopRequest::Collection(CollectionRequest::PickCollectionFile)
+        ));
+        assert_eq!(
+            json!(collection_file(None)?),
+            json!({"type":"PickCollectionFile","file":null})
+        );
+        for (name, kind) in [
+            ("Club.Zobrist", "Zobrist"),
+            ("Final.PGN", "Pgn"),
+            ("Archive.Zip", "Zip"),
+            ("League.pGn.ZST", "Zstandard"),
+            ("Games.CBH", "ChessBase"),
+            ("Season.2cbh", "ChessBase"),
+        ] {
+            let path = env::temp_dir().join(name);
+            let picked = collection_file(Some(path.clone().into()));
+            if kind == "ChessBase" && !cfg!(windows) {
+                assert_eq!(
+                    picked.unwrap_err().to_string(),
+                    "ChessBase import requires Windows."
+                );
+            } else {
+                assert_eq!(
+                    json!(picked?),
+                    json!({"type":"PickCollectionFile","file":{"path":path,"kind":kind}})
+                );
+            }
+        }
+        for name in ["events.json.zst", "games.pgn.bak", "games.cbg"] {
+            let path = env::temp_dir().join(name);
+            assert_eq!(
+                collection_file(Some(path.into())).unwrap_err().kind(),
+                ErrorKind::InvalidInput
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compressed_game_files_are_only_for_database_import() -> io::Result<()> {
+        assert!(matches!(
+            serde_json::from_value(json!({"type":"PickDatabaseSource"}))?,
+            CollectionRequest::PickDatabaseSource
+        ));
+        for path in ["weekly.ZIP", "lichess.PGN.zst"].map(Path::new) {
+            assert!(is_database_source(path));
+            assert!(!is_pgn(path));
+        }
+        assert!(is_database_source(Path::new("league.pgn")));
+        assert!(!is_database_source(Path::new("events.json.zst")));
+        Ok(())
+    }
 
     #[test]
     fn a_drop_with_a_path_that_cannot_be_shown_as_text_reports_a_refusal() -> io::Result<()> {

@@ -2,8 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import type { DesktopRequest as Request } from "./generated/DesktopRequest";
 import type { Response } from "./generated/Response";
 
-const onTheirWay = new Map<Promise<void>, number | "boards" | "background">();
+const onTheirWay = new Map<
+  Promise<void>,
+  number | "boards" | "engine" | "background"
+>();
 const longRequests = new Set<Promise<unknown>>();
+const pendingImports = new Map<string, () => void>();
 
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -13,15 +17,44 @@ export function errorText(error: unknown) {
 export function ask<Asked extends Request>(
   request: Asked,
 ): Promise<Extract<Response, { type: Asked["type"] }>> {
-  const answer = invoke<Extract<Response, { type: Asked["type"] }>>("answer", {
+  let answer = invoke<Extract<Response, { type: Asked["type"] }>>("answer", {
     request,
   });
+  // A reader blocked on input may outlive its permission to publish. Release the
+  // sender and the close check only once Rust has revoked that permission.
+  if (request.type === "ImportDatabase") {
+    const { destination } = request;
+    let cancel = () => {};
+    const stopped = new Promise<never>((_, reject) => {
+      cancel = () => reject(new Error("Import cancelled."));
+    });
+    pendingImports.set(destination, cancel);
+    answer = Promise.race([answer, stopped]).finally(() => {
+      if (pendingImports.get(destination) === cancel)
+        pendingImports.delete(destination);
+    });
+  } else if (request.type === "CancelDatabaseImport") {
+    const cancel = pendingImports.get(request.destination);
+    answer = answer.then((result) => {
+      if ("abandoned" in result && result.abandoned) cancel?.();
+      return result;
+    });
+  }
   // A close query must not count itself among the requests it is checking.
   if (request.type === "PrepareToClose") return answer;
   // A read-only lookup can outlive a save or the board that requested it.
-  if (request.type === "LookupTablebase") return answer;
   if (
+    request.type === "LookupTablebase" ||
+    request.type === "PreviewDatabaseGame" ||
+    request.type === "CheckDatabaseLine" ||
+    request.type === "SearchDatabasePosition" ||
+    request.type === "CompareDatabasePosition"
+  )
+    return answer;
+  if (
+    request.type === "ComposeDatabase" ||
     request.type === "ImportDatabase" ||
+    request.type === "ImportChessBase" ||
     request.type === "DownloadLichessGames"
   ) {
     const pending = answer.finally(() => longRequests.delete(pending));
@@ -45,7 +78,17 @@ export function ask<Asked extends Request>(
     .then(() => {
       onTheirWay.delete(handled);
     });
-  onTheirWay.set(handled, changesBoards ? (game ?? "boards") : "background");
+  // Even a second close must let Rust reap a child or finish publishing a file.
+  const engineOperation =
+    request.type === "EngineInventory" && request.action.type !== "List";
+  onTheirWay.set(
+    handled,
+    engineOperation
+      ? "engine"
+      : changesBoards
+        ? (game ?? "boards")
+        : "background",
+  );
   return answer;
 }
 
@@ -54,11 +97,15 @@ export function ask<Asked extends Request>(
  * The senders need a turn to apply their answers before the view can take its snapshot.
  */
 export function answersOnTheirWay(
-  scope: number | "boards",
+  scope: number | "boards" | "quit",
 ): Promise<void> | undefined {
   const pending = [];
   for (const [answer, action] of onTheirWay) {
-    if (scope === action || (scope === "boards" && action !== "background")) {
+    if (
+      scope === action ||
+      (scope === "boards" && typeof action === "number") ||
+      (scope === "quit" && action !== "background")
+    ) {
       pending.push(answer);
     }
   }
@@ -67,12 +114,12 @@ export function answersOnTheirWay(
     : undefined;
 }
 
-/** Wait for board actions, including any that their answers start. */
-export async function finishRequests() {
+/** Wait for board actions and, on exit, engine operations that own a file or process. */
+export async function finishRequests(scope: "boards" | "quit" = "boards") {
   // Chessground delivers a completed move in a timer after the mouse event.
   await new Promise<void>((resolve) => setTimeout(resolve, 1));
   for (;;) {
-    const pending = answersOnTheirWay("boards");
+    const pending = answersOnTheirWay(scope);
     if (!pending) return;
     await pending;
   }
@@ -112,6 +159,6 @@ export async function prepareToClose(
   if (secondClose.aborted) {
     await ask({ type: "PrepareToClose", abandon: true });
     longRequests.clear();
-    await finishRequests();
+    await finishRequests("quit");
   }
 }

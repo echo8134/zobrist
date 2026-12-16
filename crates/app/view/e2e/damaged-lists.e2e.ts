@@ -9,7 +9,7 @@ const screenshots = fileURLToPath(
 );
 const { ZOBRIST_TEST_DATA: data } = process.env;
 if (!data) throw new Error("The window test needs its own data directory.");
-const directory = join(data, "io.github.echo8134.zobrist");
+const directory = join(data, "io.github.echo8134.zobrist.nightly");
 const engines = join(directory, "engines.json");
 const accounts = join(directory, "accounts.json");
 const broken = Buffer.from("{broken");
@@ -25,7 +25,7 @@ async function screenshot(name: string) {
 
 describe("damaged local lists", () => {
   beforeEach(async () => {
-    await browser.$("nav").$("aria/Home").click();
+    await browser.$("nav").$("aria/Files").click();
     mkdirSync(directory, { recursive: true });
   });
 
@@ -61,7 +61,7 @@ describe("damaged local lists", () => {
     await browser.$("nav").$("aria/User").click();
     const connect = browser.$("button=Connect");
     await expect(connect).toBeEnabled();
-    await expect(browser.$("main")).not.toHaveText(
+    await expect(browser.$("main:not([hidden])")).not.toHaveText(
       expect.stringContaining("OldName"),
     );
     writeFileSync(accounts, broken);

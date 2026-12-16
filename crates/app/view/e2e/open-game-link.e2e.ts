@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
 import { drawnBoard, startPositionWithWhiteAtBottom } from "./board";
 import { exportRequests, replyWith } from "./game-export";
+import { showBoardActions } from "./library";
+import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -15,36 +17,48 @@ const pgn = `[White "Aster"]
 
 1. f3 e5 2. g4 Qh4# 0-1
 `;
-const home = () => browser.$("nav").$("aria/Home");
-const field = () => browser.$("main").$("aria/Lichess game link");
-const open = () => browser.$("main").$("button=Open game link");
-const tabs = () => browser.$$('header [role="tab"]');
+async function showLibrary() {
+  await browser.$("nav").$("aria/Files").click();
+  await showBoardActions(browser);
+}
+const field = () => browser.$("main:not([hidden])").$("aria/Lichess game link");
+const open = () => browser.$("main:not([hidden])").$("button=Open game link");
+const tabs = () => browser.$$('header [role="tab"][data-board-tab]');
 const currentTab = () => browser.$('header [aria-selected="true"]');
-const line = () => browser.$('main [role="status"]');
+const line = () =>
+  browser.$('main:not([hidden]) section[aria-label="Lichess"] [role="status"]');
 
-describe("opening a game link on Home", () => {
+describe("opening a game link in the Library", () => {
   it("opens a second board at the starting position and replays the game", async () => {
     await browser.setWindowSize(1280, 800);
     await replyWith(200, pgn);
     await browser.$("header").$("aria/New board").click();
     await expect(currentTab()).toHaveText("New game");
-    await home().click();
+    await showLibrary();
     await field().setValue(`${link}/black#4`);
     expect(await exportRequests()).toBe(0);
     await open().click();
 
     await expect(currentTab()).toHaveText("Aster - Birch");
+    await expect(currentTab().$("span:empty")).not.toExist();
+    await expect(tile("Notation").$("aria/Save")).toBeEnabled();
+    await expect(tile("Notation").$("aria/Save as new game")).toBeEnabled();
     expect(await tabs().map((tab) => tab.getText())).toEqual([
       "New game",
       "Aster - Birch",
     ]);
     await expect(browser.$("main cg-board piece")).toExist();
     expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
-    expect(
-      await browser.$$("main aside ol button").map((move) => move.getText()),
-    ).toEqual(["f3", "e5", "g4", "Qh4#"]);
-    await browser.$("main aside ol").$("button=Qh4#").click();
-    await expect(browser.$("main aside ol [aria-current]")).toHaveText("Qh4#");
+    const notation = tile("Notation").$("ol");
+    expect(await notation.$$("button").map((move) => move.getText())).toEqual([
+      "f3",
+      "e5",
+      "g4",
+      "Qh4#",
+    ]);
+    await notation.$("button=Qh4#").click();
+    await expect(notation.$("[aria-current]")).toHaveText("Qh4#");
+    await expect(currentTab().$("span:empty")).not.toExist();
     await browser.waitUntil(async () =>
       isDeepStrictEqual(await drawnBoard(), [
         "rnb.kbnr",
@@ -69,7 +83,7 @@ describe("opening a game link on Home", () => {
   });
 
   it("keeps both tabs when a link or its export is refused", async () => {
-    await home().click();
+    await showLibrary();
     for (const [url, status, body, message, requests] of [
       [
         "https://example.invalid/Ab12Cd34",
@@ -102,5 +116,13 @@ describe("opening a game link on Home", () => {
     await expect(open()).toBeEnabled();
     await expect(line()).toHaveText("Too many requests. Try again later.");
     expect(await exportRequests()).toBe(1);
+  });
+
+  it("closes the replayed link and the empty board without a question", async () => {
+    const header = browser.$("header");
+    await header.$("aria/Close Aster - Birch").click();
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await header.$("aria/Close New game").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
   });
 });

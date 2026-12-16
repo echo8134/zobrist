@@ -1,13 +1,26 @@
 import { Chessground } from "@lichess-org/chessground";
 import type { Api } from "@lichess-org/chessground/api";
 import type { Config } from "@lichess-org/chessground/config";
-import type { DrawShape } from "@lichess-org/chessground/draw";
+import {
+  cancel as cancelDrawing,
+  type DrawShape,
+} from "@lichess-org/chessground/draw";
 import { initial, write } from "@lichess-org/chessground/fen";
+import { renderResized, updateBounds } from "@lichess-org/chessground/render";
 import type { Key } from "@lichess-org/chessground/types";
 import "@lichess-org/chessground/assets/chessground.base.css";
 import "@lichess-org/chessground/assets/chessground.brown.css";
 import "./pieces.css";
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type TouchEvent as ReactTouchEvent,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { CloseTile } from "../component";
+import { Menu, type MenuPoint } from "../controls/Menu";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveSquares } from "../generated/MoveSquares";
 import type { PositionFields } from "../generated/PositionFields";
@@ -19,6 +32,63 @@ import type { PositionSetup } from "./positionSetup";
 import type { Move, Shapes } from "./tabs";
 
 const { board, ground } = styles;
+
+function useChessground() {
+  const api = useRef<Api>(null);
+  useLayoutEffect(() => {
+    // Changing screens can leave the CSS size unchanged, so Chessground's
+    // ResizeObserver misses the change in physical pixels per square.
+    let resolution: MediaQueryList;
+    function watchResolution() {
+      resolution = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      resolution.addEventListener("change", resize, { once: true });
+    }
+    function resize() {
+      watchResolution();
+      const state = api.current?.state;
+      if (!state) return;
+      // Resize in place so a dragged piece keeps its element.
+      updateBounds(state);
+      renderResized(state);
+    }
+    watchResolution();
+    return () => {
+      resolution.removeEventListener("change", resize);
+      api.current?.destroy();
+      api.current = null;
+    };
+  }, []);
+  return api;
+}
+
+export function ReadOnlyBoard({
+  fen,
+  bottomSide,
+}: {
+  fen: string;
+  bottomSide: Side;
+}) {
+  const element = useRef<HTMLElement>(null);
+  const view = useChessground();
+  useLayoutEffect(() => {
+    if (!element.current) return;
+    const position = { fen, orientation: bottomSide };
+    if (view.current) view.current.set(position);
+    else {
+      view.current = Chessground(element.current, {
+        ...position,
+        viewOnly: true,
+        drawable: { enabled: false, visible: false },
+        animation: { enabled: false },
+      });
+    }
+  }, [fen, bottomSide, view]);
+  return (
+    <div className={board}>
+      <section ref={element} className={ground} aria-label="Preview board" />
+    </div>
+  );
+}
 
 export function presetFields(preset: "start" | "empty"): PositionFields {
   const start = preset === "start";
@@ -36,7 +106,10 @@ export function presetFields(preset: "start" | "empty"): PositionFields {
 type Props = {
   picture: GamePicture;
   bottomSide: Side;
+  focused: boolean;
   inert: boolean;
+  onFlip: () => void;
+  onAppearance: () => void;
   onMove: (move: Move) => void;
   setup?:
     | {
@@ -77,13 +150,24 @@ function shapesOfBoard(drawn: readonly DrawShape[]): Shapes {
 export function Board({
   picture,
   bottomSide,
+  focused,
   inert,
+  onFlip,
+  onAppearance,
   onMove,
   onShapes,
   setup,
 }: Props) {
-  const groundElement = useRef<HTMLDivElement>(null);
-  const groundApi = useRef<Api>(null);
+  const closeTile = use(CloseTile);
+  const [menu, setMenu] = useState<{
+    point: MenuPoint;
+    picture: GamePicture;
+  } | null>(null);
+  const drawing = useRef<
+    { requested: boolean; selected: Key | undefined } | "drawn" | undefined
+  >(undefined);
+  const groundElement = useRef<HTMLElement>(null);
+  const groundApi = useChessground();
   const [promotionInPicture, setPromotionInPicture] = useState<{
     picture: GamePicture;
     squares: MoveSquares;
@@ -92,6 +176,30 @@ export function Board({
     setup === undefined && promotionInPicture?.picture === picture
       ? promotionInPicture.squares
       : null;
+
+  function preparePress(event: ReactMouseEvent | ReactTouchEvent) {
+    const api = groundApi.current;
+    if (!api) return;
+    // Moving a tile can move the board without a resize or scroll.
+    api.state.dom.bounds.clear();
+    if (setup || !api.state.drawable.shapes.length) return;
+    const point = "touches" in event ? event.touches[0] : event;
+    if (!point) return;
+    const square = api.getKeyAtDomPos([point.clientX, point.clientY]);
+    if (!square) return;
+    // Chessground also erases on a click on the opponent's piece. Only
+    // a bare square should clear drawings when no piece is selected.
+    const enabled =
+      event.shiftKey ||
+      ("button" in event && event.button === 2) ||
+      !api.state.pieces.has(square);
+    if (api.state.drawable.enabled !== enabled)
+      api.set({ drawable: { enabled } });
+  }
+
+  useLayoutEffect(() => {
+    if (groundApi.current) cancelDrawing(groundApi.current.state);
+  }, [picture, bottomSide, groundApi]);
 
   useLayoutEffect(() => {
     if (groundElement.current === null) {
@@ -139,9 +247,6 @@ export function Board({
         },
         drawable: {
           enabled: true,
-          // The shapes belong to their place. Without this, the click that starts a move would
-          // take them away from the place that the move leaves.
-          eraseOnMovablePieceClick: false,
           // The board keeps what the player drew only until the next picture, so it never shows
           // a shape that Rust does not have at this place.
           shapes: [
@@ -192,20 +297,10 @@ export function Board({
       // glide there from the start position. Without `trustAllEvents` the board component
       // takes only the events of a real mouse, and the driver of the end-to-end test makes
       // its events in the page.
-      const api = Chessground(groundElement.current, {
+      groundApi.current = Chessground(groundElement.current, {
         ...drawn,
         trustAllEvents: true,
       });
-      groundApi.current = api;
-      // The board component remembers where the board stands in the window, and it looks
-      // again only after a new size or a scroll. A tile also moves the board at the same
-      // size, so every press looks again before the component reads the square under it.
-      for (const press of ["mousedown", "touchstart"])
-        groundElement.current.addEventListener(
-          press,
-          () => api.state.dom.bounds.clear(),
-          { capture: true, passive: true },
-        );
     } else {
       groundApi.current.set(drawn);
     }
@@ -252,22 +347,103 @@ export function Board({
       element.removeEventListener("touchstart", press);
       element.removeEventListener("touchend", release);
     };
-  }, [picture, bottomSide, waitingPromotion, onMove, onShapes, setup]);
-
-  useLayoutEffect(
-    () => () => {
-      groundApi.current?.destroy();
-      groundApi.current = null;
-    },
-    [],
-  );
+  }, [
+    picture,
+    bottomSide,
+    waitingPromotion,
+    onMove,
+    onShapes,
+    setup,
+    groundApi,
+  ]);
 
   return (
     <div className={board} inert={inert}>
-      <div ref={groundElement} className={ground} />
+      <section
+        ref={groundElement}
+        className={ground}
+        aria-label="Chessboard"
+        onTouchStartCapture={preparePress}
+        onMouseDownCapture={(event) => {
+          preparePress(event);
+          drawing.current =
+            closeTile && event.button === 2
+              ? {
+                  requested: false,
+                  selected: groundApi.current?.state.selected,
+                }
+              : undefined;
+        }}
+        onContextMenu={(event) => {
+          if (!closeTile || event.button !== 2) return;
+          event.preventDefault();
+          event.stopPropagation();
+          // On some platforms the menu is requested before we know whether this is a drag.
+          if (drawing.current && drawing.current !== "drawn") {
+            drawing.current.requested = true;
+            return;
+          }
+          if (drawing.current !== "drawn") {
+            const square = groundApi.current?.getKeyAtDomPos([
+              event.clientX,
+              event.clientY,
+            ]);
+            if (square)
+              setMenu({
+                picture,
+                point: { x: event.clientX, y: event.clientY },
+              });
+          }
+          drawing.current = undefined;
+        }}
+        onMouseUpCapture={(event) => {
+          if (!closeTile || event.button !== 2) return;
+          const gesture = drawing.current;
+          if (!gesture || gesture === "drawn") return;
+          const { requested, selected } = gesture;
+          drawing.current = requested ? undefined : "drawn";
+          const api = groundApi.current;
+          const stroke = api?.state.drawable.current;
+          if (!api || !stroke || stroke.brush !== "green") return;
+          const square = api.getKeyAtDomPos([event.clientX, event.clientY]);
+          if (square !== stroke.orig) return;
+          cancelDrawing(api.state);
+          // Chessground cancelled the pending move when it began the stroke.
+          if (selected && !api.state.selected) api.selectSquare(selected);
+          drawing.current = undefined;
+          if (requested)
+            setMenu({
+              picture,
+              point: { x: event.clientX, y: event.clientY },
+            });
+        }}
+      />
+      {menu && closeTile && !setup && menu.picture === picture && (
+        <Menu
+          name="Board tools"
+          placement={{ point: menu.point }}
+          entries={[
+            { name: "Flip board", disabled: false, run: onFlip },
+            { name: "Board appearance…", disabled: false, run: onAppearance },
+            ...(picture.squares.length || picture.arrows.length
+              ? [
+                  {
+                    name: "Clear drawings",
+                    disabled: false,
+                    run: () => onShapes({ squares: [], arrows: [] }),
+                  },
+                ]
+              : []),
+            { separator: "tile" },
+            { name: "Close tile", disabled: false, run: closeTile },
+          ]}
+          onClose={() => setMenu(null)}
+        />
+      )}
       {waitingPromotion !== null && (
         <PromotionChooser
           side={picture.turn}
+          focused={focused}
           targetSquare={waitingPromotion.to}
           bottomSide={bottomSide}
           onChoose={(promotion) => {

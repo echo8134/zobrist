@@ -5,6 +5,7 @@
   justify-content: space-between;
   width: var(--icon-bar-width);
   padding: var(--icon-bar-padding);
+  overflow: auto;
   border-right: 1px solid var(--icon-bar-line-color);
 }
 
@@ -30,6 +31,11 @@
 .entry[aria-current="page"] {
   background-color: var(--current-entry-background-color);
   color: var(--current-entry-color);
+}
+
+.entry:hover {
+  background-color: var(--analysis-tint);
+  color: var(--analysis-accent);
 }
 
 .entry svg {

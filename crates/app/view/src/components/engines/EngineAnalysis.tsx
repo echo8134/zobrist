@@ -1,14 +1,49 @@
-import { Minus, Plus } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Minus, Play, Plus, Settings, Square } from "lucide-react";
+import {
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { BoardPlace, Game } from "../../component";
-import { sameBoardPlace } from "../../component";
+import {
+  PublishAnalysis,
+  StartFaceTasks,
+  sameBoardPlace,
+} from "../../component";
 import { IconButton } from "../../controls/IconButton";
+import type { EngineEntry } from "../../generated/EngineEntry";
 import type { Response } from "../../generated/Response";
-import { ask } from "../../ipc";
+import { ask, errorText } from "../../ipc";
 import styles from "./EngineAnalysis.module.css";
+import {
+  EngineSetup,
+  holdDefaultForStart,
+  readEngines,
+  useEngineSettings,
+} from "./EnginesPage";
 
 type Snapshot = Extract<Response, { type: "Analysis" }>["snapshot"];
-const { panel, lineControls } = styles;
+const { panel, lineControls, live, setup, feedback } = styles;
+const speed = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+export function searchMeasurements(
+  depth: number | null,
+  nodesPerSecond: number | null,
+) {
+  const measurements = [];
+  if (depth !== null) measurements.push(`depth ${depth}`);
+  if (nodesPerSecond !== null) {
+    measurements.push(
+      nodesPerSecond < 1000
+        ? `${nodesPerSecond} N/s`
+        : `${speed.format(nodesPerSecond / 1000)} kN/s`,
+    );
+  }
+  return measurements.join(" · ");
+}
 
 let lastGeneration = 0;
 let requestedLines = 2;
@@ -18,6 +53,7 @@ export function followAnalysis(
   origin: BoardPlace,
   askedLines: number,
   show: (snapshot: Snapshot) => void,
+  name = "Engine analysis",
 ) {
   const generation = ++lastGeneration;
   let active = true;
@@ -48,6 +84,9 @@ export function followAnalysis(
       place: origin.place,
       state: {
         type: "Searching",
+        name,
+        depth: null,
+        nodes_per_second: null,
         line_count: Math.min(askedLines, maximumLines),
         maximum_lines: maximumLines,
         lines: [],
@@ -60,6 +99,7 @@ export function followAnalysis(
     pending = true;
     const askedAt = origin;
     const askedCount = askedLines;
+    const release = type === "Start" ? holdDefaultForStart() : undefined;
     try {
       const { snapshot } = await ask({
         type: "Analysis",
@@ -77,6 +117,7 @@ export function followAnalysis(
       ) {
         if (snapshot.state.type === "Searching") {
           maximumLines = snapshot.state.maximum_lines;
+          name = snapshot.state.name;
         }
         show(snapshot);
         if (snapshot.state.type !== "Searching") {
@@ -100,6 +141,7 @@ export function followAnalysis(
       return;
     } finally {
       pending = false;
+      release?.();
     }
     if (origin !== askedAt || askedCount !== askedLines) {
       void read("Status");
@@ -123,6 +165,31 @@ export function followAnalysis(
   };
 }
 
+export async function addVariation(
+  row: Snapshot,
+  moves: string[],
+  draw: Game["draw"],
+) {
+  const { game, revision, generation, place } = row;
+  const { answer } = await ask({
+    type: "AddEngineVariation",
+    game,
+    revision,
+    generation,
+    place,
+    moves,
+  });
+  switch (answer.type) {
+    case "Added":
+      draw(answer.picture, row);
+      return;
+    case "Present":
+      return "Already in notation.";
+    case "Refused":
+      return "Variation no longer available.";
+  }
+}
+
 export function EngineAnalysis({
   game,
   origin,
@@ -135,6 +202,11 @@ export function EngineAnalysis({
   const search = useRef<ReturnType<typeof followAnalysis> | undefined>(
     undefined,
   );
+  const { entries, busy, reading, error, inspect, dialog } =
+    useEngineSettings(true);
+  const selected = entries?.[0];
+  const [program, setProgram] = useState<Pick<EngineEntry, "name" | "path">>();
+  const [startWhenOpened, setStartWhenOpened] = useState(use(StartFaceTasks));
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [askedLines, setAskedLines] = useState(requestedLines);
   const [maximumLines, setMaximumLines] = useState(5);
@@ -142,16 +214,31 @@ export function EngineAnalysis({
     requestedLines = count;
     setAskedLines(count);
   }
-  const show = useCallback((next: Snapshot) => {
-    if (next.state.type === "Searching") {
-      setMaximumLines(next.state.maximum_lines);
-    }
-    setSnapshot(next);
-  }, []);
+  const start = useCallback(() => {
+    if (!selected || busy) return;
+    // The UCI name need not match the file name. A new default applies only to the next start.
+    const { path, name } = selected;
+    search.current = followAnalysis(
+      game,
+      origin,
+      askedLines,
+      (next) => {
+        if (next.state.type === "Searching") {
+          setMaximumLines(next.state.maximum_lines);
+          setProgram({ path, name: next.state.name });
+        }
+        setSnapshot(next);
+      },
+      name,
+    );
+  }, [game, origin, askedLines, selected, busy]);
   useLayoutEffect(() => {
     if (search.current) search.current.follow(origin, askedLines);
-    else search.current = followAnalysis(game, origin, askedLines, show);
-  }, [game, origin, askedLines, show]);
+    else if (startWhenOpened && !busy) {
+      setStartWhenOpened(false);
+      start();
+    }
+  }, [origin, askedLines, busy, start, startWhenOpened]);
   useLayoutEffect(
     () => () => {
       search.current?.stop();
@@ -159,34 +246,101 @@ export function EngineAnalysis({
     },
     [],
   );
-  const searching =
-    snapshot?.state.type === "Searching" ? snapshot.state : undefined;
+  const displayed =
+    snapshot?.game === game && sameBoardPlace(snapshot, origin)
+      ? snapshot
+      : undefined;
+  const state = displayed?.state;
+  const searching = state?.type === "Searching" ? state : undefined;
+  const publish = use(PublishAnalysis);
+  const running = Boolean(searching);
+  const shown =
+    running || program?.path === selected?.path ? program : selected;
+  const toggle = useCallback(() => {
+    if (running) {
+      search.current?.stop();
+      setSnapshot(undefined);
+    } else {
+      start();
+    }
+  }, [running, start]);
+  useLayoutEffect(() => {
+    if (!running && !selected) return;
+    publish?.({ running, toggle });
+    return () => publish?.(undefined);
+  }, [publish, running, selected, toggle]);
+  const measurements =
+    searching &&
+    searchMeasurements(searching.depth, searching.nodes_per_second);
   const shownLines =
     searching?.line_count ?? Math.min(askedLines, maximumLines);
-  const displayed =
-    snapshot && sameBoardPlace(snapshot, origin) ? snapshot : undefined;
-  const state = displayed?.state;
 
-  async function addVariation(row: Snapshot, moves: string[]) {
-    const { game, revision, generation, place } = row;
-    const { answer } = await ask({
-      type: "AddEngineVariation",
-      game,
-      revision,
-      generation,
-      place,
-      moves,
-    });
-    if (answer.type === "Added") {
-      draw(answer.picture, row);
-    }
+  const [notice, setNotice] = useState<{
+    row: Snapshot;
+    notation: string;
+    message: string;
+  }>();
+  const lastClick = useRef(0);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  const besideLine =
+    notice &&
+    displayed &&
+    notice.row.generation === displayed.generation &&
+    sameBoardPlace(notice.row, displayed) &&
+    searching?.lines.some((line) => line.notation === notice.notation);
+  const message = notice && notice.row.game === game && (
+    <span className={feedback} role="status">
+      {notice.message}
+    </span>
+  );
+
+  if (!shown) {
+    return (
+      <section className={panel} aria-label="Engine analysis">
+        <header>
+          <h2>{entries ? "Set up an engine" : "Engine analysis"}</h2>
+        </header>
+        <div className={setup}>
+          {error && <p role="alert">{error}</p>}
+          {entries ? (
+            <EngineSetup busy={busy} />
+          ) : busy ? (
+            "Loading engines…"
+          ) : (
+            <button
+              type="button"
+              className="actionButton"
+              onClick={readEngines}
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      </section>
+    );
   }
 
-  return (
+  const tile = (
     <section className={panel} aria-label="Engine analysis">
       <header>
-        <h2>Engine analysis</h2>
+        <h2 title={`${shown.name} · ${shown.path}`}>
+          {searching && (
+            <span className={live} aria-label="Analysing" role="img" />
+          )}
+          {shown.name}
+        </h2>
+        {measurements && <small>{measurements}</small>}
         <div className={lineControls}>
+          <IconButton
+            name={`Settings for ${shown.name}`}
+            icon={Settings}
+            disabled={busy && reading !== shown.path}
+            onClick={() => inspect(shown.path, shown.name)}
+          />
           <IconButton
             name="Fewer lines"
             icon={Minus}
@@ -203,19 +357,23 @@ export function EngineAnalysis({
         </div>
         <button
           type="button"
-          onClick={() => {
-            if (searching) {
-              search.current?.stop();
-              setSnapshot(undefined);
-            } else {
-              search.current = followAnalysis(game, origin, askedLines, show);
-            }
-          }}
+          aria-label={searching ? "Stop engine" : "Start engine"}
+          disabled={!searching && busy}
+          onClick={toggle}
         >
-          {searching ? "Stop engine" : "Start engine"}
+          {searching ? (
+            <Square aria-hidden="true" />
+          ) : (
+            <Play aria-hidden="true" />
+          )}
+          {searching ? "Stop" : "Start"}
         </button>
       </header>
+      {!besideLine && message}
       {state?.type === "Failed" && <p role="alert">{state.message}</p>}
+      {!searching && state?.type !== "Failed" && (
+        <p>Start the engine to analyse this position.</p>
+      )}
       {displayed &&
         state?.type === "Searching" &&
         (state.lines.length === 0 ? (
@@ -228,14 +386,36 @@ export function EngineAnalysis({
                 <span>{line.notation}</span>
                 <button
                   type="button"
-                  onClick={() => void addVariation(displayed, line.moves)}
+                  onClick={async () => {
+                    const click = ++lastClick.current;
+                    setNotice(undefined);
+                    const message = await addVariation(
+                      displayed,
+                      line.moves,
+                      draw,
+                    ).catch(errorText);
+                    if (message && click === lastClick.current) {
+                      setNotice({
+                        row: displayed,
+                        notation: line.notation,
+                        message,
+                      });
+                    }
+                  }}
                 >
                   Add variation
                 </button>
+                {besideLine && notice.notation === line.notation && message}
               </li>
             ))}
           </ol>
         ))}
     </section>
+  );
+  return (
+    <>
+      {tile}
+      {dialog}
+    </>
   );
 }

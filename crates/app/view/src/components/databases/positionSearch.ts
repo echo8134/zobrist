@@ -1,0 +1,115 @@
+import type { DatabaseComparisonAnswer } from "../../generated/DatabaseComparisonAnswer";
+import type { DatabaseComparisonQuery } from "../../generated/DatabaseComparisonQuery";
+import type { DatabaseLineAnswer } from "../../generated/DatabaseLineAnswer";
+import type { DatabaseLineQuery } from "../../generated/DatabaseLineQuery";
+import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
+import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
+import { ask, errorText } from "../../ipc";
+
+const searches = new WeakMap<object, ReturnType<typeof newSearch>>();
+
+export type Years = Pick<DatabasePositionQuery, "since" | "until">;
+
+export function positionSearch(face: object) {
+  let search = searches.get(face);
+  if (!search) {
+    search = newSearch();
+    searches.set(face, search);
+  }
+  return search;
+}
+
+function newSearch() {
+  let path: string | undefined;
+  let compared: string[] | undefined;
+  let previous: string[] | undefined;
+  let years: Years = {};
+  let sourcesRequested = false;
+  const listeners = new Set<() => void>();
+  let pending = Promise.resolve();
+  // Each face can have one scan running, even if a different board now shows it.
+  function enqueue<Answer>(
+    request: () => Promise<{ answer: Answer }>,
+    show: (answer: Answer | { type: "Refused"; reason: string }) => void,
+  ) {
+    let current = true;
+    pending = pending.then(async () => {
+      if (!current) return;
+      try {
+        const { answer } = await request();
+        if (current) show(answer);
+      } catch (error) {
+        if (current) show({ type: "Refused", reason: errorText(error) });
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }
+  return {
+    checkLine(
+      query: DatabaseLineQuery,
+      show: (answer: DatabaseLineAnswer) => void,
+    ) {
+      return enqueue<DatabaseLineAnswer>(
+        () => ask({ type: "CheckDatabaseLine", ...query }),
+        show,
+      );
+    },
+    search(
+      query: DatabasePositionQuery,
+      show: (answer: DatabasePositionAnswer) => void,
+    ) {
+      return enqueue<DatabasePositionAnswer>(
+        () => ask({ type: "SearchDatabasePosition", ...query }),
+        show,
+      );
+    },
+    lookup(
+      query: DatabaseComparisonQuery,
+      show: (answer: DatabaseComparisonAnswer) => void,
+    ) {
+      return enqueue<DatabaseComparisonAnswer>(
+        () => ask({ type: "CompareDatabasePosition", ...query }),
+        show,
+      );
+    },
+    sourcesRequested: () => sourcesRequested,
+    requestSources(next: boolean) {
+      if (next === sourcesRequested) return;
+      sourcesRequested = next;
+      for (const notify of listeners) notify();
+    },
+    comparing: () => compared,
+    compare(next: string[] | undefined) {
+      if (next === compared) return;
+      if (!next && compared?.length) {
+        previous = compared;
+        if (!path || !compared.includes(path)) path = compared[0];
+      }
+      compared =
+        next?.length === 0 && path && previous?.includes(path)
+          ? previous
+          : next;
+      for (const notify of listeners) notify();
+    },
+    years: () => years,
+    filterYears(next: Years) {
+      if (next.since === years.since && next.until === years.until) return;
+      years = next;
+      for (const notify of listeners) notify();
+    },
+    selected: () => path,
+    select(next: string | undefined) {
+      if (path === next) return;
+      path = next;
+      for (const notify of listeners) notify();
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+  };
+}

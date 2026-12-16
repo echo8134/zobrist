@@ -87,6 +87,7 @@ export function PositionPanel({
                 setPanel(undefined);
                 change({
                   type: "openTab",
+                  origin: game,
                   game: opened.game,
                   picture: opened.picture,
                   openingProblem: opened.problem,

@@ -1,0 +1,909 @@
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Columns3,
+  Database,
+  Eye,
+  Maximize,
+  X,
+} from "lucide-react";
+import {
+  type ReactNode,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { type App, FaceIdentity, type Game } from "../../component";
+import { GameLine } from "../../controls/GameRows";
+import type { ComparisonGame } from "../../generated/ComparisonGame";
+import type { DatabaseComparisonAnswer } from "../../generated/DatabaseComparisonAnswer";
+import type { DatabaseComparisonQuery } from "../../generated/DatabaseComparisonQuery";
+import type { DatabaseEntry } from "../../generated/DatabaseEntry";
+import { errorText } from "../../ipc";
+import styles from "./Comparison.module.css";
+import { Choices } from "./DatabaseChoices";
+import { DatabaseGames, firstPage, pageSize } from "./DatabaseGames";
+import {
+  openDatabaseGame,
+  openPositionGame,
+  saveCard,
+  useDatabases,
+} from "./DatabasesPage";
+import { GamePreview } from "./GamePreview";
+import { blankCard } from "./Library";
+import { positionSearch } from "./positionSearch";
+import { YearFilter } from "./YearFilter";
+
+const {
+  panel,
+  matrix,
+  results,
+  toolbar,
+  single,
+  gameTools,
+  list,
+  actions,
+  scroll,
+  title,
+  muted,
+  count,
+  share,
+  bar,
+  moveName,
+  sources,
+  games,
+  players: playerButton,
+  filter,
+  alert,
+  message,
+  whole,
+  boardOnly,
+  pageButtons,
+  heading,
+} = styles;
+
+type Props = {
+  game: Game;
+  app: App;
+  entries: DatabaseEntry[];
+  paths: string[];
+  reference: string;
+};
+
+const columns = ["Next", "Result", "Date", "Event", "Sources"] as const;
+type Column = (typeof columns)[number];
+
+export function Comparison({ game, app, entries, paths, reference }: Props) {
+  const face = use(FaceIdentity);
+  const {
+    select,
+    compare,
+    lookup,
+    subscribe,
+    years,
+    sourcesRequested,
+    requestSources,
+  } = positionSearch(face);
+  const range = useSyncExternalStore(subscribe, years);
+  const requested = useSyncExternalStore(subscribe, sourcesRequested);
+  const sourceButton = useRef<HTMLButtonElement>(null);
+  const [percent, setPercent] = useState(true);
+  const [differences, setDifferences] = useState(false);
+  const { cards, activity } = useDatabases(false);
+  const [sorted, setSorted] = useState<string>();
+  const [visible, setVisible] = useState<Column[]>([...columns]);
+  const [detail, setDetail] = useState<string>();
+  const [all, setAll] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const available = paths.filter((path) =>
+    entries.some((entry) => entry.path === path),
+  );
+  const selected = available.length
+    ? available
+    : [
+        reference,
+        ...entries
+          .filter((entry) => entry.path !== reference)
+          .map((entry) => entry.path),
+      ].slice(0, 2);
+  const collection = selected.find((path) => path === detail);
+  const names = new Map(
+    entries.map(({ path, name }) => [
+      path,
+      entries.some((other) => other.name === name && other.path !== path)
+        ? path
+        : name.replace(/\.zobrist$/i, ""),
+    ]),
+  );
+  useEffect(() => {
+    if (paths.length !== selected.length || paths[0] !== selected[0])
+      compare(selected);
+    if (!collection && detail) {
+      setDetail(undefined);
+      setAll(false);
+    }
+  }, [paths, selected, compare, collection, detail]);
+  const options = (
+    <Choices
+      trigger={sourceButton}
+      label="Choose comparison sources"
+      opener={
+        <>
+          <Database />
+          <strong>Compare</strong>
+          <span className={count}>{selected.length}</span>
+          <ChevronDown />
+        </>
+      }
+    >
+      {entries.map(({ path }) => {
+        const checked = selected.includes(path);
+        return (
+          <label key={path} title={path}>
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={checked && selected.length === 1}
+              onChange={() =>
+                compare(
+                  checked
+                    ? selected.filter((other) => other !== path)
+                    : [...selected, path],
+                )
+              }
+            />
+            <span>{names.get(path)}</span>
+          </label>
+        );
+      })}
+    </Choices>
+  );
+  const editColumns = (
+    <Choices label="Game columns" opener={<Columns3 />}>
+      {columns.map((column) => (
+        <label key={column}>
+          <input
+            type="checkbox"
+            checked={visible.includes(column)}
+            onChange={() =>
+              setVisible(
+                visible.includes(column)
+                  ? visible.filter((value) => value !== column)
+                  : [...visible, column],
+              )
+            }
+          />
+          {column}
+        </label>
+      ))}
+    </Choices>
+  );
+  const sortedIndex = Math.max(0, selected.indexOf(sorted ?? ""));
+  const positionKey = JSON.stringify([
+    game.id,
+    game.picture.revision,
+    selected,
+    range,
+  ]);
+  const [position, setPosition] = useState(positionKey);
+  const [selection, setSelection] = useState<{ path: string; san: string }>();
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [picked, setPicked] = useState(false);
+  const [answer, setAnswer] = useState<{
+    key: string;
+    value: DatabaseComparisonAnswer;
+  }>();
+  const [failure, setFailure] = useState("");
+  const opening = useRef(false);
+  const [busy, setBusy] = useState(false);
+  if (position !== positionKey) {
+    setPosition(positionKey);
+    setSelection(undefined);
+    setPage(1);
+    setPicked(false);
+    setFailure("");
+  }
+  const full = !!collection || expanded;
+  useLayoutEffect(() => {
+    if (!requested) return;
+    requestSources(false);
+    sourceButton.current?.click();
+  }, [requested, requestSources]);
+  const source = collection ?? selection?.path ?? null;
+  const san = collection ? null : (selection?.san ?? null);
+  const query: DatabaseComparisonQuery = {
+    game: game.id,
+    revision: game.picture.revision,
+    paths: selected,
+    ...range,
+    source,
+    san,
+    page,
+  };
+  const key = JSON.stringify([query, retry]);
+  const current = answer?.key === key ? answer.value : undefined;
+  const matches = current?.type === "Matches" ? current : undefined;
+  useEffect(() => {
+    if (all) return;
+    return lookup(query, (value) => setAnswer({ key, value }));
+  }, [key, lookup, all]);
+
+  function choose(path?: string) {
+    if (path || selection) select(path ?? selection?.path);
+    setPage(1);
+    setFailure("");
+    setPicked(false);
+    setDetail(path);
+    setAll(false);
+    setExpanded(false);
+  }
+  function filterGames(next?: { path: string; san: string }) {
+    if (next) select(next.path);
+    setPage(1);
+    setFailure("");
+    setSelection(next);
+    setPicked(!!next);
+  }
+  async function open(
+    path: string,
+    number: number,
+    ply?: number,
+    order = firstPage,
+    position = number,
+    total?: number,
+    expectedFen = game.picture.fen,
+    inBackground = false,
+  ) {
+    if (opening.current) return;
+    opening.current = true;
+    setBusy(true);
+    setFailure("");
+    try {
+      const opened =
+        !all && matches && ply !== undefined
+          ? await openPositionGame(query, matches, game.picture.fen, {
+              path,
+              number,
+              ply,
+              expectedFen,
+            })
+          : await openDatabaseGame(
+              path,
+              number,
+              order,
+              position,
+              total,
+              ply === undefined ? undefined : { ply, expectedFen },
+            );
+      const background =
+        document.activeElement?.matches(
+          "input, textarea, [contenteditable=true]",
+        ) ?? false;
+      app.openOnBoard({
+        ...opened,
+        source: face,
+        background: inBackground || background,
+      });
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      opening.current = false;
+      setBusy(false);
+    }
+  }
+  const problem =
+    current?.type === "Refused" ? (
+      <p className={alert} role="alert">
+        {current.reason}{" "}
+        <button type="button" onClick={() => setRetry(retry + 1)}>
+          Retry
+        </button>
+      </p>
+    ) : null;
+  const waiting = (
+    <p className={message} role="status">
+      Searching…
+    </p>
+  );
+  const moves = matches?.moves ?? [];
+  const totals = selected.map((_, index) =>
+    moves.reduce((sum, move) => sum + (move.cells[index]?.games ?? 0), 0),
+  );
+  const difference = (move: (typeof moves)[number]) => {
+    const left = totals[0],
+      right = totals[1];
+    if (!left || !right) return undefined;
+    return (
+      100 *
+      ((move.cells[1]?.games ?? 0) / right - (move.cells[0]?.games ?? 0) / left)
+    );
+  };
+  const showDelta = selected.length === 2 && differences;
+  const deltaTitle =
+    selected.length === 2
+      ? `Move share in ${names.get(selected[1] ?? "")} minus ${names.get(selected[0] ?? "")}, in percentage points`
+      : "";
+  const ordered = moves.toSorted(
+    (left, right) =>
+      (showDelta
+        ? Math.abs(difference(right) ?? 0) - Math.abs(difference(left) ?? 0)
+        : 0) ||
+      (right.cells[sortedIndex]?.games ?? 0) -
+        (left.cells[sortedIndex]?.games ?? 0) ||
+      left.san.localeCompare(right.san),
+  );
+  const total = matches?.total;
+  const rows = matches?.rows ?? [];
+  const filtered = !collection && selection;
+  return (
+    <section className={panel} aria-label="Database comparison">
+      <div className={toolbar} data-full={full} data-picked={picked}>
+        {options}
+        {!full && (
+          <div className={actions}>
+            <button
+              type="button"
+              aria-label="Show percentages"
+              title="Share of games with a next move"
+              aria-pressed={percent}
+              onClick={() => setPercent(true)}
+            >
+              %
+            </button>
+            <button
+              type="button"
+              aria-label="Show counts"
+              title="Number of games"
+              aria-pressed={!percent}
+              onClick={() => setPercent(false)}
+            >
+              #
+            </button>
+            {selected.length === 2 && (
+              <button
+                type="button"
+                aria-pressed={differences}
+                aria-label="Compare move shares"
+                title={deltaTitle}
+                onClick={() => setDifferences(!differences)}
+              >
+                Δ
+              </button>
+            )}
+            <button
+              type="button"
+              className={boardOnly}
+              onClick={() => setExpanded(true)}
+            >
+              Games
+            </button>
+          </div>
+        )}
+        <div className={gameTools}>
+          {full || picked ? (
+            <button
+              type="button"
+              className={full ? title : boardOnly}
+              aria-label="Back to comparison"
+              title="Back to comparison"
+              onClick={() => choose()}
+            >
+              <ChevronLeft />
+              <span>Compare</span>
+            </button>
+          ) : null}
+          {collection ? (
+            <strong className={title} title={collection}>
+              {names.get(collection)}
+            </strong>
+          ) : (
+            <button
+              type="button"
+              className={title}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <BookOpen />
+              Games
+            </button>
+          )}
+          {!all && total !== undefined && (
+            <span className={count} aria-live="polite">
+              {total.toLocaleString("en")}
+            </span>
+          )}
+          {filtered && (
+            <button
+              className={filter}
+              type="button"
+              aria-label="Clear move filter"
+              title="Clear move filter"
+              onClick={() => filterGames()}
+            >
+              <span>
+                {names.get(filtered.path)} · {filtered.san}
+              </span>
+              <X />
+            </button>
+          )}
+          {!filtered && !collection && (
+            <span className={muted}>All sources</span>
+          )}
+          <div className={actions}>
+            {collection && (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={!all}
+                  onClick={() => setAll(false)}
+                >
+                  Position
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={all}
+                  onClick={() => setAll(true)}
+                >
+                  All
+                </button>
+              </>
+            )}
+            {full && !all && editColumns}
+            {!full && (
+              <button
+                type="button"
+                aria-label="Expand games"
+                title="Expand games"
+                onClick={() => setExpanded(true)}
+              >
+                <Maximize />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {!all && <YearFilter />}
+        <button
+          type="button"
+          className={single}
+          aria-label="Single database"
+          title="Switch to single database"
+          onClick={() => compare(undefined)}
+        >
+          <Database aria-hidden="true" />
+          <span>Single</span>
+        </button>
+      </div>
+      <div className={whole} data-full={full} data-picked={picked}>
+        {!full && (
+          <div className={matrix}>
+            <div className={scroll}>
+              {problem ??
+                (!matches ? (
+                  waiting
+                ) : (
+                  <table aria-label="Move comparison">
+                    <thead>
+                      <tr>
+                        <th scope="col">Move</th>
+                        {selected.map((path, index) => (
+                          <th
+                            key={path}
+                            scope="col"
+                            aria-sort={
+                              !showDelta && index === sortedIndex
+                                ? "descending"
+                                : undefined
+                            }
+                          >
+                            <button
+                              type="button"
+                              className={heading}
+                              title={path}
+                              onClick={() => choose(path)}
+                            >
+                              {names.get(path)}
+                            </button>
+                            <button
+                              type="button"
+                              title="Sort by games with a next move"
+                              aria-label={`Sort by ${names.get(path)}`}
+                              onClick={() => {
+                                setDifferences(false);
+                                setSorted(path);
+                              }}
+                            >
+                              n = {totals[index]?.toLocaleString("en")}
+                              {!showDelta && index === sortedIndex && (
+                                <ChevronDown />
+                              )}
+                            </button>
+                          </th>
+                        ))}
+                        {showDelta && (
+                          <th
+                            scope="col"
+                            title={deltaTitle}
+                            aria-label={deltaTitle}
+                            aria-sort="other"
+                          >
+                            Δ pp <ChevronDown size={12} />
+                          </th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!moves.length && (
+                        <tr>
+                          <td colSpan={selected.length + (showDelta ? 2 : 1)}>
+                            <p className={message}>
+                              {total
+                                ? "All matching games end here."
+                                : "No games match this position."}
+                            </p>
+                          </td>
+                        </tr>
+                      )}
+                      {ordered.map((move) => (
+                        <tr key={move.san}>
+                          <td>
+                            <button
+                              type="button"
+                              className={moveName}
+                              disabled={!move.play}
+                              aria-label={`Play ${move.san}`}
+                              onClick={() => {
+                                if (move.play)
+                                  void game
+                                    .edit({ type: "PlayMove", ...move.play })
+                                    .catch((error) =>
+                                      setFailure(errorText(error)),
+                                    );
+                              }}
+                            >
+                              {move.san}
+                            </button>
+                          </td>
+                          {selected.map((path, index) => {
+                            const games = move.cells[index]?.games ?? 0;
+                            const played = totals[index] ?? 0;
+                            const ratio = played ? (games * 100) / played : 0;
+                            const active =
+                              selection?.path === path &&
+                              selection.san === move.san;
+                            return (
+                              <td key={path}>
+                                <button
+                                  type="button"
+                                  className={share}
+                                  disabled={!games}
+                                  title={`${games.toLocaleString("en")} of ${played.toLocaleString("en")} ${played === 1 ? "game" : "games"} with a next move`}
+                                  aria-label={`${names.get(path)}, ${move.san}, ${games} ${games === 1 ? "game" : "games"}`}
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    filterGames(
+                                      active
+                                        ? undefined
+                                        : { path, san: move.san },
+                                    )
+                                  }
+                                >
+                                  <span
+                                    className={bar}
+                                    style={{ width: `${ratio}%` }}
+                                  />
+                                  <span>
+                                    {!played && percent
+                                      ? "–"
+                                      : percent
+                                        ? ratio > 0 && ratio < 1
+                                          ? "<1%"
+                                          : `${Math.round(ratio)}%`
+                                        : games.toLocaleString("en")}
+                                  </span>
+                                </button>
+                              </td>
+                            );
+                          })}
+                          {showDelta && (
+                            <td title={deltaTitle}>
+                              {difference(move)?.toLocaleString("en", {
+                                maximumFractionDigits: 1,
+                                minimumFractionDigits: 1,
+                                signDisplay: "exceptZero",
+                              }) ?? "–"}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ))}
+            </div>
+          </div>
+        )}
+        <div className={results}>
+          {failure && (
+            <p className={alert} role="alert">
+              {failure}
+            </p>
+          )}
+          <div className={list} key={JSON.stringify([source, san, page, all])}>
+            {all && collection ? (
+              <DatabaseGames
+                path={collection}
+                card={cards[collection] ?? blankCard}
+                saveCard={(card) => saveCard(collection, card)}
+                busy={busy || activity !== "Ready"}
+                open={(number, order, position, total, match, background) =>
+                  void open(
+                    collection,
+                    number,
+                    match?.ply,
+                    order,
+                    position,
+                    total,
+                    match?.expectedFen,
+                    background,
+                  )
+                }
+              />
+            ) : problem ? (
+              full || picked ? (
+                problem
+              ) : null
+            ) : !matches ? (
+              waiting
+            ) : !rows.length ? (
+              <p className={message}>No games match this position.</p>
+            ) : (
+              <MatchingGames
+                rows={rows}
+                names={names}
+                drill={choose}
+                busy={busy}
+                open={(path, number, ply, background, expectedFen) =>
+                  void open(
+                    path,
+                    number,
+                    ply,
+                    firstPage,
+                    number,
+                    undefined,
+                    expectedFen,
+                    background,
+                  )
+                }
+                visible={full ? visible : ["Next", "Result", "Sources"]}
+                full={full}
+              />
+            )}
+          </div>
+          {!all && total !== undefined && (page > 1 || total > pageSize) && (
+            <div className={pageButtons}>
+              <button
+                type="button"
+                aria-label="Previous page"
+                disabled={page === 1}
+                onClick={() => setPage(page - 1)}
+              >
+                <ChevronLeft />
+              </button>
+              {(page - 1) * pageSize + 1}–{(page - 1) * pageSize + rows.length}{" "}
+              of {total.toLocaleString("en")}
+              <button
+                type="button"
+                aria-label="Next page"
+                disabled={page * pageSize >= total}
+                onClick={() => setPage(page + 1)}
+              >
+                <ChevronRight />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function MatchingGames({
+  rows,
+  names,
+  drill,
+  busy,
+  open,
+  visible = ["Result", "Date", "Event"],
+  full,
+}: {
+  rows: ComparisonGame[];
+  names?: Map<string, string>;
+  drill?: (path: string) => void;
+  busy: boolean;
+  open: (
+    path: string,
+    number: number,
+    ply: number,
+    background: boolean,
+    expectedFen?: string,
+  ) => void;
+  visible?: Column[];
+  full?: boolean;
+}) {
+  const enabled = columns.filter((column) => visible.includes(column));
+  const [picked, setPicked] = useState<{
+    path: string;
+    number: number;
+    reveal: boolean;
+  }>();
+  const [hidden, hide] = useState(true);
+  const selected =
+    rows.find(
+      ({ origins }) =>
+        picked &&
+        origins[0]?.path === picked.path &&
+        origins[0].number === picked.number,
+    ) ?? rows[0];
+  const origin = selected?.origins[0];
+  const focused = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!picked || !focused.current) return;
+    focused.current.focus({ preventScroll: true });
+    // Keep the cell under the pointer between the clicks of a double-click.
+    if (picked.reveal)
+      focused.current.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [picked]);
+  return (
+    <GamePreview
+      game={
+        selected && origin && !hidden
+          ? {
+              ...origin,
+              title: `${selected.row.white} – ${selected.row.black}`,
+              initialPly: selected.ply,
+            }
+          : undefined
+      }
+      onClose={() => hide(true)}
+      onOpen={(ply, expectedFen) => {
+        if (origin && !busy)
+          open(origin.path, origin.number, ply, false, expectedFen);
+      }}
+    >
+      <div className={scroll}>
+        <table className={games} aria-label="Matching games">
+          <thead>
+            <tr>
+              {!names && <th scope="col">#</th>}
+              {full ? (
+                <>
+                  <th scope="col">White</th>
+                  <th scope="col">Black</th>
+                </>
+              ) : (
+                <th scope="col">Players</th>
+              )}
+              <th scope="col" aria-label="Preview" />
+              {enabled.map((column) => (
+                <th key={column} scope="col">
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((entry, index) => {
+              const { row, origins, san, ply } = entry;
+              const primary = origins[0];
+              if (!primary) return null;
+              function preview() {
+                if (!primary) return;
+                setPicked({ ...primary, reveal: true });
+                hide(false);
+              }
+              const players = `${row.white} – ${row.black}`;
+              const fields: Record<Column, ReactNode> = {
+                Next: san ?? "–",
+                Result: row.result === "1/2-1/2" ? "½–½" : row.result,
+                Date: row.date,
+                Event: row.event,
+                Sources: (
+                  <div className={sources}>
+                    {origins.map(({ path, number }) => (
+                      <button
+                        type="button"
+                        key={path}
+                        title={`${path} · #${number}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          drill?.(path);
+                        }}
+                      >
+                        {names?.get(path)}
+                      </button>
+                    ))}
+                  </div>
+                ),
+              };
+              return (
+                <GameLine
+                  key={JSON.stringify([primary.path, primary.number])}
+                  row={{
+                    selected: entry === selected,
+                    select: () => setPicked({ ...primary, reveal: false }),
+                    preview,
+                  }}
+                  open={(background) => {
+                    if (!busy)
+                      open(primary.path, primary.number, ply, background);
+                  }}
+                >
+                  {!names && <td>{row.number}</td>}
+                  <td>
+                    <button
+                      type="button"
+                      className={playerButton}
+                      ref={entry === selected ? focused : undefined}
+                      tabIndex={entry === selected ? 0 : -1}
+                      onKeyDown={(event) => {
+                        if (event.altKey) return;
+                        if (event.key === "Enter") {
+                          if (!event.repeat && !busy)
+                            open(primary.path, primary.number, ply, false);
+                        } else if (
+                          event.key === "ArrowUp" ||
+                          event.key === "ArrowDown"
+                        ) {
+                          const next =
+                            rows[index + (event.key === "ArrowUp" ? -1 : 1)]
+                              ?.origins[0];
+                          if (next) setPicked({ ...next, reveal: true });
+                        } else return;
+                        event.stopPropagation();
+                        event.preventDefault();
+                      }}
+                      title={`${players} · ${row.event} · ${row.date}`}
+                      aria-label={`Select ${players}`}
+                    >
+                      {!names ? (
+                        <span>
+                          {row.white} - {row.black}
+                        </span>
+                      ) : full ? (
+                        row.white
+                      ) : (
+                        players
+                      )}
+                    </button>
+                  </td>
+                  {full && <td>{row.black}</td>}
+                  <td>
+                    <button
+                      type="button"
+                      title="Preview game"
+                      aria-label={`Preview ${players}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        preview();
+                      }}
+                    >
+                      <Eye size={14} aria-hidden="true" />
+                    </button>
+                  </td>
+                  {enabled.map((column) => (
+                    <td key={column}>{fields[column]}</td>
+                  ))}
+                </GameLine>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </GamePreview>
+  );
+}

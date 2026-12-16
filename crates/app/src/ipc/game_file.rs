@@ -44,12 +44,23 @@ pub(super) struct OpenGame {
 pub(super) enum GameSource {
     #[serde(rename = "deleted")]
     Deleted,
+    #[serde(skip)]
+    Copy(Box<OriginalGame>),
     // Existing board sessions store a file object or null in the origin field.
     #[serde(untagged)]
     Listed(Box<InFile>),
     #[default]
     #[serde(untagged)]
     New,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub(super) struct OriginalGame(#[serde(with = "super::session::game_pgn")] Game);
+
+impl GameSource {
+    pub(super) fn copy_of(game: &Game) -> Self {
+        Self::Copy(Box::new(OriginalGame(game.clone())))
+    }
 }
 
 /// Where an open game came from, with the game as that file holds it.
@@ -94,13 +105,16 @@ pub(super) struct SavedState {
 }
 
 impl SavedState {
-    /// Compares the game with the game as its file holds it. The picture gets this each time
-    /// anew, so it cannot say "saved" while the file holds another game.
+    /// Compare content with the last open or save, independent of navigation and undo history.
     pub(super) fn of(game: &Game, source: &GameSource) -> Self {
         match source {
             GameSource::Listed(file) => Self {
                 file: Some(GameFile::from(file.as_ref())),
                 unsaved: *game != file.held,
+            },
+            GameSource::Copy(original) => Self {
+                file: None,
+                unsaved: *game != original.0,
             },
             GameSource::Deleted => Self {
                 file: None,

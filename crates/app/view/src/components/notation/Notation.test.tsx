@@ -1,0 +1,185 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test, vi } from "vitest";
+import { FaceIdentity, type Game } from "../../component";
+import type { GamePicture } from "../../generated/GamePicture";
+import type { NotationMove } from "../../generated/NotationMove";
+import { NotationFace } from "./Notation";
+import {
+  annotationShortcut,
+  containsSelection,
+  currentMove,
+  notationViews,
+  trainingLine,
+} from "./notationView";
+
+function move(
+  text: string,
+  place: number[],
+  variations: NotationMove[][] = [],
+): NotationMove {
+  return {
+    text,
+    place,
+    number: Math.ceil(place.length / 2),
+    side: place.length % 2 ? "white" : "black",
+    inVariation: place.some(Boolean),
+    hasNextMove: true,
+    commentsBefore: ["Preview spoiler"],
+    commentsAfter: ["Solution spoiler"],
+    symbols: ["!!"],
+    moveSymbol: null,
+    positionSymbol: null,
+    variations,
+  };
+}
+
+const alternative = [
+  move("c5", [0, 1], [[move("e6", [0, 2]), move("d4", [0, 2, 0])]]),
+  move("Nc3", [0, 1, 0]),
+];
+const moves = [
+  move("e4", [0]),
+  move("e5", [0, 0], [alternative, [move("c6", [0, 3])]]),
+  move("Nf3", [0, 0, 0]),
+  move("Nc6", [0, 0, 0, 0]),
+];
+
+test("annotation keys are local to the board and leave commands and composition alone", () => {
+  const key = {
+    key: "c",
+    shiftKey: false,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    isComposing: false,
+    repeat: false,
+  };
+  expect(annotationShortcut(key)).toBe("after");
+  expect(annotationShortcut({ ...key, key: "C", shiftKey: true })).toBe(
+    "before",
+  );
+  expect(annotationShortcut({ ...key, key: "!", shiftKey: true })).toBe("!");
+  expect(annotationShortcut({ ...key, key: "?" })).toBe("?");
+  expect(annotationShortcut({ ...key, key: "ArrowRight" })).toBeUndefined();
+  for (const modifier of [
+    "ctrlKey",
+    "altKey",
+    "metaKey",
+    "repeat",
+    "isComposing",
+  ]) {
+    expect(annotationShortcut({ ...key, [modifier]: true })).toBeUndefined();
+  }
+});
+
+test("annotation shortcuts target the selected move even in a nested variation", () => {
+  expect(currentMove(moves, "0,2,0")?.text).toBe("d4");
+  expect(currentMove(moves, "0,0,0")?.text).toBe("Nf3");
+  expect(currentMove(moves, "")).toBeUndefined();
+});
+
+function render(face: object, place: number[], notation = moves) {
+  const game: Game = {
+    id: 1,
+    picture: {
+      notation,
+      editRevision: 11,
+      place,
+      tags: [{ name: "Opening", value: "Opening spoiler" }],
+      startComments: ["Initial spoiler"],
+      result: "whiteWin",
+      evaluation: "+4.23",
+      turn: "white",
+      hasNextMove: true,
+    } as GamePicture,
+    edit: vi.fn(),
+    draw: vi.fn(),
+  };
+  const markup = renderToStaticMarkup(
+    <FaceIdentity value={face}>
+      <NotationFace game={game} focused />
+    </FaceIdentity>,
+  );
+  expect(game.edit).not.toHaveBeenCalled();
+  expect(game.draw).not.toHaveBeenCalled();
+  return markup;
+}
+
+test("direct editing identifies both sides of an unselected move and leaves separate PGN notes alone", () => {
+  const line = structuredClone(moves);
+  const reply = line[1];
+  if (!reply) throw new Error("Missing reply");
+  reply.commentsAfter = ["One note.", "Another note."];
+  const markup = render({}, [0, 0], line);
+  expect(markup).toContain("Double-click to edit comment before 1... c5");
+  expect(markup).toContain("Double-click to edit comment after 1... c5");
+  expect(markup).toContain("One note. Another note.");
+  expect(markup).not.toContain("Double-click to edit comment after 1... e5");
+  expect(markup).toContain('aria-current="true">e5!!</button>');
+  const face = {};
+  notationViews.set(face, { training: false, folded: true });
+  expect(render(face, [0, 0])).not.toContain(
+    "Double-click to edit comment after 1... c5",
+  );
+});
+
+test("training hides the solution, other branches, result and annotations only on its own tile", () => {
+  const face = {};
+  notationViews.set(face, { training: true, folded: false });
+  const hidden = render(face, [0, 2]);
+  expect(hidden).toContain("Reveal next");
+  expect(hidden).toContain('aria-current="true">e6</button>');
+  expect(hidden).toContain(">e4</button>");
+  expect(hidden).not.toMatch(/spoiler|!!|1–0|4\.23|>e5|>c5|>c6|>d4|>Nf3|>Nc3/);
+  const other = render({}, [0, 2]);
+  expect(other).toContain("Solution spoiler");
+  expect(other).toContain("Opening spoiler");
+  expect(other).toContain("d4!!");
+  expect(other).toContain("1–0");
+  expect(render(face, [])).toContain("White to move");
+  expect(render(face, [])).not.toContain(">e4");
+});
+
+test("reveal adds exactly one move along the selected line, including nested alternatives", () => {
+  const original = structuredClone(moves);
+  const texts = (place: number[]) =>
+    trainingLine(moves, place, true).map((move) => move.text);
+  expect(texts([])).toEqual(["e4"]);
+  expect(texts([0])).toEqual(["e4", "e5"]);
+  expect(texts([0, 0])).toEqual(["e4", "e5", "Nf3"]);
+  expect(texts([0, 1])).toEqual(["e4", "c5", "Nc3"]);
+  expect(texts([0, 2])).toEqual(["e4", "e6", "d4"]);
+  expect(texts([0, 3])).toEqual(["e4", "c6"]);
+  expect(moves).toEqual(original);
+});
+
+test("folding keeps the selected nested variation and the line of an active draft", () => {
+  const face = {};
+  notationViews.set(face, { training: false, folded: true });
+  const folded = render(face, [0, 2]);
+  expect(folded).toContain('aria-current="true">e6!!</button>');
+  expect(folded).toContain("1 hidden at 1... e5");
+  expect(folded).not.toContain(">c6!!</button>");
+  expect(folded).toContain(">Nc6!!</button>");
+  expect(render(face, [0])).toContain("2 hidden at 1... e5");
+  expect(containsSelection(alternative, "0", "0,2,0")).toBe(true);
+  expect(containsSelection(alternative, "0", "0,3")).toBe(false);
+  expect(render({}, [0])).toContain(">c6!!</button>");
+});
+
+test("expanding one branch keeps its nested alternatives folded until selected", () => {
+  const face = {};
+  const expanded = { revision: 11, places: new Set(["0,0"]) };
+  notationViews.set(face, { training: false, folded: true, expanded });
+  const opened = render(face, [0]);
+  expect(opened).toContain(">c5!!</button>");
+  expect(opened).toContain(">c6!!</button>");
+  expect(opened).not.toContain(">e6!!</button>");
+  expect(opened).toContain("1 hidden at 1... c5");
+  notationViews.set(face, {
+    training: false,
+    folded: true,
+    expanded: { ...expanded, revision: 10 },
+  });
+  expect(render(face, [0])).not.toContain(">c5!!</button>");
+});

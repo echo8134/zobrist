@@ -31,7 +31,7 @@ export const symbols = {
 };
 
 export function variationTools(
-  picture: GamePicture,
+  picture: Pick<GamePicture, "inVariation" | "hasNextMove">,
   useTool: (
     tool: "PromoteVariation" | "DeleteVariation" | "DeleteRest",
   ) => void,

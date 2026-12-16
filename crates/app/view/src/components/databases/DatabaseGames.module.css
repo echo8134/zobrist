@@ -11,6 +11,7 @@
 .filters label {
   display: grid;
   flex-grow: 1;
+  min-width: 0;
   gap: var(--tab-strip-gap);
   color: var(--list-head-color);
 }
@@ -28,8 +29,83 @@
   font: inherit;
 }
 
+.filters + .filters {
+  margin-top: var(--files-toolbar-gap);
+  padding-top: 0;
+  border: 0;
+}
+.table {
+  overflow: auto;
+  container: games / inline-size;
+  scrollbar-color: var(--tile-scrollbar-color) transparent;
+  scrollbar-width: thin;
+}
+.table table {
+  margin-top: 0;
+  min-width: 31rem;
+  user-select: none;
+}
+.table th {
+  position: sticky;
+  top: 0;
+  background: var(--background-color);
+  z-index: 1;
+}
+.table th.detail {
+  width: 5.5rem;
+}
+.table tbody[inert] {
+  opacity: 0.55;
+}
+.table tbody tr[aria-selected="true"] {
+  background: var(--analysis-tint);
+}
+.table tbody tr[aria-selected="true"] td:first-child {
+  color: var(--analysis-accent);
+  box-shadow: inset var(--analysis-branch-line) 0 var(--analysis-accent);
+}
+.table button {
+  scroll-margin-block: var(--list-row-height) var(--tab-strip-gap);
+}
+@container games (width < 600px) {
+  .table table {
+    min-width: 100%;
+    width: calc(23rem + var(--list-date-width) + var(--list-result-width));
+  }
+}
+.saved,
+.saved div,
+.saved button {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+}
+.saved {
+  flex-wrap: wrap;
+  margin-top: var(--list-gap-above);
+  color: var(--file-line-color);
+}
+.saved div {
+  gap: 0;
+  border-radius: var(--field-corner-radius);
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+.saved button {
+  min-height: var(--field-height);
+  background: none;
+  border: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.saved button:hover {
+  color: var(--text-color);
+}
 .paging {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--files-toolbar-gap);
 }
@@ -42,6 +118,17 @@
   margin: 0 auto 0 0;
 }
 
+.selectionTools {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  color: var(--analysis-accent);
+}
+
+.paging:has(.selectionTools) {
+  margin-top: var(--files-toolbar-gap);
+}
+
 .sort {
   display: inline-flex;
   align-items: center;
@@ -52,6 +139,11 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.table .sort {
+  width: 100%;
+  height: 100%;
 }
 
 th[aria-sort] .sort {

@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createZipArchiveSync, ZipEntry, zstdCompressSync } from "node:zlib";
 import { expect } from "@wdio/globals";
 import { play, waitForSession } from "./board";
 import {
@@ -22,7 +23,17 @@ import {
   visitPage,
   withDesktopApp,
 } from "./desktop-session";
-import { importPgn, startImport } from "./file-picker";
+import {
+  answerNextPicker,
+  importPgn,
+  openFile,
+  startImport,
+} from "./file-picker";
+import {
+  allCollections,
+  documentTab,
+  expectSelectedCollection,
+} from "./library";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const clean = join(root, "crates/cli/tests/fixtures/clean.pgn");
@@ -69,9 +80,11 @@ describe("import a PGN into a local collection", () => {
 
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-  function onDatabases(check: (app: WebdriverIO.Browser) => Promise<void>) {
-    return visitPage(directory, "Databases", async (app) => {
-      await expect(app.$("button=Import PGN…")).toBeEnabled();
+  function onFiles(check: (app: WebdriverIO.Browser) => Promise<void>) {
+    return visitPage(directory, "Files", async (app) => {
+      await expect(
+        app.$("main:not([hidden])").$("button=Open file…"),
+      ).toBeEnabled();
       await check(app);
     });
   }
@@ -83,14 +96,21 @@ describe("import a PGN into a local collection", () => {
       release: () => void,
     ) => Promise<void>,
   ) {
-    const pipePath = join(directory, "held.pgn");
+    // A compressed stream goes straight to the importer without loading a PGN tab.
+    const pipePath = join(directory, "held.pgn.zst");
     execFileSync("mkfifo", [pipePath]);
     await withDesktopApp(join(directory, "data"), async (app, window) => {
       await app.$("header").$("aria/New board").click();
-      await expect(app.$('header [role="tab"]')).toHaveText("New game");
-      await app.$("nav").$("aria/Databases").click();
+      await expect(app.$('header [role="tab"][data-board-tab]')).toHaveText(
+        "New game",
+      );
+      await app.$("nav").$("aria/Files").click();
       const destination = join(collections, "Held.zobrist");
-      await startImport(app, pipePath, destination);
+      await startImport(
+        app,
+        { kind: "Zstandard", path: pipePath },
+        destination,
+      );
       // A writer can open the pipe only once Rust has opened the read end.
       let writer: number | undefined = await app.waitUntil(async () => {
         try {
@@ -112,7 +132,7 @@ describe("import a PGN into a local collection", () => {
         }
       };
       try {
-        writeFileSync(writer, readFileSync(clean));
+        writeFileSync(writer, zstdCompressSync(readFileSync(clean)));
         await window.close();
         await expect(
           app.$(
@@ -128,14 +148,14 @@ describe("import a PGN into a local collection", () => {
 
   it("waits for an import, blocks input, then quits and reopens the board and collection", async () => {
     await closeDuringImport(async (app, window, release) => {
-      const home = app.$("nav").$("button=Home");
+      const settings = app.$("nav").$("aria/Settings");
       await app
         .action("pointer")
-        .move({ origin: await home.getElement() })
+        .move({ origin: await settings.getElement() })
         .down({ button: 0 })
         .up({ button: 0 })
         .perform();
-      await expect(app.$("main h1")).toHaveText("Databases");
+      await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
       const picture = await app.saveScreenshot(
         join(root, "target/e2e/close-during-import.png"),
       );
@@ -145,10 +165,18 @@ describe("import a PGN into a local collection", () => {
       release();
       await window.waitForExit();
     });
-    await onDatabases(async (app) => {
-      await expect(app.$('header [role="tab"]')).toHaveText("New game");
-      await app.$("button=Held.zobrist").click();
-      await expect(app.$("span=2 games")).toBeDisplayed();
+    await onFiles(async (app) => {
+      await expect(app.$('header [role="tab"][data-board-tab]')).toHaveText(
+        "New game",
+      );
+      await app
+        .$('section[aria-label="Collections"]')
+        .$("aria/Held.zobrist")
+        .click();
+      await expectSelectedCollection(app, join(collections, "Held.zobrist"));
+      await expect(
+        app.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
     });
   });
 
@@ -160,26 +188,30 @@ describe("import a PGN into a local collection", () => {
       expect(performance.now() - start).toBeLessThan(2000);
     });
     expect(readdirSync(collections)).toEqual([]);
-    await onDatabases(async (app) => {
-      await expect(app.$('header [role="tab"]')).toHaveText("New game");
-      await expect(app.$("p=No collections yet.")).toBeDisplayed();
+    await onFiles(async (app) => {
+      await expect(app.$('header [role="tab"][data-board-tab]')).toHaveText(
+        "New game",
+      );
+      await expect(app.$("h2=Open a file to get started")).toBeDisplayed();
     });
   });
 
   it("keeps late imports stopped if a checkpoint fails after the second close request", async () => {
     const destination = join(collections, "Late.zobrist");
-    await onDatabases(async (app) => {
+    await onFiles(async (app) => {
       const session = join(
         directory,
         "data",
-        "io.github.echo8134.zobrist",
+        "io.github.echo8134.zobrist.nightly",
         "boards.json",
       );
       // A directory at the session file's path makes publishing the checkpoint fail.
       mkdirSync(session);
       try {
         await app.$("header").$("aria/New board").click();
-        await expect(app.$('header [role="tab"]')).toHaveText("New game");
+        await expect(app.$('header [role="tab"][data-board-tab]')).toHaveText(
+          "New game",
+        );
         const replies = await app.execute(
           `const [source, destination] = arguments;
            const send = request => window.__TAURI_INTERNALS__.invoke("answer", {request});
@@ -205,15 +237,98 @@ describe("import a PGN into a local collection", () => {
     expect(readdirSync(collections)).toEqual([]);
   });
 
+  it("imports a single nested PGN or a Zstandard stream without another choice", async () => {
+    const games = readFileSync(clean);
+    const archive = Buffer.concat([
+      ...createZipArchiveSync([
+        ZipEntry.createSync("Rounds/Weekly.pgn", games),
+        ZipEntry.createSync("notes.txt", Buffer.from("1. e4 *")),
+      ]),
+    ]);
+    await onFiles(async (app) => {
+      for (const [kind, file, contents] of [
+        ["Zip", "Weekly.zip", archive],
+        ["Zstandard", "League.pgn.zst", zstdCompressSync(games)],
+      ] as const) {
+        const source = join(directory, file);
+        writeFileSync(source, contents);
+        await importPgn(
+          app,
+          { kind, path: source },
+          join(collections, `${file}.zobrist`),
+        );
+        await expect(
+          app.$("main:not([hidden])").$("span=2 games"),
+        ).toBeDisplayed();
+        await expect(
+          app.$("main:not([hidden])").$("p=0 problems"),
+        ).toBeDisplayed();
+        await expect(
+          app.$('main:not([hidden]) [role="status"] span'),
+        ).toHaveText(expect.stringContaining(file));
+        expect(readFileSync(source)).toEqual(contents);
+      }
+    });
+  });
+
+  it("can cancel a ZIP choice or import only the chosen nested PGN", async () => {
+    const source = join(directory, "Training.zip");
+    const archive = Buffer.concat([
+      ...createZipArchiveSync([
+        ZipEntry.createSync(
+          "Solutions/Mixed.pgn",
+          Buffer.from('[White "One"]\n\n1. e4 *'),
+        ),
+        ZipEntry.createSync(
+          "No-Solutions/Mixed.pgn",
+          Buffer.from('[White "Two"]\n\n1. c4 *'),
+        ),
+        ZipEntry.createSync("Mixed.cbh", Buffer.from("*")),
+      ]),
+    ]);
+    writeFileSync(source, archive);
+    await onFiles(async (app) => {
+      const choose = async () => {
+        await openFile(app, { kind: "Zip", path: source });
+        await expect(
+          app.$$('main:not([hidden]) input[type="radio"]'),
+        ).toBeElementsArrayOfSize(2);
+        await expect(
+          app.$("main:not([hidden])").$("button=Continue…"),
+        ).toBeDisabled();
+      };
+      await choose();
+      await app.$("main:not([hidden])").$("button=Cancel").click();
+      await expect(app.$("h2=Open a file to get started")).toBeDisplayed();
+      expect(readdirSync(collections)).toEqual([]);
+      await choose();
+      await app.$('input[value="No-Solutions/Mixed.pgn"]').click();
+      await answerNextPicker(
+        "PickNewDatabasePath",
+        join(collections, "Training.zobrist"),
+        app,
+      );
+      await app.$("main:not([hidden])").$("button=Continue…").click();
+      await expect(
+        app.$("main:not([hidden])").$("span=1 game"),
+      ).toBeDisplayed();
+      await expect(app.$("main:not([hidden])").$("td=Two")).toBeDisplayed();
+      await expect(app.$("main:not([hidden])").$("td=One")).not.toExist();
+      expect(readFileSync(source)).toEqual(archive);
+    });
+  });
+
   it("selects the imported collection and reopens it after quitting", async () => {
     const study = join(collections, "Study.zobrist");
-    await onDatabases(async (app) => {
+    await onFiles(async (app) => {
       await importPgn(app, clean, study);
+      await expectSelectedCollection(app, study);
       await expect(
-        app.$('[aria-label="This device"]').$("button=Study.zobrist"),
-      ).toHaveAttribute("aria-current", "true");
-      await expect(app.$("span=2 games")).toBeDisplayed();
-      await expect(app.$("p=0 problems")).toBeDisplayed();
+        app.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
+      await expect(
+        app.$("main:not([hidden])").$("p=0 problems"),
+      ).toBeDisplayed();
       const image = await app.saveScreenshot(
         join(root, "target/e2e/databases-import.png"),
       );
@@ -221,37 +336,51 @@ describe("import a PGN into a local collection", () => {
         1280, 800,
       ]);
     });
-    await onDatabases(async (app) => {
-      await app.$("button=Study.zobrist").click();
-      await expect(app.$("span=2 games")).toBeDisplayed();
+    await onFiles(async (app) => {
+      await app
+        .$('section[aria-label="Collections"]')
+        .$("aria/Study.zobrist")
+        .click();
+      await expectSelectedCollection(app, study);
+      await expect(
+        app.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
     });
   });
 
   it("shows the first problem and opens the recovered games", async () => {
-    await onDatabases(async (app) => {
+    await onFiles(async (app) => {
       await importPgn(app, damaged, join(collections, "Recovered.zobrist"));
-      await expect(app.$("span=3 games")).toBeDisplayed();
-      await expect(app.$("p=1 problem")).toBeDisplayed();
-      await expect(app.$("main [role=status] p:last-child")).toHaveText(
+      await expect(
+        app.$("main:not([hidden])").$("span=3 games"),
+      ).toBeDisplayed();
+      await expect(
+        app.$("main:not([hidden])").$("p=1 problem"),
+      ).toBeDisplayed();
+      await expect(
+        app.$("main:not([hidden]) [role=status] p:last-child"),
+      ).toHaveText(
         'game 2 (Gamma - Delta): illegal move "Ke3" at White\'s move 2, 2 moves kept',
       );
-      await app.$("button=Recovered.zobrist").click();
-      await expect(app.$("span=3 games")).toBeDisplayed();
+      await app.$("main:not([hidden])").$("button=Recovered.zobrist").click();
+      await expect(
+        app.$("main:not([hidden])").$("span=3 games"),
+      ).toBeDisplayed();
     });
   });
 
   it("waits for an import on quit and leaves only the finished collection", async () => {
-    const source = join(directory, "held.pgn");
+    const source = join(directory, "held.pgn.zst");
     const study = join(collections, "Study.zobrist");
     execFileSync("mkfifo", [source]);
     await withDesktopApp(
       join(directory, "data"),
       async (app) => {
-        await app.$("nav").$("aria/Databases").click();
+        await app.$("nav").$("aria/Files").click();
         const pipe = openSync(source, constants.O_RDWR);
         try {
-          writeSync(pipe, readFileSync(clean));
-          await startImport(app, source, study);
+          writeSync(pipe, zstdCompressSync(readFileSync(clean)));
+          await startImport(app, { kind: "Zstandard", path: source }, study);
           // The importer has opened the pipe and created its staging folder. EOF releases it.
           await app.waitUntil(() =>
             readdirSync(collections, { withFileTypes: true }).some((entry) =>
@@ -259,7 +388,9 @@ describe("import a PGN into a local collection", () => {
             ),
           );
           expect(await app.closeWindow()).toEqual(["main"]);
-          await expect(app.$("button=Importing PGN…")).toBeDisplayed();
+          await expect(
+            app.$("main:not([hidden]) > div[role=status] span"),
+          ).toHaveText(source);
         } finally {
           closeSync(pipe);
         }
@@ -268,29 +399,34 @@ describe("import a PGN into a local collection", () => {
       "wait for exit",
     );
     expect(readdirSync(collections)).toEqual(["Study.zobrist"]);
-    await onDatabases(async (app) => {
-      await app.$("button=Study.zobrist").click();
-      await expect(app.$("span=2 games")).toBeDisplayed();
+    await onFiles(async (app) => {
+      await app
+        .$('section[aria-label="Collections"]')
+        .$("aria/Study.zobrist")
+        .click();
+      await expectSelectedCollection(app, study);
+      await expect(
+        app.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
     });
   });
 
   it("shows the completed import after the player returns from a board", async () => {
-    await onDatabases(async (app) => {
+    await onFiles(async (app) => {
       const release = await holdImport(
         app,
         join(collections, "Recovered.zobrist"),
       );
       try {
         await app.$("header").$("aria/New board").click();
-        await expect(app.$('header [role="tab"]')).toHaveAttribute(
-          "aria-selected",
-          "true",
-        );
+        await expect(
+          app.$('header [role="tab"][data-board-tab]'),
+        ).toHaveAttribute("aria-selected", "true");
         await play(app, "e2", "e4", "e4");
         const session = join(
           directory,
           "data",
-          "io.github.echo8134.zobrist",
+          "io.github.echo8134.zobrist.nightly",
           "boards.json",
         );
         await waitForSession(app, session, {
@@ -300,91 +436,148 @@ describe("import a PGN into a local collection", () => {
       } finally {
         await release();
       }
-      await app.$("nav").$("aria/Databases").click();
-      await expect(app.$("button=Recovered.zobrist")).toHaveAttribute(
-        "aria-current",
+      const recovered = join(collections, "Recovered.zobrist");
+      await expect(documentTab(app, recovered)).toHaveAttribute(
+        "aria-selected",
+        "false",
+      );
+      await expect(app.$("header [data-board-tab]")).toHaveAttribute(
+        "aria-selected",
         "true",
       );
-      await expect(app.$("span=3 games")).toBeDisplayed();
-      await expect(app.$("p=1 problem")).toBeDisplayed();
-      await expect(app.$("main [role=status] p:last-child")).toHaveText(
+      await documentTab(app, recovered).click();
+      await expectSelectedCollection(app, recovered);
+      await expect(
+        app.$("main:not([hidden])").$("span=3 games"),
+      ).toBeDisplayed();
+      await expect(
+        app.$("main:not([hidden])").$("p=1 problem"),
+      ).toBeDisplayed();
+      await expect(
+        app.$("main:not([hidden]) [role=status] p:last-child"),
+      ).toHaveText(
         'game 2 (Gamma - Delta): illegal move "Ke3" at White\'s move 2, 2 moves kept',
       );
     });
   });
 
   it("shows the existing collection and import progress when returning before completion", async () => {
-    await onDatabases(async (app) => {
+    await onFiles(async (app) => {
       await importPgn(app, clean, join(collections, "Study.zobrist"));
       const release = await holdImport(
         app,
         join(collections, "Recovered.zobrist"),
       );
-      await app.$("nav").$("aria/Home").click();
-      await app.$("nav").$("aria/Databases").click();
+      await app.$("nav").$("aria/Settings").click();
+      await expect(app.$("main:not([hidden]) h1")).toHaveText("Settings");
+      await app.$("nav").$("aria/Files").click();
       try {
-        await expect(app.$("button=Importing PGN…")).toBeDisplayed();
-        await expect(app.$("button=Study.zobrist")).toBeDisplayed();
+        await expect(
+          app.$("main:not([hidden]) > div[role=status] span"),
+        ).toHaveText(damaged);
+        await expect(
+          app.$("main:not([hidden])").$("aria/Study.zobrist"),
+        ).toBeDisplayed();
+        await expect(
+          app.$("main:not([hidden])").$("button=Open file…"),
+        ).toBeDisabled();
       } finally {
         await release();
       }
-      await expect(app.$("p=1 problem")).toBeDisplayed();
-      await app.$("button=Study.zobrist").click();
-      await expect(app.$("span=2 games")).toBeDisplayed();
-      await expect(app.$("p=1 problem")).not.toExist();
+      await expectSelectedCollection(
+        app,
+        join(collections, "Recovered.zobrist"),
+      );
+      await expect(
+        app.$("main:not([hidden])").$("p=1 problem"),
+      ).toBeDisplayed();
+      await allCollections(app);
+      await app
+        .$('section[aria-label="Collections"]')
+        .$("aria/Study.zobrist")
+        .click();
+      await expectSelectedCollection(app, join(collections, "Study.zobrist"));
+      await expect(
+        app.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
+      await expect(app.$("main:not([hidden])").$("p=1 problem")).not.toExist();
     });
   });
 
   it("keeps the saved path when registration fails while another page is open", async () => {
-    await onDatabases(async (app) => {
+    await onFiles(async (app) => {
       const study = join(collections, "Study.zobrist");
-      const listFolder = join(directory, "data", "io.github.echo8134.zobrist");
+      const listFolder = join(
+        directory,
+        "data",
+        "io.github.echo8134.zobrist.nightly",
+      );
       const list = join(listFolder, "databases.json");
       const release = await holdImport(app, study);
-      await app.$("nav").$("aria/Home").click();
+      await app.$("nav").$("aria/Settings").click();
+      await expect(app.$("main:not([hidden]) h1")).toHaveText("Settings");
       mkdirSync(listFolder, { recursive: true });
       writeFileSync(list, "[");
       await release();
-      await app.$("nav").$("aria/Databases").click();
-      await expect(app.$("main p[role=status]")).toHaveText(
-        `The collection was saved at ${study}. Could not read the database collection at ${list}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Databases. Use “Add collection…” to register the saved file.`,
+      await app.$("nav").$("aria/Files").click();
+      await expect(
+        app.$("main:not([hidden]) > div > p[role=status]"),
+      ).toHaveText(
+        `The collection was saved at ${study}. Could not read the database collection at ${list}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files. Use “Open file…” to register the saved file.`,
       );
+      const recovery = await app
+        .$("main:not([hidden]) > div > p[role=status]")
+        .getText();
+      await importPgn(app, clean, null);
+      await expect(
+        app.$("main:not([hidden]) > div > p[role=status]"),
+      ).toHaveText(recovery);
     });
   });
 
-  it("creates no file or list entry when either dialog is cancelled", async () => {
-    await onDatabases(async (app) => {
+  it("creates no database when opening or converting is cancelled and keeps the original PGN", async () => {
+    await onFiles(async (app) => {
+      const original = readFileSync(clean);
       for (const source of [null, clean]) {
         await importPgn(app, source, null);
-        await expect(app.$("p=No collections yet.")).toBeDisplayed();
+        await expect(app.$("h2=Open a file to get started")).toBeDisplayed();
         expect(readdirSync(collections)).toEqual([]);
       }
+      await documentTab(app, clean).click();
+      await expect(
+        app.$("main:not([hidden])").$("button=Convert to database…"),
+      ).toBeEnabled();
+      expect(readFileSync(clean)).toEqual(original);
     });
   });
 
   it("preserves an existing file and allows a fresh destination on retry", async () => {
-    await onDatabases(async (app) => {
+    await onFiles(async (app) => {
       const study = join(collections, "Study.zobrist");
       await importPgn(app, clean, study);
-      await expect(app.$("span=2 games")).toBeDisplayed();
-      const original = readFileSync(study);
-      await importPgn(app, damaged, study);
-      await expect(app.$("main p[role=status]")).toHaveText(
-        `A file already exists at ${study}. Choose a new file.`,
-      );
-      expect(readFileSync(study)).toEqual(original);
-      await app.$("button=Study.zobrist").click();
-      await expect(app.$("span=2 games")).toBeDisplayed();
-      await importPgn(app, damaged, join(collections, "Retry.zobrist"));
-      await expect(app.$("button=Retry.zobrist")).toHaveAttribute(
-        "aria-current",
-        "true",
-      );
-      await expect(app.$("span=3 games")).toBeDisplayed();
-      await expect(app.$("button=Study.zobrist")).toBeDisplayed();
       await expect(
-        app.$$('[aria-label="This device"] li'),
-      ).toBeElementsArrayOfSize(2);
+        app.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
+      const original = readFileSync(study);
+      await startImport(app, damaged, study);
+      await expect(
+        app.$("main:not([hidden]) > div > p[role=status]"),
+      ).toHaveText(`A file already exists at ${study}. Choose a new file.`);
+      expect(readFileSync(study)).toEqual(original);
+      await documentTab(app, study).click();
+      await expect(
+        app.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
+      await importPgn(app, damaged, join(collections, "Retry.zobrist"));
+      await expectSelectedCollection(app, join(collections, "Retry.zobrist"));
+      await expect(
+        app.$("main:not([hidden])").$("span=3 games"),
+      ).toBeDisplayed();
+      await allCollections(app);
+      const overview = app.$('section[aria-label="Collections"]');
+      await expect(overview.$("aria/Study.zobrist")).toBeDisplayed();
+      await expect(overview.$("aria/Retry.zobrist")).toBeDisplayed();
+      await expect(overview.$$("li")).toBeElementsArrayOfSize(2);
     });
   });
 });

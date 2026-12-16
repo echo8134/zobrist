@@ -1,16 +1,18 @@
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool, showBoardPane } from "./board";
+import { chooseBoardTool, clickSquare, showBoardTile } from "./board";
 import { exportPaths, releaseTablebase } from "./game-export";
 
 const position = "4k3/3Q4/8/8/8/8/8/K7 b - - 17 42";
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
-const tabs = () => browser.$$("header [role=tab]");
+const tabs = () => browser.$$("header [role=tab][data-board-tab]");
 const tab = (number: number) =>
-  browser.$(`header [role=tablist] > :nth-child(${number}) [role=tab]`);
+  browser.$(
+    `header [role=tablist] > :nth-child(${number} of :has(> [data-board-tab])) [role=tab]`,
+  );
 const newBoard = () => browser.$("header").$("aria/New board");
 const panel = () =>
   browser.$('section[aria-label="Lichess endgame tablebase"]');
@@ -23,24 +25,20 @@ async function openPosition(fen: string) {
   const count = await tabs().length;
   await chooseBoardTool("Edit", "Paste PGN…");
   await browser
-    .$("main")
+    .$("main:not([hidden])")
     .$("aria/PGN text")
     .setValue(`[SetUp "1"]\n[FEN "${fen}"]\n\n*`);
-  await browser.$("main").$("button=Open as new game").click();
+  await browser.$("main:not([hidden])").$("button=Open as new game").click();
   await expect(tabs()).toBeElementsArrayOfSize(count + 1);
   await expect(panel()).toBeDisplayed();
 }
 
 async function playKingToF8() {
-  const board = browser.$("main cg-board");
-  const square = (await board.getSize("width")) / 8;
-  for (const file of ["e", "f"]) {
-    await board.click({
-      x: ("abcdefgh".indexOf(file) - 3.5) * square,
-      y: -3.5 * square,
-    });
-  }
-  await expect(browser.$("main aside ol [aria-current]")).toHaveText("Kf8");
+  await clickSquare("e8");
+  await clickSquare("f8");
+  await expect(
+    browser.$("main section[aria-label=Notation] ol [aria-current]"),
+  ).toHaveText("Kf8");
 }
 
 async function pendingCallbacks(): Promise<number[]> {
@@ -106,7 +104,7 @@ describe("asking the Lichess endgame tablebase", () => {
     const count = await tabs().length;
     await newBoard().click();
     await expect(tabs()).toBeElementsArrayOfSize(count + 1);
-    await showBoardPane("Endgame tablebase");
+    await showBoardTile("Endgame tablebase");
   });
 
   it("names the recipient before the click and shows the outcome for Black", async () => {
@@ -122,7 +120,9 @@ describe("asking the Lichess endgame tablebase", () => {
     await release(200);
     await expectResult();
     await expect(browser.$("main cg-board")).toBeDisplayed();
-    await expect(browser.$("main aside")).toBeDisplayed();
+    await expect(
+      browser.$("main section[aria-label=Notation]"),
+    ).toBeDisplayed();
     mkdirSync(screenshots, { recursive: true });
     const image = await browser.saveScreenshot(
       `${screenshots}/lichess-tablebase.png`,
@@ -182,7 +182,9 @@ describe("asking the Lichess endgame tablebase", () => {
     const release = await clickAndHold();
     await playKingToF8();
     await browser.keys("ArrowLeft");
-    await expect(browser.$("main aside ol [aria-current]")).not.toExist();
+    await expect(
+      browser.$("main section[aria-label=Notation] ol [aria-current]"),
+    ).not.toExist();
     await release(200);
     await expectIdle();
     expect(await requests()).toHaveLength(1);

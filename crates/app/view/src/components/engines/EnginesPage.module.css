@@ -1,8 +1,23 @@
 .panel {
+  --accent: var(--analysis-accent, #246854);
+  max-width: calc(2 * var(--settings-width));
   margin-top: var(--files-toolbar-gap-above);
 }
 
-.panel button {
+.toolbar,
+.engines li,
+.ready {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--files-toolbar-gap);
+}
+
+.panel button,
+.toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--position-button-gap);
   height: var(--button-height);
   padding: var(--button-padding);
   border: 1px solid var(--button-line-color);
@@ -13,47 +28,159 @@
   cursor: pointer;
 }
 
-.panel button:hover {
+.panel svg,
+.toolbar svg {
+  flex: none;
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.panel button:enabled:hover,
+.toolbar button:enabled:hover {
   background: var(--top-bar-background-color);
 }
 
-.panel button:disabled {
-  color: var(--dim-symbol-button-color);
-  cursor: default;
+.toolbar .install {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--background-color);
 }
 
-.panel p {
-  margin: var(--file-line-gap-above) 0 0;
+.toolbar .install:enabled:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--text-color));
+}
+
+.panel .gear {
+  justify-content: center;
+  width: var(--icon-button-width);
+  padding: 0;
+  color: var(--icon-button-color);
+}
+
+.panel .gear:is(:enabled:hover, :focus-visible) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.panel .remove {
+  border-color: transparent;
   color: var(--file-line-color);
 }
 
-.panel [role="alert"] {
+.panel .remove:enabled:hover {
   color: var(--refusal-color);
 }
 
+.panel button:disabled,
+.toolbar button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.guide,
+.notes {
+  display: grid;
+  gap: var(--user-caption-gap);
+  margin-top: var(--user-row-gap);
+  color: var(--file-line-color);
+}
+
+.guide b,
+.engine strong,
+.empty p {
+  color: var(--text-color);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.panel [role="alert"] {
+  margin: var(--file-line-gap-above) 0 0;
+  color: var(--refusal-color);
+}
+
+.empty,
 .engines {
-  margin: var(--list-gap-above) 0 0;
+  margin: var(--settings-gap) 0 0;
   padding: 0;
   border-top: 1px solid var(--list-line-color);
   list-style: none;
 }
 
+.empty {
+  display: grid;
+  justify-items: center;
+  padding: var(--user-section-gap) var(--user-row-gap);
+  border-bottom: 1px solid var(--list-line-color);
+  color: var(--file-line-color);
+  text-align: center;
+}
+
+.empty svg {
+  width: var(--user-piece-size);
+  height: var(--user-piece-size);
+  color: var(--accent);
+}
+
+.empty p {
+  margin: var(--user-row-gap) 0 var(--user-caption-gap);
+  font-size: var(--collection-heading-size);
+}
+
+.empty span {
+  max-width: var(--settings-width);
+}
+
 .engines li {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--files-toolbar-gap);
-  padding-block: var(--file-line-gap-above);
+  padding-block: var(--user-detail-gap);
   border-bottom: 1px solid var(--list-line-color);
 }
 
 .engine {
-  flex: 1;
+  flex: 1 1 var(--settings-choice-width);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
+.engine small,
+.engine span,
+.notes {
+  font-size: var(--refused-save-size);
+  color: var(--file-line-color);
+}
+
+.engine small {
+  margin-left: var(--files-toolbar-gap);
+}
+
 .engine span {
   display: block;
-  color: var(--file-line-color);
+  margin-top: var(--user-caption-gap);
+}
+
+.defaultEngine,
+.ready {
+  color: var(--accent);
+  font-weight: var(--symbol-button-weight);
+}
+
+@container tile (max-width: 340px) {
+  .toolbar button {
+    padding-inline: var(--position-button-gap);
+  }
+
+  .toolbar svg {
+    display: none;
+  }
+}
+
+.defaultEngine {
+  padding: var(--move-padding);
+  border-radius: var(--move-corner-radius);
+  background: color-mix(in srgb, var(--accent) 8%, var(--background-color));
+}
+
+.ready {
+  flex-wrap: nowrap;
+  margin-top: var(--file-line-gap-above);
+  gap: var(--position-button-gap);
 }

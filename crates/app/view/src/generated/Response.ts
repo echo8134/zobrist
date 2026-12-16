@@ -3,8 +3,14 @@ import type { AddedPgnPath } from "./AddedPgnPath";
 import type { AnalysisSnapshot } from "./AnalysisSnapshot";
 import type { BoardAppearance } from "./BoardAppearance";
 import type { BoardPicture } from "./BoardPicture";
+import type { CollectionCard } from "./CollectionCard";
 import type { CollectionEntry } from "./CollectionEntry";
+import type { CollectionFile } from "./CollectionFile";
+import type { DatabaseComparisonAnswer } from "./DatabaseComparisonAnswer";
 import type { DatabaseEntry } from "./DatabaseEntry";
+import type { DatabaseLineAnswer } from "./DatabaseLineAnswer";
+import type { DatabaseMember } from "./DatabaseMember";
+import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
 import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
 import type { EngineEntry } from "./EngineEntry";
@@ -19,6 +25,7 @@ import type { PgnExport } from "./PgnExport";
 import type { PgnFileAnswer } from "./PgnFileAnswer";
 import type { PositionChange } from "./PositionChange";
 import type { PositionDraft } from "./PositionDraft";
+import type { PreviewFrame } from "./PreviewFrame";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
 import type { TablebaseAnswer } from "./TablebaseAnswer";
 import type { VariationAnswer } from "./VariationAnswer";
@@ -26,7 +33,35 @@ import type { VariationAnswer } from "./VariationAnswer";
 /**
  * What Rust answers. Each case has the name of its request.
  */
-export type Response = { "type": "PrepareToClose", 
+export type Response = { "type": "LibraryCards", 
+/**
+ * Personal collection settings.
+ */
+cards: { [key in string]: CollectionCard }, } | { "type": "SaveCollectionCard", 
+/**
+ * Personal collection settings after the edit.
+ */
+cards: { [key in string]: CollectionCard }, } | { "type": "PreviewDatabaseGame", 
+/**
+ * Start position followed by up to 1024 half-moves.
+ */
+frames: Array<PreviewFrame>, 
+/**
+ * Open the full board to see further moves.
+ */
+truncated: boolean, } | { "type": "ComposeDatabase", 
+/**
+ * File created.
+ */
+path: string, 
+/**
+ * Number of games written.
+ */
+games: number, 
+/**
+ * The list after registration. Backups have no registration.
+ */
+entries: Array<DatabaseEntry> | null, } | { "type": "PrepareToClose", 
 /**
  * The sentence to show while waiting.
  */
@@ -98,7 +133,19 @@ answer: OpenGameLinkAnswer, } | { "type": "OpenDatabaseGame",
 /**
  * Opening a native game never attaches a PGN save target.
  */
-answer: OpenGameAnswer, } | { "type": "LookupTablebase", 
+answer: OpenGameAnswer, } | { "type": "SearchDatabasePosition", 
+/**
+ * Matches in the selected collection.
+ */
+answer: DatabasePositionAnswer, } | { "type": "CompareDatabasePosition", 
+/**
+ * Matches for this board position or a refusal.
+ */
+answer: DatabaseComparisonAnswer, } | { "type": "CheckDatabaseLine", 
+/**
+ * Evidence from the selected collection or a refusal.
+ */
+answer: DatabaseLineAnswer, } | { "type": "LookupTablebase", 
 /**
  * The answer to this board's lookup.
  */
@@ -129,6 +176,10 @@ picture: GamePicture | null, } | { "type": "SetShapes",
 picture: GamePicture | null, } | { "type": "SetMoveSymbol", 
 /**
  * Absent when the game is no longer open.
+ */
+picture: GamePicture | null, } | { "type": "EditMove", 
+/**
+ * Absent if the game closed, the menu was stale or the edit was refused.
  */
 picture: GamePicture | null, } | { "type": "SetPositionSymbol", 
 /**
@@ -174,11 +225,47 @@ entries: Array<EngineEntry>, } | { "type": "PickPgnPath",
 /**
  * The absolute path returned by the system.
  */
-path: string | null, } | { "type": "PickDatabasePath", 
+path: string | null, } | { "type": "PickCollectionFile", 
+/**
+ * Absent after cancellation.
+ */
+file: CollectionFile | null, } | { "type": "PickDatabasePath", 
 /**
  * The absolute path returned by the system.
  */
-path: string | null, } | { "type": "PickNewDatabasePath", 
+path: string | null, } | { "type": "PickDatabaseSource", 
+/**
+ * The absolute path returned by the system.
+ */
+path: string | null, } | { "type": "PollDatabaseImport", 
+/**
+ * True while the worker is preparing or publishing the collection.
+ */
+running: boolean, 
+/**
+ * Number of games read so far, including recoverable games.
+ */
+games: number, 
+/**
+ * Number of damaged games and runs of stray text so far.
+ */
+problems: number, 
+/**
+ * First diagnostic, in source order.
+ */
+firstProblem: string | null, } | { "type": "CancelDatabaseImport", 
+/**
+ * When true, the import can no longer create the destination.
+ */
+abandoned: boolean, } | { "type": "PickChessBaseSource", 
+/**
+ * The absolute path returned by the system.
+ */
+path: string | null, } | { "type": "CancelChessBaseImport", 
+/**
+ * False if the request arrived before startup or after completion.
+ */
+running: boolean, } | { "type": "PickNewDatabasePath", 
 /**
  * The absolute path returned by the system.
  */
@@ -186,7 +273,11 @@ path: string | null, } | { "type": "ListDatabases",
 /**
  * Names and locations of the registered collections.
  */
-entries: Array<DatabaseEntry>, } | { "type": "ListDatabaseGames", 
+entries: Array<DatabaseEntry>, } | { "type": "ListDatabaseMembers", 
+/**
+ * Full member names and checksums to preserve the player's choice.
+ */
+members: Array<DatabaseMember>, } | { "type": "ListDatabaseGames", 
 /**
  * Rows in the requested order, with their original game numbers.
  */
@@ -222,7 +313,35 @@ problems: number,
 /**
  * The first diagnostic in source order, when present.
  */
-firstProblem: string | null, } | { "type": "InspectDatabase", 
+firstProblem: string | null, } | { "type": "ImportChessBase", 
+/**
+ * The registered collections after the import.
+ */
+entries: Array<DatabaseEntry>, 
+/**
+ * The newly saved native database.
+ */
+path: string, 
+/**
+ * The adjacent record-by-record JSON Lines report.
+ */
+audit: string, 
+/**
+ * Number of playable games in the new collection.
+ */
+games: number, 
+/**
+ * Source records skipped because they were not games.
+ */
+skipped: number, 
+/**
+ * Number of records with at least one conversion warning.
+ */
+warnings: number, 
+/**
+ * Any problem cleaning up the staging folder.
+ */
+cleanup: string | null, } | { "type": "InspectDatabase", 
 /**
  * The verified number of games in the database.
  */

@@ -103,7 +103,8 @@ fn reopens_dirty_and_clean_boards_in_tab_order_and_saves_to_the_original_game() 
         boards[2]["picture"]["notation"][1]["variations"][0][0]["text"],
         "Nf6"
     );
-    assert_eq!(boards[2]["picture"]["unsaved"], true);
+    assert_eq!(boards[2]["picture"]["unsaved"], false);
+    assert_eq!(boards[2]["picture"]["canSaveCopy"], true);
     assert_eq!(boards[2]["picture"]["file"], json!(null));
     assert_eq!(boards[1]["picture"]["canUndo"], false);
     assert_eq!(restore(&restored, &directory)?, answer);
@@ -130,6 +131,59 @@ fn reopens_dirty_and_clean_boards_in_tab_order_and_saves_to_the_original_game() 
         after_refresh["boards"][1]["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
         json!(["still open"])
     );
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn restored_copies_keep_their_own_original_and_protect_earlier_unsaved_boards() -> io::Result<()> {
+    let directory = directory("copy-baselines")?;
+    let legacy = json!({"boards":[{"game":"1. d4 *\n","place":[0],"origin":null}]});
+    fs::write(directory.join("boards.json"), serde_json::to_vec(&legacy)?)?;
+    let games = SharedGames::default();
+    assert_eq!(
+        restore(&games, &directory)?["boards"][0]["picture"]["unsaved"],
+        true
+    );
+    let path = directory.join("Games.zobrist");
+    fs::write(
+        &path,
+        include_bytes!("../../../../store/tests/fixtures/clean.zobrist"),
+    )?;
+    let open = json!({"type":"OpenDatabaseGame","path":path,"number":2});
+    ask(&games, &directory, open.clone())?;
+    ask(&games, &directory, open)?;
+    ask(
+        &games,
+        &directory,
+        json!({"type":"GoTo","game":2,"place":[0]}),
+    )?;
+    ask(
+        &games,
+        &directory,
+        json!({"type":"SetComment","game":3,"text":"Changed"}),
+    )?;
+    quit(&games, &directory, &[1, 2, 3], Some(2))?;
+    let record: Value = serde_json::from_slice(&fs::read(directory.join("boards.json"))?)?;
+    assert_eq!(record["boards"][1].get("origin"), Some(&Value::Null));
+    assert_eq!(record["boards"][2].get("origin"), Some(&Value::Null));
+    assert_eq!(record["boards"][2]["original"], record["boards"][1]["game"]);
+    fs::remove_file(path)?;
+
+    let restored = SharedGames::default();
+    let answer = restore(&restored, &directory)?;
+    assert_eq!(answer["warning"], Value::Null);
+    assert_eq!(answer["boards"][0]["picture"]["unsaved"], true);
+    assert_eq!(answer["boards"][1]["picture"]["place"], json!([0]));
+    assert_eq!(answer["boards"][1]["picture"]["unsaved"], false);
+    assert_eq!(answer["boards"][1]["picture"]["canSaveCopy"], true);
+    assert_eq!(answer["boards"][2]["picture"]["unsaved"], true);
+    assert_eq!(answer["boards"][2]["picture"]["comment"], "Changed");
+    let reverted = ask(
+        &restored,
+        &directory,
+        json!({"type":"SetComment","game":3,"text":""}),
+    )?;
+    assert_eq!(reverted["picture"]["unsaved"], false);
     fs::remove_dir_all(directory)
 }
 

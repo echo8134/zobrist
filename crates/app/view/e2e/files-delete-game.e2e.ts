@@ -16,6 +16,8 @@ import { expect } from "@wdio/globals";
 import { chooseBoardTool, play, waitForSession } from "./board";
 import { visitPage, withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
+import { documentTab } from "./library";
+import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -25,15 +27,17 @@ const bea = '[White "Bea"]\n[Black "Bo"]\n\n1. d4 *\n';
 const cy = '[White "Cy"]\n\n1. c4 *';
 const original = `${ada}\r\n${bea}\n${cy}`;
 const withoutBea = `${ada}\r\n${cy}`;
-const files = (session: WebdriverIO.Browser) =>
-  session.$("nav").$("aria/Files").click();
+const showFile = (session: WebdriverIO.Browser, path: string) =>
+  documentTab(session, path).click();
 const dialog = (session: WebdriverIO.Browser) => session.$("dialog[open]");
 const history = (session: WebdriverIO.Browser) =>
-  session.$('section[aria-label="Earlier states"]');
+  session.$('main:not([hidden]) section[aria-label="Earlier states"]');
 const earlier = (session: WebdriverIO.Browser) =>
-  session.$("main").$("button=Earlier states");
+  session.$("main:not([hidden])").$("button=Earlier states");
 const remove = (session: WebdriverIO.Browser, number: number) =>
-  session.$(`main table button[aria-label="Delete game ${number}"]`).click();
+  session
+    .$(`main:not([hidden]) table button[aria-label="Delete game ${number}"]`)
+    .click();
 const restore = async (session: WebdriverIO.Browser, number: number) => {
   await history(session).$(`aria/State ${number}`).click();
   await dialog(session).$("button=Restore").click();
@@ -45,7 +49,7 @@ async function checkRows(
   session: WebdriverIO.Browser,
   white: readonly string[],
 ) {
-  const rows = session.$$("main table tbody tr");
+  const rows = session.$$("main:not([hidden]) table tbody tr");
   await expect(rows).toBeElementsArrayOfSize(white.length);
   const cells: string[][] = [];
   for (const row of await rows.getElements()) {
@@ -77,7 +81,7 @@ async function checkHistory(session: WebdriverIO.Browser, numbers: number[]) {
 
 async function expectRefusal(session: WebdriverIO.Browser, text: string) {
   const message = session
-    .$('main section[aria-label="Selection"]')
+    .$('main:not([hidden]) section[aria-label="Selection"]')
     .$(`p=${text}`);
   await session.waitUntil(
     async () =>
@@ -87,7 +91,7 @@ async function expectRefusal(session: WebdriverIO.Browser, text: string) {
   await expect(message).toBeDisplayed();
 }
 
-describe("deleting one PGN game on Files", function () {
+describe("deleting one PGN game on PGN files", function () {
   this.timeout(60_000);
   let work: string;
   let path: string;
@@ -107,7 +111,9 @@ describe("deleting one PGN game on Files", function () {
     utimesSync(path, 1_700_000_000, 1_700_000_000);
     await visitPage(work, "Files", async (session) => {
       await pick("File", path, session);
-      await expect(session.$("main").$("h2=Club.pgn")).toBeDisplayed();
+      await expect(
+        session.$("main:not([hidden])").$("h1=Club.pgn"),
+      ).toBeDisplayed();
       await run(session);
     });
   }
@@ -140,7 +146,9 @@ describe("deleting one PGN game on Files", function () {
 
       await remove(session, 2);
       await confirm(session);
-      await expect(session.$("main").$("span=2 games")).toBeDisplayed();
+      await expect(
+        session.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
       await checkRows(session, ["Ada", "Cy"]);
       expect(bytes()).toBe(withoutBea);
       await checkHistory(session, [1]);
@@ -152,7 +160,7 @@ describe("deleting one PGN game on Files", function () {
       const root = join(
         work,
         "data",
-        "io.github.echo8134.zobrist",
+        "io.github.echo8134.zobrist.nightly",
         "pgn-history",
       );
       const [folder] = readdirSync(root, { withFileTypes: true }).filter(
@@ -203,10 +211,16 @@ describe("deleting one PGN game on Files", function () {
         await checkRows(session, white);
         expect(bytes()).toBe(remaining);
         if (place === "only") {
+          await session.$("nav").$("aria/Files").click();
           await expect(
-            session.$('section[aria-label="Collection"]').$("button=Club.pgn"),
+            session.$(
+              `section[aria-label="Collection"] button[title="${path}"]`,
+            ),
           ).toBeDisplayed();
-          await expect(session.$("main").$("span=0 games")).toBeDisplayed();
+          await showFile(session, path);
+          await expect(
+            session.$("main:not([hidden])").$("span=0 games"),
+          ).toBeDisplayed();
           await checkHistory(session, [1]);
           await restore(session, 1);
           await checkRows(session, ["Bea"]);
@@ -250,27 +264,25 @@ describe("deleting one PGN game on Files", function () {
     await openClub(pair, async (session) => {
       const openGame = (number: number) =>
         session
-          .$(`main table button[aria-label="Open game ${number}"]`)
+          .$(
+            `main:not([hidden]) table button[aria-label="Open game ${number}"]`,
+          )
           .click();
-      const tabs = () => session.$$('header [role="tab"]');
-      const notation = () => session.$$("main aside ol button");
+      const tabs = () => session.$$('header [role="tab"][data-board-tab]');
+      const notation = () => tile("Notation", session).$$("ol button");
       const expectCurrentMove = (move: string) =>
-        expect(session.$("main aside ol").$(`button=${move}`)).toHaveAttribute(
-          "aria-current",
-          "true",
-        );
+        expect(
+          tile("Notation", session).$("ol").$(`button=${move}`),
+        ).toHaveAttribute("aria-current", "true");
       await openGame(1);
-      await session.$("main aside ol").$("button=d4").click();
+      await tile("Notation", session).$("ol").$("button=d4").click();
       await expectCurrentMove("d4");
-      const board = session.$("main cg-board");
-      const side = (await board.getSize("width")) / 8;
-      for (const rank of [7, 5])
-        await board.click({ x: -0.5 * side, y: (4.5 - rank) * side });
+      await play(session, "d7", "d5", "d5");
       await expectCurrentMove("d5");
-      await files(session);
+      await showFile(session, path);
       await openGame(2);
       await expect(tabs()).toBeElementsArrayOfSize(2);
-      await files(session);
+      await showFile(session, path);
       await remove(session, 1);
       await confirm(session);
       await checkRows(session, ["Bea"]);
@@ -287,21 +299,21 @@ describe("deleting one PGN game on Files", function () {
         "d5",
       ]);
       await chooseBoardTool("Edit", "Set up position…", session);
-      await expect(session.$("main").$("aria/FEN")).toHaveValue(
+      await expect(session.$("main:not([hidden])").$("aria/FEN")).toHaveValue(
         "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2",
       );
-      await session.$("main").$("button=Cancel").click();
-      await session.$("main aside").$("aria/Save as new game").click();
+      await session.$("main:not([hidden])").$("button=Cancel").click();
+      await tile("Notation", session).$("aria/Save as new game").click();
       await session.$("dialog:modal form").$("aria/Save").click();
       await expect(
         session.$('header [aria-selected="true"] span:empty'),
       ).not.toExist();
       expect(bytes()).toBe(appended);
-      await files(session);
+      await showFile(session, path);
       await openGame(2);
       await expect(tabs()).toBeElementsArrayOfSize(2);
       await expect(tabs()[0]).toHaveAttribute("aria-selected", "true");
-      await files(session);
+      await showFile(session, path);
       await checkHistory(session, [2, 1]);
       await restore(session, 1);
       await session.waitUntil(() => bytes() === pair);
@@ -314,7 +326,11 @@ describe("deleting one PGN game on Files", function () {
 
   it("saves the renumbered game after deletion and an unexpected shutdown", async () => {
     const data = join(work, "data");
-    const sessionFile = join(data, "io.github.echo8134.zobrist", "boards.json");
+    const sessionFile = join(
+      data,
+      "io.github.echo8134.zobrist.nightly",
+      "boards.json",
+    );
     const edited = '[White "Bea"]\n[Black "Bo"]\n\n1. d4 d5 *\n';
     // If the old number survives, Save can silently replace the identical neighbour.
     writeFileSync(path, `${ada}\r\n${bea}\n${bea}`);
@@ -327,12 +343,12 @@ describe("deleting one PGN game on Files", function () {
     await withDesktopApp(
       data,
       async (app) => {
-        await files(app);
+        await app.$("nav").$("aria/Files").click();
         await pick("File", path, app);
         await app.$("aria/Open game 2").click();
-        await app.$("main aside ol").$("button=d4").click();
+        await tile("Notation", app).$("ol").$("button=d4").click();
         await play(app, "d7", "d5", "d5");
-        await files(app);
+        await showFile(app, path);
         await waitForSession(app, sessionFile, snapshot(2));
         await remove(app, 1);
         await confirm(app);
@@ -345,8 +361,10 @@ describe("deleting one PGN game on Files", function () {
 
     await withDesktopApp(data, async (app) => {
       await app.$("header").$("button=Bea - Bo").click();
-      await expect(app.$("main aside ol [aria-current]")).toHaveText("d5");
-      await app.$("main aside").$("aria/Save").click();
+      await expect(tile("Notation", app).$("ol [aria-current]")).toHaveText(
+        "d5",
+      );
+      await tile("Notation", app).$("aria/Save").click();
       await expect(
         app.$('header [aria-selected="true"] span:empty'),
       ).not.toExist();

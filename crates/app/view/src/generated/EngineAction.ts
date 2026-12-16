@@ -7,7 +7,27 @@ export type EngineAction = { "type": "List" } | { "type": "Register",
 /**
  * The absolute path from the file picker.
  */
-path: string, } | { "type": "SetDefault", 
+path: string, } | { "type": "Install", 
+/**
+ * The absolute path from the file picker.
+ */
+path: string, } | { "type": "Test", 
+/**
+ * The registered path the player chose to run.
+ */
+path: string, } | { "type": "Settings", 
+/**
+ * The registered path.
+ */
+path: string, } | { "type": "SaveSettings", 
+/**
+ * The registered path.
+ */
+path: string, 
+/**
+ * Option names and values. An empty map restores the defaults.
+ */
+values: Record<string, string>, } | { "type": "SetDefault", 
 /**
  * The registered path.
  */

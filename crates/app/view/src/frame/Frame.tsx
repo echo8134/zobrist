@@ -1,24 +1,36 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type PointerEvent,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { BoardPage, type Boards } from "../board/BoardPage";
 import { boardSession } from "../board/boardSession";
 import {
+  activeSplit,
   apply,
   type Change,
   closeOrAsk,
   closeTab,
   openTab,
   type Shown,
+  splitFor,
+  type Tab,
+  type TabKey,
   tabName,
+  tabOrigin,
 } from "../board/tabs";
 import type { App, Component, Notices } from "../component";
 import { components } from "../components/list";
 import { ask } from "../ipc";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
-import { type PaneName, placed, startLayout } from "./layout";
 import { type Listed, PageArea } from "./PageArea";
-import { useTiles } from "./TileLayer";
+import { copyTiles, useTiles } from "./TileLayer";
 import { TopBar } from "./TopBar";
+import { faces, type Tile } from "./tiles";
 
 declare global {
   interface WindowEventMap {
@@ -26,10 +38,69 @@ declare global {
   }
 }
 
-const { frame, startup, waiting: waitingLine, problem: problemLine } = styles;
+const {
+  frame,
+  startup,
+  waiting: waitingLine,
+  problem: problemLine,
+  workspaceArea,
+  divider,
+  target,
+} = styles;
 
 const listedComponents: readonly Component[] = components;
-const faces = placed(startLayout);
+
+type Workspace = { compare: boolean };
+type Half = 0 | 1;
+
+function faceOf(tile: Tile): Component["beside"] {
+  return faces.find(({ beside }) => beside.tile.name === tile.kind)?.beside;
+}
+
+function BoardWorkspace({
+  tab,
+  boards,
+  workspace,
+  side,
+  focused,
+  onCompare,
+}: {
+  tab: Tab;
+  boards: Boards;
+  workspace: Workspace;
+  side: "A" | "B" | undefined;
+  focused: boolean;
+  onCompare: () => void;
+}) {
+  const compare = side !== undefined || workspace.compare;
+  const app = useMemo<App>(
+    () => ({
+      ...boards.app,
+      openOnBoard: (opened) =>
+        boards.change({ ...opened, type: "openTab", origin: tab.game }),
+    }),
+    [boards, tab.game],
+  );
+  const tiles = useTiles(
+    (tile) => faceOf(tile)?.copySelection?.(workspace, tile),
+    workspace,
+    compare,
+    (tile) => {
+      if (!side) onCompare();
+      faceOf(tile)?.startComparison?.(tile);
+    },
+  );
+  return (
+    <BoardPage
+      tab={tab}
+      boards={{ ...boards, app }}
+      side={side}
+      focused={focused}
+      tiles={tiles}
+      faces={faces}
+    />
+  );
+}
 
 export function Frame() {
   const [shown, setShown] = useState<Shown>();
@@ -37,18 +108,11 @@ export function Frame() {
   const [waiting, setWaiting] = useState<string | null>(null);
   const [checkpointProblem, setCheckpointProblem] = useState<string>();
   const [iconBarOpen, setIconBarOpen] = useState(true);
-  const [openPanes, setOpenPanes] = useState<ReadonlySet<PaneName>>(
-    () => new Set(["Comments"]),
-  );
-  const tiles = useTiles();
-  function togglePane(name: PaneName) {
-    setOpenPanes((current) => {
-      const next = new Set(current);
-      if (current.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
-  }
+  const [splitIcons, setSplitIcons] = useState(false);
+  const workspaces = useMemo(() => new Map<number, Workspace>(), []);
+  const surface = useRef<HTMLDivElement>(null);
+  const [share, setShare] = useState(50);
+  const [dropSide, setDropSide] = useState<Half>();
   // A save or a close reads changes that React may not have drawn yet.
   const newest = useRef<Shown>({ tabs: [], page: "Home", shownTab: undefined });
   const session = useMemo(
@@ -58,21 +122,59 @@ export function Frame() {
   const change = useCallback(
     (next: Change) => {
       const before = newest.current;
+      if (
+        (next.type === "openDocument" || next.type === "openTab") &&
+        !next.background &&
+        document.querySelector("dialog[open][data-block-file-drop]")
+      ) {
+        next = { ...next, background: true };
+      }
       newest.current = apply(before, next);
+      if (next.type === "RestoreBoards") {
+        for (const { game } of next.boards)
+          workspaces.set(game, { compare: false });
+      } else if (next.type === "closeTab") {
+        workspaces.delete(next.game);
+      } else if (next.type === "openTab" && !workspaces.has(next.game)) {
+        const origin = tabOrigin(before, next);
+        const previous =
+          origin === undefined ? undefined : workspaces.get(origin);
+        const workspace = { compare: next.source !== undefined };
+        if (next.replace !== undefined && previous) {
+          workspaces.delete(next.replace);
+          workspaces.set(next.game, previous);
+        } else {
+          if (previous) {
+            copyTiles(previous, workspace, (from, to) =>
+              faceOf(to)?.copySelection?.(from, to),
+            );
+          }
+          const source = next.source ?? previous;
+          if (source) {
+            for (const { beside } of listedComponents)
+              beside?.copySelection?.(source, workspace);
+          }
+          workspaces.set(next.game, workspace);
+        }
+      }
       setShown(newest.current);
       session.changed(before, next);
     },
-    [session],
+    [session, workspaces],
   );
   const { tell, app, pages } = useMemo(() => {
     const heard: {
       [Notice in keyof Notices]?: (detail: Notices[Notice]) => void;
     } = {
+      openPgn: ({ path }) => {
+        for (const { component, app } of pages)
+          component.page.openPgn?.(path, app);
+      },
       gameFileChanged: (changed) =>
         change({ type: "updateGameFile", ...changed }),
     };
-    const openOnBoard: App["openOnBoard"] = ({ game, picture }) =>
-      change({ type: "openTab", game, picture });
+    const openOnBoard: App["openOnBoard"] = (opened) =>
+      change({ ...opened, type: "openTab" });
     const tell: App["tell"] = (notice, detail) => {
       heard[notice]?.(detail);
       for (const { component, app } of pages) {
@@ -87,7 +189,51 @@ export function Frame() {
               component: entry,
               app: {
                 ...app,
-                showPage: () => change({ type: "showPage", page: entry.name }),
+                showPage: () =>
+                  change({
+                    type: "showPage",
+                    page:
+                      entry.name === "Files" || entry.name === "Databases"
+                        ? "Home"
+                        : entry.name,
+                  }),
+                openDocument: (
+                  path: string,
+                  title: string,
+                  background = false,
+                ) =>
+                  change({
+                    type: "openDocument",
+                    document: { page: entry.name, path, title },
+                    background:
+                      background ||
+                      (entry.name === "Databases" &&
+                        (newest.current.shownTab !== undefined ||
+                          newest.current.page !== "Home")),
+                  }),
+                followSelection: () => {
+                  const { page, documentPath, shownTab } = newest.current;
+                  return () =>
+                    page === newest.current.page &&
+                    documentPath === newest.current.documentPath &&
+                    shownTab === newest.current.shownTab &&
+                    !document.querySelector(
+                      "dialog[open][data-block-file-drop]",
+                    );
+                },
+                renameDocument: (path: string, title: string) => {
+                  const tab = newest.current.documents?.find(
+                    (item) => item.path === path,
+                  );
+                  if (tab && title !== tab.title)
+                    change({
+                      type: "openDocument",
+                      document: { ...tab, title },
+                      background: true,
+                    });
+                },
+                closeDocument: (path: string) =>
+                  change({ type: "closeDocument", path }),
               },
             },
           ]
@@ -95,17 +241,29 @@ export function Frame() {
     );
     return { tell, app, pages };
   }, [change]);
+  const hasDraft = useCallback((game: number) => {
+    const picture = newest.current.tabs.find(
+      (tab) => tab.game === game,
+    )?.picture;
+    return (
+      !!picture &&
+      listedComponents.some(({ beside }) => beside?.hasDraft?.(picture))
+    );
+  }, []);
   const boards = useMemo<Boards>(
     () => ({
       change,
       now: (game) => newest.current.tabs.find((each) => each.game === game),
+      selected: () => newest.current.shownTab,
+      protectCopy: (game) =>
+        newest.current.asksToClose === game || hasDraft(game),
       saveTarget: () =>
         listedComponents
           .find(({ saveTarget }) => saveTarget !== undefined)
           ?.saveTarget?.(),
       app,
     }),
-    [change, app],
+    [change, app, hasDraft],
   );
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
@@ -133,7 +291,11 @@ export function Frame() {
     };
     const onDrop = async (event: CustomEvent<Notices["pathsDropped"]>) => {
       if (!(await restoring.current) || document.body.inert) return;
+      // Native drops bypass the browser's modal focus restrictions.
+      if (document.querySelector("dialog[open][data-block-file-drop]")) return;
       leaveFocusedField();
+      // Leave the board before reading, so the reply cannot unmount a new edit.
+      change({ type: "showPage", page: "Home" });
       tell("pathsDropped", event.detail);
     };
     const close = async () => {
@@ -175,6 +337,66 @@ export function Frame() {
     };
   }, [change, restore, session, tell]);
 
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  const rememberFocus = useCallback(() => {
+    if (newest.current.asksToClose !== undefined) return;
+    const field = document.activeElement;
+    restoreFocus.current = field instanceof HTMLElement ? field : null;
+  }, []);
+  const requestClose = useCallback(
+    (key: TabKey) => {
+      if (typeof key === "string") {
+        change({ type: "closeDocument", path: key });
+        return;
+      }
+      if (newest.current.asksToClose !== undefined) return;
+      const board = document.querySelector(`main[data-game="${key}"]`);
+      if (!board?.contains(restoreFocus.current)) restoreFocus.current = null;
+      restoreFocus.current?.blur();
+      void closeOrAsk(key, boards.now, change, () => hasDraft(key));
+    },
+    [boards, change, hasDraft],
+  );
+
+  useLayoutEffect(() => {
+    const game = shown?.shownTab;
+    if (
+      game !== undefined &&
+      document.activeElement?.closest("main[data-document]")
+    ) {
+      surface.current
+        ?.querySelector<HTMLElement>(`main[data-game="${game}"]`)
+        ?.focus({ preventScroll: true });
+    }
+  }, [shown?.shownTab]);
+
+  useLayoutEffect(() => {
+    function closeActive(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== "w"
+      )
+        return;
+      event.preventDefault();
+      if (
+        event.repeat ||
+        event.isComposing ||
+        document.body.inert ||
+        document.querySelector("dialog[open], [role=menu]")
+      )
+        return;
+      const current = newest.current;
+      const key = current.shownTab ?? current.documentPath;
+      rememberFocus();
+      if (key !== undefined) requestClose(key);
+    }
+    window.addEventListener("keydown", closeActive);
+    return () => window.removeEventListener("keydown", closeActive);
+  }, [rememberFocus, requestClose]);
+
   if (shown === undefined) {
     return (
       <main className={startup}>
@@ -191,8 +413,41 @@ export function Frame() {
       </main>
     );
   }
-  const { tabs, page, shownTab, asksToClose } = shown;
+  const {
+    tabs,
+    page,
+    shownTab,
+    asksToClose,
+    documents = [],
+    documentPath,
+  } = shown;
+  const filesVisible = shownTab === undefined && page === "Home";
+  const showFiles = () => change({ type: "showPage", page: "Home" });
   const tab = tabs.find(({ game }) => game === shownTab);
+  const split = activeSplit(shown);
+  const compact = split !== undefined;
+  const place = (key: TabKey, side: Half) =>
+    change(
+      typeof key === "number"
+        ? { type: "placeTab", game: key, side }
+        : { type: "placeDocument", path: key, side },
+    );
+  const halfAt = ({ clientX, clientY }: PointerEvent) => {
+    const bounds = surface.current?.getBoundingClientRect();
+    if (
+      !bounds ||
+      clientX < bounds.left ||
+      clientX > bounds.right ||
+      clientY < bounds.top ||
+      clientY > bounds.bottom
+    )
+      return;
+    return clientX < bounds.left + bounds.width * (split ? share / 100 : 0.5)
+      ? 0
+      : 1;
+  };
+  const resize = (position: number) =>
+    setShare(Math.max(25, Math.min(75, position)));
 
   return (
     <div className={frame}>
@@ -216,8 +471,33 @@ export function Frame() {
         </p>
       )}
       <TopBar
-        iconBarOpen={iconBarOpen}
-        onToggleIconBar={() => setIconBarOpen(!iconBarOpen)}
+        iconBarOpen={compact ? splitIcons : iconBarOpen}
+        onToggleIconBar={() =>
+          compact ? setSplitIcons(!splitIcons) : setIconBarOpen(!iconBarOpen)
+        }
+        filesVisible={filesVisible}
+        onShowFiles={showFiles}
+        documents={documents}
+        selectedDocument={shownTab === undefined ? documentPath : undefined}
+        onShowDocument={(document) =>
+          change({ type: "openDocument", document })
+        }
+        onCloseDocument={requestClose}
+        split={split}
+        onToggleSplit={() => change({ type: "toggleSplit" })}
+        onDragTab={(key, event) => {
+          const side = halfAt(event);
+          setDropSide(
+            side !== undefined && splitFor(shown, key, side) ? side : undefined,
+          );
+        }}
+        onPlaceTab={place}
+        onDropTab={(key, event) => {
+          const side = halfAt(event);
+          setDropSide(undefined);
+          if (side !== undefined) place(key, side);
+        }}
+        onCancelDrag={() => setDropSide(undefined)}
         tabs={tabs.map(({ game, picture }) => ({
           game,
           name: tabName(picture),
@@ -227,36 +507,122 @@ export function Frame() {
         asksToClose={asksToClose}
         onOpenTab={() => openTab(change)}
         onShowTab={(game) => change({ type: "showTab", game })}
-        onCloseTab={(game) => closeOrAsk(game, boards.now, change)}
+        onBeforeTabPress={rememberFocus}
+        onCloseTab={requestClose}
         onCloseWithoutSaving={(game) => closeTab(game, change)}
-        onKeepTab={() => change({ type: "keepTab" })}
+        onKeepTab={() => {
+          change({ type: "keepTab" });
+          if (asksToClose === shownTab)
+            restoreFocus.current?.focus({ preventScroll: true });
+          restoreFocus.current = null;
+        }}
       />
       <IconBar
-        open={iconBarOpen}
+        open={compact ? splitIcons : iconBarOpen}
         currentPage={tab === undefined ? page : undefined}
         onChoose={(chosen) => change({ type: "showPage", page: chosen })}
       />
-      {tab === undefined ? (
-        <PageArea page={page} change={change} pages={pages} />
-      ) : (
-        <BoardPage
-          key={tab.game}
-          tab={tab}
-          boards={boards}
-          tiles={tiles}
-          faces={faces.map(({ name, beside }) => ({
-            name,
-            beside,
-            pane:
-              name === "Notation"
-                ? undefined
-                : {
-                    checked: openPanes.has(name),
-                    toggle: () => togglePane(name),
-                  },
-          }))}
-        />
+      <PageArea
+        active={filesVisible}
+        tabs={tabs}
+        page="Home"
+        change={change}
+        pages={pages}
+      />
+      {tab === undefined && !filesVisible && !documentPath && (
+        <PageArea tabs={tabs} page={page} change={change} pages={pages} />
       )}
+      <div
+        ref={surface}
+        className={workspaceArea}
+        hidden={!tab && !documentPath}
+        style={{
+          gridTemplateColumns: split
+            ? `minmax(0, ${share}fr) var(--analysis-label-gap) minmax(0, ${100 - share}fr)`
+            : undefined,
+        }}
+      >
+        {documents.map((document) => {
+          const selected =
+            shownTab === undefined && documentPath === document.path;
+          const paired = split?.some((key) => key === document.path);
+          return (
+            <PageArea
+              key={document.path}
+              active={selected || paired === true}
+              column={
+                paired ? (split?.[0] === document.path ? 1 : 3) : undefined
+              }
+              onActivate={
+                paired && !selected
+                  ? () => change({ type: "openDocument", document })
+                  : undefined
+              }
+              documentPath={document.path}
+              tabs={tabs}
+              page={document.page}
+              change={change}
+              pages={pages}
+            />
+          );
+        })}
+        {(split ?? (tab ? [tab.game] : [])).map((game, index) => {
+          if (typeof game !== "number") return null;
+          const board = tabs.find((item) => item.game === game);
+          const workspace = workspaces.get(game);
+          return (
+            board &&
+            workspace && (
+              <BoardWorkspace
+                key={game}
+                tab={board}
+                workspace={workspace}
+                side={split ? (index === 0 ? "A" : "B") : undefined}
+                focused={game === shownTab}
+                boards={boards}
+                onCompare={() => setIconBarOpen(false)}
+              />
+            )
+          );
+        })}
+        {split && (
+          <input
+            type="range"
+            min={25}
+            max={75}
+            value={share}
+            className={divider}
+            aria-label="Board divider"
+            aria-valuetext={`Left pane ${Math.round(share)}%`}
+            title="Drag to resize. Double-click to even out."
+            onChange={(event) => resize(event.currentTarget.valueAsNumber)}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId))
+                return;
+              const bounds = surface.current?.getBoundingClientRect();
+              if (bounds)
+                resize((100 * (event.clientX - bounds.left)) / bounds.width);
+            }}
+            onDoubleClick={() => setShare(50)}
+          />
+        )}
+        {dropSide !== undefined && (
+          <div
+            className={target}
+            style={{
+              left: dropSide === 0 ? 0 : split ? `${share}%` : "50%",
+              right: dropSide === 1 ? 0 : split ? `${100 - share}%` : "50%",
+            }}
+          >
+            {dropSide === 0 ? "Place on left" : "Place on right"}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

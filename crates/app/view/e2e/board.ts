@@ -1,13 +1,16 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
+import { tile, title } from "./tiles";
 
 export const drawnBoard = (app: WebdriverIO.Browser = browser) =>
   app.execute(`
-    const board = document.querySelector("main cg-board").getBoundingClientRect();
+    const board = document.querySelector("main[data-game] cg-board").getBoundingClientRect();
     const letters = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
     const rows = Array.from({ length: 8 }, () => Array(8).fill("."));
-    for (const piece of document.querySelectorAll("main cg-board piece")) {
+    for (const piece of document.querySelectorAll("main[data-game] cg-board piece")) {
       const { x, y } = piece.getBoundingClientRect();
       const letter = letters[piece.classList[1]];
       const row = Math.round((y - board.y) / (board.height / 8));
@@ -40,10 +43,32 @@ export const startPositionWithWhiteAtBottom = [
 ];
 
 export const expectMove = (app: WebdriverIO.Browser, move: string) =>
-  expect(app.$("main aside ol").$(`button=${move}`)).toHaveAttribute(
-    "aria-current",
-    "true",
-  );
+  expect(
+    app.$('main section[aria-label="Notation"] ol').$(`button=${move}`),
+  ).toHaveAttribute("aria-current", "true");
+
+/** WebDriver expects integer offsets, even for tiles with an odd number of pixels per square. */
+export async function fromMiddleOfBoard(
+  square: string,
+  app: WebdriverIO.Browser = browser,
+  bottom: "white" | "black" = "white",
+) {
+  const width = await app.$("main[data-game] cg-board").getSize("width");
+  const side = width / (bottom === "white" ? 8 : -8);
+  return {
+    x: Math.round(("abcdefgh".indexOf(square.charAt(0)) - 3.5) * side),
+    y: Math.round((4.5 - Number(square.charAt(1))) * side),
+  };
+}
+
+export async function clickSquare(
+  square: string,
+  app: WebdriverIO.Browser = browser,
+) {
+  await app
+    .$("main[data-game] cg-board")
+    .click(await fromMiddleOfBoard(square, app));
+}
 
 export async function play(
   app: WebdriverIO.Browser,
@@ -51,15 +76,34 @@ export async function play(
   to: string,
   move: string,
 ) {
-  const board = app.$("main cg-board");
-  const side = (await board.getSize("width")) / 8;
-  for (const square of [from, to]) {
-    await board.click({
-      x: ("abcdefgh".indexOf(square.charAt(0)) - 3.5) * side,
-      y: (4.5 - Number(square.charAt(1))) * side,
-    });
-  }
+  await clickSquare(from, app);
+  await clickSquare(to, app);
   await expectMove(app, move);
+}
+
+export async function rightClick(
+  target: ReturnType<typeof browser.$>,
+  offset = { x: 0, y: 0 },
+) {
+  const point = await browser.execute(
+    `
+    const rect = arguments[0].getBoundingClientRect();
+    const x = Math.floor(rect.x + rect.width / 2 + arguments[1].x);
+    const y = Math.floor(rect.y + rect.height / 2 + arguments[1].y);
+    window.lastRightClick = null;
+    window.addEventListener("contextmenu", event => { window.lastRightClick = event; }, { capture: true, once: true });
+    return [screenX + x, screenY + y].join(" ");
+  `,
+    await target.getElement(),
+    offset,
+  );
+  execFileSync("python3", [
+    fileURLToPath(new URL("./native-right-click.py", import.meta.url)),
+    ...String(point).split(" "),
+  ]);
+  await browser.waitUntil(() =>
+    browser.execute("return window.lastRightClick?.isTrusted === true"),
+  );
 }
 
 export async function waitForSession(
@@ -82,9 +126,9 @@ export async function boardMenuEntry(
   name: string,
   app: WebdriverIO.Browser = browser,
 ) {
-  const title = app.$("main").$(`button=${menu}`);
-  if ((await title.getAttribute("aria-expanded")) !== "true")
-    await title.click();
+  const button = title(menu, app);
+  if ((await button.getAttribute("aria-expanded")) !== "true")
+    await button.click();
   return app
     .$('[role="menu"]')
     .$(`[role^="menuitem"][aria-label="${name}"]`)
@@ -99,12 +143,13 @@ export async function chooseBoardTool(
   await (await boardMenuEntry(menu, name, app)).click();
 }
 
-export async function showBoardPane(
-  name: string,
+export async function showBoardTile(
+  name: "Engine" | "Comments" | "Endgame tablebase",
   app: WebdriverIO.Browser = browser,
 ) {
   const entry = await boardMenuEntry("View", name, app);
   if ((await entry.getAttribute("aria-checked")) === "true")
     await app.keys("Escape");
   else await entry.click();
+  await expect(tile(name, app)).toBeDisplayed();
 }

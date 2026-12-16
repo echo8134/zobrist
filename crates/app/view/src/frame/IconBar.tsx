@@ -1,14 +1,30 @@
-import { House, type LucideIcon, Settings } from "lucide-react";
+import {
+  BookOpen,
+  Folder,
+  type LucideIcon,
+  Puzzle,
+  Settings,
+  UserRoundCheck,
+} from "lucide-react";
 import { components, type PageName } from "../components/list";
 import styles from "./IconBar.module.css";
 
 const { iconBar, collapsed, group, entry, name } = styles;
 
+function label(page: PageName) {
+  return page === "Home" ? "Files" : page;
+}
+
 const pages: readonly { page: PageName; icon: LucideIcon }[] = [
-  { page: "Home", icon: House },
+  { page: "Home", icon: Folder },
   ...components.flatMap((entry) =>
-    "page" in entry ? [{ page: entry.name, icon: entry.page.icon }] : [],
+    "page" in entry && entry.name !== "Databases" && entry.name !== "Files"
+      ? [{ page: entry.name, icon: entry.page.icon }]
+      : [],
   ),
+  { page: "Opening repertoire", icon: BookOpen },
+  { page: "My games", icon: UserRoundCheck },
+  { page: "Tactics", icon: Puzzle },
   { page: "Settings", icon: Settings },
 ];
 /** The pages whose entries stand at the bottom of the icon bar. */
@@ -30,18 +46,29 @@ export function IconBar({ open, currentPage, onChoose }: Props) {
             key={page}
             type="button"
             className={entry}
-            aria-label={page}
-            aria-current={page === currentPage ? "page" : undefined}
+            aria-label={label(page)}
+            title={open ? undefined : label(page)}
+            aria-current={
+              page ===
+              (currentPage === "Databases" || currentPage === "Files"
+                ? "Home"
+                : currentPage)
+                ? "page"
+                : undefined
+            }
             onClick={() => onChoose(page)}
           >
             <Icon />
-            <span className={name}>{page}</span>
+            <span className={name}>{label(page)}</span>
           </button>
         ))}
     </div>
   );
   return (
-    <nav className={open ? iconBar : `${iconBar} ${collapsed}`}>
+    <nav
+      aria-label="Pages"
+      className={open ? iconBar : `${iconBar} ${collapsed}`}
+    >
       {entries(false)}
       {entries(true)}
     </nav>

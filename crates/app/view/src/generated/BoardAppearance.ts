@@ -5,4 +5,8 @@ import type { PieceSet } from "./PieceSet";
 /**
  * The board preferences shown on the Settings page and saved on this device.
  */
-export type BoardAppearance = { pieceSet: PieceSet, boardPalette: BoardPalette, showCoordinates: boolean, };
+export type BoardAppearance = { pieceSet: PieceSet, boardPalette: BoardPalette, showCoordinates: boolean, 
+/**
+ * Scale of the artwork relative to a square, in percent.
+ */
+pieceSize: number, };

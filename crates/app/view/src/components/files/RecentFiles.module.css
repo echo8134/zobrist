@@ -1,52 +1,40 @@
 .recent {
-  max-width: var(--user-content-width);
-  margin-top: var(--user-section-gap);
   overflow-wrap: anywhere;
 }
 
-.recent h2 {
-  margin: 0;
-  font-size: var(--collection-heading-size);
-  font-weight: var(--top-bar-name-weight);
-}
-
-.recent p {
-  margin: var(--file-line-gap-above) 0 0;
-  color: var(--file-line-color);
-}
-
 .recent [role="alert"] {
+  margin: var(--file-line-gap-above) 0 0;
   color: var(--refusal-color);
 }
 
-.recent ol {
-  margin: var(--file-line-gap-above) 0 0;
-  padding: 0;
-  border-top: 1px solid var(--list-line-color);
-  list-style: none;
-}
-
-.recent li {
-  border-bottom: 1px solid var(--list-line-color);
-}
-
-.recent button {
+.empty {
   display: grid;
-  width: 100%;
-  padding: var(--user-row-padding);
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
+  justify-items: center;
+  gap: var(--tab-strip-gap);
+  margin-top: var(--collection-inset);
+  padding: var(--collection-gap) var(--collection-inset);
+  border: 1px dashed var(--field-line-color);
+  border-radius: var(--user-icon-radius);
+  color: var(--file-line-color);
+  text-align: center;
 }
 
-.recent button:hover,
-.recent button:focus-visible {
-  background: var(--top-bar-background-color);
+.empty svg {
+  margin-bottom: var(--tab-strip-gap);
+  color: var(--analysis-accent);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.empty p {
+  margin: 0;
+  color: var(--text-color);
+  font-weight: var(--analysis-main-weight);
 }
 
 .path {
+  display: block;
+  margin-top: var(--user-caption-gap);
   color: var(--file-line-color);
+  font-size: var(--analysis-subtitle-size);
+  font-weight: var(--list-head-weight);
 }

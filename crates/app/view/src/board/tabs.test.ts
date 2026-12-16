@@ -1,14 +1,18 @@
+import { Children, isValidElement, type ReactNode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { isSaveKey } from "../component";
 import type { GamePicture } from "../generated/GamePicture";
 import type { NotationMove } from "../generated/NotationMove";
 import { answersOnTheirWay, ask, finishRequests, prepareToClose } from "../ipc";
 import { boardSession } from "./boardSession";
+import { PositionPanel } from "./PositionPanel";
 import {
   apply,
+  browseGames,
   type Change,
   closeOrAsk,
   closeTab,
+  continuations,
   gameOf,
   openTab,
   placeToAskFor,
@@ -52,6 +56,486 @@ function tabState(atStart: Shown) {
     shown: () => shown,
   };
 }
+
+test("a background file and game leave the list selected, closing its board returns to that list", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const one = { path: "a/db.zobrist", title: "db", page: "Databases" } as const;
+  const two = { ...one, path: "b/db.zobrist" };
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "openDocument", document: one });
+  change({ type: "openDocument", document: two, background: true });
+  change({ type: "openDocument", document: one });
+  expect(shown().documents).toEqual([one, two]);
+  expect(shown().documentPath).toBe(one.path);
+  expect(shown().shownTab).toBeUndefined();
+  change({
+    type: "openTab",
+    game: 2,
+    picture,
+    fromDocument: one.path,
+    background: true,
+  });
+  expect(shown().shownTab).toBeUndefined();
+  change({ type: "openDocument", document: two });
+  change({ type: "showTab", game: 2 });
+  change({ type: "closeTab", game: 2 });
+  expect(shown().documentPath).toBe(one.path);
+  expect(shown().shownTab).toBeUndefined();
+  change({ type: "closeDocument", path: two.path });
+  expect(shown().documentPath).toBe(one.path);
+  change({ type: "closeDocument", path: one.path });
+  expect(shown().page).toBe("Home");
+  expect(shown().documentPath).toBeUndefined();
+  expect(shown().tabs.map((t) => t.game)).toEqual([1]);
+});
+
+test("a list stays beside the selected board while browsing and closing games", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const document = {
+    path: "Corr.zobrist",
+    title: "Corr",
+    page: "Databases",
+  } as const;
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "openDocument", document });
+  change({ type: "toggleSplit" });
+  expect(shown().split).toEqual(["Corr.zobrist", 1]);
+  change({ type: "openTab", game: 2, picture, fromDocument: document.path });
+  expect(shown().split).toEqual(["Corr.zobrist", 2]);
+  expect(shown().shownTab).toBe(2);
+  change({ type: "openDocument", document });
+  change({
+    type: "openTab",
+    game: 3,
+    picture,
+    fromDocument: document.path,
+    background: true,
+  });
+  expect(shown().split).toEqual(["Corr.zobrist", 2]);
+  expect(shown().shownTab).toBeUndefined();
+  change({ type: "placeTab", game: 2, side: 0 });
+  expect(shown().split).toEqual([2, "Corr.zobrist"]);
+  change({ type: "showTab", game: 1 });
+  expect(shown().split).toEqual([1, "Corr.zobrist"]);
+  change({ type: "closeTab", game: 1 });
+  expect(shown().shownTab).toBeUndefined();
+  expect(shown().documentPath).toBe(document.path);
+  expect(shown().split).toBeUndefined();
+});
+
+test("a document dropped on a board keeps both tabs until the document closes", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const document = { path: "a.pgn", title: "PGN", page: "Files" } as const;
+  change({ type: "openDocument", document });
+  change({ type: "openTab", game: 4, picture });
+  change({ type: "placeDocument", path: document.path, side: 1 });
+  expect(shown().split).toEqual([4, "a.pgn"]);
+  expect(shown().shownTab).toBeUndefined();
+  change({ type: "showPage", page: "Home" });
+  change({ type: "showTab", game: 4 });
+  expect(shown().split).toEqual([4, "a.pgn"]);
+  change({ type: "openDocument", document });
+  change({ type: "closeDocument", path: document.path });
+  expect(shown().shownTab).toBe(4);
+  expect(shown().documentPath).toBeUndefined();
+  expect(shown().split).toBeUndefined();
+});
+
+test("switching databases keeps the new source next to its game and returns there", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const first = { path: "a.zobrist", title: "A", page: "Databases" } as const;
+  const second = { ...first, path: "b.zobrist", title: "B" };
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "openDocument", document: first });
+  change({ type: "toggleSplit" });
+  change({ type: "openDocument", document: second });
+  change({ type: "openTab", game: 2, picture, fromDocument: second.path });
+  expect(shown().split).toEqual(["b.zobrist", 2]);
+  change({ type: "closeTab", game: 2 });
+  expect(shown().shownTab).toBeUndefined();
+  expect(shown().documentPath).toBe(second.path);
+});
+
+test("split keeps both positions and focuses the selected game without moving it", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 7, picture });
+  change({ type: "toggleSplit" });
+  expect(shown().split).toBeUndefined();
+  change({ type: "openTab", game: 8, picture });
+  change({ type: "toggleSplit" });
+  expect(shown().split).toEqual([7, 8]);
+  expect(shown().shownTab).toBe(8);
+  change({ type: "showTab", game: 7 });
+  change({ type: "drawPlace", game: 7, picture: pictureAfterE4 });
+  change({ type: "turnBoard", game: 8 });
+  expect(shown().split).toEqual([7, 8]);
+  expect(shown().shownTab).toBe(7);
+  change({ type: "toggleSplit" });
+  expect(shown().split).toBeUndefined();
+  expect(shown().shownTab).toBe(7);
+  expect(
+    shown().tabs.map(({ game, picture, bottomSide }) => [
+      game,
+      picture,
+      bottomSide,
+    ]),
+  ).toEqual([
+    [7, pictureAfterE4, "white"],
+    [8, picture, "black"],
+  ]);
+});
+
+test("dragging tabs can create, swap and replace either side without losing another game", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  for (const game of [1, 2, 3]) change({ type: "openTab", game, picture });
+  change({ type: "placeTab", game: 1, side: 0 });
+  expect(shown().split).toEqual([1, 3]);
+  expect(shown().shownTab).toBe(1);
+  change({ type: "placeTab", game: 3, side: 0 });
+  expect(shown().split).toEqual([3, 1]);
+  change({ type: "placeTab", game: 2, side: 1 });
+  expect(shown().split).toEqual([3, 2]);
+  expect(shown().shownTab).toBe(2);
+  change({ type: "showPage", page: "Home" });
+  expect(shown().shownTab).toBeUndefined();
+  change({ type: "showTab", game: 3 });
+  expect(shown().split).toEqual([3, 2]);
+  change({ type: "showTab", game: 1 });
+  expect(shown().split).toEqual([1, 2]);
+  change({ type: "closeTab", game: 3 });
+  expect(shown().split).toEqual([1, 2]);
+  change({ type: "askToClose", game: 1 });
+  expect(shown().split).toEqual([1, 2]);
+  change({ type: "closeTab", game: 1 });
+  expect(shown().split).toBeUndefined();
+  expect(shown().shownTab).toBe(2);
+});
+
+test("browsing and opening another tab affect only the focused half", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  for (const game of [1, 2, 3]) change({ type: "openTab", game, picture });
+  change({ type: "showTab", game: 1 });
+  change({ type: "toggleSplit" });
+  expect(shown().split).toEqual([1, 2]);
+  change({ type: "openTab", game: 4, picture: pictureAfterE4, replace: 1 });
+  expect(shown().split).toEqual([4, 2]);
+  change({ type: "openTab", game: 5, picture });
+  expect(shown().split).toEqual([5, 2]);
+  expect(shown().tabs.map(({ game }) => game)).toEqual([4, 2, 3, 5]);
+  change({ type: "closeTab", game: 5 });
+  expect(shown().shownTab).toBe(2);
+  expect(shown().split).toBeUndefined();
+});
+
+test("a match that arrives after focus moves to the other board opens in the background", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  for (const game of [1, 2]) change({ type: "openTab", game, picture });
+  change({ type: "toggleSplit" });
+  change({ type: "showTab", game: 1 });
+  change({ type: "openTab", game: 3, origin: 2, picture: pictureAfterE4 });
+  expect(shown().shownTab).toBe(1);
+  expect(shown().split).toEqual([1, 2]);
+  expect(shown().tabs.map(({ game }) => game)).toEqual([1, 2, 3]);
+});
+
+test("a game opened from a page uses the half that had focus before leaving the boards", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  for (const game of [1, 2, 3]) change({ type: "openTab", game, picture });
+  change({ type: "showTab", game: 1 });
+  change({ type: "toggleSplit" });
+  change({ type: "showPage", page: "Files" });
+  change({ type: "showPage", page: "Databases" });
+  change({ type: "openTab", game: 4, picture });
+  expect(shown().split).toEqual([4, 2]);
+  change({ type: "showPage", page: "Databases" });
+  change({ type: "showTab", game: 3 });
+  expect(shown().split).toEqual([3, 2]);
+  change({ type: "showTab", game: 2 });
+  change({ type: "showPage", page: "Files" });
+  change({ type: "showTab", game: 1 });
+  expect(shown().split).toEqual([3, 1]);
+});
+
+test("temporary panels and board orientation stay with the individual game in a split", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  for (const game of [1, 2]) change({ type: "openTab", game, picture });
+  change({ type: "toggleSplit" });
+  change({ type: "turnBoard", game: 2 });
+  change({
+    type: "setPanel",
+    game: 2,
+    panel: { type: "paste", text: "1. e4 *" },
+  });
+  change({ type: "showTab", game: 1 });
+  change({ type: "openTab", game: 3, picture });
+  change({ type: "toggleSplit" });
+  expect(
+    shown().tabs.map(({ game, bottomSide, panel }) => [
+      game,
+      bottomSide,
+      panel,
+    ]),
+  ).toEqual([
+    [1, "white", undefined],
+    [2, "black", { type: "paste", text: "1. e4 *" }],
+    [3, "white", undefined],
+  ]);
+});
+
+test("a pasted game that finishes on the other board opens in the background", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  for (const game of [1, 2]) change({ type: "openTab", game, picture });
+  change({ type: "toggleSplit" });
+  change({ type: "showTab", game: 1 });
+  change({
+    type: "setPanel",
+    game: 1,
+    panel: { type: "paste", text: "1. e4 *" },
+  });
+  const [tab] = shown().tabs;
+  if (!tab) throw new Error("Missing first board");
+  const panel = PositionPanel({ tab, change, onEditSetup: vi.fn() });
+  function openButton(node: ReactNode): (() => Promise<void>) | undefined {
+    if (
+      !isValidElement<{ children: ReactNode; onClick?: () => Promise<void> }>(
+        node,
+      )
+    )
+      return;
+    if (node.type === "button" && node.props.children === "Open as new game")
+      return node.props.onClick;
+    for (const child of Children.toArray(node.props.children)) {
+      const open = openButton(child);
+      if (open) return open;
+    }
+    return undefined;
+  }
+  const open = openButton(panel);
+  if (!open) throw new Error("Missing Open as new game");
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "OpenPgnText",
+    opened: { game: 3, picture: pictureAfterE4, problem: null },
+  });
+  const parsed = open();
+  change({ type: "showTab", game: 2 });
+  await parsed;
+  expect(shown().shownTab).toBe(2);
+  expect(shown().split).toEqual([1, 2]);
+  expect(shown().tabs.map(({ game }) => game)).toEqual([1, 2, 3]);
+  expect(shown().tabs[0]?.panel).toBeUndefined();
+});
+
+test("a background match keeps the current board editor open even when focus did not move", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  for (const game of [1, 2]) change({ type: "openTab", game, picture });
+  change({ type: "toggleSplit" });
+  change({ type: "setGameData", game: 2, gameData: "open" });
+  change({
+    type: "openTab",
+    game: 3,
+    origin: 2,
+    background: true,
+    picture: pictureAfterE4,
+  });
+  expect(shown().shownTab).toBe(2);
+  expect(shown().split).toEqual([1, 2]);
+  expect(shown().tabs[1]?.gameData).toBe("open");
+  expect(shown().tabs.map(({ game }) => game)).toEqual([1, 2, 3]);
+});
+
+test("browsing keeps the orientation, replaces only the untouched copy and stops at both ends", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const open = vi.fn().mockResolvedValue({ game: 2, picture: pictureAfterE4 });
+  const now = (id: number) => shown().tabs.find((item) => item.game === id);
+  const selected = () => shown().shownTab;
+  change({
+    type: "openTab",
+    game: 1,
+    picture,
+    sequence: { position: 1, total: 2, open },
+  });
+  change({ type: "turnBoard", game: 1 });
+  await browseGames(1, -1, now, selected, change);
+  expect(open).not.toHaveBeenCalled();
+  await browseGames(1, 1, now, selected, change);
+  expect(shown().tabs.map((t) => t.game)).toEqual([2]);
+  expect(now(2)?.sequence?.position).toBe(2);
+  expect(now(2)?.bottomSide).toBe("black");
+  expect(ask).toHaveBeenCalledWith({ type: "CloseGame", game: 1 });
+  await browseGames(2, 1, now, selected, change);
+  expect(open).toHaveBeenCalledExactlyOnceWith(2);
+});
+
+test("Next game preserves the board with an open draft and close question", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const open = vi.fn().mockResolvedValue({ game: 2, picture });
+  const now = (id: number) => shown().tabs.find((item) => item.game === id);
+  change({
+    type: "openTab",
+    game: 1,
+    picture,
+    sequence: { position: 1, total: 2, open },
+  });
+  change({ type: "askToClose", game: 1 });
+  await browseGames(
+    1,
+    1,
+    now,
+    () => shown().shownTab,
+    change,
+    undefined,
+    () => shown().asksToClose === 1,
+  );
+  expect(shown().tabs.map((tab) => tab.game)).toEqual([1, 2]);
+  expect(shown().asksToClose).toBe(1);
+  expect(ask).not.toHaveBeenCalled();
+  change({ type: "keepTab" });
+  expect(shown().asksToClose).toBeUndefined();
+});
+
+test("a late edit keeps its tab and switching away discards only the new copy", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const open = vi
+    .fn()
+    .mockResolvedValueOnce({ game: 2, picture })
+    .mockResolvedValueOnce({ game: 3, picture });
+  const now = (id: number) => shown().tabs.find((item) => item.game === id);
+  const selected = () => shown().shownTab;
+  change({
+    type: "openTab",
+    game: 1,
+    picture,
+    sequence: { position: 1, total: 3, open },
+  });
+  vi.mocked(answersOnTheirWay).mockReturnValueOnce(
+    Promise.resolve().then(() =>
+      change({ type: "drawPicture", game: 1, picture: pictureAfterE4 }),
+    ),
+  );
+  await browseGames(1, 1, now, selected, change);
+  expect(shown().tabs.map((t) => t.game)).toEqual([1, 2]);
+  expect(now(1)?.picture).toBe(pictureAfterE4);
+  expect(ask).not.toHaveBeenCalled();
+  const opening = browseGames(2, 1, now, selected, change);
+  change({ type: "showTab", game: 1 });
+  await opening;
+  expect(selected()).toBe(1);
+  expect(shown().tabs.map((t) => t.game)).toEqual([1, 2]);
+  expect(ask).toHaveBeenCalledWith({ type: "CloseGame", game: 3 });
+});
+
+test("renewed input or unmount cancels a late result even after returning to the same tab", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const selected = () => shown().shownTab;
+  const now = (id: number) => shown().tabs.find((t) => t.game === id);
+  change({
+    type: "openTab",
+    game: 1,
+    picture,
+    sequence: {
+      position: 1,
+      total: 2,
+      open: async () => ({ game: 2, picture }),
+    },
+  });
+  const pending = new AbortController();
+  const reply = browseGames(1, 1, now, selected, change, pending.signal);
+  pending.abort();
+  await reply;
+  expect(shown().tabs.map((t) => t.game)).toEqual([1]);
+  expect(ask).toHaveBeenCalledWith({ type: "CloseGame", game: 2 });
+});
+
+test("queued move delivery keeps the earlier game when a copy opens immediately", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const selected = () => shown().shownTab;
+  const now = (id: number) => shown().tabs.find((t) => t.game === id);
+  change({
+    type: "openTab",
+    game: 1,
+    picture,
+    sequence: {
+      position: 1,
+      total: 2,
+      open: async () => ({ game: 2, picture }),
+    },
+  });
+  setTimeout(
+    () => change({ type: "drawPicture", game: 1, picture: pictureAfterE4 }),
+    0,
+  );
+  await browseGames(1, 1, now, selected, change);
+  expect(shown().tabs.map((t) => t.game)).toEqual([1, 2]);
+  expect(now(1)?.picture).toBe(pictureAfterE4);
+});
 
 function sessionWindow() {
   const view = tabState({ tabs: [], shownTab: undefined, page: "Home" });
@@ -351,6 +835,56 @@ test("End leads from the start to the last move of the main line", () => {
 
 test("another key leads nowhere", () => {
   expect(placeToAskFor("a", { place: [0], notation })).toBeUndefined();
+});
+
+test("nested alternatives on the same ply use the places from the notation", () => {
+  const tree = [
+    move("e4", [0]),
+    move(
+      "e5",
+      [0, 0],
+      [
+        [move("c5", [0, 1], [[move("e6", [0, 2]), move("d4", [0, 2, 0])]])],
+        [move("c6", [0, 3])],
+      ],
+    ),
+  ];
+  expect(
+    continuations({ notation: tree, place: [0] }).map((move) => move.text),
+  ).toEqual(["e5", "c5", "e6", "c6"]);
+  const french = { notation: tree, place: [0, 2] };
+  expect(placeToAskFor("End", french)).toEqual([0, 2, 0]);
+  expect(continuations(french).map((move) => move.place)).toEqual([[0, 2, 0]]);
+  expect(placeToAskFor("End", { notation: tree, place: [0, 3] })).toEqual([
+    0, 3,
+  ]);
+});
+
+test("the continuation picker lists only the replies to this position", () => {
+  const lines = [
+    move("e4", [0], [[move("d4", [1]), move("d5", [1, 0])]]),
+    ...notation.slice(1),
+  ];
+  const replies = (place: number[]) =>
+    continuations({ notation: lines, place }).map(({ text, place }) => [
+      text,
+      place,
+    ]);
+  expect(replies([])).toEqual([
+    ["e4", [0]],
+    ["d4", [1]],
+  ]);
+  expect(replies([0])).toEqual([
+    ["e5", [0, 0]],
+    ["c5", [0, 1]],
+  ]);
+  expect(replies([0, 1])).toEqual([
+    ["Nc3", [0, 1, 0]],
+    ["Nf3", [0, 1, 1]],
+  ]);
+  expect(replies([0, 1, 1])).toEqual([]);
+  expect(replies([1])).toEqual([["d5", [1, 0]]]);
+  expect(replies([1, 0])).toEqual([]);
 });
 
 const withPlayers = (white: string | undefined, black: string | undefined) =>
@@ -813,6 +1347,29 @@ test.each(["Save", "SaveAsNewGame"] as const)(
   },
 );
 
+test.each(["Save", "SaveAsNewGame"] as const)(
+  "%s can save an unedited collection game to a PGN",
+  async (tool) => {
+    const copy = { ...emptyWithoutFile, canSaveCopy: true };
+    const { change, tabNow } = oneTab(copy);
+    await save(7, tool, "/games/club.pgn", tabNow, change);
+    expect(tabNow(7)?.gameData).toBe("openToSave");
+
+    vi.mocked(ask).mockResolvedValueOnce({
+      type: "SaveGameAs",
+      answer: { type: "Saved", picture: savedInFile },
+    });
+    expect(
+      await save(7, "ConfirmSave", "/games/club.pgn", tabNow, change),
+    ).toBe(true);
+    expect(ask).toHaveBeenCalledWith({
+      type: "SaveGameAs",
+      game: 7,
+      path: "/games/club.pgn",
+    });
+  },
+);
+
 test("a game without changes is not saved, and an empty game is not saved as a new game", async () => {
   const fromFile = oneTab(savedInFile);
   await save(7, "Save", "/games/club.pgn", fromFile.tabNow, fromFile.change);
@@ -931,7 +1488,7 @@ test("a save whose game is no longer open changes nothing", async () => {
 test("the line of a refused save says what went wrong and what the system said", () => {
   expect(
     refusedSaveLine({ type: "Refusal", reason: "noFile", system: null }),
-  ).toBe("Open a file on the page Files first.");
+  ).toBe("Open a PGN in Files first.");
   expect(
     refusedSaveLine({ type: "Refusal", reason: "fileChanged", system: null }),
   ).toBe("The file changed since this game was opened. Save it as a new game.");
@@ -950,6 +1507,15 @@ test("Ctrl+S is the key of Save", () => {
   expect(isSaveKey({ key: "s", ctrlKey: false, shiftKey: false })).toBe(false);
   expect(isSaveKey({ key: "S", ctrlKey: true, shiftKey: true })).toBe(false);
   expect(isSaveKey({ key: "z", ctrlKey: true, shiftKey: false })).toBe(false);
+});
+
+test("closing a board asks before discarding an unconfirmed inline comment", async () => {
+  const saved = oneTab(savedInFile);
+  await closeOrAsk(7, saved.tabNow, saved.change, () => true);
+  expect(saved.shown().asksToClose).toBe(7);
+  expect(ask).not.toHaveBeenCalled();
+  saved.change({ type: "keepTab" });
+  expect(saved.shown().tabs.map((tab) => tab.game)).toEqual([7]);
 });
 
 test("a tab without changes closes at once, and a tab with changes asks first", () => {
@@ -1014,6 +1580,58 @@ test("a tab asks when a change of its game arrives while the close waits for it"
     shownTab: 7,
     asksToClose: 7,
   });
+});
+
+test("a move queued by the board before closing a clean database game still asks", async () => {
+  const { change, shown, tabNow } = oneTab({
+    ...emptyWithoutFile,
+    canSaveCopy: true,
+  });
+  setTimeout(
+    () => change({ type: "drawPicture", game: 7, picture: changedWithoutFile }),
+    1,
+  );
+  await closeOrAsk(7, tabNow, change);
+  expect(ask).not.toHaveBeenCalled();
+  expect(shown().asksToClose).toBe(7);
+});
+
+test.each(["drawPlace", "drawPicture"] as const)(
+  "a late %s cannot mark an edited copy as clean",
+  async (type) => {
+    const initial = { ...emptyWithoutFile, canSaveCopy: true, editRevision: 0 };
+    const { change, shown, tabNow } = oneTab(initial);
+    change({
+      type: "drawPicture",
+      game: 7,
+      picture: { ...initial, unsaved: true, editRevision: 1 },
+    });
+    change({ type, game: 7, picture: initial });
+    await closeOrAsk(7, tabNow, change);
+    expect(ask).not.toHaveBeenCalled();
+    expect(shown().asksToClose).toBe(7);
+    expect(tabNow(7)?.picture.editRevision).toBe(1);
+  },
+);
+
+test("closing a clean copy waits for another edit sent during the first request", async () => {
+  const { change, shown, tabNow } = oneTab({
+    ...emptyWithoutFile,
+    canSaveCopy: true,
+  });
+  vi.mocked(answersOnTheirWay)
+    .mockReturnValueOnce(Promise.resolve())
+    .mockImplementationOnce(() =>
+      Promise.resolve().then(() =>
+        change({ type: "drawPicture", game: 7, picture: changedWithoutFile }),
+      ),
+    );
+
+  await closeOrAsk(7, tabNow, change);
+
+  expect(ask).not.toHaveBeenCalled();
+  expect(shown().asksToClose).toBe(7);
+  expect(tabNow(7)?.picture).toBe(changedWithoutFile);
 });
 
 test("the question ends with Keep, with the close of its tab, and when its game has no changes any more", () => {

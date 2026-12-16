@@ -1,11 +1,175 @@
-import { expect, test, vi } from "vitest";
+import {
+  createElement,
+  type EffectCallback,
+  useLayoutEffect,
+  useSyncExternalStore,
+} from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, expect, test, vi } from "vitest";
+import { StartFaceTasks } from "../../component";
 import type { Response } from "../../generated/Response";
-import { followAnalysis } from "./EngineAnalysis";
+import {
+  addVariation,
+  EngineAnalysis,
+  followAnalysis,
+  searchMeasurements,
+} from "./EngineAnalysis";
+import { EnginesPage } from "./EnginesPage";
 
 const ask = vi.hoisted(() => vi.fn());
 vi.mock("../../ipc", () => ({ ask }));
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  useLayoutEffect: vi.fn(),
+  useSyncExternalStore: vi.fn(),
+}));
 
 type Answer = Extract<Response, { type: "Analysis" }>;
+
+afterEach(() => {
+  vi.resetAllMocks();
+});
+
+const engine = {
+  name: "local-uci",
+  path: "/programs/local-uci",
+  installed: false,
+};
+
+function stoppedTile(entries: (typeof engine)[] | undefined, error = "") {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({ entries, error });
+  return renderToStaticMarkup(
+    createElement(EngineAnalysis, {
+      game: 7,
+      origin: { revision: 10, place: [] },
+      draw: vi.fn(),
+    }),
+  );
+}
+
+test("an empty tile offers both setup actions in place of a failed start", () => {
+  const markup = stoppedTile([]);
+  expect(markup).toContain("Add engine…");
+  expect(markup).toContain("Install engine…");
+  expect(markup).not.toContain('role="alert"');
+  expect(markup).not.toContain('aria-label="Start engine"');
+});
+
+test("a failed inventory lookup offers Retry and leaves the selection alone", () => {
+  const markup = stoppedTile(undefined, "Cannot read the engine list.");
+  expect(markup).toContain("Cannot read the engine list.");
+  expect(markup).toContain("Retry");
+  expect(markup).not.toContain("Install engine…");
+  expect(markup).not.toContain('aria-label="Start engine"');
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: undefined,
+    error: "Cannot read the engine list.",
+  });
+  const page = renderToStaticMarkup(createElement(EnginesPage));
+  expect(page).toContain("Cannot read the engine list.");
+  expect(page).toContain("Retry");
+});
+
+test("the stopped tile identifies the selected program and its settings", () => {
+  const markup = stoppedTile([engine]);
+  expect(markup).toContain("local-uci</h2>");
+  expect(markup).toContain('aria-label="Settings for local-uci"');
+  expect(markup).toContain('aria-label="Start engine"');
+});
+
+test("the selected path stays fixed until Rust has answered Start", async () => {
+  const second = { ...engine, path: "/other/local-uci" };
+  vi.mocked(useSyncExternalStore).mockImplementation((_, current) =>
+    Object.assign({}, current(), { entries: [engine, second] }),
+  );
+  const page = () => renderToStaticMarkup(createElement(EnginesPage));
+  const origin = { revision: 10, place: [] };
+  ask.mockResolvedValue({
+    type: "Analysis",
+    snapshot: { game: 7, ...origin, generation: 1, state: { type: "Stopped" } },
+  });
+  const search = followAnalysis(7, origin, 2, vi.fn());
+  try {
+    expect(page()).toContain(
+      'disabled="" aria-describedby="engine-1">Make default',
+    );
+  } finally {
+    search.stop();
+    await Promise.resolve();
+  }
+  expect(page()).toContain(
+    'type="button" aria-describedby="engine-1">Make default',
+  );
+});
+
+test("revealing an engine through Compare or Split waits for Start", () => {
+  const effects: EffectCallback[] = [];
+  vi.mocked(useLayoutEffect).mockImplementation((effect) => {
+    effects.push(effect);
+  });
+  ask.mockReturnValue(new Promise(() => {}));
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [engine],
+    error: "",
+  });
+  const markup = renderToStaticMarkup(
+    createElement(
+      StartFaceTasks,
+      { value: false },
+      createElement(EngineAnalysis, {
+        game: 7,
+        origin: { revision: 10, place: [] },
+        draw: vi.fn(),
+      }),
+    ),
+  );
+  const cleanups = effects.map((effect) => effect());
+  try {
+    expect(markup).toContain('aria-label="Start engine"');
+    expect(ask).not.toHaveBeenCalled();
+  } finally {
+    for (const cleanup of cleanups) cleanup?.();
+  }
+});
+
+test("duplicate and refused variations give feedback without redrawing the game", async () => {
+  const row: Answer["snapshot"] = {
+    game: 7,
+    generation: 2,
+    revision: 10,
+    place: [0],
+    state: { type: "Stopped" },
+  };
+  const draw = vi.fn();
+  ask.mockResolvedValueOnce({ answer: { type: "Present" } });
+  expect(await addVariation(row, ["e7e5"], draw)).toBe("Already in notation.");
+  ask.mockResolvedValueOnce({ answer: { type: "Refused" } });
+  expect(await addVariation(row, ["c7c5"], draw)).toBe(
+    "Variation no longer available.",
+  );
+  expect(draw).not.toHaveBeenCalled();
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "AddEngineVariation",
+    game: 7,
+    generation: 2,
+    revision: 10,
+    place: [0],
+    moves: ["c7c5"],
+  });
+  ask.mockResolvedValueOnce({
+    answer: { type: "Added", picture: { revision: 10 } },
+  });
+  expect(await addVariation(row, ["d7d5"], draw)).toBeUndefined();
+  expect(draw).toHaveBeenCalledExactlyOnceWith({ revision: 10 }, row);
+});
+
+test("the header shows only measured depth and speed", () => {
+  expect(searchMeasurements(30, 7_555_000)).toBe("depth 30 · 7,555 kN/s");
+  expect(searchMeasurements(null, 7_555_000)).toBe("7,555 kN/s");
+  expect(searchMeasurements(8, null)).toBe("depth 8");
+  expect(searchMeasurements(null, null)).toBe("");
+  expect(searchMeasurements(null, 345)).toBe("345 N/s");
+});
 
 test("a poll from the first visit cannot put its lines on the board after the player returns", async () => {
   vi.useFakeTimers();
@@ -34,6 +198,9 @@ test("a poll from the first visit cannot put its lines on the board after the pl
           generation,
           state: {
             type: "Searching",
+            name: "Engine A",
+            depth: 30,
+            nodes_per_second: 7_555_000,
             line_count: 2,
             maximum_lines: 5,
             lines: [
@@ -60,6 +227,9 @@ test("a poll from the first visit cannot put its lines on the board after the pl
     search.follow({ revision: 12, place: [] }, 2);
     expect(shown.at(-1)?.state).toEqual({
       type: "Searching",
+      name: "Engine A",
+      depth: null,
+      nodes_per_second: null,
       line_count: 2,
       maximum_lines: 5,
       lines: [],
@@ -69,6 +239,9 @@ test("a poll from the first visit cannot put its lines on the board after the pl
     await Promise.resolve();
     expect(shown.at(-1)?.state).toEqual({
       type: "Searching",
+      name: "Engine A",
+      depth: null,
+      nodes_per_second: null,
       line_count: 2,
       maximum_lines: 5,
       lines: [],

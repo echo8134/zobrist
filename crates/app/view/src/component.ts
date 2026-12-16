@@ -1,9 +1,10 @@
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, type ReactNode } from "react";
 import type { ChangedGameFile } from "./generated/ChangedGameFile";
 import type { DesktopRequest } from "./generated/DesktopRequest";
 import type { GamePicture } from "./generated/GamePicture";
 import type { Response } from "./generated/Response";
+import type { Side } from "./generated/Side";
 
 /** One topic of the app. It offers faces. The frame decides where a face stands and whether it shows. */
 export type Component = {
@@ -28,14 +29,52 @@ export type Component = {
     }
 );
 
+/** Each board keeps its own face identities across remounts and changes of focus. */
+export const FaceIdentity = createContext<object>({});
+
+/** A position diagram with the player's board appearance and no editor session. */
+export const PreviewBoard = createContext<
+  ((props: { fen: string; bottomSide: Side }) => ReactNode) | null
+>(null);
+
+/** An implicit workspace change can reveal an existing face without starting its task. */
+export const StartFaceTasks = createContext(true);
+
+/** A face can append its container's close action to its own context menu. */
+export const CloseTile = createContext<(() => void) | undefined>(undefined);
+
+export type AnalysisControl = { running: boolean; toggle: () => void };
+export const PublishAnalysis = createContext<
+  ((control: AnalysisControl | undefined) => void) | undefined
+>(undefined);
+
+/** Tile targets belong to one board. The databases component owns their selections. */
+export type DatabaseControls = {
+  comparisonTarget: object | undefined;
+  showComparison: (() => object | undefined) | undefined;
+  closeComparison: (() => void) | undefined;
+  addReference: (() => object | undefined) | undefined;
+};
+
 type Beside = {
+  databaseTools?: (props: DatabaseControls) => ReactNode;
+  /** Board-level controls for the analysis running in this face. */
+  analysisTools?: (props: {
+    running: boolean;
+    toggle: (() => void) | undefined;
+  }) => ReactNode;
   /**
    * The face beside the board, which is also the content of a tile. It lives while its board
    * is shown and its pane is on or its tile is open. A tile is a container with the name
    * `tile`, so the stylesheet of a face asks that container for the rules of a tile and for
    * the size of its box. The code of a face does not know where it stands.
    */
-  view: (props: { game: Game; app: App }) => ReactNode;
+  view: (props: { game: Game; app: App; focused: boolean }) => ReactNode;
+  hasDraft?: (picture: Game["picture"]) => boolean;
+  /** Seed a newly opened analysis tile from this visible pane. Other tiles stay independent. */
+  copySelection?: (source: object, target: object) => void;
+  /** Open the multi-collection view for this face, keeping its chosen sources. */
+  startComparison?: (target: object) => void;
   /** In a mode, the board page removes the faces. A face that says this is only hidden, so its running task goes on. */
   keepAlive?: true;
   /** The facts of the tiles that show the face. The frame builds a kind of tile from them. */
@@ -50,7 +89,17 @@ type Beside = {
     zone: "Board" | "Notation";
   };
 };
-type Page = { icon: LucideIcon; view: (props: { app: PageApp }) => ReactNode };
+type Page = {
+  icon: LucideIcon;
+  view: (props: {
+    app: PageApp;
+    documentPath?: string;
+    active?: boolean;
+    fileFilter?: string;
+    onFileFilterChange?: (value: string) => void;
+  }) => ReactNode;
+  openPgn?: (path: string, app: PageApp) => void;
+};
 
 /** The game on the board as one render of a face sees it. */
 export type Game = {
@@ -86,6 +135,23 @@ export function sameBoardPlace(left: BoardPlace, right: BoardPlace) {
   );
 }
 
+export function acceptsBoardShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing) return false;
+  const { target } = event;
+  if (target instanceof HTMLElement && target !== document.body) {
+    if (target.isContentEditable || target.closest("input, textarea, select"))
+      return false;
+    if (
+      !target.matches("main[data-game]") &&
+      !target.closest(
+        'section[aria-label="Board"], section[aria-label="Notation"]',
+      )
+    )
+      return false;
+  }
+  return !document.querySelector('dialog[open], [role="menu"], :popover-open');
+}
+
 /** The key of Save. It works in a field too, so a field sends its text before the save. */
 export function isSaveKey({
   key,
@@ -95,9 +161,24 @@ export function isSaveKey({
   return ctrlKey && !shiftKey && key.toLowerCase() === "s";
 }
 
+/** A position in the ordered result that opened this board. Positions start at one. */
+export type GameSequence = {
+  position: number;
+  total: number;
+  open(position: number): Promise<{ game: number; picture: GamePicture }>;
+};
+
 export type App = {
   /** Puts a game that Rust opened on a board and shows that board. */
-  openOnBoard(opened: { game: number; picture: GamePicture }): void;
+  openOnBoard(opened: {
+    game: number;
+    picture: GamePicture;
+    sequence?: GameSequence;
+    /** The reference face that should seed the comparison on the new board. */
+    source?: object;
+    /** Do not interrupt a field the player started editing while this game was loading. */
+    background?: boolean;
+  }): void;
   /** Tells a fact to the frame and to every component that hears it. */
   tell<Notice extends keyof Notices>(
     notice: Notice,
@@ -105,10 +186,18 @@ export type App = {
   ): void;
 };
 /** Only a component with a page can show a page, and only its own. */
-export type PageApp = App & { showPage(): void };
+export type PageApp = App & {
+  showPage(): void;
+  openDocument(path: string, title: string, background?: boolean): void;
+  closeDocument(path: string): void;
+  followSelection(): () => boolean;
+  renameDocument(path: string, title: string): void;
+};
 
 /** The facts that cross components. A component never calls another one. */
 export type Notices = {
+  openPgn: { path: string };
+  convertPgn: { path: string };
   /** Games were written into this PGN file. */
   gamesWritten: { path: string };
   /** A game of a file moved in its file or left it. */

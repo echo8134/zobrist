@@ -21,7 +21,7 @@ import { exportOrigin, replyWith } from "./game-export";
 const pictures = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
-const identifier = "io.github.echo8134.zobrist";
+const identifier = "io.github.echo8134.zobrist.nightly";
 const fixtureToken = "fixture-only-grant";
 const env = () => ({ ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port });
 const directory = (work: string) => join(work, "data", identifier);
@@ -33,7 +33,7 @@ async function openBrowser(app: WebdriverIO.Browser, work: string) {
   const connect = app.$("button=Connect");
   await expect(connect).toBeEnabled();
   await connect.click();
-  await expect(app.$("main")).toHaveText(
+  await expect(app.$("main:not([hidden])")).toHaveText(
     expect.stringContaining("Waiting for Lichess in your browser"),
   );
   await app.waitUntil(
@@ -78,10 +78,12 @@ describe("connecting a Lichess account", () => {
         await expect(app.$("h2=Connected accounts")).toBeDisplayed();
         await expect(app.$("main input")).not.toExist();
         await expect(app.$("main summary")).not.toExist();
-        await expect(app.$("main")).toHaveText(
+        await expect(app.$("main:not([hidden])")).toHaveText(
           expect.stringContaining("Planned"),
         );
-        await expect(app.$$("main button")).toBeElementsArrayOfSize(1);
+        await expect(
+          app.$$("main:not([hidden]) button"),
+        ).toBeElementsArrayOfSize(1);
         await capture(app, "user-connected-accounts.png");
         await app.execute(`
         const fetch = window.fetch;
@@ -435,7 +437,7 @@ describe("connecting a Lichess account", () => {
       "User",
       async (app) => {
         await expect(app.$("button=Connect")).toBeDisplayed();
-        await expect(app.$("main")).not.toHaveText(
+        await expect(app.$("main:not([hidden])")).not.toHaveText(
           expect.stringContaining("OldName"),
         );
         const first = await openBrowser(app, work);
@@ -446,7 +448,7 @@ describe("connecting a Lichess account", () => {
         ).toBe(400);
         await expect(app.$("button=Cancel")).toBeDisplayed();
         await fetch(`${callback}?error=access_denied&state=${state}`);
-        await expect(app.$("main")).toHaveText(
+        await expect(app.$("main:not([hidden])")).toHaveText(
           expect.stringContaining("Lichess did not connect the account."),
         );
         const second = await openBrowser(app, work);
@@ -475,7 +477,7 @@ describe("connecting a Lichess account", () => {
         await app.$("main summary").click();
         await app.$("button=Disconnect").click();
         await expect(app.$("button=Connect")).toBeDisplayed();
-        await expect(app.$("main")).toHaveText(
+        await expect(app.$("main:not([hidden])")).toHaveText(
           expect.stringContaining(
             "Removed from this device. To withdraw the access, open Security in your Lichess account.",
           ),

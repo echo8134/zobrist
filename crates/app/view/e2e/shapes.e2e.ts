@@ -2,6 +2,13 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
+import {
+  clickSquare,
+  expectMove,
+  fromMiddleOfBoard,
+  rightClick,
+  showBoardTile,
+} from "./board";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -10,30 +17,15 @@ const screenshots = fileURLToPath(
 const board = () => browser.$("main cg-board");
 const tab = (positionFromLeft: number) =>
   browser.$(
-    `header [role="tablist"] > :nth-child(${positionFromLeft}) [role="tab"]`,
+    `header [role="tablist"] > :nth-child(${positionFromLeft} of :has(> [data-board-tab])) [role="tab"]`,
   );
 /** The whole text of each move in the notation, with its number where it has one. */
 async function writtenMoves() {
   // The test code has no types of the window, so the script is a string and its result has no type.
   const moves: unknown = await browser.execute(`
-    return [...document.querySelectorAll("main aside li")].map((move) => move.textContent);
+    return [...document.querySelectorAll("main section[aria-label=Notation] ol li")].map((move) => move.textContent);
   `);
   return moves as string[];
-}
-
-/** Where the middle of a square lies from the middle of the board, with White at the bottom. */
-async function fromMiddleOfBoard(square: string) {
-  const squareSide = (await board().getSize("width")) / 8;
-  const fromFileA = "abcdefgh".indexOf(square.charAt(0));
-  const fromRank1 = Number(square.charAt(1)) - 1;
-  return {
-    x: (fromFileA - 3.5) * squareSide,
-    y: (3.5 - fromRank1) * squareSide,
-  };
-}
-
-async function clickSquare(square: string) {
-  await board().click(await fromMiddleOfBoard(square));
 }
 
 async function playMove(from: string, to: string) {
@@ -49,8 +41,11 @@ async function playMove(from: string, to: string) {
 // the button goes up.
 const oneFrame = 100;
 
-/** Draws the way a player does: a drag of the right button, or a click of it on one square. */
-async function drawWithRightButton(from: string, to: string = from) {
+async function markSquare(square: string) {
+  await drawWithKeys({ shift: true, alt: false }, square, square, 0);
+}
+
+async function drawWithRightButton(from: string, to: string) {
   const drawing = browser
     .action("pointer")
     .move({ origin: board(), ...(await fromMiddleOfBoard(from)) })
@@ -71,6 +66,8 @@ async function drawWithKeys(
   keys: { shift: boolean; alt: boolean },
   from: string,
   to: string,
+  button: 0 | 2 = 2,
+  beforeRelease?: () => Promise<void>,
 ) {
   const send = (event: string, square: string) =>
     browser.execute(`
@@ -78,7 +75,7 @@ async function drawWithKeys(
       const { x, y, width } = board.getBoundingClientRect();
       const square = "${square}";
       board.dispatchEvent(new MouseEvent("${event}", {
-        bubbles: true, cancelable: true, view: window, button: 2, buttons: 2,
+        bubbles: true, cancelable: true, view: window, button: ${button}, buttons: ${button === 2 ? 2 : 1},
         shiftKey: ${keys.shift}, altKey: ${keys.alt},
         clientX: x + ("abcdefgh".indexOf(square[0]) + 0.5) * (width / 8),
         clientY: y + (8 - Number(square[1]) + 0.5) * (width / 8),
@@ -87,6 +84,7 @@ async function drawWithKeys(
   await send("mousedown", from);
   await send("mousemove", to);
   await browser.pause(oneFrame);
+  await beforeRelease?.();
   await send("mouseup", to);
 }
 
@@ -133,17 +131,43 @@ describe("the shapes on the board", () => {
     await playMove("e2", "e4");
   });
 
-  it("draws an arrow with a drag of the right button and marks a square with a click", async () => {
+  it("draws with right drag and Shift-click, and flips from a marked square without changing the drawing", async () => {
     await expectShapes([]);
 
     await drawWithRightButton("g1", "f3");
     await expectShapes(["green g1-f3"]);
 
-    await drawWithRightButton("d4");
+    await markSquare("d4");
+    await expectShapes(["green d4", "green g1-f3"]);
+    await rightClick(board(), await fromMiddleOfBoard("d4"));
+    const menu = browser.$('[role="menu"][aria-label="Board tools"]');
+    expect(await menu.$$("button").map((item) => item.getText())).toEqual([
+      "Flip board",
+      "Board appearance…",
+      "Clear drawings",
+      "Close tile",
+    ]);
+    await menu.$("button=Flip board").click();
+    await expect(menu).not.toExist();
+    await expect(browser.$("main .orientation-black cg-board")).toBeDisplayed();
+    await rightClick(board());
+    await menu.$("button=Flip board").click();
+    await expect(browser.$("main .orientation-white cg-board")).toBeDisplayed();
+    await expectShapes(["green d4", "green g1-f3"]);
+    await markSquare("d4");
+    await expectShapes(["green g1-f3"]);
+    await markSquare("d4");
     await expectShapes(["green d4", "green g1-f3"]);
   });
 
   it("draws in red with Shift, in blue with Alt, and in yellow with both", async () => {
+    await drawWithKeys({ shift: true, alt: false }, "a3", "a3");
+    await expectShapes(["green d4", "green g1-f3", "red a3"]);
+    await expect(
+      browser.$('[role="menu"][aria-label="Board tools"]'),
+    ).not.toExist();
+    await drawWithKeys({ shift: true, alt: false }, "a3", "a3");
+    await expectShapes(["green d4", "green g1-f3"]);
     await drawWithKeys({ shift: true, alt: false }, "d1", "h5");
     await expectShapes(["green d4", "green g1-f3", "red d1-h5"]);
 
@@ -167,6 +191,34 @@ describe("the shapes on the board", () => {
 
   it("writes no text for the shapes into the notation", async () => {
     expect(await writtenMoves()).toEqual(["1.e4"]);
+  });
+
+  it("keeps drawings on piece clicks and can clear and restore all of them at once", async () => {
+    const drawings = [
+      "blue b1-c3",
+      "green d4",
+      "green g1-f3",
+      "red d1-h5",
+      "yellow a2-a4",
+    ];
+    await clickSquare("e4");
+    await expectShapes(drawings);
+    await clickSquare("e7");
+    await expectShapes(drawings);
+
+    const menu = browser.$('[role="menu"][aria-label="Board tools"]');
+    await rightClick(board());
+    await menu.$("button=Clear drawings").click();
+    await expectShapes([]);
+    await rightClick(board());
+    expect(await menu.$$("button").map((item) => item.getText())).toEqual([
+      "Flip board",
+      "Board appearance…",
+      "Close tile",
+    ]);
+    await browser.keys("Escape");
+    await browser.keys(["Control", "z"]);
+    await expectShapes(drawings);
   });
 
   it("draws the shapes of the picture that Rust answered when the tab is shown again", async () => {
@@ -193,7 +245,7 @@ describe("the shapes on the board", () => {
   });
 
   it("shows no shape at the place behind a move", async () => {
-    await drawWithRightButton("d4");
+    await markSquare("d4");
     await expectShapes(["green d4"]);
 
     await playMove("e7", "e5");
@@ -224,8 +276,32 @@ describe("the shapes on the board", () => {
     await expectShapes(["green g1-f3"]);
   });
 
+  it("cancels a drawing when the position changes before release", async () => {
+    await drawWithKeys(
+      { shift: false, alt: false },
+      "e7",
+      "e5",
+      2,
+      async () => {
+        await browser.keys("ArrowRight");
+        await expectMove(browser, "e5");
+      },
+    );
+    await browser.keys("ArrowLeft");
+    await expectMove(browser, "e4");
+    await expectShapes(["green g1-f3"]);
+    await browser.keys("ArrowRight");
+    await expectMove(browser, "e5");
+    await expectShapes([]);
+    await browser.keys("ArrowLeft");
+    await expectMove(browser, "e4");
+  });
+
   it("keeps the shapes of a move beside a comment, and the notation shows the comment only", async () => {
-    const commentField = browser.$("main aside").$("aria/Comment");
+    await showBoardTile("Comments");
+    const commentField = browser
+      .$("main section[aria-label=Comments]")
+      .$("aria/Comment");
     await commentField.click();
     await commentField.setValue("Develops the knight");
     await browser.keys(["Control", "Enter"]);

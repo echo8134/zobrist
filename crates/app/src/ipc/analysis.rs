@@ -100,6 +100,10 @@ pub struct AnalysisSnapshot {
 enum AnalysisState {
     Stopped,
     Searching {
+        name: String,
+        depth: Option<u32>,
+        #[ts(type = "number | null")]
+        nodes_per_second: Option<u64>,
         line_count: u8,
         maximum_lines: u8,
         lines: Vec<AnalysisLine>,
@@ -258,16 +262,19 @@ impl AnalysisRequest {
                 open.editor.position().clone(),
             )
         });
-        let Some((owner, revision, place, command, position)) = target else {
-            return Ok(Response::Analysis {
+        let response = |revision, place, state| {
+            Ok(Response::Analysis {
                 snapshot: AnalysisSnapshot {
                     game,
-                    place: Vec::new(),
-                    revision: 0,
+                    place,
+                    revision,
                     generation,
-                    state: AnalysisState::Stopped,
+                    state,
                 },
-            });
+            })
+        };
+        let Some((owner, revision, place, command, position)) = target else {
+            return response(0, Vec::new(), AnalysisState::Stopped);
         };
         let state = spawn_blocking(move || {
             let mut analysis = owner
@@ -279,8 +286,14 @@ impl AnalysisRequest {
                     analysis.run = None;
                     analysis.run = Some(
                         default_program(&directory)
-                            .and_then(|path| {
-                                Engine::start(&path, revision, command.clone(), line_count)
+                            .and_then(|(path, values)| {
+                                Engine::start_with_options(
+                                    &path,
+                                    revision,
+                                    command.clone(),
+                                    line_count,
+                                    values,
+                                )
                             })
                             .map_err(|error| error.to_string()),
                     );
@@ -302,18 +315,18 @@ impl AnalysisRequest {
                 Some(Ok(engine)) => {
                     engine.set_search(revision, command, line_count);
                     match engine.snapshot() {
+                        Ok(snapshot) if snapshot.revision != revision => AnalysisState::Stopped,
                         Ok(snapshot) => AnalysisState::Searching {
+                            name: snapshot.name,
+                            depth: snapshot.depth,
+                            nodes_per_second: snapshot.nodes_per_second,
                             line_count: snapshot.line_count.into(),
                             maximum_lines: snapshot.maximum_lines.into(),
-                            lines: if snapshot.revision == revision {
-                                snapshot
-                                    .lines
-                                    .into_iter()
-                                    .filter_map(|line| AnalysisLine::at(line, &position))
-                                    .collect()
-                            } else {
-                                Vec::new()
-                            },
+                            lines: snapshot
+                                .lines
+                                .into_iter()
+                                .filter_map(|line| AnalysisLine::at(line, &position))
+                                .collect(),
                         },
                         Err(message) => {
                             analysis.run = Some(Err(message.clone()));
@@ -324,15 +337,7 @@ impl AnalysisRequest {
             }
         })
         .await?;
-        Ok(Response::Analysis {
-            snapshot: AnalysisSnapshot {
-                game,
-                place,
-                revision,
-                generation,
-                state,
-            },
-        })
+        response(revision, place, state)
     }
 }
 
@@ -405,8 +410,18 @@ impl SharedGames {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        fs, io,
+        path::Path,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use serde_json::json;
+    use tauri::async_runtime::block_on;
+
     use super::*;
-    use crate::ipc::{Games, Request};
+    use crate::ipc::{EngineAction, Games, PgnExport, Request};
 
     #[test]
     fn analysis_requests_refuse_counts_outside_one_to_five() {
@@ -417,25 +432,274 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    fn register_engine(directory: &Path) -> io::Result<PathBuf> {
+        fs::create_dir_all(directory)?;
+        #[cfg(unix)]
+        let program = {
+            use std::os::unix::fs::PermissionsExt as _;
+            let program = directory.join("test-uci");
+            fs::write(
+                &program,
+                include_str!("../../view/e2e/analysis-engine.sh").replace(
+                    "echo uciok",
+                    "echo 'option name Threads type spin default 1 min 1 max 8'; echo uciok",
+                ),
+            )?;
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
+            program
+        };
+        #[cfg(windows)]
+        let program = {
+            let program = directory.join("test-uci.cmd");
+            fs::write(
+                &program,
+                concat!(
+                    "@powershell.exe -NoProfile -NonInteractive -Command \"",
+                    "while ($line = [Console]::ReadLine()) { ",
+                    "[IO.File]::AppendAllText('%~f0.commands', $line + [Environment]::NewLine); ",
+                    "switch ($line) { ",
+                    "'uci' { 'id name Engine A'; 'id author A Team'; ",
+                    "'option name MultiPV type spin default 1 min 1 max 5'; ",
+                    "'option name Threads type spin default 1 min 1 max 8'; 'uciok' } ",
+                    "'isready' { 'readyok' } ",
+                    "'go infinite' { ",
+                    "'info depth 30 multipv 1 score cp 34 nps 7555000 pv e2e4 e7e5'; ",
+                    "'info multipv 2 score cp 12 pv d2d4 d7d5'; ",
+                    "'info multipv 3 score cp 10 pv g1f3' } ",
+                    "'quit' { exit } } }\"\r\n"
+                ),
+            )?;
+            program
+        };
+        EngineAction::Register {
+            path: program.clone(),
+        }
+        .apply(directory)?;
+        Ok(program)
+    }
+
+    #[test]
+    fn an_installed_engine_runs_only_the_requested_uci_check_after_the_source_is_gone()
+    -> io::Result<()> {
+        let work =
+            std::env::temp_dir().join(format!("zobrist-engine-install-{}", std::process::id()));
+        let source = work.join("source");
+        let data = work.join("data");
+        let program = register_engine(&source)?;
+        let original = fs::read(&program)?;
+        assert_eq!(
+            default_program(&source)?,
+            (program.canonicalize()?, std::collections::BTreeMap::new())
+        );
+        let entries = EngineAction::Install {
+            path: program.clone(),
+        }
+        .apply(&data)?;
+        let (copy, values) = default_program(&data)?;
+        assert_eq!(values.len(), 0);
+        assert_eq!(
+            copy,
+            data.join("engines")
+                .canonicalize()?
+                .join(program.file_name().unwrap())
+        );
+        assert_eq!(fs::read(&program)?, original);
+        assert_eq!(fs::read(&copy)?, original);
+        assert_eq!(serde_json::to_value(&entries)?[0]["installed"], true);
+        assert_eq!(EngineAction::List.apply(&data)?, entries);
+        let log = copy.with_file_name(format!(
+            "{}.commands",
+            copy.file_name().unwrap().to_string_lossy()
+        ));
+        assert!(!log.exists());
+        fs::remove_file(program)?;
+        let tested = EngineAction::Test { path: copy.clone() }.apply(&data)?;
+        assert_eq!(
+            serde_json::to_value(tested)?[0]["test"],
+            json!({
+                "type":"Ready", "name":"Engine A", "author":"A Team"
+            })
+        );
+        assert_eq!(
+            fs::read_to_string(log)?.lines().collect::<Vec<_>>(),
+            ["uci", "isready", "quit"]
+        );
+        assert_eq!(EngineAction::List.apply(&data)?, entries);
+        EngineAction::Remove { path: copy.clone() }.apply(&data)?;
+        assert_eq!(fs::read(copy)?, original);
+        fs::remove_dir_all(work)
+    }
+
+    #[test]
+    fn settings_are_validated_and_reset_for_each_registered_path() -> io::Result<()> {
+        let work =
+            std::env::temp_dir().join(format!("zobrist-engine-options-{}", std::process::id()));
+        let first = register_engine(&work)?.canonicalize()?;
+        let second = register_engine(&work.join("other"))?.canonicalize()?;
+        EngineAction::Register {
+            path: second.clone(),
+        }
+        .apply(&work)?;
+        let inventory = fs::read(work.join("engines.json"))?;
+        let catalog = work.join("engine-settings.json");
+        let apply = |request| -> io::Result<serde_json::Value> {
+            let action: EngineAction = serde_json::from_value(request)?;
+            Ok(serde_json::to_value(action.apply(&work)?)?)
+        };
+        let settings = || apply(json!({"type":"Settings", "path":first}));
+        let save = |path: &Path, values| {
+            apply(json!({"type":"SaveSettings", "path":path, "values":values}))
+        };
+        let initial = settings()?;
+        assert_eq!(
+            initial[0]["settings"][0],
+            json!({
+                "name":"Threads", "kind":"spin", "initial":"1", "value":"1",
+                "min":1, "max":8, "managed":null, "choices":[]
+            })
+        );
+        assert!(initial[0]["settings"][1]["managed"].is_string());
+        assert!(initial[1].get("settings").is_none());
+        assert!(!catalog.exists());
+        let updated = save(&first, json!({"threads":"3"}))?;
+        assert_eq!(updated[0]["settings"][0]["value"], "3");
+        save(&second, json!({"Threads":"4"}))?;
+        assert_eq!(settings()?, updated);
+        let saved = fs::read(&catalog)?;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&saved)?,
+            json!({
+                first.to_str().unwrap(): {"Threads":"3"}, second.to_str().unwrap(): {"Threads":"4"}
+            })
+        );
+        for invalid in [json!({"Threads":"9"}), json!({"MultiPV":"2"})] {
+            assert!(save(&first, invalid).is_err());
+            assert_eq!(fs::read(&catalog)?, saved);
+        }
+        let blocked = catalog.with_extension("tmp");
+        fs::create_dir(&blocked)?;
+        assert!(save(&first, json!({"Threads":"5"})).is_err());
+        assert_eq!(fs::read(&catalog)?, saved);
+        fs::remove_dir(&blocked)?;
+        assert_eq!(save(&first, json!({}))?, initial);
+        EngineAction::SetDefault {
+            path: second.clone(),
+        }
+        .apply(&work)?;
+        assert_eq!(default_program(&work)?.1["Threads"], "4");
+        save(&second, json!({"Threads":"1"}))?;
+        assert_eq!(fs::read(&catalog)?, b"{}");
+        fs::remove_file(&second)?;
+        assert!(save(&second, json!({"Threads":"5"})).is_err());
+        assert_eq!(fs::read(&catalog)?, b"{}");
+        EngineAction::SetDefault { path: first }.apply(&work)?;
+        assert_eq!(fs::read(work.join("engines.json"))?, inventory);
+        fs::remove_dir_all(work)
+    }
+
+    #[test]
+    fn the_registered_engine_reports_its_search_and_adds_the_displayed_branch() -> io::Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("zobrist-engine-report-{}", std::process::id()));
+        let program = register_engine(&directory)?.canonicalize()?;
+        let action: EngineAction = serde_json::from_value(json!({
+            "type":"SaveSettings", "path":program, "values":{"Threads":"2"}
+        }))?;
+        action.apply(&directory)?;
+        let log = program.with_file_name(format!(
+            "{}.commands",
+            program.file_name().unwrap().to_string_lossy()
+        ));
+        fs::remove_file(&log)?;
+        let games = SharedGames::default();
+        let edit = |request| block_on(games.answer(request)).map_err(io::Error::other);
+        let Response::OpenPgnText {
+            opened: Some(opened),
+        } = edit(Request::OpenPgnText {
+            text: "1. e4 e5 *".into(),
+        })?
+        else {
+            unreachable!()
+        };
+        let game = opened.game;
+        let ask = |value| -> io::Result<Response> {
+            let request: AnalysisRequest = serde_json::from_value(value)?;
+            block_on(request.answer(&games, directory.clone())).map_err(io::Error::other)
+        };
+        let poll = |action: &str| {
+            ask(json!({"type":"Analysis", "game":game,
+            "generation":1, "action":action, "line_count":3}))
+        };
+        poll("Start")?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let moves = loop {
+            let Response::Analysis { snapshot } = poll("Status")? else {
+                unreachable!()
+            };
+            let AnalysisState::Searching {
+                name,
+                depth,
+                nodes_per_second,
+                lines,
+                ..
+            } = snapshot.state
+            else {
+                unreachable!("Unexpected analysis state: {:?}", snapshot.state);
+            };
+            if lines.len() == 3 {
+                assert_eq!(name, "Engine A");
+                assert_eq!(depth, Some(30));
+                assert_eq!(nodes_per_second, Some(7_555_000));
+                assert_eq!(lines[1].evaluation, "+0.12");
+                assert_eq!(lines[1].notation, "1. d4 d5");
+                break lines[1].moves.clone();
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        };
+        let add = json!({"type":"AddEngineVariation", "game":game, "revision":0,
+            "generation":1, "place":[], "moves":moves});
+        let commands = fs::read_to_string(log)?;
+        let before_ready = commands.split_once("isready").unwrap().0;
+        assert!(
+            before_ready
+                .lines()
+                .any(|line| line == "setoption name Threads value 2")
+        );
+        assert!(
+            commands
+                .lines()
+                .any(|line| line == "setoption name MultiPV value 3")
+        );
+        assert!(matches!(
+            ask(add.clone())?,
+            Response::AddEngineVariation {
+                answer: VariationAnswer::Added { .. }
+            }
+        ));
+        assert_eq!(
+            edit(Request::GamePgn { game })?,
+            Response::GamePgn(PgnExport::Text {
+                text: Some("1. e4 (1. d4 d5) 1... e5 *\n".into())
+            })
+        );
+        poll("Stop")?;
+        assert_eq!(
+            ask(add)?,
+            Response::AddEngineVariation {
+                answer: VariationAnswer::Refused
+            }
+        );
+        edit(Request::CloseGame { game })?;
+        fs::remove_dir_all(directory)
+    }
+
     #[test]
     fn a_late_illegal_move_in_a_current_search_preserves_the_game_and_its_history()
     -> std::io::Result<()> {
-        use crate::ipc::EngineAction;
-        use serde_json::json;
-        use std::{fs, io, os::unix::fs::PermissionsExt as _};
-        use tauri::async_runtime::block_on;
-
         let directory =
             std::env::temp_dir().join(format!("zobrist-engine-variation-{}", std::process::id()));
-        fs::create_dir_all(&directory)?;
-        let program = directory.join("test-uci");
-        fs::write(
-            &program,
-            include_bytes!("../../view/e2e/analysis-engine.sh"),
-        )?;
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
-        EngineAction::Register { path: program }.apply(&directory)?;
+        register_engine(&directory)?;
 
         let games = SharedGames::default();
         let ask = |value| -> io::Result<Response> {

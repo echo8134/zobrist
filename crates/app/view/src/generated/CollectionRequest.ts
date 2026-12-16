@@ -17,7 +17,19 @@ choice: PickerChoice,
 /**
  * The selected folder, when choosing a new file.
  */
-folder: string | null, } | { "type": "PickDatabasePath" } | { "type": "PickNewDatabasePath" } | { "type": "GetFileCollection" } | { "type": "RecoverFileCollection" } | { "type": "GetRecentFiles" } | { "type": "OpenListedPgnFile", 
+folder: string | null, } | { "type": "PickCollectionFile" } | { "type": "PickDatabasePath" } | { "type": "PickDatabaseSource" } | { "type": "PollDatabaseImport", 
+/**
+ * The pending collection's path.
+ */
+destination: string, } | { "type": "CancelDatabaseImport", 
+/**
+ * The pending collection's path.
+ */
+destination: string, } | { "type": "PickChessBaseSource" } | { "type": "CancelChessBaseImport", 
+/**
+ * Destination of the conversion shown in this dialog.
+ */
+destination: string, } | { "type": "PickNewDatabasePath" } | { "type": "GetFileCollection" } | { "type": "RecoverFileCollection" } | { "type": "GetRecentFiles" } | { "type": "OpenListedPgnFile", 
 /**
  * The absolute path of the selected file.
  */

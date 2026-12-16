@@ -2,25 +2,19 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
-import { boardMenuEntry } from "./board";
+import { boardMenuEntry, clickSquare } from "./board";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
 
 const board = () => browser.$("main cg-board");
-const tool = (name: string) => browser.$("main aside").$(`aria/${name}`);
-
-async function clickSquare(square: string) {
-  const squareSide = (await board().getSize("width")) / 8;
-  await board().click({
-    x: ("abcdefgh".indexOf(square.charAt(0)) - 3.5) * squareSide,
-    y: (4.5 - Number(square.charAt(1))) * squareSide,
-  });
-}
+const tool = (name: string) =>
+  browser.$("main section[aria-label=Notation]").$(`aria/${name}`);
 
 async function playMoves(moves: string) {
-  const writtenMoves = () => browser.$$("main aside li").length;
+  const writtenMoves = () =>
+    browser.$$("main section[aria-label=Notation] ol li").length;
   let expectedMoves = await writtenMoves();
   for (const move of moves.split(" ")) {
     await clickSquare(move.slice(0, 2));
@@ -45,7 +39,7 @@ const allTools = [
 
 const seen = () =>
   browser.execute(`
-    const texts = document.createTreeWalker(document.querySelector("main aside ol"), NodeFilter.SHOW_TEXT);
+    const texts = document.createTreeWalker(document.querySelector("main section[aria-label=Notation] ol"), NodeFilter.SHOW_TEXT);
     const parts = [];
     while (texts.nextNode()) {
       const text = texts.currentNode.textContent;
@@ -54,7 +48,7 @@ const seen = () =>
     }
     return {
       notation: parts.join(" ").replaceAll("( ", "(").replaceAll(" )", ")"),
-      dimTools: [...document.querySelectorAll("main aside > div:first-child button:disabled")].map(
+      dimTools: [...document.querySelectorAll("main section[aria-label=Notation] > div:first-child button:disabled")].map(
         (button) => button.getAttribute("aria-label"),
       ),
     };
@@ -81,7 +75,7 @@ describe("the tools above the notation", () => {
   it("shows seven dim tools above a new game", async () => {
     expect(
       await browser
-        .$$("main aside > div:first-child button")
+        .$$("main section[aria-label=Notation] > div:first-child button")
         .map((button) => button.getComputedLabel()),
     ).toEqual([...saveTools, ...allTools]);
     expect(await seen()).toEqual({
@@ -249,7 +243,9 @@ describe("the tools above the notation", () => {
     await browser.$("nav").$("aria/Files").click();
     await browser.keys(["Control", "z"]);
     await browser
-      .$('header [role="tablist"] > :nth-child(1) [role="tab"]')
+      .$(
+        'header [role="tablist"] > :nth-child(1 of :has(> [data-board-tab])) [role="tab"]',
+      )
       .click();
 
     await expectSoon(seen, {
@@ -259,9 +255,9 @@ describe("the tools above the notation", () => {
   });
 
   it("lays out the row of buttons", async () => {
-    const row = browser.$("main aside > div");
-    expect(await row.getSize()).toEqual({ width: 320 - 1, height: 40 });
-    expect(await row.getLocation()).toEqual({ x: 1280 - 320 + 1, y: 40 + 40 });
+    const row = browser.$("main section[aria-label=Notation] > div");
+    expect(await row.getSize()).toEqual({ width: 569, height: 39 });
+    expect(await row.getLocation()).toEqual({ x: 705, y: 86 });
     const left = async (name: string) => tool(name).getLocation("x");
     expect({
       undo: await left("Undo"),
@@ -271,11 +267,11 @@ describe("the tools above the notation", () => {
       deleteTheRest: await left("Delete the rest"),
     }).toEqual({
       // The two save buttons and the gap behind them stand before Undo.
-      undo: 960 + 1 + 8 + 2 * 32 + 2 + 12,
-      redo: 960 + 1 + 8 + 3 * 32 + 2 * 2 + 12,
-      promote: 960 + 1 + 8 + 4 * 32 + 2 * 2 + 2 * 12,
-      deleteVariation: 960 + 1 + 8 + 5 * 32 + 3 * 2 + 2 * 12,
-      deleteTheRest: 960 + 1 + 8 + 6 * 32 + 4 * 2 + 2 * 12,
+      undo: 705 + 8 + 2 * 28 + 2 + 8,
+      redo: 705 + 8 + 3 * 28 + 2 * 2 + 8,
+      promote: 705 + 8 + 4 * 28 + 2 * 2 + 2 * 8,
+      deleteVariation: 705 + 8 + 5 * 28 + 3 * 2 + 2 * 8,
+      deleteTheRest: 705 + 8 + 6 * 28 + 4 * 2 + 2 * 8,
     });
   });
 });

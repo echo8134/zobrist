@@ -1,5 +1,6 @@
 .area {
   grid-area: area;
+  container: page / inline-size;
   overflow: auto;
   padding: var(--area-padding);
 }
@@ -10,18 +11,228 @@
   font-weight: var(--heading-weight);
 }
 
+.quick {
+  margin-top: calc(-1 * var(--heading-size) * 1.2);
+  margin-bottom: var(--collection-inset);
+  max-width: calc(2 * var(--user-content-width) + var(--collection-gap));
+}
+.quick summary {
+  margin-left: auto;
+  width: fit-content;
+  line-height: calc(var(--heading-size) * 1.2);
+  color: var(--analysis-accent);
+  cursor: pointer;
+}
+.quick[open] {
+  padding-bottom: var(--collection-inset);
+  border-bottom: 1px solid var(--list-line-color);
+}
+@container page (width < 300px) {
+  .quick {
+    margin-top: var(--files-toolbar-gap);
+  }
+  .quick summary {
+    margin-left: 0;
+  }
+}
 .versionLine {
   margin: var(--version-line-gap) 0 0;
   color: var(--version-line-color);
 }
 
-.gameLink {
-  width: var(--game-link-width);
-  height: var(--field-height);
-  padding: var(--field-padding);
-  border: 1px solid var(--field-line-color);
-  border-radius: var(--field-corner-radius);
-  background-color: var(--background-color);
+.home {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--collection-gap);
+  max-width: calc(2 * var(--user-content-width) + var(--collection-gap));
+  margin-top: var(--collection-gap);
+}
+
+.home h2 {
+  margin: 0;
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.linkForm form {
+  position: relative;
+  align-items: center;
+  margin-top: var(--collection-inset);
+}
+
+.linkForm svg {
+  position: absolute;
+  left: var(--files-toolbar-gap);
+  pointer-events: none;
+}
+
+.linkForm button {
+  flex: none;
+}
+
+.linkForm svg,
+.home li svg {
+  flex: none;
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  color: var(--file-line-color);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.home fieldset {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--files-toolbar-gap);
+  min-width: 0;
+  margin: var(--collection-inset) 0 0;
+  padding: 0;
+  border: none;
+}
+
+.home fieldset button {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--user-row-gap);
+  padding: var(--collection-inset);
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--user-icon-radius);
+  background-color: var(--button-background-color);
   color: inherit;
   font: inherit;
+  font-weight: var(--heading-weight);
+  text-align: left;
+  cursor: pointer;
+}
+
+.home fieldset svg {
+  width: var(--user-glyph-size);
+  height: var(--user-glyph-size);
+  color: var(--analysis-accent);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.home fieldset button:hover,
+.home fieldset button:focus-visible {
+  border-color: var(--analysis-accent);
+  background: var(--analysis-tint);
+}
+
+.home section {
+  margin-top: var(--user-section-gap);
+}
+
+.home ol {
+  margin: var(--collection-inset) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--list-line-color);
+  list-style: none;
+}
+
+.home li {
+  border-bottom: 1px solid var(--list-line-color);
+}
+
+.home li button {
+  display: flex;
+  align-items: center;
+  gap: var(--user-row-gap);
+  width: 100%;
+  min-height: var(--user-row-height);
+  padding: var(--user-row-padding);
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.home li button:hover,
+.home li button:focus-visible {
+  background: var(--top-bar-background-color);
+}
+
+.home li svg:last-child {
+  margin-left: auto;
+}
+
+.home li :is(button:hover, button:focus-visible) svg {
+  color: var(--analysis-accent);
+}
+
+.home li div {
+  overflow-wrap: anywhere;
+  font-weight: var(--analysis-main-weight);
+}
+
+.boards small {
+  display: block;
+  margin-top: var(--user-caption-gap);
+  color: var(--file-line-color);
+  font-weight: var(--list-head-weight);
+  font-size: var(--analysis-subtitle-size);
+}
+
+.boardNumber {
+  min-width: var(--icon-button-icon-size);
+  color: var(--file-line-color);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.unsaved {
+  margin-left: var(--files-toolbar-gap);
+  color: var(--analysis-accent);
+  font-size: var(--analysis-subtitle-size);
+}
+
+.gameLink {
+  flex: 1;
+  min-width: 0;
+  height: var(--field-height);
+  padding: var(--field-padding);
+  padding-left: var(--icon-button-width);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background-color: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+}
+
+.pasteForm textarea {
+  display: block;
+  width: 100%;
+  min-height: var(--tablebase-list-height);
+  margin-top: var(--collection-inset);
+  padding: var(--user-row-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background-color: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.gameLink::placeholder,
+.pasteForm textarea::placeholder {
+  color: var(--file-line-color);
+}
+
+@container page (width < 870px) {
+  .home {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container page (width < 425px) {
+  .home fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .home fieldset button {
+    display: flex;
+    align-items: center;
+    padding: var(--user-row-padding);
+  }
 }

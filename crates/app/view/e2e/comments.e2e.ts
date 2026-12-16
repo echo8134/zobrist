@@ -2,28 +2,23 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
-import { showBoardPane } from "./board";
+import { clickSquare, showBoardTile } from "./board";
+import { expectTiles } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
 
 const board = () => browser.$("main cg-board");
-const inNotationArea = (name: string) =>
-  browser.$("main aside").$(`aria/${name}`);
-const commentField = () => inNotationArea("Comment");
-const symbolButtons = "main aside textarea ~ div button[aria-pressed]";
-
-async function clickSquare(square: string) {
-  const squareSide = (await board().getSize("width")) / 8;
-  await board().click({
-    x: ("abcdefgh".indexOf(square.charAt(0)) - 3.5) * squareSide,
-    y: (4.5 - Number(square.charAt(1))) * squareSide,
-  });
-}
+const inComments = (name: string) =>
+  browser.$("main section[aria-label=Comments]").$(`aria/${name}`);
+const commentField = () => inComments("Comment");
+const symbolButtons =
+  "main section[aria-label=Comments] textarea ~ div button[aria-pressed]";
 
 async function playMoves(moves: string) {
-  const writtenMoves = () => browser.$$("main aside li").length;
+  const writtenMoves = () =>
+    browser.$$("main section[aria-label=Notation] ol li").length;
   let expectedMoves = await writtenMoves();
   for (const move of moves.split(" ")) {
     await clickSquare(move.slice(0, 2));
@@ -38,7 +33,7 @@ async function playMoves(moves: string) {
 
 const seen = () =>
   browser.execute(`
-    const texts = document.createTreeWalker(document.querySelector("main aside ol"), NodeFilter.SHOW_TEXT);
+    const texts = document.createTreeWalker(document.querySelector("main section[aria-label=Notation] ol"), NodeFilter.SHOW_TEXT);
     const parts = [];
     while (texts.nextNode()) {
       const text = texts.currentNode.textContent;
@@ -48,7 +43,7 @@ const seen = () =>
     const symbolButtons = [...document.querySelectorAll("${symbolButtons}")];
     return {
       notation: parts.join(" ").replaceAll("( ", "(").replaceAll(" )", ")"),
-      field: document.querySelector("main aside textarea").value,
+      field: document.querySelector("main section[aria-label=Comments] textarea").value,
       setSymbols: symbolButtons
         .filter((button) => button.getAttribute("aria-pressed") === "true")
         .map((button) => button.textContent),
@@ -71,6 +66,7 @@ describe("the comments and the symbols of a game", () => {
     await browser.switchToWindow("main");
     mkdirSync(screenshots, { recursive: true });
     await browser.$("header").$("aria/New board").click();
+    await showBoardTile("Comments");
     await expect(board()).toExist();
     await playMoves("e2e4 e7e5");
   });
@@ -115,13 +111,16 @@ describe("the comments and the symbols of a game", () => {
     });
     expect(
       await browser.execute(
-        `return getComputedStyle([...document.querySelectorAll("main aside li > span")].find((written) => written.textContent === "Open game")).color`,
+        `return getComputedStyle([...document.querySelectorAll("main section[aria-label=Notation] ol li > span")].find((written) => written.textContent === "Open game")).color`,
       ),
-    ).toBe("rgb(63, 122, 86)");
+    ).toBe("rgb(158, 201, 187)");
   });
 
   it("shows the comment of the current place in the field and takes a comment with Ctrl+Enter", async () => {
-    await inNotationArea("e4").click();
+    await browser
+      .$("main section[aria-label=Notation] ol")
+      .$("button=e4")
+      .click();
     await expectSoon(seen, {
       notation: "1. [e4] e5 Open game",
       field: "",
@@ -156,7 +155,7 @@ describe("the comments and the symbols of a game", () => {
   it("keeps what the player types while Rust answers the comment before", async () => {
     // The text grows in the same moment in which Ctrl+Enter sends it, before Rust can answer.
     await browser.execute(`
-      const field = document.querySelector("main aside textarea");
+      const field = document.querySelector("main section[aria-label=Comments] textarea");
       field.value = "Best by test,";
       field.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
@@ -206,7 +205,7 @@ describe("the comments and the symbols of a game", () => {
   });
 
   it("sets a symbol of the move with a click and takes it away with a second click", async () => {
-    await inNotationArea("Good move").click();
+    await inComments("Good move").click();
     await expectSoon(seen, {
       notation: "1. [e4!] Best by test 1... e5 Open game",
       field: "Best by test",
@@ -214,7 +213,7 @@ describe("the comments and the symbols of a game", () => {
       dimSymbols: 0,
     });
 
-    await inNotationArea("Blunder").click();
+    await inComments("Blunder").click();
     await expectSoon(seen, {
       notation: "1. [e4??] Best by test 1... e5 Open game",
       field: "Best by test",
@@ -222,7 +221,7 @@ describe("the comments and the symbols of a game", () => {
       dimSymbols: 0,
     });
 
-    await inNotationArea("Blunder").click();
+    await inComments("Blunder").click();
     await expectSoon(seen, {
       notation: "1. [e4] Best by test 1... e5 Open game",
       field: "Best by test",
@@ -232,9 +231,12 @@ describe("the comments and the symbols of a game", () => {
   });
 
   it("sets a symbol of the move and a symbol of the position at one move", async () => {
-    await inNotationArea("e5").click();
-    await inNotationArea("Dubious move").click();
-    await inNotationArea("White is slightly better").click();
+    await browser
+      .$("main section[aria-label=Notation] ol")
+      .$("button=e5")
+      .click();
+    await inComments("Dubious move").click();
+    await inComments("White is slightly better").click();
 
     await expectSoon(seen, {
       notation: "1. e4 Best by test 1... [e5?! ⩲] Open game",
@@ -252,7 +254,10 @@ describe("the comments and the symbols of a game", () => {
       height: picture.readUInt32BE(20),
     }).toEqual({ width: 1280, height: 800 });
 
-    await inNotationArea("e4").click();
+    await browser
+      .$("main section[aria-label=Notation] ol")
+      .$("button=e4")
+      .click();
 
     await expectSoon(seen, {
       notation: "1. [e4] Best by test 1... e5?! ⩲ Open game",
@@ -284,7 +289,10 @@ describe("the comments and the symbols of a game", () => {
   });
 
   it("takes a comment away when the field is empty, and Ctrl+Z brings it back", async () => {
-    await inNotationArea("e5?! ⩲").click();
+    await browser
+      .$("main section[aria-label=Notation] ol")
+      .$("button=e5?! ⩲")
+      .click();
     await expectSoon(seen, {
       notation: "A short game 1. e4 Best by test 1... [e5?! ⩲] Open game",
       field: "Open game",
@@ -314,38 +322,26 @@ describe("the comments and the symbols of a game", () => {
     });
   });
 
-  it("lays out the panel below the notation and above the tablebase", async () => {
-    await showBoardPane("Endgame tablebase");
-    const tablebase = browser.$(
-      'main aside > section:last-child[aria-label="Lichess endgame tablebase"]',
-    );
-    const tablebaseTop = await tablebase.getLocation("y");
-    expect(
-      await browser.execute(
-        "return arguments[0].getBoundingClientRect().bottom",
-        await tablebase.getElement(),
-      ),
-    ).toBe(800);
-    expect(await commentField().getSize()).toEqual({
-      width: 320 - 1 - 2 * 16,
-      height: 64,
+  it("keeps the comment field and symbol rows below notation while the tablebase opens under the board", async () => {
+    await showBoardTile("Endgame tablebase");
+    await expectTiles({
+      Board: { x: 214, y: 86, width: 485, height: 576 },
+      "Endgame tablebase": { x: 214, y: 668, width: 485, height: 126 },
+      Notation: { x: 705, y: 86, width: 569, height: 548 },
+      Comments: { x: 705, y: 640, width: 569, height: 154 },
     });
-    expect(await commentField().getLocation()).toEqual({
-      x: 960 + 1 + 16,
-      y: tablebaseTop - 12 - 28 - 8 - 28 - 8 - 64,
+    await expect(commentField()).toHaveSize({
+      width: 569 - 8 - 58,
+      height: 70,
     });
-    const goodMove = inNotationArea("Good move");
+    expect(await commentField().getLocation()).toEqual({ x: 713, y: 648 });
+    const goodMove = inComments("Good move");
     expect(await goodMove.getSize()).toEqual({ width: 28, height: 28 });
-    expect(await goodMove.getLocation()).toEqual({
-      x: 960 + 1 + 16,
-      y: tablebaseTop - 12 - 28 - 8 - 28,
-    });
-    expect(await inNotationArea("Mistake").getLocation("x")).toBe(
-      960 + 1 + 16 + 28 + 2,
-    );
-    expect(await inNotationArea("Equal position").getLocation()).toEqual({
-      x: 960 + 1 + 16,
-      y: tablebaseTop - 12 - 28,
+    expect(await goodMove.getLocation()).toEqual({ x: 713, y: 724 });
+    expect(await inComments("Mistake").getLocation("x")).toBe(713 + 28 + 2);
+    expect(await inComments("Equal position").getLocation()).toEqual({
+      x: 713,
+      y: 758,
     });
   });
 });

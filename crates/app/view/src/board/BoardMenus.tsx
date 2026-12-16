@@ -1,28 +1,24 @@
-import { Redo, Save, SavePlus, Undo } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Plus, Redo, Save, SavePlus, Undo } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { variationTools } from "../controls/moveTools";
 import { answersOnTheirWay, ask } from "../ipc";
 import styles from "./BoardMenus.module.css";
-import type { Faces, Tiles } from "./BoardPage";
+import type { Tiles } from "./BoardPage";
+import { openSetup } from "./positionSetup";
 import {
   type Change,
+  canSave,
   type NotationTool,
   openTab,
   type SaveTool,
   type Tab,
 } from "./tabs";
 
-const {
-  row: menuRow,
-  title,
-  group,
-  copied: status,
-  layout: layoutLine,
-} = styles;
+const { row: menuRow, title, group, copied: status, badge } = styles;
 
 type BoardMenu = {
-  name: "Game" | "Edit" | "View" | "Layout";
+  name: "Game" | "Edit" | "View" | "Layout" | "Add tile";
   entries: MenuEntries;
 };
 
@@ -31,7 +27,7 @@ export function useBoardMenus(
   change: (change: Change) => void,
   useTool: (tool: NotationTool) => void,
   save: (tool: SaveTool) => void,
-  faces: Faces,
+  openAppearance: () => void,
   tiles: Tiles,
 ) {
   const [copied, setCopied] = useState<{ format: "FEN" | "PGN" }>();
@@ -75,44 +71,19 @@ export function useBoardMenus(
     setCopied({ format });
   }
 
-  async function openSetup() {
-    change({
-      type: "setPanel",
-      game,
-      panel: { type: "openingSetup", status: "pending" },
-    });
-    const { draft } = await ask({
-      type: "DescribePosition",
-      input: { type: "Fen", fen: picture.fen },
-    });
-    change({
-      type: "setPanel",
-      game,
-      panel:
-        draft === null
-          ? undefined
-          : {
-              type: "setup",
-              draft: { position: draft, raw: null, tool: null },
-            },
-    });
-  }
   const inMode = panel !== undefined;
-  // Scaffolding for one step. A mode shows the board page of today, because its panel has no
-  // place among the tiles yet.
-  const asTiles = tiles.shown && !inMode;
   const saves = [
     {
       name: "Save",
       shortcut: "Ctrl+S",
       icon: Save,
-      disabled: inMode || !picture.unsaved,
+      disabled: inMode || !canSave(picture, "Save"),
       run: () => save("Save"),
     },
     {
       name: "Save as new game",
       icon: SavePlus,
-      disabled: inMode || (picture.file === null && !picture.unsaved),
+      disabled: inMode || !canSave(picture, "SaveAsNewGame"),
       run: (clickCount = 1) => {
         if (clickCount <= 1) save("SaveAsNewGame");
       },
@@ -140,6 +111,9 @@ export function useBoardMenus(
     disabled: false,
     run: () => change({ type: "turnBoard", game }),
   };
+  const additions: MenuEntries = tiles.view.filter(
+    (entry) => "run" in entry && !entry.checked,
+  );
   const menus: BoardMenu[] = [
     {
       name: "Game",
@@ -173,7 +147,11 @@ export function useBoardMenus(
             }),
         },
         { separator: "position" },
-        { name: "Set up position…", disabled: inMode, run: openSetup },
+        {
+          name: "Set up position…",
+          disabled: inMode,
+          run: () => openSetup(game, picture.fen, change),
+        },
         { separator: "variations" },
         ...variations,
       ],
@@ -182,35 +160,22 @@ export function useBoardMenus(
       name: "View",
       entries: [
         turn,
-        { separator: "panes" },
-        ...(asTiles
-          ? tiles.view
-          : faces.flatMap(({ name, pane }) =>
-              pane
-                ? [
-                    {
-                      name,
-                      checked: pane.checked,
-                      run: pane.toggle,
-                      disabled: inMode,
-                    },
-                  ]
-                : [],
-            )),
+        { name: "Board appearance…", run: openAppearance, disabled: inMode },
         { separator: "tiles" },
-        {
-          name: "Show as tiles",
-          checked: tiles.shown,
-          disabled: inMode,
-          run: tiles.toggle,
-        },
+        ...tiles.view.map((entry) =>
+          inMode && "run" in entry ? { ...entry, disabled: true } : entry,
+        ),
       ],
     },
-    ...(asTiles ? [{ name: "Layout" as const, entries: tiles.layout }] : []),
   ];
+  if (!inMode) {
+    menus.push(
+      { name: "Layout", entries: tiles.layout },
+      { name: "Add tile", entries: additions },
+    );
+  }
   return {
     menus,
-    asTiles,
     turn,
     notation: [saves, history, variations],
     copied: copied?.format,
@@ -222,20 +187,35 @@ export function useBoardMenus(
 export function BoardMenus({
   menus,
   copied,
-  layout,
+  side,
+  navigation,
+  engine,
+  databases,
 }: Pick<ReturnType<typeof useBoardMenus>, "menus" | "copied"> & {
-  /** The layout of the tiles and their number, for the right end of the row. */
-  layout: string | undefined;
+  side: "A" | "B" | undefined;
+  navigation: ReactNode;
+  engine: ReactNode;
+  databases: ReactNode;
 }) {
   const [open, setOpen] = useState<BoardMenu["name"]>();
   const row = useRef<HTMLDivElement>(null);
   return (
     <div className={menuRow} ref={row}>
+      {side && (
+        <span className={badge} aria-hidden="true">
+          {side}
+        </span>
+      )}
       {menus.map(({ name, entries }) => (
-        <div className={group} key={name}>
+        <div
+          className={group}
+          data-add={name === "Add tile" || undefined}
+          key={name}
+        >
           <button
             type="button"
             className={title}
+            aria-label={name}
             aria-haspopup="menu"
             aria-expanded={open === name}
             onClick={() => setOpen(open === name ? undefined : name)}
@@ -243,7 +223,14 @@ export function BoardMenus({
               if (open !== undefined && open !== name) setOpen(name);
             }}
           >
-            {name}
+            {name === "Add tile" ? (
+              <>
+                <Plus aria-hidden="true" />
+                <span>{name}</span>
+              </>
+            ) : (
+              name
+            )}
           </button>
           {open === name && (
             <Menu
@@ -261,8 +248,10 @@ export function BoardMenus({
           )}
         </div>
       ))}
+      {engine}
+      {databases}
+      {navigation}
       <output className={status}>{copied && `Copied ${copied}`}</output>
-      {layout && <output className={layoutLine}>{layout}</output>}
     </div>
   );
 }

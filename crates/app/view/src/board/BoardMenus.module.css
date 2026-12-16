@@ -2,10 +2,25 @@
   grid-column: 1 / -1;
   z-index: 1;
   display: flex;
+  flex: none;
+  min-width: 0;
   align-items: center;
   height: var(--notation-tools-height);
   padding: 0 var(--notation-tools-padding);
   border-bottom: 1px solid var(--notation-tools-line-color);
+}
+
+.badge {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--entry-icon-size);
+  height: var(--entry-icon-size);
+  margin-right: var(--tab-strip-gap);
+  border: 1px solid var(--analysis-line);
+  border-radius: var(--icon-button-corner-radius);
+  font-size: var(--analysis-subtitle-size);
+  font-weight: var(--analysis-heading-weight);
 }
 
 .group {
@@ -27,13 +42,48 @@
   background: var(--current-entry-background-color);
 }
 
+.group[data-add] {
+  order: 1;
+  margin-right: var(--tile-content-margin);
+}
+.group[data-add] > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tab-strip-gap);
+  color: var(--analysis-accent);
+  font-weight: var(--analysis-main-weight);
+}
+.group:where([data-add]) > :where(button) svg {
+  height: var(--close-button-icon-size);
+  width: var(--close-button-icon-size);
+}
+.group[data-add] > div {
+  left: auto;
+  right: 0;
+}
 .copied {
+  flex: none;
   margin-left: auto;
   color: var(--file-line-color);
 }
 
-.layout {
-  margin: 0 var(--tile-status-gap);
-  color: var(--tile-name-color);
-  white-space: nowrap;
+@container workspace (max-width: 720px) {
+  .title {
+    padding-inline: var(--position-button-gap);
+  }
+}
+
+@container workspace (max-width: 570px) {
+  .group[data-add] > button span {
+    display: none;
+  }
+  .row {
+    height: auto;
+    min-height: var(--notation-tools-height);
+    flex-wrap: wrap;
+    padding-inline: var(--tab-strip-gap);
+  }
+  .title {
+    padding-inline: var(--tab-strip-gap);
+  }
 }

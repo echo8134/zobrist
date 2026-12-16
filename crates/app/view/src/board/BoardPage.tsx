@@ -1,17 +1,42 @@
-import { ArrowUpDown, type LucideIcon } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect } from "react";
-import { type App, type Component, isSaveKey } from "../component";
+import {
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  GitFork,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  type AnalysisControl,
+  type App,
+  acceptsBoardShortcut,
+  type Component,
+  type DatabaseControls,
+  isSaveKey,
+  PublishAnalysis,
+} from "../component";
 import { IconButton } from "../controls/IconButton";
-import type { MenuEntries } from "../controls/Menu";
+import { Menu, type MenuEntries } from "../controls/Menu";
 import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
+import { BoardAppearanceDialog } from "./BoardSettings";
 import { GameDataForm } from "./GameDataForm";
 import { NotationTools } from "./NotationTools";
 import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
 import {
+  browseGames,
   type Change,
+  continuations,
   gameOf,
   placeToAskFor,
   refusedSaveLine,
@@ -28,18 +53,110 @@ const {
   boardPart,
   tileBoard,
   boardColumn,
+  withPlayers,
+  playerRow,
+  playerLabel,
+  playerName,
+  rating,
+  stone,
+  toMove,
+  navigation,
+  choices,
+  gameNavigation: gameNavigationClass,
   notationArea,
   setupArea,
   refusedSave,
   openingProblem,
-  keptFace,
 } = styles;
+
+const navigationKeys = [
+  { key: "Home", name: "Starting position", icon: ChevronsLeft },
+  { key: "ArrowLeft", name: "Previous move", icon: ChevronLeft },
+  { key: "ArrowRight", name: "Next move", icon: ChevronRight },
+  { key: "End", name: "End of line", icon: ChevronsRight },
+] as const;
+
+function ContinuationPicker({
+  moves,
+  focused,
+  onChoose,
+}: {
+  moves: ReturnType<typeof continuations>;
+  focused: boolean;
+  onChoose: (place: number[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!focused) return;
+    if (open) {
+      picker.current
+        ?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+        ?.focus();
+      return;
+    }
+    const show = (event: KeyboardEvent) => {
+      if (
+        event.key !== "ArrowDown" ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        !acceptsBoardShortcut(event) ||
+        !picker.current?.getClientRects().length
+      )
+        return;
+      event.preventDefault();
+      setOpen(true);
+    };
+    document.addEventListener("keydown", show);
+    return () => document.removeEventListener("keydown", show);
+  }, [focused, open]);
+  return (
+    <div className={choices} ref={picker}>
+      <button
+        type="button"
+        title="Choose continuation (↓)"
+        aria-label="Choose continuation"
+        aria-keyshortcuts="ArrowDown"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <GitFork aria-hidden="true" />
+      </button>
+      {open && (
+        <Menu
+          name="Continuations"
+          placement={{ titles: picker }}
+          entries={moves.map((move) => {
+            const matches = moves.filter((other) => other.text === move.text);
+            const suffix =
+              matches.length > 1 ? ` (${matches.indexOf(move) + 1})` : "";
+            return {
+              name: `${move.number}${move.side === "white" ? "." : "..."} ${move.text}${suffix}`,
+              disabled: false,
+              run: () => onChoose(move.place),
+            };
+          })}
+          onClose={(reason) => {
+            if (reason === "dismiss")
+              picker.current?.querySelector("button")?.focus();
+            setOpen(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 /** What the board page needs from the frame. */
 export type Boards = {
   change: (change: Change) => void;
   /** The tab as it is now, also before React drew it. */
   now: (game: number) => Tab | undefined;
+  selected: () => number | undefined;
+  protectCopy: (game: number) => boolean;
   /** The PGN file that takes a game without a file. */
   saveTarget: () => string | undefined;
   /** The handle that every face beside the board gets. */
@@ -50,10 +167,8 @@ export type Boards = {
 type Face = {
   name: string;
   beside: NonNullable<Component["beside"]>;
-  pane: { checked: boolean; toggle: () => void } | undefined;
 };
-/** The faces in column order. The frame decides their order. */
-export type Faces = readonly Face[];
+type Faces = readonly Face[];
 
 /** What the board page puts into the tiles of a kind, by the name of the kind. */
 export type TileContents = Readonly<
@@ -71,15 +186,13 @@ export type TileContents = Readonly<
  * the board page gives a tile its content.
  */
 export type Tiles = {
-  /** Whether board tabs show tiles. */
-  shown: boolean;
-  toggle: () => void;
+  comparing: boolean;
+  restore: (() => void) | undefined;
+  databases: DatabaseControls;
   /** The entries of View that switch a tile on or add one. */
   view: MenuEntries;
   /** The entries of the menu Layout. */
   layout: MenuEntries;
-  /** The layout and the number of tiles, as the menu row says them. */
-  status: string;
   /**
    * Draws the tiles. A tile of a kind without content shows its name. A hidden layer keeps
    * its tiles and their content alive and takes no room.
@@ -92,37 +205,124 @@ export function BoardPage({
   boards,
   faces,
   tiles,
+  side,
+  focused,
 }: {
   tab: Tab;
   boards: Boards;
   faces: Faces;
   tiles: Tiles;
+  side: "A" | "B" | undefined;
+  focused: boolean;
 }) {
   const { change, now, app } = boards;
   const { panel, picture } = tab;
   const game = gameOf(tab, change);
+  const focus = () => {
+    if (boards.selected() !== tab.game)
+      change({ type: "showTab", game: tab.game });
+  };
+  const [browsing, setBrowsing] = useState(false);
+  const [browseError, setBrowseError] = useState("");
+  const pendingBrowse = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => pendingBrowse.current?.abort(), []);
+  const { sequence } = tab;
+  const browse = async (direction: -1 | 1) => {
+    if (pendingBrowse.current) return;
+    const request = new AbortController();
+    pendingBrowse.current = request;
+    // A draft such as a comment stays in its field until blur. New input takes precedence.
+    for (const event of [
+      "pointerdown",
+      "keydown",
+      "beforeinput",
+      "input",
+      "drop",
+    ]) {
+      document.addEventListener(event, () => request.abort(), {
+        capture: true,
+        signal: request.signal,
+      });
+    }
+    setBrowsing(true);
+    setBrowseError("");
+    try {
+      await browseGames(
+        tab.game,
+        direction,
+        now,
+        boards.selected,
+        change,
+        request.signal,
+        () => boards.protectCopy(tab.game),
+      );
+    } catch (reason) {
+      if (!request.signal.aborted)
+        setBrowseError(
+          reason instanceof Error ? reason.message : String(reason),
+        );
+    } finally {
+      request.abort();
+      pendingBrowse.current = null;
+      setBrowsing(false);
+    }
+  };
+  const gameNavigation = sequence && (
+    <div className={gameNavigationClass} aria-busy={browsing}>
+      <button
+        type="button"
+        aria-label="Previous game"
+        title="Previous game"
+        disabled={browsing || sequence.position <= 1}
+        onClick={() => browse(-1)}
+      >
+        <ChevronLeft aria-hidden="true" />
+      </button>
+      <span aria-live="polite">
+        {sequence.position.toLocaleString("en")} /{" "}
+        {sequence.total.toLocaleString("en")}
+      </span>
+      <button
+        type="button"
+        aria-label="Next game"
+        title="Next game"
+        disabled={browsing || sequence.position >= sequence.total}
+        onClick={() => browse(1)}
+      >
+        <ChevronRight aria-hidden="true" />
+      </button>
+    </div>
+  );
   const saveGame = async (tool: SaveTool) => {
     if (await save(tab.game, tool, boards.saveTarget(), now, change)) {
       const path = now(tab.game)?.picture.file?.path;
       if (path !== undefined) app.tell("gamesWritten", { path });
     }
   };
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const tools = useBoardMenus(
     tab,
     change,
     (tool) => game.edit({ type: tool }),
     saveGame,
-    faces,
+    () => setAppearanceOpen(true),
     tiles,
   );
-  const face = ({ name, beside }: Face) =>
-    beside.keepAlive ? (
-      <div key={name} className={keptFace} hidden={panel !== undefined}>
-        <beside.view game={game} app={app} />
-      </div>
-    ) : (
-      panel === undefined && <beside.view key={name} game={game} app={app} />
-    );
+  const [analysis, setAnalysis] = useState<AnalysisControl>();
+  const DatabaseTools = faces.find(({ beside }) => beside.databaseTools)?.beside
+    .databaseTools;
+  const engine = faces.find(({ beside }) => beside.analysisTools);
+  const AnalysisTools = engine?.beside.analysisTools;
+  const engineTile = tiles.view.find(
+    (entry) => "run" in entry && entry.name === engine?.beside.tile.name,
+  );
+  const reveal =
+    engineTile &&
+    "run" in engineTile &&
+    !engineTile.checked &&
+    !engineTile.disabled
+      ? engineTile.run
+      : undefined;
   const onEditSetup = (edit: SetupEdit) =>
     editSetup(tab.game, edit, now, change);
   const setGameData = (gameData: Tab["gameData"]) =>
@@ -140,14 +340,42 @@ export function BoardPage({
       This game cannot be written as PGN. {tools.exportError}
     </p>
   );
-  const openingMessage = tab.openingProblem && (
+  const openingMessage = (browseError || tab.openingProblem) && (
     <p className={openingProblem} role="alert">
-      {tab.openingProblem}
+      {browseError || tab.openingProblem}
     </p>
   );
-  const board = (
+  function player(side: Tab["bottomSide"]) {
+    const color = side === "white" ? "White" : "Black";
+    const name = picture.tags.find((tag) => tag.name === color)?.value;
+    const elo = picture.tags.find((tag) => tag.name === `${color}Elo`)?.value;
+    return (
+      <div className={playerLabel}>
+        <span
+          className={stone}
+          data-side={side}
+          role="img"
+          aria-label={`${color} player`}
+        />
+        <span className={playerName} title={name}>
+          {name && name !== "?" ? name : color}
+        </span>
+        {elo && elo !== "?" && <span className={rating}>{elo}</span>}
+        {picture.turn === side && (
+          <span
+            className={toMove}
+            role="img"
+            title={`${color} to move`}
+            aria-label={`${color} to move`}
+          />
+        )}
+      </div>
+    );
+  }
+  const squares = (
     <Board
       key={panel?.type === "setup" ? "setup" : "game"}
+      focused={focused}
       inert={panel?.type !== "paste" && panel?.status === "pending"}
       setup={
         panel?.type === "setup"
@@ -160,22 +388,68 @@ export function BoardPage({
       }
       picture={picture}
       bottomSide={tab.bottomSide}
+      onFlip={tools.turn.run}
+      onAppearance={() => setAppearanceOpen(true)}
       onMove={(move) => game.edit({ type: "PlayMove", ...move })}
       onShapes={(shapes) => game.edit({ type: "SetShapes", ...shapes })}
     />
   );
-  // In a mode the board stands beside the panel of the mode, and the layer of the tiles is
-  // hidden. Only a face that keeps a running task stays in its tile, as it stays in the column.
+  const replies = picture.hasNextMove ? continuations(picture) : [];
+  const board = panel ? (
+    squares
+  ) : (
+    <>
+      <div className={playerRow}>
+        {player(tab.bottomSide === "white" ? "black" : "white")}
+      </div>
+      {squares}
+      <div className={playerRow}>
+        {player(tab.bottomSide)}
+        <nav className={navigation} aria-label="Move navigation">
+          {replies.length > 1 && (
+            <ContinuationPicker
+              key={`${picture.revision}:${picture.place.join()}`}
+              moves={replies}
+              focused={focused}
+              onChoose={(place) => game.edit({ type: "GoTo", place })}
+            />
+          )}
+          <IconButton
+            name={tools.turn.name}
+            icon={ArrowUpDown}
+            onClick={tools.turn.run}
+          />
+          {navigationKeys.map(({ key, name, icon }) => (
+            <IconButton
+              key={key}
+              name={name}
+              icon={icon}
+              disabled={
+                key === "Home" || key === "ArrowLeft"
+                  ? picture.place.length === 0
+                  : !picture.hasNextMove
+              }
+              onClick={() => {
+                const place = placeToAskFor(key, picture);
+                if (place) void game.edit({ type: "GoTo", place });
+              }}
+            />
+          ))}
+        </nav>
+      </div>
+    </>
+  );
+  // Setup and paste temporarily cover the tiles. Keep running tasks mounted underneath.
   const tileContents: TileContents = Object.fromEntries([
     [
       "Board",
       {
         content: panel === undefined && (
           <div className={tileBoard}>
-            <div className={boardColumn}>{board}</div>
+            <div className={`${boardColumn} ${withPlayers}`}>{board}</div>
           </div>
         ),
-        controls: [{ ...tools.turn, icon: ArrowUpDown }],
+        controls: [],
       },
     ],
     ...faces.map(({ name, beside }) => [
@@ -183,8 +457,17 @@ export function BoardPage({
       {
         content: (beside.keepAlive || panel === undefined) && (
           <>
-            {name === "Notation" && <NotationTools groups={tools.notation} />}
-            <beside.view game={game} app={app} />
+            {name === "Notation" && (
+              <NotationTools
+                groups={tools.notation}
+                compact={tiles.comparing}
+              />
+            )}
+            <beside.view
+              game={game}
+              app={app}
+              focused={focused && !panel && !appearanceOpen}
+            />
           </>
         ),
         controls: [],
@@ -194,8 +477,9 @@ export function BoardPage({
   // A layout effect, so that a key right after a new picture is drawn starts from that picture.
   // A plain effect runs later, and until then the key would start from the picture before.
   useLayoutEffect(() => {
-    if (panel !== undefined) return;
+    if (panel !== undefined || appearanceOpen) return;
     const act = (event: KeyboardEvent) => {
+      if (boards.selected() !== tab.game || event.defaultPrevented) return;
       const { target } = event;
       const confirmFromDialog =
         tab.gameData === "openToSave" &&
@@ -209,8 +493,18 @@ export function BoardPage({
       }
       if (tab.gameData !== "closed") return;
       if (
+        event.key === "Escape" &&
+        tiles.restore &&
+        !document.querySelector("dialog[open], [role=menu]")
+      ) {
+        event.preventDefault();
+        tiles.restore();
+        return;
+      }
+      if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
         (target instanceof HTMLElement && target.isContentEditable)
       ) {
         return;
@@ -227,11 +521,22 @@ export function BoardPage({
     };
     document.addEventListener("keydown", act);
     return () => document.removeEventListener("keydown", act);
-  }, [panel, picture, game, saveGame, tab.gameData]);
+  }, [
+    appearanceOpen,
+    boards,
+    panel,
+    picture,
+    game,
+    saveGame,
+    tab.gameData,
+    tab.game,
+    tiles.restore,
+  ]);
 
   // The board keeps focus on a mouse press. A button can also receive a click without a
   // mouse press. In both cases the field must send its text before the action.
   useEffect(() => {
+    if (!focused) return;
     const leaveField = ({ target }: MouseEvent) => {
       const focused = document.activeElement;
       if (
@@ -249,74 +554,93 @@ export function BoardPage({
       document.removeEventListener("mousedown", leaveField, true);
       document.removeEventListener("click", leaveField, true);
     };
-  }, []);
+  }, [focused]);
 
   return (
-    <main className={tools.asTiles ? tiled : area}>
-      <BoardMenus
-        menus={tools.menus}
-        copied={tools.copied}
-        layout={tools.asTiles ? tiles.status : undefined}
-      />
-      {tools.asTiles && (
-        <>
-          {exportMessage}
-          {tab.gameData === "closed" && saveMessage}
-          {openingMessage}
-        </>
-      )}
-      {tiles.shown && tiles.layer(tileContents, panel !== undefined)}
-      {!tools.asTiles && (
-        <>
-          <div className={boardPart}>
-            <div className={boardColumn}>
-              {board}
-              <IconButton
-                name={tools.turn.name}
-                icon={ArrowUpDown}
-                onClick={tools.turn.run}
+    <PublishAnalysis value={setAnalysis}>
+      <main
+        className={panel ? area : tiled}
+        data-game={tab.game}
+        tabIndex={-1}
+        aria-label={side ? `Board ${side}` : undefined}
+        data-focused={side && focused ? "true" : undefined}
+        onPointerDownCapture={focus}
+        onFocusCapture={focus}
+        onClickCapture={focus}
+      >
+        <BoardMenus
+          menus={tools.menus}
+          copied={tools.copied}
+          side={side}
+          navigation={panel === undefined && gameNavigation}
+          engine={
+            panel === undefined &&
+            AnalysisTools && (
+              <AnalysisTools
+                running={analysis?.running ?? false}
+                toggle={
+                  reveal && analysis ? undefined : (analysis?.toggle ?? reveal)
+                }
               />
+            )
+          }
+          databases={
+            panel === undefined &&
+            DatabaseTools && <DatabaseTools {...tiles.databases} />
+          }
+        />
+        {!panel && (
+          <>
+            {exportMessage}
+            {tab.gameData === "closed" && saveMessage}
+            {openingMessage}
+          </>
+        )}
+        {tiles.layer(tileContents, panel !== undefined)}
+        {panel && (
+          <>
+            <div className={boardPart}>
+              <div className={boardColumn}>
+                {board}
+                <IconButton
+                  name={tools.turn.name}
+                  icon={ArrowUpDown}
+                  onClick={tools.turn.run}
+                />
+              </div>
             </div>
-          </div>
-          <aside
-            className={
-              panel?.type === "setup"
-                ? `${notationArea} ${setupArea}`
-                : notationArea
-            }
-            inert={panel?.status === "pending"}
-          >
-            {panel === undefined ? (
-              <>
-                <NotationTools groups={tools.notation} />
-                {exportMessage}
-                {tab.gameData === "closed" && saveMessage}
-              </>
-            ) : (
+            <aside
+              className={
+                panel?.type === "setup"
+                  ? `${notationArea} ${setupArea}`
+                  : notationArea
+              }
+              inert={panel?.status === "pending"}
+            >
               <PositionPanel
                 tab={tab}
                 change={change}
                 onEditSetup={onEditSetup}
               />
-            )}
-            {!tiles.shown &&
-              faces.filter(({ pane }) => pane?.checked !== false).map(face)}
-            {panel === undefined && openingMessage}
-          </aside>
-        </>
-      )}
-      {tab.gameData !== "closed" && (
-        <GameDataForm
-          mode={tab.gameData}
-          picture={picture}
-          onSetTag={(tag, text) => setTag(game, tag, text)}
-          onSetResult={(result) => game.edit({ type: "SetResult", result })}
-          onSave={() => saveGame("ConfirmSave")}
-          onClose={() => setGameData("closed")}
-        >
-          {saveMessage}
-        </GameDataForm>
-      )}
-    </main>
+            </aside>
+          </>
+        )}
+        {appearanceOpen && (
+          <BoardAppearanceDialog onClose={() => setAppearanceOpen(false)} />
+        )}
+        {tab.gameData !== "closed" && (
+          <GameDataForm
+            mode={tab.gameData}
+            picture={picture}
+            onSetTag={(tag, text) => setTag(game, tag, text)}
+            onSetResult={(result) => game.edit({ type: "SetResult", result })}
+            onSave={() => saveGame("ConfirmSave")}
+            onClose={() => setGameData("closed")}
+          >
+            {saveMessage}
+          </GameDataForm>
+        )}
+      </main>
+    </PublishAnalysis>
   );
 }

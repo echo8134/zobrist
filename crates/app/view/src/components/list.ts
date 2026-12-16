@@ -21,10 +21,11 @@ export const components = [
 ] as const satisfies readonly Component[];
 
 type Listed = (typeof components)[number];
-/** A component with a face beside the board. */
-export type BesideName = Extract<Listed, { beside: object }>["name"];
 /** A page of the frame, or the page of a component. */
 export type PageName =
   | "Home"
+  | "Opening repertoire"
+  | "My games"
+  | "Tactics"
   | "Settings"
   | Extract<Listed, { page: object }>["name"];

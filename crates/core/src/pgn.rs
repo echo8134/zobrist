@@ -141,7 +141,7 @@ pub fn write_game(game: &Game, mut output: impl Write) -> io::Result<()> {
 
     match game.main_line() {
         MainLine::Empty { comments } => {
-            write_comments(comments, &mut output, "", " ")?;
+            write_comments(comments, &mut output, "", " ", false)?;
         }
         MainLine::Moves(_) => {
             write_line(game.steps(), &mut output)?;
@@ -177,29 +177,31 @@ pub(super) fn escaped_tag_value(name: &str, value: &str) -> io::Result<String> {
 
 fn write_line(steps: Steps<'_>, output: &mut impl Write) -> io::Result<()> {
     let mut number_black = true;
+    let mut uninterrupted = false;
     for (index, step) in steps.enumerate() {
         if index > 0 {
             output.write_all(b" ")?;
         }
         let node = step.node();
-        write_comments(node.comments_before(), output, "", " ")?;
+        write_comments(node.comments_before(), output, "", " ", uninterrupted)?;
         let position = step.position_before();
         if position.turn() == Color::White {
             write!(output, "{}. ", position.fullmoves())?;
-        } else if number_black {
+        } else if number_black || !node.comments_before().is_empty() {
             write!(output, "{}... ", position.fullmoves())?;
         }
         write!(output, "{}", step.notation())?;
         for AnnotationSymbol(number) in node.annotation_symbols() {
             write!(output, " ${number}")?;
         }
-        write_comments(node.comments_after(), output, " ", "")?;
+        write_comments(node.comments_after(), output, " ", "", false)?;
         for variation in step.variations() {
             output.write_all(b" (")?;
             write_line(variation, output)?;
             output.write_all(b")")?;
         }
-        number_black = !node.variations().is_empty()
+        uninterrupted = node.variations().is_empty();
+        number_black = !uninterrupted
             || !node.comments_after().is_empty()
             || !node.annotation_symbols().is_empty();
     }
@@ -211,9 +213,11 @@ fn write_comments(
     output: &mut impl Write,
     before: &str,
     after: &str,
+    needs_before_marker: bool,
 ) -> io::Result<()> {
     for comment in comments {
-        validate_comment(comment)
+        let comment = crate::comment::movetext(comment, needs_before_marker);
+        validate_comment(&comment)
             .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))?;
         write!(output, "{before}{{{comment}}}{after}")?;
     }
@@ -565,7 +569,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
         let text = decode_utf8_or_latin1(&self.comment).trim().to_owned();
         self.comment.clear();
         if let Some(builder) = self.unfrozen_builder() {
-            builder.comment(text);
+            builder.movetext_comment(text);
         }
         ControlFlow::Continue(())
     }
