@@ -8,6 +8,7 @@ import {
   kinds,
   layOutAutomatically,
   mayAdd,
+  readTiling,
   resizeAtGap,
   startTiling,
   type TileKind,
@@ -29,6 +30,69 @@ const add = (tiling: Tiling, ...kinds: TileKind[]) =>
 const close = (tiling: Tiling, ...names: string[]) =>
   names.reduce((each, name) => closeTile(each, name, drawn(each)), tiling);
 const noTiles = close(startTiling, "Board", "Notation");
+
+test("saved custom layouts restore numbered references and relative divider positions", () => {
+  const saved = readTiling({
+    layout: "Custom",
+    tiles: [
+      { kind: "Board", name: "Board" },
+      { kind: "Database", name: "Database 2", comparison: true },
+    ],
+    tree: {
+      direction: "row",
+      parts: [
+        { share: 0.6, tree: "Database 2" },
+        { share: 0.4, tree: "Board" },
+      ],
+    },
+  });
+  if (!saved) throw new Error("Missing saved layout");
+  expect(saved.layout).toBe("Custom");
+  expect(saved.tiles[1]?.comparison).toBe(true);
+  expect(drawn(saved).rectangles).toEqual({
+    "Database 2": { x: 6, y: 6, width: 632, height: 708 },
+    Board: { x: 644, y: 6, width: 422, height: 708 },
+  });
+  expect(drawn(saved, narrow).rectangles).toEqual({
+    "Database 2": { x: 6, y: 6, width: 312, height: 708 },
+    Board: { x: 324, y: 6, width: 230, height: 708 },
+  });
+});
+
+test("a saved layout requires valid tiles and exactly one leaf per tile", () => {
+  const board = { kind: "Board", name: "Board" };
+  const notation = { kind: "Notation", name: "Notation" };
+  const saved = { layout: "Custom", tiles: [board, notation] };
+  const left = { share: 0.5, tree: "Board" };
+  const right = { share: 0.5, tree: "Notation" };
+  const row = (...parts: unknown[]) => ({ direction: "row", parts });
+  for (const tree of [
+    undefined,
+    "Board",
+    row(left),
+    row(left, left),
+    row(left, { ...right, tree: "Engine" }),
+    row(left, { ...right, share: -1 }),
+    row(left, { ...right, share: 0.4 }),
+    row(left, { ...right, share: "0.5" }),
+    { direction: "diagonal", parts: [left, right] },
+  ])
+    expect(readTiling({ ...saved, tree })).toBeUndefined();
+  for (const tile of [
+    board,
+    { ...notation, comparison: true },
+    { kind: "Other", name: "Notation" },
+    { kind: "Board", name: "Notation" },
+    { kind: "Database", name: "Database 11" },
+    { kind: "__proto__", name: "__proto__" },
+  ])
+    expect(
+      readTiling({ ...saved, tiles: [board, tile], tree: row(left, right) }),
+    ).toBeUndefined();
+  expect(readTiling(noTiles)).toBeUndefined();
+  expect(readTiling({ ...startTiling, layout: "Compare" })).toBeUndefined();
+  expect(readTiling({ ...startTiling, layout: "Unknown" })).toBeUndefined();
+});
 
 const destinations = (tiling: Tiling, name: string, on = page) =>
   tileMoves(tiling, name, { ...on, gap: 6 });

@@ -53,6 +53,24 @@
   color: var(--tile-name-color);
 }
 
+.layoutNotice {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 var(--tile-text-margin);
+  width: fit-content;
+  margin: auto;
+  padding: var(--analysis-branch-padding);
+  border-radius: var(--tile-corner-radius);
+  background: var(--background-color);
+  color: var(--analysis-accent);
+  box-shadow: var(--popover-shadow);
+  pointer-events: none;
+}
+
+.layoutNotice[role="alert"] {
+  color: var(--refusal-color);
+}
+
 /* A face asks the container `tile` for the rules of a tile and for the size of its box. */
 .tile {
   position: absolute;

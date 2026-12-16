@@ -469,13 +469,21 @@ describe("a board tab as tiles", () => {
     await expectTiles(custom);
   });
 
-  it("offers two layout actions and restores automatic sizing after a drag", async () => {
+  it("offers default layout actions and restores automatic sizing after a drag", async () => {
     await title("Layout").click();
     expect(await listed()).toEqual([
       "Compare below board",
       "Arrange automatically",
+      "---",
+      "Save as default layout",
+      "Forget default layout",
     ]);
-    for (const entry of ["Compare below board", "Arrange automatically"]) {
+    await expect(menu().$("aria/Forget default layout")).toBeDisabled();
+    for (const entry of [
+      "Compare below board",
+      "Arrange automatically",
+      "Save as default layout",
+    ]) {
       const action = menu().$(`aria/${entry}`);
       expect(await action.getComputedRole()).toBe("menuitem");
       await expect(action).not.toHaveAttribute("aria-checked");
@@ -528,6 +536,28 @@ describe("a board tab as tiles", () => {
     await choose("Add tile", "Notation");
     await choose("Layout", "Arrange automatically");
     await expectTiles(boardAndNotation);
+  });
+
+  it("uses a saved divider for new boards and after a refresh until forgotten", async () => {
+    const resized = {
+      Board: { x: 214, y: 86, width: 585, height: 708 },
+      Notation: { x: 805, y: 86, width: 469, height: 708 },
+    };
+    await dragGap(100);
+    await expectTiles(resized);
+    await choose("Layout", "Save as default layout");
+    await choose("Layout", "Arrange automatically");
+    await expectTiles(boardAndNotation);
+    await browser.$("header").$("aria/New board").click();
+    await expectTiles(resized);
+    await tabFromRight(2).click();
+    await expectTiles(boardAndNotation);
+    await browser.refresh();
+    await tabFromRight(1).click();
+    await expectTiles(resized);
+    await choose("Layout", "Forget default layout");
+    await expectTiles(resized);
+    await startAgain();
   });
 });
 

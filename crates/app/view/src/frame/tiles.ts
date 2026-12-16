@@ -19,7 +19,7 @@ export const kinds = Object.fromEntries<Kind>([
   ...ofComponents.map(({ name, ...kind }) => [name, kind] as const),
   // Object.fromEntries forgets which keys it got.
 ]) as Readonly<Record<TileKind, Kind>>;
-const kindOrder = Object.keys(kinds);
+const kindOrder = Object.keys(kinds) as TileKind[];
 const pageLimit = 10;
 
 /** The name is the identity of a tile: no two open tiles share one. */
@@ -274,11 +274,85 @@ export const startTiling = automatic([
   { name: "Notation", kind: "Notation" },
 ]);
 
+const tileName = (kind: TileKind, number: number) =>
+  number === 1 ? kind : `${kind} ${number}`;
+
 function newTile(tiles: readonly Tile[], kind: TileKind): Tile {
-  let name: string = kind;
+  let name = tileName(kind, 1);
   for (let number = 2; tiles.some((tile) => tile.name === name); number += 1)
-    name = `${kind} ${number}`;
+    name = tileName(kind, number);
   return { name, kind };
+}
+
+const tileKinds = new Map(
+  kindOrder.flatMap((kind) =>
+    Array.from(
+      { length: Math.min(pageLimit, kinds[kind].limit) },
+      (_, index) => [tileName(kind, index + 1), kind] as const,
+    ),
+  ),
+);
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Rebuild the saved tree with fresh face identities. Tile numbers may have gaps after a close. */
+export function readTiling(value: unknown): Tiling | undefined {
+  if (!record(value)) return;
+  const { layout, tiles: stored, tree: root } = value;
+  if (layout !== "Automatic" && layout !== "Compare" && layout !== "Custom")
+    return;
+  if (!Array.isArray(stored) || !stored.length || stored.length > pageLimit)
+    return;
+  const tiles: Tile[] = [];
+  const names = new Set<string>();
+  let comparing = false;
+  for (const tile of stored) {
+    if (!record(tile)) return;
+    const { name, comparison, kind: storedKind } = tile;
+    if (typeof name !== "string" || names.has(name)) return;
+    const kind = tileKinds.get(name);
+    if (!kind || kind !== storedKind) return;
+    if (comparison !== undefined) {
+      if (comparison !== true || kind !== "Database" || comparing) return;
+      comparing = true;
+      tiles.push({ name, kind, comparison });
+    } else tiles.push({ name, kind });
+    names.add(name);
+  }
+  if (
+    layout === "Compare" &&
+    (!comparing || !names.has("Board") || !names.has("Notation"))
+  )
+    return;
+
+  function branch(
+    node: unknown,
+    depth: number,
+    parent?: Direction,
+  ): Tree | undefined {
+    if (typeof node === "string") return names.delete(node) ? node : undefined;
+    if (!record(node) || depth >= tiles.length) return;
+    const { direction, parts } = node;
+    if ((direction !== "row" && direction !== "column") || direction === parent)
+      return;
+    if (!Array.isArray(parts) || parts.length < 2 || parts.length > names.size)
+      return;
+    const children: LoosePart[] = [];
+    let total = 0;
+    for (const part of parts) {
+      if (!record(part)) return;
+      const { share, tree: child } = part;
+      if (typeof share !== "number" || !(share > 0 && share < 1)) return;
+      const tree = branch(child, depth + 1, direction);
+      if (!tree) return;
+      total += share;
+      children.push({ share, tree });
+    }
+    return Math.abs(total - 1) < 1e-9 ? split(direction, children) : undefined;
+  }
+  const tree = branch(root, 1);
+  if (!tree || names.size) return;
+  return { tiles, tree, layout };
 }
 
 function comparisonTree(tiles: readonly Tile[], page?: Size, gap = 0) {

@@ -1,10 +1,12 @@
 import { GripVertical, Maximize, Minimize, X } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { Tiles } from "../board/BoardPage";
 import { CloseTile, FaceIdentity, StartFaceTasks } from "../component";
@@ -20,6 +22,7 @@ import {
   layOutAutomatically,
   mayAdd,
   type Rectangle,
+  readTiling,
   resizeAtGap,
   sides,
   startTiling,
@@ -45,6 +48,7 @@ const {
   grip: gripClass,
   targets,
   preview,
+  layoutNotice,
 } = styles;
 
 const kindNames = Object.keys(kinds) as TileKind[];
@@ -64,23 +68,60 @@ const box = ({ x, y, width, height }: Rectangle) => ({
 });
 
 const workspaces = new WeakMap<object, Tiling>();
-// A default board has independent face preferences even before the player customizes its layout.
+// Untouched boards can still open a comparison on split. A saved comparison opens on first display.
 const defaults = new WeakMap<object, Tiling>();
 
-/** New boards inherit the visible arrangement, with independent references in each face. */
+const layoutKey = "zobrist.nightly.defaultLayout.v1";
+const layoutListeners = new Set<() => void>();
+
+function subscribeLayout(notify: () => void) {
+  layoutListeners.add(notify);
+  return () => {
+    layoutListeners.delete(notify);
+  };
+}
+
+function storedLayout() {
+  try {
+    return window.localStorage.getItem(layoutKey);
+  } catch {
+    return null;
+  }
+}
+
+function defaultLayout() {
+  const saved = storedLayout();
+  if (!saved) return;
+  try {
+    return readTiling(JSON.parse(saved));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Capture the preference when the tab opens, even if it stays in the background. */
 export function copyTiles(
-  from: object,
+  from: object | undefined,
   to: object,
   copy: (source: Tile, target: Tile) => void,
 ) {
-  const workspace = workspaces.get(from);
+  const active = from && workspaces.get(from);
+  const workspace = defaultLayout() ?? active;
   if (!workspace) return;
-  const tiles = workspace.tiles.map((source) => {
-    const target = { ...source };
-    copy(source, target);
+  let newComparison = false;
+  const tiles = workspace.tiles.map((tile) => {
+    const target = { ...tile };
+    const source = active?.tiles.find((tile) =>
+      target.comparison
+        ? tile.comparison
+        : !tile.comparison && tile.name === target.name,
+    );
+    if (source) copy(source, target);
+    else if (target.comparison) newComparison = true;
     return target;
   });
-  workspaces.set(to, { ...workspace, tiles });
+  if (newComparison) defaults.set(to, { ...workspace, tiles });
+  else workspaces.set(to, { ...workspace, tiles });
 }
 
 /** A tab keeps its layout and face identities while another tab or page is on screen. */
@@ -90,7 +131,44 @@ export function useTiles(
   compare: boolean,
   startComparison: (tile: Tile) => void,
 ): Tiles {
+  const saved = useSyncExternalStore(
+    subscribeLayout,
+    storedLayout,
+    storedLayout,
+  );
   const [workspace, setWorkspace] = useState(() => workspaces.get(identity));
+  const [notice, setNotice] = useState<{
+    message: string;
+    error: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(
+      () => setNotice(null),
+      notice.error ? 5000 : 2000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  function setDefault(layout: Tiling | undefined) {
+    try {
+      if (layout)
+        window.localStorage.setItem(layoutKey, JSON.stringify(layout));
+      else window.localStorage.removeItem(layoutKey);
+    } catch {
+      setNotice({
+        message: layout
+          ? "Cannot save the default layout."
+          : "Cannot forget the default layout.",
+        error: true,
+      });
+      return;
+    }
+    for (const notify of layoutListeners) notify();
+    setNotice({
+      message: layout ? "Default layout saved." : "Default layout forgotten.",
+      error: false,
+    });
+  }
   const initial = useMemo(
     () =>
       defaults.get(identity) ?? {
@@ -103,7 +181,8 @@ export function useTiles(
   const comparison = useMemo(() => compareTiles(tiling), [tiling]);
   const comparisonTile = tiling.tiles.find((tile) => tile.comparison);
   const comparing = comparisonTile !== undefined;
-  const openOnSplit = compare && !workspace && comparison;
+  const opening =
+    !workspace && (comparisonTile ? tiling : compare && comparison);
   const [maximized, setMaximized] = useState<Tile | null>(null);
   const [tileMenu, setTileMenu] = useState<{
     tile: Tile;
@@ -133,23 +212,18 @@ export function useTiles(
   >([]);
 
   useLayoutEffect(() => {
-    if (openOnSplit) {
-      const reference = openOnSplit.tiles.find((tile) => tile.comparison);
+    if (opening) {
+      const reference = opening.tiles.find((tile) => tile.comparison);
       if (reference) {
         copySelection(reference);
         startComparison(reference);
       }
-      setWorkspace(openOnSplit);
-    } else if (workspace) workspaces.set(identity, workspace);
-    else defaults.set(identity, initial);
-  }, [
-    workspace,
-    identity,
-    initial,
-    openOnSplit,
-    copySelection,
-    startComparison,
-  ]);
+      setWorkspace(opening);
+    } else if (workspace) {
+      defaults.delete(identity);
+      workspaces.set(identity, workspace);
+    } else defaults.set(identity, initial);
+  }, [workspace, identity, initial, opening, copySelection, startComparison]);
 
   useLayoutEffect(() => () => drag.current?.abort(), []);
   useLayoutEffect(
@@ -391,6 +465,17 @@ export function useTiles(
         disabled: false,
         run: () => change(layOutAutomatically(tiling)),
       },
+      { separator: "default" },
+      {
+        name: "Save as default layout",
+        disabled: count === 0,
+        run: () => setDefault(tiling),
+      },
+      {
+        name: "Forget default layout",
+        disabled: saved === null,
+        run: () => setDefault(undefined),
+      },
     ],
     layer: (contents, hidden) => (
       <div className={areaClass} hidden={hidden}>
@@ -405,6 +490,14 @@ export function useTiles(
             minHeight: minimum.height + outerGaps,
           }}
         >
+          {notice && (
+            <p
+              role={notice.error ? "alert" : "status"}
+              className={layoutNotice}
+            >
+              {notice.message}
+            </p>
+          )}
           {!hidden && tileMenu && tiling.tiles.includes(tileMenu.tile) && (
             <Menu
               name="Tile"

@@ -57,6 +57,14 @@ function faceOf(tile: Tile): Component["beside"] {
   return faces.find(({ beside }) => beside.tile.name === tile.kind)?.beside;
 }
 
+function newWorkspace(compare: boolean, previous?: Workspace): Workspace {
+  const workspace = { compare };
+  copyTiles(previous, workspace, (from, to) =>
+    faceOf(to)?.copySelection?.(from, to),
+  );
+  return workspace;
+}
+
 function BoardWorkspace({
   tab,
   boards,
@@ -132,23 +140,18 @@ export function Frame() {
       newest.current = apply(before, next);
       if (next.type === "RestoreBoards") {
         for (const { game } of next.boards)
-          workspaces.set(game, { compare: false });
+          workspaces.set(game, newWorkspace(false));
       } else if (next.type === "closeTab") {
         workspaces.delete(next.game);
       } else if (next.type === "openTab" && !workspaces.has(next.game)) {
         const origin = tabOrigin(before, next);
         const previous =
           origin === undefined ? undefined : workspaces.get(origin);
-        const workspace = { compare: next.source !== undefined };
         if (next.replace !== undefined && previous) {
           workspaces.delete(next.replace);
           workspaces.set(next.game, previous);
         } else {
-          if (previous) {
-            copyTiles(previous, workspace, (from, to) =>
-              faceOf(to)?.copySelection?.(from, to),
-            );
-          }
+          const workspace = newWorkspace(next.source !== undefined, previous);
           const source = next.source ?? previous;
           if (source) {
             for (const { beside } of listedComponents)
