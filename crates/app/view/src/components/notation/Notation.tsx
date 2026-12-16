@@ -61,8 +61,15 @@ type MoveMenu = {
 };
 
 type CommentSide = "before" | "after";
-type Draft = Pick<MoveMenu, "move" | "editRevision"> & {
+type Comments = {
+  place: number[];
   side: CommentSide;
+  label: string;
+  texts: string[];
+};
+type Draft = Comments & {
+  index: number;
+  editRevision: number;
   text: string;
 };
 // Pages unmount the notation. Keep a draft only for the exact picture it belongs to.
@@ -72,10 +79,19 @@ export function hasDraft(picture: Game["picture"]) {
   return drafts.has(picture);
 }
 
-function commentText(move: NotationMove, side: CommentSide) {
-  return (side === "before" ? move.commentsBefore : move.commentsAfter).join(
-    " ",
-  );
+function moveComments(move: NotationMove, side: CommentSide): Comments {
+  return {
+    place: move.place,
+    side,
+    label: `${side} ${moveLabel(move)}`,
+    texts: side === "before" ? move.commentsBefore : move.commentsAfter,
+  };
+}
+
+function commentLabel({ label, texts }: Comments, index: number) {
+  return texts.length > 1
+    ? `${label} (${index + 1} of ${texts.length})`
+    : label;
 }
 
 function moveLabel(move: NotationMove) {
@@ -147,20 +163,20 @@ export function NotationFace({
   const pendingText = useRef(draft?.text ?? "");
   const anchor = useRef<{
     top: number;
+    direct: boolean;
     selection?: [number, number];
   } | null>(null);
-  const returnTo = useRef<{ button: HTMLButtonElement; top: number } | null>(
-    null,
-  );
+  const returnTo = useRef<{
+    button: HTMLButtonElement | null;
+    note: string;
+    top: number;
+  } | null>(null);
   const startComment = useCallback(
-    (move: NotationMove, side: CommentSide, target: HTMLElement) => {
-      anchor.current = { top: target.getBoundingClientRect().top };
+    (comments: Comments, target: HTMLElement, index = 0) => {
+      const direct = target.hasAttribute("data-editable");
+      anchor.current = { top: target.getBoundingClientRect().top, direct };
       const selection = window.getSelection();
-      if (
-        target.hasAttribute("data-editable") &&
-        selection?.rangeCount === 1 &&
-        !selection.isCollapsed
-      ) {
+      if (direct && selection?.rangeCount === 1 && !selection.isCollapsed) {
         const range = selection.getRangeAt(0);
         if (
           range.startContainer === target.firstChild &&
@@ -168,10 +184,10 @@ export function NotationFace({
         )
           anchor.current.selection = [range.startOffset, range.endOffset];
       }
-      pendingText.current = commentText(move, side);
+      pendingText.current = comments.texts[index] ?? "";
       setDraft({
-        move,
-        side,
+        ...comments,
+        index,
         text: pendingText.current,
         editRevision: picture.editRevision,
       });
@@ -198,9 +214,8 @@ export function NotationFace({
       "button[data-editing]",
     );
     if (anchor.current !== null) {
-      if (button)
-        pane.scrollTop +=
-          button.getBoundingClientRect().top - anchor.current.top;
+      const target = anchor.current.direct || !button ? field : button;
+      pane.scrollTop += target.getBoundingClientRect().top - anchor.current.top;
       field.focus({ preventScroll: true });
       if (anchor.current.selection)
         field.setSelectionRange(...anchor.current.selection);
@@ -210,8 +225,13 @@ export function NotationFace({
       const viewport = pane.getBoundingClientRect();
       const bounds = field.getBoundingClientRect();
       const row = button?.getBoundingClientRect();
-      const top = Math.min(row?.top ?? bounds.top, bounds.top);
-      const bottom = Math.max(row?.bottom ?? bounds.bottom, bounds.bottom);
+      let top = Math.min(row?.top ?? bounds.top, bounds.top);
+      let bottom = Math.max(row?.bottom ?? bounds.bottom, bounds.bottom);
+      // Other paragraphs can put the move outside the viewport. Keep the editor visible.
+      if (bottom - top > viewport.height) {
+        top = bounds.top;
+        bottom = bounds.bottom;
+      }
       if (top < viewport.top) pane.scrollTop += top - viewport.top;
       else if (bottom > viewport.bottom)
         pane.scrollTop += Math.min(
@@ -231,16 +251,19 @@ export function NotationFace({
     const button = scroller.current?.querySelector<HTMLButtonElement>(
       "button[data-editing]",
     );
-    if (button) {
-      returnTo.current = { button, top: button.getBoundingClientRect().top };
-      if (input.current?.closest("main")?.matches(":focus-within"))
-        button.focus({ preventScroll: true });
-    }
+    if (draft && !staleDraft && input.current)
+      returnTo.current = {
+        button: button ?? null,
+        note: commentKey(draft, draft.index),
+        top: input.current.getBoundingClientRect().top,
+      };
+    if (input.current?.closest("main")?.matches(":focus-within"))
+      button?.focus({ preventScroll: true });
   }
   async function saveComment() {
     if (!draft || saving || staleDraft) return;
     const text = pendingText.current.trim();
-    if (text === commentText(draft.move, draft.side)) {
+    if (text === (draft.texts[draft.index] ?? "")) {
       cancelComment();
       return;
     }
@@ -248,11 +271,12 @@ export function NotationFace({
     try {
       const answer = await game.edit({
         type: "EditMove",
-        place: draft.move.place,
+        place: draft.place,
         revision: picture.revision,
         editRevision: draft.editRevision,
         action: {
           type: draft.side === "before" ? "SetCommentBefore" : "SetComment",
+          index: draft.index,
           text,
         },
       });
@@ -276,11 +300,12 @@ export function NotationFace({
   }
   const field = draft && (
     <textarea
+      key={commentKey(draft, draft.index)}
       ref={input}
       className={commentField}
-      aria-label={`Comment ${draft.side} ${moveLabel(draft.move)}`}
+      aria-label={`Comment ${commentLabel(draft, draft.index)}`}
       placeholder="Add a comment…"
-      rows={2}
+      rows={isParagraph(draft.text) ? 5 : 2}
       defaultValue={pendingText.current}
       readOnly={saving || staleDraft}
       onContextMenu={(event) => event.stopPropagation()}
@@ -317,7 +342,7 @@ export function NotationFace({
       if (!move) return;
       event.preventDefault();
       if (key === "before" || key === "after") {
-        startComment(move, key, button);
+        startComment(moveComments(move, key), button);
       } else {
         void game.edit({
           type: "EditMove",
@@ -338,12 +363,15 @@ export function NotationFace({
     const pane = scroller.current;
     if (!pane || draft) return;
     const edited = returnTo.current;
+    const target =
+      edited &&
+      (pane.querySelector(`[data-note="${edited.note}"]`) ?? edited.button);
     returnTo.current = null;
     const reveal = () => {
       const viewport = pane.getBoundingClientRect();
       // Replacing a long note changes the scroll range, even when the board stays put.
-      if (edited && pane.contains(edited.button)) {
-        const row = edited.button.getBoundingClientRect();
+      if (edited && target && pane.contains(target)) {
+        const row = target.getBoundingClientRect();
         const top = Math.max(
           viewport.top,
           Math.min(edited.top, viewport.bottom - row.height),
@@ -402,14 +430,16 @@ export function NotationFace({
         focusMove();
     });
   };
+  const comments: CommentEditor = {
+    draft: staleDraft ? null : draft,
+    field,
+    onComment: draft || training ? undefined : startComment,
+  };
   return (
     <>
       {draft ? (
         <div className={commentTools} data-comment-tools="">
-          <strong>
-            {draft.side === "before" ? "Before" : "After"}{" "}
-            {moveLabel(draft.move)}
-          </strong>
+          <strong>{commentLabel(draft, draft.index)}</strong>
           <button
             type="button"
             aria-label="Cancel comment"
@@ -477,7 +507,15 @@ export function NotationFace({
         <ol className={notation} aria-live={training ? "polite" : undefined}>
           {!training && picture.startComments.length > 0 && (
             <li>
-              <span className={comment}>{picture.startComments.join(" ")}</span>
+              {renderComments(
+                {
+                  place: [],
+                  side: "before",
+                  label: "at the start of the game",
+                  texts: picture.startComments,
+                },
+                comments,
+              )}
             </li>
           )}
           <Moves
@@ -486,10 +524,7 @@ export function NotationFace({
               view.folded && !training ? { expanded, toggleBranch } : undefined
             }
             currentPlace={place}
-            editing={draft && !staleDraft ? draft.move.place.join() : undefined}
-            side={draft?.side}
-            field={field}
-            onComment={draft || training ? undefined : startComment}
+            comments={comments}
             onGoTo={(place) => game.edit({ type: "GoTo", place })}
             onMenu={(move, point, button) => {
               setMenu({
@@ -593,12 +628,28 @@ export function NotationFace({
                     ),
                   },
                   { separator: "comment" },
-                  ...(["before", "after"] as const).map((side) => ({
-                    name: `${commentText(menu.move, side) ? "Edit comment" : "Comment"} ${side}`,
-                    shortcut: side === "before" ? "Shift+C" : "C",
-                    disabled: draft !== null,
-                    run: () => startComment(menu.move, side, menu.button),
-                  })),
+                  ...(["before", "after"] as const).map((side) => {
+                    const notes = moveComments(menu.move, side);
+                    const name = `${notes.texts.length ? "Edit comment" : "Comment"} ${side}`;
+                    const shortcut = side === "before" ? "Shift+C" : "C";
+                    if (notes.texts.length > 1 && !draft) {
+                      return {
+                        name,
+                        entries: notes.texts.map((text, index) => ({
+                          name: `${index + 1}. ${text.length > 36 ? `${text.slice(0, 36)}…` : text}`,
+                          ...(index === 0 && { shortcut }),
+                          disabled: false,
+                          run: () => startComment(notes, menu.button, index),
+                        })),
+                      };
+                    }
+                    return {
+                      name,
+                      shortcut,
+                      disabled: draft !== null,
+                      run: () => startComment(notes, menu.button),
+                    };
+                  }),
                 ]),
             ...(closeTile
               ? [
@@ -667,6 +718,63 @@ function GameHeading({ picture }: Pick<Game, "picture">) {
   );
 }
 
+type CommentEditor = {
+  draft: Draft | null;
+  field: ReactNode;
+  onComment:
+    | ((comments: Comments, target: HTMLElement, index: number) => void)
+    | undefined;
+};
+
+function commentKey(comments: Comments, index: number) {
+  return `${comments.place.join()}:${comments.side}:${index}`;
+}
+
+function isParagraph(text: string) {
+  return text.includes("\n") || text.length >= 72;
+}
+
+function renderComments(
+  comments: Comments,
+  { draft, field, onComment }: CommentEditor,
+) {
+  const { place, side, texts } = comments;
+  const editing =
+    draft?.side === side && draft.place.join() === place.join()
+      ? draft.index
+      : undefined;
+  if (!texts.length) return editing === 0 ? field : null;
+  const introduction =
+    side === "before" &&
+    (place.length === 0 || (place.length === 1 && place[0] === 0));
+  return texts.flatMap<ReactNode>((text, index) => {
+    const key = commentKey(comments, index);
+    if (editing === index) return field;
+    const note = (
+      <span
+        key={key}
+        className={comment}
+        role="note"
+        data-note={key}
+        data-paragraph={introduction || isParagraph(text) || undefined}
+        data-editable={onComment && side}
+        title={
+          onComment &&
+          `Double-click to edit comment ${commentLabel(comments, index)}`
+        }
+        onDoubleClick={(event) => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+            return;
+          onComment?.(comments, event.currentTarget, index);
+        }}
+      >
+        {text}
+      </span>
+    );
+    return index === 0 ? note : [" ", note];
+  });
+}
+
 type MovesProps = {
   moves: readonly NotationMove[];
   folds:
@@ -676,12 +784,7 @@ type MovesProps = {
       }
     | undefined;
   currentPlace: string;
-  editing: string | undefined;
-  side: CommentSide | undefined;
-  field: ReactNode;
-  onComment:
-    | ((move: NotationMove, side: CommentSide, target: HTMLElement) => void)
-    | undefined;
+  comments: CommentEditor;
   onGoTo: (place: number[]) => void;
   onMenu: (
     move: NotationMove,
@@ -694,13 +797,11 @@ function Moves({
   moves,
   folds,
   currentPlace,
-  editing,
-  side,
-  field,
-  onComment,
+  comments,
   onGoTo,
   onMenu,
 }: MovesProps) {
+  const editing = comments.draft?.place.join();
   return moves.map((move, index) => {
     const key = move.place.join();
     const expanded = folds?.expanded?.has(key) ?? false;
@@ -713,34 +814,6 @@ function Moves({
     const branches = expanded ? move.variations : selected;
     const moveBefore = moves[index - 1];
     const editingHere = editing === key;
-    function note(at: CommentSide) {
-      if (editingHere && side === at) return field;
-      const texts = at === "before" ? move.commentsBefore : move.commentsAfter;
-      if (!texts.length) return null;
-      // A targeted edit replaces the entire side. Don't merge independent PGN comments.
-      if (!onComment || texts.length > 1)
-        return <span className={comment}>{texts.join(" ")}</span>;
-      return (
-        <span
-          className={comment}
-          role="note"
-          data-editable={at}
-          title={`Double-click to edit comment ${at} ${moveLabel(move)}`}
-          onDoubleClick={(event) => {
-            if (
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.shiftKey
-            )
-              return;
-            onComment(move, at, event.currentTarget);
-          }}
-        >
-          {texts[0]}
-        </span>
-      );
-    }
     const numbered =
       move.side === "white" ||
       moveBefore === undefined ||
@@ -754,7 +827,7 @@ function Moves({
       .join("");
     return (
       <li key={key}>
-        {note("before")}
+        {renderComments(moveComments(move, "before"), comments)}
         <span className={step}>
           {numbered && (
             <span className={moveNumber}>
@@ -780,7 +853,7 @@ function Moves({
             {`${move.text}${signs}`}
           </button>
         </span>
-        {note("after")}
+        {renderComments(moveComments(move, "after"), comments)}
         {folds && hidden > 0 && (
           <button
             type="button"
@@ -808,10 +881,7 @@ function Moves({
                 moves={variationMoves}
                 folds={folds}
                 currentPlace={currentPlace}
-                editing={editing}
-                side={side}
-                field={field}
-                onComment={onComment}
+                comments={comments}
                 onGoTo={onGoTo}
                 onMenu={onMenu}
               />

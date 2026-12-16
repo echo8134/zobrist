@@ -525,7 +525,7 @@ impl GameEditor {
         place: &Place,
         text: &str,
     ) -> Result<(), AnnotationError> {
-        self.edit_move_comment(place, text, false)
+        self.edit_move_comment(place, text, false, None)
     }
 
     /// Replaces the text immediately before a move without changing the selected position.
@@ -534,14 +534,18 @@ impl GameEditor {
         place: &Place,
         text: &str,
     ) -> Result<(), AnnotationError> {
-        self.edit_move_comment(place, text, true)
+        self.edit_move_comment(place, text, true, None)
     }
 
-    fn edit_move_comment(
+    /// Replaces a single displayed comment or, without an index, the whole side.
+    /// Index zero also starts the first visible comment. An empty path is valid
+    /// only for an opening comment in a game without moves.
+    pub fn edit_move_comment(
         &mut self,
         place: &Place,
         text: &str,
         before: bool,
+        index: Option<usize>,
     ) -> Result<(), AnnotationError> {
         let text = text.trim();
         validate_comment(text).map_err(|_| AnnotationError::InvalidComment)?;
@@ -550,19 +554,35 @@ impl GameEditor {
             return Err(AnnotationError::InvalidComment);
         }
         self.change(|state| {
-            let node = EditorState::node_at(&mut state.game, place)?;
-            let comments = if before {
-                &mut node.comments_before
+            let comments = if place.0.is_empty() && before && index.is_some() {
+                let MainLine::Empty { comments } = &mut state.game.main_line else {
+                    return Err(AnnotationError::NoMove);
+                };
+                comments
             } else {
-                &mut node.comments_after
+                let node = EditorState::node_at(&mut state.game, place)?;
+                if before {
+                    &mut node.comments_before
+                } else {
+                    &mut node.comments_after
+                }
             };
-            let comment = crate::comment::with_recorded_commands(text, comments);
+            let range = if let Some(index) = index {
+                match crate::comment::MoveReadings::default()
+                    .visible_comments(comments)
+                    .nth(index)
+                {
+                    Some((slot, _)) => slot..slot + 1,
+                    None if index == 0 => comments.len()..comments.len(),
+                    None => return Err(AnnotationError::InvalidComment),
+                }
+            } else {
+                0..comments.len()
+            };
+            let comment = crate::comment::with_recorded_commands(text, &comments[range.clone()]);
             validate_comment(&crate::comment::movetext(&comment, before))
                 .map_err(|_| AnnotationError::InvalidComment)?;
-            comments.clear();
-            if !comment.is_empty() {
-                comments.push(comment);
-            }
+            comments.splice(range, (!comment.is_empty()).then_some(comment));
             Ok(())
         })
     }

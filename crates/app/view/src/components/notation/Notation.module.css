@@ -83,7 +83,7 @@
 }
 
 .notation > li > .step .moveText {
-  font-weight: var(--analysis-main-weight);
+  font-weight: var(--analysis-heading-weight);
 }
 
 .moveText:hover:not([aria-current]) {
@@ -199,6 +199,22 @@
   white-space: pre-line;
 }
 
+.comment[data-paragraph] {
+  display: block;
+  margin: var(--analysis-branch-gap) 0;
+  line-height: var(--text-line-height);
+  text-wrap: pretty;
+}
+
+.notation > li:first-child > .comment[data-paragraph]:first-child {
+  margin-top: 0;
+}
+
+.notation > li:first-child > .comment[data-paragraph]:has(+ .step) {
+  padding-bottom: var(--analysis-label-gap);
+  border-bottom: var(--analysis-hairline) solid var(--analysis-line);
+}
+
 .comment[data-editable]:hover {
   background-color: var(--analysis-tint);
   border-radius: var(--move-corner-radius);
@@ -222,6 +238,9 @@
   text-overflow: ellipsis;
   overflow: hidden;
   font-weight: var(--analysis-main-weight);
+}
+.commentTools strong::first-letter {
+  text-transform: uppercase;
 }
 .commentTools button {
   border: none;
@@ -251,6 +270,7 @@
   display: block;
   box-sizing: border-box;
   width: 100%;
+  max-height: clamp(3lh, 40cqh, 12lh);
   margin: var(--tab-strip-gap) 0;
   font: inherit;
   font-size: var(--text-size);
@@ -273,6 +293,12 @@
 }
 [data-maximized] .commentField {
   height: clamp(3lh, 35cqh, 12lh);
+}
+@supports (field-sizing: content) {
+  .commentField {
+    field-sizing: content;
+    min-height: 2.8lh;
+  }
 }
 .problem {
   color: var(--refusal-color);

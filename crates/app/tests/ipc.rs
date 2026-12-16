@@ -688,6 +688,93 @@ fn undo_and_redo_restore_the_board_and_report_the_available_history() -> serde_j
 }
 
 #[test]
+fn inline_comment_edits_keep_siblings_and_their_hidden_commands() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"{Chapter} {[%csl Ge4]} {Plan [%cal Ge2e4]} 1. e4 e5 (1... c5 {First} {[%eval +0.21,17]} {Second [%clk 0:12:34]} {Third} 2. Nc3) 2. Nf3 *"}),
+    )?;
+    let selected = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0,0,0]}))?;
+    let edit = |revision: usize, place: &[usize], kind: &str, index: usize, text: &str| {
+        json!({"type":"EditMove","game":1,"revision":1,"editRevision":revision,
+               "place":place,"action":{"type":kind,"index":index,"text":text}})
+    };
+    let intro = ask(&mut games, edit(0, &[0], "SetCommentBefore", 1, "Idea"))?;
+    assert_eq!(
+        intro["picture"]["notation"][0]["commentsBefore"],
+        json!(["Chapter", "Idea"])
+    );
+    for invalid in [
+        edit(1, &[0], "SetCommentBefore", 2, "Outside"),
+        edit(1, &[], "SetCommentBefore", 0, "Outside"),
+        edit(1, &[0, 1], "SetComment", 1, "[%eval -4.00]"),
+        edit(0, &[0, 1], "SetComment", 1, "Stale"),
+    ] {
+        assert_picture(&mut games, invalid, &Value::Null)?;
+    }
+
+    let after = ask(&mut games, edit(1, &[0, 1], "SetComment", 1, "Revised"))?;
+    let cleared = ask(&mut games, edit(2, &[0, 1], "SetComment", 0, ""))?;
+    let undo = ask(&mut games, json!({"type":"Undo","game":1}))?;
+    let redo = ask(&mut games, json!({"type":"Redo","game":1}))?;
+    for response in [&intro, &after, &cleared, &undo, &redo] {
+        assert_eq!(response["picture"]["place"], json!([0, 0, 0]));
+        assert_eq!(response["picture"]["fen"], selected["picture"]["fen"]);
+        assert_eq!(response["picture"]["revision"], 1);
+    }
+    for response in [&after, &undo] {
+        assert_eq!(
+            response["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
+            json!(["First", "Revised", "Third"])
+        );
+    }
+    for response in [&cleared, &redo] {
+        assert_eq!(
+            response["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
+            json!(["Revised", "Third"])
+        );
+    }
+    let saved = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        saved["text"],
+        "{Chapter} {[%csl Ge4]} {Idea [%cal Ge2e4]} 1. e4 e5 (1... c5 {[%eval +0.21,17]} {Revised [%clk 0:12:34]} {Third} 2. Nc3) 2. Nf3 *\n"
+    );
+    let reopened = ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":saved["text"]}),
+    )?;
+    assert_eq!(
+        reopened["opened"]["picture"]["notation"],
+        redo["picture"]["notation"]
+    );
+    Ok(())
+}
+
+#[test]
+fn inline_comment_edits_can_target_a_starting_position_without_moves() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"{Chapter} {[%csl Ge4]} {Plan [%cal Ge2e4]} *"}),
+    )?;
+    let answer = ask(
+        &mut games,
+        json!({"type":"EditMove","game":1,"revision":0,"editRevision":0,"place":[],
+               "action":{"type":"SetCommentBefore","index":1,"text":"Idea"}}),
+    )?;
+    assert_eq!(
+        answer["picture"]["startComments"],
+        json!(["Chapter", "Idea"])
+    );
+    let saved = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        saved["text"],
+        "{Chapter} {[%csl Ge4]} {Idea [%cal Ge2e4]} *\n"
+    );
+    Ok(())
+}
+
+#[test]
 fn comments_on_both_sides_of_an_inactive_move_survive_undo_redo_and_pgn() -> serde_json::Result<()>
 {
     let mut games = Games::default();

@@ -58,7 +58,6 @@ use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
 use zobrist_core::game::{Game, GameBuilder, MainLine, Move};
 use zobrist_core::pgn::{self, Entry};
-use zobrist_core::shapes;
 
 mod drawing;
 use drawing::BoardShapes;
@@ -290,11 +289,17 @@ pub enum MoveAction {
     SetComment {
         /// Plain text after this move.
         text: String,
+        /// Zero-based index among visible comments. Omit to replace the entire side.
+        #[ts(optional)]
+        index: Option<usize>,
     },
     /// Replace the visible text before this move without selecting it.
     SetCommentBefore {
         /// Plain text before this move.
         text: String,
+        /// Zero-based index among visible comments. Omit to replace the entire side.
+        #[ts(optional)]
+        index: Option<usize>,
     },
     /// Replace or clear the judgement of this move.
     SetMoveSymbol {
@@ -313,7 +318,11 @@ impl MoveEdit {
         let picture = games.open_games.get_mut(&self.game).and_then(|open| {
             if self.revision != open.position.revision
                 || self.edit_revision != open.editor.edit_revision()
-                || self.place.is_empty()
+                || (self.place.is_empty()
+                    && !matches!(
+                        self.action,
+                        MoveAction::SetCommentBefore { index: Some(_), .. }
+                    ))
             {
                 return None;
             }
@@ -322,9 +331,11 @@ impl MoveEdit {
                 MoveAction::PromoteVariation => editor.promote_at(&place).ok(),
                 MoveAction::DeleteVariation => editor.delete_variation_at(&place).ok(),
                 MoveAction::DeleteRest => editor.delete_rest_at(&place).ok(),
-                MoveAction::SetComment { text } => editor.set_move_comment_at(&place, &text).ok(),
-                MoveAction::SetCommentBefore { text } => {
-                    editor.set_comment_before_at(&place, &text).ok()
+                MoveAction::SetComment { text, index } => {
+                    editor.edit_move_comment(&place, &text, false, index).ok()
+                }
+                MoveAction::SetCommentBefore { text, index } => {
+                    editor.edit_move_comment(&place, &text, true, index).ok()
                 }
                 MoveAction::SetMoveSymbol { symbol } => editor
                     .set_move_symbol_at(&place, symbol.map(Into::into))
@@ -1202,11 +1213,10 @@ struct NotationMove {
     variations: Vec<Vec<Self>>,
 }
 
-fn comment_texts(comments: &[String]) -> Vec<String> {
-    comments
-        .iter()
-        .map(|comment| shapes::split(comment).0)
-        .filter(|text| !text.is_empty())
+fn comment_texts(comments: &[String], readings: &mut MoveReadings) -> Vec<String> {
+    readings
+        .visible_comments(comments)
+        .map(|(_, text)| text)
         .collect()
 }
 
@@ -1265,19 +1275,9 @@ impl NotationMove {
         }
         symbols.extend(position_symbols);
         symbols.extend(other_symbols);
-        let comments_before = node
-            .comments_before()
-            .iter()
-            .map(|comment| MoveReadings::default().read_comment(comment))
-            .filter(|text| !text.is_empty())
-            .collect();
+        let comments_before = comment_texts(node.comments_before(), &mut MoveReadings::default());
         let mut readings = MoveReadings::default();
-        let comments_after = node
-            .comments_after()
-            .iter()
-            .map(|comment| readings.read_comment(comment))
-            .filter(|text| !text.is_empty())
-            .collect();
+        let comments_after = comment_texts(node.comments_after(), &mut readings);
         if is_current {
             current.move_symbol = move_symbol;
             current.position_symbol = position_symbol;
@@ -1358,7 +1358,9 @@ impl GamePicture {
             can_redo: editor.can_redo(),
             can_save_copy: matches!(file, GameSource::Copy(_)).then_some(true),
             start_comments: match editor.game().main_line() {
-                MainLine::Empty { comments } => comment_texts(comments),
+                MainLine::Empty { comments } => {
+                    comment_texts(comments, &mut MoveReadings::default())
+                }
                 MainLine::Moves(_) => Vec::new(),
             },
             place: editor.place().0.clone(),

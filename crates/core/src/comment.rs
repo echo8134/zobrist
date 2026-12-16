@@ -30,6 +30,17 @@ pub struct MoveReadings {
 }
 
 impl MoveReadings {
+    /// The notation shows only nonempty text. Keep its PGN slot for individual edits.
+    pub fn visible_comments<'a>(
+        &'a mut self,
+        comments: &'a [String],
+    ) -> impl Iterator<Item = (usize, String)> + 'a {
+        comments.iter().enumerate().filter_map(|(slot, comment)| {
+            let text = self.read_comment(comment);
+            (!text.is_empty()).then_some((slot, text))
+        })
+    }
+
     /// Collects each first valid reading and returns the text to show in the notation.
     /// Unknown and malformed commands stay in the text.
     #[must_use]

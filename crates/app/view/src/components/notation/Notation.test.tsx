@@ -86,7 +86,7 @@ function render(face: object, place: number[], notation = moves) {
       editRevision: 11,
       place,
       tags: [{ name: "Opening", value: "Opening spoiler" }],
-      startComments: ["Initial spoiler"],
+      startComments: notation.length ? [] : ["Initial spoiler"],
       result: "whiteWin",
       evaluation: "+4.23",
       turn: "white",
@@ -105,21 +105,60 @@ function render(face: object, place: number[], notation = moves) {
   return markup;
 }
 
-test("direct editing identifies both sides of an unselected move and leaves separate PGN notes alone", () => {
+test("direct editing distinguishes separate notes, including identical text on the same side", () => {
   const line = structuredClone(moves);
   const reply = line[1];
   if (!reply) throw new Error("Missing reply");
-  reply.commentsAfter = ["One note.", "Another note."];
+  reply.commentsAfter = ["One note.", "Another note.", "One note."];
   const markup = render({}, [0, 0], line);
   expect(markup).toContain("Double-click to edit comment before 1... c5");
   expect(markup).toContain("Double-click to edit comment after 1... c5");
-  expect(markup).toContain("One note. Another note.");
-  expect(markup).not.toContain("Double-click to edit comment after 1... e5");
+  expect(markup).toContain(
+    'Double-click to edit comment after 1... e5 (1 of 3)">One note.</span>',
+  );
+  expect(markup).toContain(
+    'Double-click to edit comment after 1... e5 (2 of 3)">Another note.</span>',
+  );
+  expect(markup).toContain(
+    'Double-click to edit comment after 1... e5 (3 of 3)">One note.</span>',
+  );
   expect(markup).toContain('aria-current="true">e5!!</button>');
   const face = {};
   notationViews.set(face, { training: false, folded: true });
   expect(render(face, [0, 0])).not.toContain(
     "Double-click to edit comment after 1... c5",
+  );
+});
+
+test("copying adjacent inline notes keeps a space between the two edit targets", () => {
+  const first = move("e4", [0]);
+  first.commentsAfter = ["First", "Second"];
+  const markup = render({}, [], [first]);
+  expect(markup).toContain("First</span> <span");
+  expect(markup.replace(/<[^>]+>/g, "")).toContain("First Second");
+});
+
+test("an opening paragraph can be edited before the game has any moves", () => {
+  expect(render({}, [], [])).toContain(
+    "Double-click to edit comment at the start of the game",
+  );
+});
+
+test("chapter introductions and long or multiline notes have their own paragraphs, short notes stay inline", () => {
+  const first = move("e4", [0]);
+  first.commentsBefore = ["Chapter one", "Start here."];
+  first.commentsAfter = [
+    "Best by test!",
+    "Examine the central pawn structure before developing your pieces and choosing which side to castle.",
+    "Two ideas:\nDefend or attack.",
+  ];
+  const markup = render({}, [], [first]);
+  expect(markup).toContain(
+    'Double-click to edit comment before 1. e4 (2 of 2)">Start here.</span>',
+  );
+  expect(markup.match(/data-paragraph="true"/g)).toHaveLength(4);
+  expect(markup).toMatch(
+    /<span [^>]*data-editable="after" title="[^"]+">Best by test!<\/span>/,
   );
 });
 
@@ -138,6 +177,7 @@ test("training hides the solution, other branches, result and annotations only o
   expect(other).toContain("1–0");
   expect(render(face, [])).toContain("White to move");
   expect(render(face, [])).not.toContain(">e4");
+  expect(render(face, [], [])).not.toContain("Initial spoiler");
 });
 
 test("reveal adds exactly one move along the selected line, including nested alternatives", () => {

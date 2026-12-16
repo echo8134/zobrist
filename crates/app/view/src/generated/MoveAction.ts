@@ -9,11 +9,19 @@ export type MoveAction = { "type": "PromoteVariation" } | { "type": "DeleteVaria
 /**
  * Plain text after this move.
  */
-text: string, } | { "type": "SetCommentBefore", 
+text: string, 
+/**
+ * Zero-based index among visible comments. Omit to replace the entire side.
+ */
+index?: number, } | { "type": "SetCommentBefore", 
 /**
  * Plain text before this move.
  */
-text: string, } | { "type": "SetMoveSymbol", 
+text: string, 
+/**
+ * Zero-based index among visible comments. Omit to replace the entire side.
+ */
+index?: number, } | { "type": "SetMoveSymbol", 
 /**
  * The new judgement.
  */
