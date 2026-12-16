@@ -623,17 +623,15 @@ export function canSave(picture: GamePicture, tool: SaveTool) {
 }
 
 /**
- * Saves the game of a tab. Save writes a game from a file back into its place. A game without
- * a file, and every game that is saved as a new game, becomes the last game of a file: the
- * file that the game came from, or else the file of the page Files. Tells whether Rust saved
- * the game.
+ * Save updates a PGN game in place. Appending a copy always requires a confirmed destination.
  */
 export async function save(
   game: number,
   tool: SaveTool,
-  fileOfThePage: string | undefined,
+  destination: string | undefined,
   tabNow: (game: number) => Tab | undefined,
   change: (change: Change) => void,
+  fields?: Partial<Record<EditableTag, string>>,
 ) {
   // Two confirmations can wait on the same field. When it arrives, the second must also
   // wait for the first save, or both would append the game.
@@ -647,21 +645,27 @@ export async function save(
   if (
     picture === undefined ||
     (tool === "ConfirmSave" && tab?.gameData !== "openToSave") ||
+    // Rust leaves a rejected tag unchanged. Check the visible values after pending edits.
+    (fields &&
+      (tab?.gameData === "closed" ||
+        Object.entries(fields).some(
+          ([tag, value]) =>
+            value.trim() !== tagValue(picture, tag as EditableTag).trim(),
+        ))) ||
     !canSave(picture, tool)
   ) {
     return false;
   }
-  const path = picture.file?.path ?? fileOfThePage;
   let answer: SaveGameAnswer | null;
   if (tool === "Save" && picture.file !== null) {
     ({ answer } = await ask({ type: "SaveGame", game }));
-  } else if (path === undefined) {
-    answer = { type: "Refusal", reason: "noFile", system: null };
-  } else if (picture.file === null && tool !== "ConfirmSave") {
+  } else if (tool !== "ConfirmSave") {
     change({ type: "setGameData", game, gameData: "openToSave" });
     return false;
+  } else if (!destination || !/\.pgn$/i.test(destination)) {
+    answer = { type: "Refusal", reason: "noFile", system: null };
   } else {
-    ({ answer } = await ask({ type: "SaveGameAs", game, path }));
+    ({ answer } = await ask({ type: "SaveGameAs", game, path: destination }));
   }
   if (answer?.type === "Refusal") {
     change({ type: "refuseSave", game, refusal: answer });
@@ -684,7 +688,7 @@ export async function save(
 const refusedSaves: Record<GameFileRefusal, string> = {
   cannotRead: "The file cannot be read.",
   noSuchGame: "The file has no game with this number.",
-  noFile: "Open a PGN in Files first.",
+  noFile: "Choose a PGN file to save this game.",
   fileChanged:
     "The file changed since this game was opened. Save it as a new game.",
   changeInProgress: "Another change to this file is still running. Try again.",

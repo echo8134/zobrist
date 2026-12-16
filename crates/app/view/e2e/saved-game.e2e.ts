@@ -148,7 +148,7 @@ describe("the games of a file in tabs", () => {
     copyFileSync(fixture, file);
   });
 
-  it("asks for a file on the PGN files page before it saves a new game", async () => {
+  it("asks for a PGN destination on the board before it saves a new game", async () => {
     await browser.$("header").$("aria/New board").click();
     await expect(board()).toExist();
     expect(
@@ -185,25 +185,14 @@ describe("the games of a file in tabs", () => {
 
     await tool("Save").click();
 
-    await expect(refusedSave()).toHaveText("Open a PGN in Files first.");
-    expect(await form().isDisplayed()).toBe(false);
-    expect(await refusedSave().getLocation()).toEqual({
-      x: 208,
-      y: 40 + 40,
-    });
-    expect((await refusedSave().getCSSProperty("font-size")).value).toBe(
-      "12px",
-    );
-    expect((await refusedSave().getCSSProperty("color")).parsed.hex).toBe(
-      "#ff9b90",
-    );
-    expect((await refusedSave().getCSSProperty("padding")).value).toBe(
-      "6px 16px",
-    );
+    await expect(form().$("aria/Save")).toBeDisabled();
+    await expect(form().$("button=Existing PGN…")).toBeEnabled();
+    await expect(form().$("button=New PGN…")).toBeEnabled();
+    await form().$("button=Cancel").click();
+    await expect(form()).not.toExist();
     await expect(dot(1)).toExist();
     expect(fileText()).toBe(readFileSync(fixture, "utf8"));
 
-    // The line goes with the next change of the game.
     await playMove("e7", "e5");
     await expect(refusedSave()).not.toExist();
   });
@@ -344,6 +333,10 @@ describe("the games of a file in tabs", () => {
     await expect(tab(2)).toHaveAttribute("aria-selected", "true");
 
     await chooseBoardTool("Game", "Save as new game");
+    expect(fileText()).toBe(
+      `${firstGame}\n${secondGame("Epsilon")}\n${newGame}`,
+    );
+    await confirmSave();
 
     await browser.waitUntil(
       async () =>
@@ -382,6 +375,7 @@ describe("the games of a file in tabs", () => {
     expect(fileText()).toBe(changedOutside);
 
     await tool("Save as new game").click();
+    await confirmSave();
 
     await expect(refusedSave()).not.toExist();
     await expect(dot(3)).not.toExist();
@@ -540,6 +534,9 @@ describe("the games of a file in tabs", () => {
        }`,
       await saveAsNew,
     );
+    await expect(browser.$$("dialog:modal form")).toBeElementsArrayOfSize(1);
+    expect(readFileSync(path, "utf8")).toBe(newGame);
+    await confirmSave();
 
     await showFilesPage(path);
     await expect(rows()).toBeElementsArrayOfSize(2);

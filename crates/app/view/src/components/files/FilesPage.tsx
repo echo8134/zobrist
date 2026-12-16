@@ -215,9 +215,32 @@ export async function readFileAgain(path: string) {
 }
 
 /** A canonical save path can differ from a picker's spelling or a symbolic link. */
-export async function gamesWritten({ path }: { path: string }) {
+export async function gamesWritten({
+  path,
+  picked,
+}: {
+  path: string;
+  picked?: string;
+}) {
+  if (picked) {
+    try {
+      const { answer } = await ask({
+        type: "AddPgnPath",
+        choice: "File",
+        path: picked,
+        folder: null,
+      });
+      if (answer.type === "Refusal") throw new Error(refusalText(answer));
+      fileWasOpened();
+      await loadCollection();
+    } catch (error) {
+      keep({
+        selectionError: `Game saved. Could not add it to Files. ${errorText(error)}`,
+      });
+    }
+  }
   const saved = documents.get(path);
-  if (saved) return readDocument(saved);
+  if (saved && (!picked || picked === path)) return readDocument(saved);
   const openFiles = [...documents.values()].filter(
     (tab) => tab.selection.kind === "File",
   );

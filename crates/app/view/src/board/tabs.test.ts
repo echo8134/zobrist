@@ -1305,11 +1305,42 @@ test("two confirmations waiting on the same field save only one copy", async () 
   ]);
 });
 
-test("Save as new game adds a game to the file that it came from", async () => {
+test("a rejected tag blocks saving until the dialog matches the accepted data", async () => {
+  const { change, tabNow } = oneTab({ ...changedWithoutFile, tags: [] });
+  await save(7, "Save", "/games/club.pgn", tabNow, change);
+  expect(
+    await save(7, "ConfirmSave", "/games/club.pgn", tabNow, change, {
+      Date: "abc",
+    }),
+  ).toBe(false);
+  expect(ask).not.toHaveBeenCalled();
+  expect(tabNow(7)?.gameData).toBe("openToSave");
+  const corrected = {
+    ...changedWithoutFile,
+    tags: [{ name: "Date", value: "2026.12.16" }],
+  };
+  vi.mocked(answersOnTheirWay).mockReturnValueOnce(
+    Promise.resolve().then(() =>
+      change({ type: "drawPicture", game: 7, picture: corrected }),
+    ),
+  );
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "SaveGameAs",
+    answer: { type: "Saved", picture: savedInFile },
+  });
+  expect(
+    await save(7, "ConfirmSave", "/games/club.pgn", tabNow, change, {
+      Date: "2026.12.16",
+    }),
+  ).toBe(true);
+  expect(ask).toHaveBeenCalledTimes(1);
+});
+
+test("Save as new game asks for a destination and writes only the chosen file", async () => {
   const { change, shown, tabNow } = oneTab(savedInFile);
   const asLastGame = {
     ...picture,
-    file: { path: "/games/club.pgn", number: 3 },
+    file: { path: "/games/analysis.pgn", number: 3 },
     unsaved: false,
   } as GamePicture;
   vi.mocked(ask).mockResolvedValueOnce({
@@ -1319,20 +1350,28 @@ test("Save as new game adds a game to the file that it came from", async () => {
 
   expect(
     await save(7, "SaveAsNewGame", "/games/other.pgn", tabNow, change),
+  ).toBe(false);
+  expect(shown().tabs[0]?.gameData).toBe("openToSave");
+  expect(ask).not.toHaveBeenCalled();
+  expect(
+    await save(7, "ConfirmSave", "/games/analysis.pgn", tabNow, change),
   ).toBe(true);
 
   expect(vi.mocked(ask).mock.calls).toEqual([
-    [{ type: "SaveGameAs", game: 7, path: "/games/club.pgn" }],
+    [{ type: "SaveGameAs", game: 7, path: "/games/analysis.pgn" }],
   ]);
   expect(shown().tabs[0]?.picture).toBe(asLastGame);
 });
 
 test.each(["Save", "SaveAsNewGame"] as const)(
-  "%s of a game without a file asks for a file on the page Files and saves nothing",
+  "%s offers a destination without leaving the board and rejects non-PGN paths",
   async (tool) => {
     const { change, shown, tabNow } = oneTab(changedWithoutFile);
 
     expect(await save(7, tool, undefined, tabNow, change)).toBe(false);
+    expect(
+      await save(7, "ConfirmSave", "/games/archive.zobrist", tabNow, change),
+    ).toBe(false);
 
     expect(vi.mocked(ask)).not.toHaveBeenCalled();
     expect(shown().tabs).toEqual([
@@ -1340,7 +1379,7 @@ test.each(["Save", "SaveAsNewGame"] as const)(
         game: 7,
         picture: changedWithoutFile,
         bottomSide: "white",
-        gameData: "closed",
+        gameData: "openToSave",
         refusedSave: { type: "Refusal", reason: "noFile", system: null },
       },
     ]);
@@ -1488,7 +1527,7 @@ test("a save whose game is no longer open changes nothing", async () => {
 test("the line of a refused save says what went wrong and what the system said", () => {
   expect(
     refusedSaveLine({ type: "Refusal", reason: "noFile", system: null }),
-  ).toBe("Open a PGN in Files first.");
+  ).toBe("Choose a PGN file to save this game.");
   expect(
     refusedSaveLine({ type: "Refusal", reason: "fileChanged", system: null }),
   ).toBe("The file changed since this game was opened. Save it as a new game.");

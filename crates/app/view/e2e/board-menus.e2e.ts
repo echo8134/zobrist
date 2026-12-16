@@ -422,7 +422,7 @@ describe("the board menus", () => {
         "Save Ctrl+S",
         "Save as new game",
         "---",
-        "Edit game data…",
+        "Edit game data… F2",
       ]);
       await expect(menu(app).$("aria/Save")).toBeDisabled();
       await expect(menu(app).$("aria/Save as new game")).toBeDisabled();

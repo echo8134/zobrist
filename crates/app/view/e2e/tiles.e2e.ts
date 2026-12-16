@@ -996,27 +996,13 @@ describe("the board in its tile", () => {
       await expectBoard(afterPromotion);
     });
 
-  it("puts the line of a refused save between the menu row and the tiles", async () => {
+  it("keeps all tile sizes while choosing a PGN destination", async () => {
     await chooseBoardTool("Game", "Save");
 
-    await expect(browser.$('main [role="alert"]')).toHaveText(
-      "Open a PGN in Files first.",
-    );
-    // The menu row ends at 80, and the line is 30 pixels high.
-    expect(await rectangleOf('main [role="alert"]')).toEqual({
-      x: 48,
-      y: 80,
-      width: 1232,
-      height: 30,
-    });
-    await expectTiles({
-      Board: { x: 54, y: 116, width: 358, height: 497 },
-      Engine: { x: 54, y: 619, width: 358, height: 175 },
-      Notation: { x: 418, y: 116, width: 856, height: 678 },
-    });
-    await browser.saveScreenshot(`${screenshots}/tiles-refused-save.png`);
-
-    // The line goes with the next change of the game, and the tiles take its room again.
+    await expect(browser.$("dialog:modal form").$("aria/Save")).toBeDisabled();
+    expect(await tiles()).toEqual(withEngine);
+    await browser.$("dialog:modal form").$("button=Cancel").click();
+    await expect(browser.$("dialog:modal")).not.toExist();
     await select("a5", ["a4"]);
     await clickSquare("a4");
 

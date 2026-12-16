@@ -402,6 +402,42 @@ test("a damaged PGN still offers earlier states and can register after recovery"
   expect(app.openDocument).toHaveBeenCalledOnce();
 });
 
+test("a picked PGN is registered under the same name as a file opened in Files", async () => {
+  const picked = "C:\\Games\\Chess.pgn";
+  const entry = { kind: "File", path: picked, name: "Chess.pgn" } as const;
+  vi.mocked(ask)
+    .mockResolvedValueOnce({
+      type: "AddPgnPath",
+      answer: {
+        type: "File",
+        entry,
+        entries: [entry],
+        parent: null,
+        file: { path: picked, rows: games, problems: 0 },
+      },
+    })
+    .mockResolvedValueOnce({
+      type: "GetFileCollection",
+      collection: { type: "Ready", entries: [entry] },
+    })
+    .mockImplementation(async (request) => {
+      if (request.type !== "OpenPgnFile") throw new Error("Unexpected request");
+      return {
+        type: "OpenPgnFile",
+        answer: { type: "File", path: request.path, rows: games, problems: 0 },
+      };
+    });
+  await files.hears.gamesWritten({
+    path: "\\\\?\\C:\\Games\\Chess.pgn",
+    picked,
+  });
+  expect(vi.mocked(ask).mock.calls[0]).toEqual([
+    { type: "AddPgnPath", choice: "File", path: picked, folder: null },
+  ]);
+  expect(renderPage()).toContain("Chess.pgn");
+  expect(app.openDocument).not.toHaveBeenCalled();
+});
+
 test("a save reported at a canonical path refreshes the PGN opened through its alias", async () => {
   const entry = {
     kind: "File",

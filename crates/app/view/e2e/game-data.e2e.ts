@@ -138,6 +138,12 @@ describe("the data of a game", () => {
     });
   }
 
+  it("opens the active board's game data with F2", async () => {
+    await browser.keys("F2");
+    await expect(browser.$("dialog:modal h2")).toHaveText("Game data");
+    await closeButton().click();
+  });
+
   it("opens the empty game data in an editing dialog", async () => {
     expect(await form().isDisplayed()).toBe(false);
     await expect(gameMenu()).toHaveAttribute("aria-expanded", "false");
@@ -441,6 +447,15 @@ describe("the data of a game", () => {
     await expect(cancelButton()).toBeDisplayed();
     await expect(gameMenu()).toHaveAttribute("aria-expanded", "false");
     expect(fileText()).toBe("");
+    await field("Date").setValue("abc");
+    await saveButton().click();
+    await expect(field("Date")).toHaveAttribute("aria-invalid", "true");
+    expect(fileText()).toBe("");
+    await field("Round").click();
+    await browser.keys(["Control", "s"]);
+    await expect(field("Date")).toHaveValue("abc");
+    expect(fileText()).toBe("");
+    await field("Date").clearValue();
     await field("White").setValue("Gamma");
     expect(await saveButton().getSize("height")).toBe(28);
     expect(await cancelButton().getSize("height")).toBe(28);
@@ -605,7 +620,7 @@ describe("the data of a game", () => {
       "Result",
     ]);
     expect(await dialog.$$("button").map((button) => button.getText())).toEqual(
-      ["Save", "Cancel"],
+      ["Existing PGN…", "New PGN…", "Save", "Cancel"],
     );
     await expect(notation.$("[aria-current]")).toHaveText("e4");
     expect(await notation.getLocation()).toEqual(location);

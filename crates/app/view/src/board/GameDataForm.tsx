@@ -10,6 +10,7 @@ import { isSaveKey } from "../component";
 import type { EditableTag } from "../generated/EditableTag";
 import type { GamePicture } from "../generated/GamePicture";
 import type { GameResult } from "../generated/GameResult";
+import { ask, errorText } from "../ipc";
 import styles from "./GameDataForm.module.css";
 import { type Tab, tagValue } from "./tabs";
 
@@ -24,6 +25,9 @@ const {
   hint,
   choice,
   actions,
+  destination: destinationRow,
+  path: filePath,
+  pickers,
 } = styles;
 
 /** The fields in the order of the form, two in a row. */
@@ -40,6 +44,29 @@ const refusedDate =
   "Write the date as 2026.11.26. Use ?? for a part that is unknown.";
 const refusedText = "This text cannot be written into a game file.";
 
+function FileLocation({
+  path,
+  placeholder,
+}: {
+  path: string | undefined;
+  placeholder: string;
+}) {
+  if (!path) return <span>{placeholder}</span>;
+  const display = path
+    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+    .replace(/^\\\\\?\\/, "");
+  const parts = display.split(/[\\/]/);
+  const name = parts.at(-1) ?? display;
+  return (
+    <div className={filePath} title={display}>
+      <strong>{name}</strong>
+      <span className={fieldName} dir="rtl">
+        <bdi dir="ltr">{display.slice(0, -name.length)}</bdi>
+      </span>
+    </div>
+  );
+}
+
 type Props = {
   mode: Exclude<Tab["gameData"], "closed">;
   children: ReactNode;
@@ -47,7 +74,13 @@ type Props = {
   /** Sends the text of a field and tells whether Rust took it. */
   onSetTag: (tag: EditableTag, text: string) => Promise<boolean>;
   onSetResult: (result: GameResult) => void;
-  onSave: () => void;
+  source: string | undefined;
+  target: string | undefined;
+  onSave: (
+    target: string | undefined,
+    fields: Partial<Record<EditableTag, string>>,
+    picked: boolean,
+  ) => Promise<void>;
   onClose: () => void;
 };
 
@@ -57,17 +90,85 @@ export function GameDataForm({
   picture,
   onSetTag,
   onSetResult,
+  source,
+  target,
   onSave,
   onClose,
 }: Props) {
   const resultId = useId();
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [picked, setPicked] = useState<string>();
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [suggested] = useState(target);
+  const destination = picked ?? suggested;
+  const saving = mode === "openToSave";
+  const choose = async (choice: "File" | "New") => {
+    setBusy(true);
+    try {
+      const { path } = await ask({ type: "PickPgnPath", choice, folder: null });
+      if (path === null) return;
+      if (!/\.pgn$/i.test(path)) {
+        setProblem("Choose a file with the .pgn extension.");
+        return;
+      }
+      setProblem("");
+      setPicked(path);
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = async () => {
+    const element = formRef.current;
+    if (!element || busy || (saving && (!destination || problem))) return;
+    if (document.activeElement instanceof HTMLInputElement)
+      document.activeElement.blur();
+    const values = new FormData(element);
+    const tags = Object.fromEntries(
+      fields.map((name) => [name, String(values.get(name))]),
+    );
+    setBusy(true);
+    try {
+      await onSave(destination, tags, picked !== undefined);
+      element
+        .querySelector<HTMLInputElement>('input[aria-invalid="true"]')
+        ?.focus();
+    } finally {
+      setBusy(false);
+    }
+  };
   useLayoutEffect(() => {
     const element = dialogRef.current;
     element?.showModal();
     return () => element?.close();
   }, []);
+
+  useLayoutEffect(() => {
+    // Blurring a text field or disabling the submit button can move focus to the body.
+    const handleKey = (event: KeyboardEvent) => {
+      const dialog = dialogRef.current;
+      if (!dialog?.open || event.defaultPrevented || event.isComposing) return;
+      const target = event.target;
+      const outside = target === document.body;
+      if (!outside && !(target instanceof Node && dialog.contains(target)))
+        return;
+      if (
+        isSaveKey(event) ||
+        (saving &&
+          event.key === "Enter" &&
+          (outside || target === dialog || target instanceof HTMLInputElement))
+      ) {
+        event.preventDefault();
+        void submit();
+      }
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [saving, submit]);
 
   return (
     <dialog
@@ -76,6 +177,7 @@ export function GameDataForm({
       aria-labelledby={headingId}
       onCancel={(event) => {
         event.preventDefault();
+        if (busy) return;
         const focused = document.activeElement;
         if (focused instanceof HTMLInputElement) focused.blur();
         onClose();
@@ -86,18 +188,64 @@ export function GameDataForm({
       </h2>
       {children}
       <form
+        ref={formRef}
         className={form}
         aria-label="Game data"
         onSubmit={(event) => {
           event.preventDefault();
-          if (mode === "openToSave") onSave();
+          if (saving) void submit();
         }}
       >
+        {saving && (
+          <div className={destinationRow}>
+            <div className={field}>
+              <span className={fieldName}>Source</span>
+              <FileLocation
+                path={source}
+                placeholder={
+                  picture.canSaveCopy ? "Game copy" : "Current board"
+                }
+              />
+            </div>
+            <div className={field} aria-live="polite">
+              <span className={fieldName}>Append game to</span>
+              <FileLocation
+                path={destination}
+                placeholder="Choose a PGN file"
+              />
+            </div>
+            <div className={pickers}>
+              <button
+                type="button"
+                className="actionButton"
+                disabled={busy}
+                onClick={() => void choose("File")}
+              >
+                Existing PGN…
+              </button>
+              <button
+                type="button"
+                className="actionButton"
+                disabled={busy}
+                onClick={() => void choose("New")}
+              >
+                New PGN…
+              </button>
+            </div>
+            {problem && (
+              <span className={hint} role="alert">
+                {problem}
+              </span>
+            )}
+          </div>
+        )}
         {fields.map((name) => (
           <Field
             key={name}
             name={name}
             value={tagValue(picture, name)}
+            disabled={busy}
+            saving={saving}
             onSend={(text) => onSetTag(name, text)}
           />
         ))}
@@ -110,6 +258,7 @@ export function GameDataForm({
               id={resultId}
               className={control}
               value={picture.result}
+              disabled={busy}
               onChange={(event) => {
                 const chosen = results.find(
                   ({ result }) => result === event.target.value,
@@ -130,11 +279,20 @@ export function GameDataForm({
         </div>
         <div className={actions}>
           {mode === "openToSave" && (
-            <button className="actionButton" type="submit">
+            <button
+              className="actionButton"
+              type="submit"
+              disabled={busy || !destination || !!problem}
+            >
               Save
             </button>
           )}
-          <button className="actionButton" type="button" onClick={onClose}>
+          <button
+            className="actionButton"
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+          >
             {mode === "openToSave" ? "Cancel" : "Close"}
           </button>
         </div>
@@ -145,12 +303,14 @@ export function GameDataForm({
 
 type FieldProps = {
   name: EditableTag;
+  disabled: boolean;
+  saving: boolean;
   /** The value of the tag in the picture. */
   value: string;
   onSend: (text: string) => Promise<boolean>;
 };
 
-function Field({ name, value, onSend }: FieldProps) {
+function Field({ name, value, onSend, disabled, saving }: FieldProps) {
   const id = useId();
   const hintId = useId();
   const [typed, setTyped] = useState(value);
@@ -191,6 +351,8 @@ function Field({ name, value, onSend }: FieldProps) {
       </label>
       <input
         id={id}
+        name={name}
+        readOnly={disabled}
         className={isRefused ? `${control} ${refused}` : control}
         type="text"
         autoComplete="off"
@@ -201,8 +363,7 @@ function Field({ name, value, onSend }: FieldProps) {
         onChange={(event) => setTyped(event.target.value)}
         onBlur={() => void send()}
         onKeyDown={(event) => {
-          // A save takes the text of the field with it.
-          if (event.key === "Enter" || isSaveKey(event)) {
+          if (!saving && event.key === "Enter") {
             void send();
           }
         }}

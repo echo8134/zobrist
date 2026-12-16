@@ -199,7 +199,7 @@ export type Notices = {
   openPgn: { path: string };
   convertPgn: { path: string };
   /** Games were written into this PGN file. */
-  gamesWritten: { path: string };
+  gamesWritten: { path: string; picked?: string };
   /** A game of a file moved in its file or left it. */
   gameFileChanged: ChangedGameFile;
   /** The player dropped paths on the window. */

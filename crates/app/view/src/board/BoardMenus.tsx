@@ -124,6 +124,7 @@ export function useBoardMenus(
         { separator: "game data" },
         {
           name: "Edit game data…",
+          shortcut: "F2",
           disabled: inMode,
           run: () => change({ type: "setGameData", game, gameData: "open" }),
         },

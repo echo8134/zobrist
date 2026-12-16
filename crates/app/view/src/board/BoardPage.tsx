@@ -25,6 +25,7 @@ import {
 } from "../component";
 import { IconButton } from "../controls/IconButton";
 import { Menu, type MenuEntries } from "../controls/Menu";
+import type { EditableTag } from "../generated/EditableTag";
 import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
@@ -293,10 +294,19 @@ export function BoardPage({
       </button>
     </div>
   );
-  const saveGame = async (tool: SaveTool) => {
-    if (await save(tab.game, tool, boards.saveTarget(), now, change)) {
+  const saveGame = async (
+    tool: SaveTool,
+    destination?: string,
+    fields?: Partial<Record<EditableTag, string>>,
+    picked = false,
+  ) => {
+    if (await save(tab.game, tool, destination, now, change, fields)) {
       const path = now(tab.game)?.picture.file?.path;
-      if (path !== undefined) app.tell("gamesWritten", { path });
+      if (path !== undefined)
+        app.tell("gamesWritten", {
+          path,
+          ...(picked && destination && { picked: destination }),
+        });
     }
   };
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -481,17 +491,30 @@ export function BoardPage({
     const act = (event: KeyboardEvent) => {
       if (boards.selected() !== tab.game || event.defaultPrevented) return;
       const { target } = event;
-      const confirmFromDialog =
-        tab.gameData === "openToSave" &&
-        event.key === "Enter" &&
-        (target === document.body || target instanceof HTMLDialogElement);
-      // The key of Save works in a field too. The field sends its text first.
-      if (isSaveKey(event) || confirmFromDialog) {
+      if (tab.gameData !== "closed") return;
+      if (isSaveKey(event)) {
         event.preventDefault();
-        saveGame(tab.gameData === "openToSave" ? "ConfirmSave" : "Save");
+        saveGame("Save");
         return;
       }
-      if (tab.gameData !== "closed") return;
+      if (
+        event.key === "F2" &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        !event.isComposing &&
+        !document.querySelector('dialog[open], [role="menu"], :popover-open') &&
+        !(
+          target instanceof HTMLElement &&
+          (target.isContentEditable ||
+            target.closest("input, textarea, select"))
+        )
+      ) {
+        event.preventDefault();
+        change({ type: "setGameData", game: tab.game, gameData: "open" });
+        return;
+      }
       if (
         event.key === "Escape" &&
         tiles.restore &&
@@ -524,6 +547,7 @@ export function BoardPage({
   }, [
     appearanceOpen,
     boards,
+    change,
     panel,
     picture,
     game,
@@ -634,7 +658,16 @@ export function BoardPage({
             picture={picture}
             onSetTag={(tag, text) => setTag(game, tag, text)}
             onSetResult={(result) => game.edit({ type: "SetResult", result })}
-            onSave={() => saveGame("ConfirmSave")}
+            source={picture.file?.path ?? tab.fromDocument}
+            target={picture.file?.path ?? boards.saveTarget()}
+            onSave={(target, fields, picked) =>
+              saveGame(
+                tab.gameData === "openToSave" ? "ConfirmSave" : "Save",
+                target,
+                fields,
+                picked,
+              )
+            }
             onClose={() => setGameData("closed")}
           >
             {saveMessage}
