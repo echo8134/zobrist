@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { openPositionGame } from "./DatabasesPage";
+import { databases } from "./index";
 import { positionSearch } from "./positionSearch";
 
 const ask = vi.hoisted(() => vi.fn());
@@ -72,7 +73,12 @@ test("next game keeps the comparison query and switches origin across a page bou
     ply: 1,
     san: "e5",
   };
-  const search = { ...comparison, page: 2, since: 2025 };
+  const search = {
+    ...comparison,
+    page: 2,
+    since: 2025,
+    sourceYears: { "Two.zobrist": { since: 2021, until: 2025 } },
+  };
   ask
     .mockResolvedValueOnce({ answer: { type: "Opened", game: 3 } })
     .mockResolvedValueOnce({
@@ -186,6 +192,39 @@ test("year filters follow a tile when it changes modes, never another tile", () 
   expect(search.years()).toEqual({ since: 2020, until: 2025 });
   search.filterYears({});
   expect(search.years()).toEqual({});
+});
+
+test("comparison years stay with their source when sources change order or switch to Single", () => {
+  const face = {};
+  const search = positionSearch(face);
+  search.select("One.zobrist");
+  search.compare(comparison.paths);
+  search.filterYears({ since: 2021, until: 2025 }, ["Two.zobrist"]);
+  expect(search.years("One.zobrist")).toEqual({});
+  expect(search.years("Two.zobrist")).toEqual({ since: 2021, until: 2025 });
+  search.compare(["Two.zobrist"]);
+  search.compare(["Two.zobrist", "One.zobrist"]);
+  search.select("Two.zobrist");
+  search.compare(undefined);
+  expect(search.years()).toEqual({ since: 2021, until: 2025 });
+  search.select("One.zobrist");
+  expect(search.years()).toEqual({});
+  search.filterYears({ until: 2019 });
+  search.compare([]);
+  expect(search.years("One.zobrist")).toEqual({ until: 2019 });
+  expect(search.years("Two.zobrist")).toEqual({ since: 2021, until: 2025 });
+
+  const another = {};
+  databases.beside.copySelection(face, another);
+  const copied = positionSearch(another);
+  expect(copied.years("Two.zobrist")).toEqual({ since: 2021, until: 2025 });
+  copied.filterYears({}, ["Two.zobrist"]);
+  expect(copied.years("One.zobrist")).toEqual({ until: 2019 });
+  expect(copied.years("Two.zobrist")).toEqual({});
+  expect(search.years("Two.zobrist")).toEqual({ since: 2021, until: 2025 });
+  search.filterYears({}, comparison.paths);
+  expect(search.years("One.zobrist")).toEqual({});
+  expect(search.years("Two.zobrist")).toEqual({});
 });
 
 test("changing the comparison filter skips stale scans and sends the selected page to Rust", async () => {

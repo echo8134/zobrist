@@ -115,6 +115,7 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
     compare,
     comparing,
     years,
+    filterYears,
   } = positionSearch(face);
   const range = useSyncExternalStore(subscribe, years);
   const paths = useSyncExternalStore(subscribe, comparing);
@@ -189,7 +190,10 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
               <span>{name}</span>
             </button>
           ))}
-          <YearFilter />
+          <YearFilter
+            range={range}
+            apply={(next) => filterYears(next, [source.path])}
+          />
           <button
             type="button"
             onClick={() => compare([])}

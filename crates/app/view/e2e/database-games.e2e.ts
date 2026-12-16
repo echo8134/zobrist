@@ -463,6 +463,56 @@ describe("games in a collection", () => {
     });
   });
 
+  it("compares separate year ranges in one tile and labels only matching copies", async () => {
+    await onCollection(async (app) => {
+      const other = join(directory, "Other.zobrist");
+      await importPgn(app, fixture, other);
+      await app.$("header").$("aria/New board").click();
+      const board = app.$("main:not([hidden])");
+      await board.$('button[aria-label="Compare"]').click();
+      const pane = board.$('section[aria-label="Database comparison"]');
+      const matrix = pane.$('table[aria-label="Move comparison"]');
+      const filter = matrix.$('button[aria-label="Filter Other by year"]');
+      await filter.click();
+      const form = matrix.$('fieldset[aria-label="Filter Other by year"]');
+      await form.$('input[aria-label="From year"]').setValue("2025");
+      await form.$('input[aria-label="Through year"]').setValue("2025");
+      await form.$("button=Apply").click();
+      await expect(filter).toHaveText("2025–2025");
+      await expect(
+        matrix.$('button[aria-label="Filter Browse by year"]'),
+      ).toHaveText("All years");
+      await expect(
+        matrix.$('button[aria-label="Browse, d4, 1 game"]'),
+      ).toHaveText("25%");
+      await expect(
+        matrix.$('button[aria-label="Other, d4, 1 game"]'),
+      ).toHaveText("50%");
+      await expect(
+        matrix.$('button[aria-label="Other, e4, 0 games"]'),
+      ).toBeDisabled();
+      const rows = pane.$('table[aria-label="Matching games"]');
+      await expect(rows.$$("tbody tr")).toBeElementsArrayOfSize(4);
+      await expect(rows.$$("button=Browse")).toBeElementsArrayOfSize(4);
+      await expect(rows.$$("button=Other")).toBeElementsArrayOfSize(2);
+      await matrix.$("button=Other").click();
+      await expect(rows.$$("tbody tr")).toBeElementsArrayOfSize(2);
+      await pane.$('button[aria-label="Single database"]').click();
+      await expect(
+        board.$('select[aria-label="Reference database"]'),
+      ).toHaveValue(other);
+      await expect(board.$("caption")).toHaveText(/2 games with a next move/);
+      await board
+        .$('button[aria-label="Compare databases in this tile"]')
+        .click();
+      await expect(filter).toHaveText("2025–2025");
+      await filter.click();
+      await form.$("button=All years").click();
+      await expect(filter).toHaveText("All years");
+      await expect(rows.$$("button=Other")).toBeElementsArrayOfSize(4);
+    });
+  });
+
   it("keeps the active source and matching position when returning from comparison", async () => {
     await onCollection(async (app) => {
       const other = join(directory, "Other.zobrist");

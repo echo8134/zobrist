@@ -67,6 +67,10 @@
   box-shadow: inset 0 calc(-1 * var(--move-gap)) currentColor;
 }
 
+th .year {
+  gap: var(--tab-strip-gap);
+  color: var(--analysis-muted);
+}
 .tabs .year {
   display: inline-flex;
   align-items: center;
@@ -103,6 +107,13 @@
 .year span {
   display: none;
 }
+th .year[aria-pressed="true"] {
+  color: var(--analysis-accent);
+  font-weight: var(--top-bar-name-weight);
+}
+:where(th) .year span {
+  display: inline;
+}
 @container tile (min-width: 700px) {
   .year span {
     display: inline;
@@ -112,6 +123,12 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--files-toolbar-gap);
+}
+.bounds strong {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .bounds label {
   flex-direction: column;

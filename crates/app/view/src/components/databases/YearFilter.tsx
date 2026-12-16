@@ -1,18 +1,27 @@
 import { Funnel } from "lucide-react";
-import { use, useSyncExternalStore } from "react";
-import { FaceIdentity } from "../../component";
 import { Choices } from "./DatabaseChoices";
 import styles from "./DatabasePane.module.css";
-import { positionSearch } from "./positionSearch";
+import type { Years } from "./positionSearch";
 
 const { year, bounds } = styles;
 
-export function YearFilter() {
-  const { subscribe, years, filterYears } = positionSearch(use(FaceIdentity));
-  const { since, until } = useSyncExternalStore(subscribe, years);
-  const active = since !== undefined || until !== undefined;
-  const label =
-    since && until
+export function YearFilter({
+  range,
+  apply,
+  column,
+  combined,
+}: {
+  range: Years | null;
+  apply: (next: Years) => void;
+  column?: string;
+  combined?: boolean;
+}) {
+  const { since, until } = range ?? {};
+  const active = !range || since !== undefined || until !== undefined;
+  const action = column ? `Filter ${column} by year` : "Filter by year";
+  const label = !range
+    ? "Mixed years"
+    : since && until
       ? `${since}–${until}`
       : since
         ? `≥ ${since}`
@@ -21,14 +30,14 @@ export function YearFilter() {
           : "All years";
   return (
     <Choices
-      label="Filter by year"
-      title={`Filter by year · ${label}`}
+      label={action}
+      title={`${combined ? "Filter all sources by year" : action} · ${label}`}
       active={active}
       className={year}
       opener={
         <>
           <Funnel size={14} aria-hidden="true" />
-          {active && <span>{label}</span>}
+          {(column || active) && <span>{label}</span>}
         </>
       }
     >
@@ -52,12 +61,15 @@ export function YearFilter() {
             return;
           }
           form.closest("fieldset")?.hidePopover();
-          filterYears({
+          apply({
             ...(first && { since: first }),
             ...(last && { until: last }),
           });
         }}
       >
+        {(column || combined) && (
+          <strong title={column}>{column ?? "Apply to all sources"}</strong>
+        )}
         <label>
           From
           <input
@@ -84,7 +96,7 @@ export function YearFilter() {
           type="button"
           onClick={(event) => {
             event.currentTarget.closest("fieldset")?.hidePopover();
-            filterYears({});
+            apply({});
           }}
         >
           All years

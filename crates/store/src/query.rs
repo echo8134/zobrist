@@ -268,6 +268,19 @@ impl Database {
         page: NonZeroUsize,
         years: Option<&RangeInclusive<u16>>,
     ) -> Result<PositionComparison, OpenError> {
+        Self::compare_position_by_source(sources, target, source, san, page, |_| years)
+    }
+
+    /// Like [`Self::compare_position_filtered`], choosing a range for each zero-based
+    /// source index. Only eligible copies contribute to a matching game's origins.
+    pub fn compare_position_by_source<'a>(
+        sources: &[Self],
+        target: &Chess,
+        source: Option<usize>,
+        san: Option<&str>,
+        page: NonZeroUsize,
+        years: impl Fn(usize) -> Option<&'a RangeInclusive<u16>>,
+    ) -> Result<PositionComparison, OpenError> {
         if source.is_some_and(|index| index >= sources.len()) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -294,7 +307,7 @@ impl Database {
             sources[index].visit_positions(
                 target,
                 tag_rows.as_ref(),
-                years,
+                years(index),
                 |number, record, found, line| {
                     let next = found.next.map(|played| {
                         let row = moves.entry(played).or_insert_with(|| ComparisonMove {

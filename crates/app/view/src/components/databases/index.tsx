@@ -14,7 +14,7 @@ export const databases = {
       const next = positionSearch(target);
       next.compare(current.comparing());
       next.select(current.selected());
-      next.filterYears(current.years());
+      next.setRanges(current.ranges());
     },
     startComparison: (target) => {
       const view = positionSearch(target);

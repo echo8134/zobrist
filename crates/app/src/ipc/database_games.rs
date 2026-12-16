@@ -1,6 +1,6 @@
 //! Browsing and opening games from a native collection on this device.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::RangeInclusive;
@@ -307,8 +307,19 @@ pub struct DatabaseComparisonQuery {
     since: Option<u16>,
     #[ts(optional)]
     until: Option<u16>,
+    /// Per-path ranges replace both shared bounds for those sources.
+    #[ts(optional)]
+    source_years: Option<HashMap<PathBuf, ComparisonYears>>,
     #[ts(type = "number")]
     page: NonZeroUsize,
+}
+
+#[derive(Clone, Deserialize, TS)]
+struct ComparisonYears {
+    #[ts(optional)]
+    since: Option<u16>,
+    #[ts(optional)]
+    until: Option<u16>,
 }
 
 /// One continuation, including an editor move when the player can play it.
@@ -394,30 +405,29 @@ impl DatabaseComparisonQuery {
                         "Choose distinct collections to compare.",
                     )
                 };
-                if self.paths.is_empty()
-                    || self.paths.iter().collect::<HashSet<_>>().len() != self.paths.len()
-                {
+                let columns: HashMap<_, _> = self
+                    .paths
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| (path, index))
+                    .collect();
+                if columns.is_empty() || columns.len() != self.paths.len() {
                     return Err(invalid());
                 }
-                let source = self
-                    .source
-                    .as_ref()
-                    .map(|selected| {
-                        self.paths
-                            .iter()
-                            .position(|path| path == selected)
-                            .ok_or_else(invalid)
-                    })
-                    .transpose()?;
-                let years = year_range(self.since, self.until)?;
+                let column = |path: &PathBuf| columns.get(path).copied().ok_or_else(invalid);
+                let source = self.source.as_ref().map(column).transpose()?;
+                let mut years = vec![year_range(self.since, self.until)?; columns.len()];
+                for (path, bounds) in self.source_years.unwrap_or_default() {
+                    years[column(&path)?] = year_range(bounds.since, bounds.until)?;
+                }
                 let sources = open_comparison(&self.paths)?;
-                let matches = Database::compare_position_filtered(
+                let matches = Database::compare_position_by_source(
                     &sources,
                     position,
                     source,
                     self.san.as_deref(),
                     self.page,
-                    years.as_ref(),
+                    |index| years[index].as_ref(),
                 )
                 .map_err(database_error)?;
                 Ok(Response::CompareDatabasePosition {

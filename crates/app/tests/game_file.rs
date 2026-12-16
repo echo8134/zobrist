@@ -384,6 +384,86 @@ fn position_years_filter_games_and_continuations_before_counting_copies() -> io:
 }
 
 #[test]
+fn comparison_filters_each_source_before_counting_grouping_and_paging() -> io::Result<()> {
+    let directory = folder("comparison-years")?;
+    let source = directory.join("Examples.pgn");
+    let first = directory.join("Mega.zobrist");
+    let second = directory.join("Corr.zobrist");
+    let copies = concat!(
+        "[White \"Ada\"]\n[Black \"Ben\"]\n[Date \"2020.??.??\"]\n\n1. e4 e5 1-0\n\n",
+        "[White \"Cora\"]\n[Black \"Dan\"]\n[Date \"2021.01.01\"]\n\n1. e4 c5 0-1\n\n",
+    );
+    fs::write(&source, format!("{copies}1. e4 c5 1-0\n"))?;
+    zobrist_store::import_pgn(&source, &first, |_| Ok(())).unwrap();
+    let recent = "[Date \"2025.12.31\"]\n\n1. e4 d5 *\n\n".repeat(101);
+    fs::write(
+        &source,
+        format!("{copies}1. e4 c5 *\n\n[Date \"2026.01.01\"]\n\n1. e4 c6 *\n\n{recent}"),
+    )?;
+    zobrist_store::import_pgn(&source, &second, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    ask(&games, json!({"type":"NewGame"}))?;
+    ask(
+        &games,
+        json!({"type":"PlayMove","game":1,"from":"e2","to":"e4","promotion":null}),
+    )?;
+    let mut query = json!({
+        "type":"CompareDatabasePosition","paths":[first,second],"game":1,"revision":1,"page":1,
+        "sourceYears":{(second.to_string_lossy()):{"since":2021,"until":2025}},
+    });
+    let result = ask(&games, query.clone())?;
+    let matches = &result["answer"];
+    assert_eq!(matches["total"], 104);
+    assert_eq!(
+        matches["rows"][0]["origins"],
+        json!([{"path":first,"number":1}])
+    );
+    assert_eq!(
+        matches["rows"][1]["origins"],
+        json!([{"path":first,"number":2},{"path":second,"number":2}])
+    );
+    assert_eq!(matches["moves"].as_array().unwrap().len(), 3);
+    assert_eq!(matches["moves"][0]["cells"][1]["games"], 101);
+    assert_eq!(
+        matches["moves"][1]["cells"],
+        json!([
+            {"san":"c5","games":2,"whiteScore":"50%","draws":"0%"},
+            {"san":"c5","games":1,"whiteScore":"0%","draws":"0%"}
+        ])
+    );
+    assert_eq!(matches["moves"][2]["cells"][1], Value::Null);
+    query["page"] = json!(2);
+    let next = ask(&games, query.clone())?;
+    assert_eq!(next["answer"]["total"], 104);
+    assert_eq!(
+        next["answer"]["rows"][3]["origins"],
+        json!([{"path":second,"number":105}])
+    );
+    query["page"] = json!(1);
+    query["source"] = json!(second);
+    query["san"] = json!("c5");
+    let detail = ask(&games, query.clone())?;
+    assert_eq!(detail["answer"]["total"], 1);
+    assert_eq!(detail["answer"]["moves"], matches["moves"]);
+    assert_eq!(
+        detail["answer"]["rows"][0]["origins"],
+        json!([{"path":second,"number":2},{"path":first,"number":2}])
+    );
+    query["sourceYears"][first.to_string_lossy().as_ref()] = json!({"until":2020});
+    let split = ask(&games, query.clone())?;
+    assert_eq!(
+        split["answer"]["rows"][0]["origins"],
+        json!([{"path":second,"number":2}])
+    );
+    query["sourceYears"][second.to_string_lossy().as_ref()] = json!({"since":2025,"until":2021});
+    assert_eq!(
+        ask(&games, query)?["answer"],
+        json!({"type":"Refused","reason":"The first year must not be later than the last year."})
+    );
+    fs::remove_dir_all(directory)
+}
+
+#[test]
 fn pgn_and_position_rows_keep_openings_and_ratings_when_present() -> io::Result<()> {
     let directory = folder("native-tags")?;
     let source = directory.join("Examples.pgn");

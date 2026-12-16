@@ -85,11 +85,12 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
     compare,
     lookup,
     subscribe,
-    years,
+    ranges,
+    filterYears,
     sourcesRequested,
     requestSources,
   } = positionSearch(face);
-  const range = useSyncExternalStore(subscribe, years);
+  const filters = useSyncExternalStore(subscribe, ranges);
   const requested = useSyncExternalStore(subscribe, sourcesRequested);
   const sourceButton = useRef<HTMLButtonElement>(null);
   const [percent, setPercent] = useState(true);
@@ -184,11 +185,20 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
     </Choices>
   );
   const sortedIndex = Math.max(0, selected.indexOf(sorted ?? ""));
+  const sourceYears = Object.fromEntries(
+    selected.map((path) => [path, filters.get(path) ?? {}]),
+  );
+  const first = sourceYears[selected[0] ?? ""] ?? {};
+  const shared = Object.values(sourceYears).every(
+    ({ since, until }) => since === first.since && until === first.until,
+  )
+    ? first
+    : null;
   const positionKey = JSON.stringify([
     game.id,
     game.picture.revision,
     selected,
-    range,
+    sourceYears,
   ]);
   const [position, setPosition] = useState(positionKey);
   const [selection, setSelection] = useState<{ path: string; san: string }>();
@@ -221,7 +231,7 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
     game: game.id,
     revision: game.picture.revision,
     paths: selected,
-    ...range,
+    ...(shared ?? { sourceYears }),
     source,
     san,
     page,
@@ -467,7 +477,13 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
           </div>
         </div>
 
-        {!all && <YearFilter />}
+        {!all && (
+          <YearFilter
+            range={source ? (sourceYears[source] ?? {}) : shared}
+            combined={!source && selected.length > 1}
+            apply={(next) => filterYears(next, source ? [source] : selected)}
+          />
+        )}
         <button
           type="button"
           className={single}
@@ -509,6 +525,11 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
                             >
                               {names.get(path)}
                             </button>
+                            <YearFilter
+                              column={names.get(path) ?? path}
+                              range={sourceYears[path] ?? {}}
+                              apply={(next) => filterYears(next, [path])}
+                            />
                             <button
                               type="button"
                               title="Sort by games with a next move"
