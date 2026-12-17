@@ -20,6 +20,7 @@ import {
 } from "react";
 import { type App, FaceIdentity, type Game } from "../../component";
 import { GameLine } from "../../controls/GameRows";
+import { ReferenceGame, referenceResult } from "../../controls/ReferenceGame";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
 import type { DatabaseComparisonAnswer } from "../../generated/DatabaseComparisonAnswer";
 import type { DatabaseComparisonQuery } from "../../generated/DatabaseComparisonQuery";
@@ -859,10 +860,15 @@ export function MatchingGames({
                 setPicked({ ...primary, reveal: true });
                 hide(false);
               }
+              const match = { ...row, ...primary, ply };
+              function openMatch(target: typeof match, background = false) {
+                if (!busy)
+                  open(target.path, target.number, target.ply, background);
+              }
               const players = `${row.white} – ${row.black}`;
               const fields: Record<Column, ReactNode> = {
                 Next: san ?? "–",
-                Result: row.result === "1/2-1/2" ? "½–½" : row.result,
+                Result: referenceResult(row.result),
                 Date: row.date,
                 Event: row.event,
                 Sources: (
@@ -891,48 +897,25 @@ export function MatchingGames({
                     select: () => setPicked({ ...primary, reveal: false }),
                     preview,
                   }}
-                  open={(background) => {
-                    if (!busy)
-                      open(primary.path, primary.number, ply, background);
-                  }}
+                  open={(background) => openMatch(match, background)}
                 >
                   {!names && <td>{row.number}</td>}
                   <td>
-                    <button
-                      type="button"
-                      className={playerButton}
-                      ref={entry === selected ? focused : undefined}
-                      tabIndex={entry === selected ? 0 : -1}
-                      onKeyDown={(event) => {
-                        if (event.altKey) return;
-                        if (event.key === "Enter") {
-                          if (!event.repeat && !busy)
-                            open(primary.path, primary.number, ply, false);
-                        } else if (
-                          event.key === "ArrowUp" ||
-                          event.key === "ArrowDown"
-                        ) {
-                          const next =
-                            rows[index + (event.key === "ArrowUp" ? -1 : 1)]
-                              ?.origins[0];
+                    <ReferenceGame
+                      game={match}
+                      busy={busy}
+                      open={openMatch}
+                      browse={{
+                        className: playerButton,
+                        display: !names ? "single" : full ? "white" : "pair",
+                        selected: entry === selected,
+                        focused,
+                        step: (offset) => {
+                          const next = rows[index + offset]?.origins[0];
                           if (next) setPicked({ ...next, reveal: true });
-                        } else return;
-                        event.stopPropagation();
-                        event.preventDefault();
+                        },
                       }}
-                      title={`${players} · ${row.event} · ${row.date}`}
-                      aria-label={`Select ${players}`}
-                    >
-                      {!names ? (
-                        <span>
-                          {row.white} - {row.black}
-                        </span>
-                      ) : full ? (
-                        row.white
-                      ) : (
-                        players
-                      )}
-                    </button>
+                    />
                   </td>
                   {full && <td>{row.black}</td>}
                   <td>

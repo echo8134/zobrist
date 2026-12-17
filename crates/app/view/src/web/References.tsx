@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { ReadOnlyBoard } from "../board/Board";
 import { ContinuationTable } from "../controls/ContinuationTable";
 import { IconButton } from "../controls/IconButton";
+import { ReferenceGame } from "../controls/ReferenceGame";
 import {
   type Client,
   type Game,
@@ -382,20 +383,12 @@ export function Results({
               <span>Year</span>
             </div>
             {games.map((row) => (
-              <button
-                className="gameRow"
-                type="button"
+              <ReferenceGame
                 key={row.number}
-                disabled={opening}
-                onClick={() => open(row)}
-                title={`#${row.number} · ${row.white} vs ${row.black} · ${row.event}`}
-              >
-                <span className="truncate">{row.white}</span>
-                <span className="truncate">{row.black}</span>
-                <strong>{row.result}</strong>
-                <span className="truncate">{row.event}</span>
-                <span>{row.year ?? "–"}</span>
-              </button>
+                game={row}
+                busy={opening}
+                open={open}
+              />
             ))}
           </div>
         ) : (
