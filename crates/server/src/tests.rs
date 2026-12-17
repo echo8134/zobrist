@@ -337,6 +337,9 @@ async fn only_the_index_and_built_assets_are_public() {
     fs::create_dir_all(root.join("pieces/cburnett")).unwrap();
     fs::write(root.join("pieces/cburnett/wN.svg"), "knight").unwrap();
     fs::write(root.join("pieces/cburnett/other.svg"), "private").unwrap();
+    fs::write(root.join("pieces/cburnett/LICENSE.txt"), "pieces").unwrap();
+    fs::write(root.join("assets/inter-license.txt"), "font").unwrap();
+    fs::write(root.join("assets/private.txt"), "private").unwrap();
     fs::write(root.join("index.html"), "page").unwrap();
     fs::write(root.join("assets/main-123.js"), "script").unwrap();
     fs::write(root.join("assets/style.css"), "style").unwrap();
@@ -349,6 +352,16 @@ async fn only_the_index_and_built_assets_are_public() {
         ("/assets/main-123.js", "script", "text/javascript"),
         ("/assets/style.css", "style", "text/css"),
         ("/pieces/cburnett/wN.svg", "knight", "image/svg+xml"),
+        (
+            "/pieces/cburnett/LICENSE.txt",
+            "pieces",
+            "text/plain; charset=utf-8",
+        ),
+        (
+            "/assets/inter-license.txt",
+            "font",
+            "text/plain; charset=utf-8",
+        ),
     ] {
         let request = Request::get(uri).body(Body::empty()).unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
@@ -361,6 +374,7 @@ async fn only_the_index_and_built_assets_are_public() {
         "/club.zobrist",
         "/hidden.js",
         "/assets/private.json",
+        "/assets/private.txt",
         "/pieces/cburnett/other.svg",
         "/assets/../hidden.js",
         "/assets/%2e%2e%2fhidden.js",

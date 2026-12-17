@@ -30,6 +30,14 @@ pub(super) fn routes(directory: &Path) -> io::Result<Router> {
         if pieces.canonicalize()? != pieces {
             return Err(io::Error::other("Expected a local piece set."));
         }
+        let license = pieces.join("LICENSE.txt");
+        if license.try_exists()? && license.symlink_metadata()?.is_file() {
+            let text = fs::read_to_string(license)?;
+            routes = routes.route(
+                "/pieces/cburnett/LICENSE.txt",
+                get(move || async move { text }),
+            );
+        }
         for side in ['w', 'b'] {
             for kind in ['K', 'Q', 'R', 'B', 'N', 'P'] {
                 let name = format!("{side}{kind}.svg");
@@ -77,6 +85,7 @@ pub(super) fn routes(directory: &Path) -> io::Result<Router> {
             Some("png") => "image/png",
             Some("webp") => "image/webp",
             Some("woff2") => "font/woff2",
+            Some("txt") if name == "inter-license.txt" => "text/plain; charset=utf-8",
             _ => continue,
         };
         let bytes = Bytes::from(fs::read(entry.path())?);
