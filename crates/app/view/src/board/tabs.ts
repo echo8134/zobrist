@@ -208,7 +208,11 @@ function withoutQuestionOf(shown: Shown, game: number | undefined): Shown {
 export function apply(shown: Shown, change: Change): Shown {
   if (change.type === "drawPicture" || change.type === "drawPlace") {
     const current = shown.tabs.find((tab) => tab.game === change.game);
-    if (current && current.picture.editRevision > change.picture.editRevision)
+    if (
+      current &&
+      (current.picture.editRevision > change.picture.editRevision ||
+        current.picture.revision > change.picture.revision)
+    )
       return shown;
   }
   switch (change.type) {
@@ -219,12 +223,14 @@ export function apply(shown: Shown, change: Change): Shown {
         page: "Home",
       };
     case "openTab": {
+      const origin = shown.tabs.find((tab) => tab.game === change.origin);
       const selected =
         change.background ||
         (change.fromDocument !== undefined &&
           (shown.shownTab !== undefined ||
             change.fromDocument !== shown.documentPath)) ||
-        (change.origin !== undefined && change.origin !== shown.shownTab)
+        (change.origin !== undefined &&
+          (change.origin !== shown.shownTab || origin?.gameData !== "closed"))
           ? shown
           : selectTab(shown, change.game);
       // Rust answers a game of a file that is open already with that open game.
@@ -236,7 +242,9 @@ export function apply(shown: Shown, change: Change): Shown {
         sequence: change.sequence,
         fromDocument:
           change.fromDocument ??
-          shown.tabs.find((t) => t.game === change.replace)?.fromDocument,
+          (change.sequence && change.sequence.open === origin?.sequence?.open
+            ? origin.fromDocument
+            : shown.tabs.find((t) => t.game === change.replace)?.fromDocument),
       };
       if (change.replace !== undefined) {
         return {
@@ -489,7 +497,7 @@ export async function browseGames(
     tab.picture.canUndo ||
     tab.picture.canRedo
   ) {
-    change({ type: "openTab", ...next });
+    change({ type: "openTab", ...next, origin: game });
   } else {
     change({ type: "openTab", ...next, replace: game });
     await ask({ type: "CloseGame", game });
@@ -505,7 +513,11 @@ export function gameOf(
     id: game,
     picture,
     async edit(request) {
-      const answer = await ask({ ...request, game });
+      const answer = await ask({
+        ...(request.type === "PlayMove" && { revision: picture.revision }),
+        ...request,
+        game,
+      });
       if (answer.picture !== null) {
         change({
           type: request.type === "GoTo" ? "drawPlace" : "drawPicture",

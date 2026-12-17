@@ -1,10 +1,10 @@
-import { type EffectCallback, useLayoutEffect, useRef } from "react";
+import { type EffectCallback, useLayoutEffect, useRef, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { FaceIdentity, type Game } from "../../component";
 import type { GamePicture } from "../../generated/GamePicture";
 import type { NotationMove } from "../../generated/NotationMove";
-import { NotationFace } from "./Notation";
+import { hasDraft, NotationFace } from "./Notation";
 import {
   annotationShortcut,
   containsSelection,
@@ -18,6 +18,7 @@ vi.mock("react", async (original) => {
   return {
     ...react,
     useRef: vi.fn(react.useRef),
+    useState: vi.fn(react.useState),
     useLayoutEffect: vi.fn(react.useLayoutEffect),
   };
 });
@@ -114,6 +115,47 @@ function render(face: object, place: number[], notation = moves) {
   expect(game.draw).not.toHaveBeenCalled();
   return markup;
 }
+
+test("a pending comment survives a file renumbering while the board is hidden", () => {
+  const notation = structuredClone(moves);
+  const draft = {
+    side: "after",
+    place: [0],
+    label: "after 1. e4",
+    texts: ["Old"],
+    index: 0,
+    text: "My pending edit",
+    editRevision: 11,
+  };
+  const effects: EffectCallback[] = [];
+  try {
+    // Render the editor at the point where navigating away runs its cleanup.
+    vi.mocked(useState).mockImplementation((initial?: unknown) => {
+      const value =
+        typeof initial === "function" ? (initial() ?? draft) : initial;
+      return [value, vi.fn()];
+    });
+    vi.mocked(useLayoutEffect).mockImplementation((effect) => {
+      effects.push(effect);
+    });
+    render({}, [0], notation);
+    const cleanup = effects[0]?.();
+    cleanup?.();
+    vi.resetAllMocks();
+    const renumbered = {
+      notation,
+      editRevision: 11,
+      file: { path: "club.pgn", number: 1 },
+    } as GamePicture;
+    expect(hasDraft(renumbered)).toBe(true);
+    expect(render({}, [0], notation)).toContain("My pending edit");
+    expect(
+      hasDraft({ ...renumbered, notation: structuredClone(notation) }),
+    ).toBe(false);
+  } finally {
+    vi.resetAllMocks();
+  }
+});
 
 test("resizing follows the current move until the reader scrolls elsewhere", () => {
   const pane = Object.assign(new EventTarget(), {

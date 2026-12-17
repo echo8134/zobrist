@@ -72,11 +72,11 @@ type Draft = Comments & {
   editRevision: number;
   text: string;
 };
-// Pages unmount the notation. Keep a draft only for the exact picture it belongs to.
-const drafts = new WeakMap<Game["picture"], Draft>();
+// Renumbering a file changes the picture while its hidden board keeps the same notation.
+const drafts = new WeakMap<Game["picture"]["notation"], Draft>();
 
 export function hasDraft(picture: Game["picture"]) {
-  return drafts.has(picture);
+  return drafts.has(picture.notation);
 }
 
 function moveComments(move: NotationMove, side: CommentSide): Comments {
@@ -151,7 +151,7 @@ export function NotationFace({
   const [menu, setMenu] = useState<MoveMenu | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft | null>(
-    () => drafts.get(picture) ?? null,
+    () => drafts.get(picture.notation) ?? null,
   );
   const training = view.training && !draft;
   const visible = training
@@ -195,13 +195,14 @@ export function NotationFace({
     [picture.editRevision],
   );
   useLayoutEffect(() => {
+    const { notation } = picture;
     if (!draft) {
-      drafts.delete(picture);
+      drafts.delete(notation);
       return;
     }
-    drafts.set(picture, draft);
+    drafts.set(notation, draft);
     return () => {
-      drafts.set(picture, { ...draft, text: pendingText.current });
+      drafts.set(notation, { ...draft, text: pendingText.current });
     };
   }, [draft, picture]);
   const staleDraft =

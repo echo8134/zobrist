@@ -391,6 +391,56 @@ test("a background match keeps the current board editor open even when focus did
   expect(shown().tabs.map(({ game }) => game)).toEqual([1, 2, 3]);
 });
 
+test("a delayed board match does not close a game data draft", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "setGameData", game: 1, gameData: "open" });
+  change({ type: "openTab", game: 2, origin: 1, picture: pictureAfterE4 });
+  expect(shown().shownTab).toBe(1);
+  expect(shown().tabs[0]?.gameData).toBe("open");
+  expect(shown().tabs.map((tab) => tab.game)).toEqual([1, 2]);
+});
+
+test("closing the next game returns to the list even when the edited game stayed open", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const document = {
+    path: "a.zobrist",
+    title: "A",
+    page: "Databases",
+  } as const;
+  const open = vi.fn().mockResolvedValue({ game: 2, picture });
+  change({ type: "openDocument", document });
+  change({
+    type: "openTab",
+    game: 1,
+    picture,
+    fromDocument: document.path,
+    sequence: { position: 1, total: 2, open },
+  });
+  change({ type: "drawPicture", game: 1, picture: pictureAfterE4 });
+  await browseGames(
+    1,
+    1,
+    (id) => shown().tabs.find((item) => item.game === id),
+    () => shown().shownTab,
+    change,
+  );
+  expect(shown().shownTab).toBe(2);
+  change({ type: "closeTab", game: 2 });
+  expect(shown().shownTab).toBeUndefined();
+  expect(shown().documentPath).toBe(document.path);
+  expect(shown().tabs.map((tab) => tab.game)).toEqual([1]);
+  expect(shown().tabs[0]?.picture).toBe(pictureAfterE4);
+});
+
 test("browsing keeps the orientation, replaces only the untouched copy and stops at both ends", async () => {
   const { change, shown } = tabState({
     tabs: [],
@@ -740,6 +790,42 @@ test("a move goes to Rust, and its tab takes the picture of the answer", async (
     page: "Home",
     shownTab: 7,
   });
+});
+
+test("a move offered by a reference uses the revision that showed it", async () => {
+  const view = { ...picture, revision: 12 };
+  const change = vi.fn();
+  const game = gameOf({ game: 7, picture: view }, change);
+  vi.mocked(ask).mockResolvedValueOnce({ type: "PlayMove", picture: null });
+  const play = {
+    type: "PlayMove",
+    from: "d2",
+    to: "d4",
+    promotion: null,
+  } as const;
+  await game.edit(play);
+  expect(ask).toHaveBeenCalledWith({ ...play, game: 7, revision: 12 });
+  expect(change).not.toHaveBeenCalled();
+});
+
+test("a refused move and a late navigation reply cannot rewind the visible position", async () => {
+  const view = { ...picture, revision: 12, editRevision: 4 };
+  const { change, tabNow } = oneTab(view);
+  const game = gameOf({ game: 7, picture: view }, change);
+  const refused = { ...view, revision: 13, place: [0] };
+  vi.mocked(ask).mockResolvedValueOnce({ type: "PlayMove", picture: refused });
+  const reply = game.edit({
+    type: "PlayMove",
+    from: "d2",
+    to: "d4",
+    promotion: null,
+  });
+  const latest = { ...view, revision: 14, place: [0, 0] };
+  change({ type: "drawPlace", game: 7, picture: latest });
+  await reply;
+  expect(tabNow(7)?.picture).toBe(latest);
+  change({ type: "drawPlace", game: 7, picture: refused });
+  expect(tabNow(7)?.picture).toBe(latest);
 });
 
 test("an answer without a picture changes no tab", async () => {
