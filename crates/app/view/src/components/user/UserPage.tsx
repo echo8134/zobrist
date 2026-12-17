@@ -1,7 +1,15 @@
-import { ChessKnight, ChevronDown, Construction, Monitor } from "lucide-react";
+import {
+  ChessKnight,
+  ChevronDown,
+  Construction,
+  Monitor,
+  User,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
+import type { ZobristAction } from "../../generated/ZobristAction";
+import type { ZobristRow } from "../../generated/ZobristRow";
 import { ask, errorText } from "../../ipc";
 import { LichessDownload } from "./LichessDownload";
 import styles from "./UserPage.module.css";
@@ -9,6 +17,7 @@ import styles from "./UserPage.module.css";
 const {
   piece,
   name,
+  identity,
   content,
   profile,
   profileIcon,
@@ -26,14 +35,23 @@ const {
 } = styles;
 
 // On returning to User, the first read must follow the player's last action.
-let lastAction: Promise<unknown> = Promise.resolve();
+const lichessAccount = {
+  read: () => ask({ type: "LichessAccount", action: "State" }),
+  change: (action: LichessAction) => ask({ type: "LichessAccount", action }),
+  lastAction: Promise.resolve<unknown>(undefined),
+};
+const zobristAccount = {
+  read: () => ask({ type: "ZobristAccount", action: "State" }),
+  change: (action: ZobristAction) => ask({ type: "ZobristAccount", action }),
+  lastAction: Promise.resolve<unknown>(undefined),
+};
 
-export function UserPage({
-  onGamesWritten,
-}: {
-  onGamesWritten: (path: string) => void;
+function useAccount<Action, Row extends LichessRow | ZobristRow>(source: {
+  read: () => Promise<{ row: Row }>;
+  change: (action: Action) => Promise<{ row: Row }>;
+  lastAction: Promise<unknown>;
 }) {
-  const [account, setAccount] = useState<LichessRow>();
+  const [account, setAccount] = useState<Row>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
@@ -44,11 +62,20 @@ export function UserPage({
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
-        await lastAction.catch(() => {});
-        const { row } = await ask({ type: "LichessAccount", action: "State" });
+        await source.lastAction.catch(() => {});
+        if (generation.current !== current) return;
+        const { row } = await source.read();
         if (generation.current !== current) return;
         setAccount(row);
-        if (row.state === "Waiting") timer = setTimeout(read, 150);
+        if (
+          row.state === "Waiting" ||
+          row.state === "Finishing" ||
+          row.state === "SigningOut"
+        ) {
+          timer = setTimeout(read, 150);
+        } else if (row.state === "SignedIn") {
+          timer = setTimeout(read, row.checkAfter * 1000);
+        }
       } catch (reason) {
         if (generation.current === current) {
           setAccount(undefined);
@@ -61,15 +88,15 @@ export function UserPage({
       ++generation.current;
       clearTimeout(timer);
     };
-  }, [busy]);
+  }, [busy, source]);
 
-  async function change(action: LichessAction) {
+  async function change(action: Action) {
     ++generation.current;
     setBusy(true);
     setError("");
     try {
-      const result = ask({ type: "LichessAccount", action });
-      lastAction = result;
+      const result = source.change(action);
+      source.lastAction = result;
       setAccount((await result).row);
     } catch (reason) {
       setAccount(undefined);
@@ -79,6 +106,88 @@ export function UserPage({
     }
   }
 
+  return { account, busy, error, change };
+}
+
+function ZobristProfile() {
+  const { account, busy, error, change } = useAccount(zobristAccount);
+  if (!error && (!account || account.state === "Disabled")) return null;
+  const message = error || (account?.state === "SignedOut" && account.message);
+  return (
+    <section aria-labelledby="zobrist-account" className={accounts}>
+      <h2 className={title} id="zobrist-account">
+        Zobrist account
+      </h2>
+      <div className={list}>
+        <div className={provider}>
+          <div className={row}>
+            <span className={piece}>
+              <User aria-hidden="true" />
+            </span>
+            <span className={identity} role="status">
+              {account?.state === "SignedIn" ? (
+                <>
+                  Signed in as <bdi>{account.name}</bdi>
+                </>
+              ) : account?.state === "Waiting" ? (
+                "Waiting for Google in your browser"
+              ) : account?.state === "Finishing" ? (
+                "Finishing sign-in…"
+              ) : account?.state === "SigningOut" ? (
+                "Signed out here. Waiting for WorkOS…"
+              ) : (
+                "Signed out"
+              )}
+            </span>
+            <div className={connection}>
+              {account?.state === "Waiting" ||
+              account?.state === "SigningOut" ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void change("Cancel")}
+                >
+                  {account.state === "Waiting" ? "Cancel" : "Stop waiting"}
+                </button>
+              ) : account?.state === "SignedIn" ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void change("SignOut")}
+                >
+                  Sign out
+                </button>
+              ) : account?.state === "SignedOut" ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void change("SignIn")}
+                >
+                  Sign in with Google
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <p className={description}>
+            Your files stay on this device. Sign-in is optional.
+          </p>
+          {message && (
+            <p role="alert" className={refusal}>
+              {message}
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function UserPage({
+  onGamesWritten,
+}: {
+  onGamesWritten: (path: string) => void;
+}) {
+  const { account, busy, error, change } = useAccount(lichessAccount);
   const lichess = (
     <>
       <span className={piece}>
@@ -99,6 +208,7 @@ export function UserPage({
           <p className={secondary}>On this device</p>
         </div>
       </div>
+      <ZobristProfile />
       <section aria-labelledby="chess-accounts" className={accounts}>
         <h2 className={title} id="chess-accounts">
           Connected accounts

@@ -91,6 +91,10 @@ summary.row:focus-visible {
   background: var(--background-color);
 }
 
+.identity {
+  overflow-wrap: anywhere;
+}
+
 .status {
   margin-left: auto;
   overflow-wrap: anywhere;

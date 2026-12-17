@@ -12,7 +12,9 @@ use tauri::{
     async_runtime::spawn_blocking,
 };
 use tauri_plugin_dialog::DialogExt as _;
-use zobrist_app::ipc::{AccountConnection, DesktopRequest, Response, SessionRequest, SharedGames};
+use zobrist_app::ipc::{
+    AccountConnection, DesktopRequest, Response, SessionRequest, SharedGames, ZobristAccount,
+};
 
 #[tauri::command]
 async fn answer(
@@ -106,6 +108,7 @@ fn main() -> tauri::Result<ExitCode> {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AccountConnection::default())
+        .manage(ZobristAccount::from_environment())
         .setup(|app| {
             let directory = app.path().app_local_data_dir().map_err(|e| e.to_string());
             app.manage(SharedGames::with_history(directory));

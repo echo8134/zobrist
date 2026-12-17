@@ -6,6 +6,17 @@ A chess database for my own games, written in Rust. A personal, for-fun project.
 
 After [Zobrist hashing](https://chessprogramming.org/Zobrist_Hashing), the trick chess programs use to give every position a number.
 
+## Optional desktop sign-in
+
+The desktop app works offline without an account. Signing in to Zobrist leaves local boards, files and the Lichess connection on this device. It does not sync games or open web analyses.
+
+1. Use the same WorkOS staging application and Google provider as the web preview. Add `http://127.0.0.1:*/desktop/callback` as a redirect URI and `http://127.0.0.1:*/desktop/signed-out` as a non-default sign-out URI. Keep the web defaults. WorkOS supports loopback port wildcards for [native clients](https://workos.com/docs/reference/authkit/authentication/get-authorization-url) and [sign-out](https://workos.com/docs/authkit/sessions).
+2. Set `ZOBRIST_WORKOS_CLIENT_ID` in the desktop process environment to the same public client ID as the preview. No API key is needed. Leave the variable unset to hide Zobrist sign-in. Build the view with `pnpm --dir crates/app/view run build` and start the app with `cargo run -p zobrist-app --locked`.
+3. Open **User** and choose **Sign in with Google**. Finish in your system browser or choose **Cancel** in the app. A pending sign-in times out after five minutes. Return to **User** to check the signed-in name.
+4. Choose **Sign out** to end the local session and open WorkOS sign-out. If the browser does not return, **Stop waiting** leaves you signed out locally. Your Google account stays signed in to Google.
+
+Restarting the app or reaching the WorkOS access token's expiry ends the local session. Sign in again to start a new one. The desktop app accepts no browser session cookies and needs no running web preview.
+
 ## Local web preview
 
 The web preview lets two browser sessions search a shared reference collection and save private PGN analyses with version history. It listens only on 127.0.0.1. Use a disposable local configuration and test games. Keep the configuration and the private history outside the web build.

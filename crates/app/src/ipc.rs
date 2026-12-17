@@ -17,6 +17,7 @@ mod long_tasks;
 mod pgn_file;
 mod session;
 mod tablebase;
+mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow};
 pub use analysis::{AnalysisRequest, AnalysisSnapshot, VariationAnswer};
@@ -44,6 +45,7 @@ pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
 pub use session::{BoardPicture, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove};
+pub use workos::{ZobristAccount, ZobristRow};
 
 use std::collections::BTreeMap;
 use std::io;
@@ -678,6 +680,11 @@ pub enum Response {
     Analysis {
         /// Tagged with the game, revision and search generation.
         snapshot: AnalysisSnapshot,
+    },
+    /// The optional Zobrist session for this process.
+    ZobristAccount {
+        /// The row shown on User.
+        row: ZobristRow,
     },
     /// The state of the linked Lichess account.
     LichessAccount {

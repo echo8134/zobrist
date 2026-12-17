@@ -1,4 +1,4 @@
-//! The linked Lichess account and its public game downloads.
+//! Zobrist sign-in, the linked Lichess account and its public game downloads.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use zobrist_online::{
 use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
 };
+use super::workos::{ZobristAccount, ZobristAction};
 use super::{ExplorerQuery, Response, RunningWrite, SharedGames};
 
 /// Actions on this device's link to Lichess.
@@ -52,10 +53,15 @@ pub enum LichessRow {
     },
 }
 
-/// Operations on the linked Lichess account and its public games.
+/// Operations on the Zobrist session and the independent Lichess connection.
 #[derive(Deserialize, TS)]
 #[serde(tag = "type")]
 pub enum AccountRequest {
+    /// Inspect or change the Zobrist session.
+    ZobristAccount {
+        /// The player's action.
+        action: ZobristAction,
+    },
     /// Inspect or change the connection.
     LichessAccount {
         /// The player's action.
@@ -125,6 +131,15 @@ impl AccountRequest {
             .app_local_data_dir()
             .map_err(io::Error::other)?;
         match self {
+            Self::ZobristAccount { action } => {
+                let account = window.state::<ZobristAccount>();
+                let window = window.clone();
+                let row = account.apply(action, open_browser, move || {
+                    drop(window.unminimize());
+                    drop(window.set_focus());
+                })?;
+                Ok(Response::ZobristAccount { row })
+            }
             Self::LichessAccount { action } => {
                 let connection = window.state::<AccountConnection>();
                 let row = connection.apply(action, &directory, &window.config().identifier)?;

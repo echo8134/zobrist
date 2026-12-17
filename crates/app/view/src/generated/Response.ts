@@ -30,6 +30,7 @@ import type { PreviewFrame } from "./PreviewFrame";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
 import type { TablebaseAnswer } from "./TablebaseAnswer";
 import type { VariationAnswer } from "./VariationAnswer";
+import type { ZobristRow } from "./ZobristRow";
 
 /**
  * What Rust answers. Each case has the name of its request.
@@ -86,7 +87,11 @@ answer: VariationAnswer, } | { "type": "Analysis",
 /**
  * Tagged with the game, revision and search generation.
  */
-snapshot: AnalysisSnapshot, } | { "type": "LichessAccount", 
+snapshot: AnalysisSnapshot, } | { "type": "ZobristAccount", 
+/**
+ * The row shown on User.
+ */
+row: ZobristRow, } | { "type": "LichessAccount", 
 /**
  * The row shown on User.
  */
