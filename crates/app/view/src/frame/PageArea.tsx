@@ -1,21 +1,16 @@
-import {
-  ChessKnight,
-  ChevronRight,
-  ClipboardPaste,
-  Grid2X2Plus,
-  Link2,
-} from "lucide-react";
-import { Suspense, use, useActionState, useState } from "react";
+import { ChevronRight, Link2, X } from "lucide-react";
+import { Suspense, use, useActionState, useRef, useState } from "react";
 import { BoardSettingsForm } from "../board/BoardSettings";
 import { openSetup } from "../board/positionSetup";
 import { type Change, openTab, type Tab, tabName } from "../board/tabs";
-import type { Component, PageApp } from "../component";
+import type { Component, FileKind, PageApp } from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
 import { ask } from "../ipc";
+import { FilesToolbar, type Panel } from "./FilesToolbar";
 import styles from "./PageArea.module.css";
 
-const { quick: stylesQuick } = styles;
+const { overview, groups, empty, panel, dismiss } = styles;
 const {
   area,
   heading,
@@ -53,26 +48,37 @@ type Props = {
   pages: readonly Listed[];
 };
 
-function GameLinkForm({ change }: Pick<Props, "change">) {
+function GameLinkForm({
+  change,
+  close,
+}: Pick<Props, "change"> & { close: () => void }) {
   const [link, setLink] = useState("");
+  const form = useRef<HTMLFormElement>(null);
   const [reason, submit, pending] = useActionState(async () => {
     const { answer } = await ask({ type: "OpenGameLink", link });
     if (answer.type === "Refused") {
       return answer.reason;
     }
-    change({ type: "openTab", game: answer.game, picture: answer.picture });
+    change({
+      type: "openTab",
+      game: answer.game,
+      picture: answer.picture,
+      background: !form.current,
+    });
+    if (form.current) close();
     return undefined;
   }, undefined);
 
   return (
     <section className={linkForm} aria-label="Lichess">
       <h2>Lichess</h2>
-      <form className={toolbar} action={submit}>
+      <form ref={form} className={toolbar} action={submit}>
         <Link2 aria-hidden="true" />
         <input
           className={gameLink}
           type="text"
           inputMode="url"
+          ref={focusLink}
           aria-label="Lichess game link"
           placeholder="Paste a Lichess game link"
           autoComplete="off"
@@ -99,6 +105,7 @@ function PasteForm({
   cancel,
 }: Pick<Props, "change"> & { cancel: () => void }) {
   const [text, setText] = useState("");
+  const form = useRef<HTMLFormElement>(null);
   const [refused, submit, pending] = useActionState(async () => {
     const { opened } = await ask({ type: "OpenPgnText", text });
     if (opened === null) return true;
@@ -107,12 +114,14 @@ function PasteForm({
       game: opened.game,
       picture: opened.picture,
       openingProblem: opened.problem,
+      background: !form.current,
     });
+    if (form.current) cancel();
     return false;
   }, false);
 
   return (
-    <form action={submit} className={pasteForm}>
+    <form action={submit} className={pasteForm} ref={form}>
       <textarea
         aria-label="PGN text"
         placeholder="Paste the game in PGN format"
@@ -146,38 +155,170 @@ function PasteForm({
   );
 }
 
-function BoardActions({ change }: Pick<Props, "change">) {
-  const [pasting, setPasting] = useState(false);
+function focusLink(input: HTMLInputElement | null) {
+  input?.focus();
+}
+
+const messages: Record<FileKind, string> = {
+  "All files": "Open a file to get started",
+  Favorites: "No favorites yet.",
+  Databases: "No databases open.",
+  "PGN files": "No PGN files open.",
+  Folders: "No folders open.",
+};
+
+function FilesOverview({
+  change,
+  tabs,
+  pages,
+  active,
+}: Pick<Props, "change" | "tabs" | "pages"> & { active: boolean }) {
+  const [kind, filter] = useState<FileKind>("All files");
+  const [search, query] = useState("");
+  const [current, show] = useState<Panel>();
+  const databases = pages.find(
+    ({ component }) => component.name === "Databases",
+  );
+  const files = pages.find(({ component }) => component.name === "Files");
+  if (!databases || !files) return null;
+  const Databases = databases.component.page.view;
+  const Files = files.component.page.view;
+  const options = { active, fileKind: kind, fileFilter: search };
+  const close = () => show(undefined);
   const setup = async () => {
     const { game, picture } = await openTab(change);
     await openSetup(game, picture.fen, change);
   };
-  return (
-    <>
-      <h2>Board</h2>
-      <fieldset aria-label="Board actions">
-        <button type="button" onClick={() => void openTab(change)}>
-          <ChessKnight aria-hidden="true" />
-          New board
-        </button>
-        <button
-          type="button"
-          aria-expanded={pasting}
-          onClick={() => setPasting(!pasting)}
-        >
-          <ClipboardPaste aria-hidden="true" />
-          Paste PGN…
-        </button>
-        <button type="button" onClick={() => void setup()}>
-          <Grid2X2Plus aria-hidden="true" />
-          Set up position…
-        </button>
-      </fieldset>
 
-      {pasting && (
-        <PasteForm change={change} cancel={() => setPasting(false)} />
+  return (
+    <Databases
+      {...options}
+      app={databases.app}
+      renderFiles={(database) => (
+        <Files
+          {...options}
+          app={files.app}
+          renderFiles={(pgn) => (
+            <>
+              {active && !database.picker && (
+                <FilesToolbar
+                  databases={database}
+                  pgn={pgn}
+                  kind={kind}
+                  filter={filter}
+                  search={search}
+                  query={query}
+                  show={show}
+                  setup={setup}
+                />
+              )}
+              <div className={overview}>
+                {database.picker}
+                <div hidden={!!database.picker}>
+                  {current && (
+                    <div className={panel}>
+                      {current === "paste" ? (
+                        <PasteForm change={change} cancel={close} />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className={dismiss}
+                            aria-label="Close panel"
+                            onClick={close}
+                          >
+                            <X aria-hidden="true" />
+                          </button>
+                          {current === "link" ? (
+                            <GameLinkForm change={change} close={close} />
+                          ) : (
+                            <RecentBoards
+                              pages={pages}
+                              tabs={tabs}
+                              change={change}
+                            />
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {database.status}
+                  <div className={groups}>
+                    {database.content}
+                    {pgn.content}
+                  </div>
+                  {!database.count &&
+                    !pgn.count &&
+                    !database.busy &&
+                    !pgn.busy &&
+                    (database.ready ||
+                      kind === "PGN files" ||
+                      kind === "Folders") &&
+                    (pgn.ready ||
+                      kind === "Databases" ||
+                      kind === "Favorites") &&
+                    (search.trim() || kind !== "All files" ? (
+                      <p className={empty}>
+                        {search.trim() ? "No matching files." : messages[kind]}
+                      </p>
+                    ) : (
+                      <h2 className={empty}>{messages[kind]}</h2>
+                    ))}
+                </div>
+              </div>
+            </>
+          )}
+        />
       )}
-    </>
+    />
+  );
+}
+
+function RecentBoards({
+  change,
+  tabs,
+  pages,
+}: Pick<Props, "change" | "tabs" | "pages">) {
+  return (
+    <div className={home}>
+      <div>
+        {tabs.length > 0 && (
+          <section className={boards} aria-label="Open boards">
+            <h2>Open boards</h2>
+            <ol>
+              {tabs.map(({ game, picture }, index) => (
+                <li key={game}>
+                  <button
+                    type="button"
+                    onClick={() => change({ type: "showTab", game })}
+                  >
+                    <span className={boardNumber}>{index + 1}</span>
+                    <div>
+                      <span>{tabName(picture)}</span>
+                      {picture.unsaved && (
+                        <span className={unsaved}>Unsaved</span>
+                      )}
+                      <small>
+                        {picture.file
+                          ? `${picture.file.path} · #${picture.file.number}`
+                          : picture.turn === "white"
+                            ? "White to move"
+                            : "Black to move"}
+                      </small>
+                    </div>
+                    <ChevronRight aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+      </div>
+      {pages.map(
+        ({ component: { name, home: Home }, app }) =>
+          Home && <Home key={name} app={app} />,
+      )}
+    </div>
   );
 }
 
@@ -192,19 +333,13 @@ export function PageArea({
   documentPath,
 }: Props) {
   const library = page === "Home";
-  const [fileFilter, setFileFilter] = useState("");
   const shown = pages.find(({ component }) => component.name === page);
-  const files = pages
-    .filter(
-      ({ component }) =>
-        component.name === "Databases" || component.name === "Files",
-    )
-    .reverse();
 
   return (
     <main
       className={area}
       data-document={documentPath}
+      data-files={library || undefined}
       hidden={!active}
       style={{ gridColumn: column }}
       onPointerDownCapture={onActivate}
@@ -213,69 +348,12 @@ export function PageArea({
     >
       {!documentPath && <h1 className={heading}>{library ? "Files" : page}</h1>}
       {library ? (
-        <>
-          <details className={stylesQuick}>
-            <summary>Board &amp; PGN actions</summary>
-            <div className={home}>
-              <div>
-                <BoardActions change={change} />
-                <GameLinkForm change={change} />
-                {tabs.length > 0 && (
-                  <section className={boards} aria-label="Open boards">
-                    <h2>Open boards</h2>
-                    <ol>
-                      {tabs.map(({ game, picture }, index) => (
-                        <li key={game}>
-                          <button
-                            type="button"
-                            onClick={() => change({ type: "showTab", game })}
-                          >
-                            <span className={boardNumber}>{index + 1}</span>
-                            <div>
-                              <span>{tabName(picture)}</span>
-                              {picture.unsaved && (
-                                <span className={unsaved}>Unsaved</span>
-                              )}
-                              <small>
-                                {picture.file
-                                  ? `${picture.file.path} · #${picture.file.number}`
-                                  : picture.turn === "white"
-                                    ? "White to move"
-                                    : "Black to move"}
-                              </small>
-                            </div>
-                            <ChevronRight aria-hidden="true" />
-                          </button>
-                        </li>
-                      ))}
-                    </ol>
-                  </section>
-                )}
-              </div>
-              {pages.map(
-                ({ component: { name, home: Home }, app }) =>
-                  Home && <Home key={name} app={app} />,
-              )}
-            </div>
-          </details>
-          {files.map(
-            ({
-              component: {
-                name,
-                page: { view: View },
-              },
-              app,
-            }) => (
-              <View
-                key={name}
-                app={app}
-                active={active}
-                fileFilter={fileFilter}
-                onFileFilterChange={setFileFilter}
-              />
-            ),
-          )}
-        </>
+        <FilesOverview
+          change={change}
+          pages={pages}
+          tabs={tabs}
+          active={active}
+        />
       ) : page === "Settings" ? (
         <Suspense>
           <VersionLine />

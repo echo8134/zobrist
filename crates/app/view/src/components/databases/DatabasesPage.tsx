@@ -1,13 +1,6 @@
-import {
-  ArrowRight,
-  CheckCircle2,
-  Database,
-  DatabasePlus,
-  FolderOpen,
-  Search,
-} from "lucide-react";
+import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { PageApp } from "../../component";
+import type { FileOptions, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
@@ -21,11 +14,7 @@ import { ask, errorText } from "../../ipc";
 import { ChessBaseImport, type Choice } from "./ChessBaseImport";
 import { DatabaseGames, firstPage, pageSize } from "./DatabaseGames";
 import page from "./DatabasesPage.module.css";
-import overview from "./Library.module.css";
-
-const { search: searchBox } = overview;
-
-import { blankCard, type Cards, Library } from "./Library";
+import { blankCard, type Cards, groupCollections, Library } from "./Library";
 import { PgnProgress } from "./PgnProgress";
 
 const { refresh: pageRefresh, document: documentPage } = page;
@@ -37,8 +26,6 @@ const {
   actions,
   primary,
   progress,
-  browser,
-  guide,
   total,
   report,
   problem,
@@ -299,13 +286,12 @@ export async function openDatabaseGame(
 export function DatabasesPage({
   app,
   active,
-  search,
-  onSearch,
-}: {
+  fileFilter = "",
+  fileKind = "All files",
+  renderFiles,
+}: FileOptions & {
   app: PageApp;
   active: boolean;
-  search: string;
-  onSearch: ((value: string) => void) | undefined;
 }) {
   const { entries, error, activity, cards, message, archive } = useDatabases(
     active,
@@ -405,107 +391,76 @@ export function DatabasesPage({
   }
 
   const importing = typeof activity === "object" ? activity : null;
-  if (archive) {
-    return (
-      <form
-        className={archiveForm}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (archive.choice)
-            run(() =>
-              save(archive.source, app, archive.choice, () => setArchive(null)),
-            );
-        }}
-      >
-        <fieldset disabled={busy}>
-          <legend>Choose a PGN to import</legend>
-          <p>{archive.source}</p>
-          <div className={memberList}>
-            {archive.members.map((member) => (
-              <label key={member.name}>
-                <input
-                  type="radio"
-                  name="member"
-                  value={member.name}
-                  checked={archive.choice === member}
-                  onChange={() => setArchive({ ...archive, choice: member })}
-                />
-                <bdi>{member.name}</bdi>
-              </label>
-            ))}
-          </div>
-          {error && (
-            <p className={refusal} role="alert">
-              {error.message}
-            </p>
-          )}
-          <div className={actions}>
-            <button
-              type="submit"
-              className={`${button} ${primary}`}
-              disabled={!archive.choice}
-            >
-              Continue…
-            </button>
-            <button
-              type="button"
-              className={button}
-              onClick={() => setArchive(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        </fieldset>
-      </form>
-    );
-  }
-  return (
-    <>
-      <div className={actions}>
-        <button
-          className={`${button} ${primary}`}
-          type="button"
-          disabled={busy}
-          onClick={add}
-        >
-          <FolderOpen aria-hidden="true" />
-          Open file…
-        </button>
-        <button
-          className={button}
-          type="button"
-          disabled={busy}
-          onClick={() => compose([])}
-        >
-          <DatabasePlus aria-hidden="true" />
-          New collection…
-        </button>
-        <label className={searchBox}>
-          <Search aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search files"
-            placeholder="Search files, folders or roles"
-            value={search}
-            onChange={(event) => onSearch?.(event.target.value)}
-          />
-        </label>
-        {chessBase && (
-          <ChessBaseImport
-            choice={chessBase}
-            onDismiss={() => setChessBase(undefined)}
-            onImported={({ entries, path, games }) => {
-              keep({
-                entries,
-                selected: { kind: "Count", path, games },
-                error: null,
-                message: null,
-              });
-              openCollection(app, path, true);
-            }}
-          />
+  const picker = archive && (
+    <form
+      className={archiveForm}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (archive.choice)
+          run(() =>
+            save(archive.source, app, archive.choice, () => setArchive(null)),
+          );
+      }}
+    >
+      <fieldset disabled={busy}>
+        <legend>Choose a PGN to import</legend>
+        <p>{archive.source}</p>
+        <div className={memberList}>
+          {archive.members.map((member) => (
+            <label key={member.name}>
+              <input
+                type="radio"
+                name="member"
+                value={member.name}
+                checked={archive.choice === member}
+                onChange={() => setArchive({ ...archive, choice: member })}
+              />
+              <bdi>{member.name}</bdi>
+            </label>
+          ))}
+        </div>
+        {error && (
+          <p className={refusal} role="alert">
+            {error.message}
+          </p>
         )}
-      </div>
+        <div className={actions}>
+          <button
+            type="submit"
+            className={`${button} ${primary}`}
+            disabled={!archive.choice}
+          >
+            Continue…
+          </button>
+          <button
+            type="button"
+            className={button}
+            onClick={() => setArchive(null)}
+          >
+            Cancel
+          </button>
+        </div>
+      </fieldset>
+    </form>
+  );
+  const listing = groupCollections(entries ?? [], cards, fileFilter, fileKind);
+  const status = (
+    <>
+      {chessBase && (
+        <ChessBaseImport
+          choice={chessBase}
+          onDismiss={() => setChessBase(undefined)}
+          onImported={({ entries, path, games }) => {
+            keep({
+              entries,
+              selected: { kind: "Count", path, games },
+              error: null,
+              message: null,
+            });
+            openCollection(app, path, true);
+          }}
+        />
+      )}
       {message && (
         <p className={progress} role="status">
           {message}
@@ -519,63 +474,57 @@ export function DatabasesPage({
           <PgnProgress destination={importing.destination} />
         </div>
       )}
-      <div className={browser}>
-        {error && (
-          <p className={refusal} role="status">
-            {error.message}
-          </p>
-        )}
-        {entries &&
-          (entries.length ? (
-            <Library
-              search={search}
-              entries={entries}
-              cards={cards}
-              busy={busy}
-              inspect={(path, background) =>
-                openCollection(app, path, background)
-              }
-              save={(path, card) => {
-                void saveCard(path, card)
-                  .then(() => {
-                    const title =
-                      kept.cards[path]?.title ||
-                      entries.find((entry) => entry.path === path)?.name;
-                    if (title)
-                      app.renameDocument(
-                        path,
-                        title.replace(/\.zobrist$/i, ""),
-                      );
-                  })
-                  .catch((cause) =>
-                    keep({
-                      error: { source: "Page", message: errorText(cause) },
-                    }),
-                  );
-              }}
-              remove={remove}
-              compose={compose}
-            />
-          ) : (
-            !error &&
-            !importing && (
-              <section className={guide}>
-                <Database aria-hidden="true" />
-                <h2>Open a file to get started</h2>
-                <p>
-                  Open .zobrist and PGN files directly. ZIP, Zstandard and
-                  ChessBase imports create a new database.
-                </p>
-                <p>
-                  Choose a role from a collection’s menu to organize your games,
-                  repertoires and reference material.
-                </p>
-              </section>
-            )
-          ))}
-      </div>
+      {error && (
+        <p className={refusal} role="status">
+          {error.message}
+        </p>
+      )}
     </>
   );
+  const content =
+    entries && entries.length > 0 ? (
+      <Library
+        listing={listing}
+        entries={entries}
+        cards={cards}
+        busy={busy}
+        inspect={(path, background) => openCollection(app, path, background)}
+        save={(path, card) => {
+          void saveCard(path, card)
+            .then(() => {
+              const title =
+                kept.cards[path]?.title ||
+                entries.find((entry) => entry.path === path)?.name;
+              if (title)
+                app.renameDocument(path, title.replace(/\.zobrist$/i, ""));
+            })
+            .catch((cause) =>
+              keep({
+                error: { source: "Page", message: errorText(cause) },
+              }),
+            );
+        }}
+        remove={remove}
+        compose={compose}
+      />
+    ) : null;
+  return renderFiles
+    ? renderFiles({
+        open: add,
+        create: () => compose([]),
+        busy,
+        ready: !!entries && !error,
+        count: listing.count,
+        picker,
+        status,
+        content,
+      })
+    : picker || (
+        <>
+          {status}
+          {content}
+        </>
+      );
 }
 
 async function save(

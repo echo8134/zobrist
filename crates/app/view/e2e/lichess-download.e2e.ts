@@ -11,7 +11,7 @@ import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { answerNextPicker, pick } from "./file-picker";
 import { exportOrigin, exportPaths, replyWithPlayerGames } from "./game-export";
-import { showBoardActions } from "./library";
+import { filesAction } from "./library";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -227,7 +227,7 @@ describe("downloading public games from User", () => {
 
             if (openGameLink) {
               await app.$("nav").$("aria/Files").click();
-              await showBoardActions(app);
+              await filesAction(app, "Open", "Open Lichess link…");
               await app
                 .$("aria/Lichess game link")
                 .setValue("https://lichess.org/Ab12Cd34");

@@ -17,8 +17,9 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { App, PageApp } from "../../component";
+import type { App, FileOptions, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
+import { FileGroup } from "../../controls/FileGroup";
 import type { CollectionEntry } from "../../generated/CollectionEntry";
 import type { CollectionRequest } from "../../generated/CollectionRequest";
 import type { FileCollection } from "../../generated/FileCollection";
@@ -32,21 +33,10 @@ import view from "./FilesPage.module.css";
 import { firstView, GameList } from "./GameList";
 import { fileWasOpened } from "./RecentFiles";
 
-const {
-  toolbar,
-  button,
-  recovery,
-  tree,
-  entryButton,
-  title,
-  count,
-  pathText,
-  line,
-  refusal,
-} = styles;
+const { button, recovery, tree, entryButton, count, pathText, line, refusal } =
+  styles;
 const {
   actions,
-  dropHint,
   browser,
   row,
   collapse,
@@ -375,7 +365,10 @@ function Collection({
   const snapshot = () => kept.expanded;
   const expanded = useSyncExternalStore(subscribe, snapshot, snapshot);
   const entries = (items: CollectionEntry[], nested = false): ReactNode => {
-    const visible = collectionEntries(items, expanded, search, order);
+    const visible =
+      folder || nested
+        ? collectionEntries(items, expanded, search, order)
+        : items;
     if (!visible.length)
       return nested ? null : (
         <p className={line}>No matching files or folders.</p>
@@ -464,10 +457,12 @@ export function FilesPage({
   app,
   active = true,
   fileFilter = "",
-}: PageProps & { fileFilter?: string }) {
+  fileKind = "All files",
+  renderFiles,
+}: PageProps & FileOptions) {
   const [order, setOrder] = useState("");
   const snapshot = () => kept;
-  const { fileCollection, selectionError } = useSyncExternalStore(
+  const { fileCollection, selectionError, expanded } = useSyncExternalStore(
     subscribe,
     snapshot,
     snapshot,
@@ -476,38 +471,26 @@ export function FilesPage({
   useEffect(() => {
     if (active) void loadCollection();
   }, [active]);
-  return (
-    <section className={`${browser} ${collection}`} aria-label="Collection">
-      <div className={`${toolbar} ${actions}`}>
-        <h2 className={title}>PGN and folders</h2>
-        <button
-          className={button}
-          type="button"
-          onClick={() => void openPgnPath("Folder", app)}
-        >
-          <FolderOpen aria-hidden="true" />
-          Open folder…
-        </button>
-        <button
-          className={button}
-          type="button"
-          onClick={() => void openPgnPath("New", app)}
-        >
-          <FilePlus2 aria-hidden="true" />
-          New PGN…
-        </button>
-        {fileCollection.type === "Ready" &&
-          fileCollection.entries.length > 1 && (
-            <SortCollection order={order} onChange={setOrder} />
-          )}
-        <span className={dropHint}>Drop a PGN anywhere to open it</span>
-      </div>
+  const visible =
+    fileCollection.type === "Ready"
+      ? collectionEntries(fileCollection.entries, expanded, fileFilter, order)
+      : [];
+  const files =
+    fileKind === "All files" || fileKind === "PGN files"
+      ? visible.filter((entry) => entry.kind === "File")
+      : [];
+  const folders =
+    fileKind === "All files" || fileKind === "Folders"
+      ? visible.filter((entry) => entry.kind === "Folder")
+      : [];
+  const status = (
+    <>
       {selectionError && (
         <p className={`${line} ${refusal}`} role="status">
           {selectionError}
         </p>
       )}
-      {fileCollection.type === "Unavailable" ? (
+      {fileCollection.type === "Unavailable" && (
         <div className={recovery}>
           <p className={`${line} ${refusal}`} role="status">
             {fileCollection.message}
@@ -527,18 +510,48 @@ export function FilesPage({
             </button>
           )}
         </div>
-      ) : fileCollection.entries.length > 0 ? (
+      )}
+    </>
+  );
+  const sort = visible.length > 1 && (
+    <SortCollection order={order} onChange={setOrder} />
+  );
+  const content = (
+    <section className={`${browser} ${collection}`} aria-label="Collection">
+      {status}
+      <FileGroup
+        label="PGN files"
+        count={files.length}
+        searching={!!fileFilter.trim()}
+        tools={sort}
+      >
+        <Collection items={files} app={app} search={fileFilter} order={order} />
+      </FileGroup>
+      <FileGroup
+        label="Folders"
+        count={folders.length}
+        searching={!!fileFilter.trim()}
+        tools={!files.length && sort}
+      >
         <Collection
-          items={fileCollection.entries}
+          items={folders}
           app={app}
           search={fileFilter}
           order={order}
         />
-      ) : (
-        <p className={line}>No files or folders yet.</p>
-      )}
+      </FileGroup>
     </section>
   );
+  return renderFiles
+    ? renderFiles({
+        open: () => void openPgnPath("Folder", app),
+        create: () => void openPgnPath("New", app),
+        busy: recovering,
+        ready: fileCollection.type === "Ready" && !selectionError,
+        count: files.length + folders.length,
+        content,
+      })
+    : content;
 }
 
 type DeleteChoice = {

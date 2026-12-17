@@ -16,6 +16,7 @@ import { importPgn } from "./file-picker";
 import {
   allCollections,
   documentTab,
+  expectFilePickerReady,
   expectSelectedCollection,
 } from "./library";
 import { nativeKey } from "./native-key";
@@ -67,9 +68,7 @@ describe("games in a collection", () => {
 
   function onCollection(check: (app: WebdriverIO.Browser) => Promise<void>) {
     return visitPage(directory, "Files", async (app) => {
-      await expect(
-        app.$("main:not([hidden])").$("button=Open file…"),
-      ).toBeEnabled();
+      await expectFilePickerReady(app);
       await importPgn(app, fixture, browse);
       await expectSelectedCollection(app, browse);
       await app.$("main:not([hidden])").$("button=Browse.zobrist").click();
@@ -103,12 +102,15 @@ describe("games in a collection", () => {
       await expect(white).toHaveAttribute("aria-checked", "false");
       await white.click();
       const group = app.$('section[aria-label="White repertoire"]');
-      await expect(group.$("h3 span")).toHaveText("1");
+      await expect(group.$("h2 span")).toHaveText("1");
       await expect(general).not.toExist();
+      await app
+        .$('main:not([hidden]) button[aria-label="Search files"]')
+        .click();
       const find = app.$('main:not([hidden]) input[aria-label="Search files"]');
       await find.setValue("Black repertoire");
       await expect(
-        app.$("main:not([hidden])").$("p=No collections match this search."),
+        app.$("main:not([hidden])").$("p=No matching files."),
       ).toBeDisplayed();
       await expect(group).not.toExist();
       await find.setValue("white REPERTOIRE");
@@ -616,9 +618,7 @@ describe("games in a collection", () => {
     const games = (move: string) => `[Result "*"]\n\n1. ${move} *\n\n`;
     writeFileSync(source, games("e4").repeat(100) + games("d4").repeat(99));
     await visitPage(directory, "Files", async (app) => {
-      await expect(
-        app.$("main:not([hidden])").$("button=Open file…"),
-      ).toBeEnabled();
+      await expectFilePickerReady(app);
       await importPgn(app, source, browse);
       await app.$("header").$("aria/New board").click();
       await choose("View", "Add database", app);

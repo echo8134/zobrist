@@ -1,12 +1,38 @@
 import { basename } from "node:path";
 import { expect } from "@wdio/globals";
 
-export async function showBoardActions(app: WebdriverIO.Browser) {
-  const actions = app.$("main:not([hidden]) > details");
-  const summary = actions.$("summary=Board & PGN actions");
-  await expect(summary).toBeDisplayed();
-  if ((await actions.getAttribute("open")) === null) await summary.click();
-  await expect(actions).toHaveAttribute("open");
+export function filesToolbar(app: WebdriverIO.Browser) {
+  return app.$('main:not([hidden]) [role="toolbar"][aria-label="Files"]');
+}
+
+export async function expectFilePickerReady(app: WebdriverIO.Browser) {
+  const toolbar = filesToolbar(app);
+  const open = toolbar.$("button=Open");
+  await open.click();
+  await expect(
+    toolbar.$('[role="menuitem"][aria-label="Open file…"]'),
+  ).toBeEnabled();
+  await open.click();
+  await expect(open).toHaveAttribute("aria-expanded", "false");
+}
+
+export async function filesAction(
+  app: WebdriverIO.Browser,
+  menu: "Open" | "New",
+  name: string,
+) {
+  const toolbar = filesToolbar(app);
+  await toolbar.$(`button=${menu}`).click();
+  const action = toolbar.$(`[role="menuitem"][aria-label="${name}"]`);
+  await expect(action).toBeEnabled();
+  await action.click();
+}
+
+export async function showRecent(app: WebdriverIO.Browser) {
+  const recent = app.$('main:not([hidden]) section[aria-label="Recent files"]');
+  if (!(await recent.isDisplayed()))
+    await filesAction(app, "Open", "Recent files & boards");
+  await expect(recent).toBeDisplayed();
 }
 
 export function documentTab(app: WebdriverIO.Browser, path: string) {
@@ -14,7 +40,7 @@ export function documentTab(app: WebdriverIO.Browser, path: string) {
 }
 
 export async function showFiles(app: WebdriverIO.Browser) {
-  const files = app.$("header").$("button=Files");
+  const files = app.$('header [role="tab"][aria-label="Files"]');
   await files.click();
   await expect(files).toHaveAttribute("aria-selected", "true");
   await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
@@ -23,7 +49,7 @@ export async function showFiles(app: WebdriverIO.Browser) {
 export async function allCollections(app: WebdriverIO.Browser) {
   await showFiles(app);
   const main = app.$("main:not([hidden])");
-  await expect(main.$('section[aria-label="Collections"]')).toBeDisplayed();
+  await expect(main.$('section[aria-label="Collections"] h2')).toBeDisplayed();
   await expect(
     main.$('section[aria-label="Selected collection"]'),
   ).not.toExist();

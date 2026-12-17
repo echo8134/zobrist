@@ -89,15 +89,42 @@ type Beside = {
     zone: "Board" | "Notation";
   };
 };
+export const fileKinds = [
+  "All files",
+  "Favorites",
+  "Databases",
+  "PGN files",
+  "Folders",
+] as const;
+export type FileKind = (typeof fileKinds)[number];
+
+/** Each source owns its rows and actions. The frame combines them into one Files tab. */
+export type FileListing = {
+  open: () => void;
+  create: () => void;
+  busy: boolean;
+  ready: boolean;
+  count: number;
+  content: ReactNode;
+  status?: ReactNode;
+  picker?: ReactNode;
+};
+
+export type FileOptions = {
+  fileFilter?: string;
+  fileKind?: FileKind;
+  renderFiles?: (listing: FileListing) => ReactNode;
+};
+
 type Page = {
   icon: LucideIcon;
-  view: (props: {
-    app: PageApp;
-    documentPath?: string;
-    active?: boolean;
-    fileFilter?: string;
-    onFileFilterChange?: (value: string) => void;
-  }) => ReactNode;
+  view: (
+    props: FileOptions & {
+      app: PageApp;
+      documentPath?: string;
+      active?: boolean;
+    },
+  ) => ReactNode;
   openPgn?: (path: string, app: PageApp) => void;
 };
 

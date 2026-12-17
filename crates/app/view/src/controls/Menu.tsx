@@ -1,4 +1,4 @@
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight, type LucideIcon } from "lucide-react";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import styles from "./Menu.module.css";
@@ -7,6 +7,7 @@ const { menu: menuList, atPoint } = styles;
 
 export type MenuAction = {
   name: string;
+  icon?: LucideIcon;
   shortcut?: string;
   checked?: boolean;
   disabled: boolean;
@@ -254,6 +255,7 @@ export function Menu({
               }}
             >
               {entry.checked && <Check aria-hidden="true" />}
+              {entry.icon && <entry.icon aria-hidden="true" />}
               {entry.name}
               {entry.shortcut && <span> {entry.shortcut}</span>}
             </button>

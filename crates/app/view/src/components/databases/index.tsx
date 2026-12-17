@@ -34,16 +34,11 @@ export const databases = {
   },
   page: {
     icon: Database,
-    view: ({ app, documentPath, active, fileFilter, onFileFilterChange }) =>
+    view: ({ app, documentPath, active, ...options }) =>
       documentPath ? (
         <DatabaseDocument path={documentPath} app={app} />
       ) : (
-        <DatabasesPage
-          app={app}
-          active={active ?? true}
-          search={fileFilter ?? ""}
-          onSearch={onFileFilterChange}
-        />
+        <DatabasesPage app={app} active={active ?? true} {...options} />
       ),
   },
   hears: {

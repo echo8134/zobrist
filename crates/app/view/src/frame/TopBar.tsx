@@ -194,10 +194,11 @@ export function TopBar({
               className={tabButton}
               role="tab"
               aria-selected={filesVisible}
+              aria-label="Files"
+              title="Files"
               onClick={onShowFiles}
             >
               <Folder aria-hidden="true" />
-              Files
             </button>
           </div>
           {documents.map((document) => {

@@ -1,0 +1,46 @@
+.group {
+  break-inside: avoid-column;
+  padding-bottom: 13px;
+}
+.group > div {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--list-line-color);
+}
+.group h2 {
+  flex: 1;
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--top-bar-name-weight);
+}
+.group h2 button {
+  display: flex;
+  width: 100%;
+  gap: 6px;
+  min-height: 28px;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.group h2 button:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.group h2 button:enabled:hover {
+  color: var(--analysis-accent);
+}
+.group h2 svg {
+  color: var(--file-line-color);
+  width: 13px;
+  height: 13px;
+}
+.group h2 span {
+  color: var(--file-line-color);
+  font-size: 11px;
+  font-weight: var(--list-head-weight);
+  font-variant-numeric: tabular-nums;
+}

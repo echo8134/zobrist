@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
 import { drawnBoard, startPositionWithWhiteAtBottom } from "./board";
 import { exportRequests, replyWith } from "./game-export";
-import { showBoardActions } from "./library";
+import { filesAction } from "./library";
 import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -19,7 +19,7 @@ const pgn = `[White "Aster"]
 `;
 async function showLibrary() {
   await browser.$("nav").$("aria/Files").click();
-  await showBoardActions(browser);
+  await filesAction(browser, "Open", "Open Lichess link…");
 }
 const field = () => browser.$("main:not([hidden])").$("aria/Lichess game link");
 const open = () => browser.$("main:not([hidden])").$("button=Open game link");

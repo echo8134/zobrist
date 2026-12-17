@@ -32,7 +32,9 @@ import {
 import {
   allCollections,
   documentTab,
+  expectFilePickerReady,
   expectSelectedCollection,
+  filesAction,
 } from "./library";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -82,9 +84,7 @@ describe("import a PGN into a local collection", () => {
 
   function onFiles(check: (app: WebdriverIO.Browser) => Promise<void>) {
     return visitPage(directory, "Files", async (app) => {
-      await expect(
-        app.$("main:not([hidden])").$("button=Open file…"),
-      ).toBeEnabled();
+      await expectFilePickerReady(app);
       await check(app);
     });
   }
@@ -297,7 +297,15 @@ describe("import a PGN into a local collection", () => {
           app.$("main:not([hidden])").$("button=Continue…"),
         ).toBeDisabled();
       };
+      await filesAction(app, "Open", "Paste PGN…");
+      const draft = app.$('main:not([hidden]) textarea[aria-label="PGN text"]');
+      await draft.setValue("1. e4 c5");
       await choose();
+      await app
+        .$("main:not([hidden]) form:has(fieldset)")
+        .$("button=Cancel")
+        .click();
+      await expect(draft).toHaveValue("1. e4 c5");
       await app.$("main:not([hidden])").$("button=Cancel").click();
       await expect(app.$("h2=Open a file to get started")).toBeDisplayed();
       expect(readdirSync(collections)).toEqual([]);
@@ -389,7 +397,7 @@ describe("import a PGN into a local collection", () => {
           );
           expect(await app.closeWindow()).toEqual(["main"]);
           await expect(
-            app.$("main:not([hidden]) > div[role=status] span"),
+            app.$("main:not([hidden]) div[role=status] span"),
           ).toHaveText(source);
         } finally {
           closeSync(pipe);
@@ -473,11 +481,12 @@ describe("import a PGN into a local collection", () => {
       await app.$("nav").$("aria/Files").click();
       try {
         await expect(
-          app.$("main:not([hidden]) > div[role=status] span"),
+          app.$("main:not([hidden]) div[role=status] span"),
         ).toHaveText(damaged);
         await expect(
           app.$("main:not([hidden])").$("aria/Study.zobrist"),
         ).toBeDisplayed();
+        await app.$("main:not([hidden])").$("button=Open").click();
         await expect(
           app.$("main:not([hidden])").$("button=Open file…"),
         ).toBeDisabled();
@@ -520,18 +529,16 @@ describe("import a PGN into a local collection", () => {
       writeFileSync(list, "[");
       await release();
       await app.$("nav").$("aria/Files").click();
-      await expect(
-        app.$("main:not([hidden]) > div > p[role=status]"),
-      ).toHaveText(
+      await expect(app.$("main:not([hidden]) div > p[role=status]")).toHaveText(
         `The collection was saved at ${study}. Could not read the database collection at ${list}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files. Use “Open file…” to register the saved file.`,
       );
       const recovery = await app
-        .$("main:not([hidden]) > div > p[role=status]")
+        .$("main:not([hidden]) div > p[role=status]")
         .getText();
       await importPgn(app, clean, null);
-      await expect(
-        app.$("main:not([hidden]) > div > p[role=status]"),
-      ).toHaveText(recovery);
+      await expect(app.$("main:not([hidden]) div > p[role=status]")).toHaveText(
+        recovery,
+      );
     });
   });
 
@@ -540,7 +547,15 @@ describe("import a PGN into a local collection", () => {
       const original = readFileSync(clean);
       for (const source of [null, clean]) {
         await importPgn(app, source, null);
-        await expect(app.$("h2=Open a file to get started")).toBeDisplayed();
+        if (source) {
+          await expect(
+            app.$(`section[aria-label="Collection"] button[title="${source}"]`),
+          ).toBeDisplayed();
+          await expect(
+            app.$('section[aria-label="Collections"] li'),
+          ).not.toExist();
+        } else
+          await expect(app.$("h2=Open a file to get started")).toBeDisplayed();
         expect(readdirSync(collections)).toEqual([]);
       }
       await documentTab(app, clean).click();
@@ -560,9 +575,9 @@ describe("import a PGN into a local collection", () => {
       ).toBeDisplayed();
       const original = readFileSync(study);
       await startImport(app, damaged, study);
-      await expect(
-        app.$("main:not([hidden]) > div > p[role=status]"),
-      ).toHaveText(`A file already exists at ${study}. Choose a new file.`);
+      await expect(app.$("main:not([hidden]) div > p[role=status]")).toHaveText(
+        `A file already exists at ${study}. Choose a new file.`,
+      );
       expect(readFileSync(study)).toEqual(original);
       await documentTab(app, study).click();
       await expect(

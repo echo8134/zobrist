@@ -112,22 +112,41 @@ describe("the PGN files page", () => {
     await browser.$("nav").$("aria/Files").click();
 
     await expect(heading()).toHaveText("Files");
-    await expect(button("Open file…")).toBeDisplayed();
-    await expect(button("Open PGN…")).not.toExist();
+    const toolbar = main().$('[role="toolbar"][aria-label="Files"]');
+    expect(await toolbar.getSize("height")).toBe(34);
+    const open = toolbar.$("button=Open");
+    const create = toolbar.$("button=New");
+    expect(await open.getSize("height")).toBe(26);
+    expect(await create.getSize("height")).toBe(26);
     expect(
-      await collection()
-        .$$("button")
-        .map((each) => each.getText()),
-    ).toEqual(["Open folder…", "New PGN…"]);
+      (await create.getLocation("x")) -
+        (await open.getLocation("x")) -
+        (await open.getSize("width")),
+    ).toBe(2);
+    await expect(
+      toolbar.$('[aria-haspopup="menu"]:nth-child(1)'),
+    ).toBeDisplayed();
+    await expect(button("Open file…")).not.toExist();
+    await open.click();
+    await expect(button("Open file…")).toBeEnabled();
+    await expect(button("Open folder…")).toBeEnabled();
+    await expect(button("Open PGN…")).not.toExist();
+    await create.click();
+    await expect(button("New PGN…")).toBeEnabled();
+    await expect(button("New database…")).toBeEnabled();
+    await create.click();
+    const filter = toolbar.$("button*=All files");
+    await filter.click();
+    await toolbar
+      .$('[role="menuitemcheckbox"][aria-label="Favorites"]')
+      .click();
+    await expect(main().$("p=No favorites yet.")).toBeDisplayed();
+    await toolbar.$("button*=Favorites").click();
+    await toolbar
+      .$('[role="menuitemcheckbox"][aria-label="All files"]')
+      .click();
     await expect(line()).not.toExist();
     await expect(list()).not.toExist();
-    const open = button("Open folder…");
-    const create = button("New PGN…");
-    expect(await open.getSize("height")).toBe(28);
-    expect(await create.getSize("height")).toBe(28);
-    const openRight =
-      (await open.getLocation("x")) + (await open.getSize("width"));
-    expect((await create.getLocation("x")) - openRight).toBe(8);
     await pick("File", null);
     await expect(heading()).toHaveText("Files");
     expect(await pick("New", null)).toBeNull();
@@ -277,7 +296,7 @@ describe("the PGN files page", () => {
     const tool = (name: string) => tile("Notation").$(`aria/${name}`);
     const form = () => browser.$("dialog:modal form");
     await files();
-    await expect(button("New PGN…")).toBeDisplayed();
+    await expect(button("New")).toBeDisplayed();
     await pick("Folder", folder);
     await expect(documentTab(browser, folder)).toHaveAttribute(
       "aria-selected",
@@ -439,13 +458,16 @@ describe("the PGN files page", () => {
       ["Round-2.pgn"],
     );
     await browser.$("nav").$("aria/Files").click();
-    await main().$("aria/Search files").setValue("ROUND-2");
+    await main().$('button[aria-label="Search files"]').click();
+    const search = main().$('input[aria-label="Search files"]');
+    await expect(search).toBeFocused();
+    await search.setValue("ROUND-2");
     expect(
       await collection()
         .$$("ul button[title] > span:first-of-type")
         .map((entry) => entry.getText()),
     ).toEqual(["Autumn", "Round-2.pgn"]);
-    await main().$("aria/Search files").clearValue();
+    await search.clearValue();
     await documentTab(browser, folder).click();
     await expect(selection().$("aria/Search collection")).toHaveValue(
       "ROUND-2",

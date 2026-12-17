@@ -10,7 +10,9 @@ import {
   UserRound,
 } from "lucide-react";
 import { type MouseEvent, useState } from "react";
+import type { FileKind } from "../../component";
 import files from "../../controls/CollectionPage.module.css";
+import { FileGroup } from "../../controls/FileGroup";
 import { Menu, type MenuPoint } from "../../controls/Menu";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionRole } from "../../generated/CollectionRole";
@@ -27,7 +29,6 @@ export type Cards = Record<string, CollectionCard>;
 
 const {
   library: pageLibrary,
-  heading: pageHeading,
   groups: pageGroups,
   open: pageOpen,
   name: pageName,
@@ -46,13 +47,13 @@ const roles = [
   ["WhiteRepertoire", "White repertoire", ChessKnight],
   ["BlackRepertoire", "Black repertoire", ChessKnight],
   ["Training", "Training", GraduationCap],
-  ["Reference", "Reference", BookOpen],
   ["Correspondence", "Correspondence", Mail],
+  ["Reference", "Reference", BookOpen],
   ["General", "General", Database],
 ] as const satisfies readonly [CollectionRole, string, LucideIcon][];
 
 type Props = {
-  search: string;
+  listing: ReturnType<typeof groupCollections>;
   entries: DatabaseEntry[];
   cards: Cards;
   busy: boolean;
@@ -69,8 +70,45 @@ type Active = {
 };
 type Edit = { entry: DatabaseEntry; kind: "Rename" | "Merge" };
 
+function displayName(entry: DatabaseEntry, card: CollectionCard) {
+  return card.title || entry.name.replace(/\.zobrist$/i, "") || entry.name;
+}
+export function groupCollections(
+  entries: DatabaseEntry[],
+  cards: Cards,
+  search: string,
+  kind: FileKind,
+) {
+  const needle = search.toLocaleLowerCase().trim();
+  const names = new Map<string, number>();
+  const groups = new Map<string, DatabaseEntry[]>();
+  let count = 0;
+  for (const entry of entries) {
+    const card = cards[entry.path] ?? blankCard;
+    const name = displayName(entry, card);
+    names.set(name, (names.get(name) ?? 0) + 1);
+    const label = roles.find(([role]) => role === card.role)?.[1];
+    if (
+      kind === "PGN files" ||
+      kind === "Folders" ||
+      (kind === "Favorites" && !card.favorite) ||
+      ![name, entry.name, entry.path, label].some((value) =>
+        value?.toLocaleLowerCase().includes(needle),
+      )
+    )
+      continue;
+    count++;
+    const key = card.role;
+    const group = groups.get(key) ?? [];
+    group.push(entry);
+    groups.set(key, group);
+  }
+
+  return { groups, names, count, searching: !!needle };
+}
+
 export function Library({
-  search,
+  listing: { groups, names, searching },
   entries,
   cards,
   busy,
@@ -82,25 +120,6 @@ export function Library({
   const [menu, setMenu] = useState<Active>();
   const [edit, setEdit] = useState<Edit>();
   const [hasSources, setHasSources] = useState(false);
-  const needle = search.toLocaleLowerCase().trim();
-  const names = new Map<string, number>();
-  const groups = new Map<string, DatabaseEntry[]>();
-  for (const entry of entries) {
-    const card = cards[entry.path] ?? blankCard;
-    const name = card.title || entry.name;
-    names.set(name, (names.get(name) ?? 0) + 1);
-    const label = roles.find(([role]) => role === card.role)?.[1];
-    if (
-      ![name, entry.path, label].some((value) =>
-        value?.toLocaleLowerCase().includes(needle),
-      )
-    )
-      continue;
-    const key = card.favorite ? "Favorites" : card.role;
-    const group = groups.get(key) ?? [];
-    group.push(entry);
-    groups.set(key, group);
-  }
   function show(entry: DatabaseEntry, event: MouseEvent<HTMLElement>) {
     event.preventDefault();
     if (busy) return;
@@ -118,102 +137,89 @@ export function Library({
     : blankCard;
   return (
     <section className={pageLibrary} aria-label="Collections">
-      <div className={pageHeading}>
-        <h2>
-          Databases <span>{entries.length}</span>
-        </h2>
-      </div>
-      {!groups.size && (
-        <p className={filesLine}>No collections match this search.</p>
-      )}
       <div className={pageGroups}>
-        {([["Favorites", "Favorites", Star], ...roles] as const).map(
-          ([key, label]) => {
-            const group = groups.get(key);
-            if (!group) return null;
-            return (
-              <section key={key} aria-label={label}>
-                <h3>
-                  {label} <span>{group.length}</span>
-                </h3>
-                <ul>
-                  {group.map((entry) => {
-                    const { path } = entry;
-                    const card = cards[path] ?? blankCard;
-                    const name = card.title || entry.name;
-                    const [, role, Icon] =
-                      roles.find(([value]) => value === card.role) ?? roles[6];
-                    const subtitle =
-                      (names.get(name) ?? 0) > 1
-                        ? path
-                        : card.favorite
-                          ? role
-                          : "";
-                    const favorite = () =>
-                      save(path, { ...card, favorite: !card.favorite });
-                    return (
-                      <li
-                        key={path}
-                        onContextMenu={(event) => show(entry, event)}
+        {roles.map(([key, label]) => {
+          const group = groups.get(key) ?? [];
+          return (
+            <FileGroup
+              key={key}
+              label={label}
+              count={group.length}
+              searching={searching}
+            >
+              <ul>
+                {group.map((entry) => {
+                  const { path } = entry;
+                  const card = cards[path] ?? blankCard;
+                  const name = card.title || entry.name;
+                  const [, , Icon] =
+                    roles.find(([value]) => value === card.role) ?? roles[6];
+                  const display = displayName(entry, card);
+                  const subtitle = (names.get(display) ?? 0) > 1 ? path : "";
+                  const favorite = () =>
+                    save(path, { ...card, favorite: !card.favorite });
+                  return (
+                    <li
+                      key={path}
+                      onContextMenu={(event) => show(entry, event)}
+                    >
+                      <button
+                        type="button"
+                        className={pageOpen}
+                        aria-label={name}
+                        title={path}
+                        disabled={busy}
+                        onClick={(event) =>
+                          inspect(path, event.ctrlKey || event.metaKey)
+                        }
+                        onMouseDown={(event) => {
+                          if (event.button === 1) event.preventDefault();
+                        }}
+                        onAuxClick={(event) => {
+                          if (event.button === 1) {
+                            event.preventDefault();
+                            inspect(path, true);
+                          }
+                        }}
                       >
-                        <button
-                          type="button"
-                          className={pageOpen}
-                          aria-label={name}
-                          title={path}
-                          disabled={busy}
-                          onClick={(event) =>
-                            inspect(path, event.ctrlKey || event.metaKey)
-                          }
-                          onMouseDown={(event) => {
-                            if (event.button === 1) event.preventDefault();
-                          }}
-                          onAuxClick={(event) => {
-                            if (event.button === 1) {
-                              event.preventDefault();
-                              inspect(path, true);
-                            }
-                          }}
-                        >
-                          <Icon aria-hidden="true" />
-                          <span>
-                            {name}
-                            {subtitle && <small>{subtitle}</small>}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Favorite ${name}`}
-                          aria-pressed={card.favorite}
-                          title={
-                            card.favorite
-                              ? "Remove from favorites"
-                              : "Add to favorites"
-                          }
-                          disabled={busy}
-                          onClick={favorite}
-                        >
-                          <Star aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Manage ${name}`}
-                          aria-haspopup="menu"
-                          aria-expanded={menu?.entry.path === path}
-                          title="Manage collection"
-                          disabled={busy}
-                          onClick={(event) => show(entry, event)}
-                        >
-                          <Ellipsis aria-hidden="true" />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            );
-          },
-        )}
+                        <Icon aria-hidden="true" />
+                        <span>
+                          {display}
+                          {subtitle && <small>{subtitle}</small>}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Favorite ${name}`}
+                        aria-pressed={card.favorite}
+                        title={
+                          card.favorite
+                            ? "Remove from favorites"
+                            : "Add to favorites"
+                        }
+                        disabled={busy}
+                        onClick={favorite}
+                      >
+                        <Star aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Manage ${name}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menu?.entry.path === path}
+                        title="Manage collection"
+                        disabled={busy}
+                        onClick={(event) => show(entry, event)}
+                      >
+                        <Ellipsis aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </FileGroup>
+          );
+        })}
       </div>
       {menu && selected && (
         <Menu

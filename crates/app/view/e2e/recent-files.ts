@@ -1,12 +1,12 @@
 import { basename } from "node:path";
 import { expect } from "@wdio/globals";
-import { showBoardActions } from "./library";
+import { showRecent } from "./library";
 
 export const recent = (app: WebdriverIO.Browser) =>
   app.$('main section[aria-label="Recent files"]');
 
 export async function expectRecent(app: WebdriverIO.Browser, paths: string[]) {
-  await showBoardActions(app);
+  await showRecent(app);
   const entries = recent(app).$$("button");
   await expect(entries).toBeElementsArrayOfSize(paths.length);
   for (const [index, path] of paths.entries()) {

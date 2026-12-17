@@ -31,8 +31,8 @@ async function checkEntries(app: WebdriverIO.Browser) {
   const rows = collection(app).$$("ul > li button[title] > span:first-of-type");
   await expect(rows).toBeElementsArrayOfSize(2);
   expect(await rows.map((button) => button.getText())).toEqual([
-    "Club",
     "Study.pgn",
+    "Club",
   ]);
 }
 

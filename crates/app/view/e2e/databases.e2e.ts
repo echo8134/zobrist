@@ -69,7 +69,7 @@ describe("local databases", () => {
       await browser.refresh();
       await showFiles(browser);
       const overview = main().$('section[aria-label="Collections"]');
-      await expect(overview.$("h2")).toHaveText(/^Databases\s*1$/);
+      await expect(overview.$("h2")).toHaveText(/^General\s*1$/);
       await expect(overview.$("h2 span")).toHaveText("1");
       await expect(
         overview.$$('button[aria-label="Masters.zobrist"]'),
@@ -89,7 +89,9 @@ describe("local databases", () => {
       await expect(main().$("div > p[role=status]")).toHaveText(
         "Not a zobrist database",
       );
-      await expect(main().$("button=Invalid.zobrist")).not.toExist();
+      await expect(
+        main().$('button[aria-label="Invalid.zobrist"]'),
+      ).not.toExist();
       await documentTab(browser, database).click();
       const moved = join(directory, "Moved.zobrist");
       renameSync(database, moved);

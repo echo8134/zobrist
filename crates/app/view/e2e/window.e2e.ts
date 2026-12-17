@@ -230,14 +230,21 @@ describe("the window", () => {
 
   it("opens with the top bar, the icon bar, and the Files page", async () => {
     await expect(browser.$("header > div:first-child")).toHaveText("zobrist");
-    await expect(filesTab()).toHaveText("Files");
+    await expect(filesTab()).toHaveAttribute("aria-label", "Files");
+    await expect(filesTab()).toHaveText("");
     await expect(heading()).toHaveText("Files");
-    const actions = browser.$("main:not([hidden]) > details");
-    await expect(actions.$("summary")).toHaveText("Board & PGN actions");
-    await expect(actions).not.toHaveAttribute("open");
-    await expect(
-      actions.$('fieldset[aria-label="Board actions"]'),
-    ).not.toBeDisplayed();
+    const actions = browser.$(
+      'main:not([hidden]) [role="toolbar"][aria-label="Files"]',
+    );
+    await expect(actions.$("button=Open")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(actions.$("button=New")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(actions.$('[role="menu"]')).not.toExist();
     await expect(
       browser.$('nav [aria-label="Home"], nav [aria-label="Databases"]'),
     ).not.toExist();
@@ -296,31 +303,31 @@ describe("the window", () => {
     });
   });
 
-  it("returns from Events to the Files tab and opens the board actions with the keyboard", async () => {
+  it("returns from Events to the Files tab and opens and dismisses the Files menu with the keyboard", async () => {
     await entry("Events").click();
     await expect(heading()).toHaveText("Events");
     await filesTab().click();
     await expect(heading()).toHaveText("Files");
     expect(await currentEntries()).toEqual(["Files"]);
-    const actions = browser.$("main:not([hidden]) > details");
-    const summary = actions.$("summary");
+    const actions = browser.$('main:not([hidden]) [role="toolbar"]');
+    const open = actions.$("button=Open");
     await browser.execute(
-      'document.querySelector("main:not([hidden]) > details > summary").focus()',
+      'document.querySelector("main:not([hidden]) [role=toolbar] button").focus()',
     );
-    await expect(summary).toBeFocused();
+    await expect(open).toBeFocused();
     nativeKey("enter");
-    await expect(actions).toHaveAttribute("open");
-    await expect(
-      actions.$('fieldset[aria-label="Board actions"]'),
-    ).toBeDisplayed();
-    await expect(
-      actions.$('section[aria-label="Recent files"]'),
-    ).toBeDisplayed();
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect(actions.$("button=Recent files & boards")).toBeDisplayed();
+    await expect(actions.$("button=Paste PGN…")).toBeDisplayed();
+    nativeKey("escape");
+    await expect(open).toHaveAttribute("aria-expanded", "false");
+    await expect(open).toBeFocused();
+    await expect(actions.$('[role="menu"]')).not.toExist();
     nativeKey("enter");
-    await expect(actions).not.toHaveAttribute("open");
-    await expect(
-      actions.$('section[aria-label="Recent files"]'),
-    ).not.toBeDisplayed();
+    await expect(actions.$('[role="menu"]')).toBeFocused();
+    nativeKey("tab");
+    await expect(actions.$("button=New")).toBeFocused();
+    await expect(actions.$('[role="menu"]')).not.toExist();
   });
 
   for (const name of [
@@ -431,7 +438,8 @@ describe("the window", () => {
     await toggle("Collapse the icon bar").click();
 
     await expect(browser.$("header > div:first-child")).toHaveText("");
-    await expect(filesTab()).toHaveText("Files");
+    await expect(filesTab()).toHaveAttribute("aria-label", "Files");
+    await expect(filesTab()).toHaveText("");
     expect(
       await browser.$$("nav button").map((button) => button.getComputedLabel()),
     ).toEqual([
@@ -473,7 +481,8 @@ describe("the window", () => {
     await toggle("Open the icon bar").click();
 
     await expect(browser.$("header > div:first-child")).toHaveText("zobrist");
-    await expect(filesTab()).toHaveText("Files");
+    await expect(filesTab()).toHaveAttribute("aria-label", "Files");
+    await expect(filesTab()).toHaveText("");
     expect(await entryNamesAreDisplayed()).toEqual([
       true,
       true,

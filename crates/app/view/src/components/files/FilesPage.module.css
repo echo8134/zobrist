@@ -17,14 +17,19 @@
 }
 
 .collection {
-  margin-top: var(--collection-gap);
-  border-top: 1px solid var(--list-line-color);
+  display: contents;
 }
-
-.collection .actions {
-  margin-bottom: var(--files-toolbar-gap);
+.collection .row {
+  border-bottom: 1px solid var(--list-line-color);
 }
-
+.collection select {
+  max-width: 45%;
+  border: 0;
+  color: var(--file-line-color);
+  background: var(--background-color);
+  font: inherit;
+  font-size: 11px;
+}
 .row button {
   min-width: 0;
 }
@@ -50,7 +55,6 @@
   max-width: 60%;
 }
 
-.dropHint,
 .matches {
   margin-left: auto;
   color: var(--file-line-color);
@@ -88,7 +92,6 @@
 }
 
 .search input,
-.collection select,
 .collectionTools select,
 .filters select {
   min-width: 0;
@@ -236,4 +239,14 @@
   .dropHint {
     display: none;
   }
+}
+
+.collection li .row button {
+  min-height: 28px;
+  padding-block: 0;
+}
+.collection .row svg {
+  color: var(--analysis-accent);
+  width: 14px;
+  height: 14px;
 }

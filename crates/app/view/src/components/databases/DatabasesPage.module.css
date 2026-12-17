@@ -1,8 +1,7 @@
 .actions,
 .archive,
 .progress,
-.report,
-.browser {
+.report {
   --accent: var(--analysis-accent, #246854);
   font-variant-numeric: tabular-nums;
 }
@@ -162,9 +161,6 @@
 .refresh:hover {
   color: var(--analysis-accent);
 }
-.browser {
-  margin-top: var(--list-gap-above);
-}
 
 .document {
   display: flex;
@@ -175,27 +171,4 @@
 .total {
   color: var(--accent);
   font-weight: var(--top-bar-name-weight);
-}
-
-.guide {
-  max-width: var(--settings-width);
-  margin: var(--collection-gap) auto;
-  color: var(--file-line-color);
-  text-align: center;
-}
-
-.guide svg {
-  color: var(--accent);
-  stroke-width: var(--entry-icon-stroke);
-}
-
-.guide h2 {
-  margin: var(--files-toolbar-gap) 0;
-  color: var(--text-color);
-  font-size: var(--collection-heading-size);
-  font-weight: var(--top-bar-name-weight);
-}
-
-.guide p {
-  margin: var(--files-toolbar-gap) 0;
 }

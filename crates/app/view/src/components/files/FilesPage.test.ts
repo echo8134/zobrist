@@ -208,6 +208,30 @@ test("the unified picker and a listed PGN open independent documents, refreshed 
   expect(filtered).toContain("Next.pgn");
   expect(filtered).not.toContain("First.pgn");
   expect(filtered).not.toContain(">/games/Next.pgn<");
+  const onlyFolders = renderToStaticMarkup(
+    createElement(files.page.view, {
+      app,
+      fileKind: "Folders",
+      renderFiles: ({ count, content }) => {
+        expect(count).toBe(0);
+        return content;
+      },
+    }),
+  );
+  expect(onlyFolders).not.toContain("Next.pgn");
+  const pgn = renderToStaticMarkup(
+    createElement(files.page.view, {
+      app,
+      fileKind: "PGN files",
+      fileFilter: "next",
+      renderFiles: ({ count, content }) => {
+        expect(count).toBe(1);
+        return content;
+      },
+    }),
+  );
+  expect(pgn).toContain("Next.pgn");
+  expect(pgn).not.toContain("First.pgn");
   expect(renderPage(first.path)).toContain("Club 10");
   expect(renderPage(next.path)).toContain("This PGN is empty");
   vi.mocked(ask).mockResolvedValueOnce({

@@ -1,6 +1,12 @@
 import { browser, expect } from "@wdio/globals";
 import type { CollectionFile } from "../src/generated/CollectionFile";
-import { documentTab, showFiles } from "./library";
+import {
+  documentTab,
+  expectFilePickerReady,
+  filesAction,
+  filesToolbar,
+  showFiles,
+} from "./library";
 
 type Choice = "File" | "Folder" | "New" | "Engine";
 type Picker =
@@ -45,11 +51,9 @@ export async function openFile(
   app: WebdriverIO.Browser,
   file: CollectionFile | null,
 ) {
-  const open = () => app.$("main:not([hidden])").$("button=Open file…");
-  if (!(await open().isExisting())) await showFiles(app);
-  await expect(open()).toBeEnabled();
+  if (!(await filesToolbar(app).isExisting())) await showFiles(app);
   await answerNextPicker("PickCollectionFile", file, app);
-  await open().click();
+  await filesAction(app, "Open", "Open file…");
   await app.waitUntil(() =>
     app.execute<boolean, []>("return Boolean(window.pickerRequest)"),
   );
@@ -63,21 +67,28 @@ export async function pick(
   if (choice === "File")
     return openFile(session, path === null ? null : { kind: "Pgn", path });
   const main = () => session.$("main:not([hidden])");
+  const inFolder =
+    choice === "New" &&
+    (await main()
+      .$(
+        'section[aria-label="Selection"] button[title="Create a PGN in this folder"]',
+      )
+      .isExisting());
   if (
     choice !== "Engine" &&
-    !(await main()
-      .$(choice === "New" ? "button=New PGN…" : "button=Open folder…")
-      .isExisting())
+    !inFolder &&
+    !(await filesToolbar(session).isExisting())
   )
     await showFiles(session);
   const requestType = choice === "Engine" ? "PickEnginePath" : "PickPgnPath";
   await answerNextPicker(requestType, path, session);
   if (choice === "Engine") {
     await main().$("aria/Add engine…").click();
-  } else if (choice === "New") {
+  } else if (inFolder) {
     await main().$("aria/New PGN…").click();
   } else {
-    await main().$("aria/Open folder…").click();
+    if (choice === "New") await filesAction(session, "New", "New PGN…");
+    else await filesAction(session, "Open", "Open folder…");
   }
   await session.waitUntil(async () =>
     Boolean(await session.execute("return window.pickerRequest")),
@@ -133,8 +144,6 @@ export async function importPgn(
       "true",
     );
   } else {
-    await expect(
-      app.$("main:not([hidden])").$("button=Open file…"),
-    ).toBeEnabled();
+    await expectFilePickerReady(app);
   }
 }

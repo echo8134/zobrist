@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { withDesktopApp } from "./desktop-session";
 import { answerNextPicker, pick } from "./file-picker";
-import { documentTab, showBoardActions } from "./library";
+import { documentTab, filesAction, showRecent } from "./library";
 import { expectRecent, recent } from "./recent-files";
 
 const screenshots = fileURLToPath(
@@ -22,7 +22,7 @@ const selection = (app: WebdriverIO.Browser) =>
   app.$('main:not([hidden]) section[aria-label="Selection"]');
 async function showRecentFiles(app: WebdriverIO.Browser) {
   await app.$("nav").$("aria/Files").click();
-  await showBoardActions(app);
+  await showRecent(app);
 }
 
 describe("recent PGN files in Files", () => {
@@ -31,9 +31,8 @@ describe("recent PGN files in Files", () => {
     const path = join(work.path, "Local.pgn");
     writeFileSync(path, game);
     await withDesktopApp(join(work.path, "data"), async (app) => {
-      await showBoardActions(app);
       await answerNextPicker("PickPgnPath", null, app);
-      await app.$("main:not([hidden])").$("button=Open folder…").click();
+      await filesAction(app, "Open", "Open folder…");
       await app.waitUntil(async () =>
         app.execute("return window.pickerRequest?.choice === 'Folder'"),
       );
@@ -53,14 +52,13 @@ describe("recent PGN files in Files", () => {
     await withDesktopApp(join(work.path, "data"), async (app) => {
       const tabs = () => app.$$('header [role="tab"][data-board-tab]');
       const selected = () => app.$('header [aria-selected="true"]');
-      await showBoardActions(app);
-      await app.$("main:not([hidden])").$("button=Paste PGN…").click();
+      await filesAction(app, "Open", "Paste PGN…");
       await app.$("main:not([hidden])").$("aria/PGN text").setValue(game);
       await app.$("main:not([hidden])").$("button=Open as new game").click();
       await expect(selected()).toHaveText("Ada - Bo");
       await expect(tabs()).toBeElementsArrayOfSize(1);
       await showRecentFiles(app);
-      await app.$("main:not([hidden])").$("button=Set up position…").click();
+      await filesAction(app, "New", "Set up position…");
       await expect(app.$("main:not([hidden])").$("aria/FEN")).toHaveValue(
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
       );
@@ -73,7 +71,7 @@ describe("recent PGN files in Files", () => {
       await boards.$("li:first-child button").click();
       await expect(selected()).toHaveText("Ada - Bo");
       await showRecentFiles(app);
-      await app.$("main:not([hidden])").$("button=New board").click();
+      await app.$("header").$("aria/New board").click();
       await expect(selected()).toHaveText("New game");
       await expect(tabs()).toBeElementsArrayOfSize(3);
     });
@@ -99,7 +97,7 @@ describe("recent PGN files in Files", () => {
 
     await withDesktopApp(data, async (app) => {
       await app.setWindowSize(1280, 800);
-      await showBoardActions(app);
+      await showRecent(app);
       const scrollList = (lastItem: string) =>
         app.execute(
           `
@@ -158,7 +156,7 @@ describe("recent PGN files in Files", () => {
 
     await withDesktopApp(join(work.path, "data"), async (app) => {
       await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
-      await showBoardActions(app);
+      await showRecent(app);
       await expect(recent(app).$("h2")).toHaveText("Recent files");
       await expect(recent(app).$("p")).toHaveText("No recent files yet.");
       await app.$("nav").$("aria/Files").click();
@@ -186,7 +184,7 @@ describe("recent PGN files in Files", () => {
 
     await withDesktopApp(join(work.path, "data"), async (app) => {
       await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
-      await showBoardActions(app);
+      await filesAction(app, "Open", "Open Lichess link…");
       await expect(app.$("aria/Lichess game link")).toBeDisplayed();
       await expectRecent(app, [club, league]);
       mkdirSync(screenshots, { recursive: true });
@@ -270,7 +268,7 @@ describe("recent PGN files in Files", () => {
     writeFileSync(list, "[[");
     writeFileSync(path, game);
     await withDesktopApp(join(work.path, "data"), async (app) => {
-      await showBoardActions(app);
+      await showRecent(app);
       await expect(recent(app).$("p")).toHaveText(
         `Could not read the recent files list at ${list}. Your existing PGN files are untouched. Restore the list from a backup or move it aside, then reopen Files.`,
       );

@@ -82,8 +82,12 @@
 }
 
 .filesTab .tabButton {
-  width: auto;
-  padding-inline: var(--tab-padding-left);
+  width: var(--icon-button-width);
+  justify-content: center;
+  padding: 0;
+}
+.filesTab svg {
+  margin-right: 0;
 }
 
 .tabLabel {
