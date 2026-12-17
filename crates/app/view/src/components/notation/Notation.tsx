@@ -394,9 +394,26 @@ export function NotationFace({
       }
     };
     reveal();
-    const observer = new ResizeObserver(reveal);
+    let lastTop = pane.scrollTop;
+    let following = true;
+    const checkScroll = () => {
+      // A taller pane can clamp the offset. Only scrollTop can have fractional pixels.
+      const expected = Math.min(lastTop, pane.scrollHeight - pane.clientHeight);
+      if (Math.abs(pane.scrollTop - expected) > 1) following = false;
+    };
+    const observer = new ResizeObserver(() => {
+      checkScroll();
+      if (!following) return;
+      reveal();
+      lastTop = pane.scrollTop;
+    });
+    // Remember a manual scroll even if a later resize makes the whole game fit.
+    pane.addEventListener("scroll", checkScroll);
     observer.observe(pane);
-    return () => observer.disconnect();
+    return () => {
+      pane.removeEventListener("scroll", checkScroll);
+      observer.disconnect();
+    };
   }, [place, revealed, training, view.folded, draft]);
   const staleMenu =
     menu !== null &&

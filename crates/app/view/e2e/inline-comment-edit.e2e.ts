@@ -1,5 +1,5 @@
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool, expectMove, rightClick } from "./board";
+import { chooseBoardTool, expectBoard, expectMove, rightClick } from "./board";
 import { tile } from "./tiles";
 
 describe("editing a note directly in the notation", () => {
@@ -68,6 +68,71 @@ describe("editing a note directly in the notation", () => {
     await expect(
       notation().$('[aria-label="Recorded move values"] li'),
     ).toHaveText("Evaluation -0.25");
+  });
+
+  it("leaves the reader at the introduction after a variation edit until the next move", async () => {
+    await browser.switchToWindow("main");
+    await browser.$("header").$("aria/New board").click();
+    await chooseBoardTool("Edit", "Paste PGN…");
+    const lesson = "{Compare the plans.} ".repeat(60);
+    await browser
+      .$("aria/PGN text")
+      .setValue(
+        `{Chapter one} ${lesson}1. e4 e5 (1... c5 {Alternative}) 2. Nf3 *`,
+      );
+    await browser.$("aria/Open as new game").click();
+    await notation().$("button=e5").scrollIntoView();
+    await notation().$("button=e5").click();
+    await expectMove(browser, "e5");
+
+    await edit("Alternative");
+    await expect(editor()).toBeFocused();
+    await editor().setValue("Play for the centre.");
+    await browser.keys("Enter");
+    await expect(note("Play for the centre.")).toBeDisplayed();
+    await expectMove(browser, "e5");
+    await expectBoard([
+      "rnbqkbnr",
+      "pppp.ppp",
+      "........",
+      "....p...",
+      "....P...",
+      "........",
+      "PPPP.PPP",
+      "RNBQKBNR",
+    ]);
+
+    // Give the resize observer a frame to react before checking the reading position.
+    expect(
+      await browser.executeAsync(
+        `const pane = arguments[0].querySelector("ol").parentElement;
+         const note = arguments[1].getBoundingClientRect();
+         const done = arguments[2];
+         const bounds = pane.getBoundingClientRect();
+         const visible = note.top >= bounds.top && note.bottom <= bounds.bottom;
+         pane.scrollTop = 0;
+         pane.style.maxHeight = (bounds.height - 40) + "px";
+         requestAnimationFrame(() => requestAnimationFrame(() => {
+           const resized = pane.getBoundingClientRect().height < bounds.height;
+           const top = pane.scrollTop;
+           pane.style.removeProperty("max-height");
+           done({visible, resized, top});
+         }));`,
+        await notation().getElement(),
+        await note("Play for the centre.").getElement(),
+      ),
+    ).toEqual({ visible: true, resized: true, top: 0 });
+
+    await browser.keys("ArrowRight");
+    await expectMove(browser, "Nf3");
+    expect(
+      await browser.execute(
+        `const bounds = arguments[0].querySelector("ol").parentElement.getBoundingClientRect();
+         const move = arguments[0].querySelector("button[aria-current]").getBoundingClientRect();
+         return move.top >= bounds.top && move.bottom <= bounds.bottom;`,
+        await notation().getElement(),
+      ),
+    ).toBe(true);
   });
 
   it("edits a chapter paragraph and a single note in a variation with its siblings still visible", async () => {

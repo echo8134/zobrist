@@ -1,3 +1,4 @@
+import { type EffectCallback, useLayoutEffect, useRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { FaceIdentity, type Game } from "../../component";
@@ -11,6 +12,15 @@ import {
   notationViews,
   trainingLine,
 } from "./notationView";
+
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return {
+    ...react,
+    useRef: vi.fn(react.useRef),
+    useLayoutEffect: vi.fn(react.useLayoutEffect),
+  };
+});
 
 function move(
   text: string,
@@ -104,6 +114,72 @@ function render(face: object, place: number[], notation = moves) {
   expect(game.draw).not.toHaveBeenCalled();
   return markup;
 }
+
+test("resizing follows the current move until the reader scrolls elsewhere", () => {
+  const pane = Object.assign(new EventTarget(), {
+    scrollTop: 0,
+    scrollHeight: 1000,
+    clientHeight: 200,
+    getBoundingClientRect() {
+      return { top: 0, bottom: this.clientHeight, height: this.clientHeight };
+    },
+    querySelector: (selector: string) =>
+      selector === "button[aria-current]" ? active : null,
+  });
+  const active = {
+    getBoundingClientRect: () => {
+      const top = 800 - pane.scrollTop;
+      return { top, bottom: top + 20, height: 20 };
+    },
+  };
+  const effects: EffectCallback[] = [];
+  let notify = () => {};
+  const resize = (height: number) => {
+    pane.clientHeight = height;
+    pane.scrollTop = Math.min(pane.scrollTop, pane.scrollHeight - height);
+    notify();
+  };
+  vi.stubGlobal("document", new EventTarget());
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        notify = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    // Server rendering leaves the pane ref empty and skips the layout effects.
+    vi.mocked(useRef).mockReturnValueOnce({ current: pane });
+    vi.mocked(useLayoutEffect).mockImplementation((effect) => {
+      effects.push(effect);
+    });
+    render({}, [0, 0]);
+    const cleanup = effects.map((effect) => effect());
+    expect(pane.scrollTop).toBe(710);
+    resize(80);
+    expect(pane.scrollTop).toBe(770);
+    resize(400);
+    expect(pane.scrollTop).toBe(600);
+    resize(80);
+    expect(pane.scrollTop).toBe(770);
+
+    pane.scrollTop = 0;
+    pane.dispatchEvent(new Event("scroll"));
+    resize(1000);
+    resize(200);
+    expect(pane.scrollTop).toBe(0);
+    pane.scrollTop = 150;
+    resize(180);
+    expect(pane.scrollTop).toBe(150);
+    for (const dispose of cleanup) dispose?.();
+  } finally {
+    vi.resetAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 test("direct editing distinguishes separate notes, including identical text on the same side", () => {
   const line = structuredClone(moves);
