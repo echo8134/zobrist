@@ -20,6 +20,8 @@ async fn web_error_route_preserves_json_method_errors() {
             web: Some(Arc::new(Sink::default())),
             server: None,
         },
+        8134,
+        super::workos::exchange,
     )
     .unwrap();
     assert_eq!(
@@ -68,7 +70,7 @@ async fn error_reports_contain_only_the_fixed_event_fields() {
         web: Some(web.clone()),
         server: Some(server.clone()),
     };
-    preview.app = crate::router(&path, None, reports).unwrap();
+    preview.app = crate::router(&path, None, reports, 8134, super::workos::exchange).unwrap();
     preview
         .api(report("invalid", r#""script""#), StatusCode::UNAUTHORIZED)
         .await;

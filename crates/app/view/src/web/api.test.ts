@@ -1,59 +1,167 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { client } from "./api";
+import { client, readSession } from "./api";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 const api = client("test-code");
 
-test("reports only fixed browser errors with explicit server opt-in", async () => {
-  const browser = new EventTarget();
-  const session = client("synthetic-code");
-  const send = vi
+test("resumes a Google session and binds reads and writes to the original tab's session", async () => {
+  const request = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json({}));
-  await session.me();
-  const disabled = session.watchErrors(browser);
-  browser.dispatchEvent(new Event("error"));
-  disabled();
-  expect(send).toHaveBeenCalledTimes(1);
-
-  send
     .mockResolvedValueOnce(
-      Response.json(
-        {},
-        {
-          headers: { "X-Zobrist-Web-Errors": "1" },
-        },
-      ),
+      Response.json({
+        google: true,
+        nonce: "first-session",
+        expiresAt: 1900000000,
+      }),
     )
-    .mockRejectedValue(new Error("offline"));
-  await session.me();
-  const stop = session.watchErrors(browser);
-  browser.dispatchEvent(
-    Object.assign(new Event("error"), {
-      message: "private.pgn",
-      filename: "file:///synthetic",
-      error: new Error("1. e4 {notes}"),
-    }),
-  );
-  browser.dispatchEvent(
-    Object.assign(new Event("unhandledrejection"), {
-      reason: new Error("Bearer synthetic-code"),
-    }),
-  );
-  stop();
-  browser.dispatchEvent(new Event("error"));
-  expect(
-    send.mock.calls
-      .slice(2)
-      .map(([url, options]) => [url, options?.method, options?.body]),
-  ).toEqual([
-    ["/api/errors", "POST", '"script"'],
-    ["/api/errors", "POST", '"promise"'],
+    .mockResolvedValueOnce(Response.json({ name: "Ada" }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const session = await readSession();
+  expect(session).toEqual({
+    google: true,
+    nonce: "first-session",
+    expiresAt: 1900000000,
+  });
+  if (!session.nonce) throw new Error("Missing session");
+  const expired = vi.fn();
+  const tab = client({ ...session, expired });
+  await expect(tab.me()).resolves.toEqual({ name: "Ada" });
+  await expect(tab.analyses()).resolves.toEqual({ items: [] });
+  expect(expired).not.toHaveBeenCalled();
+  await expect(
+    tab.save({ title: "Cup", pgn: "1. e4 *" }),
+  ).rejects.toMatchObject({ status: 401 });
+  expect(expired).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/auth/session",
+    "/api/me",
+    "/api/analyses",
+    "/api/analyses",
   ]);
+  for (const [url, options] of request.mock.calls) {
+    expect(options).toMatchObject({
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (url !== "/auth/session") {
+      expect(options?.headers).toHaveProperty(
+        "X-Zobrist-Session",
+        "first-session",
+      );
+      expect(options?.headers).not.toHaveProperty("Authorization");
+    }
+  }
 });
+
+test("signing out locks only tabs that share the session before WorkOS returns", async () => {
+  const first = vi.fn();
+  const other = vi.fn();
+  const expiresAt = Math.floor(Date.now() / 1000) + 300;
+  const current = client({ nonce: "current", expiresAt, expired: first });
+  const next = client({ nonce: "different", expiresAt, expired: other });
+  const locked = vi.fn();
+  const tab = client({ nonce: "current", expiresAt, expired: locked });
+  const stop = [current, next, tab].map((api) => api.watchSession(vi.fn()));
+  try {
+    current.notifySignOut();
+    await vi.waitFor(() => expect(locked).toHaveBeenCalledOnce());
+    expect(first).not.toHaveBeenCalled();
+    expect(other).not.toHaveBeenCalled();
+  } finally {
+    for (const unsubscribe of stop) unsubscribe();
+  }
+});
+
+test("warns a minute before expiry and ends an idle session without another request", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1900000000000);
+  const warn = vi.fn();
+  const expired = vi.fn();
+  const tab = client({
+    nonce: "first-session",
+    expiresAt: 1900000120,
+    expired,
+  });
+  const stop = tab.watchSession(warn);
+  vi.advanceTimersByTime(59999);
+  expect(warn).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(warn).toHaveBeenCalledOnce();
+  expect(expired).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(60000);
+  expect(expired).toHaveBeenCalledWith("Session ended. Please sign in again.");
+  stop();
+});
+
+test.each(["code", "Google"])(
+  "reports only fixed browser errors with explicit server opt-in after %s sign-in",
+  async (mode) => {
+    const browser = new EventTarget();
+    const session = client(
+      mode === "code"
+        ? "synthetic-code"
+        : { nonce: "first-session", expiresAt: 1900000000, expired: vi.fn() },
+    );
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({}));
+    await session.me();
+    const disabled = session.watchErrors(browser);
+    browser.dispatchEvent(new Event("error"));
+    disabled();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    send
+      .mockResolvedValueOnce(
+        Response.json(
+          {},
+          {
+            headers: { "X-Zobrist-Web-Errors": "1" },
+          },
+        ),
+      )
+      .mockRejectedValue(new Error("offline"));
+    await session.me();
+    const stop = session.watchErrors(browser);
+    browser.dispatchEvent(
+      Object.assign(new Event("error"), {
+        message: "private.pgn",
+        filename: "file:///synthetic",
+        error: new Error("1. e4 {notes}"),
+      }),
+    );
+    browser.dispatchEvent(
+      Object.assign(new Event("unhandledrejection"), {
+        reason: new Error("Bearer synthetic-code"),
+      }),
+    );
+    stop();
+    browser.dispatchEvent(new Event("error"));
+    expect(
+      send.mock.calls
+        .slice(2)
+        .map(([url, options]) => [url, options?.method, options?.body]),
+    ).toEqual([
+      ["/api/errors", "POST", '"script"'],
+      ["/api/errors", "POST", '"promise"'],
+    ]);
+    if (mode === "Google") {
+      for (const [, options] of send.mock.calls.slice(2)) {
+        expect(options).toMatchObject({
+          credentials: "same-origin",
+          headers: { "X-Zobrist-Session": "first-session" },
+          referrerPolicy: "no-referrer",
+        });
+      }
+    }
+  },
+);
 
 test("sends the code only as a bearer token, including on sign-in and paged reads", async () => {
   const request = vi
@@ -76,6 +184,7 @@ test("sends the code only as a bearer token, including on sign-in and paged read
   for (const [, options] of request.mock.calls) {
     expect(options).toMatchObject({
       cache: "no-store",
+      credentials: "omit",
       headers: { Authorization: "Bearer test-code" },
       redirect: "error",
     });

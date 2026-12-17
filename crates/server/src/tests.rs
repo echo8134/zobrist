@@ -1,5 +1,6 @@
 mod analyses;
 mod reports;
+mod workos;
 
 use std::fs;
 use std::path::Path;
@@ -18,7 +19,7 @@ use zobrist_store::DatabaseWriter;
 use crate::reports::Reports;
 
 fn router(config: &Path, web: Option<&Path>) -> Result<Router, Box<dyn std::error::Error>> {
-    crate::router(config, web, Reports::default())
+    crate::router(config, web, Reports::default(), 8134, workos::exchange)
 }
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";

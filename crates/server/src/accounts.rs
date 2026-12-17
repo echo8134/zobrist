@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use axum::http::{HeaderMap, header};
 use constant_time_eq::constant_time_eq_32;
@@ -9,11 +10,22 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zobrist_store::Database;
 
+use crate::workos::{NONCE, WorkOs};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
     collections: Vec<CollectionConfig>,
     users: Vec<UserConfig>,
+    workos: Option<WorkOsConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WorkOsConfig {
+    client_id: String,
+    #[serde(default)]
+    collections: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -33,17 +45,20 @@ struct UserConfig {
     collections: Vec<String>,
 }
 
-pub(super) struct Accounts(Vec<([u8; 32], User)>);
+pub(super) struct Accounts {
+    codes: Vec<([u8; 32], User)>,
+    pub(super) workos: Option<Arc<WorkOs>>,
+}
 
 #[derive(Clone, Serialize)]
 pub(super) struct User {
     pub(super) id: String,
-    name: String,
-    collections: Vec<Collection>,
+    pub(super) name: String,
+    pub(super) collections: Vec<Collection>,
 }
 
 #[derive(Clone, Serialize)]
-struct Collection {
+pub(super) struct Collection {
     id: String,
     name: String,
     #[serde(skip)]
@@ -87,7 +102,12 @@ impl Accounts {
             );
         }
 
-        let mut users = Vec::new();
+        let grants = |ids: Vec<String>| {
+            ids.into_iter()
+                .map(|id| library.get(&id).cloned().ok_or("Unknown collection ID."))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let mut codes = Vec::new();
         let mut ids = HashSet::new();
         let mut hashes = HashSet::new();
         for user in config.users {
@@ -100,23 +120,40 @@ impl Accounts {
             if !hashes.insert(hash) {
                 return Err("Duplicate access code hash.".into());
             }
-            let mut collections = Vec::new();
-            for id in user.collections {
-                collections.push(library.get(&id).ok_or("Unknown collection ID.")?.clone());
-            }
-            users.push((
+            codes.push((
                 hash,
                 User {
                     id: user.id,
                     name: user.name,
-                    collections,
+                    collections: grants(user.collections)?,
                 },
             ));
         }
-        Ok(Self(users))
+        let workos = if let Some(settings) = config.workos {
+            if !settings
+                .client_id
+                .strip_prefix("client_")
+                .is_some_and(valid_id)
+            {
+                return Err("Invalid WorkOS client ID.".into());
+            }
+            Some(Arc::new(WorkOs::new(
+                settings.client_id,
+                grants(settings.collections)?,
+            )))
+        } else {
+            None
+        };
+        Ok(Self { codes, workos })
     }
 
     pub(super) fn identify(&self, headers: &HeaderMap) -> Option<User> {
+        if !headers.contains_key(header::AUTHORIZATION) {
+            return self.workos.as_ref()?.identify(headers);
+        }
+        if headers.contains_key(NONCE) {
+            return None;
+        }
         let mut values = headers.get_all(header::AUTHORIZATION).iter();
         let (scheme, code) = values.next()?.to_str().ok()?.split_once(' ')?;
         if values.next().is_some()
@@ -127,7 +164,7 @@ impl Accounts {
             return None;
         }
         let hash = Sha256::digest(code.as_bytes()).into();
-        self.0
+        self.codes
             .iter()
             .find(|(expected, _)| constant_time_eq_32(expected, &hash))
             .map(|(_, user)| user.clone())

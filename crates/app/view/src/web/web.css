@@ -137,14 +137,26 @@ nav button,
   padding: var(--inset);
 }
 
+.login > div,
 .login form {
   display: grid;
-  width: min(100%, 340px);
   gap: var(--game-data-gap);
+}
+
+.login > div {
+  width: min(100%, 340px);
   padding: var(--board-part-padding);
   background: var(--background-color);
   border: var(--rule);
   border-radius: var(--user-icon-radius);
+}
+
+.login .google {
+  min-height: var(--top-bar-height);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--button-corner-radius);
+  font-weight: var(--analysis-heading-weight);
+  background-color: var(--top-bar-background-color);
 }
 
 .login span {
@@ -203,7 +215,7 @@ nav button[aria-pressed="true"] {
   margin-left: auto;
   color: var(--muted);
 }
-.top > button,
+.top > form,
 .bar > button {
   flex-shrink: 0;
 }

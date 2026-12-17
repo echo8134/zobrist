@@ -23,6 +23,28 @@ Paths are relative to the configuration file. Use a different randomly generated
 
 From the repository root, run `cargo run -p zobrist-server -- --config /path/to/preview.json --port 8134 --web target/web`. Open [the local client](http://127.0.0.1:8134/), sign in and choose a reference game. **Analyze game** makes a private draft. Saving appends a version. If another device has saved a newer version, the client can save your draft as a separate copy. Restoring an old version preserves the intervening versions.
 
+### Sign in with Google in WorkOS Staging
+
+1. Select the staging application in WorkOS. Enable Google under Authentication. The [WorkOS test client](https://workos.com/docs/integrations/google-oauth) works without a Google Cloud project.
+2. Register `http://127.0.0.1:8134/auth/callback` for sign-in and `http://127.0.0.1:8134/` as the default destination after sign-out.
+3. Add a `workos` member to your local configuration alongside `users` and `collections`. Use the object below as its value. Replace the placeholder with the public WorkOS client ID for that application. Keep API keys out of the configuration.
+
+```json
+{
+  "clientId": "<staging client ID>",
+  "collections": ["club"]
+}
+```
+
+Every Google account that signs in to this preview can read the collections you list here. Use only sample games. Leave the list empty to grant no reference access. Each account starts with a separate private history. Signing in with a matching email address or name gives no access to a test account.
+
+4. Restart the server on port 8134. Open [the preview](http://127.0.0.1:8134/) and choose **Sign in with Google**. Save an analysis, reload the page, and check **My analyses**.
+5. Choose **Sign out**. After WorkOS returns you to the preview, sign in with a test code. The Google account's analysis should be absent.
+
+Save drafts before signing out or leaving the page. The preview warns you in the last minute of a session if you have unsaved changes. When the WorkOS access token expires, the preview closes the workspace and discards unsaved drafts. Restarting the server also ends local sessions.
+
+**Sign out** ends the local session and redirects you to WorkOS to end its session. Your Google account stays signed in to Google. Remove the `workos` member and restart to return to access codes only.
+
 ### Optional error reporting
 
 The preview starts with reporting off. To enable it, set either or both variables in the server process before starting it. Use the public HTTPS DSNs from **Project Settings > Client Keys (DSN)** for two separate Sentry EU projects. Enable IP address scrubbing in each project. Keep the values outside the repository. No Sentry account token is needed to run the preview.
@@ -32,7 +54,7 @@ The preview starts with reporting off. To enable it, set either or both variable
 | `ZOBRIST_SENTRY_WEB_DSN` | `zobrist-web` | An uncaught script error or unhandled promise rejection while the signed-in workspace is open |
 | `ZOBRIST_SENTRY_SERVER_DSN` | `zobrist-server` | An HTTP 5xx response from an authenticated API request |
 
-The browser only contacts the local server. The server sends a fixed description, platform, environment (`local`), time and random event ID. Sentry sees the server's IP during transmission. In both projects, also set the [geographic information rule](https://docs.sentry.io/security-legal-pii/scrubbing/server-side-scrubbing/#geographic-information) to `[Remove] [Anything] from [$user.geo.**]` before the first event. IP scrubbing alone leaves the inferred location in the event.
+The browser sends error categories only to the local server. The server sends a fixed description, platform, environment (`local`), time and random event ID. Sentry sees the server's IP during transmission. In both projects, also set the [geographic information rule](https://docs.sentry.io/security-legal-pii/scrubbing/server-side-scrubbing/#geographic-information) to `[Remove] [Anything] from [$user.geo.**]` before the first event. IP scrubbing alone leaves the inferred location in the event.
 
 Reports omit raw errors, request data, user details, stack traces and paths. They identify the affected operation but cannot tell you the exact source line. A failed sign-in or a version conflict does not trigger a report.
 

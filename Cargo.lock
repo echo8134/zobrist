@@ -5681,6 +5681,7 @@ name = "zobrist-server"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "clap",
  "constant_time_eq",
  "getrandom 0.4.3",
@@ -5693,6 +5694,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower",
+ "ureq",
+ "url",
  "zobrist-core",
  "zobrist-store",
 ]

@@ -2,9 +2,45 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { Analyses, afterConflict, hasChanges } from "./Analyses";
 import { client } from "./api";
+import { Login, loginMessage } from "./Login";
 import { Results } from "./References";
 
 const current = { id: "cup", title: "Cup", version: 3, pgn: "1. e4 *" };
+
+test("Google sign-in is optional and its form never submits a personal code", () => {
+  const codeOnly = renderToStaticMarkup(
+    <Login google={false} error="" signIn={vi.fn()} />,
+  );
+  expect(codeOnly).toContain("Personal access code");
+  expect(codeOnly).not.toContain("/auth/google");
+  const both = renderToStaticMarkup(<Login google error="" signIn={vi.fn()} />);
+  expect(both).toMatch(
+    /<form action="\/auth\/google" method="post"><button[^>]*>Sign in with Google<\/button><\/form>/,
+  );
+  expect(both).toContain("Personal access code");
+});
+
+test("an active session offers a deliberate return instead of another sign-in", () => {
+  const page = renderToStaticMarkup(
+    <Login google resume error="" signIn={vi.fn()} />,
+  );
+  expect(page).toContain("Continue existing session");
+  expect(page).not.toContain("/auth/google");
+  expect(page).not.toContain("Personal access code");
+});
+
+test.each([
+  ["cancelled", "Google sign-in was cancelled."],
+  ["denied", "Google sign-in was denied."],
+  ["failed", "Google sign-in failed. Try again."],
+  ["untrusted text", "Google sign-in failed. Try again."],
+])("the login page shows only a fixed message for %s", (result, expected) => {
+  const page = renderToStaticMarkup(
+    <Login google error={loginMessage(result)} signIn={vi.fn()} />,
+  );
+  expect(page).toContain(`role="alert">${expected}</p>`);
+  expect(page).not.toContain("untrusted text");
+});
 
 test("a game copy or a change to either field needs protection until saved", () => {
   expect(hasChanges()).toBe(false);

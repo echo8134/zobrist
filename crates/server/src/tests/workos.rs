@@ -1,0 +1,482 @@
+use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tower::ServiceExt;
+use url::Url;
+
+use super::{Preview, router};
+use crate::reports::Reports;
+use crate::workos::Failure;
+
+const HOST: &str = "127.0.0.1:8134";
+const ORIGIN: &str = "http://127.0.0.1:8134";
+const NONCE: &str = "X-Zobrist-Session";
+
+pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
+    let (challenge, account) = request["code"].as_str().unwrap().split_once('.').unwrap();
+    let verifier = request["code_verifier"].as_str().unwrap();
+    if !(43..=128).contains(&verifier.len())
+        || URL_SAFE_NO_PAD.encode(Sha256::digest(verifier)) != challenge
+        || request["grant_type"] != "authorization_code"
+        || request["client_id"] != "client_preview"
+        || request.as_object().unwrap().len() != 4
+    {
+        return Err(Failure::Denied);
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut claims = json!({"client_id":"client_preview","sub":format!("user_{account}"),
+        "sid":"session_Example", "exp":now+300});
+    let mut response = json!({
+        "user":{"id":claims["sub"],"first_name":"Alice","last_name":null,"email":"same@example.test"},
+        "authentication_method":"GoogleOAuth",
+        "refresh_token":"unused",
+    });
+    match account {
+        "Offline" => return Err(Failure::Failed),
+        "Broken" => return Ok(b"{}".to_vec()),
+        "Other" => claims["sub"] = json!("user_OtherAccount"),
+        "Client" => claims["client_id"] = json!("client_wrong"),
+        "Expired" => claims["exp"] = json!(now - 1),
+        "Session" => claims["sid"] = json!("session_a&return_to=elsewhere"),
+        "Impersonation" => response["impersonator"] = json!({"email":"someone@example.test"}),
+        "Password" => response["authentication_method"] = json!("Password"),
+        "Missing" => {
+            response
+                .as_object_mut()
+                .unwrap()
+                .remove("authentication_method");
+        }
+        "One" | "Two" => (),
+        _ => return Err(Failure::Denied),
+    }
+    let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+    response["access_token"] = json!(format!("header.{payload}.signature"));
+    Ok(response.to_string().into_bytes())
+}
+
+fn get(path: &str, cookie: &str) -> Request<Body> {
+    Request::get(path)
+        .header(header::HOST, HOST)
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn form(path: &str, cookie: &str, origin: &str, body: String) -> Request<Body> {
+    Request::post(path)
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, origin)
+        .header(header::COOKIE, cookie)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn cookie(response: &Response) -> String {
+    let value = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(value.contains("HttpOnly"));
+    assert!(value.contains("SameSite=Lax"));
+    assert!(value.contains("Path=/"));
+    assert!(!value.contains("Domain="));
+    value.split_once(';').unwrap().0.to_owned()
+}
+
+struct Attempt {
+    cookie: String,
+    state: String,
+    challenge: String,
+}
+
+impl Attempt {
+    fn callback(&self, account: &str) -> Request<Body> {
+        get(
+            &format!(
+                "/auth/callback?state={}&code={}.{account}",
+                self.state, self.challenge
+            ),
+            &self.cookie,
+        )
+    }
+}
+
+struct Browser {
+    cookie: String,
+    nonce: String,
+}
+
+impl Browser {
+    fn get(&self, path: &str) -> Request<Body> {
+        let mut request = get(path, &self.cookie);
+        request
+            .headers_mut()
+            .insert(NONCE, self.nonce.parse().unwrap());
+        request
+    }
+
+    fn save(&self, title: &str) -> Request<Body> {
+        let data = json!({"title":title,"pgn":"1. c4 *"});
+        Request::post("/api/analyses")
+            .header(header::HOST, HOST)
+            .header(header::COOKIE, &self.cookie)
+            .header(NONCE, &self.nonce)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(data.to_string()))
+            .unwrap()
+    }
+
+    fn logout(&self) -> Request<Body> {
+        form(
+            "/auth/logout",
+            &self.cookie,
+            ORIGIN,
+            format!("nonce={}", self.nonce),
+        )
+    }
+}
+
+impl Preview {
+    fn google(settings: Value) -> Self {
+        let mut preview = Self::new();
+        let path = preview.directory.path().join("config.json");
+        let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        config["workos"] = settings;
+        fs::write(&path, config.to_string()).unwrap();
+        preview.app = router(&path, None).unwrap();
+        preview
+    }
+
+    async fn auth(&self, request: Request<Body>, status: StatusCode) -> Response {
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+        assert!(
+            !response
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        );
+        response
+    }
+
+    async fn metadata(&self, cookie: &str) -> Value {
+        let response = self
+            .auth(get("/auth/session", cookie), StatusCode::OK)
+            .await;
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap()
+    }
+
+    async fn start(&self) -> Attempt {
+        let response = self
+            .auth(
+                form("/auth/google", "", ORIGIN, String::new()),
+                StatusCode::SEE_OTHER,
+            )
+            .await;
+        let url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        assert_eq!(url.origin().ascii_serialization(), "https://api.workos.com");
+        assert_eq!(url.path(), "/user_management/authorize");
+        let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(params["provider"], "GoogleOAuth");
+        assert_eq!(
+            params["redirect_uri"],
+            "http://127.0.0.1:8134/auth/callback"
+        );
+        assert_eq!(params["response_type"], "code");
+        assert_eq!(params["code_challenge_method"], "S256");
+        assert_eq!(params["client_id"], "client_preview");
+        assert_eq!(params.len(), 7);
+        let cookie = cookie(&response);
+        assert!(!cookie.contains(&*params["state"]));
+        Attempt {
+            cookie,
+            state: params["state"].to_string(),
+            challenge: params["code_challenge"].to_string(),
+        }
+    }
+
+    async fn login(&self, account: &str) -> Browser {
+        let attempt = self.start().await;
+        let response = self
+            .auth(attempt.callback(account), StatusCode::SEE_OTHER)
+            .await;
+        assert_eq!(response.headers()[header::LOCATION], "/");
+        let cookie = cookie(&response);
+        assert_ne!(cookie, attempt.cookie);
+        let data = self.metadata(&cookie).await;
+        let nonce = data["nonce"].as_str().unwrap().to_owned();
+        assert_ne!(nonce, "");
+        let expires = data["expiresAt"].as_u64().unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(expires > now && expires <= now + 300);
+        assert_eq!(
+            data,
+            json!({"google":true,"nonce":nonce,"expiresAt":expires})
+        );
+        Browser { cookie, nonce }
+    }
+
+    async fn reject(&self, request: Request<Body>, location: &str) {
+        let response = self.auth(request, StatusCode::SEE_OTHER).await;
+        assert_eq!(response.headers()[header::LOCATION], location);
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        assert!(
+            to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_preview_requires_explicit_settings_and_valid_grants() {
+    let preview = Preview::new();
+    assert_eq!(
+        preview.metadata("").await,
+        json!({"google":false,"nonce":null,"expiresAt":null})
+    );
+    let start = form("/auth/google", "", ORIGIN, String::new());
+    assert_eq!(
+        preview.app.oneshot(start).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let path = preview.directory.path().join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for settings in [
+        json!({"clientId":"client_preview","collections":["unknown"]}),
+        json!({"clientId":"invalid"}),
+        json!({"clientId":"client_preview","secret":"unsupported"}),
+    ] {
+        config["workos"] = settings;
+        fs::write(&path, config.to_string()).unwrap();
+        assert!(router(&path, None).is_err());
+    }
+    config["workos"] = json!({"clientId":"client_preview"});
+    fs::write(&path, config.to_string()).unwrap();
+    assert!(crate::router(&path, None, Reports::default(), 8135, exchange).is_err());
+}
+
+#[tokio::test]
+async fn sign_in_never_uses_a_matching_name_or_email_to_select_a_profile() {
+    let mut preview =
+        Preview::google(json!({"clientId":"client_preview","collections":["archive"]}));
+    let code_id = preview.create_analysis().await;
+    let first = preview.login("One").await;
+    let profile = preview.api(first.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(
+        profile,
+        json!({"id":"workos:f3e11feade7a88e6c0532ad312001651c6c341d383c09a752761815fd8f79ba2",
+        "name":"Alice", "collections":[{"id":"archive","name":"Archive"}]})
+    );
+    preview
+        .api(
+            first.get("/api/collections/club/games/1"),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    preview
+        .api(
+            first.get("/api/collections/archive/games/1"),
+            StatusCode::OK,
+        )
+        .await;
+    preview
+        .api(
+            first.get(&format!("/api/analyses/{code_id}")),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    let saved = preview.api(first.save("English"), StatusCode::OK).await;
+    let path = format!("/api/analyses/{}/versions/1", saved["id"].as_str().unwrap());
+    preview
+        .get(&path, &preview.alice, StatusCode::NOT_FOUND)
+        .await;
+    let second = preview.login("Two").await;
+    preview.api(second.get(&path), StatusCode::NOT_FOUND).await;
+    assert_eq!(
+        preview
+            .api(second.get("/api/analyses"), StatusCode::OK)
+            .await,
+        json!({"items":[]})
+    );
+    preview.app = router(&preview.directory.path().join("config.json"), None).unwrap();
+    preview
+        .api(first.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    let same = preview.login("One").await;
+    assert_eq!(preview.api(same.get(&path), StatusCode::OK).await, saved);
+}
+
+#[tokio::test]
+async fn a_stale_tab_can_neither_use_nor_end_a_new_session() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let first = preview.login("One").await;
+    assert_eq!(preview.metadata(&first.cookie).await["nonce"], first.nonce);
+    assert_eq!(
+        preview.api(first.get("/api/me"), StatusCode::OK).await["collections"],
+        json!([])
+    );
+    preview
+        .api(get("/api/me", &first.cookie), StatusCode::UNAUTHORIZED)
+        .await;
+    let response = preview.auth(first.logout(), StatusCode::SEE_OTHER).await;
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "https://api.workos.com/user_management/sessions/logout?session_id=session_Example"
+    );
+    assert!(
+        response.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    assert_eq!(
+        preview.metadata(&first.cookie).await,
+        json!({"google":true,"nonce":null,"expiresAt":null})
+    );
+    preview
+        .api(first.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    let current = preview.login("Two").await;
+    let stale = Browser {
+        cookie: current.cookie.clone(),
+        nonce: first.nonce,
+    };
+    preview
+        .api(stale.get("/api/analyses"), StatusCode::UNAUTHORIZED)
+        .await;
+    preview
+        .api(stale.save("Old draft"), StatusCode::UNAUTHORIZED)
+        .await;
+    preview.reject(stale.logout(), "/?login=failed").await;
+    assert_eq!(
+        preview
+            .api(current.get("/api/analyses"), StatusCode::OK)
+            .await,
+        json!({"items":[]})
+    );
+}
+
+#[tokio::test]
+async fn callbacks_are_bound_to_one_browser_and_one_attempt() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let attempt = preview.start().await;
+    let mut wrong = attempt.callback("One");
+    wrong.headers_mut().remove(header::COOKIE);
+    preview.reject(wrong, "/?login=failed").await;
+    let response = preview
+        .auth(attempt.callback("One"), StatusCode::SEE_OTHER)
+        .await;
+    assert_eq!(response.headers()[header::LOCATION], "/");
+    assert!(response.headers().contains_key(header::SET_COOKIE));
+    preview
+        .reject(attempt.callback("One"), "/?login=failed")
+        .await;
+    for (query, expected) in [
+        (
+            "error=access_denied&error_description=private",
+            "/?login=cancelled",
+        ),
+        ("error=other", "/?login=denied"),
+        ("code=invalid&error=access_denied", "/?login=failed"),
+        ("code=a&code=b", "/?login=failed"),
+    ] {
+        let attempt = preview.start().await;
+        let path = format!("/auth/callback?state={}&{query}", attempt.state);
+        preview.reject(get(&path, &attempt.cookie), expected).await;
+        preview
+            .reject(attempt.callback("One"), "/?login=failed")
+            .await;
+    }
+    let mut wrong = preview.start().await;
+    wrong.state.push('a');
+    preview
+        .reject(wrong.callback("One"), "/?login=failed")
+        .await;
+}
+
+#[tokio::test]
+async fn failed_and_inconsistent_exchanges_never_open_a_session() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    for account in [
+        "Denied",
+        "Other",
+        "Client",
+        "Expired",
+        "Session",
+        "Impersonation",
+        "Password",
+        "Missing",
+        "Offline",
+        "Broken",
+    ] {
+        let attempt = preview.start().await;
+        let expected = if matches!(account, "Broken" | "Offline") {
+            "/?login=failed"
+        } else {
+            "/?login=denied"
+        };
+        preview.reject(attempt.callback(account), expected).await;
+        assert_eq!(
+            preview.metadata(&attempt.cookie).await,
+            json!({"google":true,"nonce":null,"expiresAt":null})
+        );
+        preview
+            .api(get("/api/me", &attempt.cookie), StatusCode::UNAUTHORIZED)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn cookie_routes_reject_other_hosts_and_cross_origin_forms() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let browser = preview.login("One").await;
+    let other = "http://127.0.0.1:8135";
+    for request in [
+        form("/auth/google", "", other, String::new()),
+        form(
+            "/auth/logout",
+            &browser.cookie,
+            other,
+            format!("nonce={}", browser.nonce),
+        ),
+    ] {
+        preview.auth(request, StatusCode::FORBIDDEN).await;
+    }
+    for path in ["/auth/session", "/auth/callback"] {
+        let mut request = get(path, &browser.cookie);
+        request
+            .headers_mut()
+            .insert(header::HOST, "localhost:8134".parse().unwrap());
+        preview.auth(request, StatusCode::FORBIDDEN).await;
+    }
+    let mut request = browser.get("/api/me");
+    request
+        .headers_mut()
+        .insert(header::HOST, "127.0.0.1:8135".parse().unwrap());
+    preview.api(request, StatusCode::UNAUTHORIZED).await;
+    let mut ambiguous = browser.get("/api/me");
+    ambiguous
+        .headers_mut()
+        .append(header::COOKIE, browser.cookie.parse().unwrap());
+    preview.api(ambiguous, StatusCode::UNAUTHORIZED).await;
+    let mut mixed = browser.get("/api/me");
+    mixed.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", preview.alice).parse().unwrap(),
+    );
+    preview.api(mixed, StatusCode::UNAUTHORIZED).await;
+    preview.api(browser.get("/api/me"), StatusCode::OK).await;
+}
