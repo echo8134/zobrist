@@ -45,6 +45,12 @@ pub fn read_games<R: Read>(source: R, each: impl FnMut(Entry)) -> io::Result<()>
     read_entries(source, each, Input::File)
 }
 
+/// Reads entries like [`read_games`], but requires a final main-line result marker
+/// and stops on malformed tag or comment syntax. Check each entry for move errors.
+pub fn read_complete_games(source: impl Read, each: impl FnMut(Entry)) -> io::Result<()> {
+    read_entries(source, each, Input::Complete)
+}
+
 /// Reads a framed PGN export. A damaged tag or comment returns an error even when an
 /// earlier unsupported variant move already supplied the entry's first problem.
 pub fn read_export_record(source: &[u8], each: impl FnMut(Entry)) -> io::Result<()> {
@@ -62,7 +68,7 @@ pub fn is_single_game(source: &[u8]) -> bool {
             entries += 1;
             clean &= matches!(entry, Entry::Game { problem: None, .. });
         },
-        Input::Single,
+        Input::Complete,
     );
     result.is_ok() && entries == 1 && clean
 }
@@ -71,7 +77,7 @@ pub fn is_single_game(source: &[u8]) -> bool {
 enum Input {
     File,
     Export,
-    Single,
+    Complete,
 }
 
 fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io::Result<()> {
@@ -98,7 +104,7 @@ fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io:
         let end = |reader| trail.borrow().end_before(place(reader));
         match reader.read_game(&mut collector) {
             Ok(Some(())) => {
-                if matches!(input, Input::Single)
+                if matches!(input, Input::Complete)
                     && (collector.result.is_none() || collector.invalid_ending)
                 {
                     return Err(io::Error::new(
