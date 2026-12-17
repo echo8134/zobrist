@@ -270,7 +270,11 @@ export function BoardPage({
     }
   };
   const gameNavigation = sequence && (
-    <div className={gameNavigationClass} aria-busy={browsing}>
+    <nav
+      className={gameNavigationClass}
+      aria-label="Game list"
+      aria-busy={browsing}
+    >
       <button
         type="button"
         aria-label="Previous game"
@@ -280,8 +284,8 @@ export function BoardPage({
       >
         <ChevronLeft aria-hidden="true" />
       </button>
-      <span aria-live="polite">
-        {sequence.position.toLocaleString("en")} /{" "}
+      <span aria-live="polite" aria-atomic="true">
+        Game {sequence.position.toLocaleString("en")} of{" "}
         {sequence.total.toLocaleString("en")}
       </span>
       <button
@@ -293,7 +297,7 @@ export function BoardPage({
       >
         <ChevronRight aria-hidden="true" />
       </button>
-    </div>
+    </nav>
   );
   const saveGame = async (
     tool: SaveTool,
@@ -350,9 +354,9 @@ export function BoardPage({
       {message}
     </p>
   );
-  const exportMessage = tools.exportError && (
+  const copyMessage = tools.copyError && (
     <p className={refusedSave} role="alert">
-      This game cannot be written as PGN. {tools.exportError}
+      {tools.copyError}
     </p>
   );
   const openingMessage = (browseError || tab.openingProblem) && (
@@ -621,7 +625,7 @@ export function BoardPage({
         />
         {!panel && (
           <>
-            {exportMessage}
+            {copyMessage}
             {tab.gameData === "closed" && saveMessage}
             {openingMessage}
           </>

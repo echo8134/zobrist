@@ -2,7 +2,7 @@ import { Plus, Redo, Save, SavePlus, Undo } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { variationTools } from "../controls/moveTools";
-import { answersOnTheirWay, ask } from "../ipc";
+import { answersOnTheirWay, ask, errorText } from "../ipc";
 import styles from "./BoardMenus.module.css";
 import type { Tiles } from "./BoardPage";
 import { openSetup } from "./positionSetup";
@@ -30,45 +30,58 @@ export function useBoardMenus(
   openAppearance: () => void,
   tiles: Tiles,
 ) {
-  const [copied, setCopied] = useState<{ format: "FEN" | "PGN" }>();
-  const [exportError, setExportError] = useState<{
-    picture: Tab["picture"];
-    reason: string;
-  }>();
+  const [result, setResult] = useState<
+    { picture: Tab["picture"] } & (
+      | { copied: "FEN" | "PGN" }
+      | { error: string }
+    )
+  >();
+  const latestCopy = useRef(0);
+  const current = result?.picture === picture ? result : undefined;
 
   useEffect(() => {
-    if (copied === undefined) return;
-    const timer = window.setTimeout(() => setCopied(undefined), 1500);
+    if (!result || !("copied" in result)) return;
+    const timer = window.setTimeout(() => setResult(undefined), 1500);
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [result]);
 
   async function pgnText() {
     await answersOnTheirWay(game);
     const answer = await ask({ type: "GamePgn", game });
-    if ("error" in answer) {
-      setExportError({ picture, reason: answer.error });
-      return null;
-    }
-    setExportError(undefined);
+    if ("error" in answer) throw new Error(answer.error);
+    if (answer.text === null) throw new Error("There is no PGN to copy.");
     return answer.text;
   }
 
   async function copy(format: "FEN" | "PGN") {
+    const request = ++latestCopy.current;
+    setResult(undefined);
     const text = format === "FEN" ? picture.fen : pgnText();
-    const contents = Promise.resolve(text).then((value) => {
-      if (value === null) throw new Error("There is no PGN to copy.");
-      return new Blob([value], { type: "text/plain" });
-    });
-    // Start the write during the click. Its contents can arrive after the gesture expires.
-    try {
+    const contents = Promise.resolve(text).then(
+      (value) => new Blob([value], { type: "text/plain" }),
+    );
+    // Start the write during the click, even when the PGN is still pending.
+    async function write() {
       await navigator.clipboard.write([
         new ClipboardItem({ "text/plain": contents }),
       ]);
-    } catch (error) {
-      if ((await text) !== null) throw error;
-      return;
     }
-    setCopied({ format });
+    // A denied write may never read the contents. Observe both failures.
+    const [data, clipboard] = await Promise.allSettled([contents, write()]);
+    if (request !== latestCopy.current) return;
+    if (format === "PGN" && data.status === "rejected") {
+      setResult({
+        picture,
+        error: `This game cannot be written as PGN. ${errorText(data.reason)}`,
+      });
+    } else if (data.status === "rejected" || clipboard.status === "rejected") {
+      setResult({
+        picture,
+        error: `Could not copy ${format} to the clipboard.`,
+      });
+    } else {
+      setResult({ picture, copied: format });
+    }
   }
 
   const inMode = panel !== undefined;
@@ -179,9 +192,8 @@ export function useBoardMenus(
     menus,
     turn,
     notation: [saves, history, variations],
-    copied: copied?.format,
-    exportError:
-      exportError?.picture === picture ? exportError.reason : undefined,
+    copied: current && "copied" in current ? current.copied : undefined,
+    copyError: current && "error" in current ? current.error : undefined,
   };
 }
 
