@@ -10,7 +10,11 @@ import {
   type Summary,
 } from "./api";
 
-export type Editor = Draft & { current?: Analysis; conflict?: string };
+export type Editor = Draft & {
+  current?: Analysis;
+  conflict?: string;
+  saving?: Promise<Analysis>;
+};
 
 export function hasChanges(editor?: Editor) {
   return (
@@ -40,11 +44,9 @@ type Props = {
   api: Client;
   editor: Editor | undefined;
   edit: (editor?: Editor) => void;
-  saving: boolean;
-  setSaving: (saving: boolean) => void;
 };
 
-export function Analyses({ api, editor, edit, saving, setSaving }: Props) {
+export function Analyses({ api, editor, edit }: Props) {
   const [items, setItems] = useState<Summary[]>();
   const [reload, setReload] = useState(0);
   const [listError, setListError] = useState("");
@@ -55,6 +57,7 @@ export function Analyses({ api, editor, edit, saving, setSaving }: Props) {
   const [preview, setPreview] = useState<Analysis>();
   const [error, setError] = useState("");
   const current = editor?.current;
+  const saving = !!editor?.saving;
   const busy = !!reading || saving;
   const dirty = hasChanges(editor);
 
@@ -118,6 +121,7 @@ export function Analyses({ api, editor, edit, saving, setSaving }: Props) {
   }, [api, reading, edit]);
 
   async function save(draft: Draft, copy = false) {
+    if (!editor) return;
     if (
       preview &&
       !window.confirm(
@@ -125,23 +129,23 @@ export function Analyses({ api, editor, edit, saving, setSaving }: Props) {
       )
     )
       return;
-    setSaving(true);
+    const saving = api.save(draft, copy ? undefined : current);
+    edit({ ...editor, saving });
     setError("");
     try {
-      const result = await api.save(draft, copy ? undefined : current);
+      const result = await saving;
       edit({ current: result, title: result.title, pgn: result.pgn });
       setPreview(undefined);
       setReload((count) => count + 1);
     } catch (error) {
-      if (editor && error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409) {
         edit(afterConflict(editor, preview));
         setPreview(undefined);
         setReload((count) => count + 1);
       } else {
+        edit(editor);
         setError(message(error));
       }
-    } finally {
-      setSaving(false);
     }
   }
 

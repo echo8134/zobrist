@@ -41,7 +41,7 @@ export function message(error: unknown) {
 
 export type Client = ReturnType<typeof client>;
 
-type BrowserSession = { nonce: string; expiresAt: number };
+export type BrowserSession = { nonce: string; expiresAt: number };
 type SessionInfo = { google: boolean } & (
   | BrowserSession
   | { nonce: null; expiresAt: null }
@@ -59,10 +59,26 @@ export async function readSession(): Promise<SessionInfo> {
 }
 
 export function client(
-  auth: string | (BrowserSession & { expired: (reason: string) => void }),
+  auth: string | BrowserSession,
+  expired: (reason: string) => void,
 ) {
   let webErrors = false;
   let tabs: BroadcastChannel | undefined;
+  let signedOut = false;
+
+  function watchSignOut() {
+    if (typeof auth !== "string" && !tabs) {
+      tabs = new BroadcastChannel(`zobrist-sign-out-${auth.nonce}`);
+      tabs.onmessage = () => {
+        signedOut = true;
+        expired(ended);
+      };
+    }
+    return () => {
+      tabs?.close();
+      tabs = undefined;
+    };
+  }
 
   async function request<T>(path: string, options?: RequestInit): Promise<T> {
     const response = await fetch(`/api/${path}`, {
@@ -77,8 +93,11 @@ export function client(
       cache: "no-store",
       redirect: "error",
     });
-    if (response.status === 401 && typeof auth !== "string") {
-      auth.expired(ended);
+    if (
+      response.status === 401 &&
+      (typeof auth !== "string" || path !== "me")
+    ) {
+      expired(ended);
       throw new ApiError(401, ended);
     }
     const data = await response.json();
@@ -90,24 +109,28 @@ export function client(
 
   return {
     nonce: typeof auth === "string" ? null : auth.nonce,
-    me: (signal?: AbortSignal) =>
-      request<User>("me", { signal: signal ?? null }),
+    watchSignOut,
+    async me(signal?: AbortSignal) {
+      const user = await request<User>("me", { signal: signal ?? null });
+      if (
+        typeof auth !== "string" &&
+        (signedOut || Date.now() >= auth.expiresAt * 1000)
+      ) {
+        throw new ApiError(401, ended);
+      }
+      return user;
+    },
     notifySignOut() {
       tabs?.postMessage("sign-out");
     },
     watchSession(warn: () => void) {
       if (typeof auth === "string") return () => {};
-      tabs = new BroadcastChannel(`zobrist-sign-out-${auth.nonce}`);
-      tabs.onmessage = () => auth.expired(ended);
+      const stop = watchSignOut();
       const remaining = auth.expiresAt * 1000 - Date.now();
       const warning = setTimeout(warn, Math.max(0, remaining - 60_000));
-      const expiry = setTimeout(
-        () => auth.expired(ended),
-        Math.max(0, remaining),
-      );
+      const expiry = setTimeout(() => expired(ended), Math.max(0, remaining));
       return () => {
-        tabs?.close();
-        tabs = undefined;
+        stop();
         clearTimeout(warning);
         clearTimeout(expiry);
       };

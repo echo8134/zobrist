@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { Analyses, afterConflict, hasChanges } from "./Analyses";
 import { client } from "./api";
-import { Login, loginMessage } from "./Login";
+import { Login, loginMessage, openSession } from "./Login";
 import { Results } from "./References";
 
 const current = { id: "cup", title: "Cup", version: 3, pgn: "1. e4 *" };
@@ -18,6 +18,158 @@ test("Google sign-in is optional and its form never submits a personal code", ()
     /<form action="\/auth\/google" method="post"><button[^>]*>Sign in with Google<\/button><\/form>/,
   );
   expect(both).toContain("Personal access code");
+});
+
+test("after expiry, signing in again keeps the tab with unsaved edits open", () => {
+  const page = renderToStaticMarkup(
+    <Login google recovery="google" error="Session ended." signIn={vi.fn()} />,
+  );
+  expect(page).toContain(
+    '<form rel="noopener" action="/auth/google" method="post" target="_blank">',
+  );
+  expect(page).toContain("Continue in this tab");
+  expect(page).not.toContain("Personal access code");
+});
+
+test("only the same verified account can return to a draft, even after a failed retry", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({ error: "Invalid access code" }, { status: 401 }),
+    )
+    .mockResolvedValueOnce(Response.json({ id: "other", name: "Ada" }))
+    .mockResolvedValueOnce(Response.json({ id: "owner", name: "Renamed" }));
+  const expired = vi.fn();
+  const draft = {
+    owner: "owner",
+    editor: { current, title: "Private", pgn: "1. d4 *" },
+  };
+  try {
+    await expect(openSession("invalid", expired, draft)).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(
+      openSession("different", expired, draft),
+    ).resolves.toBeUndefined();
+    const session = await openSession("same", expired, draft);
+    expect(session?.editor).toEqual({
+      current,
+      title: "Private",
+      pgn: "1. d4 *",
+    });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      "/api/me",
+      "/api/me",
+      "/api/me",
+    ]);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test("a sign-out while verifying the account blocks the pending draft recovery", async () => {
+  const request = vi.spyOn(globalThis, "fetch");
+  let reply!: (response: Response) => void;
+  request.mockReturnValueOnce(
+    new Promise((resolve) => {
+      reply = resolve;
+    }),
+  );
+  const credentials = {
+    nonce: "recovering",
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+  };
+  const tab = client(credentials, vi.fn());
+  const stop = tab.watchSession(vi.fn());
+  const expired = vi.fn();
+  const draft = {
+    owner: "owner",
+    editor: { title: "Private", pgn: "1. d4 *" },
+  };
+  try {
+    const recovery = openSession(credentials, expired, draft);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    tab.notifySignOut();
+    await vi.waitFor(() => expect(expired).toHaveBeenCalledOnce());
+    reply(Response.json({ id: "owner", name: "Ada" }));
+    await expect(recovery).rejects.toMatchObject({ status: 401 });
+  } finally {
+    stop();
+    request.mockRestore();
+  }
+});
+
+test("a late account check cannot reopen a draft after the new session expires", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1900000000000);
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ id: "owner", name: "Ada" }));
+  try {
+    const recovery = openSession(
+      { nonce: "short", expiresAt: 1900000001 },
+      vi.fn(),
+      {
+        owner: "owner",
+        editor: { title: "Private", pgn: "1. d4 *" },
+      },
+    );
+    vi.setSystemTime(1900000001000);
+    await expect(recovery).rejects.toMatchObject({ status: 401 });
+  } finally {
+    request.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test("a new analysis saved during expiry reopens as the saved version", async () => {
+  const request = vi.spyOn(globalThis, "fetch");
+  let finish!: (response: Response) => void;
+  request
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ id: "owner", name: "Ada" }))
+    .mockResolvedValueOnce(
+      Response.json({
+        id: "created",
+        version: 2,
+        title: "Edited",
+        pgn: "1. d4 *",
+      }),
+    );
+  const game = { title: "Private", pgn: "1. d4 *" };
+  const saving = client("old", vi.fn()).save(game);
+  try {
+    const recovery = openSession("fresh", vi.fn(), {
+      owner: "owner",
+      editor: { ...game, saving },
+    });
+    finish(Response.json({ ...game, id: "created", version: 1 }));
+    const session = await recovery;
+    expect(session?.editor?.current).toEqual({
+      id: "created",
+      version: 1,
+      title: "Private",
+      pgn: "1. d4 *",
+    });
+    expect(hasChanges(session?.editor)).toBe(false);
+    await session?.api.save(
+      { ...game, title: "Edited" },
+      session.editor?.current,
+    );
+    expect(
+      request.mock.calls.map(([url, options]) => [url, options?.method]),
+    ).toEqual([
+      ["/api/analyses", "POST"],
+      ["/api/me", undefined],
+      ["/api/analyses/created", "PUT"],
+    ]);
+  } finally {
+    request.mockRestore();
+  }
 });
 
 test("an active session offers a deliberate return instead of another sign-in", () => {
@@ -53,11 +205,9 @@ test("a game copy or a change to either field needs protection until saved", () 
 test("a conflict keeps the draft on screen without offering another stale update", () => {
   const view = renderToStaticMarkup(
     <Analyses
-      api={client("test-code")}
+      api={client("test-code", vi.fn())}
       editor={afterConflict({ current, title: "New title", pgn: "1. d4 *" })}
       edit={vi.fn()}
-      saving={false}
-      setSaving={vi.fn()}
     />,
   );
   expect(view).toContain('value="New title"');

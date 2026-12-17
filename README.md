@@ -52,7 +52,9 @@ Every Google account that signs in to this preview can read the collections you 
 4. Restart the server on port 8134. Open [the preview](http://127.0.0.1:8134/) and choose **Sign in with Google**. Save an analysis, reload the page, and check **My analyses**.
 5. Choose **Sign out**. After WorkOS returns you to the preview, sign in with a test code. The Google account's analysis should be absent.
 
-Save drafts before signing out or leaving the page. The preview warns you in the last minute of a session if you have unsaved changes. When the WorkOS access token expires, the preview closes the workspace and discards unsaved drafts. Restarting the server also ends local sessions.
+The preview warns you in the last minute of a Google session if you have unsaved changes. If the session ends, keep the original tab open. Sign in with the same Google account in the new tab, then return to the original tab and choose **Continue in this tab**. For a personal access code, sign in again in the original tab with the same account. Restarting the server also ends local sessions.
+
+The preview keeps an unsaved draft only in the open tab's memory. Another account cannot open it. Reloading or closing the tab loses the draft. Save your changes before leaving the page or choosing **Sign out**.
 
 **Sign out** ends the local session and redirects you to WorkOS to end its session. Your Google account stays signed in to Google. Remove the `workos` member and restart to return to access codes only.
 
