@@ -1,0 +1,165 @@
+# Private preview on one Linux guest
+
+Use synthetic data only. This is a local rehearsal. Neither listener accepts LAN,
+tailnet or internet clients. Desktop use stays offline. There is no sync service.
+
+## Choose a host
+
+Prefer one dedicated Linux VM on Proxmox with a local persistent filesystem.
+Keep applications off the hypervisor. Reuse an existing application guest only
+after checking its isolation, capacity and backup coverage. Before allocating
+resources, read host **and** guest charts over a normal week including peak load
+and backups. Record CPU use, load per core, I/O delay, available RAM, swap
+activity, free disk space and inodes, underlying pool capacity and growth.
+An online tailnet peer says nothing about spare capacity.
+
+Size the guest from a representative synthetic import. Measure startup,
+first and repeated position searches, concurrent reads, peak memory and disk
+latency. The first search builds in-memory indexes. Allow space for both old
+and new collections during replacement, history growth (one full game per
+version), a restore and filesystem headroom. Verify that the host still has spare
+CPU and RAM at peak. Defer allocation if any of these measurements are missing.
+
+Run one Rust process under systemd. It serves the web build and API together.
+A separate Caddy process in the same guest can reach its IPv4 loopback socket.
+Separate Docker bridge containers have independent loopbacks and would need a
+different networking arrangement. This setup needs no container runtime,
+database service or external storage subscription.
+
+## Rehearse locally
+
+From the repository root, use the pinned Rust, Node and pnpm versions and
+Python 3.12+ with its standard library. The following commands assume Bash.
+The web build always goes to `target/web`.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target/preview-build"
+cargo build --locked -j 2 -p zobrist-server -p zobrist-cli
+pnpm --dir crates/app/view install --frozen-lockfile
+pnpm --dir crates/app/view run build:web
+python3 -I ops/preview/test_preview.py -v
+```
+
+The test creates disposable databases with the CLI, runs the server on
+temporary loopback ports, checks the built page, saves two versions, stops the
+process and runs the backup and restore commands below. With the original
+directory offline, it verifies shared reads, restricted reads, private history,
+conflicts and a new save. It also checks refusal to overwrite and rejection of
+damaged backups. It uses no existing configuration, proxy, WorkOS or Sentry.
+It does not exercise systemd, TLS, a second disk or a real identity provider.
+
+## Guest layout and startup
+
+For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
+for the target Linux architecture and libraries. Pair the binary and the entire
+web build from the same commit. Record the revision and artifact checksums.
+Use a dedicated unprivileged `zobrist` account with no interactive login.
+
+| Guest path | Contents and permissions |
+| --- | --- |
+| `/opt/zobrist/zobrist-server` and `/opt/zobrist/web/` | Replaceable release, owned by root, executable or readable by the service |
+| `/var/lib/zobrist/` | Persistent local disk, root owned, group zobrist, mode 0750 |
+| `preview.json` under that directory | Configuration, stable IDs, code hashes and grants, root owned, group zobrist, mode 0640 |
+| `references/` | Immutable native files, same owner and group, directories 0750 and files 0640 |
+| `preview.json.analyses/` | Pre-create even when empty. Owned by zobrist, directories 0700, files 0600 |
+
+Use the [local configuration example](../../README.md#local-web-preview) with
+`"path": "references/club.zobrist"` and no `workos` member. Use a simple filename
+(letters, digits, underscores or hyphens plus `.zobrist`) directly under
+`references/`. Keep everything on one filesystem without links or nested mounts.
+Keep codes separately in protected storage. Never put them in command arguments
+or request logs. Never reuse an account ID or rename the configuration. Replace a
+reference only while stopped and assign a fresh collection ID if numbering changes.
+The service opens one snapshot per collection at startup.
+
+On an isolated guest with the paths prepared, verify the example before using it.
+The unit limits persistent writes to history, unsets both Sentry variables and
+discards application output. Check [systemd filesystem isolation](https://man7.org/linux/man-pages/man5/systemd.exec.5.html)
+and [IP filtering support](https://man7.org/linux/man-pages/man5/systemd.resource-control.5.html)
+on the target. Keep the loopback bind and deny inbound network access independently.
+
+```sh
+systemd-analyze verify ./ops/preview/zobrist-preview.service
+```
+
+For a future trial, place the reviewed unit under `/etc/systemd/system/`, reload
+systemd and start only this unit. Check for HTTP 200 on the built page, 401 on
+the unauthenticated API and only the expected loopback sockets.
+
+```sh
+systemctl daemon-reload
+systemctl start zobrist-preview.service
+systemctl is-active zobrist-preview.service
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18134/
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18134/api/me
+ss -lntu 'sport = :18134 or sport = :18443'
+```
+
+Keep Caddy optional. The standalone [Caddyfile](Caddyfile) binds
+[IPv4 loopback](https://caddyserver.com/docs/caddyfile/directives/bind) on 18443,
+uses [internal TLS](https://caddyserver.com/docs/caddyfile/directives/tls#internal)
+and disables redirects, trust installation and the admin API through
+[global options](https://caddyserver.com/docs/caddyfile/options). It discards logs.
+Use a separate unprivileged account with private persistent Caddy storage.
+Keep its CA keys outside the app backup. Use a dedicated test instance and run
+`caddy validate --config ops/preview/Caddyfile --adapter caddyfile` as that account.
+After approval, use `caddy run` with the same flags in the foreground. Repeat the
+socket and HTTP checks over HTTPS with `curl --cacert` pointing to that instance's
+verified root certificate. Stop with Ctrl+C. Never bypass certificate verification.
+
+## Back up, restore and relocate
+
+1. Save drafts, block new work, stop the one writer with
+   `systemctl stop zobrist-preview.service` and confirm it is inactive. Pause
+   reference and configuration changes as well. The tool assumes a quiescent
+   source. Run it as a trusted operator with read access to the entire tree.
+2. Verify that the destination medium is mounted, private, encrypted and separate
+   from the host. Choose a new directory each time. The example assumes an
+   existing protected backup mount and an empty recovery area on Linux.
+
+   ```sh
+   umask 077
+   python3 -I ops/preview/snapshot.py save /var/lib/zobrist /mnt/backup/preview-001
+   python3 -I ops/preview/snapshot.py restore /mnt/backup/preview-001 /srv/recovery/trial-001
+   ```
+
+3. Check each exit status before continuing. The archive contains the full
+   configuration, references and all owners and versions under
+   `preview.json.analyses/`. It is plaintext. SHA-256 detects accidental damage.
+   Only restore trusted sets, since someone able to replace both files could
+   also replace the checksum. Never use a partial destination. Retain multiple
+   generations and an independently protected off-host copy. Start with daily
+   backups and one before each release or reference change. Agree acceptable
+   data loss and downtime before using real data.
+4. Test the restored copy on an isolated guest with the same release and no
+   other instance running. Reapply the ownership and modes above to the restored
+   tree and allow the service account to traverse its parent directories.
+   In a separate copy of the unit replace **every** occurrence of
+   `/var/lib/zobrist` with `/srv/recovery/trial-001`. This updates
+   `RequiresMountsFor`, `ExecStart` and `ReadWritePaths` together. Keep Sentry
+   unset. Verify and start only that test unit. Check allowed and denied reads,
+   older versions and a new synthetic save, then stop the test unit.
+   Repeat periodically on separate media and measure recovery time.
+5. For a move, freeze writes and take a final backup. Restore a fresh copy at the
+   target layout, verify the release and repeat read checks. Keep the old host
+   stopped. Before accepting writes, roll back by stopping the target and
+   restarting the untouched source. After new writes, preserve the target state
+   and reconcile it before switching back. Never run two writers. Reissue TLS
+   material for a new host and review client trust separately.
+
+## Before any remote access
+
+The staging server requires `http://127.0.0.1:8134`, checks Host and POST Origin,
+uses `http://127.0.0.1:8134/auth/callback` and expects the registered logout
+destination `http://127.0.0.1:8134/`. A reverse proxy alone cannot make this
+Google flow work over HTTPS. Leave the staging instance separate.
+
+A future change must define one trusted HTTPS origin and allowed hosts, update
+the application checks, callback and logout registration together, require
+Secure cookies and test real browser sign-in, expiry and logout. Restrict who
+can sign in and which collections they can read. Verify stable identity mapping
+before changing WorkOS applications. A different client ID changes the history
+namespace. Separately approve a private interface, trusted certificates,
+name resolution, firewall and tailnet policy, request limits and abuse controls.
+Keep the upstream on loopback. Review privacy, recovery and capacity before
+opening access to other devices.
