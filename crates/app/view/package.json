@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "vite build",
+    "build:web": "vite build --config vite.web.config.ts",
     "lint": "biome ci --error-on-warnings",
     "typecheck": "tsc && tsc --project e2e",
     "test": "vitest run",
