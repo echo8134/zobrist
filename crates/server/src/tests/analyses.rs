@@ -2,8 +2,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 
-use super::Preview;
-use crate::router;
+use super::{Preview, router};
 
 const LIST: &str = "/api/analyses";
 const PGN: &str = "1. e4 {Centre} c5 2. c3 *";
@@ -20,7 +19,7 @@ fn save(uri: &str, code: &str, data: &Value) -> Request<Body> {
 }
 
 impl Preview {
-    async fn create_analysis(&self) -> String {
+    pub(super) async fn create_analysis(&self) -> String {
         let data = json!({"title":"Alapin", "pgn":PGN});
         let response = self
             .api(save(LIST, &self.alice, &data), StatusCode::OK)

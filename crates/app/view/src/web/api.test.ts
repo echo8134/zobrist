@@ -7,6 +7,54 @@ afterEach(() => {
 
 const api = client("test-code");
 
+test("reports only fixed browser errors with explicit server opt-in", async () => {
+  const browser = new EventTarget();
+  const session = client("synthetic-code");
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({}));
+  await session.me();
+  const disabled = session.watchErrors(browser);
+  browser.dispatchEvent(new Event("error"));
+  disabled();
+  expect(send).toHaveBeenCalledTimes(1);
+
+  send
+    .mockResolvedValueOnce(
+      Response.json(
+        {},
+        {
+          headers: { "X-Zobrist-Web-Errors": "1" },
+        },
+      ),
+    )
+    .mockRejectedValue(new Error("offline"));
+  await session.me();
+  const stop = session.watchErrors(browser);
+  browser.dispatchEvent(
+    Object.assign(new Event("error"), {
+      message: "private.pgn",
+      filename: "file:///synthetic",
+      error: new Error("1. e4 {notes}"),
+    }),
+  );
+  browser.dispatchEvent(
+    Object.assign(new Event("unhandledrejection"), {
+      reason: new Error("Bearer synthetic-code"),
+    }),
+  );
+  stop();
+  browser.dispatchEvent(new Event("error"));
+  expect(
+    send.mock.calls
+      .slice(2)
+      .map(([url, options]) => [url, options?.method, options?.body]),
+  ).toEqual([
+    ["/api/errors", "POST", '"script"'],
+    ["/api/errors", "POST", '"promise"'],
+  ]);
+});
+
 test("sends the code only as a bearer token, including on sign-in and paged reads", async () => {
   const request = vi
     .spyOn(globalThis, "fetch")

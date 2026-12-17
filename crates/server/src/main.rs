@@ -3,6 +3,7 @@
 mod accounts;
 mod analyses;
 mod references;
+mod reports;
 mod web;
 
 #[cfg(test)]
@@ -24,6 +25,7 @@ use serde_json::json;
 use tokio::net::TcpListener;
 
 use accounts::{Accounts, User};
+use reports::Reports;
 
 #[derive(Parser)]
 #[command(about = "Serve a local zobrist library on 127.0.0.1")]
@@ -42,22 +44,37 @@ struct Arguments {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     let arguments = Arguments::parse();
-    let app = router(&arguments.config, arguments.web.as_deref())?;
+    let app = router(
+        &arguments.config,
+        arguments.web.as_deref(),
+        Reports::from_environment()?,
+    )?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, arguments.port)).await?;
     axum::serve(listener, app).await?;
     Ok(())
 }
 
-fn router(config: &Path, web: Option<&Path>) -> Result<Router, Box<dyn Error>> {
+fn router(config: &Path, web: Option<&Path>, reports: Reports) -> Result<Router, Box<dyn Error>> {
     let accounts = Arc::new(Accounts::load(config)?);
+    let web_errors = reports.web.is_some();
     let api = Router::new()
         .route(
             "/me",
-            get(|Extension(user): Extension<User>| async { Json(user) }),
+            get(move |Extension(user): Extension<User>| async move {
+                let mut response = Json(user).into_response();
+                if web_errors {
+                    response
+                        .headers_mut()
+                        .insert("x-zobrist-web-errors", HeaderValue::from_static("1"));
+                }
+                response
+            }),
         )
         .merge(references::routes())
         .merge(analyses::routes(config.with_added_extension("analyses")))
-        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") })
+        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
+    let api = reports
+        .attach(api)
         .method_not_allowed_fallback(|| async {
             ApiError(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.")
         })

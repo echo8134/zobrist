@@ -1,4 +1,5 @@
 mod analyses;
+mod reports;
 
 use std::fs;
 use std::path::Path;
@@ -14,7 +15,11 @@ use tower::ServiceExt;
 use zobrist_core::game::{GameBuilder, Tag};
 use zobrist_store::DatabaseWriter;
 
-use crate::router;
+use crate::reports::Reports;
+
+fn router(config: &Path, web: Option<&Path>) -> Result<Router, Box<dyn std::error::Error>> {
+    crate::router(config, web, Reports::default())
+}
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const E4: &str = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";

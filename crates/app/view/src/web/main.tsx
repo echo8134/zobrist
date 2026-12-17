@@ -79,6 +79,7 @@ function Workspace({ api, user, signOut }: Session & { signOut: () => void }) {
   const [editor, setEditor] = useState<Editor>();
   const [saving, setSaving] = useState(false);
   const dirty = hasChanges(editor);
+  useEffect(() => api.watchErrors(window), [api]);
   useEffect(() => {
     if (!dirty && !saving) return;
     function warn(event: BeforeUnloadEvent) {

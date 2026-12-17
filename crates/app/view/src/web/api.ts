@@ -42,6 +42,8 @@ export function message(error: unknown) {
 export type Client = ReturnType<typeof client>;
 
 export function client(code: string) {
+  let webErrors = false;
+
   async function request<T>(path: string, options?: RequestInit): Promise<T> {
     const response = await fetch(`/api/${path}`, {
       ...options,
@@ -55,11 +57,32 @@ export function client(code: string) {
     });
     const data = await response.json();
     if (!response.ok) throw new ApiError(response.status, data.error);
+    if (path === "me")
+      webErrors = response.headers.get("X-Zobrist-Web-Errors") === "1";
     return data;
   }
 
   return {
     me: () => request<User>("me"),
+    watchErrors(browser: EventTarget) {
+      if (!webErrors) return () => {};
+      function report(kind: "script" | "promise") {
+        // A failed report must never trigger another unhandled rejection.
+        void request("errors", {
+          method: "POST",
+          body: JSON.stringify(kind),
+          referrerPolicy: "no-referrer",
+        }).catch(() => {});
+      }
+      const script = () => report("script");
+      const promise = () => report("promise");
+      browser.addEventListener("error", script);
+      browser.addEventListener("unhandledrejection", promise);
+      return () => {
+        browser.removeEventListener("error", script);
+        browser.removeEventListener("unhandledrejection", promise);
+      };
+    },
     position(id: string, page: number, fen?: string, signal?: AbortSignal) {
       const query = new URLSearchParams({ page: String(page) });
       if (fen) query.set("fen", fen);
