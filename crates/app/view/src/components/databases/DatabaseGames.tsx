@@ -153,6 +153,7 @@ export function DatabaseGames({
     answer?.path === path && answer.refresh === refresh ? answer.page : null;
   const updating = answer?.query !== query;
   const page = typeof result === "string" ? null : result;
+  const visibleQuery = page && answer ? answer.query : query;
   const selection = picked?.page === page ? picked.selection : undefined;
   // Keep the pointer over the same cell between the two clicks of a double-click.
   const preview =
@@ -511,7 +512,7 @@ export function DatabaseGames({
             >
               <tr>
                 {columns.map(([column, width]) => {
-                  const sorted = query.sort === column;
+                  const sorted = visibleQuery.sort === column;
                   return (
                     <th
                       key={column}
@@ -519,7 +520,7 @@ export function DatabaseGames({
                       scope="col"
                       aria-sort={
                         sorted
-                          ? query.descending
+                          ? visibleQuery.descending
                             ? "descending"
                             : "ascending"
                           : undefined
@@ -533,7 +534,8 @@ export function DatabaseGames({
                           setQuery({
                             ...query,
                             sort: column,
-                            descending: sorted && !query.descending,
+                            descending:
+                              query.sort === column && !query.descending,
                             page: 1,
                           })
                         }
@@ -541,7 +543,7 @@ export function DatabaseGames({
                         {column === "Number" ? "#" : column}
                         {sorted && (
                           <span aria-hidden="true">
-                            {query.descending ? "▾" : "▴"}
+                            {visibleQuery.descending ? "▾" : "▴"}
                           </span>
                         )}
                       </button>

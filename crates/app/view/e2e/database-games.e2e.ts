@@ -122,6 +122,7 @@ describe("games in a collection", () => {
       await expectNumbers(app, [1, 4]);
       const byBlack = app.$(table).$("aria/Black");
       await byBlack.click();
+      await expect(app.$(table)).toHaveAttribute("aria-busy", "false");
       await expect(
         app.$(`${table} th[aria-sort="ascending"] button`),
       ).toHaveAttribute("aria-label", "Black");
@@ -147,6 +148,7 @@ describe("games in a collection", () => {
       await app.$("main:not([hidden])").$("button=Ada as White").click();
       await expect(field(app, "White player")).toHaveValue("Ada");
       await expect(field(app, "Black player")).toHaveValue("");
+      await expect(app.$(table)).toHaveAttribute("aria-busy", "false");
       await expect(
         app.$(`${table} th[aria-sort="descending"] button`),
       ).toHaveAttribute("aria-label", "Black");
