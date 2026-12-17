@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use url::Url;
 
-use super::{Preview, router};
+use super::{Preview, arguments, router};
 use crate::reports::Reports;
 use crate::workos::Failure;
 
@@ -81,12 +81,13 @@ fn form(path: &str, cookie: &str, origin: &str, body: String) -> Request<Body> {
         .unwrap()
 }
 
-fn cookie(response: &Response) -> String {
+fn cookie(response: &Response, secure: bool) -> String {
     let value = response.headers()[header::SET_COOKIE].to_str().unwrap();
     assert!(value.contains("HttpOnly"));
     assert!(value.contains("SameSite=Lax"));
     assert!(value.contains("Path=/"));
     assert!(!value.contains("Domain="));
+    assert_eq!(value.split("; ").any(|part| part == "Secure"), secure);
     value.split_once(';').unwrap().0.to_owned()
 }
 
@@ -97,6 +98,26 @@ struct Attempt {
 }
 
 impl Attempt {
+    fn from_redirect(response: &Response, callback: &str, secure: bool) -> Self {
+        let url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        assert_eq!(url.origin().ascii_serialization(), "https://api.workos.com");
+        assert_eq!(url.path(), "/user_management/authorize");
+        let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(params["provider"], "GoogleOAuth");
+        assert_eq!(params["redirect_uri"], callback);
+        assert_eq!(params["response_type"], "code");
+        assert_eq!(params["code_challenge_method"], "S256");
+        assert_eq!(params["client_id"], "client_preview");
+        assert_eq!(params.len(), 7);
+        let cookie = cookie(response, secure);
+        assert!(!cookie.contains(&*params["state"]));
+        Self {
+            cookie,
+            state: params["state"].to_string(),
+            challenge: params["code_challenge"].to_string(),
+        }
+    }
+
     fn callback(&self, account: &str) -> Request<Body> {
         get(
             &format!(
@@ -181,26 +202,7 @@ impl Preview {
                 StatusCode::SEE_OTHER,
             )
             .await;
-        let url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
-        assert_eq!(url.origin().ascii_serialization(), "https://api.workos.com");
-        assert_eq!(url.path(), "/user_management/authorize");
-        let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
-        assert_eq!(params["provider"], "GoogleOAuth");
-        assert_eq!(
-            params["redirect_uri"],
-            "http://127.0.0.1:8134/auth/callback"
-        );
-        assert_eq!(params["response_type"], "code");
-        assert_eq!(params["code_challenge_method"], "S256");
-        assert_eq!(params["client_id"], "client_preview");
-        assert_eq!(params.len(), 7);
-        let cookie = cookie(&response);
-        assert!(!cookie.contains(&*params["state"]));
-        Attempt {
-            cookie,
-            state: params["state"].to_string(),
-            challenge: params["code_challenge"].to_string(),
-        }
+        Attempt::from_redirect(&response, "http://127.0.0.1:8134/auth/callback", false)
     }
 
     async fn login(&self, account: &str) -> Browser {
@@ -209,7 +211,7 @@ impl Preview {
             .auth(attempt.callback(account), StatusCode::SEE_OTHER)
             .await;
         assert_eq!(response.headers()[header::LOCATION], "/");
-        let cookie = cookie(&response);
+        let cookie = cookie(&response, false);
         assert_ne!(cookie, attempt.cookie);
         let data = self.metadata(&cookie).await;
         let nonce = data["nonce"].as_str().unwrap().to_owned();
@@ -265,7 +267,8 @@ async fn the_preview_requires_explicit_settings_and_valid_grants() {
     }
     config["workos"] = json!({"clientId":"client_preview"});
     fs::write(&path, config.to_string()).unwrap();
-    assert!(crate::router(&path, None, Reports::default(), 8135, exchange).is_err());
+    let wrong_port = arguments(&path, &["--port", "8135"]);
+    assert!(crate::router(&wrong_port, Reports::default(), exchange).is_err());
 }
 
 #[tokio::test]
@@ -332,6 +335,7 @@ async fn a_stale_tab_can_neither_use_nor_end_a_new_session() {
         .api(get("/api/me", &first.cookie), StatusCode::UNAUTHORIZED)
         .await;
     let response = preview.auth(first.logout(), StatusCode::SEE_OTHER).await;
+    assert_eq!(cookie(&response, false), "zobrist_session=");
     assert_eq!(
         response.headers()[header::LOCATION],
         "https://api.workos.com/user_management/sessions/logout?session_id=session_Example"
@@ -479,4 +483,116 @@ async fn cookie_routes_reject_other_hosts_and_cross_origin_forms() {
     );
     preview.api(mixed, StatusCode::UNAUTHORIZED).await;
     preview.api(browser.get("/api/me"), StatusCode::OK).await;
+}
+
+const PUBLIC_ORIGIN: &str = "https://chess.example:8443";
+
+fn proxied(mut request: Request<Body>) -> Request<Body> {
+    let headers = request.headers_mut();
+    headers.insert(header::HOST, "chess.example:8443".parse().unwrap());
+    headers.insert(
+        "forwarded",
+        "host=other.example;proto=http".parse().unwrap(),
+    );
+    headers.insert("x-forwarded-host", "other.example".parse().unwrap());
+    headers.insert("x-forwarded-proto", "http".parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn https_sign_in_and_sign_out_use_the_configured_origin_only() {
+    let mut preview =
+        Preview::google(json!({"clientId":"client_preview","collections":["archive"]}));
+    let options = arguments(
+        &preview.directory.path().join("config.json"),
+        &[
+            "--bind",
+            "0.0.0.0",
+            "--port",
+            "8135",
+            "--public-origin",
+            "https://chess.example:8443/",
+        ],
+    );
+    preview.app = crate::router(&options, Reports::default(), exchange).unwrap();
+    let start = || proxied(form("/auth/google", "", PUBLIC_ORIGIN, String::new()));
+    let mut missing = start();
+    missing.headers_mut().remove(header::ORIGIN);
+    let mut duplicate = start();
+    duplicate
+        .headers_mut()
+        .append(header::ORIGIN, PUBLIC_ORIGIN.parse().unwrap());
+    for request in [
+        missing,
+        duplicate,
+        proxied(form("/auth/google", "", ORIGIN, String::new())),
+    ] {
+        let denied = preview.auth(request, StatusCode::FORBIDDEN).await;
+        assert!(!denied.headers().contains_key(header::LOCATION));
+        assert!(!denied.headers().contains_key(header::SET_COOKIE));
+    }
+    let response = preview.auth(start(), StatusCode::SEE_OTHER).await;
+    let attempt =
+        Attempt::from_redirect(&response, "https://chess.example:8443/auth/callback", true);
+    preview
+        .auth(attempt.callback("One"), StatusCode::FORBIDDEN)
+        .await;
+    let response = preview
+        .auth(proxied(attempt.callback("One")), StatusCode::SEE_OTHER)
+        .await;
+    assert_eq!(response.headers()[header::LOCATION], "/");
+    let session = cookie(&response, true);
+    assert_ne!(session, attempt.cookie);
+    let response = preview
+        .auth(proxied(get("/auth/session", &session)), StatusCode::OK)
+        .await;
+    let metadata: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+    let browser = Browser {
+        cookie: session,
+        nonce: metadata["nonce"].as_str().unwrap().to_owned(),
+    };
+    let profile = || proxied(browser.get("/api/me"));
+    preview
+        .api(
+            proxied(get("/api/me", &browser.cookie)),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await;
+    preview
+        .api(
+            proxied(browser.get("/api/collections/club/games/1")),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    let logout = |origin| {
+        proxied(form(
+            "/auth/logout",
+            &browser.cookie,
+            origin,
+            format!("nonce={}", browser.nonce),
+        ))
+    };
+    preview
+        .auth(logout("https://chess.example"), StatusCode::FORBIDDEN)
+        .await;
+    assert_eq!(
+        preview.api(profile(), StatusCode::OK).await["collections"],
+        json!([{"id":"archive","name":"Archive"}])
+    );
+    let response = preview
+        .auth(logout(PUBLIC_ORIGIN), StatusCode::SEE_OTHER)
+        .await;
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "https://api.workos.com/user_management/sessions/logout?session_id=session_Example&return_to=https%3A%2F%2Fchess.example%3A8443%2F"
+    );
+    assert_eq!(cookie(&response, true), "zobrist_session=");
+    assert!(
+        response.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    preview.api(profile(), StatusCode::UNAUTHORIZED).await;
 }

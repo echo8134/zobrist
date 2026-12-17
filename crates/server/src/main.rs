@@ -1,7 +1,8 @@
-//! Shared reference searches and private, versioned analyses for the local web client.
+//! Shared reference searches and private, versioned analyses for the web client.
 
 mod accounts;
 mod analyses;
+mod origin;
 mod references;
 mod reports;
 mod web;
@@ -11,8 +12,8 @@ mod workos;
 mod tests;
 
 use std::error::Error;
-use std::net::Ipv4Addr;
-use std::path::{Path, PathBuf};
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
@@ -26,14 +27,21 @@ use serde_json::json;
 use tokio::net::TcpListener;
 
 use accounts::{Accounts, User};
+use origin::Origin;
 use reports::Reports;
 
 #[derive(Parser)]
-#[command(about = "Serve a local zobrist library on 127.0.0.1")]
+#[command(about = "Serve a zobrist library locally or behind an HTTPS reverse proxy")]
 struct Arguments {
     /// JSON file listing collections, users and access code hashes.
     #[arg(long)]
     config: PathBuf,
+    /// Listener IP address. Any address other than 127.0.0.1 requires --public-origin.
+    #[arg(long, default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
+    bind: IpAddr,
+    /// External HTTPS origin served by the reverse proxy, with an optional port.
+    #[arg(long, value_parser = Origin::public)]
+    public_origin: Option<Origin>,
     /// TCP port to listen on.
     #[arg(long)]
     port: u16,
@@ -45,27 +53,23 @@ struct Arguments {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     let arguments = Arguments::parse();
-    let app = router(
-        &arguments.config,
-        arguments.web.as_deref(),
-        Reports::from_environment()?,
-        arguments.port,
-        workos::exchange,
-    )?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, arguments.port)).await?;
+    let app = router(&arguments, Reports::from_environment()?, workos::exchange)?;
+    let listener = TcpListener::bind((arguments.bind, arguments.port)).await?;
     axum::serve(listener, app).await?;
     Ok(())
 }
 
 fn router(
-    config: &Path,
-    web: Option<&Path>,
+    arguments: &Arguments,
     reports: Reports,
-    port: u16,
     exchange: workos::Exchange,
 ) -> Result<Router, Box<dyn Error>> {
-    let accounts = Arc::new(Accounts::load(config)?);
-    let auth = workos::routes(accounts.workos.clone(), port, exchange)?;
+    if arguments.bind != Ipv4Addr::LOCALHOST && arguments.public_origin.is_none() {
+        return Err("Binding outside 127.0.0.1 requires --public-origin.".into());
+    }
+    let origin = arguments.public_origin.clone().unwrap_or(Origin::Local);
+    let accounts = Arc::new(Accounts::load(&arguments.config, origin)?);
+    let auth = workos::routes(accounts.workos.clone(), arguments.port, exchange)?;
     let web_errors = reports.web.is_some();
     let api = Router::new()
         .route(
@@ -81,7 +85,9 @@ fn router(
             }),
         )
         .merge(references::routes())
-        .merge(analyses::routes(config.with_added_extension("analyses")))
+        .merge(analyses::routes(
+            arguments.config.with_added_extension("analyses"),
+        ))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
         .attach(api)
@@ -90,8 +96,11 @@ fn router(
         })
         .layer(middleware::from_fn_with_state(accounts, authenticate));
     let mut app = auth.nest_service("/api", api);
-    if let Some(directory) = web {
+    if let Some(directory) = &arguments.web {
         app = app.merge(web::routes(directory)?);
+    }
+    if let Some(origin) = &arguments.public_origin {
+        app = origin.protect(app);
     }
     Ok(app)
 }

@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::{FormRejection, QueryRejection};
-use axum::extract::{Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
-use axum::middleware::{self, Next};
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Json, Router};
@@ -18,16 +18,15 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::Url;
 
 use crate::accounts::{Collection, User};
+use crate::origin::{Origin, single};
 
-const HOST: &str = "127.0.0.1:8134";
-const ORIGIN: &str = "http://127.0.0.1:8134";
-const CALLBACK: &str = "http://127.0.0.1:8134/auth/callback";
 const COOKIE: &str = "zobrist_session";
 pub(super) const NONCE: &str = "x-zobrist-session";
 
 pub(super) struct WorkOs {
     client_id: String,
     collections: Vec<Collection>,
+    origin: Origin,
     browsers: Mutex<Browsers>,
 }
 
@@ -51,10 +50,11 @@ struct Session {
 }
 
 impl WorkOs {
-    pub(super) fn new(client_id: String, collections: Vec<Collection>) -> Self {
+    pub(super) fn new(client_id: String, collections: Vec<Collection>, origin: Origin) -> Self {
         Self {
             client_id,
             collections,
+            origin,
             browsers: Mutex::default(),
         }
     }
@@ -68,7 +68,7 @@ impl WorkOs {
     }
 
     pub(super) fn identify(&self, headers: &HeaderMap) -> Option<User> {
-        if single(headers, "host")? != HOST {
+        if !self.origin.matches_host(headers) {
             return None;
         }
         let browsers = self.browsers().ok()?;
@@ -82,12 +82,6 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-fn single<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    let mut values = headers.get_all(name).iter();
-    let value = values.next()?.to_str().ok()?;
-    values.next().is_none().then_some(value)
 }
 
 fn cookie(headers: &HeaderMap) -> Option<&str> {
@@ -133,16 +127,20 @@ pub(super) fn routes(
     exchange: Exchange,
 ) -> Result<Router, &'static str> {
     let routes = if let Some(workos) = workos {
-        if port != 8134 {
-            return Err("WorkOS sign-in requires port 8134.");
-        }
-        Router::new()
+        let routes = Router::new()
             .route("/auth/session", get(session))
             .route("/auth/google", post(start))
             .route("/auth/callback", get(callback).layer(Extension(exchange)))
             .route("/auth/logout", post(logout))
-            .layer(middleware::from_fn(local))
-            .with_state(workos)
+            .with_state(workos.clone());
+        if matches!(workos.origin, Origin::Local) {
+            if port != 8134 {
+                return Err("WorkOS sign-in requires port 8134.");
+            }
+            workos.origin.protect(routes)
+        } else {
+            routes
+        }
     } else {
         Router::new().route(
             "/auth/session",
@@ -163,16 +161,6 @@ pub(super) fn routes(
     )
 }
 
-async fn local(request: Request, next: Next) -> Response {
-    let headers = request.headers();
-    if single(headers, "host") != Some(HOST)
-        || (request.method() == Method::POST && single(headers, "origin") != Some(ORIGIN))
-    {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    next.run(request).await
-}
-
 async fn session(
     State(workos): State<Arc<WorkOs>>,
     headers: HeaderMap,
@@ -186,9 +174,15 @@ async fn session(
     })))
 }
 
-fn redirect(url: &str, id: &str, lifetime: u64) -> Response {
-    let cookie = format!("{COOKIE}={id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={lifetime}");
-    ([(header::SET_COOKIE, cookie)], Redirect::to(url)).into_response()
+impl WorkOs {
+    fn redirect(&self, url: &str, id: &str, lifetime: u64) -> Response {
+        let mut cookie =
+            format!("{COOKIE}={id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={lifetime}");
+        if matches!(self.origin, Origin::Https(_)) {
+            cookie.push_str("; Secure");
+        }
+        ([(header::SET_COOKIE, cookie)], Redirect::to(url)).into_response()
+    }
 }
 
 async fn start(State(workos): State<Arc<WorkOs>>, headers: HeaderMap) -> Result<Response, Failure> {
@@ -201,7 +195,10 @@ async fn start(State(workos): State<Arc<WorkOs>>, headers: HeaderMap) -> Result<
         .map_err(|_| Failure::Failed)?;
     url.query_pairs_mut().extend_pairs([
         ("client_id", workos.client_id.as_str()),
-        ("redirect_uri", CALLBACK),
+        (
+            "redirect_uri",
+            &format!("{}/auth/callback", workos.origin.as_str()),
+        ),
         ("response_type", "code"),
         ("provider", "GoogleOAuth"),
         ("state", &state),
@@ -226,7 +223,7 @@ async fn start(State(workos): State<Arc<WorkOs>>, headers: HeaderMap) -> Result<
             expires: now() + LIFETIME,
         },
     );
-    Ok(redirect(url.as_str(), &id, LIFETIME))
+    Ok(workos.redirect(url.as_str(), &id, LIFETIME))
 }
 
 #[derive(Deserialize)]
@@ -275,7 +272,7 @@ async fn callback(
         return Err(Failure::Failed);
     }
     browsers.sessions.insert(id.clone(), session);
-    Ok(redirect("/", &id, lifetime))
+    Ok(workos.redirect("/", &id, lifetime))
 }
 
 pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
@@ -403,10 +400,14 @@ async fn logout(
     if session.nonce != form.nonce {
         return Err(Failure::Failed);
     }
-    let url = format!(
-        "https://api.workos.com/user_management/sessions/logout?session_id={}",
-        session.sid
-    );
+    let mut url = Url::parse("https://api.workos.com/user_management/sessions/logout")
+        .map_err(|_| Failure::Failed)?;
+    url.query_pairs_mut()
+        .append_pair("session_id", &session.sid);
+    if let Origin::Https(origin) = &workos.origin {
+        url.query_pairs_mut()
+            .append_pair("return_to", origin.as_str());
+    }
     browsers.sessions.remove(id);
-    Ok(redirect(&url, "", 0))
+    Ok(workos.redirect(url.as_str(), "", 0))
 }
