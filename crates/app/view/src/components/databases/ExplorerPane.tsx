@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Game } from "../../component";
+import continuations from "../../controls/ContinuationTable.module.css";
 import type { ExplorerAnswer } from "../../generated/ExplorerAnswer";
 import type { ExplorerCounts } from "../../generated/ExplorerCounts";
 import type { ExplorerDatabase } from "../../generated/ExplorerDatabase";
@@ -7,7 +8,8 @@ import { errorText } from "../../ipc";
 import styles from "./DatabasePane.module.css";
 import { explore } from "./positionSearch";
 
-const { panel, heading, message, refusal, content, moves } = styles;
+const { moves } = continuations;
+const { panel, heading, message, refusal, content } = styles;
 
 export const explorerSources = [
   "Masters",

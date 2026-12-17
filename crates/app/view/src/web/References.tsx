@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ReadOnlyBoard } from "../board/Board";
+import { ContinuationTable } from "../controls/ContinuationTable";
 import { IconButton } from "../controls/IconButton";
 import {
   type Client,
@@ -302,15 +303,6 @@ function MoveList({
 }
 
 const pageSize = 100;
-const compact = new Intl.NumberFormat("en", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-function count(value: number) {
-  return value >= 1_000_000
-    ? compact.format(value)
-    : value.toLocaleString("en");
-}
 
 export function Results({
   matches,
@@ -340,41 +332,13 @@ export function Results({
         </div>
         {moves.length ? (
           <div className="rows">
-            <div className="moveRow columns">
-              <span>Move</span>
-              <span>Games</span>
-              <span>White</span>
-              <span>Draws</span>
-              <span>Black</span>
-            </div>
-            {moves.map((move) => (
-              <button
-                className="moveRow"
-                type="button"
-                key={move.san}
-                aria-label={`Play ${move.san}`}
-                aria-description={`${move.games} games, ${move.white} white wins, ${move.draws} draws, ${move.black} black wins`}
-                disabled={opening}
-                onClick={() => play(move)}
-              >
-                <strong>{move.san}</strong>
-                <span className="count" title={move.games.toLocaleString("en")}>
-                  <span className="track">
-                    <span style={{ width: `${(100 * move.games) / total}%` }} />
-                  </span>
-                  {count(move.games)}
-                </span>
-                <span title={move.white.toLocaleString("en")}>
-                  {count(move.white)}
-                </span>
-                <span title={move.draws.toLocaleString("en")}>
-                  {count(move.draws)}
-                </span>
-                <span title={move.black.toLocaleString("en")}>
-                  {count(move.black)}
-                </span>
-              </button>
-            ))}
+            <ContinuationTable
+              moves={moves.map((move) => ({
+                ...move,
+                play: opening ? null : () => play(move),
+              }))}
+              total={total}
+            />
           </div>
         ) : (
           <p className="notice">

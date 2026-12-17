@@ -121,3 +121,39 @@ test("when a restore conflicts, Save a copy keeps the requested version unless i
   expect(dirty.conflict).toContain("unsaved edits");
   expect(hasChanges(dirty)).toBe(true);
 });
+
+test("continuations keep the exact outcomes and share of all matches while opening a game", () => {
+  const view = renderToStaticMarkup(
+    <Results
+      matches={{
+        fen: "8/8/8/4k3/8/6K1/5P2/8 w - - 0 42",
+        moves: [
+          {
+            san: "Kf3",
+            fen: "8/8/8/4k3/8/5K2/5P2/8 b - - 1 42",
+            games: 1_500_000,
+            white: 0,
+            draws: 1_499_999,
+            black: 0,
+          },
+        ],
+        games: [],
+        total: 2_000_000,
+      }}
+      page={1}
+      goTo={vi.fn()}
+      opening
+      open={vi.fn()}
+      play={vi.fn()}
+    />,
+  );
+  expect(view).toContain("1 move");
+  expect(view).toMatch(/aria-label="Play Kf3"[^>]*disabled/);
+  expect(view).toContain(
+    "1500000 games, 0 white wins, 1499999 draws, 0 black wins",
+  );
+  expect(view).toContain('title="1,499,999"');
+  expect(view).toContain("1.5M");
+  expect(view).toContain("width:75%");
+  expect(view).not.toContain("Games after");
+});

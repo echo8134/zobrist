@@ -1,6 +1,5 @@
 .panel {
   --accent: var(--analysis-accent);
-  --track-color: color-mix(in srgb, var(--accent) 10%, var(--background-color));
   flex: none;
   display: flex;
   flex-direction: column;
@@ -17,7 +16,6 @@
 }
 
 .tabs > button,
-.moves button,
 .lineCheck button,
 .refusal button,
 .paging button,
@@ -215,74 +213,6 @@ th .year[aria-pressed="true"] {
   color: var(--dim-icon-button-color);
 }
 
-.moves {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.moves caption {
-  padding: var(--tile-content-margin) var(--tile-content-margin) 0;
-  font-size: var(--refused-save-size);
-  color: var(--file-line-color);
-  text-align: left;
-}
-
-.moves th:nth-child(2) {
-  width: 40%;
-}
-
-.frequency {
-  width: 100%;
-  display: grid;
-  align-items: center;
-  gap: var(--tab-strip-gap);
-}
-
-.track {
-  height: var(--tab-dot-size);
-  background: var(--track-color);
-  border-radius: var(--move-corner-radius);
-}
-
-.track span {
-  display: block;
-  height: 100%;
-  background: color-mix(in srgb, var(--accent) 70%, var(--background-color));
-  border-radius: inherit;
-}
-
-.moves th,
-.moves td {
-  height: var(--list-row-height);
-  padding: var(--list-cell-padding);
-  border-bottom: 1px solid var(--list-line-color);
-}
-
-.moves th {
-  position: sticky;
-  top: 0;
-  background: var(--background-color);
-  font-size: var(--game-data-name-size);
-  font-weight: var(--heading-weight);
-  text-transform: uppercase;
-  color: var(--list-head-color);
-}
-
-.moves :is(th, td):first-child {
-  text-align: left;
-}
-
-.moves tbody tr:hover,
-.moves tbody tr:focus-within {
-  background: var(--track-color);
-}
-
-.moves button:enabled:hover {
-  color: var(--accent);
-}
-
 .content[data-list="true"] {
   display: flex;
   flex-direction: column;
@@ -311,31 +241,6 @@ th .year[aria-pressed="true"] {
   margin-right: auto;
 }
 
-.moves caption span {
-  float: right;
-}
-
-.moves tbody button,
-.moves tfoot {
-  font-weight: var(--top-bar-name-weight);
-}
-
-.moves[data-explorer] th:nth-child(2) {
-  width: auto;
-}
-
-.moves[data-explorer] tbody td:nth-child(2) {
-  background: linear-gradient(var(--track-color), var(--track-color)) left
-    center no-repeat;
-}
-
-@container tile (width < 400px) {
-  .moves[data-explorer] :is(th, td) {
-    padding-inline: var(--move-gap);
-    font-size: var(--analysis-subtitle-size);
-  }
-}
-
 @container tile (min-width: 0) {
   .panel {
     flex: 1;
@@ -347,15 +252,5 @@ th .year[aria-pressed="true"] {
 
   .heading {
     padding-right: var(--tile-corner-room);
-  }
-}
-
-@container tile (max-width: 320px) {
-  .moves :is(td, th) {
-    padding-inline: var(--tab-strip-gap);
-  }
-
-  .moves th:nth-child(2) {
-    width: 32%;
   }
 }

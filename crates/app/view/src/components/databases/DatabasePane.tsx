@@ -6,6 +6,7 @@ import {
   FaceIdentity,
   type Game,
 } from "../../component";
+import { ContinuationTable } from "../../controls/ContinuationTable";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
@@ -19,18 +20,7 @@ import { LineCheck } from "./LineCheck";
 import { positionSearch, type Years } from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
-const {
-  panel,
-  heading,
-  tabs,
-  content,
-  message,
-  refusal,
-  moves,
-  paging,
-  frequency,
-  track,
-} = styles;
+const { panel, heading, tabs, content, message, refusal, paging } = styles;
 type Tab = "Moves" | "Games";
 
 export function DatabaseTools({
@@ -385,10 +375,6 @@ function Results({
   if (tab === "Moves") {
     if (!answer.moves.length)
       return <p className={message}>All matching games end here.</p>;
-    const played = answer.moves.reduce((sum, move) => sum + move.games, 0);
-    const countWidth = Math.max(
-      ...answer.moves.map(({ games }) => games.toLocaleString("en").length),
-    );
     return (
       <>
         {openError && (
@@ -396,78 +382,22 @@ function Results({
             {openError}
           </p>
         )}
-        <table className={moves} aria-label="Moves played">
-          <caption>
-            {played.toLocaleString("en")} {played === 1 ? "game" : "games"} with
-            a next move
-            <span>
-              {answer.moves.length}{" "}
-              {answer.moves.length === 1 ? "move" : "moves"}
-            </span>
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">Move</th>
-              <th scope="col" title="Share of games with a next move">
-                Games
-              </th>
-              <th
-                scope="col"
-                title="White wins plus half the draws, divided by finished games"
-                aria-label="White score"
-              >
-                White score
-              </th>
-              <th scope="col">Draws</th>
-            </tr>
-          </thead>
-          <tbody>
-            {answer.moves.map(({ san, games, whiteScore, draws, play }) => (
-              <tr key={san}>
-                <td>
-                  <button
-                    type="button"
-                    aria-label={`Play ${san}`}
-                    title={`Play ${san}`}
-                    disabled={!play}
-                    onClick={() => {
-                      if (play)
-                        void game
-                          .edit({ type: "PlayMove", ...play })
-                          .catch((error) => setOpenError(errorText(error)));
-                    }}
-                  >
-                    {san}
-                  </button>
-                </td>
-                <td
-                  title={`${((games * 100) / played).toFixed(1)}% of games with a next move`}
-                >
-                  <button
-                    type="button"
-                    aria-label={`Games after ${san}`}
-                    title={`Show games after ${san}`}
-                    onClick={() => {
-                      if (query.san !== san) select(san);
-                      showGames();
-                    }}
-                    className={frequency}
-                    style={{
-                      gridTemplateColumns: `minmax(0, 1fr) ${countWidth}ch`,
-                    }}
-                  >
-                    <span className={track} aria-hidden="true">
-                      <span style={{ width: `${(games * 100) / played}%` }} />
-                    </span>
-                    {games.toLocaleString("en")}
-                  </button>
-                </td>
-                <td>{whiteScore ?? "–"}</td>
-                <td>{draws ?? "–"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ContinuationTable
+          moves={answer.moves.map(({ play, ...move }) => ({
+            ...move,
+            play:
+              play &&
+              (() => {
+                void game
+                  .edit({ type: "PlayMove", ...play })
+                  .catch((error) => setOpenError(errorText(error)));
+              }),
+          }))}
+          showGames={(san) => {
+            if (query.san !== san) select(san);
+            showGames();
+          }}
+        />
       </>
     );
   }
