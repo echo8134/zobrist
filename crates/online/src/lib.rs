@@ -1,6 +1,7 @@
-//! Fetch public games and endgame tablebase results from Lichess.
+//! Fetch games, opening statistics and endgame tablebase results from Lichess.
 
 mod account;
+mod explorer;
 mod player;
 mod tablebase;
 
@@ -8,6 +9,7 @@ pub use account::{
     LichessGrant, LichessSignIn, SignInControl, SignInError, SignInOutcome, WITHDRAW_MANUALLY,
     revoke_grant,
 };
+pub use explorer::{ExplorerMove, ExplorerResult, ExplorerSource, ExplorerStats, lookup_explorer};
 pub use player::{
     PlayerExportError, download_player_games, download_player_games_for_task,
     download_player_games_with_history,
@@ -39,6 +41,8 @@ static COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
 pub enum FetchError {
     /// The submitted link does not identify a public Lichess game.
     InvalidLink,
+    /// The site rejected the saved explorer grant.
+    Unauthorized,
     /// The site returned HTTP 404.
     NotFound,
     /// The site asked this process to pause requests.
@@ -59,6 +63,7 @@ impl fmt::Display for FetchError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::InvalidLink => "Enter a public Lichess game link.",
+            Self::Unauthorized => "Reconnect Lichess in User to use the opening explorer.",
             Self::NotFound => "Game not found.",
             Self::RateLimited => "Too many requests. Try again later.",
             Self::Unavailable => "Could not download the game.",
@@ -124,23 +129,21 @@ fn read_response(response: Response) -> Result<Vec<u8>, FetchError> {
 enum Endpoint<'a> {
     Export(&'a str),
     Tablebase(&'a str),
+    Explorer(ExplorerSource, &'a str, &'a str),
     Exchange(&'a [(&'a str, &'a str)]),
     Account(&'a str),
     Withdraw(&'a str),
 }
 
+const LICHESS: &str = "https://lichess.org";
+
 #[cfg(not(feature = "fixture"))]
-fn origin(tablebase: bool) -> Result<String, FetchError> {
-    let host = if tablebase {
-        "https://tablebase.lichess.org"
-    } else {
-        "https://lichess.org"
-    };
-    Ok(host.to_owned())
+fn origin(site: &str) -> Result<String, FetchError> {
+    Ok(site.to_owned())
 }
 
 #[cfg(feature = "fixture")]
-fn origin(_tablebase: bool) -> Result<String, FetchError> {
+fn origin(_site: &str) -> Result<String, FetchError> {
     let port = std::env::var("ZOBRIST_TEST_EXPORT_PORT")
         .ok()
         .and_then(|value| value.parse::<std::num::NonZeroU16>().ok())
@@ -155,7 +158,12 @@ fn request<T, E: From<FetchError>>(
     deadline: Option<Duration>,
     consume: impl FnOnce(Response) -> Result<T, E>,
 ) -> Result<T, E> {
-    let mut cooldown = COOLDOWN.lock().map_err(|_| FetchError::Unavailable)?;
+    // Automatic lookups must not queue old positions or grants behind a long download.
+    let mut cooldown = if matches!(endpoint, Endpoint::Explorer(..)) {
+        COOLDOWN.try_lock().map_err(|_| FetchError::Unavailable)?
+    } else {
+        COOLDOWN.lock().map_err(|_| FetchError::Unavailable)?
+    };
     if cooldown.is_some_and(|(since, duration)| since.elapsed() < duration) {
         return Err(FetchError::RateLimited.into());
     }
@@ -168,13 +176,21 @@ fn request<T, E: From<FetchError>>(
     #[cfg(feature = "fixture")]
     let client = client.no_proxy();
     let client = client.build().map_err(|_| FetchError::Unavailable)?;
-    let host = origin(matches!(endpoint, Endpoint::Tablebase(_)))?;
+    let host = origin(match endpoint {
+        Endpoint::Tablebase(_) => "https://tablebase.lichess.org",
+        Endpoint::Explorer(..) => "https://explorer.lichess.org",
+        Endpoint::Account(_)
+        | Endpoint::Exchange(_)
+        | Endpoint::Withdraw(_)
+        | Endpoint::Export(_) => LICHESS,
+    })?;
     let request = match endpoint {
         Endpoint::Export(path) => client.get(format!("{host}{path}")),
         Endpoint::Tablebase(fen) => client.get(
             Url::parse_with_params(&format!("{host}/standard"), [("fen", fen)])
                 .map_err(|_| FetchError::Unavailable)?,
         ),
+        Endpoint::Explorer(source, fen, token) => source.request(&client, &host, fen, token)?,
         Endpoint::Exchange(fields) => client.post(format!("{host}/api/token")).form(fields),
         Endpoint::Account(token) => client.get(format!("{host}/api/account")).bearer_auth(token),
         Endpoint::Withdraw(token) => client
@@ -187,18 +203,35 @@ fn request<T, E: From<FetchError>>(
         None => request,
     };
     let response = request.send().map_err(|_| FetchError::Unavailable)?;
-    match response.status() {
-        StatusCode::NO_CONTENT if matches!(endpoint, Endpoint::Withdraw(_)) => consume(response),
-        StatusCode::OK if !matches!(endpoint, Endpoint::Withdraw(_)) => consume(response),
-        StatusCode::NOT_FOUND => Err(FetchError::NotFound.into()),
-        StatusCode::TOO_MANY_REQUESTS => {
-            *cooldown = Some((
-                Instant::now(),
-                retry_delay(response.headers().get(RETRY_AFTER)),
-            ));
-            Err(FetchError::RateLimited.into())
+    check_status(
+        endpoint,
+        response.status(),
+        response.headers().get(RETRY_AFTER),
+        &mut cooldown,
+    )?;
+    consume(response)
+}
+
+fn check_status(
+    endpoint: Endpoint<'_>,
+    status: StatusCode,
+    retry_after: Option<&HeaderValue>,
+    cooldown: &mut Option<(Instant, Duration)>,
+) -> Result<(), FetchError> {
+    match status {
+        StatusCode::NO_CONTENT if matches!(endpoint, Endpoint::Withdraw(_)) => Ok(()),
+        StatusCode::OK if !matches!(endpoint, Endpoint::Withdraw(_)) => Ok(()),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+            if matches!(endpoint, Endpoint::Explorer(..)) =>
+        {
+            Err(FetchError::Unauthorized)
         }
-        _ => Err(FetchError::Unavailable.into()),
+        StatusCode::NOT_FOUND => Err(FetchError::NotFound),
+        StatusCode::TOO_MANY_REQUESTS => {
+            *cooldown = Some((Instant::now(), retry_delay(retry_after)));
+            Err(FetchError::RateLimited)
+        }
+        _ => Err(FetchError::Unavailable),
     }
 }
 
@@ -278,6 +311,33 @@ mod tests {
         ] {
             assert_eq!(game_id(link), Err(FetchError::InvalidLink), "{link}");
         }
+    }
+
+    #[test]
+    fn explorer_rejects_redirects_and_uses_the_shared_cooldown() {
+        let endpoint = Endpoint::Explorer(ExplorerSource::Masters, "test fen", "fixture");
+        let mut cooldown = None;
+        for (status, error) in [
+            (StatusCode::FOUND, FetchError::Unavailable),
+            (StatusCode::UNAUTHORIZED, FetchError::Unauthorized),
+            (StatusCode::FORBIDDEN, FetchError::Unauthorized),
+        ] {
+            assert_eq!(
+                check_status(endpoint, status, None, &mut cooldown),
+                Err(error)
+            );
+            assert_eq!(cooldown, None);
+        }
+        assert_eq!(
+            check_status(
+                endpoint,
+                StatusCode::TOO_MANY_REQUESTS,
+                Some(&HeaderValue::from_static("90")),
+                &mut cooldown
+            ),
+            Err(FetchError::RateLimited)
+        );
+        assert_eq!(cooldown.unwrap().1, Duration::from_secs(90));
     }
 
     #[test]

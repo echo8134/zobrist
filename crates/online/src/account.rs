@@ -9,7 +9,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::Url;
 use sha2::{Digest as _, Sha256};
 
-use super::{Endpoint, REQUEST_TIMEOUT, origin, read_response, request};
+use super::{Endpoint, LICHESS, REQUEST_TIMEOUT, origin, read_response, request};
 
 /// Instructions for the player when Lichess grant withdrawal fails.
 pub const WITHDRAW_MANUALLY: &str =
@@ -21,7 +21,7 @@ pub struct LichessGrant {
     pub id: String,
     /// The name with the player's capitalization.
     pub username: String,
-    /// The credential needed to withdraw this grant.
+    /// The credential for authenticated lookups and grant withdrawal.
     pub token: String,
 }
 
@@ -113,7 +113,7 @@ impl LichessSignIn {
     pub fn browser_address(&self) -> Result<Url, SignInError> {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes()));
         Url::parse_with_params(
-            &format!("{}/oauth", origin(false).map_err(|_| SignInError)?),
+            &format!("{}/oauth", origin(LICHESS).map_err(|_| SignInError)?),
             [
                 ("response_type", "code"),
                 ("client_id", self.client_id.as_str()),

@@ -17,7 +17,7 @@ use zobrist_online::{
 use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
 };
-use super::{Response, RunningWrite};
+use super::{ExplorerQuery, Response, RunningWrite, SharedGames};
 
 /// Actions on this device's link to Lichess.
 #[derive(Deserialize, TS)]
@@ -61,6 +61,8 @@ pub enum AccountRequest {
         /// The player's action.
         action: LichessAction,
     },
+    /// Look up the current position using the saved grant.
+    LookupExplorer(ExplorerQuery),
     /// Append public games for the saved name and keep the previous PGN.
     DownloadLichessGames {
         /// The saved name shown when the player chose Download.
@@ -128,6 +130,13 @@ impl AccountRequest {
                 let row = connection.apply(action, &directory, &window.config().identifier)?;
                 Ok(Response::LichessAccount { row })
             }
+            Self::LookupExplorer(query) => Ok(Response::LookupExplorer {
+                answer: query.lookup(
+                    &window.state::<SharedGames>(),
+                    &directory,
+                    zobrist_online::lookup_explorer,
+                ),
+            }),
             Self::DownloadLichessGames {
                 name,
                 from,
@@ -268,6 +277,12 @@ fn read(path: &Path) -> io::Result<Accounts> {
         &list_recovery("PGN files and online accounts", "User"),
         |bytes| Ok(serde_json::from_slice(bytes)?),
     )
+}
+
+pub(super) fn explorer_token(directory: &Path) -> io::Result<Option<String>> {
+    Ok(read(&directory.join("accounts.json"))?
+        .lichess
+        .map(|account| account.token))
 }
 
 fn save(directory: &Path, lichess: Option<StoredGrant>) -> io::Result<()> {

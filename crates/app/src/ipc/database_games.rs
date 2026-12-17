@@ -331,14 +331,14 @@ pub struct ComparisonMove {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
-struct Continuation {
+pub(super) struct Continuation {
     #[serde(flatten)]
     squares: MoveSquares,
     promotion: Option<Promotion>,
 }
 
 impl Continuation {
-    fn from_move(played: Move, turn: Color) -> Option<Self> {
+    pub(super) fn from_move(played: Move, turn: Color) -> Option<Self> {
         let Move::Legal(legal) = played else {
             return None;
         };

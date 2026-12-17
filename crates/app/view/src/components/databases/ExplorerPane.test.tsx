@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test, vi } from "vitest";
+import { FaceIdentity, type Game } from "../../component";
+import type { MenuEntries } from "../../controls/Menu";
+import type { ExplorerAnswer } from "../../generated/ExplorerAnswer";
+import { DatabasePane, DatabaseTools } from "./DatabasePane";
+import { databases } from "./index";
+import { explore, positionSearch } from "./positionSearch";
+
+const ask = vi.hoisted(() => vi.fn());
+const toolbar = vi.hoisted(() =>
+  vi.fn<(_: { entries: MenuEntries }) => null>(() => null),
+);
+vi.mock("../../ipc", () => ({ ask, errorText: String }));
+vi.mock("../../controls/ToolbarButton", () => ({ ToolbarButton: toolbar }));
+vi.mock("./DatabasesPage", () => ({
+  loadDatabases: vi.fn(),
+  useDatabases: () => ({ entries: [] }),
+}));
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return {
+    ...react,
+    useSyncExternalStore: (_: unknown, current: () => unknown) => current(),
+    useState: vi.fn(react.useState),
+    useEffect: vi.fn(react.useEffect),
+    useRef: vi.fn(react.useRef),
+  };
+});
+
+const found: ExplorerAnswer = {
+  type: "Found",
+  counts: { games: 2000, white: 900, draws: 600, black: 500 },
+  moves: [
+    {
+      san: "e4",
+      play: { from: "e2", to: "e4", promotion: null },
+      counts: { games: 1000, white: 420, draws: 350, black: 230 },
+    },
+  ],
+};
+
+function render(face: object, answer: ExplorerAnswer | undefined) {
+  vi.mocked(useState).mockReturnValueOnce([answer, vi.fn()]);
+  return renderToStaticMarkup(
+    <FaceIdentity value={face}>
+      <DatabasePane
+        app={{ openOnBoard: vi.fn(), tell: vi.fn() }}
+        game={{
+          id: 1,
+          picture: { revision: 3 } as Game["picture"],
+          edit: vi.fn(),
+          draw: vi.fn(),
+        }}
+      />
+    </FaceIdentity>,
+  );
+}
+
+test("both Lichess references open without a local collection and stay independent", () => {
+  const masters = {};
+  const online = {};
+  const addReference = vi
+    .fn()
+    .mockReturnValueOnce(masters)
+    .mockReturnValueOnce(online);
+  renderToStaticMarkup(
+    <DatabaseTools
+      comparisonTarget={undefined}
+      showComparison={undefined}
+      closeComparison={undefined}
+      addReference={addReference}
+    />,
+  );
+  const entries = toolbar.mock.calls[0]?.[0].entries ?? [];
+  for (const name of ["Lichess Masters", "Lichess Online"]) {
+    const action = entries.find(
+      (entry) => "name" in entry && entry.name === name,
+    );
+    if (!action || !("run" in action)) throw new Error(name);
+    expect(action.disabled).toBe(false);
+    action.run();
+  }
+  expect(positionSearch(masters).explorer()).toBe("Masters");
+  expect(positionSearch(online).explorer()).toBe("Online");
+  const board = {};
+  databases.beside.copySelection(online, board);
+  expect(positionSearch(board).explorer()).toBeUndefined();
+
+  const table = render(masters, found);
+  expect(table).toContain('aria-label="Lichess Masters"');
+  expect(table).toContain('aria-label="Play e4"');
+  expect(table).toContain('title="50.0% of games at this position">1,000');
+  expect(table).toContain('title="420">42%');
+  expect(table).toContain('title="350">35%');
+  expect(table).toContain('title="230">23%');
+  expect(table).toContain("2,000");
+  expect(table).not.toContain('aria-label="Games"');
+  expect(
+    render(online, { type: "Refused", reason: "Connect Lichess in User." }),
+  ).toContain("Retry");
+  expect(
+    render(online, {
+      type: "Found",
+      counts: { games: 0, white: 0, draws: 0, black: 0 },
+      moves: [],
+    }),
+  ).toContain("No games match this position.");
+});
+
+test.each(["debouncing", "queued"])(
+  "a fading tile sends no request while %s",
+  async (phase) => {
+    vi.useFakeTimers();
+    ask.mockReset();
+    let release = () => {};
+    try {
+      if (phase === "queued") {
+        ask.mockReturnValueOnce(
+          new Promise((resolve) => {
+            release = () => resolve({ answer: found });
+          }),
+        );
+        explore({ game: 2, revision: 0, source: "Online" }, vi.fn());
+        await vi.advanceTimersByTimeAsync(350);
+        expect(ask).toHaveBeenCalledOnce();
+        ask.mockClear();
+      }
+      ask.mockResolvedValueOnce({ answer: found });
+      const face = {};
+      positionSearch(face).setExplorer("Masters");
+      let closing = false;
+      const pending = {
+        closest: (selector: string) =>
+          closing && selector === "section[inert]" ? {} : null,
+      };
+      vi.mocked(useRef).mockReturnValueOnce({ current: pending });
+      vi.mocked(useEffect).mockImplementationOnce((run) => {
+        run();
+      });
+      expect(render(face, undefined)).toContain("Looking up this position");
+      await vi.advanceTimersByTimeAsync(phase === "queued" ? 370 : 250);
+      closing = true;
+      release();
+      await vi.advanceTimersByTimeAsync(110);
+      expect(ask).not.toHaveBeenCalled();
+    } finally {
+      ask.mockReset();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("board walks debounce lookups and only current tiles receive answers", async () => {
+  vi.useFakeTimers();
+  try {
+    const query = { game: 1, revision: 0, source: "Masters" } as const;
+    const show = vi.fn();
+    let finish = (_value: unknown) => {};
+    ask
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ answer: found });
+    const skip = explore(query, show);
+    await vi.advanceTimersByTimeAsync(200);
+    skip();
+    expect(ask).not.toHaveBeenCalled();
+    const leave = explore({ ...query, revision: 1 }, show);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(ask).toHaveBeenCalledWith({
+      type: "LookupExplorer",
+      game: 1,
+      revision: 1,
+      source: "Masters",
+    });
+    leave();
+    const close = explore({ ...query, revision: 2 }, show);
+    explore({ ...query, game: 2, source: "Online" }, show);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(ask).toHaveBeenCalledOnce();
+    close();
+    finish({ answer: { type: "Refused", reason: "Old position" } });
+    await vi.runAllTimersAsync();
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask).toHaveBeenLastCalledWith({
+      type: "LookupExplorer",
+      game: 2,
+      revision: 0,
+      source: "Online",
+    });
+    expect(show).toHaveBeenCalledExactlyOnceWith(found);
+  } finally {
+    vi.useRealTimers();
+  }
+});

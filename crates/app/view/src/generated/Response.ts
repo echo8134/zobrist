@@ -14,6 +14,7 @@ import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
 import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
 import type { EngineEntry } from "./EngineEntry";
+import type { ExplorerAnswer } from "./ExplorerAnswer";
 import type { FileCollection } from "./FileCollection";
 import type { GamePicture } from "./GamePicture";
 import type { GameRow } from "./GameRow";
@@ -89,7 +90,11 @@ snapshot: AnalysisSnapshot, } | { "type": "LichessAccount",
 /**
  * The row shown on User.
  */
-row: LichessRow, } | { "type": "DownloadLichessGames", 
+row: LichessRow, } | { "type": "LookupExplorer", 
+/**
+ * The continuations at this position or a reason for refusal.
+ */
+answer: ExplorerAnswer, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.
  */

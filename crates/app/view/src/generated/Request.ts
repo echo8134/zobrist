@@ -74,6 +74,10 @@ result: GameResult, } | { "type": "PlayMove",
  */
 game: number, 
 /**
+ * The position that supplied a suggested move, when applicable.
+ */
+revision?: number, 
+/**
  * The square the piece moves from.
  */
 from: string, 

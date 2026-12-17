@@ -4,6 +4,9 @@ import type { DatabaseLineAnswer } from "../../generated/DatabaseLineAnswer";
 import type { DatabaseLineQuery } from "../../generated/DatabaseLineQuery";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
+import type { ExplorerAnswer } from "../../generated/ExplorerAnswer";
+import type { ExplorerDatabase } from "../../generated/ExplorerDatabase";
+import type { ExplorerQuery } from "../../generated/ExplorerQuery";
 import { ask, errorText } from "../../ipc";
 
 const searches = new WeakMap<object, ReturnType<typeof newSearch>>();
@@ -24,6 +27,52 @@ export function positionSearch(face: object) {
   return search;
 }
 
+function requestQueue() {
+  let pending = Promise.resolve();
+  return function enqueue<Answer>(
+    request: () => Promise<{ answer: Answer }>,
+    show: (answer: Answer | { type: "Refused"; reason: string }) => void,
+    active: () => boolean = () => true,
+  ) {
+    let current = true;
+    pending = pending.then(async () => {
+      if (!current || !active()) return;
+      try {
+        const { answer } = await request();
+        if (current && active()) show(answer);
+      } catch (error) {
+        if (current && active())
+          show({ type: "Refused", reason: errorText(error) });
+      }
+    });
+    return () => {
+      current = false;
+    };
+  };
+}
+
+// All explorer tiles share the site's single connection slot.
+const enqueueExplorer = requestQueue();
+
+export function explore(
+  query: ExplorerQuery,
+  show: (answer: ExplorerAnswer) => void,
+  active?: () => boolean,
+) {
+  let leave: (() => void) | undefined;
+  const timer = setTimeout(() => {
+    leave = enqueueExplorer<ExplorerAnswer>(
+      () => ask({ type: "LookupExplorer", ...query }),
+      show,
+      active,
+    );
+  }, 350);
+  return () => {
+    clearTimeout(timer);
+    leave?.();
+  };
+}
+
 function newSearch() {
   let path: string | undefined;
   let compared: string[] | undefined;
@@ -32,7 +81,7 @@ function newSearch() {
   let ranges: ReadonlyMap<string | undefined, Years> = new Map();
   let sourcesRequested = false;
   const listeners = new Set<() => void>();
-  let pending = Promise.resolve();
+  let explorer: ExplorerDatabase | undefined;
   function years(source = path) {
     return ranges.get(source) ?? ranges.get(undefined) ?? allYears;
   }
@@ -42,26 +91,14 @@ function newSearch() {
     ranges = next;
     for (const notify of listeners) notify();
   }
-  // Each face can have one scan running, even if a different board now shows it.
-  function enqueue<Answer>(
-    request: () => Promise<{ answer: Answer }>,
-    show: (answer: Answer | { type: "Refused"; reason: string }) => void,
-  ) {
-    let current = true;
-    pending = pending.then(async () => {
-      if (!current) return;
-      try {
-        const { answer } = await request();
-        if (current) show(answer);
-      } catch (error) {
-        if (current) show({ type: "Refused", reason: errorText(error) });
-      }
-    });
-    return () => {
-      current = false;
-    };
-  }
+  // A local scan can outlive the board currently showing this face.
+  const enqueue = requestQueue();
   return {
+    explorer: () => explorer,
+    setExplorer(source: ExplorerDatabase) {
+      explorer = source;
+      for (const notify of listeners) notify();
+    },
     checkLine(
       query: DatabaseLineQuery,
       show: (answer: DatabaseLineAnswer) => void,
@@ -109,6 +146,7 @@ function newSearch() {
     comparing: () => compared,
     compare(next: string[] | undefined) {
       if (next === compared) return;
+      if (next) explorer = undefined;
       if (!next && compared?.length) {
         previous = compared;
         if (!path || !compared.includes(path)) path = compared[0];

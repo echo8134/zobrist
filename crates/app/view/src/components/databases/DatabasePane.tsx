@@ -14,6 +14,7 @@ import { Comparison, MatchingGames } from "./Comparison";
 import { pageSize } from "./DatabaseGames";
 import styles from "./DatabasePane.module.css";
 import { loadDatabases, openPositionGame, useDatabases } from "./DatabasesPage";
+import { ExplorerPane, explorerSources } from "./ExplorerPane";
 import { LineCheck } from "./LineCheck";
 import { positionSearch, type Years } from "./positionSearch";
 import { YearFilter } from "./YearFilter";
@@ -67,14 +68,28 @@ export function DatabaseTools({
             if (target) positionSearch(target).requestSources(true);
           },
         },
+        { separator: "explorer" },
+        ...explorerSources.map((source) => ({
+          name: `Lichess ${source}`,
+          disabled: !addReference,
+          run: () => {
+            const target = addReference?.();
+            if (target) positionSearch(target).setExplorer(source);
+          },
+        })),
         { separator: "references" },
         ...(entries?.length
           ? entries.map(({ name, path }) => ({
-              name: entries.some(
-                (other) => other.name === name && other.path !== path,
-              )
-                ? path
-                : name.replace(/\.zobrist$/i, ""),
+              name:
+                entries.some(
+                  (other) => other.name === name && other.path !== path,
+                ) ||
+                explorerSources.some(
+                  (source) =>
+                    `Lichess ${source}` === name.replace(/\.zobrist$/i, ""),
+                )
+                  ? path
+                  : name.replace(/\.zobrist$/i, ""),
               disabled: !addReference,
               run: () => {
                 const target = addReference?.();
@@ -104,6 +119,16 @@ const idle = () => () => {};
 const inactive = () => undefined;
 
 export function DatabasePane({ game, app }: { game: Game; app: App }) {
+  const view = positionSearch(use(FaceIdentity));
+  const source = useSyncExternalStore(view.subscribe, view.explorer);
+  if (source)
+    return (
+      <ExplorerPane game={game} source={source} select={view.setExplorer} />
+    );
+  return <LocalPane game={game} app={app} />;
+}
+
+function LocalPane({ game, app }: { game: Game; app: App }) {
   const { entries, error, versions } = useDatabases();
   const face = use(FaceIdentity);
   const {

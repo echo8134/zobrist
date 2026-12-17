@@ -45,6 +45,7 @@ export function ask<Asked extends Request>(
   // A read-only lookup can outlive a save or the board that requested it.
   if (
     request.type === "LookupTablebase" ||
+    request.type === "LookupExplorer" ||
     request.type === "PreviewDatabaseGame" ||
     request.type === "CheckDatabaseLine" ||
     request.type === "SearchDatabasePosition" ||

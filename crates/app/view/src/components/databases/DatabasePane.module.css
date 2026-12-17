@@ -315,8 +315,25 @@ th .year[aria-pressed="true"] {
   float: right;
 }
 
-.moves tbody button {
+.moves tbody button,
+.moves tfoot {
   font-weight: var(--top-bar-name-weight);
+}
+
+.moves[data-explorer] th:nth-child(2) {
+  width: auto;
+}
+
+.moves[data-explorer] tbody td:nth-child(2) {
+  background: linear-gradient(var(--track-color), var(--track-color)) left
+    center no-repeat;
+}
+
+@container tile (width < 400px) {
+  .moves[data-explorer] :is(th, td) {
+    padding-inline: var(--move-gap);
+    font-size: var(--analysis-subtitle-size);
+  }
 }
 
 @container tile (min-width: 0) {

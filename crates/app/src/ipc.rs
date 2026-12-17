@@ -10,6 +10,7 @@ mod database_collection;
 mod database_games;
 mod database_line;
 mod engines;
+mod explorer;
 mod file_collection;
 mod game_file;
 mod long_tasks;
@@ -30,6 +31,7 @@ pub use database_games::{
 };
 pub use database_line::{DatabaseLineAnswer, DatabaseLineQuery};
 pub use engines::{EngineAction, EngineEntry};
+pub use explorer::{ExplorerAnswer, ExplorerQuery};
 pub use file_collection::{
     AddedPgnPath, CollectionEntry, CollectionFile, CollectionFileKind, CollectionRequest,
     EarlierState, EntryKind, FileCollection, PickerChoice,
@@ -157,6 +159,9 @@ pub enum Request {
     PlayMove {
         /// The number from the new-game answer.
         game: usize,
+        /// The position that supplied a suggested move, when applicable.
+        #[ts(optional)]
+        revision: Option<usize>,
         /// The square the piece moves from.
         #[serde(with = "square")]
         #[ts(as = "String")]
@@ -678,6 +683,11 @@ pub enum Response {
     LichessAccount {
         /// The row shown on User.
         row: LichessRow,
+    },
+    /// Opening statistics from the selected Lichess database.
+    LookupExplorer {
+        /// The continuations at this position or a reason for refusal.
+        answer: ExplorerAnswer,
     },
     /// Public games added to the chosen PGN.
     DownloadLichessGames {
@@ -1449,9 +1459,20 @@ impl Games {
         game: usize,
         change: impl FnOnce(&mut GameEditor) -> T,
     ) -> Option<GamePicture> {
+        self.edit_at(game, None, change)
+    }
+
+    fn edit_at<T>(
+        &mut self,
+        game: usize,
+        revision: Option<usize>,
+        change: impl FnOnce(&mut GameEditor) -> T,
+    ) -> Option<GamePicture> {
         let open = self.open_games.get_mut(&game)?;
+        if revision.is_none_or(|expected| expected == open.position.revision) {
+            let _result = open.edit(change);
+        }
         // A refused edit leaves the editor at the position the view should draw.
-        let _result = open.edit(change);
         Some(open.picture())
     }
 
@@ -1520,11 +1541,12 @@ impl Games {
             },
             Request::PlayMove {
                 game,
+                revision,
                 from,
                 to,
                 promotion,
             } => Response::PlayMove {
-                picture: self.edit(game, |editor| {
+                picture: self.edit_at(game, revision, |editor| {
                     editor.play(from, to, promotion.map(Into::into))
                 }),
             },

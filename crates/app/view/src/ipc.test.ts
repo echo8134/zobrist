@@ -237,21 +237,27 @@ test.each(["Test", "Install", "Settings", "SaveSettings"] as const)(
   },
 );
 
-test("a game can be saved while the tablebase is still answering", async () => {
-  let refuse = (_reason: unknown) => {};
-  invoke.mockReturnValueOnce(
-    new Promise((_resolve, reject) => {
-      refuse = reject;
-    }),
-  );
-  const lookup = ask({ type: "LookupTablebase", game: 4, revision: 2 });
-  expect(answersOnTheirWay(4)).toBeUndefined();
-  await finishRequests();
-  invoke.mockResolvedValueOnce({ type: "PrepareToClose", message: null });
-  await prepareToClose(new AbortController().signal, vi.fn());
-  refuse(new Error("offline"));
-  await expect(lookup).rejects.toThrow("offline");
-});
+test.each([
+  { type: "LookupTablebase", game: 4, revision: 2 },
+  { type: "LookupExplorer", game: 4, revision: 2, source: "Online" },
+] as const)(
+  "a game can be saved while $type is still answering",
+  async (request) => {
+    let refuse = (_reason: unknown) => {};
+    invoke.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    const lookup = ask(request);
+    expect(answersOnTheirWay(4)).toBeUndefined();
+    await finishRequests();
+    invoke.mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+    await prepareToClose(new AbortController().signal, vi.fn());
+    refuse(new Error("offline"));
+    await expect(lookup).rejects.toThrow("offline");
+  },
+);
 
 test.each(["SearchDatabasePosition", "CompareDatabasePosition"] as const)(
   "%s does not delay a save, checkpoint or quit",
