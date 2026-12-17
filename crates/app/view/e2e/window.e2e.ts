@@ -542,7 +542,7 @@ describe("the window", () => {
     });
   });
 
-  it("lays out the board, the button at its upper right, and the empty notation area", async () => {
+  it("lays out the board, the turn button below it, and the empty notation area", async () => {
     const notation = tile("Notation");
     expect(await notation.getSize("width")).toBe(569);
     expect(await notation.getLocation("x")).toBe(705);
@@ -554,8 +554,8 @@ describe("the window", () => {
       width: 424,
       height: 424,
     });
-    expect(await turnButton().getSize()).toEqual({ width: 20, height: 20 });
-    expect(await turnButton().getLocation()).toEqual({ x: 649, y: 94 });
+    expect(await turnButton().getSize()).toEqual({ width: 28, height: 28 });
+    expect(await turnButton().getLocation()).toEqual({ x: 526.5, y: 652 });
 
     expect(await screenshot("board")).toEqual({ width: 1280, height: 800 });
   });
@@ -595,14 +595,16 @@ describe("the window", () => {
   });
 
   it("fits the board to the size of the window", async () => {
-    await browser.setWindowSize(900, 600);
-
     const board = browser.$("main cg-board");
-    await expect(board).toHaveSize({ width: 248, height: 248 });
-    expect(await tile("Notation").getSize("width")).toBe(364);
-    expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
+    try {
+      await browser.setWindowSize(900, 600);
 
-    await browser.setWindowSize(1280, 800);
+      await expect(board).toHaveSize({ width: 248, height: 248 });
+      expect(await tile("Notation").getSize("width")).toBe(364);
+      expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
+    } finally {
+      await browser.setWindowSize(1280, 800);
+    }
 
     await expect(board).toHaveSize({ width: 424, height: 424 });
     expect(await tile("Notation").getSize("width")).toBe(569);
@@ -1014,32 +1016,34 @@ describe("the window", () => {
     await openTabAndWait();
     await playMoves(Array(15).fill("g1f3 g8f6 f3g1 f6g8").join(" "));
 
-    await browser.setWindowSize(800, 40 + 268);
+    try {
+      await browser.setWindowSize(800, 40 + 268);
 
-    await expect(tile("Notation")).toHaveSize({
-      width: 310,
-      height: 270,
-    });
-    expect(
-      await browser.execute(`
-        const scrolled = document.querySelector("main section[aria-label=Notation] ol").parentElement;
-        const row = document.querySelector("main section[aria-label=Notation] > div");
-        scrolled.scrollTop = scrolled.scrollHeight;
-        return {
-          heightOfThePage: document.documentElement.scrollHeight,
-          notationScrolledDown: scrolled.scrollTop > 0,
-          topOfTheRowOfButtons: row.getBoundingClientRect().y,
-          heightOfTheRowOfButtons: row.getBoundingClientRect().height,
-        };
-      `),
-    ).toEqual({
-      heightOfThePage: 40 + 268,
-      notationScrolledDown: true,
-      topOfTheRowOfButtons: 40 + 40 + 6,
-      heightOfTheRowOfButtons: 39,
-    });
-
-    await browser.setWindowSize(1280, 800);
+      await expect(tile("Notation")).toHaveSize({
+        width: 310,
+        height: 270,
+      });
+      expect(
+        await browser.execute(`
+          const scrolled = document.querySelector("main section[aria-label=Notation] ol").parentElement;
+          const row = document.querySelector("main section[aria-label=Notation] > div");
+          scrolled.scrollTop = scrolled.scrollHeight;
+          return {
+            heightOfThePage: document.documentElement.scrollHeight,
+            notationScrolledDown: scrolled.scrollTop > 0,
+            topOfTheRowOfButtons: row.getBoundingClientRect().y,
+            heightOfTheRowOfButtons: row.getBoundingClientRect().height,
+          };
+        `),
+      ).toEqual({
+        heightOfThePage: 40 + 268,
+        notationScrolledDown: true,
+        topOfTheRowOfButtons: 40 + 40 + 6,
+        heightOfTheRowOfButtons: 28,
+      });
+    } finally {
+      await browser.setWindowSize(1280, 800);
+    }
 
     await expect(browser.$("main cg-board")).toHaveSize({
       width: 424,
@@ -1158,28 +1162,23 @@ describe("the window", () => {
     );
   });
 
-  it("writes a variation of the main line on a line of its own", async () => {
+  it("indents the first two levels of variations below their moves", async () => {
     expect(
       await browser.execute(`
         const notation = document.querySelector("main section[aria-label=Notation] ol").getBoundingClientRect();
         const variation = document.querySelector("main section[aria-label=Notation] ol > li > span + span");
-        const innerVariation = variation.querySelector("span + span");
-        const isOnTheLineOfItsMove = (written) => {
-          const { y } = written.getBoundingClientRect();
+        const innerVariation = variation.querySelector("ol > li > span + span");
+        const position = (written) => {
+          const { x, y } = written.getBoundingClientRect();
           const move = written.previousElementSibling.getBoundingClientRect();
-          return y >= move.y && y < move.y + move.height;
+          return { fromLeft: x - notation.x, belowMove: y - move.bottom };
         };
-        return {
-          fromLeft: variation.getBoundingClientRect().x - notation.x,
-          isOnTheLineOfItsMove: isOnTheLineOfItsMove(variation),
-          innerVariationIsOnTheLineOfItsMove: isOnTheLineOfItsMove(innerVariation),
-        };
+        return [position(variation), position(innerVariation)];
       `),
-    ).toEqual({
-      fromLeft: 16,
-      isOnTheLineOfItsMove: false,
-      innerVariationIsOnTheLineOfItsMove: true,
-    });
+    ).toEqual([
+      { fromLeft: 16, belowMove: 5 },
+      { fromLeft: 28, belowMove: 5 },
+    ]);
   });
 
   it("goes to a move that the game has when that move is played again", async () => {

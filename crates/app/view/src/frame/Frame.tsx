@@ -22,10 +22,16 @@ import {
   tabName,
   tabOrigin,
 } from "../board/tabs";
-import type { App, Component, Notices } from "../component";
+import {
+  type App,
+  BoardIdentity,
+  type Component,
+  isSaveKey,
+  type Notices,
+} from "../component";
 import { components } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
-import { ask } from "../ipc";
+import { answersOnTheirWay, ask } from "../ipc";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type Listed, PageArea } from "./PageArea";
@@ -100,14 +106,16 @@ function BoardWorkspace({
     },
   );
   return (
-    <BoardPage
-      tab={tab}
-      boards={{ ...boards, app }}
-      side={side}
-      focused={focused}
-      tiles={tiles}
-      faces={faces}
-    />
+    <BoardIdentity value={workspace}>
+      <BoardPage
+        tab={tab}
+        boards={{ ...boards, app }}
+        side={side}
+        focused={focused}
+        tiles={tiles}
+        faces={faces}
+      />
+    </BoardIdentity>
   );
 }
 
@@ -116,6 +124,11 @@ export function Frame() {
   const [problem, setProblem] = useState<string>();
   const [waiting, setWaiting] = useState<string | null>(null);
   const [checkpointProblem, setCheckpointProblem] = useState<string>();
+  const draftDialog = useRef<HTMLDialogElement | null>(null);
+  const [draftQuestion, setDraftQuestion] = useState<{
+    game: number;
+    discard: () => void;
+  }>();
   const [iconBarOpen, setIconBarOpen] = useState(true);
   const [splitIcons, setSplitIcons] = useState(false);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
@@ -245,15 +258,18 @@ export function Frame() {
     );
     return { tell, app, pages };
   }, [change]);
-  const hasDraft = useCallback((game: number) => {
-    const picture = newest.current.tabs.find(
-      (tab) => tab.game === game,
-    )?.picture;
-    return (
-      !!picture &&
-      listedComponents.some(({ beside }) => beside?.hasDraft?.(picture))
-    );
-  }, []);
+  const hasDraft = useCallback(
+    (game: number, changedOnly = false) => {
+      const board = workspaces.get(game);
+      return (
+        !!board &&
+        listedComponents.some(({ beside }) =>
+          beside?.hasDraft?.(board, changedOnly),
+        )
+      );
+    },
+    [workspaces],
+  );
   const boards = useMemo<Boards>(
     () => ({
       change,
@@ -302,7 +318,7 @@ export function Frame() {
       change({ type: "showPage", page: "Home" });
       tell("pathsDropped", event.detail);
     };
-    const close = async () => {
+    const close = async (discard: boolean) => {
       if (closing) {
         closing.abort();
         return;
@@ -320,8 +336,31 @@ export function Frame() {
       }
       try {
         if (await restoring.current) {
-          await session.quit(closing.signal, setWaiting);
-          return;
+          const drafts = discard
+            ? []
+            : newest.current.tabs.filter(({ game }) => hasDraft(game, true));
+          // A confirmed comment can still be waiting for its answer from Rust.
+          const pending = drafts.flatMap(
+            ({ game }) => answersOnTheirWay(game) ?? [],
+          );
+          if (pending.length) {
+            setWaiting("Waiting for board changes before quitting…");
+            await Promise.all(pending);
+            setWaiting(null);
+          }
+          const draft = drafts.find(({ game }) => hasDraft(game, true));
+          if (draft) {
+            setDraftQuestion({
+              game: draft.game,
+              discard: () => {
+                setDraftQuestion(undefined);
+                void close(true);
+              },
+            });
+          } else {
+            await session.quit(closing.signal, setWaiting);
+            return;
+          }
         }
       } catch (error) {
         setProblem(`Cannot save your boards before quitting. ${String(error)}`);
@@ -331,15 +370,18 @@ export function Frame() {
       document.body.inert = false;
       input.abort();
     };
-    window.addEventListener("zobrist-close-requested", close);
+    const requestQuit = () => {
+      if (!draftDialog.current?.open) void close(false);
+    };
+    window.addEventListener("zobrist-close-requested", requestQuit);
     window.addEventListener("zobrist-file-drop", onDrop);
     restore();
     return () => {
-      window.removeEventListener("zobrist-close-requested", close);
+      window.removeEventListener("zobrist-close-requested", requestQuit);
       window.removeEventListener("zobrist-file-drop", onDrop);
       session.cancel();
     };
-  }, [change, restore, session, tell]);
+  }, [change, hasDraft, restore, session, tell]);
 
   const restoreFocus = useRef<HTMLElement | null>(null);
   const rememberFocus = useCallback(() => {
@@ -455,6 +497,44 @@ export function Frame() {
 
   return (
     <div className={frame}>
+      {draftQuestion && (
+        <dialog
+          className={waitingLine}
+          aria-labelledby="draft-message"
+          data-block-file-drop=""
+          ref={(dialog) => {
+            draftDialog.current = dialog;
+            if (dialog && !dialog.open) dialog.showModal();
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (isSaveKey(event.nativeEvent)) event.preventDefault();
+          }}
+          onCancel={() => setDraftQuestion(undefined)}
+        >
+          <p id="draft-message">
+            Quit and discard unfinished comments on all boards? If Notation is
+            closed, reopen it from View.
+          </p>
+          <button
+            type="button"
+            className="actionButton"
+            onClick={() => {
+              setDraftQuestion(undefined);
+              change({ type: "showTab", game: draftQuestion.game });
+            }}
+          >
+            Keep editing
+          </button>
+          <button
+            type="button"
+            className="actionButton"
+            onClick={draftQuestion.discard}
+          >
+            Discard and quit
+          </button>
+        </dialog>
+      )}
       {waiting && (
         <dialog
           className={waitingLine}

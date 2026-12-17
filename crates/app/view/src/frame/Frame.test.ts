@@ -10,16 +10,29 @@ import { expect, test, vi } from "vitest";
 import { Frame } from "./Frame";
 
 const dropped = vi.hoisted(() => vi.fn());
+const hasDraft = vi.hoisted(() => vi.fn());
+const ask = vi.hoisted(() => vi.fn());
+const answersOnTheirWay = vi.hoisted(() => vi.fn());
 const effects = vi.hoisted(() => [] as EffectCallback[]);
 vi.mock("../components/list", () => ({
-  components: [{ name: "Files", page: {}, hears: { pathsDropped: dropped } }],
+  components: [
+    { name: "Files", page: {}, hears: { pathsDropped: dropped } },
+    { name: "Notation", beside: { hasDraft } },
+  ],
 }));
 vi.mock("../board/BoardPage", () => ({}));
 vi.mock("./PageArea", () => ({ PageArea: () => null }));
-vi.mock("./TileLayer", () => ({}));
+vi.mock("./TileLayer", () => ({ copyTiles: vi.fn() }));
 vi.mock("./tiles", () => ({ faces: [] }));
 vi.mock("../ipc", () => ({
-  ask: async () => ({ type: "RestoreBoards", boards: [], selected: null }),
+  ask: ask.mockResolvedValue({
+    type: "RestoreBoards",
+    boards: [],
+    selected: null,
+  }),
+  prepareToClose: vi.fn(),
+  finishRequests: vi.fn(),
+  answersOnTheirWay,
 }));
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
@@ -107,6 +120,61 @@ test("only background presses on game rows bypass pane activation and editor blu
     vi.unstubAllGlobals();
   }
 });
+
+test.each([true, false])(
+  "quitting waits for a comment on a hidden board and protects its draft (accepted: %s)",
+  async (accepted) => {
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    vi.stubGlobal("HTMLElement", class {});
+    vi.stubGlobal("document", { body: { inert: false } });
+    ask.mockClear().mockResolvedValueOnce({
+      type: "RestoreBoards",
+      boards: [
+        { game: 4, picture: { tags: [] } },
+        { game: 7, picture: { tags: [] } },
+      ],
+      selected: 4,
+    });
+    const close = async () => {
+      events.dispatchEvent(new Event("zobrist-close-requested"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    try {
+      renderToStaticMarkup(createElement(Frame));
+      const cleanup = effects.map((effect) => effect());
+      hasDraft.mockReturnValueOnce(false).mockReturnValue(true);
+      let finish = () => {};
+      answersOnTheirWay.mockClear().mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      await close();
+      expect(answersOnTheirWay.mock.calls).toEqual([[7]]);
+      expect(ask.mock.calls).toEqual([[{ type: "RestoreBoards" }]]);
+      expect(document.body.inert).toBe(true);
+      hasDraft.mockReturnValue(!accepted);
+      finish();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (!accepted) {
+        expect(ask.mock.calls).toEqual([[{ type: "RestoreBoards" }]]);
+        expect(document.body.inert).toBe(false);
+        hasDraft.mockReturnValue(false);
+        await close();
+      }
+      expect(ask).toHaveBeenLastCalledWith({
+        type: "QuitWithBoards",
+        boards: [4, 7],
+        selected: 4,
+      });
+      for (const dispose of cleanup) dispose?.();
+    } finally {
+      effects.length = 0;
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 test("native drops leave an active import dialog in place", async () => {
   const events = new EventTarget();
