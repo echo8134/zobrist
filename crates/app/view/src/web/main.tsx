@@ -1,13 +1,20 @@
 import "@fontsource-variable/inter";
 import "./web.css";
 import { BookOpen, Database, LogOut } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { IconButton } from "../controls/IconButton";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
-import { client, message, readSession } from "./api";
-import { Brand, Login, loginMessage, type Session } from "./Login";
+import { type Client, message, readSession } from "./api";
+import {
+  Brand,
+  type LockedDraft,
+  Login,
+  loginMessage,
+  openSession,
+  type Session,
+} from "./Login";
 import { References } from "./References";
 
 const initialError = loginMessage(
@@ -17,9 +24,44 @@ if (initialError) history.replaceState(null, "", location.pathname);
 
 function App() {
   const [session, setSession] = useState<
-    Session | { error: string; resume?: boolean }
+    | Session
+    | {
+        error: string;
+        resume?: boolean;
+        draft?: LockedDraft & { method: "google" | "code" };
+      }
   >();
   const [google, setGoogle] = useState(false);
+  const api = session && "api" in session ? session.api : undefined;
+  const draft = session && "draft" in session ? session.draft : undefined;
+  const signOut = useCallback(() => setSession({ error: "" }), []);
+  const expired = useCallback((api: Client, error: string) => {
+    setSession((current) => {
+      if (!current || !("api" in current) || current.api !== api)
+        return current;
+      if (!current.editor || !hasChanges(current.editor)) return { error };
+      return {
+        error,
+        draft: {
+          owner: current.user.id,
+          editor: current.editor,
+          method: api.nonce ? "google" : "code",
+        },
+      };
+    });
+  }, []);
+  const edit = useCallback(
+    (editor?: Editor) => {
+      setSession((current) =>
+        current && "api" in current && current.api === api
+          ? { ...current, editor }
+          : current,
+      );
+    },
+    [api],
+  );
+
+  useUnloadWarning(!!draft);
 
   useEffect(() => {
     async function resume() {
@@ -35,24 +77,13 @@ function App() {
           setSession({ error: initialError, resume: !!nonce });
           return;
         }
-        const api = client({
-          nonce,
-          expiresAt,
-          expired(error) {
-            setSession((current) =>
-              current && "api" in current && current.api === api
-                ? { error }
-                : current,
-            );
-          },
-        });
-        setSession({ api, user: await api.me() });
+        setSession(await openSession({ nonce, expiresAt }, expired));
       } catch (error) {
         setSession({ error: initialError || message(error) });
       }
     }
     void resume();
-  }, []);
+  }, [expired]);
 
   if (!session)
     return (
@@ -61,8 +92,21 @@ function App() {
       </main>
     );
   if ("api" in session)
-    return <Workspace {...session} signOut={() => setSession({ error: "" })} />;
-  return <Login google={google} {...session} signIn={setSession} />;
+    return <Workspace {...session} edit={edit} signOut={signOut} />;
+  return (
+    <Login
+      google={google}
+      resume={session.resume ?? false}
+      error={session.error}
+      recovery={draft?.method}
+      signIn={async (credentials) => {
+        const next = await openSession(credentials, expired, draft);
+        if (!next) return false;
+        setSession(next);
+        return true;
+      }}
+    />
+  );
 }
 
 function warn(event: BeforeUnloadEvent) {
@@ -70,10 +114,23 @@ function warn(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 
-function Workspace({ api, user, signOut }: Session & { signOut: () => void }) {
-  const [showAnalyses, setShowAnalyses] = useState(false);
-  const [editor, setEditor] = useState<Editor>();
-  const [saving, setSaving] = useState(false);
+function useUnloadWarning(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [enabled]);
+}
+
+function Workspace({
+  api,
+  user,
+  editor,
+  edit,
+  signOut,
+}: Session & { edit: (editor?: Editor) => void; signOut: () => void }) {
+  const [showAnalyses, setShowAnalyses] = useState(!!editor);
+  const saving = !!editor?.saving;
   const [expiring, setExpiring] = useState(false);
   const [status, setStatus] = useState<"ready" | "checking" | "offline">(
     "ready",
@@ -126,11 +183,7 @@ function Workspace({ api, user, signOut }: Session & { signOut: () => void }) {
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [api, retry, signOut]);
-  useEffect(() => {
-    if (!dirty && !saving) return;
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, saving]);
+  useUnloadWarning(dirty || saving);
 
   return (
     <>
@@ -181,6 +234,7 @@ function Workspace({ api, user, signOut }: Session & { signOut: () => void }) {
                 )
                   return;
                 if (!api.nonce) return signOut();
+                edit();
                 api.notifySignOut();
                 window.removeEventListener("beforeunload", warn);
                 event.currentTarget.form?.requestSubmit();
@@ -207,7 +261,7 @@ function Workspace({ api, user, signOut }: Session & { signOut: () => void }) {
                 )
                   return;
                 window.scrollTo(0, 0);
-                setEditor({
+                edit({
                   title: `${game.white} vs ${game.black}`,
                   pgn: game.pgn,
                 });
@@ -215,15 +269,7 @@ function Workspace({ api, user, signOut }: Session & { signOut: () => void }) {
               }}
             />
           </div>
-          {showAnalyses && (
-            <Analyses
-              api={api}
-              editor={editor}
-              edit={setEditor}
-              saving={saving}
-              setSaving={setSaving}
-            />
-          )}
+          {showAnalyses && <Analyses api={api} editor={editor} edit={edit} />}
         </main>
       </div>
     </>

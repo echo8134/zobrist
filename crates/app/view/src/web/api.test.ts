@@ -6,7 +6,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const api = client("test-code");
+const api = client("test-code", vi.fn());
 
 test("resumes a Google session and binds reads and writes to the original tab's session", async () => {
   const request = vi
@@ -29,7 +29,7 @@ test("resumes a Google session and binds reads and writes to the original tab's 
   });
   if (!session.nonce) throw new Error("Missing session");
   const expired = vi.fn();
-  const tab = client({ ...session, expired });
+  const tab = client(session, expired);
   await expect(tab.me()).resolves.toEqual({ name: "Ada" });
   await expect(tab.analyses()).resolves.toEqual({ items: [] });
   expect(expired).not.toHaveBeenCalled();
@@ -63,10 +63,10 @@ test("signing out locks only tabs that share the session before WorkOS returns",
   const first = vi.fn();
   const other = vi.fn();
   const expiresAt = Math.floor(Date.now() / 1000) + 300;
-  const current = client({ nonce: "current", expiresAt, expired: first });
-  const next = client({ nonce: "different", expiresAt, expired: other });
+  const current = client({ nonce: "current", expiresAt }, first);
+  const next = client({ nonce: "different", expiresAt }, other);
   const locked = vi.fn();
-  const tab = client({ nonce: "current", expiresAt, expired: locked });
+  const tab = client({ nonce: "current", expiresAt }, locked);
   const stop = [current, next, tab].map((api) => api.watchSession(vi.fn()));
   try {
     current.notifySignOut();
@@ -83,11 +83,13 @@ test("warns a minute before expiry and ends an idle session without another requ
   vi.setSystemTime(1900000000000);
   const warn = vi.fn();
   const expired = vi.fn();
-  const tab = client({
-    nonce: "first-session",
-    expiresAt: 1900000120,
+  const tab = client(
+    {
+      nonce: "first-session",
+      expiresAt: 1900000120,
+    },
     expired,
-  });
+  );
   const stop = tab.watchSession(warn);
   vi.advanceTimersByTime(59999);
   expect(warn).not.toHaveBeenCalled();
@@ -106,7 +108,8 @@ test.each(["code", "Google"])(
     const session = client(
       mode === "code"
         ? "synthetic-code"
-        : { nonce: "first-session", expiresAt: 1900000000, expired: vi.fn() },
+        : { nonce: "first-session", expiresAt: 1900000000 },
+      vi.fn(),
     );
     const send = vi
       .spyOn(globalThis, "fetch")
@@ -232,6 +235,21 @@ test("copies a game, then restores an old PGN against the latest known version",
       body: '{"title":"Cup","pgn":"1. c4 *","version":3}',
     }),
   );
+});
+
+test("a rejected write ends a code session without retrying it", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ id: "ada", name: "Ada" }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const expired = vi.fn();
+  const tab = client("test-code", expired);
+  await tab.me();
+  await expect(
+    tab.save({ title: "Cup", pgn: "1. e4 *" }),
+  ).rejects.toMatchObject({ status: 401 });
+  expect(expired).toHaveBeenCalledWith("Session ended. Please sign in again.");
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 test("reports rejected codes and stale edits without retrying a write", async () => {
