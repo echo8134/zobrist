@@ -70,6 +70,38 @@ async fn a_second_device_sees_the_same_history_and_restore_preserves_both_versio
 }
 
 #[tokio::test]
+async fn restoring_an_analysis_does_not_make_an_old_draft_current() {
+    let preview = Preview::new();
+    let id = preview.create_analysis().await;
+    let uri = format!("{LIST}/{id}");
+    let draft = json!({"title":"Closed Sicilian","pgn":"1. e4 c5 2. Nc3 *","version":1});
+
+    let edit = json!({"title":"Sicilian","pgn":SECOND,"version":1});
+    preview
+        .api(save(&uri, &preview.alice, &edit), StatusCode::OK)
+        .await;
+    let restore = json!({"title":"Alapin","pgn":PGN,"version":2});
+    preview
+        .api(save(&uri, &preview.alice, &restore), StatusCode::OK)
+        .await;
+
+    preview
+        .api(save(&uri, &preview.alice, &draft), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(
+        preview.get(&uri, &preview.alice, StatusCode::OK).await,
+        json!({"id":id,"title":"Alapin","pgn":PGN,"version":3})
+    );
+    for (version, title, pgn) in [(1, "Alapin", PGN), (2, "Sicilian", SECOND)] {
+        let path = format!("{uri}/versions/{version}");
+        assert_eq!(
+            preview.get(&path, &preview.alice, StatusCode::OK).await,
+            json!({"id":id,"title":title,"pgn":pgn,"version":version})
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_large_analysis_can_be_restored_with_its_version_number() {
     use axum::body::to_bytes;
     use tower::ServiceExt as _;
