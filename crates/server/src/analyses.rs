@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{Path as RoutePath, State};
+use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Extension, Json, Router};
@@ -27,11 +27,15 @@ const STORAGE: ApiError = ApiError(
     "Cannot access the analysis history.",
 );
 
+// Reserve space for the JSON keys and a full u64 version on every restore.
+const ANALYSIS_BYTES: usize = 2 * 1024 * 1024;
+
 pub(super) fn routes(root: PathBuf) -> Router {
     Router::new()
         .route("/analyses", get(list).post(create))
         .route("/analyses/{id}", get(latest).put(update))
         .route("/analyses/{id}/versions/{version}", get(previous))
+        .layer(DefaultBodyLimit::max(ANALYSIS_BYTES + 64))
         .with_state(root)
 }
 
@@ -181,6 +185,16 @@ fn parse(body: Body, updating: bool) -> Result<Draft, ApiError> {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Invalid title or version.",
+        ));
+    }
+    if serde_json::to_vec(&(&draft.title, &draft.pgn))
+        .map_err(|_| STORAGE)?
+        .len()
+        > ANALYSIS_BYTES
+    {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Analysis too large.",
         ));
     }
     Ok(draft)

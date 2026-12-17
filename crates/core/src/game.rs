@@ -459,6 +459,10 @@ impl GameBuilder {
         Ok(())
     }
 
+    pub(crate) fn in_variation(&self) -> bool {
+        !self.variations.is_empty()
+    }
+
     /// Closes the innermost open variation. Does nothing when no variation is open.
     ///
     /// A variation without a move is not kept. Its comments are read as if the parentheses

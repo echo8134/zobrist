@@ -70,6 +70,42 @@ async fn a_second_device_sees_the_same_history_and_restore_preserves_both_versio
 }
 
 #[tokio::test]
+async fn a_large_analysis_can_be_restored_with_its_version_number() {
+    use axum::body::to_bytes;
+    use tower::ServiceExt as _;
+
+    let preview = Preview::new();
+    let comment = "x".repeat(1_048_552);
+    let pgn = format!("1. e4 {{{comment}}} e5 {{{comment}}} *");
+    let mut draft = json!({"title":"A","pgn":pgn});
+    let too_large = json!({"title":"A".repeat(32),"pgn":pgn});
+    preview
+        .api(
+            save(LIST, &preview.alice, &too_large),
+            StatusCode::PAYLOAD_TOO_LARGE,
+        )
+        .await;
+    let create = save(LIST, &preview.alice, &draft);
+    let created = preview.app.clone().oneshot(create).await.unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    let bytes = to_bytes(created.into_body(), 3_000_000).await.unwrap();
+    let original: Value = serde_json::from_slice(&bytes).unwrap();
+    let uri = format!("{LIST}/{}", original["id"].as_str().unwrap());
+    let edit = json!({"title":"Short","pgn":PGN,"version":1});
+    preview
+        .api(save(&uri, &preview.alice, &edit), StatusCode::OK)
+        .await;
+    draft["version"] = json!(2);
+    let restore = save(&uri, &preview.alice, &draft);
+    let restored = preview.app.oneshot(restore).await.unwrap();
+    assert_eq!(restored.status(), StatusCode::OK);
+    let bytes = to_bytes(restored.into_body(), 3_000_000).await.unwrap();
+    let restored: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(restored["version"], 3);
+    assert_eq!(restored["pgn"], original["pgn"]);
+}
+
+#[tokio::test]
 async fn a_second_account_cannot_read_or_change_a_private_analysis() {
     let preview = Preview::new();
     let uri = format!("{LIST}/{}", preview.create_analysis().await);
@@ -160,6 +196,12 @@ async fn invalid_input_does_not_create_history() {
         "1. e4 *\n\n1. d4 *",
         "1. e4 e5 *\n1. Nf3 Nc6 *",
         "1. e4 * 1... c5",
+        "[White \"E\"]",
+        "1. e4",
+        "1. e4 (1. d4",
+        "1. e4 (1. d4 *",
+        "1. e4 (1. d4 *)",
+        "1. e4 ) e5 *",
     ] {
         let draft = json!({"title":"Study","pgn":pgn});
         preview
@@ -193,6 +235,17 @@ async fn invalid_input_does_not_create_history() {
             save(&uri, &preview.alice, &invalid),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
+        .await;
+    let unclosed = json!({"title":"Study","version":1,"pgn":"1. e4 (1. d4 *"});
+    preview
+        .api(
+            save(&uri, &preview.alice, &unclosed),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    let nested = json!({"title":"Variations","pgn":"1. e4 (1. d4 (1. c4) d5) e5 *"});
+    preview
+        .api(save(LIST, &preview.alice, &nested), StatusCode::OK)
         .await;
     let valid = json!({"title":"Study","version":1,"pgn":"[Event \"*\"]\n\n1. e4 {1-0 or 0-1?} *"});
     preview

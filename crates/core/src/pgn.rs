@@ -98,10 +98,12 @@ fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io:
         let end = |reader| trail.borrow().end_before(place(reader));
         match reader.read_game(&mut collector) {
             Ok(Some(())) => {
-                if matches!(input, Input::Single) && collector.after_result {
+                if matches!(input, Input::Single)
+                    && (collector.result.is_none() || collector.invalid_ending)
+                {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "moves or another result after the game ended",
+                        "expected one complete game with a final result on the main line",
                     ));
                 }
                 collector.finish(Some(end(&reader)?));
@@ -384,7 +386,7 @@ struct Collector<F> {
     phase: Phase,
     problem: Option<Problem>,
     result: Option<Outcome>,
-    after_result: bool,
+    invalid_ending: bool,
     comment: Vec<u8>,
     start: Start,
 }
@@ -417,7 +419,7 @@ impl<F: FnMut(Entry)> Collector<F> {
             phase: Phase::default(),
             problem: None,
             result: None,
-            after_result: false,
+            invalid_ending: false,
             comment: Vec::new(),
             start: Start::Unset,
         }
@@ -562,7 +564,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn san(&mut self, _movetext: &mut (), san_plus: SanPlus) -> ControlFlow<()> {
-        self.after_result |= self.result.is_some();
+        self.invalid_ending |= self.result.is_some();
         let Some(builder) = self.unfrozen_builder() else {
             return ControlFlow::Continue(());
         };
@@ -607,6 +609,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn begin_variation(&mut self, _movetext: &mut ()) -> ControlFlow<(), Skip> {
+        self.invalid_ending |= self.result.is_some();
         let Some(builder) = self.unfrozen_builder() else {
             return ControlFlow::Continue(Skip(true));
         };
@@ -622,14 +625,18 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn end_variation(&mut self, _movetext: &mut ()) -> ControlFlow<()> {
-        if let Some(builder) = self.unfrozen_builder() {
-            builder.end_variation();
+        if let Phase::Moves(builder) = &mut self.phase {
+            self.invalid_ending |= !builder.in_variation();
+            if self.problem.is_none() {
+                builder.end_variation();
+            }
         }
         ControlFlow::Continue(())
     }
 
     fn outcome(&mut self, _movetext: &mut (), outcome: Outcome) -> ControlFlow<()> {
-        self.after_result |= self.result.is_some();
+        self.invalid_ending |= self.result.is_some()
+            || matches!(&self.phase, Phase::Moves(builder) if builder.in_variation());
         self.result = Some(outcome);
         ControlFlow::Continue(())
     }
