@@ -663,9 +663,12 @@ impl EngineOption {
         if !option.eq_ignore_ascii_case("option") || !name.eq_ignore_ascii_case("name") {
             return None;
         }
-        let marker = rest
-            .iter()
-            .position(|word| word.eq_ignore_ascii_case("type"))?;
+        let marker = rest.windows(2).position(|pair| {
+            pair[0].eq_ignore_ascii_case("type")
+                && ["spin", "check", "string", "combo", "button"]
+                    .iter()
+                    .any(|kind| pair[1].eq_ignore_ascii_case(kind))
+        })?;
         let (name, fields) = rest.split_at(marker);
         if name.is_empty() || name.iter().any(|word| word.eq_ignore_ascii_case("value")) {
             return None;
