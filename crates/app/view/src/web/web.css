@@ -98,7 +98,6 @@ nav button,
 .bar,
 .actions,
 .login span,
-.count,
 .analysisRow {
   display: flex;
   align-items: center;
@@ -355,7 +354,6 @@ nav button[aria-pressed="true"] {
   overflow: auto;
   scrollbar-width: thin;
 }
-.moveRow,
 .gameRow,
 .analysisRow {
   width: 100%;
@@ -366,7 +364,6 @@ nav button[aria-pressed="true"] {
   text-align: left;
 }
 
-.moveRow,
 .gameRow {
   display: grid;
   align-items: center;
@@ -384,34 +381,12 @@ nav button[aria-pressed="true"] {
   color: var(--muted);
 }
 
-.moveRow {
-  grid-template-columns: 5em minmax(0, 1.65fr) repeat(3, minmax(0, 1fr));
-  text-align: right;
-}
-
-.moveRow :first-child {
-  text-align: left;
-}
-.moveRow strong,
 .notice button {
   color: var(--accent);
 }
-.count,
 .analysisRow {
   justify-content: space-between;
 }
-.track {
-  flex: 1;
-  background: var(--analysis-line);
-  border-radius: var(--tab-dot-size);
-}
-.track > :only-child {
-  display: block;
-  height: var(--tab-dot-size);
-  background: var(--accent);
-  border-radius: inherit;
-}
-
 .columns {
   position: sticky;
   top: 0;
@@ -549,16 +524,8 @@ pre {
   .gameRow :nth-child(n + 4) {
     font-size: var(--analysis-subtitle-size);
   }
-  .gameRow.columns :nth-child(n + 4),
-  .track {
+  .gameRow.columns :nth-child(n + 4) {
     display: none;
-  }
-  .count {
-    justify-content: flex-end;
-  }
-  .moveRow {
-    grid-template-columns: minmax(0, 1fr) repeat(4, minmax(0, 1.15fr));
-    gap: var(--tab-strip-gap);
   }
 }
 
@@ -646,9 +613,6 @@ pre {
   .source svg,
   .history svg {
     display: none;
-  }
-  .moveRow:not(.columns) {
-    font-size: var(--analysis-subtitle-size);
   }
   .match {
     font-size: var(--analysis-subtitle-size);

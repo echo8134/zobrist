@@ -8,6 +8,7 @@ use std::path::Path;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use clap::Parser;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shakmaty::{Chess, Outcome};
@@ -18,8 +19,19 @@ use zobrist_store::DatabaseWriter;
 
 use crate::reports::Reports;
 
+fn arguments(config: &Path, options: &[&str]) -> crate::Arguments {
+    crate::Arguments::try_parse_from(
+        ["zobrist-server", "--config", config.to_str().unwrap()]
+            .into_iter()
+            .chain(options.iter().copied()),
+    )
+    .unwrap()
+}
+
 fn router(config: &Path, web: Option<&Path>) -> Result<Router, Box<dyn std::error::Error>> {
-    crate::router(config, web, Reports::default(), 8134, workos::exchange)
+    let mut settings = arguments(config, &["--port", "8134"]);
+    settings.web = web.map(Path::to_owned);
+    crate::router(&settings, Reports::default(), workos::exchange)
 }
 
 const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -387,4 +399,149 @@ async fn only_the_index_and_built_assets_are_public() {
     let request = Request::get("/api/me").body(Body::empty()).unwrap();
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn the_listener_accepts_only_an_ip_and_a_bare_https_origin() {
+    let parse = |options: &[&str]| {
+        crate::Arguments::try_parse_from(
+            [
+                "zobrist-server",
+                "--config",
+                "config.json",
+                "--port",
+                "8135",
+            ]
+            .into_iter()
+            .chain(options.iter().copied()),
+        )
+    };
+    assert!(parse(&[]).is_ok());
+    assert!(parse(&["--bind", "127.0.0.1"]).is_ok());
+    assert!(parse(&["--bind", "localhost"]).is_err());
+    for origin in [
+        "https://chess.example",
+        "https://chess.example:443",
+        "https://chess.example:8443/",
+        "https://[::1]:8443",
+    ] {
+        assert!(
+            parse(&["--bind", "0.0.0.0", "--public-origin", origin]).is_ok(),
+            "{origin}"
+        );
+    }
+    for origin in [
+        "chess.example",
+        "http://chess.example",
+        "https://",
+        "https:chess.example",
+        "https://user@chess.example",
+        "https://@chess.example",
+        "https://chess.example:",
+        "https://chess.example:0",
+        "https://chess.example:65536",
+        "https://*.example",
+        "https://chess.example/path",
+        "https://chess.example/..",
+        "https://chess.example//",
+        "https://chess.example/?",
+        "https://chess.example#",
+        "https://chess.example\\",
+    ] {
+        assert!(parse(&["--public-origin", origin]).is_err(), "{origin}");
+    }
+}
+
+#[test]
+fn a_different_listener_address_requires_an_explicit_https_origin() {
+    let directory = tempfile::tempdir().unwrap();
+    library(directory.path());
+    let path = directory.path().join("config.json");
+    let local = arguments(&path, &["--port", "8135"]);
+    assert_eq!(local.bind.to_string(), "127.0.0.1");
+    assert!(crate::router(&local, Reports::default(), workos::exchange).is_ok());
+    for address in ["0.0.0.0", "127.0.0.2", "::1"] {
+        let options = arguments(&path, &["--port", "8135", "--bind", address]);
+        assert!(crate::router(&options, Reports::default(), workos::exchange).is_err());
+    }
+}
+
+#[tokio::test]
+async fn the_public_origin_protects_the_web_client_and_bearer_api_without_workos() {
+    let mut preview = Preview::new();
+    let root = preview.directory.path();
+    fs::write(root.join("web.html"), "Zobrist Web").unwrap();
+    let options = arguments(
+        &root.join("config.json"),
+        &[
+            "--port",
+            "8135",
+            "--public-origin",
+            "https://chess.example:443",
+            "--web",
+            root.to_str().unwrap(),
+        ],
+    );
+    preview.app = crate::router(&options, Reports::default(), workos::exchange).unwrap();
+    for path in ["/", "/auth/session", "/api/me"] {
+        let request = || {
+            Request::get(path)
+                .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+                .header("X-Forwarded-Host", "chess.example")
+        };
+        for bad in [
+            request(),
+            request().header(header::HOST, "other.example"),
+            request().header(header::HOST, "chess.example:8135"),
+            request()
+                .header(header::HOST, "chess.example")
+                .header(header::HOST, "chess.example"),
+            request()
+                .header(header::HOST, "chess.example")
+                .header(header::ORIGIN, "null"),
+            request()
+                .header(header::HOST, "chess.example")
+                .header(header::ORIGIN, "http://chess.example"),
+        ] {
+            let response = preview
+                .app
+                .clone()
+                .oneshot(bad.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        }
+        let good = request()
+            .header(header::HOST, "chess.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            preview.app.clone().oneshot(good).await.unwrap().status(),
+            StatusCode::OK
+        );
+    }
+    let save = || {
+        Request::post("/api/analyses")
+            .header(header::HOST, "chess.example:443")
+            .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+            .header(header::CONTENT_TYPE, "application/json")
+    };
+    let data = || Body::from(r#"{"title":"Test","pgn":"1. c4 *"}"#);
+    preview
+        .api(save().body(data()).unwrap(), StatusCode::FORBIDDEN)
+        .await;
+    preview
+        .api(
+            save()
+                .header(header::ORIGIN, "https://other.example")
+                .body(data())
+                .unwrap(),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    let valid = save()
+        .header(header::ORIGIN, "https://chess.example")
+        .body(data())
+        .unwrap();
+    assert_eq!(preview.api(valid, StatusCode::OK).await["version"], 1);
 }

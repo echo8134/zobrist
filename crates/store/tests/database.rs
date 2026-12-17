@@ -1040,6 +1040,42 @@ fn closing_abandons_a_completed_import_while_its_catalog_lock_is_held() -> io::R
 }
 
 #[test]
+fn a_cancelled_import_keeps_the_database_published_by_a_retry_at_the_same_path() {
+    let directory = Directory::new("import-retry").unwrap();
+    let first = directory.0.join("first.pgn");
+    let second = directory.0.join("second.pgn");
+    let destination = directory.0.join("games.zobrist");
+    fs::write(&first, "[White \"Ada\"]\n\n1. e4 *").unwrap();
+    fs::write(&second, "[White \"Ben\"]\n\n1. d4 *").unwrap();
+
+    let task = PendingWrite::default();
+    let mut published = Vec::new();
+    let result = import_pgn_for_task(
+        &first,
+        None,
+        &destination,
+        &task,
+        |_| Ok(()),
+        || {
+            assert!(task.try_abandon());
+            task.finish_abandoning();
+            import_pgn(&second, &destination, |_| Ok(())).unwrap();
+            published = fs::read(&destination).unwrap();
+        },
+    );
+    task.finish();
+
+    assert!(
+        matches!(result, Err(ImportError::Create(error)) if error.kind() == io::ErrorKind::Interrupted)
+    );
+    assert_eq!(fs::read(&destination).unwrap(), published);
+    let games = read(&destination).unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].tag("White"), Some("Ben"));
+    assert_eq!(directory.0.read_dir().unwrap().count(), 3);
+}
+
+#[test]
 fn another_writer_cannot_replace_a_file_even_if_it_won_the_race_to_start() {
     let directory = Directory::new("existing").unwrap();
     let path = directory.0.join("games");

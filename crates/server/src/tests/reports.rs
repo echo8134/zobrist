@@ -7,20 +7,21 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
-use super::Preview;
+use super::{Preview, arguments};
 use crate::reports::Reports;
 
 #[tokio::test]
 async fn web_error_route_preserves_json_method_errors() {
     let mut preview = Preview::new();
     preview.app = crate::router(
-        &preview.directory.path().join("config.json"),
-        None,
+        &arguments(
+            &preview.directory.path().join("config.json"),
+            &["--port", "8134"],
+        ),
         Reports {
             web: Some(Arc::new(Sink::default())),
             server: None,
         },
-        8134,
         super::workos::exchange,
     )
     .unwrap();
@@ -70,7 +71,12 @@ async fn error_reports_contain_only_the_fixed_event_fields() {
         web: Some(web.clone()),
         server: Some(server.clone()),
     };
-    preview.app = crate::router(&path, None, reports, 8134, super::workos::exchange).unwrap();
+    preview.app = crate::router(
+        &arguments(&path, &["--port", "8134"]),
+        reports,
+        super::workos::exchange,
+    )
+    .unwrap();
     preview
         .api(report("invalid", r#""script""#), StatusCode::UNAUTHORIZED)
         .await;

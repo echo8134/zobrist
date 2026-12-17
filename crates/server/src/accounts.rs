@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zobrist_store::Database;
 
+use crate::origin::Origin;
 use crate::workos::{NONCE, WorkOs};
 
 #[derive(Deserialize)]
@@ -82,7 +83,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl Accounts {
-    pub(super) fn load(path: &Path) -> Result<Self, Box<dyn Error>> {
+    pub(super) fn load(path: &Path, origin: Origin) -> Result<Self, Box<dyn Error>> {
         let config: Config = serde_json::from_slice(&fs::read(path)?)?;
         let directory = path.parent().ok_or("Missing configuration directory.")?;
         let mut library = HashMap::new();
@@ -140,6 +141,7 @@ impl Accounts {
             Some(Arc::new(WorkOs::new(
                 settings.client_id,
                 grants(settings.collections)?,
+                origin,
             )))
         } else {
             None

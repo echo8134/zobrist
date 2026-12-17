@@ -10,6 +10,11 @@ use std::{
 
 use zobrist_engine::{Engine, EngineOption, LineCount, Position, engine_options, validate_options};
 
+// On Unix, another test forking as we write its sibling's script can inherit the
+// writable descriptor until exec and make the script temporarily unexecutable.
+#[cfg(unix)]
+static SCRIPT_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn fixture(label: &str) -> io::Result<(PathBuf, PathBuf)> {
     let directory = env::temp_dir().join(format!("zobrist-uci-{label}-{}", process::id()));
     fs::create_dir_all(&directory)?;
@@ -18,6 +23,9 @@ fn fixture(label: &str) -> io::Result<(PathBuf, PathBuf)> {
         "option name Threads type spin default 1 min 1 max 32",
         "option name Show Analysis type check default false",
         "option name Style type combo default Normal var Normal var Very Aggressive",
+        "option name Book Type type combo default Small var Small var Large",
+        "option name Book Mode type combo default Small var Small var Large",
+        "option name Book Type Label type string default Book type combo",
         "option name Debug Log File type string default <empty>",
         "option name Eval File type string default Network Files/default.nnue",
         "option name Skill Level type spin default 0 min -5 max 20",
@@ -81,10 +89,54 @@ done
     Ok((directory, program))
 }
 
+fn discover(label: &str) -> io::Result<(PathBuf, Vec<EngineOption>)> {
+    #[cfg(unix)]
+    let _starting = SCRIPT_START
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (directory, program) = fixture(label)?;
+    Ok((directory, engine_options(&program)?))
+}
+
+#[test]
+fn discovery_preserves_type_in_option_names_and_defaults() -> io::Result<()> {
+    let (directory, options) = discover("type")?;
+    let option = |name| options.iter().find(|item| item.name == name);
+    for name in ["Book Mode", "Book Type"] {
+        assert_eq!(
+            option(name),
+            Some(&EngineOption {
+                name: name.into(),
+                kind: "combo".into(),
+                initial: "Small".into(),
+                min: None,
+                max: None,
+                choices: vec!["Small".into(), "Large".into()],
+                managed: None,
+            })
+        );
+    }
+    assert_eq!(
+        option("Book Type Label").unwrap().initial,
+        "Book type combo"
+    );
+    let edit = |value: &str| {
+        validate_options(
+            &options,
+            &BTreeMap::from([("Book Type".into(), value.into())]),
+        )
+    };
+    edit("Large")?;
+    assert_eq!(
+        edit("Medium").unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    fs::remove_dir_all(directory)
+}
+
 #[test]
 fn discovery_describes_the_advertised_controls_and_rejects_bad_edits() -> io::Result<()> {
-    let (directory, program) = fixture("discover")?;
-    let options = engine_options(&program)?;
+    let (directory, options) = discover("discover")?;
     assert_eq!(
         options[0],
         EngineOption {
@@ -188,6 +240,10 @@ fn discovery_describes_the_advertised_controls_and_rejects_bad_edits() -> io::Re
 #[test]
 fn analysis_applies_only_valid_overrides_before_ready_and_keeps_multipv_on_the_board()
 -> io::Result<()> {
+    #[cfg(unix)]
+    let starting = SCRIPT_START
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (directory, program) = fixture("options")?;
     let engine = Engine::start_with_options(
         &program,
@@ -203,6 +259,7 @@ fn analysis_applies_only_valid_overrides_before_ready_and_keeps_multipv_on_the_b
             ("Debug Log File".into(), "my folder/log.txt".into()),
             ("Show Analysis".into(), "true".into()),
             ("Style".into(), "Very Aggressive".into()),
+            ("Book Type".into(), "Large".into()),
             ("Skill Level".into(), "0".into()),
             ("Eval File".into(), "log\nquit".into()),
             ("Old Setting".into(), "1".into()),
@@ -214,6 +271,8 @@ fn analysis_applies_only_valid_overrides_before_ready_and_keeps_multipv_on_the_b
             ("Ponder".into(), "true".into()),
         ]),
     )?;
+    #[cfg(unix)]
+    drop(starting);
     let deadline = Instant::now() + Duration::from_secs(8);
     while engine.snapshot().unwrap().lines.is_empty() {
         assert!(Instant::now() < deadline);
@@ -226,6 +285,7 @@ fn analysis_applies_only_valid_overrides_before_ready_and_keeps_multipv_on_the_b
             .collect::<Vec<_>>(),
         [
             "uci",
+            "setoption name Book Type value Large",
             "setoption name Debug Log File value my folder/log.txt",
             "setoption name Hash value 128",
             "setoption name Show Analysis value true",
