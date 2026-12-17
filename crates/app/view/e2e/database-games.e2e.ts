@@ -374,7 +374,7 @@ describe("games in a collection", () => {
       await expect(
         matrix.$('button[aria-label="Other, e4, 1 game"]'),
       ).toHaveText("1");
-      await matrix.$("button=Other").click();
+      await matrix.$('button[aria-label="Show games from Other"]').click();
       await expect(
         pane.$$('table[aria-label="Matching games"] tbody tr'),
       ).toBeElementsArrayOfSize(4);
@@ -495,17 +495,46 @@ describe("games in a collection", () => {
       await expect(rows.$$("tbody tr")).toBeElementsArrayOfSize(4);
       await expect(rows.$$("button=Browse")).toBeElementsArrayOfSize(4);
       await expect(rows.$$("button=Other")).toBeElementsArrayOfSize(2);
-      await matrix.$("button=Other").click();
+      await matrix.$('button[aria-label="Show games from Other"]').click();
       await expect(rows.$$("tbody tr")).toBeElementsArrayOfSize(2);
       await pane.$('button[aria-label="Single database"]').click();
       await expect(
         board.$('select[aria-label="Reference database"]'),
       ).toHaveValue(other);
       await expect(board.$("caption")).toHaveText(/2 games with a next move/);
-      await board
-        .$('button[aria-label="Compare databases in this tile"]')
-        .click();
+      const back = board.$('button[aria-label="Back to comparison"]');
+      await back.click();
       await expect(filter).toHaveText("2025–2025");
+      const move = matrix.$('button[aria-label="Other, d4, 1 game"]');
+      await move.click();
+      await expect(rows.$$("tbody tr")).toBeElementsArrayOfSize(1);
+      await matrix.$("button=Browse").click();
+      await expect(
+        board.$('select[aria-label="Reference database"]'),
+      ).toHaveValue(browse);
+      await expect(board.$("caption")).toHaveText(/4 games with a next move/);
+      await back.click();
+      await expect(move).toHaveAttribute("aria-pressed", "true");
+      await matrix.$("button=Other").click();
+      const single = board.$('section[aria-label="Databases"]');
+      await expect(single.$("button=Games")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(single.$("span=Cora - Ada")).toBeDisplayed();
+      await expect(single.$$("tbody tr")).toBeElementsArrayOfSize(1);
+      await single.$("button=Moves").click();
+      await expect(single.$("caption")).toHaveText(/2 games with a next move/);
+      await back.click();
+      await expect(move).toHaveAttribute("aria-pressed", "true");
+      await expect(filter).toHaveText("2025–2025");
+      await expect(
+        matrix.$('button[aria-label="Filter Browse by year"]'),
+      ).toHaveText("All years");
+      await expect(rows.$$("tbody tr")).toBeElementsArrayOfSize(1);
+      await expect(rows.$("tbody td:nth-child(3)")).toHaveText("d4");
+      await pane.$('button[aria-label="Clear move filter"]').click();
+      await expect(rows.$$("tbody tr")).toBeElementsArrayOfSize(4);
       await filter.click();
       await form.$("button=All years").click();
       await expect(filter).toHaveText("All years");

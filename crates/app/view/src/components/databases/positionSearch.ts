@@ -11,6 +11,10 @@ const searches = new WeakMap<object, ReturnType<typeof newSearch>>();
 export type Years = Pick<DatabasePositionQuery, "since" | "until">;
 const allYears: Years = {};
 
+type MoveFilter = Pick<DatabasePositionQuery, "game" | "revision" | "path"> & {
+  san: string;
+};
+
 export function positionSearch(face: object) {
   let search = searches.get(face);
   if (!search) {
@@ -24,6 +28,7 @@ function newSearch() {
   let path: string | undefined;
   let compared: string[] | undefined;
   let previous: string[] | undefined;
+  let move: MoveFilter | undefined;
   let ranges: ReadonlyMap<string | undefined, Years> = new Map();
   let sourcesRequested = false;
   const listeners = new Set<() => void>();
@@ -33,6 +38,7 @@ function newSearch() {
   }
   function setRanges(next: typeof ranges) {
     if (ranges === next) return;
+    if (move && next.get(move.path) !== ranges.get(move.path)) move = undefined;
     ranges = next;
     for (const notify of listeners) notify();
   }
@@ -89,6 +95,17 @@ function newSearch() {
       sourcesRequested = next;
       for (const notify of listeners) notify();
     },
+    moveAt(game: number, revision: number) {
+      return move?.game === game && move.revision === revision
+        ? move
+        : undefined;
+    },
+    filterMove(next: MoveFilter | undefined) {
+      move = next;
+      if (next) path = next.path;
+      for (const notify of listeners) notify();
+    },
+    previousComparison: () => previous,
     comparing: () => compared,
     compare(next: string[] | undefined) {
       if (next === compared) return;
@@ -100,6 +117,7 @@ function newSearch() {
         next?.length === 0 && path && previous?.includes(path)
           ? previous
           : next;
+      if (move && compared && !compared.includes(move.path)) move = undefined;
       for (const notify of listeners) notify();
     },
     years,

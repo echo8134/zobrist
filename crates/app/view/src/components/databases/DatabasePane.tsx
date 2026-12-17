@@ -1,4 +1,4 @@
-import { BookOpen, Columns2, Database, List } from "lucide-react";
+import { BookOpen, ChevronLeft, Columns2, Database, List } from "lucide-react";
 import { use, useEffect, useState, useSyncExternalStore } from "react";
 import {
   type App,
@@ -114,13 +114,19 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
     subscribe,
     compare,
     comparing,
+    previousComparison,
+    moveAt,
     years,
     filterYears,
   } = positionSearch(face);
   const range = useSyncExternalStore(subscribe, years);
   const paths = useSyncExternalStore(subscribe, comparing);
   const path = useSyncExternalStore(subscribe, selected);
-  const [tab, setTab] = useState<Tab>("Moves");
+  const previous = useSyncExternalStore(subscribe, previousComparison);
+  const move = useSyncExternalStore(subscribe, () =>
+    moveAt(game.id, game.picture.revision),
+  );
+  const [chosenTab, setTab] = useState<Tab>();
   const source = entries?.find((entry) => entry.path === path) ?? entries?.[0];
   useEffect(() => {
     if (entries) select(source?.path);
@@ -139,6 +145,7 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
     );
   }
   if (paths) {
+    if (chosenTab) setTab(undefined);
     return (
       <Comparison
         game={game}
@@ -146,6 +153,7 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
         entries={entries}
         paths={paths}
         reference={source.path}
+        selection={move}
       />
     );
   }
@@ -153,6 +161,8 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
     id,
     picture: { revision },
   } = game;
+  const san = move?.path === source.path ? move.san : null;
+  const tab = chosenTab ?? (san ? "Games" : "Moves");
   return (
     <section className={panel} aria-label="Databases">
       <div className={heading}>
@@ -194,15 +204,28 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
             range={range}
             apply={(next) => filterYears(next, [source.path])}
           />
-          <button
-            type="button"
-            onClick={() => compare([])}
-            aria-label="Compare databases in this tile"
-            title="Compare collections at this position"
-          >
-            <Columns2 size={15} aria-hidden="true" />
-            <span>Compare</span>
-          </button>
+          {previous && entries.some(({ path }) => previous.includes(path)) && (
+            <button
+              type="button"
+              onClick={() => compare(previous)}
+              aria-label="Back to comparison"
+              title="Back to comparison"
+            >
+              <ChevronLeft size={15} aria-hidden="true" />
+              <span>Back to Compare</span>
+            </button>
+          )}
+          {!previous?.includes(source.path) && (
+            <button
+              type="button"
+              onClick={() => compare([])}
+              aria-label="Compare databases in this tile"
+              title="Compare collections at this position"
+            >
+              <Columns2 size={15} aria-hidden="true" />
+              <span>Compare</span>
+            </button>
+          )}
         </div>
       </div>
       <div className={content} data-list={tab === "Games"}>
@@ -234,7 +257,7 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
         )}
         <Results
           key={JSON.stringify([id, revision, source.path, range])}
-          position={{ game: id, revision, path: source.path, ...range }}
+          position={{ game: id, revision, path: source.path, san, ...range }}
           game={game}
           search={search}
           tab={tab}
@@ -247,7 +270,8 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
 }
 
 type Props = {
-  position: Pick<DatabasePositionQuery, "game" | "revision" | "path"> & Years;
+  position: Pick<DatabasePositionQuery, "game" | "revision" | "path" | "san"> &
+    Years;
   game: Game;
   search: ReturnType<typeof positionSearch>["search"];
   tab: Tab;
@@ -260,7 +284,6 @@ function Results({ position, game, search, tab, showGames, onOpened }: Props) {
   const [query, setQuery] = useState<DatabasePositionQuery>({
     ...position,
     page: 1,
-    san: null,
   });
   const [answer, setAnswer] = useState<
     DatabasePositionAnswer | { type: "Pending" }

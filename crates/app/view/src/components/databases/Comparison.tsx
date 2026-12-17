@@ -65,6 +65,7 @@ const {
   boardOnly,
   pageButtons,
   heading,
+  columnTitle,
 } = styles;
 
 type Props = {
@@ -73,15 +74,24 @@ type Props = {
   entries: DatabaseEntry[];
   paths: string[];
   reference: string;
+  selection: { path: string; san: string } | undefined;
 };
 
 const columns = ["Next", "Result", "Date", "Event", "Sources"] as const;
 type Column = (typeof columns)[number];
 
-export function Comparison({ game, app, entries, paths, reference }: Props) {
+export function Comparison({
+  game,
+  app,
+  entries,
+  paths,
+  reference,
+  selection: selectedMove,
+}: Props) {
   const face = use(FaceIdentity);
   const {
     select,
+    filterMove,
     compare,
     lookup,
     subscribe,
@@ -112,6 +122,10 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
           .filter((entry) => entry.path !== reference)
           .map((entry) => entry.path),
       ].slice(0, 2);
+  const selection =
+    selectedMove && selected.includes(selectedMove.path)
+      ? selectedMove
+      : undefined;
   const collection = selected.find((path) => path === detail);
   const names = new Map(
     entries.map(({ path, name }) => [
@@ -201,7 +215,6 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
     sourceYears,
   ]);
   const [position, setPosition] = useState(positionKey);
-  const [selection, setSelection] = useState<{ path: string; san: string }>();
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
   const [picked, setPicked] = useState(false);
@@ -214,7 +227,6 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
   const [busy, setBusy] = useState(false);
   if (position !== positionKey) {
     setPosition(positionKey);
-    setSelection(undefined);
     setPage(1);
     setPicked(false);
     setFailure("");
@@ -244,6 +256,10 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
     return lookup(query, (value) => setAnswer({ key, value }));
   }, [key, lookup, all]);
 
+  function showSingle(path = source) {
+    if (path) select(path);
+    compare(undefined);
+  }
   function choose(path?: string) {
     if (path || selection) select(path ?? selection?.path);
     setPage(1);
@@ -254,10 +270,11 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
     setExpanded(false);
   }
   function filterGames(next?: { path: string; san: string }) {
-    if (next) select(next.path);
     setPage(1);
     setFailure("");
-    setSelection(next);
+    filterMove(
+      next && { game: game.id, revision: game.picture.revision, ...next },
+    );
     setPicked(!!next);
   }
   async function open(
@@ -489,7 +506,7 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
           className={single}
           aria-label="Single database"
           title="Switch to single database"
-          onClick={() => compare(undefined)}
+          onClick={() => showSingle()}
         >
           <Database aria-hidden="true" />
           <span>Single</span>
@@ -517,14 +534,24 @@ export function Comparison({ game, app, entries, paths, reference }: Props) {
                                 : undefined
                             }
                           >
-                            <button
-                              type="button"
-                              className={heading}
-                              title={path}
-                              onClick={() => choose(path)}
-                            >
-                              {names.get(path)}
-                            </button>
+                            <div className={columnTitle}>
+                              <button
+                                type="button"
+                                className={heading}
+                                title={`Open in Single · ${path}`}
+                                onClick={() => showSingle(path)}
+                              >
+                                {names.get(path)}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Show games from ${names.get(path)}`}
+                                title={`Show games from ${names.get(path)}`}
+                                onClick={() => choose(path)}
+                              >
+                                <BookOpen aria-hidden="true" />
+                              </button>
+                            </div>
                             <YearFilter
                               column={names.get(path) ?? path}
                               range={sourceYears[path] ?? {}}

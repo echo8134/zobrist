@@ -260,10 +260,22 @@
   width: 100%;
   gap: 0;
 }
+.columnTitle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tab-strip-gap);
+}
+.matrix .columnTitle button {
+  width: auto;
+  min-height: var(--close-button-size);
+}
+.matrix .columnTitle button:last-child {
+  min-width: var(--close-button-size);
+}
 .matrix th .heading {
   display: block;
   max-width: var(--tab-width);
-  margin: 0 auto;
   color: var(--text-color);
   overflow: hidden;
   text-overflow: ellipsis;

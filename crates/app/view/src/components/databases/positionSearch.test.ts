@@ -182,6 +182,27 @@ test("returning to one source chooses a visible reference and restores the compa
   expect(view.comparing()).toEqual([]);
 });
 
+test("a comparison move is local to the board position, its source and its years", () => {
+  const view = positionSearch({});
+  view.compare(comparison.paths);
+  const move = { game: 1, revision: 2, path: "Two.zobrist", san: "Nf3" };
+  view.filterMove(move);
+  view.compare(undefined);
+  expect(view.moveAt(1, 2)).toEqual(move);
+  expect(view.moveAt(1, 3)).toBeUndefined();
+  expect(view.moveAt(2, 2)).toBeUndefined();
+  expect(positionSearch({}).moveAt(1, 2)).toBeUndefined();
+  view.filterYears({ since: 2010 }, ["One.zobrist"]);
+  expect(view.moveAt(1, 2)).toEqual(move);
+  view.filterYears({ since: 2025 }, ["Two.zobrist"]);
+  view.compare([]);
+  expect(view.moveAt(1, 2)).toBeUndefined();
+
+  view.filterMove(move);
+  view.compare(["One.zobrist"]);
+  expect(view.moveAt(1, 2)).toBeUndefined();
+});
+
 test("year filters follow a tile when it changes modes, never another tile", () => {
   const search = positionSearch({});
   search.filterYears({ since: 2020, until: 2025 });
