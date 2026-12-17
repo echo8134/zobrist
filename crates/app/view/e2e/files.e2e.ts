@@ -11,11 +11,17 @@ import {
   writeSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createZipArchiveSync, ZipEntry } from "node:zlib";
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool } from "./board";
-import { pick } from "./file-picker";
-import { exportOrigin, exportPaths, replyWithPlayerGames } from "./game-export";
-import { documentTab } from "./library";
+import { openFile, pick } from "./file-picker";
+import {
+  exportOrigin,
+  exportPaths,
+  replyWith,
+  replyWithPlayerGames,
+} from "./game-export";
+import { documentTab, filesAction, showFiles } from "./library";
 import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -97,6 +103,41 @@ async function openHeldBack(path: string) {
     writeSync(pipe, '[White "Late"]\n\n1. e4 *\n');
     closeSync(pipe);
   };
+}
+
+async function submitAndWait(
+  type: "OpenGameLink" | "OpenPgnText",
+  submit: string,
+  whileOpening: () => Promise<void>,
+) {
+  await browser.execute(
+    `
+      const [type] = arguments;
+      const original = window.fetch;
+      const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+      delete window.releaseGame;
+      window.fetch = async function(input, options) {
+        if (String(input) === endpoint && typeof options?.body === "string" &&
+            JSON.parse(options.body).request.type === type) {
+          window.fetch = original;
+          const response = await original.call(window, input, options);
+          await new Promise(resolve => { window.releaseGame = resolve; });
+          return response;
+        }
+        return original.call(window, input, options);
+      };
+    `,
+    type,
+  );
+  await button(submit).click();
+  await browser.waitUntil(() =>
+    browser.execute<boolean, []>("return !!window.releaseGame"),
+  );
+  try {
+    await whileOpening();
+  } finally {
+    await browser.execute("window.releaseGame()");
+  }
 }
 
 describe("the PGN files page", () => {
@@ -646,6 +687,82 @@ describe("the PGN files page", () => {
 
     await documentTab(browser, `${work}/held.pgn`).click();
     await expect(rows()).toBeElementsArrayOfSize(1);
+    await browser.$("header").$("aria/Close New game").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
+  });
+
+  it("opens a late Lichess game behind the selected file and keeps the link", async () => {
+    await open(clean);
+    await showFiles(browser);
+    await replyWith(
+      200,
+      '[White "Aster"]\n[Black "Birch"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1\n',
+    );
+    const link = "https://lichess.org/Ab12Cd34";
+    await filesAction(browser, "Open", "Open Lichess link…");
+    await main().$("aria/Lichess game link").setValue(link);
+    await submitAndWait("OpenGameLink", "Open game link", async () => {
+      await documentTab(browser, clean).click();
+      await expect(pathLine(clean)).toBeDisplayed();
+    });
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await expect(documentTab(browser, clean)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await showFiles(browser);
+    await expect(main().$("aria/Lichess game link")).toHaveValue(link);
+    await main().$("aria/Close panel").click();
+    await browser.$("header").$("aria/Close Aster - Birch").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
+  });
+
+  it("keeps the ZIP choice and the submitted PGN draft when its board opens", async () => {
+    const path = `${work}/training.zip`;
+    writeFileSync(
+      path,
+      Buffer.concat([
+        ...createZipArchiveSync([
+          ZipEntry.createSync("One.pgn", Buffer.from("1. e4 *")),
+          ZipEntry.createSync("Two.pgn", Buffer.from("1. d4 *")),
+        ]),
+      ]),
+    );
+    await showFiles(browser);
+    await filesAction(browser, "Open", "Paste PGN…");
+    const text = "1. e4 c5 *";
+    await main().$("aria/PGN text").setValue(text);
+    const choice = () => main().$('input[value="Two.pgn"]');
+    await submitAndWait("OpenPgnText", "Open as new game", async () => {
+      await openFile(browser, { kind: "Zip", path });
+      await choice().click();
+    });
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await expect(choice()).toBeSelected();
+    await main().$("form:has(fieldset)").$("button=Cancel").click();
+    await expect(main().$("aria/PGN text")).toHaveValue(text);
+    await button("Cancel").click();
+    await browser.$("header").$("aria/Close New game").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
+  });
+
+  it("keeps search focused after returning to Files before a pasted game opens", async () => {
+    await open(clean);
+    await showFiles(browser);
+    await filesAction(browser, "Open", "Paste PGN…");
+    await main().$("aria/PGN text").setValue("1. d4 d5 *");
+    const search = () => main().$('input[aria-label="Search files"]');
+    await submitAndWait("OpenPgnText", "Open as new game", async () => {
+      await documentTab(browser, clean).click();
+      await expect(pathLine(clean)).toBeDisplayed();
+      await showFiles(browser);
+      await main().$('button[aria-label="Search files"]').click();
+      await expect(search()).toBeFocused();
+    });
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await expect(search()).toBeFocused();
+    await expect(main().$("aria/PGN text")).toHaveValue("1. d4 d5 *");
+    await button("Cancel").click();
     await browser.$("header").$("aria/Close New game").click();
     await expect(tabs()).toBeElementsArrayOfSize(0);
   });

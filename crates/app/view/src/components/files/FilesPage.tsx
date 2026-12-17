@@ -62,13 +62,13 @@ type Document = {
 };
 
 type Kept = {
-  fileCollection: FileCollection;
+  fileCollection: FileCollection | null;
   expanded: Map<string, CollectionEntry[]>;
   selectionError: string | null;
 };
 
 let kept: Kept = {
-  fileCollection: { type: "Ready", entries: [] },
+  fileCollection: null,
   expanded: new Map(),
   selectionError: null,
 };
@@ -472,7 +472,7 @@ export function FilesPage({
     if (active) void loadCollection();
   }, [active]);
   const visible =
-    fileCollection.type === "Ready"
+    fileCollection?.type === "Ready"
       ? collectionEntries(fileCollection.entries, expanded, fileFilter, order)
       : [];
   const files =
@@ -490,7 +490,7 @@ export function FilesPage({
           {selectionError}
         </p>
       )}
-      {fileCollection.type === "Unavailable" && (
+      {fileCollection?.type === "Unavailable" && (
         <div className={recovery}>
           <p className={`${line} ${refusal}`} role="status">
             {fileCollection.message}
@@ -546,8 +546,8 @@ export function FilesPage({
     ? renderFiles({
         open: () => void openPgnPath("Folder", app),
         create: () => void openPgnPath("New", app),
-        busy: recovering,
-        ready: fileCollection.type === "Ready" && !selectionError,
+        busy: recovering || fileCollection === null,
+        ready: fileCollection?.type === "Ready" && !selectionError,
         count: files.length + folders.length,
         content,
       })

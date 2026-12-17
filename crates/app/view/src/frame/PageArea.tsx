@@ -1,5 +1,12 @@
 import { ChevronRight, Link2, X } from "lucide-react";
-import { Suspense, use, useActionState, useRef, useState } from "react";
+import {
+  Suspense,
+  use,
+  useActionState,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { BoardSettingsForm } from "../board/BoardSettings";
 import { openSetup } from "../board/positionSetup";
 import { type Change, openTab, type Tab, tabName } from "../board/tabs";
@@ -48,13 +55,28 @@ type Props = {
   pages: readonly Listed[];
 };
 
-function GameLinkForm({
-  change,
-  close,
-}: Pick<Props, "change"> & { close: () => void }) {
+type FormProps = Pick<Props, "change"> & {
+  visible: boolean;
+  close: () => void;
+};
+
+// Returning to a hidden draft must not give an earlier submission focus again.
+function useForeground(visible: boolean) {
+  const foreground = useRef(false);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    return () => {
+      foreground.current = false;
+    };
+  }, [visible]);
+  return foreground;
+}
+
+function GameLinkForm({ change, close, visible }: FormProps) {
   const [link, setLink] = useState("");
-  const form = useRef<HTMLFormElement>(null);
+  const foreground = useForeground(visible);
   const [reason, submit, pending] = useActionState(async () => {
+    foreground.current = true;
     const { answer } = await ask({ type: "OpenGameLink", link });
     if (answer.type === "Refused") {
       return answer.reason;
@@ -63,22 +85,22 @@ function GameLinkForm({
       type: "openTab",
       game: answer.game,
       picture: answer.picture,
-      background: !form.current,
+      background: !foreground.current,
     });
-    if (form.current) close();
+    if (foreground.current) close();
     return undefined;
   }, undefined);
 
   return (
     <section className={linkForm} aria-label="Lichess">
       <h2>Lichess</h2>
-      <form ref={form} className={toolbar} action={submit}>
+      <form className={toolbar} action={submit}>
         <Link2 aria-hidden="true" />
         <input
           className={gameLink}
           type="text"
           inputMode="url"
-          ref={focusLink}
+          ref={focusField}
           aria-label="Lichess game link"
           placeholder="Paste a Lichess game link"
           autoComplete="off"
@@ -100,13 +122,11 @@ function GameLinkForm({
   );
 }
 
-function PasteForm({
-  change,
-  cancel,
-}: Pick<Props, "change"> & { cancel: () => void }) {
+function PasteForm({ change, close, visible }: FormProps) {
   const [text, setText] = useState("");
-  const form = useRef<HTMLFormElement>(null);
+  const foreground = useForeground(visible);
   const [refused, submit, pending] = useActionState(async () => {
+    foreground.current = true;
     const { opened } = await ask({ type: "OpenPgnText", text });
     if (opened === null) return true;
     change({
@@ -114,21 +134,19 @@ function PasteForm({
       game: opened.game,
       picture: opened.picture,
       openingProblem: opened.problem,
-      background: !form.current,
+      background: !foreground.current,
     });
-    if (form.current) cancel();
+    if (foreground.current) close();
     return false;
   }, false);
 
   return (
-    <form action={submit} className={pasteForm} ref={form}>
+    <form action={submit} className={pasteForm}>
       <textarea
         aria-label="PGN text"
         placeholder="Paste the game in PGN format"
         spellCheck={false}
-        ref={(field) => {
-          field?.focus();
-        }}
+        ref={focusField}
         value={text}
         disabled={pending}
         onChange={(event) => setText(event.target.value)}
@@ -146,7 +164,7 @@ function PasteForm({
           type="button"
           className={button}
           disabled={pending}
-          onClick={cancel}
+          onClick={close}
         >
           Cancel
         </button>
@@ -155,8 +173,8 @@ function PasteForm({
   );
 }
 
-function focusLink(input: HTMLInputElement | null) {
-  input?.focus();
+function focusField(field: HTMLElement | null) {
+  field?.focus();
 }
 
 const messages: Record<FileKind, string> = {
@@ -218,7 +236,11 @@ function FilesOverview({
                   {current && (
                     <div className={panel}>
                       {current === "paste" ? (
-                        <PasteForm change={change} cancel={close} />
+                        <PasteForm
+                          change={change}
+                          close={close}
+                          visible={active && !database.picker}
+                        />
                       ) : (
                         <>
                           <button
@@ -230,7 +252,11 @@ function FilesOverview({
                             <X aria-hidden="true" />
                           </button>
                           {current === "link" ? (
-                            <GameLinkForm change={change} close={close} />
+                            <GameLinkForm
+                              change={change}
+                              close={close}
+                              visible={active && !database.picker}
+                            />
                           ) : (
                             <RecentBoards
                               pages={pages}
