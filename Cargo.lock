@@ -5715,6 +5715,7 @@ dependencies = [
  "crc32fast",
  "ruzstd",
  "shakmaty",
+ "winapi-util",
  "zip",
  "zobrist-core",
 ]

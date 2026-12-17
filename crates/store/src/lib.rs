@@ -71,7 +71,9 @@ pub use pgn_history::{
     restore_pgn_state,
 };
 
-pub use compose::{AppendedGame, append_database_game, compose_collection};
+pub use compose::{
+    AppendedGame, append_database_game, append_database_game_excluding, compose_collection,
+};
 pub use query::{
     ComparisonGame, ComparisonMove, DatabaseMove, GameColumn, GameList, GameQuery,
     PositionComparison, PositionMatches, pgn_year,

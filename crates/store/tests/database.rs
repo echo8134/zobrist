@@ -120,6 +120,8 @@ fn append_database_game_keeps_both_versions_and_indexes_the_new_line() {
     assert_eq!(read(&path).unwrap(), [first, second]);
 
     let mut current = Database::open(&path).unwrap();
+    assert_eq!(current.file_identity().unwrap(), added.file_identity);
+    assert_ne!(previous.file_identity().unwrap(), added.file_identity);
     assert_eq!(matches(&mut current).total, 1);
     assert_eq!(matches(&mut current).rows[0].number, 2);
     assert_eq!(matches(&mut previous).total, 0);

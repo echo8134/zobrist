@@ -8,11 +8,37 @@ use zobrist_core::game::Game;
 
 use crate::{Database, DatabaseWriter, PendingWrite};
 
+impl Database {
+    /// Volume and file number of the snapshot, even after its path has been reused.
+    pub fn file_identity(&self) -> io::Result<[u64; 2]> {
+        let file = self
+            .file
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        file_identity(&file)
+    }
+}
+
+#[cfg(windows)]
+fn file_identity(file: &File) -> io::Result<[u64; 2]> {
+    let info = winapi_util::file::information(file)?;
+    Ok([info.volume_serial_number(), info.file_index()])
+}
+
+#[cfg(unix)]
+fn file_identity(file: &File) -> io::Result<[u64; 2]> {
+    use std::os::unix::fs::MetadataExt as _;
+    let info = file.metadata()?;
+    Ok([info.dev(), info.ino()])
+}
+
 /// A published append. A directory sync warning must never prompt a second append.
 #[derive(Debug)]
 pub struct AppendedGame {
     /// One-based number of the new game.
     pub number: u64,
+    /// The identity of the verified replacement before it became visible.
+    pub file_identity: [u64; 2],
     /// The new file is visible but the directory could not be flushed to disk.
     pub sync_error: Option<io::Error>,
 }
@@ -20,6 +46,15 @@ pub struct AppendedGame {
 /// Append one game to an existing collection and report publication and durability.
 /// Open databases remain snapshots. Reopen the path to see the new game and indexes.
 pub fn append_database_game(path: &Path, game: &Game) -> io::Result<AppendedGame> {
+    append_database_game_excluding(path, game, None)
+}
+
+/// As for [`append_database_game`], but never append to the original collection of a copy.
+pub fn append_database_game_excluding(
+    path: &Path,
+    game: &Game,
+    original_file: Option<[u64; 2]>,
+) -> io::Result<AppendedGame> {
     let path = std::path::absolute(path)?;
     if !fs::symlink_metadata(&path)?.is_file() {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -37,6 +72,13 @@ pub fn append_database_game(path: &Path, game: &Game) -> io::Result<AppendedGame
         options.share_mode(READ_AND_DELETE);
     }
     let source = options.open(&path)?;
+    if let Some(identity) = original_file
+        && identity == file_identity(&source)?
+    {
+        return Err(io::Error::other(
+            "Choose a different database to keep the source unchanged.",
+        ));
+    }
     let original = source.metadata()?;
     if original.permissions().readonly() {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -53,17 +95,19 @@ pub fn append_database_game(path: &Path, game: &Game) -> io::Result<AppendedGame
     let prepared = writer.prepare_segment(&task)?;
     fs::set_permissions(&prepared, original.permissions())?;
 
-    verify_append(&path, &prepared, number, game)?;
+    let file_identity = verify_append(&path, &prepared, number, game)?;
     publish_append(&path, &prepared, &source, &original)?;
     drop(writer);
     Ok(AppendedGame {
         number,
+        file_identity,
         sync_error: parent.sync_all().err(),
     })
 }
 
-fn verify_append(path: &Path, prepared: &Path, number: u64, game: &Game) -> io::Result<()> {
+fn verify_append(path: &Path, prepared: &Path, number: u64, game: &Game) -> io::Result<[u64; 2]> {
     let mut result = Database::open(prepared).map_err(io::Error::other)?;
+    let identity = result.file_identity()?;
     let mut current = Database::open(path).map_err(io::Error::other)?;
     if result.game_count() != number || current.game_count() + 1 != number {
         return Err(changed_collection());
@@ -81,7 +125,7 @@ fn verify_append(path: &Path, prepared: &Path, number: u64, game: &Game) -> io::
             "The new game did not read back unchanged.",
         ));
     }
-    Ok(())
+    Ok(identity)
 }
 
 fn publish_append(

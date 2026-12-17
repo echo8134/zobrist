@@ -61,6 +61,8 @@ pub(super) struct OriginalGame(#[serde(with = "super::session::game_pgn")] Game)
 pub(super) struct DatabaseSource {
     pub(super) path: PathBuf,
     pub(super) resolved: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<[u64; 2]>,
 }
 
 impl DatabaseSource {
@@ -86,10 +88,19 @@ impl GameSource {
         Self::Copy(Box::new(OriginalGame(game.clone())), None)
     }
 
-    pub(super) fn database_copy(game: Game, path: PathBuf, resolved: PathBuf) -> Self {
+    pub(super) fn database_copy(
+        game: Game,
+        path: PathBuf,
+        resolved: PathBuf,
+        identity: [u64; 2],
+    ) -> Self {
         Self::Copy(
             Box::new(OriginalGame(game)),
-            Some(DatabaseSource { path, resolved }),
+            Some(DatabaseSource {
+                path,
+                resolved,
+                identity: Some(identity),
+            }),
         )
     }
 
@@ -524,7 +535,7 @@ pub(super) fn append_database(
     let source = open.file.database().cloned();
     let copy = open.editor.game().clone();
     FirstStep::blocking_work(move || {
-        let written = (|| -> io::Result<(PathBuf, Option<io::Error>)> {
+        let written = (|| -> io::Result<(PathBuf, zobrist_store::AppendedGame)> {
             let SaveHistory::Directory(directory) = history else {
                 return Err(io::Error::other("The database list is unavailable."));
             };
@@ -537,18 +548,22 @@ pub(super) fn append_database(
                 return Err(io::Error::other("Select a database registered in Files."));
             }
             let resolved = path.canonicalize()?;
-            if let Some(source) = source {
+            if let Some(source) = &source {
                 source.check_destination(&path, &resolved)?;
             }
-            let added = zobrist_store::append_database_game(&path, &copy)?;
-            Ok((resolved, added.sync_error))
+            let added = zobrist_store::append_database_game_excluding(
+                &path,
+                &copy,
+                source.and_then(|source| source.identity),
+            )?;
+            Ok((resolved, added))
         })();
         move |games: &mut Games| {
             let answer = games.open_games.get_mut(&game).map(|open| match written {
-                Ok((resolved, problem)) => {
-                    open.file = GameSource::database_copy(copy, path, resolved);
+                Ok((resolved, added)) => {
+                    open.file = GameSource::database_copy(copy, path, resolved, added.file_identity);
                     let picture = Box::new(open.picture());
-                    match problem {
+                    match added.sync_error {
                         None => SaveGameAnswer::Saved { picture },
                         Some(error) => SaveGameAnswer::SavedWithWarning {
                             picture,

@@ -496,8 +496,14 @@ impl DatabaseGameTarget {
                 system: Some(error.to_string()),
             })?;
         // The catalog evicts readers by the registered path. Resolve aliases only for source protection.
-        let stored = open_database(&self.path)
-            .and_then(|mut database| database.game(self.number).map_err(database_error))
+        let (stored, identity) = open_database(&self.path)
+            .and_then(|mut database| {
+                let identity = database.file_identity()?;
+                Ok(database
+                    .game(self.number)
+                    .map_err(database_error)?
+                    .map(|game| (game, identity)))
+            })
             .map_err(|error| OpenGameAnswer::Refusal {
                 reason: GameFileRefusal::CannotRead,
                 system: Some(error.to_string()),
@@ -537,7 +543,8 @@ impl DatabaseGameTarget {
                 return Err(changed());
             }
         }
-        let source = GameSource::database_copy(editor.game().clone(), self.path.clone(), resolved);
+        let source =
+            GameSource::database_copy(editor.game().clone(), self.path.clone(), resolved, identity);
         let open = OpenGame::new(editor, source);
         let picture = Box::new(open.picture());
         Ok((open, picture))

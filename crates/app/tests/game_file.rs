@@ -790,6 +790,11 @@ fn append_database_game_preserves_the_reference_and_tracks_the_saved_copy() -> i
     fs::remove_file(&reference)?;
     assert_eq!(append(&alias)?["answer"]["type"], "Refusal");
     assert_eq!(fs::read(&alias)?, original);
+    // Reusing the old name for a different file must not make the original a destination.
+    fs::write(&reference, original)?;
+    assert_eq!(append(&alias)?["answer"]["type"], "Refusal");
+    assert_eq!(fs::read(&alias)?, original);
+    fs::remove_file(&reference)?;
     fs::hard_link(&alias, &reference)?;
     fs::write(
         &catalog,
