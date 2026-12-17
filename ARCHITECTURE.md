@@ -6,7 +6,7 @@ This document is the map a reader opens first. It names the parts of zobrist and
 
 zobrist is a personal chess database desktop app written in Rust. It is meant to store the maintainer's own games, search them, and run a UCI engine for analysis. It is developed on Linux and is meant to run on macOS and Windows as well.
 
-The program is a set of Rust crates with one direction of dependency. A pure domain model sits at the bottom. Persistence, engine management, and connections to chess sites sit on top of it. Two user interfaces, a CLI and a Tauri desktop shell with a React view, sit at the top and own no chess logic.
+The program is a set of Rust crates with one direction of dependency. A pure domain model sits at the bottom. Persistence, engine management, and connections to chess sites sit on top of it. The CLI, Tauri desktop shell and local web server sit at the top and share the same chess logic.
 
 ## Code map
 
@@ -44,6 +44,14 @@ The shell keeps the open boards in boards.json beside files.json in the app's lo
 Closing the window waits for a running PGN import or player download. Closing it again discards unfinished work and still saves the open boards. Once a task starts publishing its result, it finishes that write before the app exits.
 If a saved session is damaged, the app keeps the original, saves the boards it can read for the next start, and tells the player where it kept the original file.
 
+### `crates/server` (zobrist-server)
+
+The local server listens on IPv4 loopback. It opens the configured native reference collections read-only at startup. A collection ID refers to that open snapshot for the lifetime of the process. Use a new ID when changing the numbering of games. The position endpoint returns continuations, counts, the next FEN for each move and a page of at most 100 matches. The game endpoint supplies the main line with a position per ply and the original game's PGN. Blocking reads and parsing run off the network runtime.
+
+The independent React entry at `crates/app/view/web.html` shares the desktop design values and the read-only board. Its same-origin client lives in `crates/app/view/src/web`. It keeps the local preview access code in memory and requests only collections granted to the signed-in user. Public browser assets are registered at startup. The server checks authorization on every API request, including direct game reads. Grants come from configuration. Local preview codes are independent of a player's Lichess connection.
+
+Private analyses belong to one stable user ID within one configuration. The history directory appends the suffix `.analyses` to the complete configuration filename. Never reassign an ID to a different person. Each version holds the title and one complete PGN. The server checks the game with the core reader before publishing. Creating the next version uses a staged file and refuses to replace an existing version. A stale base returns HTTP 409. Restoring an old version writes a new head. The browser keeps an unsaved draft available as a separate copy. Move the entire history with the configuration and the referenced files when relocating a test instance.
+
 ### `scripts/`
 
 The quality gate. `scripts/check.sh` is the entry point. Each script says in its first lines what it checks.
@@ -53,9 +61,10 @@ The quality gate. `scripts/check.sh` is the entry point. Each script says in its
 ```
 core  <-  store, engine, online  <-  cli, app
 store <-  online
+core, store <- server
 ```
 
-Read each arrow as "is depended on by". `store`, `engine`, and `online` may depend on `core`. `cli` and `app` may use each of these crates and `core` directly. Nothing depends on `cli` or `app`. `core` depends only on the pure chess crates that `scripts/check-deps.sh` allows, and never on IO or framework crates. No workspace crate may depend directly on `rusqlite`. Only `app` may depend directly on the `tauri` crates. Only `online` may depend directly on `reqwest`.
+Read each arrow as "is depended on by". `store`, `engine`, and `online` may depend on `core`. `cli` and `app` may use each of these crates and `core` directly. `server` may only use `core` and `store` from the workspace. Nothing depends on `cli`, `app` or `server`. `core` depends only on the pure chess crates that `scripts/check-deps.sh` allows, and never on IO or framework crates. No workspace crate may depend directly on `rusqlite`. Only `app` may depend directly on the `tauri` crates. Only `online` may depend directly on `reqwest`.
 
 `scripts/check-deps.sh` holds this rule as data and enforces it. The rule covers normal and build dependencies, not dev-dependencies.
 
@@ -64,7 +73,7 @@ Read each arrow as "is depended on by". `store`, `engine`, and `online` may depe
 - Domain, persistence, engine, and application logic live only in Rust. The view renders state, forwards user intent, and keeps only UI-local state.
 - External data is parsed at the boundary (PGN, UCI, database segments, IPC). Internal code trusts its types.
 - Illegal states are unrepresentable. Prefer a type that cannot hold a bad value over a check that rejects one.
-- The view is a pure consumer of IPC types generated from Rust.
+- The desktop view is a pure consumer of IPC types generated from Rust. The web client uses the server's JSON endpoints and renders positions supplied by Rust.
 
 ## Decisions
 
@@ -155,6 +164,8 @@ The engine face publishes its current start or stop action to its own board thro
 Each answer identifies the game, its position revision and the search. The engine reports its UCI name or falls back to the executable name. Depth and nodes per second stay optional and reset with the lines on each new search, so a late answer cannot describe the wrong position. Sending unsolicited updates would change the one-request, one-answer contract. Revisit polling if delivering analysis to an active board measurably delays play or navigation.
 
 ### One client for outgoing connections to chess sites
+
+Selecting Lichess Masters or Lichess Online in a database tile requests aggregate statistics for the current position through the connected account. The grant remains in Rust. Explorer tiles share a request queue. Replies belong to the requested source and board revision. Playing a suggested move checks that revision against the open game. Local reference files remain independent of the online connection.
 
 The CLI and desktop both open public Lichess links through `zobrist-online`. The crate owns the provider's HTTPS address, request limits, and cooldown. It uses `reqwest` (MIT OR Apache-2.0) with native TLS and returns game types from `zobrist-core`. Keeping this code in each interface would duplicate the request rules. Putting it in `core` would give the chess model an I/O dependency.
 

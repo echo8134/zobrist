@@ -5525,6 +5525,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "zobrist-server"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "clap",
+ "constant_time_eq",
+ "getrandom 0.4.3",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "shakmaty",
+ "tempfile",
+ "tokio",
+ "tower",
+ "zobrist-core",
+ "zobrist-store",
+]
+
+[[package]]
 name = "zobrist-store"
 version = "0.3.0"
 dependencies = [

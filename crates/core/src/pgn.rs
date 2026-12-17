@@ -42,20 +42,39 @@ const KEPT_BYTES: usize = 4 * SUPPORTED_TAG_LINE_LENGTH;
 /// has been handed out. Damage inside the PGN text never ends the reading. The reader buffers
 /// on its own, so pass a `File` directly.
 pub fn read_games<R: Read>(source: R, each: impl FnMut(Entry)) -> io::Result<()> {
-    read_entries(source, each, true)
+    read_entries(source, each, Input::File)
 }
 
 /// Reads a framed PGN export. A damaged tag or comment returns an error even when an
 /// earlier unsupported variant move already supplied the entry's first problem.
 pub fn read_export_record(source: &[u8], each: impl FnMut(Entry)) -> io::Result<()> {
-    read_entries(source, each, false)
+    read_entries(source, each, Input::Export)
 }
 
-fn read_entries(
-    source: impl Read,
-    each: impl FnMut(Entry),
-    recover_damage: bool,
-) -> io::Result<()> {
+/// Whether one analysis can be saved without joining two games or accepting a partial game.
+#[must_use]
+pub fn is_single_game(source: &[u8]) -> bool {
+    let mut entries = 0;
+    let mut clean = true;
+    let result = read_entries(
+        source,
+        |entry| {
+            entries += 1;
+            clean &= matches!(entry, Entry::Game { problem: None, .. });
+        },
+        Input::Single,
+    );
+    result.is_ok() && entries == 1 && clean
+}
+
+#[derive(Clone, Copy)]
+enum Input {
+    File,
+    Export,
+    Single,
+}
+
+fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io::Result<()> {
     let trail = RefCell::new(Trail::default());
     let mut reader = Reader::build(WithoutByteOrderMarks::new(source, &trail))
         .set_supported_tag_line_length(SUPPORTED_TAG_LINE_LENGTH)
@@ -78,12 +97,22 @@ fn read_entries(
         collector.begin(trail.borrow().start_at(start)?);
         let end = |reader| trail.borrow().end_before(place(reader));
         match reader.read_game(&mut collector) {
-            Ok(Some(())) => collector.finish(Some(end(&reader)?)),
+            Ok(Some(())) => {
+                if matches!(input, Input::Single) && collector.after_result {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "moves or another result after the game ended",
+                    ));
+                }
+                collector.finish(Some(end(&reader)?));
+            }
             Ok(None) => {
                 collector.finish_game_left_open(end(&reader)?);
                 return Ok(());
             }
-            Err(error) if recover_damage && is_damage(&error) => collector.recover(end(&reader)?),
+            Err(error) if matches!(input, Input::File) && is_damage(&error) => {
+                collector.recover(end(&reader)?);
+            }
             Err(error) => return Err(error),
         }
     }
@@ -355,6 +384,7 @@ struct Collector<F> {
     phase: Phase,
     problem: Option<Problem>,
     result: Option<Outcome>,
+    after_result: bool,
     comment: Vec<u8>,
     start: Start,
 }
@@ -387,6 +417,7 @@ impl<F: FnMut(Entry)> Collector<F> {
             phase: Phase::default(),
             problem: None,
             result: None,
+            after_result: false,
             comment: Vec::new(),
             start: Start::Unset,
         }
@@ -531,6 +562,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn san(&mut self, _movetext: &mut (), san_plus: SanPlus) -> ControlFlow<()> {
+        self.after_result |= self.result.is_some();
         let Some(builder) = self.unfrozen_builder() else {
             return ControlFlow::Continue(());
         };
@@ -597,6 +629,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn outcome(&mut self, _movetext: &mut (), outcome: Outcome) -> ControlFlow<()> {
+        self.after_result |= self.result.is_some();
         self.result = Some(outcome);
         ControlFlow::Continue(())
     }
