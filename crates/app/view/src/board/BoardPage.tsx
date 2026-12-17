@@ -23,6 +23,7 @@ import {
   isSaveKey,
   PublishAnalysis,
 } from "../component";
+import { opensGameInBackground } from "../controls/GameRows";
 import { IconButton } from "../controls/IconButton";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import type { EditableTag } from "../generated/EditableTag";
@@ -561,13 +562,14 @@ export function BoardPage({
   // mouse press. In both cases the field must send its text before the action.
   useEffect(() => {
     if (!focused) return;
-    const leaveField = ({ target }: MouseEvent) => {
+    const leaveField = (event: MouseEvent) => {
+      if (opensGameInBackground(event)) return;
       const focused = document.activeElement;
       if (
         (focused instanceof HTMLInputElement ||
           focused instanceof HTMLTextAreaElement ||
           focused instanceof HTMLSelectElement) &&
-        focused !== target
+        focused !== event.target
       ) {
         focused.blur();
       }

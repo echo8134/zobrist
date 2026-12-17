@@ -11,6 +11,8 @@ import {
   play,
   startPositionWithWhiteAtBottom,
 } from "./board";
+import { pick } from "./file-picker";
+import { documentTab } from "./library";
 import { nativeKey } from "./native-key";
 import {
   choose,
@@ -171,6 +173,87 @@ async function startAgain() {
   await tabFromRight(1).click();
   await expectTiles(boardAndNotation);
 }
+
+describe("keyboard focus in a split", () => {
+  it("keeps the editor and layout when a game opens behind the focused board", async () => {
+    const path = fileURLToPath(
+      new URL("../../../cli/tests/fixtures/clean.pgn", import.meta.url),
+    );
+    const header = browser.$("header");
+    const current = 'section[aria-label="Notation"] ol [aria-current]';
+    await browser.setWindowSize(1280, 800);
+    await pick("File", path);
+    const list = browser.$("main[data-document]");
+    const filter = list.$("aria/Search games");
+    await list.$("aria/Open game 1").click();
+    await choose("Layout", "Save as default layout");
+    await choose("View", "Comments");
+    await tile("Notation").$("button=e4").click();
+    await header.$("button=Split view").click();
+    await filter.setValue("Gamma");
+    await browser.keys("ArrowLeft");
+    await expect(documentTab(browser, path)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(browser.$(current)).toHaveText("e4");
+
+    const comment = tile("Comments").$("aria/Comment");
+    await comment.click();
+    await list.$("aria/Open game 2").click({ button: "middle" });
+    await expect(header.$$("[data-board-tab]")).toBeElementsArrayOfSize(2);
+    await expect(tabFromRight(2)).toHaveAttribute("aria-selected", "true");
+    await expect(comment).toBeFocused();
+    // A cancelled pointerdown suppresses mousedown, but the Ctrl-click still arrives.
+    await browser.execute(
+      `const row = arguments[0];
+       const options = { bubbles: true, cancelable: true, ctrlKey: true };
+       if (row.dispatchEvent(new PointerEvent("pointerdown", options))) {
+         row.dispatchEvent(new MouseEvent("mousedown", options));
+       }
+       row.dispatchEvent(new PointerEvent("pointerup", options));
+       row.dispatchEvent(new MouseEvent("click", options));`,
+      await list.$("aria/Open game 2").getElement(),
+    );
+    await expect(comment).toBeFocused();
+    await expect(tabFromRight(2)).toHaveAttribute("aria-selected", "true");
+    await browser.keys("ArrowRight");
+    await expect(browser.$(current)).toHaveText("e4");
+    await choose("Layout", "Forget default layout");
+    await header.$("button=Single view").click();
+    await header.$("button=Split view").click();
+
+    const left = browser.$('main[aria-label="Board A"]');
+    const right = browser.$('main[aria-label="Board B"]');
+    await expect(
+      left.$('section[aria-label="Comments"] textarea'),
+    ).toBeDisplayed();
+    await right.$("button=f3").click();
+    await expect(right.$('section[aria-label="Comments"]')).not.toExist();
+    await browser.execute(
+      "arguments[0].focus();",
+      await left.$("aria/Turn the board").getElement(),
+    );
+    await browser.keys("ArrowRight");
+    await expect(left.$(current)).toHaveText("e5");
+    await expect(right.$(current)).toHaveText("f3");
+    await browser.keys("F2");
+    await expect(left.$('dialog input[name="White"]')).toHaveValue("Alpha");
+    await left.$("dialog").$("button=Close").click();
+    await browser.keys(["Control", "w"]);
+    await expect(header.$$("[data-board-tab]")).toBeElementsArrayOfSize(1);
+    await expect(browser.$(current)).toHaveText("f3");
+    await browser.keys("ArrowRight");
+    await expect(browser.$(current)).toHaveText("e5");
+    await browser.keys(["Control", "w"]);
+    await expect(documentTab(browser, path)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(filter).toHaveValue("Gamma");
+    await header.$("aria/Close clean.pgn").click();
+  });
+});
 
 describe("the Compare layout", () => {
   it("resizes below the board and notation by keyboard, and keeps each tab's proportions", async () => {

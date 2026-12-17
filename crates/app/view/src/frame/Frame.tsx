@@ -24,6 +24,7 @@ import {
 } from "../board/tabs";
 import type { App, Component, Notices } from "../component";
 import { components } from "../components/list";
+import { opensGameInBackground } from "../controls/GameRows";
 import { ask } from "../ipc";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
@@ -539,6 +540,13 @@ export function Frame() {
         ref={surface}
         className={workspaceArea}
         hidden={!tab && !documentPath}
+        onPointerDownCapture={(event) => {
+          if (!opensGameInBackground(event)) return;
+          // Leave click and auxclick to the row without activating its pane
+          // or sending a mousedown that blurs the current editor first.
+          event.stopPropagation();
+          event.preventDefault();
+        }}
         style={{
           gridTemplateColumns: split
             ? `minmax(0, ${share}fr) var(--analysis-label-gap) minmax(0, ${100 - share}fr)`

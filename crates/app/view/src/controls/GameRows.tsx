@@ -17,6 +17,23 @@ export type GameSelection = {
 
 type Modifiers = { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean };
 
+export function opensGameInBackground({
+  button,
+  ctrlKey,
+  metaKey,
+  target,
+}: Pick<MouseEvent, "button" | "ctrlKey" | "metaKey" | "target">) {
+  if (button !== 1 && !(button === 0 && (ctrlKey || metaKey))) return false;
+  if (!(target instanceof Element)) return false;
+  const row = target.closest("[data-game-line]");
+  if (!row) return false;
+  if (button === 1) return true;
+  // Ctrl/Cmd selects database rows but opens PGN games in the background.
+  if (row.getAttribute("data-game-line") !== "open") return false;
+  const control = target.closest("button");
+  return !control || control === row || control.hasAttribute("data-open-game");
+}
+
 export function selectGames(
   rows: GameRow[],
   selection: GameSelection | undefined,
@@ -85,6 +102,7 @@ export function GameLine({
     <>
       <Element
         {...(button && { type: "button" as const, ...button })}
+        data-game-line={row ? "select" : "open"}
         aria-selected={row?.selected}
         onClick={(event) => {
           if (row) row.select(event);
@@ -203,6 +221,7 @@ export function GameRows({
           <td>
             <button
               type="button"
+              data-open-game={browse ? undefined : ""}
               aria-label={`${browse ? "Preview" : "Open"} game ${row.number}`}
               ref={browse && current === row.number ? focused : undefined}
               tabIndex={browse ? (current === row.number ? 0 : -1) : undefined}
