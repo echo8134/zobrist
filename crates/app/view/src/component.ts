@@ -29,6 +29,9 @@ export type Component = {
     }
 );
 
+/** A board keeps its identity when a tile closes or navigation replaces the picture. */
+export const BoardIdentity = createContext<object>({});
+
 /** Each board keeps its own face identities across remounts and changes of focus. */
 export const FaceIdentity = createContext<object>({});
 
@@ -70,7 +73,7 @@ type Beside = {
    * the size of its box. The code of a face does not know where it stands.
    */
   view: (props: { game: Game; app: App; focused: boolean }) => ReactNode;
-  hasDraft?: (picture: Game["picture"]) => boolean;
+  hasDraft?: (board: object, changedOnly: boolean) => boolean;
   /** Seed a newly opened analysis tile from this visible pane. Other tiles stay independent. */
   copySelection?: (source: object, target: object) => void;
   /** Open the multi-collection view for this face, keeping its chosen sources. */

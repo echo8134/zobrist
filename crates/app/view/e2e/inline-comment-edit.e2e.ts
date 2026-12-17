@@ -70,6 +70,31 @@ describe("editing a note directly in the notation", () => {
     ).toHaveText("Evaluation -0.25");
   });
 
+  it("keeps a note on its original move across navigation without the notation tile", async () => {
+    await browser.switchToWindow("main");
+    await browser.$("header").$("aria/New board").click();
+    await chooseBoardTool("Edit", "Paste PGN…");
+    await browser.$("aria/PGN text").setValue("1. e4 {Plan} e5 2. Nf3 *");
+    await browser.$("aria/Open as new game").click();
+    await notation().$("button=e4").click();
+    await expectMove(browser, "e4");
+    await edit("Plan");
+    await editor().setValue("Test the centre.");
+    await browser.$("aria/Close Notation").click();
+    // The animation drops the tile label before it unmounts the editor.
+    await expect(
+      browser.$('main textarea[aria-label="Comment after 1. e4"]'),
+    ).not.toExist();
+    await browser.$("aria/Next move").click();
+    await chooseBoardTool("View", "Notation");
+    await expectMove(browser, "e5");
+    await expect(editor()).toHaveValue("Test the centre.");
+    await expect(editor()).toHaveAttribute("aria-label", "Comment after 1. e4");
+    await browser.$("aria/Save comment").click();
+    await expect(note("Test the centre.")).toBeDisplayed();
+    await expectMove(browser, "e5");
+  });
+
   it("leaves the reader at the introduction after a variation edit until the next move", async () => {
     await browser.switchToWindow("main");
     await browser.$("header").$("aria/New board").click();

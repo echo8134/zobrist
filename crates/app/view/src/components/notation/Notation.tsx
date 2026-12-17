@@ -6,9 +6,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   acceptsBoardShortcut,
+  BoardIdentity,
   CloseTile,
   FaceIdentity,
   type Game,
@@ -70,13 +72,31 @@ type Comments = {
 type Draft = Comments & {
   index: number;
   editRevision: number;
-  text: string;
+  text: { current: string };
 };
-// Renumbering a file changes the picture while its hidden board keeps the same notation.
-const drafts = new WeakMap<Game["picture"]["notation"], Draft>();
 
-export function hasDraft(picture: Game["picture"]) {
-  return drafts.has(picture.notation);
+type Editor = { draft: Draft; saving?: boolean; error?: string };
+// A save can finish after the tile was closed, even after it was opened again.
+const editors = new WeakMap<object, Editor>();
+const listeners = new Set<() => void>();
+
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  return () => listeners.delete(notify);
+}
+
+export function changeEditor(board: object, editor: Editor | null) {
+  if (editor) editors.set(board, editor);
+  else editors.delete(board);
+  for (const notify of listeners) notify();
+}
+
+export function hasDraft(board: object, changedOnly = false) {
+  const draft = editors.get(board)?.draft;
+  return (
+    !!draft &&
+    (!changedOnly || draft.text.current !== (draft.texts[draft.index] ?? ""))
+  );
 }
 
 function moveComments(move: NotationMove, side: CommentSide): Comments {
@@ -150,17 +170,17 @@ export function NotationFace({
   };
   const [menu, setMenu] = useState<MoveMenu | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const [draft, setDraft] = useState<Draft | null>(
-    () => drafts.get(picture.notation) ?? null,
-  );
+  const board = use(BoardIdentity);
+  const snapshot = () => editors.get(board);
+  const editor = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const draft = editor?.draft ?? null;
+  const saving = editor?.saving;
+  const error = editor?.error;
   const training = view.training && !draft;
   const visible = training
     ? trainingLine(picture.notation, picture.place, revealed)
     : picture.notation;
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
-  const pendingText = useRef(draft?.text ?? "");
   const anchor = useRef<{
     top: number;
     direct: boolean;
@@ -184,27 +204,17 @@ export function NotationFace({
         )
           anchor.current.selection = [range.startOffset, range.endOffset];
       }
-      pendingText.current = comments.texts[index] ?? "";
-      setDraft({
-        ...comments,
-        index,
-        text: pendingText.current,
-        editRevision: picture.editRevision,
+      changeEditor(board, {
+        draft: {
+          ...comments,
+          index,
+          text: { current: comments.texts[index] ?? "" },
+          editRevision: picture.editRevision,
+        },
       });
     },
-    [picture.editRevision],
+    [board, picture.editRevision],
   );
-  useLayoutEffect(() => {
-    const { notation } = picture;
-    if (!draft) {
-      drafts.delete(notation);
-      return;
-    }
-    drafts.set(notation, draft);
-    return () => {
-      drafts.set(notation, { ...draft, text: pendingText.current });
-    };
-  }, [draft, picture]);
   const staleDraft =
     draft !== null && draft.editRevision !== picture.editRevision;
   useLayoutEffect(() => {
@@ -247,8 +257,7 @@ export function NotationFace({
     return () => observer.disconnect();
   }, [draft, staleDraft]);
   function cancelComment() {
-    setDraft(null);
-    setError("");
+    changeEditor(board, null);
     const button = scroller.current?.querySelector<HTMLButtonElement>(
       "button[data-editing]",
     );
@@ -263,12 +272,12 @@ export function NotationFace({
   }
   async function saveComment() {
     if (!draft || saving || staleDraft) return;
-    const text = pendingText.current.trim();
+    const text = draft.text.current.trim();
     if (text === (draft.texts[draft.index] ?? "")) {
       cancelComment();
       return;
     }
-    setSaving(true);
+    changeEditor(board, { draft, saving: true });
     try {
       const answer = await game.edit({
         type: "EditMove",
@@ -290,13 +299,16 @@ export function NotationFace({
         }
         cancelComment();
       } else
-        setError(
-          "Could not save this PGN comment. Check the text and try again.",
-        );
+        changeEditor(board, {
+          draft,
+          error:
+            "Could not save this PGN comment. Check the text and try again.",
+        });
     } catch {
-      setError("Could not save the comment. Try again.");
-    } finally {
-      setSaving(false);
+      changeEditor(board, {
+        draft,
+        error: "Could not save the comment. Try again.",
+      });
     }
   }
   const field = draft && (
@@ -306,13 +318,13 @@ export function NotationFace({
       className={commentField}
       aria-label={`Comment ${commentLabel(draft, draft.index)}`}
       placeholder="Add a comment…"
-      rows={isParagraph(draft.text) ? 5 : 2}
-      defaultValue={pendingText.current}
+      rows={isParagraph(draft.text.current) ? 5 : 2}
+      defaultValue={draft.text.current}
       readOnly={saving || staleDraft}
       onContextMenu={(event) => event.stopPropagation()}
       onChange={(event) => {
-        pendingText.current = event.currentTarget.value;
-        if (error) setError("");
+        draft.text.current = event.currentTarget.value;
+        if (error) changeEditor(board, { draft });
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;

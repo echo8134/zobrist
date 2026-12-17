@@ -1,10 +1,10 @@
-import { type EffectCallback, useLayoutEffect, useRef, useState } from "react";
+import { type EffectCallback, useLayoutEffect, useRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { FaceIdentity, type Game } from "../../component";
+import { BoardIdentity, FaceIdentity, type Game } from "../../component";
 import type { GamePicture } from "../../generated/GamePicture";
 import type { NotationMove } from "../../generated/NotationMove";
-import { hasDraft, NotationFace } from "./Notation";
+import { changeEditor, hasDraft, NotationFace } from "./Notation";
 import {
   annotationShortcut,
   containsSelection,
@@ -18,7 +18,6 @@ vi.mock("react", async (original) => {
   return {
     ...react,
     useRef: vi.fn(react.useRef),
-    useState: vi.fn(react.useState),
     useLayoutEffect: vi.fn(react.useLayoutEffect),
   };
 });
@@ -89,7 +88,13 @@ test("annotation shortcuts target the selected move even in a nested variation",
   expect(currentMove(moves, "")).toBeUndefined();
 });
 
-function render(face: object, place: number[], notation = moves) {
+function render(
+  face: object,
+  place: number[],
+  notation = moves,
+  board = {},
+  overrides: Partial<GamePicture> = {},
+) {
   const game: Game = {
     id: 1,
     picture: {
@@ -102,14 +107,17 @@ function render(face: object, place: number[], notation = moves) {
       evaluation: "+4.23",
       turn: "white",
       hasNextMove: true,
+      ...overrides,
     } as GamePicture,
     edit: vi.fn(),
     draw: vi.fn(),
   };
   const markup = renderToStaticMarkup(
-    <FaceIdentity value={face}>
-      <NotationFace game={game} focused />
-    </FaceIdentity>,
+    <BoardIdentity value={board}>
+      <FaceIdentity value={face}>
+        <NotationFace game={game} focused />
+      </FaceIdentity>
+    </BoardIdentity>,
   );
   expect(game.edit).not.toHaveBeenCalled();
   expect(game.draw).not.toHaveBeenCalled();
@@ -118,43 +126,39 @@ function render(face: object, place: number[], notation = moves) {
 
 test("a pending comment survives a file renumbering while the board is hidden", () => {
   const notation = structuredClone(moves);
-  const draft = {
-    side: "after",
-    place: [0],
-    label: "after 1. e4",
-    texts: ["Old"],
-    index: 0,
-    text: "My pending edit",
-    editRevision: 11,
-  };
-  const effects: EffectCallback[] = [];
-  try {
-    // Render the editor at the point where navigating away runs its cleanup.
-    vi.mocked(useState).mockImplementation((initial?: unknown) => {
-      const value =
-        typeof initial === "function" ? (initial() ?? draft) : initial;
-      return [value, vi.fn()];
-    });
-    vi.mocked(useLayoutEffect).mockImplementation((effect) => {
-      effects.push(effect);
-    });
-    render({}, [0], notation);
-    const cleanup = effects[0]?.();
-    cleanup?.();
-    vi.resetAllMocks();
-    const renumbered = {
-      notation,
+  const board = {};
+  const text = { current: "Old" };
+  changeEditor(board, {
+    draft: {
+      side: "after",
+      place: [0],
+      label: "after 1. e4",
+      texts: ["Old"],
+      index: 0,
+      text,
       editRevision: 11,
-      file: { path: "club.pgn", number: 1 },
-    } as GamePicture;
-    expect(hasDraft(renumbered)).toBe(true);
-    expect(render({}, [0], notation)).toContain("My pending edit");
-    expect(
-      hasDraft({ ...renumbered, notation: structuredClone(notation) }),
-    ).toBe(false);
-  } finally {
-    vi.resetAllMocks();
-  }
+    },
+  });
+  expect(hasDraft(board, true)).toBe(false);
+  text.current = "My pending edit";
+  const renumbered = { file: { path: "club.pgn", number: 1 } };
+  expect(hasDraft(board)).toBe(true);
+  expect(hasDraft(board, true)).toBe(true);
+  expect(render({}, [0], notation, board, renumbered)).toContain(
+    "My pending edit",
+  );
+  expect(hasDraft({})).toBe(false);
+  expect(render({}, [0, 0], structuredClone(notation), board)).toContain(
+    "My pending edit",
+  );
+  const stale = render({}, [0, 0], notation, board, { editRevision: 12 });
+  expect(stale).toContain("My pending edit");
+  expect(stale).toContain(
+    "The game changed. Copy your draft and reopen the comment.",
+  );
+  expect(render({}, [0, 0], notation)).not.toContain("My pending edit");
+  changeEditor(board, null);
+  expect(hasDraft(board)).toBe(false);
 });
 
 test("resizing follows the current move until the reader scrolls elsewhere", () => {
