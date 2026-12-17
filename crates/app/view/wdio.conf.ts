@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
+import { browser } from "@wdio/globals";
 import type { TauriCapabilities } from "@wdio/tauri-service";
 import { startGameExports } from "./e2e/game-export";
 
@@ -26,24 +27,48 @@ export const config: WebdriverIO.Config = {
   specs: ["./e2e/*.e2e.ts"],
   // The service starts one app for the whole run, so the spec files use it one after the other.
   maxInstances: 1,
-  // A refresh restores open boards, so close the preceding spec’s tabs first.
-  before: async (_capabilities, _specs, browser) => {
-    await browser.switchToWindow("main");
-    const tabs = () => browser.$$('header [role="tab"]');
-    for (let count = await tabs().length; count > 0; count--) {
-      const first = browser.$('header [role="tablist"] > :first-child');
-      const discard = first.$("button=Close");
-      if (!(await discard.isExisting())) {
-        await first.$('[aria-label^="Close "]').click();
+  // Mocha fails the spec on setup errors. WebdriverIO only logs a failed before hook.
+  mochaOpts: {
+    rootHooks: {
+      async beforeAll() {
+        await browser.switchToWindow("main");
+        // Reload drops dialogs, drafts and documents. Rust restores the open boards.
+        await browser.execute(
+          'localStorage.removeItem("zobrist.nightly.defaultLayout.v1"); document.documentElement.setAttribute("data-reloading", "");',
+        );
+        await browser.refresh();
+        // The embedded driver returns while the old Files tab can still be visible.
+        const files = browser.$(
+          'html:not([data-reloading]) header [role="tab"][aria-label="Files"]',
+        );
+        await files.waitForDisplayed();
+        const boards = () => browser.$$("header [data-board-tab]");
+        const discard = () => browser.$("header").$("button=Close");
+        for (let count = await boards().length; count > 0; count--) {
+          await browser
+            .$('header [data-board-tab] + button[aria-label^="Close "]')
+            .click();
+          await browser.waitUntil(
+            async () =>
+              (await boards().length) < count || (await discard().isExisting()),
+          );
+          if ((await boards().length) === count) await discard().click();
+          await browser.waitUntil(
+            async () => (await boards().length) === count - 1,
+          );
+        }
         await browser.waitUntil(
           async () =>
-            (await tabs().length) < count || (await discard.isExisting()),
+            (await browser.$$('header [role="tab"]').length) === 1 &&
+            (await files.getAttribute("aria-selected")) === "true" &&
+            !(await browser.$('dialog[open], [role="menu"]').isExisting()),
+          {
+            timeoutMsg:
+              "Expected only the Files tab with no open dialog or menu",
+          },
         );
-      }
-      if ((await tabs().length) === count) await discard.click();
-      await browser.waitUntil(async () => (await tabs().length) === count - 1);
-    }
-    await browser.refresh();
+      },
+    },
   },
   onComplete: () => {
     exportsServer?.close();
