@@ -6,8 +6,8 @@ import {
   ApiError,
   type Client,
   type Draft,
+  type Library,
   message,
-  type Summary,
 } from "./api";
 
 export type Editor = Draft & { current?: Analysis; conflict?: string };
@@ -45,9 +45,10 @@ type Props = {
 };
 
 export function Analyses({ api, editor, edit, saving, setSaving }: Props) {
-  const [items, setItems] = useState<Summary[]>();
+  const [library, setLibrary] = useState<Library>();
   const [reload, setReload] = useState(0);
   const [listError, setListError] = useState("");
+  const listNotice = listError || library?.warning;
   const [reading, setReading] = useState<{
     id: string;
     version: number | undefined;
@@ -62,8 +63,8 @@ export function Analyses({ api, editor, edit, saving, setSaving }: Props) {
     let active = true;
     setListError("");
     api.analyses().then(
-      ({ items }) => {
-        if (active) setItems(items);
+      (result) => {
+        if (active) setLibrary(result);
       },
       (error) => {
         if (active) setListError(message(error));
@@ -157,19 +158,21 @@ export function Analyses({ api, editor, edit, saving, setSaving }: Props) {
             onClick={() => setReload(reload + 1)}
           />
         </div>
-        {listError && (
+        {listNotice && (
           <p className="notice" role="alert">
-            {listError}
+            {listNotice}
           </p>
         )}
-        {!listError && !items && (
+        {!listNotice && !library && (
           <p className="notice" role="status">
             Loading analyses…
           </p>
         )}
-        {items?.length === 0 && <p className="notice">No saved analyses.</p>}
+        {!listNotice && library?.items.length === 0 && (
+          <p className="notice">No saved analyses.</p>
+        )}
         <div className="rows">
-          {items?.map(({ id, title, version }) => (
+          {library?.items.map(({ id, title, version }) => (
             <button
               type="button"
               className="analysisRow"

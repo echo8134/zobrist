@@ -21,7 +21,8 @@ export type Matches = {
 export type Game = Players & { pgn: string; positions: Position[] };
 export type Draft = { title: string; pgn: string };
 type Revision = { id: string; version: number };
-export type Summary = Revision & { title: string };
+type Summary = Revision & { title: string };
+export type Library = { items: Summary[]; warning?: string };
 export type Analysis = Revision & Draft;
 
 export class ApiError extends Error {
@@ -140,7 +141,7 @@ export function client(
     },
     game: (id: string, number: number) =>
       request<Game>(`collections/${id}/games/${number}`),
-    analyses: () => request<{ items: Summary[] }>("analyses"),
+    analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>
       request<Analysis>(
         `analyses/${id}${version ? `/versions/${version}` : ""}`,

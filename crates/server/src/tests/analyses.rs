@@ -1,6 +1,10 @@
+use std::fs;
+use std::path::PathBuf;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{Preview, router};
 
@@ -28,6 +32,61 @@ impl Preview {
         assert_eq!(response["pgn"], PGN);
         response["id"].as_str().unwrap().to_owned()
     }
+
+    fn alice_analysis(&self, id: &str) -> PathBuf {
+        self.directory
+            .path()
+            .join("config.json.analyses")
+            .join(hex::encode(Sha256::digest("alice")))
+            .join(id)
+    }
+}
+
+#[tokio::test]
+async fn a_damaged_latest_version_only_hides_its_own_analysis() {
+    let preview = Preview::new();
+    let damaged = preview.create_analysis().await;
+    let version = preview.alice_analysis(&damaged).join("2.json");
+    fs::write(&version, b"{\"title\":\"Private notes\"").unwrap();
+    let intact = preview.create_analysis().await;
+    assert_eq!(
+        preview.get(LIST, &preview.alice, StatusCode::OK).await,
+        json!({
+            "items":[{"id":intact,"title":"Alapin","version":1}],
+            "warning":"Some saved analyses are hidden because their latest version is damaged."
+        })
+    );
+    assert_eq!(
+        preview.get(LIST, &preview.bob, StatusCode::OK).await,
+        json!({"items":[]})
+    );
+    let uri = format!("{LIST}/{damaged}");
+    assert_eq!(
+        preview
+            .get(&uri, &preview.alice, StatusCode::INTERNAL_SERVER_ERROR)
+            .await,
+        json!({"error":"Cannot access the analysis history."})
+    );
+    assert_eq!(
+        preview
+            .get(&format!("{uri}/versions/1"), &preview.alice, StatusCode::OK)
+            .await["pgn"],
+        PGN
+    );
+    assert_eq!(fs::read(version).unwrap(), b"{\"title\":\"Private notes\"");
+}
+
+#[tokio::test]
+async fn an_analysis_file_read_error_still_fails_the_list() {
+    let preview = Preview::new();
+    let id = preview.create_analysis().await;
+    fs::create_dir(preview.alice_analysis(&id).join("2.json")).unwrap();
+    assert_eq!(
+        preview
+            .get(LIST, &preview.alice, StatusCode::INTERNAL_SERVER_ERROR)
+            .await,
+        json!({"error":"Cannot access the analysis history."})
+    );
 }
 
 #[tokio::test]

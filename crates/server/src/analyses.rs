@@ -57,6 +57,8 @@ struct Summary {
 #[derive(Serialize)]
 struct Library {
     items: Vec<Summary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +89,7 @@ async fn list(
 ) -> Result<Json<Library>, ApiError> {
     with_library(root, user, |folder| {
         let mut items = Vec::new();
+        let mut warning = None;
         for entry in entries(folder)? {
             let entry = entry.map_err(|_| STORAGE)?;
             let Some(id) = entry
@@ -100,8 +103,14 @@ async fn list(
             if !entry.file_type().map_err(|_| STORAGE)?.is_dir() {
                 continue;
             }
-            if let Some(version) = newest(&entry.path())? {
-                let analysis = read(folder, &id, Some(version))?;
+            let directory = entry.path();
+            if let Some(version) = newest(&directory)? {
+                let Some(analysis) = read_version(&directory, &id, version)? else {
+                    warning = Some(
+                        "Some saved analyses are hidden because their latest version is damaged.",
+                    );
+                    continue;
+                };
                 items.push(Summary {
                     id,
                     title: analysis.title,
@@ -110,7 +119,7 @@ async fn list(
             }
         }
         items.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
-        Ok(Library { items })
+        Ok(Library { items, warning })
     })
     .await
 }
@@ -240,6 +249,10 @@ fn read(folder: &Path, id: &str, version: Option<u64>) -> Result<Analysis, ApiEr
         Some(version) => version,
         None => newest(&directory)?.ok_or(NOT_FOUND)?,
     };
+    read_version(&directory, id, version)?.ok_or(STORAGE)
+}
+
+fn read_version(directory: &Path, id: &str, version: u64) -> Result<Option<Analysis>, ApiError> {
     let bytes = fs::read(directory.join(format!("{version}.json"))).map_err(|error| {
         if error.kind() == ErrorKind::NotFound {
             NOT_FOUND
@@ -247,11 +260,9 @@ fn read(folder: &Path, id: &str, version: Option<u64>) -> Result<Analysis, ApiEr
             STORAGE
         }
     })?;
-    let analysis: Analysis = serde_json::from_slice(&bytes).map_err(|_| STORAGE)?;
-    if analysis.id != id || analysis.version != version {
-        return Err(STORAGE);
-    }
-    Ok(analysis)
+    Ok(serde_json::from_slice::<Analysis>(&bytes)
+        .ok()
+        .filter(|analysis| analysis.id == id && analysis.version == version))
 }
 
 fn publish(folder: &Path, id: String, draft: Draft, version: u64) -> Result<Analysis, ApiError> {

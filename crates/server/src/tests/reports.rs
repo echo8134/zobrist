@@ -111,7 +111,15 @@ async fn error_reports_contain_only_the_fixed_event_fields() {
         .join("2.json");
     fs::write(version, b"broken test version").unwrap();
     preview.api(save(), StatusCode::INTERNAL_SERVER_ERROR).await;
-    let head = Request::head("/api/analyses")
+    let list = Request::head("/api/analyses")
+        .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        preview.app.clone().oneshot(list).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let head = Request::head(format!("/api/analyses/{id}"))
         .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
         .body(Body::empty())
         .unwrap();
