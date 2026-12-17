@@ -262,6 +262,16 @@ pub enum Request {
         /// The path of the file. Rust creates the file when nothing is there.
         path: String,
     },
+    /// Append the confirmed version of an open game to a registered collection.
+    AppendDatabaseGame {
+        /// The open game's number.
+        game: usize,
+        /// The database explicitly selected in the save dialog.
+        path: PathBuf,
+        /// The editor revision shown when the player confirmed the copy.
+        #[serde(rename = "editRevision")]
+        edit_revision: usize,
+    },
 }
 
 /// A move targeted in one picture of an open game.
@@ -1028,6 +1038,11 @@ pub enum Response {
         /// Absent when the game is no longer open.
         answer: Option<SaveGameAnswer>,
     },
+    /// A native copy has no in-place PGN save target.
+    AppendDatabaseGame {
+        /// Absent when the game is no longer open.
+        answer: Option<SaveGameAnswer>,
+    },
 }
 
 /// The complete picture after a request to set the start position.
@@ -1123,6 +1138,10 @@ pub struct GamePicture {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     can_save_copy: Option<bool>,
+    /// The native source, kept separate from writable PGN bindings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    database: Option<PathBuf>,
     start_comments: Vec<String>,
     place: Vec<usize>,
     notation: Vec<NotationMove>,
@@ -1356,7 +1375,8 @@ impl GamePicture {
             comment,
             can_undo: editor.can_undo(),
             can_redo: editor.can_redo(),
-            can_save_copy: matches!(file, GameSource::Copy(_)).then_some(true),
+            can_save_copy: matches!(file, GameSource::Copy(..)).then_some(true),
+            database: file.database().map(|source| source.path.clone()),
             start_comments: match editor.game().main_line() {
                 MainLine::Empty { comments } => {
                     comment_texts(comments, &mut MoveReadings::default())
@@ -1446,6 +1466,16 @@ impl Games {
         }
     }
 
+    fn close(&mut self, game: usize) -> FirstStep {
+        let Some(open) = self.open_games.remove(&game) else {
+            return FirstStep::Answer(Box::new(Response::CloseGame));
+        };
+        FirstStep::blocking_work(move || {
+            analysis::close(&open.analysis);
+            |_| Response::CloseGame
+        })
+    }
+
     /// Applies the view's request and builds its answer before another request can edit the
     /// game. A request that waits for I/O only starts here.
     fn begin(&mut self, request: Request, history: &SaveHistory) -> FirstStep {
@@ -1533,21 +1563,20 @@ impl Games {
             Request::DeleteRest { game } => Response::DeleteRest {
                 picture: self.edit(game, GameEditor::delete_rest),
             },
-            Request::CloseGame { game } => {
-                if let Some(open) = self.open_games.remove(&game) {
-                    return FirstStep::blocking_work(move || {
-                        analysis::close(&open.analysis);
-                        |_| Response::CloseGame
-                    });
-                }
-                Response::CloseGame
-            }
+            Request::CloseGame { game } => return self.close(game),
             Request::OpenPgnFile { path } => return pgn_file::open(path),
             Request::CreatePgnFile { path } => return pgn_file::create(path),
             Request::DeletePgnGame(listed) => return game_file::delete(listed, history),
             Request::OpenGame { path, number } => return game_file::open(path, number),
             Request::SaveGame { game } => return game_file::save(self, game, history),
             Request::SaveGameAs { game, path } => return save_as(self, game, path, history),
+            Request::AppendDatabaseGame {
+                game,
+                path,
+                edit_revision,
+            } => {
+                return game_file::append_database(self, game, path, edit_revision, history);
+            }
         }))
     }
 }
@@ -1634,7 +1663,10 @@ impl SharedGames {
         // publish it without the game of the other, so a save waits for the save before it.
         let saves = matches!(
             request,
-            Request::SaveGame { .. } | Request::SaveGameAs { .. } | Request::DeletePgnGame(_)
+            Request::SaveGame { .. }
+                | Request::SaveGameAs { .. }
+                | Request::AppendDatabaseGame { .. }
+                | Request::DeletePgnGame(_)
         );
         let _one_save = if saves {
             Some(self.one_save.lock().await)

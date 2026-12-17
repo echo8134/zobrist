@@ -1,7 +1,12 @@
 import { Database } from "lucide-react";
 import type { Component } from "../../component";
 import { DatabasePane, DatabaseTools } from "./DatabasePane";
-import { convertPgn, DatabaseDocument, DatabasesPage } from "./DatabasesPage";
+import {
+  convertPgn,
+  DatabaseDocument,
+  DatabasesPage,
+  databaseWritten,
+} from "./DatabasesPage";
 import { positionSearch } from "./positionSearch";
 
 export const databases = {
@@ -41,5 +46,8 @@ export const databases = {
         />
       ),
   },
-  hears: { convertPgn: ({ path }, app) => convertPgn(path, app) },
+  hears: {
+    convertPgn: ({ path }, app) => convertPgn(path, app),
+    databaseWritten: ({ path }) => databaseWritten(path),
+  },
 } as const satisfies Component;

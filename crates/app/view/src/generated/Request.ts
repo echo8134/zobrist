@@ -168,4 +168,16 @@ game: number,
 /**
  * The path of the file. Rust creates the file when nothing is there.
  */
-path: string, };
+path: string, } | { "type": "AppendDatabaseGame", 
+/**
+ * The open game's number.
+ */
+game: number, 
+/**
+ * The database explicitly selected in the save dialog.
+ */
+path: string, 
+/**
+ * The editor revision shown when the player confirmed the copy.
+ */
+editRevision: number, };

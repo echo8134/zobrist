@@ -612,7 +612,11 @@ export async function setTag(game: Game, tag: EditableTag, text: string) {
   );
 }
 
-export type SaveTool = "Save" | "SaveAsNewGame" | "ConfirmSave";
+export type SaveTool =
+  | "Save"
+  | "SaveAsNewGame"
+  | "ConfirmSave"
+  | "ConfirmDatabase";
 
 export function canSave(picture: GamePicture, tool: SaveTool) {
   return (
@@ -642,9 +646,10 @@ export async function save(
   }
   const tab = tabNow(game);
   const picture = tab?.picture;
+  const confirming = tool === "ConfirmSave" || tool === "ConfirmDatabase";
   if (
     picture === undefined ||
-    (tool === "ConfirmSave" && tab?.gameData !== "openToSave") ||
+    (confirming && tab?.gameData !== "openToSave") ||
     // Rust leaves a rejected tag unchanged. Check the visible values after pending edits.
     (fields &&
       (tab?.gameData === "closed" ||
@@ -659,9 +664,17 @@ export async function save(
   let answer: SaveGameAnswer | null;
   if (tool === "Save" && picture.file !== null) {
     ({ answer } = await ask({ type: "SaveGame", game }));
-  } else if (tool !== "ConfirmSave") {
+  } else if (!confirming) {
     change({ type: "setGameData", game, gameData: "openToSave" });
     return false;
+  } else if (tool === "ConfirmDatabase") {
+    if (!destination || destination === picture.database) return false;
+    ({ answer } = await ask({
+      type: "AppendDatabaseGame",
+      game,
+      path: destination,
+      editRevision: picture.editRevision,
+    }));
   } else if (!destination || !/\.pgn$/i.test(destination)) {
     answer = { type: "Refusal", reason: "noFile", system: null };
   } else {
@@ -677,7 +690,7 @@ export async function save(
       saveWarning:
         answer.type === "SavedWithWarning" ? answer.warning : undefined,
     });
-    if (tool === "ConfirmSave") {
+    if (confirming) {
       change({ type: "setGameData", game, gameData: "closed" });
     }
     return true;

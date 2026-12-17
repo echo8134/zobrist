@@ -104,7 +104,7 @@ const idle = () => () => {};
 const inactive = () => undefined;
 
 export function DatabasePane({ game, app }: { game: Game; app: App }) {
-  const { entries, error } = useDatabases();
+  const { entries, error, versions } = useDatabases();
   const face = use(FaceIdentity);
   const {
     search,
@@ -236,6 +236,7 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
               revision,
               game.picture.editRevision,
               source.path,
+              versions.get(source.path),
             ])}
             query={{
               game: id,
@@ -257,6 +258,7 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
         )}
         <Results
           key={JSON.stringify([id, revision, source.path, range])}
+          refresh={versions.get(source.path) ?? 0}
           position={{ game: id, revision, path: source.path, san, ...range }}
           game={game}
           search={search}
@@ -270,6 +272,7 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
 }
 
 type Props = {
+  refresh: number;
   position: Pick<DatabasePositionQuery, "game" | "revision" | "path" | "san"> &
     Years;
   game: Game;
@@ -279,7 +282,15 @@ type Props = {
   onOpened: App["openOnBoard"];
 };
 
-function Results({ position, game, search, tab, showGames, onOpened }: Props) {
+function Results({
+  position,
+  refresh,
+  game,
+  search,
+  tab,
+  showGames,
+  onOpened,
+}: Props) {
   const face = use(FaceIdentity);
   const [query, setQuery] = useState<DatabasePositionQuery>({
     ...position,
@@ -291,7 +302,7 @@ function Results({ position, game, search, tab, showGames, onOpened }: Props) {
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState("");
 
-  useEffect(() => search(query, setAnswer), [query, search]);
+  useEffect(() => search(query, setAnswer), [query, search, refresh]);
 
   function select(san: string | null, page = 1) {
     setOpenError("");

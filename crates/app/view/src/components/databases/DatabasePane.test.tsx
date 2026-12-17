@@ -9,6 +9,7 @@ const ask = vi.hoisted(() => vi.fn());
 vi.mock("../../ipc", () => ({ ask, errorText: String }));
 vi.mock("./DatabasesPage", () => ({
   useDatabases: () => ({
+    versions: new Map(),
     entries: ["Mega.zobrist", "Corr.zobrist", "Club.zobrist"].map((path) => ({
       name: path,
       path,

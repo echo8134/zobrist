@@ -409,4 +409,8 @@ answer: SaveGameAnswer | null, } | { "type": "SaveGameAs",
 /**
  * Absent when the game is no longer open.
  */
+answer: SaveGameAnswer | null, } | { "type": "AppendDatabaseGame", 
+/**
+ * Absent when the game is no longer open.
+ */
 answer: SaveGameAnswer | null, };

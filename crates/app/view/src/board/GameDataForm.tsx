@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { isSaveKey } from "../component";
+import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { EditableTag } from "../generated/EditableTag";
 import type { GamePicture } from "../generated/GamePicture";
 import type { GameResult } from "../generated/GameResult";
@@ -79,7 +80,7 @@ type Props = {
   onSave: (
     target: string | undefined,
     fields: Partial<Record<EditableTag, string>>,
-    picked: boolean,
+    choice: "database" | "pgn" | "suggested",
   ) => Promise<void>;
   onClose: () => void;
 };
@@ -100,11 +101,38 @@ export function GameDataForm({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [picked, setPicked] = useState<string>();
+  const [database, setDatabase] = useState("");
+  const [entries, setEntries] = useState<DatabaseEntry[]>([]);
+  const [catalogError, setCatalogError] = useState("");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [suggested] = useState(target);
-  const destination = picked ?? suggested;
+  const destination = database || (picked ?? suggested);
   const saving = mode === "openToSave";
+  useLayoutEffect(() => {
+    if (!saving) return;
+    let active = true;
+    void Promise.all([
+      ask({ type: "ListDatabases" }),
+      ask({ type: "LibraryCards" }).catch(() => null),
+    ]).then(
+      ([{ entries }, library]) => {
+        if (active)
+          setEntries(
+            entries.map(({ path, name }) => ({
+              path,
+              name: library?.cards[path]?.title || name,
+            })),
+          );
+      },
+      (error: unknown) => {
+        if (active) setCatalogError(errorText(error));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [saving]);
   const choose = async (choice: "File" | "New") => {
     setBusy(true);
     try {
@@ -115,6 +143,7 @@ export function GameDataForm({
         return;
       }
       setProblem("");
+      setDatabase("");
       setPicked(path);
     } catch (error) {
       setProblem(errorText(error));
@@ -133,7 +162,11 @@ export function GameDataForm({
     );
     setBusy(true);
     try {
-      await onSave(destination, tags, picked !== undefined);
+      await onSave(
+        destination,
+        tags,
+        database ? "database" : picked ? "pgn" : "suggested",
+      );
       element
         .querySelector<HTMLInputElement>('input[aria-invalid="true"]')
         ?.focus();
@@ -211,7 +244,7 @@ export function GameDataForm({
               <span className={fieldName}>Append game to</span>
               <FileLocation
                 path={destination}
-                placeholder="Choose a PGN file"
+                placeholder="Choose a PGN file or database"
               />
             </div>
             <div className={pickers}>
@@ -231,7 +264,45 @@ export function GameDataForm({
               >
                 New PGN…
               </button>
+              {entries.length > 0 && (
+                <div className={choice}>
+                  <select
+                    aria-label="Destination database"
+                    title="Append a copy to a database"
+                    className={control}
+                    disabled={busy}
+                    value={database}
+                    onChange={(event) => {
+                      setDatabase(event.target.value);
+                      setProblem("");
+                    }}
+                  >
+                    <option value="">Database…</option>
+                    {entries.map(({ path, name }) => (
+                      <option
+                        key={path}
+                        value={path}
+                        disabled={source === path}
+                        title={path}
+                      >
+                        {entries.some(
+                          (entry) => entry.path !== path && entry.name === name,
+                        )
+                          ? path
+                          : name}
+                        {source === path ? " (source)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown aria-hidden="true" />
+                </div>
+              )}
             </div>
+            {catalogError && (
+              <span className={hint} role="status">
+                Database list unavailable. {catalogError}
+              </span>
+            )}
             {problem && (
               <span className={hint} role="alert">
                 {problem}
@@ -284,7 +355,7 @@ export function GameDataForm({
               type="submit"
               disabled={busy || !destination || !!problem}
             >
-              Save
+              {database ? (busy ? "Adding…" : "Add game") : "Save"}
             </button>
           )}
           <button

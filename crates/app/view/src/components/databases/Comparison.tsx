@@ -105,7 +105,7 @@ export function Comparison({
   const sourceButton = useRef<HTMLButtonElement>(null);
   const [percent, setPercent] = useState(true);
   const [differences, setDifferences] = useState(false);
-  const { cards, activity } = useDatabases(false);
+  const { cards, activity, versions } = useDatabases(false);
   const [sorted, setSorted] = useState<string>();
   const [visible, setVisible] = useState<Column[]>([...columns]);
   const [detail, setDetail] = useState<string>();
@@ -248,7 +248,11 @@ export function Comparison({
     san,
     page,
   };
-  const key = JSON.stringify([query, retry]);
+  const key = JSON.stringify([
+    query,
+    retry,
+    selected.map((path) => versions.get(path)),
+  ]);
   const current = answer?.key === key ? answer.value : undefined;
   const matches = current?.type === "Matches" ? current : undefined;
   useEffect(() => {
@@ -685,6 +689,7 @@ export function Comparison({
             {all && collection ? (
               <DatabaseGames
                 path={collection}
+                refresh={versions.get(collection) ?? 0}
                 card={cards[collection] ?? blankCard}
                 saveCard={(card) => saveCard(collection, card)}
                 busy={busy || activity !== "Ready"}

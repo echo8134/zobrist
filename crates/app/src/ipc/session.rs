@@ -13,7 +13,7 @@ use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::Game;
 
-use super::game_file::OriginalGame;
+use super::game_file::{DatabaseSource, OriginalGame};
 use super::{GamePicture, GameSource, Games, OpenGame, Response, SharedGames};
 
 /// An operation on the board tabs kept across app restarts.
@@ -66,12 +66,14 @@ struct SavedBoard {
     // Older versions reopen a copy as a board without a PGN target and ignore its original.
     #[serde(skip_serializing_if = "Option::is_none")]
     original: Option<Box<OriginalGame>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database: Option<DatabaseSource>,
 }
 
 impl From<&OpenGame> for SavedBoard {
     fn from(open: &OpenGame) -> Self {
         let (origin, original) = match &open.file {
-            GameSource::Copy(original) => (GameSource::New, Some(original.clone())),
+            GameSource::Copy(original, _) => (GameSource::New, Some(original.clone())),
             GameSource::Listed(_) | GameSource::Deleted | GameSource::New => {
                 (open.file.clone(), None)
             }
@@ -81,6 +83,7 @@ impl From<&OpenGame> for SavedBoard {
             place: open.editor.place().0.clone(),
             origin,
             original,
+            database: open.file.database().cloned(),
         }
     }
 }
@@ -308,7 +311,12 @@ impl ReopenedBoards {
             .filter_map(|(index, value)| {
                 let board: SavedBoard = serde_json::from_value(value).ok()?;
                 let source = match (board.origin, board.original) {
-                    (GameSource::New, Some(original)) => GameSource::Copy(original),
+                    (GameSource::New, Some(original)) => GameSource::Copy(
+                        original,
+                        board.database.filter(|source| {
+                            source.path.is_absolute() && source.resolved.is_absolute()
+                        }),
+                    ),
                     (_, Some(_)) => return None,
                     (GameSource::Listed(file), None) if !file.path.is_absolute() => return None,
                     (origin, None) => origin,

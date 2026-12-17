@@ -762,6 +762,73 @@ fn a_native_copy_tracks_edits_against_the_game_opened_then_the_game_saved() -> i
 }
 
 #[test]
+fn append_database_game_preserves_the_reference_and_tracks_the_saved_copy() -> io::Result<()> {
+    let directory = folder("append-study")?;
+    let reference = directory.join("Reference.zobrist");
+    let personal = directory.join("My games.zobrist");
+    let alias = directory.join("Alias.zobrist");
+    let original = include_bytes!("../../store/tests/fixtures/clean.zobrist");
+    fs::write(&reference, original)?;
+    fs::hard_link(&reference, &alias)?;
+    fs::write(&personal, original)?;
+    let catalog = directory.join("databases.json");
+    fs::write(&catalog, serde_json::to_vec(&json!([reference, alias]))?)?;
+    let games = SharedGames::with_history(Ok(directory.clone()));
+    let send = |value| ask(&games, value);
+    let opened = send(json!({"type":"OpenDatabaseGame","path":reference,"number":2}))?;
+    assert_eq!(opened["answer"]["game"], 1);
+    let edited = send(json!({"type":"SetTag","game":1,"tag":"Event","text":"My analysis"}))?;
+    let revision = &edited["picture"]["editRevision"];
+    let append = |path: &Path| {
+        send(json!({"type":"AppendDatabaseGame","game":1,"path":path,"editRevision":revision}))
+    };
+    for path in [&reference, &alias, &personal] {
+        assert_eq!(append(path)?["answer"]["type"], "Refusal");
+        assert_eq!(fs::read(path)?, original);
+    }
+    // The second name still points to the original after the first name disappears.
+    fs::remove_file(&reference)?;
+    assert_eq!(append(&alias)?["answer"]["type"], "Refusal");
+    assert_eq!(fs::read(&alias)?, original);
+    fs::hard_link(&alias, &reference)?;
+    fs::write(
+        &catalog,
+        serde_json::to_vec(&json!([reference, alias, personal]))?,
+    )?;
+    let stale =
+        send(json!({"type":"AppendDatabaseGame","game":1,"path":personal,"editRevision":0}))?;
+    assert_eq!(stale["answer"]["type"], "Refusal");
+    assert_eq!(fs::read(&personal)?, original);
+    let saved = append(&personal)?;
+    assert_eq!(saved["answer"]["type"], "Saved");
+    assert_eq!(saved["answer"]["picture"]["unsaved"], false);
+    assert_eq!(saved["answer"]["picture"]["database"], json!(personal));
+    assert_eq!(saved["answer"]["picture"]["file"], Value::Null);
+    assert_eq!(append(&personal)?["answer"]["type"], "Refusal");
+    assert_eq!(
+        send(json!({"type":"Undo","game":1}))?["picture"]["unsaved"],
+        true
+    );
+    assert_eq!(
+        send(json!({"type":"Redo","game":1}))?["picture"]["unsaved"],
+        false
+    );
+    let read = send(json!({"type":"OpenDatabaseGame","path":personal,"number":3}))?;
+    assert!(
+        read["answer"]["picture"]["tags"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"name":"Event","value":"My analysis"}))
+    );
+    assert_eq!(
+        send(json!({"type":"OpenDatabaseGame","path":personal,"number":4}))?["answer"]["reason"],
+        "noSuchGame"
+    );
+    assert_eq!(fs::read(reference)?, original);
+    fs::remove_dir_all(directory)
+}
+
+#[test]
 fn opens_a_native_game_as_a_copy_without_a_pgn_save_target() -> io::Result<()> {
     let path = folder("native-copy")?.join("Study.zobrist");
     let original = include_bytes!("../../store/tests/fixtures/clean.zobrist");
@@ -776,6 +843,7 @@ fn opens_a_native_game_as_a_copy_without_a_pgn_save_target() -> io::Result<()> {
     let mut picture = second_game_at_its_start(&path, 2);
     picture["file"] = Value::Null;
     picture["canSaveCopy"] = json!(true);
+    picture["database"] = json!(path);
     assert_eq!(
         with_sorted_moves(open(2)?),
         json!({"type": "OpenDatabaseGame", "answer": {

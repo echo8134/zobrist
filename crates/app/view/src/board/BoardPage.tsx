@@ -302,6 +302,10 @@ export function BoardPage({
     picked = false,
   ) => {
     if (await save(tab.game, tool, destination, now, change, fields)) {
+      if (tool === "ConfirmDatabase" && destination) {
+        app.tell("databaseWritten", { path: destination });
+        return;
+      }
       const path = now(tab.game)?.picture.file?.path;
       if (path !== undefined)
         app.tell("gamesWritten", {
@@ -660,14 +664,18 @@ export function BoardPage({
             picture={picture}
             onSetTag={(tag, text) => setTag(game, tag, text)}
             onSetResult={(result) => game.edit({ type: "SetResult", result })}
-            source={picture.file?.path ?? tab.fromDocument}
+            source={picture.file?.path ?? picture.database ?? tab.fromDocument}
             target={picture.file?.path ?? boards.saveTarget()}
-            onSave={(target, fields, picked) =>
+            onSave={(target, fields, choice) =>
               saveGame(
-                tab.gameData === "openToSave" ? "ConfirmSave" : "Save",
+                tab.gameData !== "openToSave"
+                  ? "Save"
+                  : choice === "database"
+                    ? "ConfirmDatabase"
+                    : "ConfirmSave",
                 target,
                 fields,
-                picked,
+                choice === "pgn",
               )
             }
             onClose={() => setGameData("closed")}

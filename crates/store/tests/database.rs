@@ -14,7 +14,7 @@ use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
     Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, ImportError, OpenError,
-    PendingWrite, import_pgn, import_pgn_for_task, zip_pgns,
+    PendingWrite, append_database_game, import_pgn, import_pgn_for_task, zip_pgns,
 };
 
 struct Directory(PathBuf);
@@ -63,6 +63,103 @@ fn read(path: &Path) -> Result<Vec<Game>, OpenError> {
     let games: Vec<_> = database.games()?.collect::<Result<_, _>>()?;
     assert_eq!(database.game_count(), games.len() as u64);
     Ok(games)
+}
+
+#[test]
+fn append_database_game_keeps_both_versions_and_indexes_the_new_line() {
+    let directory = Directory::new("append").unwrap();
+    let path = directory.0.join("games.zobrist");
+    store(&path, &[]).unwrap();
+
+    let start = || {
+        GameBuilder::new(
+            vec![tag("Event", "Club"), tag("White", "Ada")],
+            Chess::new(),
+        )
+    };
+    let mut original = start();
+    play(&mut original, &["e4", "e5"]).unwrap();
+    original.comment("First version".to_owned());
+    let first = original.finish(Outcome::Unknown);
+    let added = append_database_game(&path, &first).unwrap();
+    assert_eq!(added.number, 1);
+    assert!(added.sync_error.is_none());
+    assert_eq!(read(&path).unwrap(), std::slice::from_ref(&first));
+
+    let mut target = start();
+    play(&mut target, &["e4", "c5"]).unwrap();
+    let matches = |database: &mut Database| {
+        database
+            .search_position(target.position(), None, NonZeroUsize::MIN)
+            .unwrap()
+            .games
+    };
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Match the desktop's cached reader, which shares read and delete access.
+        options.share_mode(1 | 4);
+    }
+    let mut previous = Database::from_file(options.open(&path).unwrap()).unwrap();
+    assert_eq!(matches(&mut previous).total, 0);
+
+    let mut edited = start();
+    play(&mut edited, &["e4", "c5"]).unwrap();
+    edited.annotate(AnnotationSymbol(1)).unwrap();
+    edited.comment("New line [%cal Gg1f3] [%csl Rd4]".to_owned());
+    edited.begin_variation().unwrap();
+    play(&mut edited, &["e5", "Nf3"]).unwrap();
+    edited.comment("Alternative".to_owned());
+    edited.end_variation();
+    let second = edited.finish("1-0".parse().unwrap());
+    let added = append_database_game(&path, &second).unwrap();
+    assert_eq!(added.number, 2);
+    assert!(added.sync_error.is_none());
+    assert_eq!(read(&path).unwrap(), [first, second]);
+
+    let mut current = Database::open(&path).unwrap();
+    assert_eq!(matches(&mut current).total, 1);
+    assert_eq!(matches(&mut current).rows[0].number, 2);
+    assert_eq!(matches(&mut previous).total, 0);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+}
+
+#[test]
+fn append_database_game_requires_an_existing_writable_unlocked_database() {
+    let directory = Directory::new("append-refused").unwrap();
+    let path = directory.0.join("games.zobrist");
+    let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+    assert_eq!(
+        append_database_game(&path, &game).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    assert!(!path.exists());
+
+    store(&path, &[]).unwrap();
+    let original = fs::read(&path).unwrap();
+    let writer = fs::File::open(&path).unwrap();
+    writer.try_lock().unwrap();
+    assert!(append_database_game(&path, &game).is_err());
+    drop(writer);
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    let permissions = fs::metadata(&path).unwrap().permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&path, read_only).unwrap();
+    let refused = append_database_game(&path, &game);
+    fs::set_permissions(&path, permissions).unwrap();
+    assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    let mut damaged = original;
+    damaged.pop();
+    fs::write(&path, &damaged).unwrap();
+    assert!(append_database_game(&path, &game).is_err());
+    assert_eq!(fs::read(&path).unwrap(), damaged);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 }
 
 #[test]
@@ -996,7 +1093,7 @@ fn every_single_byte_change_and_every_truncation_is_refused_at_open() {
 #[test]
 fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     let directory = Directory::new("illegal").unwrap();
-    let path = directory.0.join("games");
+    let path = directory.0.join("games.zobrist");
     let mut bytes = include_bytes!("fixtures/clean.zobrist").to_vec();
     let table = bytes.len() - 172;
     let moves_entry = table + 24;
@@ -1009,7 +1106,12 @@ fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     bytes[moves_entry + 20..moves_entry + 24].copy_from_slice(&checksum.to_le_bytes());
     let checksum = crc32fast::hash(&bytes[table..table + 168]);
     bytes[table + 168..].copy_from_slice(&checksum.to_le_bytes());
-    fs::write(&path, bytes).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let extra = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+    assert!(append_database_game(&path, &extra).is_err());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+
     let mut database = Database::open(&path).unwrap();
     assert!(matches!(
         database.game(NonZeroU64::new(2).unwrap()),

@@ -45,7 +45,7 @@ pub(super) enum GameSource {
     #[serde(rename = "deleted")]
     Deleted,
     #[serde(skip)]
-    Copy(Box<OriginalGame>),
+    Copy(Box<OriginalGame>, Option<DatabaseSource>),
     // Existing board sessions store a file object or null in the origin field.
     #[serde(untagged)]
     Listed(Box<InFile>),
@@ -57,9 +57,47 @@ pub(super) enum GameSource {
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct OriginalGame(#[serde(with = "super::session::game_pgn")] Game);
 
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub(super) struct DatabaseSource {
+    pub(super) path: PathBuf,
+    pub(super) resolved: PathBuf,
+}
+
+impl DatabaseSource {
+    fn check_destination(&self, path: &Path, resolved: &Path) -> io::Result<()> {
+        if self.path == path
+            || self.resolved == resolved
+            || same_file::is_same_file(&self.resolved, resolved).map_err(|_| {
+                io::Error::other(
+                    "The source cannot be verified. Restore its location or save a PGN copy.",
+                )
+            })?
+        {
+            return Err(io::Error::other(
+                "Choose a different database to keep the source unchanged.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl GameSource {
     pub(super) fn copy_of(game: &Game) -> Self {
-        Self::Copy(Box::new(OriginalGame(game.clone())))
+        Self::Copy(Box::new(OriginalGame(game.clone())), None)
+    }
+
+    pub(super) fn database_copy(game: Game, path: PathBuf, resolved: PathBuf) -> Self {
+        Self::Copy(
+            Box::new(OriginalGame(game)),
+            Some(DatabaseSource { path, resolved }),
+        )
+    }
+
+    pub(super) fn database(&self) -> Option<&DatabaseSource> {
+        match self {
+            Self::Copy(_, path) => path.as_ref(),
+            Self::Deleted | Self::Listed(_) | Self::New => None,
+        }
     }
 }
 
@@ -112,7 +150,7 @@ impl SavedState {
                 file: Some(GameFile::from(file.as_ref())),
                 unsaved: *game != file.held,
             },
-            GameSource::Copy(original) => Self {
+            GameSource::Copy(original, _) => Self {
                 file: None,
                 unsaved: *game != original.0,
             },
@@ -402,11 +440,11 @@ pub enum SaveGameAnswer {
         /// The picture of the game, which names its file and its number there.
         picture: Box<GamePicture>,
     },
-    /// The PGN was saved but its earlier state could not be kept.
+    /// The game was written but history or directory synchronization failed.
     SavedWithWarning {
         /// The picture of the saved game.
         picture: Box<GamePicture>,
-        /// The reason history was unavailable.
+        /// A problem that must not trigger another write.
         warning: String,
     },
     /// Rust did not save the game.
@@ -462,6 +500,72 @@ fn write_in_place(
 ) -> Result<Option<String>, Refused> {
     replace_pgn_game(path, number, game, Some(held), history)
         .map_err(|error| Refused::writing(&error, Some(path)))
+}
+
+pub(super) fn append_database(
+    games: &Games,
+    game: usize,
+    path: PathBuf,
+    edit_revision: usize,
+    history: &SaveHistory,
+) -> FirstStep {
+    let Some(open) = games.open_games.get(&game) else {
+        return FirstStep::Answer(Box::new(Response::AppendDatabaseGame { answer: None }));
+    };
+    if open.editor.edit_revision() != edit_revision {
+        return FirstStep::Answer(Box::new(Response::AppendDatabaseGame {
+            answer: Some(SaveGameAnswer::Refusal {
+                reason: GameFileRefusal::CannotWrite,
+                system: Some("The game has changed. Check the game data and try again.".into()),
+            }),
+        }));
+    }
+    let history = history.clone();
+    let source = open.file.database().cloned();
+    let copy = open.editor.game().clone();
+    FirstStep::blocking_work(move || {
+        let written = (|| -> io::Result<(PathBuf, Option<io::Error>)> {
+            let SaveHistory::Directory(directory) = history else {
+                return Err(io::Error::other("The database list is unavailable."));
+            };
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zobrist"))
+                || !super::database_collection::paths(&directory.join("databases.json"))?
+                    .contains(&path)
+            {
+                return Err(io::Error::other("Select a database registered in Files."));
+            }
+            let resolved = path.canonicalize()?;
+            if let Some(source) = source {
+                source.check_destination(&path, &resolved)?;
+            }
+            let added = zobrist_store::append_database_game(&path, &copy)?;
+            Ok((resolved, added.sync_error))
+        })();
+        move |games: &mut Games| {
+            let answer = games.open_games.get_mut(&game).map(|open| match written {
+                Ok((resolved, problem)) => {
+                    open.file = GameSource::database_copy(copy, path, resolved);
+                    let picture = Box::new(open.picture());
+                    match problem {
+                        None => SaveGameAnswer::Saved { picture },
+                        Some(error) => SaveGameAnswer::SavedWithWarning {
+                            picture,
+                            warning: format!(
+                                "Game added. The system could not confirm the change on disk. Check the database before saving again. {error}"
+                            ),
+                        },
+                    }
+                }
+                Err(error) => SaveGameAnswer::Refusal {
+                    reason: GameFileRefusal::CannotWrite,
+                    system: Some(error.to_string()),
+                },
+            });
+            Response::AppendDatabaseGame { answer }
+        }
+    })
 }
 
 pub(super) fn save_as(

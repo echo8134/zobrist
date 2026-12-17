@@ -58,6 +58,7 @@ type Selection = { path: string } & (
 );
 
 type Kept = {
+  versions: ReadonlyMap<string, number>;
   archive: {
     source: string;
     members: DatabaseMember[];
@@ -72,6 +73,7 @@ type Kept = {
 };
 
 let kept: Kept = {
+  versions: new Map(),
   archive: null,
   entries: null,
   cards: {},
@@ -85,6 +87,12 @@ const listeners = new Set<() => void>();
 function keep(change: Partial<Kept>) {
   kept = { ...kept, ...change };
   for (const notify of listeners) notify();
+}
+
+export function databaseWritten(path: string) {
+  const versions = new Map(kept.versions);
+  versions.set(path, (versions.get(path) ?? 0) + 1);
+  keep({ versions });
 }
 
 function subscribe(notify: () => void) {
@@ -617,12 +625,14 @@ export function DatabaseDocument({
     cards,
     activity,
     selected: latest,
+    versions,
   } = useDatabases(false, false);
   const [selection, setSelection] = useState<Selection>({
     kind: "Checking",
     path,
   });
-  const [refresh, checkAgain] = useState(0);
+  const [manual, checkAgain] = useState(0);
+  const refresh = manual + (versions.get(path) ?? 0);
   const [failure, setFailure] = useState("");
   const [opening, setOpening] = useState(false);
   const entry = entries?.find((e) => e.path === path);

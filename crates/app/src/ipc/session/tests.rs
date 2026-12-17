@@ -167,7 +167,7 @@ fn restored_copies_keep_their_own_original_and_protect_earlier_unsaved_boards() 
     assert_eq!(record["boards"][1].get("origin"), Some(&Value::Null));
     assert_eq!(record["boards"][2].get("origin"), Some(&Value::Null));
     assert_eq!(record["boards"][2]["original"], record["boards"][1]["game"]);
-    fs::remove_file(path)?;
+    fs::remove_file(&path)?;
 
     let restored = SharedGames::default();
     let answer = restore(&restored, &directory)?;
@@ -176,6 +176,7 @@ fn restored_copies_keep_their_own_original_and_protect_earlier_unsaved_boards() 
     assert_eq!(answer["boards"][1]["picture"]["place"], json!([0]));
     assert_eq!(answer["boards"][1]["picture"]["unsaved"], false);
     assert_eq!(answer["boards"][1]["picture"]["canSaveCopy"], true);
+    assert_eq!(answer["boards"][1]["picture"]["database"], json!(path));
     assert_eq!(answer["boards"][2]["picture"]["unsaved"], true);
     assert_eq!(answer["boards"][2]["picture"]["comment"], "Changed");
     let reverted = ask(

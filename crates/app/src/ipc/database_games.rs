@@ -488,6 +488,14 @@ pub struct DatabaseGameTarget {
 
 impl DatabaseGameTarget {
     fn read(&self) -> Result<(OpenGame, Box<GamePicture>), OpenGameAnswer> {
+        let resolved = self
+            .path
+            .canonicalize()
+            .map_err(|error| OpenGameAnswer::Refusal {
+                reason: GameFileRefusal::CannotRead,
+                system: Some(error.to_string()),
+            })?;
+        // The catalog evicts readers by the registered path. Resolve aliases only for source protection.
         let stored = open_database(&self.path)
             .and_then(|mut database| database.game(self.number).map_err(database_error))
             .map_err(|error| OpenGameAnswer::Refusal {
@@ -498,6 +506,12 @@ impl DatabaseGameTarget {
                 reason: GameFileRefusal::NoSuchGame,
                 system: None,
             })?;
+        if self.path.canonicalize().as_ref().ok() != Some(&resolved) {
+            return Err(OpenGameAnswer::Refusal {
+                reason: GameFileRefusal::FileChanged,
+                system: Some("The database location changed while opening the game.".to_owned()),
+            });
+        }
         let changed = || OpenGameAnswer::Refusal {
             reason: if self.expected_fen.is_some() {
                 GameFileRefusal::FileChanged
@@ -523,7 +537,7 @@ impl DatabaseGameTarget {
                 return Err(changed());
             }
         }
-        let source = GameSource::copy_of(editor.game());
+        let source = GameSource::database_copy(editor.game().clone(), self.path.clone(), resolved);
         let open = OpenGame::new(editor, source);
         let picture = Box::new(open.picture());
         Ok((open, picture))

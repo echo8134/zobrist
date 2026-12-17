@@ -108,6 +108,16 @@
   appearance: none;
 }
 
+.pickers .choice {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.pickers select {
+  padding-right: 24px;
+  text-overflow: ellipsis;
+}
+
 .choice svg {
   position: absolute;
   top: 0;

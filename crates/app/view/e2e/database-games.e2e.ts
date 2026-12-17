@@ -463,6 +463,39 @@ describe("games in a collection", () => {
     });
   });
 
+  it("appends a native copy and keeps the selected move while results refresh", async () => {
+    await onCollection(async (app) => {
+      const original = readFileSync(browse);
+      const other = join(directory, "Other.zobrist");
+      await importPgn(app, fixture, other);
+      await documentTab(app, browse).click();
+      await app.$(`${table} tbody td:nth-child(2)`).doubleClick();
+      const board = app.$("main:not([hidden])");
+      await board.$('button[aria-label="Compare"]').click();
+      const matrix = board.$('table[aria-label="Move comparison"]');
+      await matrix.$("button=Other").click();
+      const single = board.$('section[aria-label="Databases"]');
+      await single.$("aria/Games after e4").click();
+      await expect(single).toHaveText(/e4 · 1 game/);
+      await choose("Game", "Save as new game", app);
+      const dialog = board.$("dialog[open]");
+      const target = dialog.$('select[aria-label="Destination database"]');
+      await expect(target.$("option:disabled")).toHaveValue(browse);
+      await app.execute(
+        `const select = arguments[0];
+         select.value = arguments[1];
+         select.dispatchEvent(new Event("change", { bubbles: true }));`,
+        await target.getElement(),
+        other,
+      );
+      await dialog.$("button=Add game").click();
+      await expect(single).toHaveText(/e4 · 2 games/);
+      await single.$("aria/Back to comparison").click();
+      await expect(matrix.$("aria/Other, e4, 2 games")).toBeDisplayed();
+      expect(readFileSync(browse)).toEqual(original);
+    });
+  });
+
   it("compares separate year ranges in one tile and labels only matching copies", async () => {
     await onCollection(async (app) => {
       const other = join(directory, "Other.zobrist");

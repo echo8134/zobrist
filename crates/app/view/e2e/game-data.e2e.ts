@@ -33,7 +33,7 @@ const closeButton = () => form().$("button=Close");
 const saveButton = () => form().$("aria/Save");
 const cancelButton = () => form().$("aria/Cancel");
 const field = (name: Name) => form().$(`aria/${name}`);
-const choice = () => form().$("select");
+const choice = () => form().$("select[id]");
 const tab = (positionFromLeft: number) =>
   browser.$(
     `header [role="tablist"] > :nth-child(${positionFromLeft} of :has(> [data-board-tab])) [role="tab"]`,
@@ -57,7 +57,7 @@ async function tabTo(button: ReturnType<typeof browser.$>) {
 /** The text that the choice shows. The test code has no types of the window. */
 async function chosenResult() {
   const text: unknown = await browser.execute(`
-    return document.querySelector("dialog:modal form select").selectedOptions[0].textContent;
+    return document.querySelector("dialog:modal form select[id]").selectedOptions[0].textContent;
   `);
   return text;
 }
@@ -93,7 +93,7 @@ async function playMove(from: string, to: string) {
  */
 async function choose(result: string) {
   await browser.execute(`
-    const choice = document.querySelector("dialog:modal form select");
+    const choice = document.querySelector("dialog:modal form select[id]");
     choice.value = [...choice.options].find((option) => option.textContent === "${result}").value;
     choice.dispatchEvent(new Event("change", { bubbles: true }));
   `);

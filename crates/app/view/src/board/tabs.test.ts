@@ -1336,6 +1336,31 @@ test("a rejected tag blocks saving until the dialog matches the accepted data", 
   expect(ask).toHaveBeenCalledTimes(1);
 });
 
+test("a confirmed database copy appends once, with the accepted revision and no PGN binding", async () => {
+  const path = "/games/Mine.zobrist";
+  const { change, tabNow } = oneTab({ ...changedFromFile, editRevision: 7 });
+  await save(7, "SaveAsNewGame", undefined, tabNow, change);
+  expect(ask).not.toHaveBeenCalled();
+  const appended = {
+    ...changedWithoutFile,
+    database: path,
+    canSaveCopy: true,
+    unsaved: false,
+  };
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "AppendDatabaseGame",
+    answer: { type: "Saved", picture: appended },
+  });
+  const confirm = () => save(7, "ConfirmDatabase", path, tabNow, change);
+  expect(await confirm()).toBe(true);
+  expect(await confirm()).toBe(false);
+  expect(vi.mocked(ask).mock.calls).toEqual([
+    [{ type: "AppendDatabaseGame", game: 7, path, editRevision: 7 }],
+  ]);
+  expect(tabNow(7)?.picture).toBe(appended);
+  expect(tabNow(7)?.gameData).toBe("closed");
+});
+
 test("Save as new game asks for a destination and writes only the chosen file", async () => {
   const { change, shown, tabNow } = oneTab(savedInFile);
   const asLastGame = {

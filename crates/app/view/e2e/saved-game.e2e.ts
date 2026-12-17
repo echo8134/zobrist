@@ -95,7 +95,7 @@ async function listedGames() {
 /** The text of every field of the form and of its choice. */
 async function shownData() {
   const result: unknown = await browser.execute(`
-    return document.querySelector("dialog:modal form select").selectedOptions[0].textContent;
+    return document.querySelector("dialog:modal form select[id]").selectedOptions[0].textContent;
   `);
   const texts: Record<string, unknown> = { Result: result };
   for (const name of ["White", "Black", "Event", "Site", "Date", "Round"]) {

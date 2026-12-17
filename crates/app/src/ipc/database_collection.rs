@@ -305,7 +305,7 @@ pub(super) fn database_error(error: OpenError) -> io::Error {
     }
 }
 
-fn paths(catalog: &Path) -> io::Result<BTreeSet<PathBuf>> {
+pub(super) fn paths(catalog: &Path) -> io::Result<BTreeSet<PathBuf>> {
     read_list(
         catalog,
         "the database collection",
@@ -369,6 +369,29 @@ mod tests {
     use zobrist_store::DatabaseWriter;
 
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn removing_an_opened_database_releases_the_registered_file() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-release-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let path = directory.join("Sample.zobrist");
+        fs::write(
+            &path,
+            include_bytes!("../../../store/tests/fixtures/clean.zobrist"),
+        )?;
+        DatabaseRequest::AddDatabase { path: path.clone() }.apply(&directory, None)?;
+        let games = crate::ipc::SharedGames::default();
+        let request = serde_json::from_value(json!({
+            "type":"OpenDatabaseGame", "path":path, "number":1
+        }))?;
+        let opened =
+            tauri::async_runtime::block_on(games.answer(request)).map_err(io::Error::other)?;
+        assert_eq!(json!(opened)["answer"]["game"], 1);
+        DatabaseRequest::RemoveDatabase { path: path.clone() }.apply(&directory, None)?;
+        drop(fs::File::options().write(true).open(&path)?);
+        fs::remove_dir_all(directory)
+    }
 
     #[test]
     fn pgn_import_counts_and_cancellation_belong_to_one_destination() -> io::Result<()> {

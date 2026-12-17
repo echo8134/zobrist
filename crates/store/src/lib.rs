@@ -1,5 +1,4 @@
-//! Reads and creates game databases, reads one game of a PGN file, adds games to PGN files, and
-//! replaces one game of a PGN file.
+//! Reads, creates and extends game databases. Reads, adds and replaces games in PGN files.
 //!
 //! # File format, version 1
 //!
@@ -72,7 +71,7 @@ pub use pgn_history::{
     restore_pgn_state,
 };
 
-pub use compose::compose_collection;
+pub use compose::{AppendedGame, append_database_game, compose_collection};
 pub use query::{
     ComparisonGame, ComparisonMove, DatabaseMove, GameColumn, GameList, GameQuery,
     PositionComparison, PositionMatches, pgn_year,
@@ -424,7 +423,11 @@ impl DatabaseWriter {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        task.stage(&target, |staging| {
+        Self::stage(&target, task)
+    }
+
+    fn stage(target: &Path, task: &PendingWrite) -> io::Result<Self> {
+        task.stage(target, |staging| {
             let create = |name: &str| File::create_new(staging.0.join(name)).map(BufWriter::new);
             let parts = [
                 create("games")?,
@@ -436,7 +439,7 @@ impl DatabaseWriter {
                 create("annotations")?,
             ];
             Ok(Self {
-                target: target.clone(),
+                target: target.to_owned(),
                 parts,
                 staging,
                 encoder: Some(codec::Encoder::default()),
@@ -459,11 +462,7 @@ impl DatabaseWriter {
         self.finish_for_task(&PendingWrite::default(), || ())
     }
 
-    fn finish_for_task<T>(
-        mut self,
-        task: &PendingWrite,
-        before_publication: impl FnOnce() -> T,
-    ) -> io::Result<T> {
+    fn prepare_segment(&mut self, task: &PendingWrite) -> io::Result<PathBuf> {
         self.encoder.take().ok_or_else(failed_push)?;
         let path = self.staging.0.join("database");
         let mut file = BufWriter::new(task.prepare(|_| File::create_new(&path))?);
@@ -490,26 +489,37 @@ impl DatabaseWriter {
         file.write_all(&segment_length.to_le_bytes())?;
         file.flush()?;
         file.get_ref().sync_all()?;
+        Ok(path)
+    }
 
+    fn finish_for_task<T>(
+        mut self,
+        task: &PendingWrite,
+        before_publication: impl FnOnce() -> T,
+    ) -> io::Result<T> {
+        let path = self.prepare_segment(task)?;
         let parent = self.staging.0.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut options = File::options();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt as _;
-            // Opening a directory requires FILE_FLAG_BACKUP_SEMANTICS.
-            options.write(true).custom_flags(0x0200_0000);
-        }
-        let directory = options.open(parent)?;
+        let directory = open_directory(parent)?;
         task.check()?;
         let prepared = before_publication();
         task.begin_publication()?;
         fs::hard_link(path, &self.target)?;
-        drop(file);
         drop(self);
         directory.sync_all()?;
         Ok(prepared)
     }
+}
+
+fn open_directory(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Opening a directory requires FILE_FLAG_BACKUP_SEMANTICS.
+        options.write(true).custom_flags(0x0200_0000);
+    }
+    options.open(path)
 }
 
 fn failed_push() -> io::Error {
