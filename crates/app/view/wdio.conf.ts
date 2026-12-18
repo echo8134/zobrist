@@ -84,6 +84,7 @@ export const config: WebdriverIO.Config = {
       {
         // The app under test keeps its data out of the home directory.
         env: {
+          ZOBRIST_TEST_PROFILE_ROOT: data,
           XDG_DATA_HOME: data,
           XDG_CACHE_HOME: `${target}/e2e/cache`,
         },

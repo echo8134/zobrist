@@ -13,6 +13,7 @@ mod engines;
 mod explorer;
 mod file_collection;
 mod game_file;
+mod local_library;
 mod long_tasks;
 mod pgn_file;
 mod session;
@@ -41,6 +42,7 @@ pub use game_file::{
     DeletePgnGameAnswer, GameFile, GameFileRefusal, ListedPgnGame, OpenGameAnswer, SaveGameAnswer,
 };
 use game_file::{GameSource, OpenGame, SaveHistory, SavedState, save_as};
+pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
 pub use session::{BoardPicture, SessionRequest};
@@ -904,6 +906,11 @@ pub enum Response {
     CancelChessBaseImport {
         /// False if the request arrived before startup or after completion.
         running: bool,
+    },
+    /// The library location or the result of a deliberate profile import.
+    LocalLibrary {
+        /// Only display information crosses this boundary.
+        result: LibraryResult,
     },
     /// The chosen destination for a new database, or nothing after cancellation.
     PickNewDatabasePath {

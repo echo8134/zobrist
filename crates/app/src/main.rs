@@ -1,7 +1,6 @@
 //! The zobrist desktop app.
 
 use std::{
-    fs::{self, File, TryLockError},
     io::{self, Write as _},
     path::PathBuf,
     process::ExitCode,
@@ -14,6 +13,7 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt as _;
 use zobrist_app::ipc::{
     AccountConnection, DesktopRequest, Response, SessionRequest, SharedGames, ZobristAccount,
+    lock_profile,
 };
 
 #[tauri::command]
@@ -82,28 +82,46 @@ async fn answer(
         .map_err(|error| error.to_string())
 }
 
-fn local_data_directory(identifier: &str) -> tauri::Result<PathBuf> {
+fn local_data_directory(config: &tauri::Config) -> tauri::Result<PathBuf> {
+    if config.app.app_directories_override.is_some() {
+        return Err(io::Error::other("A directory override would bypass the profile lock.").into());
+    }
     let directory = dirs::data_local_dir().ok_or(tauri::Error::UnknownPath)?;
-    Ok(directory.join(identifier))
+    Ok(directory.join(&config.identifier))
+}
+
+#[cfg(any(feature = "webdriver", test))]
+fn isolated_driver(
+    identifier: &str,
+    data: Option<&std::ffi::OsStr>,
+    test: Option<&std::ffi::OsStr>,
+) -> bool {
+    identifier.starts_with("io.github.echo8134.zobrist-test.")
+        || (cfg!(target_os = "linux")
+            && data == test
+            && data.is_some_and(|path| std::path::Path::new(path).is_absolute()))
 }
 
 fn main() -> tauri::Result<ExitCode> {
     let context = tauri::generate_context!();
-    let directory = local_data_directory(&context.config().identifier)?;
-    fs::create_dir_all(&directory)?;
-    let lock = File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(directory.join("app.lock"))?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => {
-            writeln!(io::stderr().lock(), "zobrist is already running.")?;
-            return Ok(ExitCode::FAILURE);
-        }
-        Err(TryLockError::Error(error)) => return Err(error.into()),
+    let identifier = &context.config().identifier;
+    if std::env::args_os().nth(1).as_deref() == Some("--profile-id".as_ref()) {
+        writeln!(io::stdout().lock(), "{identifier}")?;
+        return Ok(ExitCode::SUCCESS);
     }
+    #[cfg(feature = "webdriver")]
+    if !isolated_driver(
+        identifier,
+        std::env::var_os("XDG_DATA_HOME").as_deref(),
+        std::env::var_os("ZOBRIST_TEST_PROFILE_ROOT").as_deref(),
+    ) {
+        return Err(io::Error::other("Use an isolated WebDriver test profile.").into());
+    }
+    let directory = local_data_directory(context.config())?;
+    let Some(_lock) = lock_profile(&directory)? else {
+        writeln!(io::stderr().lock(), "zobrist is already running.")?;
+        return Ok(ExitCode::FAILURE);
+    };
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -196,9 +214,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_driver_cannot_start_a_personal_build_by_default() {
+        let nightly = "io.github.echo8134.zobrist.nightly";
+        let directory = std::env::temp_dir();
+        let data = Some(directory.as_os_str());
+        assert!(!isolated_driver(nightly, None, None));
+        assert!(!isolated_driver(nightly, data, None));
+        assert_eq!(
+            isolated_driver(nightly, data, data),
+            cfg!(target_os = "linux")
+        );
+        assert!(isolated_driver(
+            "io.github.echo8134.zobrist-test.demo.nightly",
+            None,
+            None
+        ));
+    }
+
+    #[test]
     fn lock_directory_matches_tauris_local_data_directory() -> tauri::Result<()> {
         let context = tauri::generate_context!(test = true);
-        let lock_directory = local_data_directory(&context.config().identifier)?;
+        let lock_directory = local_data_directory(context.config())?;
         let app = tauri::test::mock_builder().build(context)?;
         assert_eq!(lock_directory, app.path().app_local_data_dir()?);
         Ok(())

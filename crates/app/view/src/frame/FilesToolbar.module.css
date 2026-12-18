@@ -125,3 +125,23 @@
     left: min(0px, 100cqi - 315px);
   }
 }
+
+.folderError {
+  position: absolute;
+  top: 100%;
+  right: 4px;
+  max-width: min(390px, 96%);
+  padding: 8px;
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--button-corner-radius);
+  background: var(--background-color);
+  box-shadow: var(--popover-shadow);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+@container page (width < 435px) {
+  .bar[data-searching="true"] > .trigger {
+    display: none;
+  }
+}

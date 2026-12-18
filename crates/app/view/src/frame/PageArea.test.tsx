@@ -56,4 +56,5 @@ test("Files waits for the first PGN list even when the database list is empty", 
     entries: [{ kind: "File", name: "League.pgn", path: "/League.pgn" }],
   });
   await vi.waitFor(() => expect(render()).toContain("League.pgn"));
+  expect(render()).toContain('aria-label="Open library folder"');
 });

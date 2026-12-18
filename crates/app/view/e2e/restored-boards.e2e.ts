@@ -142,6 +142,7 @@ describe("boards after quitting and starting zobrist", function () {
         const second = spawnSync(`${target}/debug/zobrist-app`, {
           env: {
             ...process.env,
+            ZOBRIST_TEST_PROFILE_ROOT: work,
             XDG_DATA_HOME: work,
             XDG_CACHE_HOME: `${work}/cache`,
             ...display,

@@ -1,0 +1,79 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "@wdio/globals";
+import { visitPage } from "./desktop-session";
+
+describe("local library", () => {
+  it("adds missing references once and imports only the confirmed connection", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-library-"));
+    const legacy = "io.github.echo8134.zobrist";
+    const nightly = `${legacy}.nightly`;
+    const profile = (name: string) => join(work, "data", name);
+    const grant = (name: string) => join(profile(name), "accounts.json");
+    const catalog = (name: string) => join(profile(name), "databases.json");
+    const preview = `${nightly}.lichess-filters`;
+    const files = Array.from({ length: 26 }, (_, index) =>
+      join(work, `Game-${index}.zobrist`),
+    );
+    try {
+      for (const name of [legacy, nightly, preview])
+        mkdirSync(profile(name), { recursive: true });
+      writeFileSync(catalog(nightly), JSON.stringify(files.slice(0, 24)));
+      writeFileSync(catalog(legacy), JSON.stringify(files.slice(24)));
+      writeFileSync(
+        grant(preview),
+        JSON.stringify({
+          lichess: {
+            id: "fixture",
+            username: "Fixture",
+            token: "fixture-only",
+          },
+        }),
+      );
+      await visitPage(work, "Settings", async (app) => {
+        const panel = app.$('[aria-label="Local library"]');
+        await panel.$("summary").click();
+        await panel.$("button=Find profiles").click();
+        const source = panel.$("select");
+        await source.selectByVisibleText(legacy);
+        await panel.$("button=Import references").click();
+        await expect(panel).toHaveText(
+          expect.stringContaining("References added · 2"),
+        );
+        await panel.$("button=Import references").click();
+        await expect(panel).toHaveText(
+          expect.stringContaining("References added · 0"),
+        );
+        expect(JSON.parse(readFileSync(catalog(nightly), "utf8"))).toEqual(
+          [...files].sort(),
+        );
+        await source.selectByVisibleText(preview);
+        await panel.$("button=Review Lichess connection").click();
+        await panel.$("button=Cancel").click();
+        expect(existsSync(grant(nightly))).toBe(false);
+        await panel.$("button=Review Lichess connection").click();
+        await expect(panel).toHaveText(expect.stringContaining("Fixture"));
+        await panel.$("button=Import connection").click();
+        await expect(panel).toHaveText(
+          expect.stringContaining("Connection imported."),
+        );
+      });
+      await visitPage(work, "User", async (app) => {
+        await expect(app.$("main summary")).toHaveText(
+          expect.stringContaining("Connected as Fixture"),
+        );
+      });
+      expect(existsSync(grant(preview))).toBe(true);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+});

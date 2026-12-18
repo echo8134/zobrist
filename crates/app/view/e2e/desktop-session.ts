@@ -71,7 +71,12 @@ export async function withDesktopApp(
     {
       driverProvider: "embedded",
       embeddedPort: port,
-      env: { XDG_DATA_HOME: data, XDG_CACHE_HOME: join(data, "cache"), ...env },
+      env: {
+        ZOBRIST_TEST_PROFILE_ROOT: data,
+        XDG_DATA_HOME: data,
+        XDG_CACHE_HOME: join(data, "cache"),
+        ...env,
+      },
     },
   );
   session.options.connectionRetryCount = 0;

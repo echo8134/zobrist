@@ -42,7 +42,7 @@ pub struct CollectionCard {
 
 type Cards = BTreeMap<PathBuf, CollectionCard>;
 
-fn read(directory: &Path) -> io::Result<Cards> {
+pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Cards> {
     read_list(
         &directory.join("library.json"),
         "collection labels and filters",
