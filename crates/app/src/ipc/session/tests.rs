@@ -26,7 +26,8 @@ fn ask(games: &SharedGames, directory: &Path, request: Value) -> io::Result<Valu
         DesktopRequest::Collection(_)
         | DesktopRequest::Account(_)
         | DesktopRequest::Appearance(_)
-        | DesktopRequest::Databases(_) => {
+        | DesktopRequest::Databases(_)
+        | DesktopRequest::Cloud(_) => {
             return Err(io::Error::other("unexpected request in board session test"));
         }
     };

@@ -11,6 +11,7 @@ import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
 import { errorText } from "../../ipc";
+import { CloudPane } from "./CloudPane";
 import { Comparison, MatchingGames } from "./Comparison";
 import { ReferenceSelect } from "./DatabaseChoices";
 import { pageSize } from "./DatabaseGames";
@@ -19,6 +20,7 @@ import { loadDatabases, openPositionGame, useDatabases } from "./DatabasesPage";
 import { ExplorerPane } from "./ExplorerPane";
 import { LineCheck } from "./LineCheck";
 import {
+  cloudAt,
   explorerAt,
   explorerSources,
   positionSearch,
@@ -73,6 +75,14 @@ export function DatabaseTools({
             if (target) positionSearch(target).setExplorer(source);
           },
         })),
+        {
+          name: "Zobrist Cloud",
+          disabled: !addReference,
+          run: () => {
+            const target = addReference?.();
+            if (target) positionSearch(target).setCloud();
+          },
+        },
         { separator: "references" },
         ...(entries?.length
           ? entries.map(({ name, path }) => ({
@@ -116,7 +126,8 @@ const inactive = () => undefined;
 
 export function DatabasePane({ game, app }: { game: Game; app: App }) {
   const view = positionSearch(use(FaceIdentity));
-  const source = useSyncExternalStore(view.subscribe, view.explorer);
+  const source = useSyncExternalStore(view.subscribe, view.remote);
+  if (source === "Cloud") return <CloudPane game={game} app={app} />;
   if (source)
     return <ExplorerPane key={source} game={game} app={app} source={source} />;
   return <LocalPane game={game} app={app} />;
@@ -215,7 +226,7 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
             apply={(next) => filterYears(next, [source.path])}
           />
           {previous &&
-            (previous.some(explorerAt) ||
+            (previous.some((key) => explorerAt(key) || cloudAt(key)) ||
               entries.some(({ path }) => previous.includes(path))) && (
               <button
                 type="button"

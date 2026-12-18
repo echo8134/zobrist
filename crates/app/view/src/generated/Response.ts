@@ -4,6 +4,10 @@ import type { AnalysisSnapshot } from "./AnalysisSnapshot";
 import type { BoardAppearance } from "./BoardAppearance";
 import type { BoardPicture } from "./BoardPicture";
 import type { CloudAnswer } from "./CloudAnswer";
+import type { CloudConnection } from "./CloudConnection";
+import type { CloudOpenAnswer } from "./CloudOpenAnswer";
+import type { CloudPrepareAnswer } from "./CloudPrepareAnswer";
+import type { CloudSearchAnswer } from "./CloudSearchAnswer";
 import type { CollectionCard } from "./CollectionCard";
 import type { CollectionEntry } from "./CollectionEntry";
 import type { CollectionFile } from "./CollectionFile";
@@ -115,7 +119,23 @@ answer: ExplorerAnswer, } | { "type": "OpenExplorerGame",
 /**
  * The opened board or a reason for refusal.
  */
-answer: OpenGameLinkAnswer, } | { "type": "DownloadLichessGames", 
+answer: OpenGameLinkAnswer, } | { "type": "ConnectCloud", 
+/**
+ * The collections or a refusal.
+ */
+answer: CloudConnection, } | { "type": "SearchCloudPosition", 
+/**
+ * One page of matches or a refusal.
+ */
+answer: CloudSearchAnswer, } | { "type": "PrepareCloudGame", 
+/**
+ * The ticket to accept or a refusal.
+ */
+answer: CloudPrepareAnswer, } | { "type": "AcceptCloudGame", 
+/**
+ * The opened board or a refusal.
+ */
+answer: CloudOpenAnswer, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.
  */

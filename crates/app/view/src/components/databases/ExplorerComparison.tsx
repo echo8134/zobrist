@@ -8,14 +8,23 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type App, FaceIdentity, type Game } from "../../component";
+import type { CloudSearchAnswer } from "../../generated/CloudSearchAnswer";
 import type { Continuation } from "../../generated/Continuation";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
 import type { ExplorerAnswer } from "../../generated/ExplorerAnswer";
 import { errorText } from "../../ipc";
+import { CloudColumn } from "./CloudPane";
 import styles from "./Comparison.module.css";
 import { ExplorerGames } from "./ExplorerPane";
 import { OnlineFilter } from "./OnlineFilter";
-import { explore, explorerAt, positionSearch } from "./positionSearch";
+import {
+  cloudAt,
+  cloudMessages,
+  cloudSession,
+  explore,
+  explorerAt,
+  positionSearch,
+} from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
 const {
@@ -36,7 +45,7 @@ const {
   gameTools,
   title,
 } = styles;
-type Answer = DatabasePositionAnswer | ExplorerAnswer;
+type Answer = CloudSearchAnswer | DatabasePositionAnswer | ExplorerAnswer;
 
 type Props = {
   game: Game;
@@ -58,6 +67,10 @@ export function ExplorerComparison({
   const view = positionSearch(use(FaceIdentity));
   const online = useSyncExternalStore(view.subscribe, view.online);
   const ranges = useSyncExternalStore(view.subscribe, view.ranges);
+  const connection = useSyncExternalStore(
+    cloudSession.subscribe,
+    cloudSession.current,
+  );
   const [detail, setDetail] = useState<{
     path: string;
     san?: string;
@@ -73,9 +86,23 @@ export function ExplorerComparison({
   const columns = selected.map((path) => {
     const source = explorerAt(path);
     const filters = source === "Online" ? online : (ranges.get(path) ?? {});
-    const key = JSON.stringify([board, path, filters, versions.get(path)]);
+    const collection = cloudAt(path);
+    // A reconnect may sign in another account, so its epoch keeps earlier cloud answers from matching.
+    const key = JSON.stringify([
+      board,
+      path,
+      filters,
+      versions.get(path),
+      ...(collection ? [cloudSession.epoch()] : []),
+    ]);
+    const granted =
+      connection.type === "Connected" &&
+      connection.collections.some(({ id }) => id === collection);
     const answer = answers.get(path);
-    const value = answer?.key === key ? answer.value : undefined;
+    const value =
+      answer?.key === key && (!collection || granted)
+        ? answer.value
+        : undefined;
     const counts = new Map<string, number>();
     if (value && value.type !== "Refused") {
       for (const row of value.moves) {
@@ -85,7 +112,9 @@ export function ExplorerComparison({
     }
     const total =
       value?.type === "Found"
-        ? value.counts.games
+        ? "counts" in value
+          ? value.counts.games
+          : value.total
         : value?.type === "Matches"
           ? value.total
           : undefined;
@@ -94,7 +123,11 @@ export function ExplorerComparison({
   const active = columns.find((column) => column.key === detail?.key);
   function single(path: string, san?: string) {
     const source = explorerAt(path);
-    if (source) view.setExplorer(source);
+    const collection = cloudAt(path);
+    if (collection) {
+      view.setCloud();
+      view.chooseCloud(collection);
+    } else if (source) view.setExplorer(source);
     else {
       view.select(path);
       view.filterMove(san ? { ...board, path, san } : undefined);
@@ -164,6 +197,38 @@ export function ExplorerComparison({
                   {columns.map(
                     ({ path, key, source, filters, total, value }) => {
                       const name = names.get(path) ?? path;
+                      const collection = cloudAt(path);
+                      if (collection)
+                        return (
+                          <th scope="col" key={path}>
+                            <div className={columnTitle}>
+                              <button
+                                className={heading}
+                                type="button"
+                                title={`Open in Single · ${name}`}
+                                onClick={() => single(path)}
+                              >
+                                {name}
+                              </button>
+                            </div>
+                            <CloudColumn
+                              key={key}
+                              query={{ ...board, collection, page: 1 }}
+                              total={total}
+                              show={(value) =>
+                                setAnswers((previous) =>
+                                  new Map(previous).set(path, { key, value }),
+                                )
+                              }
+                              drop={() => {
+                                view.dropCloud(collection);
+                                setFailure(
+                                  `${name}: ${cloudMessages.CollectionMissing}`,
+                                );
+                              }}
+                            />
+                          </th>
+                        );
                       return (
                         <th scope="col" key={path}>
                           <div className={columnTitle}>
@@ -301,18 +366,20 @@ export function ExplorerComparison({
             </table>
           </div>
         </div>
-        {active?.source && active.value?.type === "Found" && (
-          <div className={results}>
-            <ExplorerGames
-              key={JSON.stringify(detail)}
-              query={{ ...board, source: active.source }}
-              app={app}
-              rows={active.value.games}
-              move={detail?.san}
-              clear={() => setDetail({ key: active.key, path: active.path })}
-            />
-          </div>
-        )}
+        {active?.source &&
+          active.value?.type === "Found" &&
+          "counts" in active.value && (
+            <div className={results}>
+              <ExplorerGames
+                key={JSON.stringify(detail)}
+                query={{ ...board, source: active.source }}
+                app={app}
+                rows={active.value.games}
+                move={detail?.san}
+                clear={() => setDetail({ key: active.key, path: active.path })}
+              />
+            </div>
+          )}
       </div>
     </section>
   );
@@ -351,7 +418,7 @@ function ColumnStatus({
     <div ref={status} role="status">
       {pending ? (
         "Searching…"
-      ) : value?.type === "Refused" ? (
+      ) : value && "reason" in value ? (
         <>
           <span className={alert}>{value.reason}</span>
           <button

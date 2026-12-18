@@ -271,7 +271,7 @@ function ExplorerResults({
   );
 }
 
-function Outcomes({ counts }: { counts: ExplorerCounts }) {
+export function Outcomes({ counts }: { counts: ExplorerCounts }) {
   return (["white", "draws", "black"] as const).map((outcome) => (
     <td key={outcome} title={counts[outcome].toLocaleString("en")}>
       {Math.round((counts[outcome] * 100) / counts.games)}%

@@ -1,0 +1,21 @@
+.choice {
+  margin: 0;
+  padding: var(--list-cell-padding);
+  color: var(--file-line-color);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.choice[role="alert"] {
+  color: var(--refusal-color);
+}
+
+.choice button {
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: var(--text-color);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

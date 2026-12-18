@@ -136,13 +136,13 @@ pub struct ExplorerExample {
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 pub struct ExplorerCounts {
     #[ts(type = "number")]
-    games: u64,
+    pub(super) games: u64,
     #[ts(type = "number")]
-    white: u64,
+    pub(super) white: u64,
     #[ts(type = "number")]
-    draws: u64,
+    pub(super) draws: u64,
     #[ts(type = "number")]
-    black: u64,
+    pub(super) black: u64,
 }
 
 impl From<ExplorerStats> for ExplorerCounts {
@@ -165,9 +165,9 @@ impl From<ExplorerStats> for ExplorerCounts {
 /// A verified move and its game counts.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 pub struct ExplorerMove {
-    san: String,
-    play: Continuation,
-    counts: ExplorerCounts,
+    pub(super) san: String,
+    pub(super) play: Continuation,
+    pub(super) counts: ExplorerCounts,
 }
 
 /// The ranked continuations or a message for the requesting tile.

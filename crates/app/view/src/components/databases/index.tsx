@@ -7,7 +7,7 @@ import {
   DatabasesPage,
   databaseWritten,
 } from "./DatabasesPage";
-import { explorerAt, positionSearch } from "./positionSearch";
+import { cloudAt, explorerAt, positionSearch } from "./positionSearch";
 
 export const databases = {
   name: "Databases",
@@ -17,7 +17,9 @@ export const databases = {
     copySelection: (source, target) => {
       const current = positionSearch(source);
       const next = positionSearch(target);
-      const local = current.comparing()?.filter((path) => !explorerAt(path));
+      const local = current
+        .comparing()
+        ?.filter((path) => !explorerAt(path) && !cloudAt(path));
       // A new board needs its own explicit permission to send a position.
       next.compare(
         local?.length || current.comparing()?.length === 0 ? local : undefined,

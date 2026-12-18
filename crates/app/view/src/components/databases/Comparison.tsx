@@ -26,6 +26,7 @@ import type { DatabaseComparisonAnswer } from "../../generated/DatabaseCompariso
 import type { DatabaseComparisonQuery } from "../../generated/DatabaseComparisonQuery";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import { errorText } from "../../ipc";
+import { CloudChoices } from "./CloudPane";
 import styles from "./Comparison.module.css";
 import { Choices } from "./DatabaseChoices";
 import { DatabaseGames, firstPage, pageSize } from "./DatabaseGames";
@@ -39,6 +40,9 @@ import { ExplorerComparison } from "./ExplorerComparison";
 import { GamePreview } from "./GamePreview";
 import { blankCard } from "./Library";
 import {
+  cloudAt,
+  cloudSession,
+  cloudSource,
   explorerAt,
   explorerKey,
   explorerSources,
@@ -119,7 +123,10 @@ export function Comparison({
   const [all, setAll] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const available = paths.filter(
-    (path) => explorerAt(path) || entries.some((entry) => entry.path === path),
+    (path) =>
+      explorerAt(path) ||
+      cloudAt(path) ||
+      entries.some((entry) => entry.path === path),
   );
   const selected = available.length
     ? available
@@ -131,7 +138,8 @@ export function Comparison({
       ]
         .filter(Boolean)
         .slice(0, 2);
-  const mixed = !reference || selected.some(explorerAt);
+  const mixed =
+    !reference || selected.some((path) => explorerAt(path) || cloudAt(path));
   const selection =
     selectedMove && selected.includes(selectedMove.path)
       ? selectedMove
@@ -170,7 +178,11 @@ export function Comparison({
         </>
       }
     >
-      {Array.from(names.keys(), (path) => {
+      {Array.from([...names.keys(), cloudSource], (path) => {
+        if (path === cloudSource)
+          return (
+            <CloudChoices key={path} selected={selected} compare={compare} />
+          );
         const checked = selected.includes(path);
         return (
           <label
@@ -195,6 +207,20 @@ export function Comparison({
       })}
     </Choices>
   );
+  // Named only after the source menu is built: CloudChoices lists collections there and follows the session.
+  const connection = useSyncExternalStore(
+    cloudSession.subscribe,
+    cloudSession.current,
+  );
+  for (const path of selected) {
+    const cloud = cloudAt(path);
+    if (!cloud) continue;
+    const granted =
+      connection.type === "Connected"
+        ? connection.collections.find(({ id }) => id === cloud)
+        : undefined;
+    names.set(path, granted ? `Cloud · ${granted.name}` : "Zobrist Cloud");
+  }
   const editColumns = (
     <Choices label="Game columns" opener={<Columns3 />}>
       {columns.map((column) => (

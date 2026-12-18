@@ -51,7 +51,10 @@ export function ask<Asked extends Request>(
     request.type === "PreviewDatabaseGame" ||
     request.type === "CheckDatabaseLine" ||
     request.type === "SearchDatabasePosition" ||
-    request.type === "CompareDatabasePosition"
+    request.type === "CompareDatabasePosition" ||
+    request.type === "ConnectCloud" ||
+    request.type === "SearchCloudPosition" ||
+    request.type === "PrepareCloudGame"
   )
     return answer;
   if (
@@ -78,6 +81,7 @@ export function ask<Asked extends Request>(
         request.type === "OpenGame" ||
         request.type === "OpenDatabaseGame" ||
         request.type === "OpenExplorerGame" ||
+        request.type === "AcceptCloudGame" ||
         request.type === "DeletePgnGame" ||
         request.type === "CheckpointBoards"
       : request.type !== "GamePgn" && request.type !== "Analysis";

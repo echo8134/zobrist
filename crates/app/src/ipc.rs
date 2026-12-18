@@ -71,6 +71,12 @@ mod drawing;
 use drawing::BoardShapes;
 pub use drawing::ShapeEdit;
 
+mod cloud;
+pub use cloud::{
+    CloudAccess, CloudConnection, CloudOpenAnswer, CloudPrepareAnswer, CloudRequest,
+    CloudSearchAnswer, CloudState,
+};
+
 /// The request sent to the desktop command.
 #[derive(Deserialize, TS)]
 #[serde(untagged)]
@@ -90,6 +96,8 @@ pub enum DesktopRequest {
     Appearance(AppearanceRequest),
     /// Requests about native databases registered on this device.
     Databases(DatabaseRequest),
+    /// Requests about the player's Zobrist Cloud collections.
+    Cloud(CloudRequest),
 }
 
 /// What the view can ask for.
@@ -730,6 +738,26 @@ pub enum Response {
     OpenExplorerGame {
         /// The opened board or a reason for refusal.
         answer: OpenGameLinkAnswer,
+    },
+    /// The collections Zobrist Cloud lists for the preview access of this run.
+    ConnectCloud {
+        /// The collections or a refusal.
+        answer: CloudConnection,
+    },
+    /// The moves and games at a board position in one Zobrist Cloud collection.
+    SearchCloudPosition {
+        /// One page of matches or a refusal.
+        answer: CloudSearchAnswer,
+    },
+    /// One Zobrist Cloud game, checked against the board and held for opening.
+    PrepareCloudGame {
+        /// The ticket to accept or a refusal.
+        answer: CloudPrepareAnswer,
+    },
+    /// The prepared Zobrist Cloud game, opened at the matching position.
+    AcceptCloudGame {
+        /// The opened board or a refusal.
+        answer: CloudOpenAnswer,
     },
     /// Public games added to the chosen PGN.
     DownloadLichessGames {

@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, useId, useRef } from "react";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import styles from "./Comparison.module.css";
 import {
+  cloudSource,
   explorerAt,
   explorerKey,
   explorerSources,
@@ -84,11 +85,18 @@ export function ReferenceSelect({
     <select
       aria-label="Reference database"
       value={value}
-      title={online ? "Look up this board's position on Lichess" : value}
+      title={
+        online
+          ? "Look up this board's position on Lichess"
+          : value === cloudSource
+            ? "Look up this board's position in a Zobrist Cloud collection"
+            : value
+      }
       onChange={(event) => {
         const key = event.target.value;
         const source = explorerAt(key);
-        if (source) view.setExplorer(source);
+        if (key === cloudSource) view.setCloud();
+        else if (source) view.setExplorer(source);
         else view.select(key);
       }}
     >
@@ -116,6 +124,7 @@ export function ReferenceSelect({
           </option>
         ))}
       </optgroup>
+      <option value={cloudSource}>Zobrist Cloud</option>
     </select>
   );
 }

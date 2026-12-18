@@ -1,7 +1,7 @@
 //! The zobrist desktop app.
 
 use std::{
-    io::{self, Write as _},
+    io::{self, IsTerminal as _, Write as _},
     path::PathBuf,
     process::ExitCode,
 };
@@ -12,8 +12,8 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt as _;
 use zobrist_app::ipc::{
-    AccountConnection, DesktopRequest, Response, SessionRequest, SharedGames, ZobristAccount,
-    lock_profile,
+    AccountConnection, CloudAccess, CloudState, DesktopRequest, Response, SessionRequest,
+    SharedGames, ZobristAccount, lock_profile,
 };
 
 #[tauri::command]
@@ -78,10 +78,27 @@ async fn answer(
         DesktopRequest::Appearance(request) => {
             spawn_blocking(move || request.answer(&data_directory(&window)?))
         }
+        DesktopRequest::Cloud(request) => spawn_blocking(move || {
+            Ok(window
+                .state::<CloudState>()
+                .answer(request, &window.state::<SharedGames>()))
+        }),
     };
     task.await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
+}
+
+/// Reads Zobrist Cloud preview access. Standard input is touched only when the origin variable
+/// is set and the input is not a terminal. The code is never taken from the environment, which
+/// child processes inherit.
+fn cloud_access() -> Option<CloudAccess> {
+    let origin = std::env::var("ZOBRIST_CLOUD_ORIGIN").ok()?;
+    let input = io::stdin();
+    if input.is_terminal() {
+        return None;
+    }
+    CloudAccess::preview(&origin, input.lock())
 }
 
 fn local_data_directory(config: &tauri::Config) -> tauri::Result<PathBuf> {
@@ -129,6 +146,8 @@ fn main() -> tauri::Result<ExitCode> {
         .plugin(tauri_plugin_dialog::init())
         .manage(AccountConnection::default())
         .manage(ZobristAccount::from_environment())
+        // Read here, before the WebView or an engine exists, so no child process can take it.
+        .manage(CloudState::new(cloud_access()))
         .setup(|app| {
             let directory = app.path().app_local_data_dir().map_err(|e| e.to_string());
             app.manage(SharedGames::with_history(directory));
