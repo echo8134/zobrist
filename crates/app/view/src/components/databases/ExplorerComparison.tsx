@@ -13,13 +13,9 @@ import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAns
 import type { ExplorerAnswer } from "../../generated/ExplorerAnswer";
 import { errorText } from "../../ipc";
 import styles from "./Comparison.module.css";
-import { ExplorerGames, OnlineFilter } from "./ExplorerPane";
-import {
-  explore,
-  explorerAt,
-  explorerKey,
-  positionSearch,
-} from "./positionSearch";
+import { ExplorerGames } from "./ExplorerPane";
+import { OnlineFilter } from "./OnlineFilter";
+import { explore, explorerAt, positionSearch } from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
 const {
@@ -76,7 +72,7 @@ export function ExplorerComparison({
   const moves = new Map<string, Continuation | null>();
   const columns = selected.map((path) => {
     const source = explorerAt(path);
-    const filters = { ...ranges.get(path), ...(source === "Online" && online) };
+    const filters = source === "Online" ? online : (ranges.get(path) ?? {});
     const key = JSON.stringify([board, path, filters, versions.get(path)]);
     const answer = answers.get(path);
     const value = answer?.key === key ? answer.value : undefined;
@@ -128,7 +124,6 @@ export function ExplorerComparison({
           >
             #
           </button>
-          {selected.includes(explorerKey("Online")) && <OnlineFilter />}
         </div>
         {active && (
           <div className={gameTools}>
@@ -191,11 +186,15 @@ export function ExplorerComparison({
                               </button>
                             )}
                           </div>
-                          <YearFilter
-                            range={filters}
-                            column={name}
-                            apply={(next) => view.filterYears(next, [path])}
-                          />
+                          {source === "Online" ? (
+                            <OnlineFilter />
+                          ) : (
+                            <YearFilter
+                              range={filters}
+                              column={name}
+                              apply={(next) => view.filterYears(next, [path])}
+                            />
+                          )}
                           <ColumnStatus
                             key={key}
                             value={value}

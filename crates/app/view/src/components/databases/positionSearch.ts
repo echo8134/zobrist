@@ -26,7 +26,7 @@ export function explorerAt(key: string) {
   return explorerSources.find((source) => explorerKey(source) === key);
 }
 
-export type OnlineFilters = Pick<ExplorerQuery, "speed" | "rating">;
+export type OnlineFilters = Omit<ExplorerQuery, "game" | "revision" | "source">;
 
 type MoveFilter = Pick<DatabasePositionQuery, "game" | "revision" | "path"> & {
   san: string;
@@ -98,6 +98,7 @@ function newSearch() {
   const listeners = new Set<() => void>();
   let explorer: ExplorerDatabase | undefined;
   function years(source = path) {
+    if (source && explorerAt(source)) return ranges.get(source) ?? allYears;
     return ranges.get(source) ?? ranges.get(undefined) ?? allYears;
   }
   function setRanges(next: typeof ranges) {

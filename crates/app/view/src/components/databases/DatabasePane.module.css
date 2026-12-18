@@ -69,7 +69,7 @@ th .year {
   gap: var(--tab-strip-gap);
   color: var(--analysis-muted);
 }
-:where(.tabs) .year span {
+:where(.tabs, th) .year span {
   max-width: 10em;
   white-space: nowrap;
   overflow: hidden;
@@ -123,6 +123,12 @@ th .year[aria-pressed="true"] {
     display: inline;
   }
 }
+@container tile (min-width: 470px) {
+  .tabs[data-explorer] .year span {
+    display: inline;
+    max-width: min(10em, 18cqi);
+  }
+}
 .bounds {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -134,13 +140,10 @@ th .year[aria-pressed="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bounds select {
-  max-width: 100%;
-}
 .bounds label {
   flex-direction: column;
 }
-.bounds select,
+.dates input,
 .bounds input {
   box-sizing: border-box;
   width: 100%;
@@ -263,4 +266,76 @@ th .year[aria-pressed="true"] {
   .heading {
     padding-right: var(--tile-corner-room);
   }
+}
+
+fieldset:has(> .onlineForm) {
+  --collection-width: 316px;
+  min-width: 0;
+  overflow: auto;
+  text-align: left;
+  font-size: var(--analysis-subtitle-size);
+}
+.onlineForm {
+  display: grid;
+  gap: var(--files-toolbar-gap);
+  white-space: normal;
+}
+.group {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: var(--tab-strip-gap);
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.group strong {
+  font-weight: var(--top-bar-name-weight);
+}
+.onlineForm .group > button {
+  color: var(--analysis-accent);
+  padding: 0 var(--position-button-gap);
+  min-height: var(--close-button-size);
+}
+.toggles,
+.buttons {
+  display: grid;
+  gap: var(--tab-strip-gap);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-column: 1 / -1;
+}
+.buttons {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.onlineForm :is(.toggles, .buttons) button {
+  min-height: var(--button-height);
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--field-corner-radius);
+  color: var(--analysis-muted);
+  background: var(--button-background-color);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.onlineForm button:is([aria-pressed="true"], [type="submit"]:enabled) {
+  color: var(--analysis-accent);
+  border-color: var(--analysis-accent);
+  background: var(--analysis-tint);
+  font-weight: var(--top-bar-name-weight);
+}
+.onlineForm button:enabled:hover {
+  background: var(--current-entry-background-color);
+}
+.onlineForm .dates label {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  padding: 0;
+  min-height: var(--field-height);
+}
+.dates {
+  display: grid;
+  gap: var(--tab-strip-gap);
+}
+.onlineForm [role="alert"] {
+  color: var(--refusal-color);
 }

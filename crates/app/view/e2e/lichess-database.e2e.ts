@@ -50,15 +50,23 @@ describe("Lichess in a database tile", () => {
           const pane = app.$(
             `main:not([hidden]) section[aria-label="Lichess ${source}"]`,
           );
-          if (!master) {
+          if (master) {
+            const label = '[aria-label="Filter Lichess Masters by year"]';
+            await pane.$(`button${label}`).click();
+            const filters = pane.$(`fieldset${label}`);
+            await filters.$('input[name="since"]').setValue("2019");
+            await filters.$('input[name="until"]').setValue("2020");
+            await filters.$("button=Apply").click();
+          } else {
             await pane.$('button[aria-label="Online filters"]').click();
             const filters = pane.$('fieldset[aria-label="Online filters"]');
-            await app.execute(
-              `const form = arguments[0];
-              form.querySelector('select[name="speed"]').value = 'rapid';
-              form.querySelector('select[name="rating"]').value = '2200';`,
-              await filters.getElement(),
-            );
+            await filters.$('button[aria-label="Clear time controls"]').click();
+            await expect(filters.$("button=Apply")).toBeDisabled();
+            await filters.$("button=Rapid").click();
+            await filters
+              .$('button[aria-label="Clear average rating"]')
+              .click();
+            await filters.$("button=2200–2499").click();
             await filters.$("button=Apply").click();
           }
           await pane.$('button[aria-label="Play e4"]').click();
@@ -73,7 +81,11 @@ describe("Lichess in a database tile", () => {
               (path) => path.includes("/pgn/") || path.includes("/export/"),
             ),
           ).toEqual([]);
-          if (!master)
+          if (master)
+            expect((await exportPaths()).at(-1)).toMatch(
+              /\/masters\?.*&since=2019&until=2020$/,
+            );
+          else
             expect((await exportPaths()).at(-1)).toMatch(
               /speeds=rapid&ratings=2200/,
             );
@@ -128,6 +140,89 @@ describe("Lichess in a database tile", () => {
     });
   }
 
+  it("applies online groups and months together and resets to all games", async function () {
+    this.timeout(60000);
+    await visitPage(
+      work,
+      "Files",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await app.$("header").$("aria/New board").click();
+        await app
+          .$('main:not([hidden]) button[aria-label="Database options"]')
+          .click();
+        await app
+          .$('[role="menu"][aria-label="Database options"]')
+          .$("button=Lichess Online")
+          .click();
+        const pane = app.$(
+          'main:not([hidden]) section[aria-label="Lichess Online"]',
+        );
+        const trigger = pane.$('button[aria-label="Online filters"]');
+        const filters = pane.$('fieldset[aria-label="Online filters"]');
+        await expect(pane.$('button[aria-label="Play e4"]')).toBeDisplayed();
+        await trigger.click();
+        await filters.$('button[aria-label="Clear time controls"]').click();
+        await filters.$("button=Rapid").click();
+        await filters.$("button=Blitz").click();
+        await filters.$('button[aria-label="Clear average rating"]').click();
+        await filters.$("button=2000–2199").click();
+        await filters.$("button=2500+").click();
+        await app.execute(
+          `const form = arguments[0];
+          form.querySelector('input[name="since"]').value = '2020-02';
+          form.querySelector('input[name="until"]').value = '2020-05';`,
+          await filters.getElement(),
+        );
+        expect(await exportPaths()).toHaveLength(1);
+        await filters.$("button=Apply").click();
+        await expect(pane.$('[role="status"]')).toHaveText(
+          "No games match this position.",
+        );
+        const paths = await exportPaths();
+        expect(paths).toHaveLength(2);
+        expect(paths[1]).toMatch(
+          /&since=2020-02&until=2020-05&speeds=blitz%2Crapid&ratings=2000%2C2500$/,
+        );
+        await pane
+          .$('button[aria-label="Compare databases in this tile"]')
+          .click();
+        await app.keys("Escape");
+        const comparison = app.$(
+          'main:not([hidden]) section[aria-label="Database comparison"]',
+        );
+        await expect(comparison.$('th [role="status"]')).toHaveText("No games");
+        expect((await exportPaths()).at(-1)).toBe(paths[1]);
+        await comparison.$("button=Lichess Online").click();
+        await expect(pane.$('[role="status"]')).toHaveText(
+          "No games match this position.",
+        );
+        const returned = await exportPaths();
+        expect(returned).toEqual([paths[0], paths[1], paths[1], paths[1]]);
+        await trigger.click();
+        await expect(filters.$("button=Rapid")).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        await expect(filters.$("button=Bullet")).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+        await filters.$("button=Bullet").click();
+        await app.keys("Escape");
+        await trigger.click();
+        await expect(filters.$("button=Bullet")).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+        await filters.$("button=Reset").click();
+        await expect(pane.$('button[aria-label="Play e4"]')).toBeDisplayed();
+        expect(await exportPaths()).toEqual([...returned, paths[0]]);
+      },
+      { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
+    );
+  });
+
   it("compares the position with a local collection only after choosing Lichess", async function () {
     this.timeout(60000);
     await visitPage(
@@ -159,6 +254,19 @@ describe("Lichess in a database tile", () => {
         await expect(
           pane.$('button[aria-label="Lichess Masters, e4, 12 games"]'),
         ).toHaveText("60%");
+        const year = '[aria-label="Filter Lichess Masters by year"]';
+        await pane.$(`button${year}`).click();
+        const filter = pane.$(`fieldset${year}`);
+        await filter.$('input[name="since"]').setValue("2020");
+        await filter.$("button=Apply").click();
+        await expect(pane.$(`button${year}`)).toHaveText("≥ 2020");
+        await expect(
+          pane.$('button[aria-label="Lichess Masters, e4, 12 games"]'),
+        ).toHaveText("60%");
+        expect((await exportPaths()).at(-1)).toMatch(/&since=2020$/);
+        await expect(
+          pane.$('button[aria-label="Filter Browse by year"]'),
+        ).toHaveText("All years");
         await expect(
           pane.$('button[aria-label="Browse, e4, 1 game"]'),
         ).toHaveText("25%");

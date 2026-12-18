@@ -124,6 +124,19 @@ export async function startGameExports() {
         return;
       }
       const online = url.pathname === "/lichess";
+      if (online && url.searchParams.get("ratings") === "2000,2500") {
+        response.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify({
+            white: 0,
+            draws: 0,
+            black: 0,
+            moves: [],
+            topGames: [],
+            recentGames: [],
+          }),
+        );
+        return;
+      }
       const afterMove = url.searchParams.get("fen")?.includes(" b ");
       const uci = afterMove ? "e7e5" : "e2e4";
       const game = {

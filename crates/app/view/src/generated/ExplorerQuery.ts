@@ -4,4 +4,4 @@ import type { ExplorerDatabase } from "./ExplorerDatabase";
 /**
  * A lookup always takes its position from the named board.
  */
-export type ExplorerQuery = { since?: number, until?: number, speed?: 'ultraBullet' | 'bullet' | 'blitz' | 'rapid' | 'classical' | 'correspondence', rating?: 0 | 1000 | 1200 | 1400 | 1600 | 1800 | 2000 | 2200 | 2500, game: number, revision: number, source: ExplorerDatabase, };
+export type ExplorerQuery = { since?: number, until?: number, sinceMonth?: number, untilMonth?: number, speeds?: Array<'ultraBullet' | 'bullet' | 'blitz' | 'rapid' | 'classical' | 'correspondence'>, ratings?: Array<0 | 1000 | 1200 | 1400 | 1600 | 1800 | 2000 | 2200 | 2500>, game: number, revision: number, source: ExplorerDatabase, };

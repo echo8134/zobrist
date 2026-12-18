@@ -30,6 +30,7 @@ struct ExplorerBoard {
 
 /// A lookup always takes its position from the named board.
 #[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 #[ts(rename = "ExplorerQuery")]
 pub(super) struct ExplorerFields {
     #[serde(flatten)]
@@ -38,16 +39,22 @@ pub(super) struct ExplorerFields {
     since: Option<u16>,
     #[ts(optional)]
     until: Option<u16>,
+    #[ts(optional)]
+    #[serde(rename = "sinceMonth")]
+    since_month: Option<u8>,
+    #[ts(optional)]
+    #[serde(rename = "untilMonth")]
+    until_month: Option<u8>,
     #[ts(
         optional,
-        type = "'ultraBullet' | 'bullet' | 'blitz' | 'rapid' | 'classical' | 'correspondence'"
+        type = "Array<'ultraBullet' | 'bullet' | 'blitz' | 'rapid' | 'classical' | 'correspondence'>"
     )]
-    speed: Option<String>,
+    speeds: Option<Vec<String>>,
     #[ts(
         optional,
-        type = "0 | 1000 | 1200 | 1400 | 1600 | 1800 | 2000 | 2200 | 2500"
+        type = "Array<0 | 1000 | 1200 | 1400 | 1600 | 1800 | 2000 | 2200 | 2500>"
     )]
-    rating: Option<u16>,
+    ratings: Option<Vec<u16>>,
 }
 
 /// A board and the provider filters valid for its source.
@@ -66,9 +73,10 @@ impl TryFrom<ExplorerFields> for ExplorerQuery {
             fields.board.source(),
             fields.since,
             fields.until,
-            fields.speed.as_deref(),
-            fields.rating,
+            fields.speeds.as_deref(),
+            fields.ratings.as_deref(),
         )
+        .and_then(|filters| filters.with_months(fields.since_month, fields.until_month))
         .ok_or("Invalid filters for this Lichess database.")?;
         Ok(Self {
             board: fields.board,
@@ -383,6 +391,19 @@ mod tests {
             json!({"source":"Masters","since":2024,"until":2023}),
             json!({"source":"Online","since":0}),
             json!({"source":"Online","until":10000}),
+            json!({"source":"Online","speeds":["rapid","fast"]}),
+            json!({"source":"Online","ratings":[0,2300]}),
+            json!({"source":"Online","ratings":[]}),
+            json!({"source":"Online","speeds":[]}),
+            json!({"source":"Online","speeds":["rapid","rapid"]}),
+            json!({"source":"Online","ratings":[1000,1000]}),
+            json!({"source":"Masters","speeds":["rapid"]}),
+            json!({"source":"Masters","ratings":[0]}),
+            json!({"source":"Masters","since":2022,"sinceMonth":3}),
+            json!({"source":"Online","sinceMonth":10}),
+            json!({"source":"Online","until":2022,"untilMonth":13}),
+            json!({"source":"Online","since":2022,"sinceMonth":0}),
+            json!({"source":"Online","since":2022,"sinceMonth":8,"until":2022,"untilMonth":7}),
         ] {
             let mut query = fields;
             query["game"] = json!(1);
@@ -395,6 +416,16 @@ mod tests {
         }
         let target = json!({"type":"OpenExplorerGame","game":1,"revision":0,"id":"../other","source":"Masters"});
         assert!(serde_json::from_value::<DesktopRequest>(target).is_err());
+    }
+
+    #[test]
+    fn explorer_accepts_months_and_multiple_online_groups_together() {
+        let query = json!({
+            "type":"LookupExplorer", "game":1, "revision":0, "source":"Online",
+            "since":2022, "sinceMonth":6, "until":2022, "untilMonth":6,
+            "speeds":["blitz","rapid"], "ratings":[0,2200,2500]
+        });
+        assert!(serde_json::from_value::<DesktopRequest>(query).is_ok());
     }
 
     #[test]

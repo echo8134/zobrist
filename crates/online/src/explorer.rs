@@ -19,14 +19,59 @@ pub enum ExplorerSource {
     Online,
 }
 
+const SPEEDS: [&str; 6] = [
+    "ultraBullet",
+    "bullet",
+    "blitz",
+    "rapid",
+    "classical",
+    "correspondence",
+];
+const RATINGS: [u16; 9] = [0, 1000, 1200, 1400, 1600, 1800, 2000, 2200, 2500];
+
+fn selection<T: PartialEq<U>, U, const N: usize>(
+    selected: Option<&[T]>,
+    groups: &[U; N],
+) -> Option<[bool; N]> {
+    let Some(values) = selected else {
+        return Some([true; N]);
+    };
+    if values.is_empty() || values.len() > N {
+        return None;
+    }
+    let mut included = [false; N];
+    for value in values {
+        let index = groups.iter().position(|group| value == group)?;
+        if included[index] {
+            return None;
+        }
+        included[index] = true;
+    }
+    Some(included)
+}
+
+fn list<T: ToString, const N: usize>(selected: [bool; N], groups: [T; N]) -> Option<String> {
+    (selected != [true; N]).then(|| {
+        groups
+            .into_iter()
+            .zip(selected)
+            .filter(|(_, included)| *included)
+            .map(|(value, _)| value.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    })
+}
+
 /// Filters applied by the explorer before it counts moves or selects games.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExplorerFilters {
     source: ExplorerSource,
     since: Option<u16>,
     until: Option<u16>,
-    speed: Option<&'static str>,
-    rating: Option<u16>,
+    since_month: Option<u8>,
+    until_month: Option<u8>,
+    speeds: [bool; SPEEDS.len()],
+    ratings: [bool; RATINGS.len()],
 }
 
 impl ExplorerFilters {
@@ -36,44 +81,45 @@ impl ExplorerFilters {
         source: ExplorerSource,
         since: Option<u16>,
         until: Option<u16>,
-        speed: Option<&str>,
-        rating: Option<u16>,
+        speeds: Option<&[String]>,
+        ratings: Option<&[u16]>,
     ) -> Option<Self> {
         if since.unwrap_or(1) > until.unwrap_or(9999)
             || since == Some(0)
             || until.is_some_and(|year| year > 9999)
-            || (source == ExplorerSource::Masters && (speed.is_some() || rating.is_some()))
-            || rating.is_some_and(|group| {
-                !matches!(
-                    group,
-                    0 | 1000 | 1200 | 1400 | 1600 | 1800 | 2000 | 2200 | 2500
-                )
-            })
+            || (source == ExplorerSource::Masters && (speeds.is_some() || ratings.is_some()))
         {
             return None;
         }
-        let speed = match speed {
-            None => None,
-            Some(name) => Some(
-                [
-                    "ultraBullet",
-                    "bullet",
-                    "blitz",
-                    "rapid",
-                    "classical",
-                    "correspondence",
-                ]
-                .into_iter()
-                .find(|candidate| *candidate == name)?,
-            ),
-        };
         Some(Self {
             source,
             since,
             until,
-            speed,
-            rating,
+            since_month: None,
+            until_month: None,
+            speeds: selection(speeds, &SPEEDS)?,
+            ratings: selection(ratings, &RATINGS)?,
         })
+    }
+
+    /// Online month bounds refine their respective inclusive years.
+    #[must_use]
+    pub fn with_months(mut self, since: Option<u8>, until: Option<u8>) -> Option<Self> {
+        for (year, month) in [(self.since, since), (self.until, until)] {
+            if let Some(month) = month
+                && (self.source != ExplorerSource::Online
+                    || year.is_none()
+                    || !(1..=12).contains(&month))
+            {
+                return None;
+            }
+        }
+        if self.since == self.until && since.unwrap_or(1) > until.unwrap_or(12) {
+            return None;
+        }
+        self.since_month = since;
+        self.until_month = until;
+        Some(self)
     }
 
     pub(super) fn request(
@@ -100,18 +146,23 @@ impl ExplorerFilters {
             url.query_pairs_mut()
                 .append_pair("recentGames", &ONLINE_LIMIT.to_string());
         }
-        for (name, value) in [("since", self.since), ("until", self.until)] {
-            if let Some(year) = value {
-                url.query_pairs_mut()
-                    .append_pair(name, &format!("{year:04}"));
+        for (name, year, month) in [
+            ("since", self.since, self.since_month),
+            ("until", self.until, self.until_month),
+        ] {
+            if let Some(year) = year {
+                let bound = match month {
+                    Some(month) => format!("{year:04}-{month:02}"),
+                    None => format!("{year:04}"),
+                };
+                url.query_pairs_mut().append_pair(name, &bound);
             }
         }
-        if let Some(name) = self.speed {
-            url.query_pairs_mut().append_pair("speeds", name);
+        if let Some(speeds) = list(self.speeds, SPEEDS) {
+            url.query_pairs_mut().append_pair("speeds", &speeds);
         }
-        if let Some(group) = self.rating {
-            url.query_pairs_mut()
-                .append_pair("ratings", &group.to_string());
+        if let Some(ratings) = list(self.ratings, RATINGS) {
+            url.query_pairs_mut().append_pair("ratings", &ratings);
         }
         Ok(client.get(url).bearer_auth(token))
     }
@@ -383,8 +434,16 @@ mod tests {
     #[test]
     fn filters_scope_the_provider_request() {
         let client = Client::new();
-        let build = |source, speed, rating| {
-            ExplorerFilters::new(source, Some(2018), Some(2022), speed, rating)
+        let build = |source, speed: Option<&str>, rating: Option<u16>| {
+            let speeds = speed.map(|name| vec![name.to_owned()]);
+            let ratings = rating.map(|group| vec![group]);
+            ExplorerFilters::new(
+                source,
+                Some(2018),
+                Some(2022),
+                speeds.as_deref(),
+                ratings.as_deref(),
+            )
         };
         let request = build(ExplorerSource::Online, Some("rapid"), Some(2200))
             .unwrap()
@@ -414,6 +473,35 @@ mod tests {
         assert!(
             ExplorerFilters::new(ExplorerSource::Online, Some(2023), Some(2022), None, None)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn online_months_and_groups_travel_in_one_request() {
+        let request = ExplorerFilters::new(
+            ExplorerSource::Online,
+            Some(2021),
+            Some(2023),
+            Some(&["rapid".to_owned(), "blitz".to_owned()]),
+            Some(&[2500, 0, 2200]),
+        )
+        .unwrap()
+        .with_months(Some(9), Some(2))
+        .unwrap()
+        .request(
+            &Client::new(),
+            "https://explorer.lichess.org",
+            "fen",
+            "fixture",
+        )
+        .unwrap()
+        .build()
+        .unwrap();
+        assert_eq!(
+            request.url().query(),
+            Some(
+                "fen=fen&moves=12&topGames=4&recentGames=4&since=2021-09&until=2023-02&speeds=blitz%2Crapid&ratings=0%2C2200%2C2500"
+            )
         );
     }
 

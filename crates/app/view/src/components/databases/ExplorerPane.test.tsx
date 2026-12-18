@@ -204,6 +204,37 @@ test("board walks debounce lookups and only current tiles receive answers", asyn
   }
 });
 
+test("each Lichess source keeps its own filters across single and comparison views", () => {
+  const face = {};
+  const view = positionSearch(face);
+  view.filterYears({ since: 1998 });
+  view.setExplorer("Online");
+  view.filterOnline({
+    since: 2020,
+    sinceMonth: 2,
+    until: 2021,
+    untilMonth: 8,
+    speeds: ["blitz", "rapid"],
+    ratings: [0, 2200],
+  });
+  expect(render(face, found)).toContain(
+    'title="Blitz, Rapid · &lt;1000, 2200–2499 · From 2020-02 · Through 2021-08"',
+  );
+  view.setExplorer("Masters");
+  expect(view.years("lichess:Masters")).toEqual({});
+  view.filterYears({ since: 1998, until: 2011 }, ["lichess:Masters"]);
+  const masters = render(face, found);
+  expect(masters).toContain("1998–2011");
+  expect(masters).not.toContain("Online filters");
+  view.compare(["lichess:Online", "lichess:Masters"]);
+  view.setExplorer("Online");
+  expect(view.online().ratings).toEqual([0, 2200]);
+  view.filterOnline({});
+  expect(view.years("lichess:Masters")).toEqual({ since: 1998, until: 2011 });
+  expect(view.years()).toEqual({ since: 1998 });
+  expect(positionSearch({}).online()).toEqual({});
+});
+
 test("online choices never cause another board to send its position", () => {
   const face = {};
   const view = positionSearch(face);

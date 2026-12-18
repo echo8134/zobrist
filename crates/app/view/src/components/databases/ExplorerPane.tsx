@@ -1,10 +1,4 @@
-import {
-  BookOpen,
-  ChevronLeft,
-  Columns2,
-  List,
-  SlidersHorizontal,
-} from "lucide-react";
+import { BookOpen, ChevronLeft, Columns2, List } from "lucide-react";
 import {
   use,
   useEffect,
@@ -24,120 +18,16 @@ import type { ExplorerExample } from "../../generated/ExplorerExample";
 import type { ExplorerQuery } from "../../generated/ExplorerQuery";
 import { ask, errorText } from "../../ipc";
 import comparison from "./Comparison.module.css";
-import { Choices, ReferenceSelect } from "./DatabaseChoices";
+import { ReferenceSelect } from "./DatabaseChoices";
 import styles from "./DatabasePane.module.css";
 import { useDatabases } from "./DatabasesPage";
+import { OnlineFilter } from "./OnlineFilter";
 import { explore, explorerKey, positionSearch } from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
 const { moves } = continuations;
 const { games, scroll, players } = comparison;
-const {
-  year,
-  bounds,
-  tabs,
-  paging,
-  panel,
-  heading,
-  message,
-  refusal,
-  content,
-} = styles;
-
-const speeds = [
-  "ultraBullet",
-  "bullet",
-  "blitz",
-  "rapid",
-  "classical",
-  "correspondence",
-] as const;
-const ratings = [
-  [0, "0–999"],
-  [1000, "1000–1199"],
-  [1200, "1200–1399"],
-  [1400, "1400–1599"],
-  [1600, "1600–1799"],
-  [1800, "1800–1999"],
-  [2000, "2000–2199"],
-  [2200, "2200–2499"],
-  [2500, "2500+"],
-] as const;
-
-export function OnlineFilter() {
-  const view = positionSearch(use(FaceIdentity));
-  const { speed, rating } = useSyncExternalStore(view.subscribe, view.online);
-  const label = [
-    speed,
-    rating === undefined ? undefined : `Rating group ${rating}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <Choices
-      label="Online filters"
-      title={label || "Filter online games by speed and rating"}
-      className={year}
-      active={Boolean(label)}
-      opener={
-        <>
-          <SlidersHorizontal size={14} aria-hidden="true" />
-          {label && <span>{label}</span>}
-        </>
-      }
-    >
-      <form
-        className={bounds}
-        key={label}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = event.currentTarget;
-          const values = new FormData(form);
-          const speed = speeds.find((name) => name === values.get("speed"));
-          const rating = ratings.find(
-            ([group]) => String(group) === values.get("rating"),
-          )?.[0];
-          form.closest("fieldset")?.hidePopover();
-          view.filterOnline({
-            ...(speed && { speed }),
-            ...(rating !== undefined && { rating }),
-          });
-        }}
-      >
-        <label>
-          Speed
-          <select name="speed" defaultValue={speed ?? ""}>
-            <option value="">All speeds</option>
-            {speeds.map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Rating group
-          <select name="rating" defaultValue={rating ?? ""}>
-            <option value="">All ratings</option>
-            {ratings.map(([group, label]) => (
-              <option key={group} value={group}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          type="button"
-          onClick={(event) => {
-            event.currentTarget.closest("fieldset")?.hidePopover();
-            view.filterOnline({});
-          }}
-        >
-          Reset
-        </button>
-        <button type="submit">Apply</button>
-      </form>
-    </Choices>
-  );
-}
+const { tabs, paging, panel, heading, message, refusal, content } = styles;
 
 type Props = { game: Game; app: App; source: ExplorerDatabase };
 
@@ -156,14 +46,13 @@ export function ExplorerPane({ game, app, source }: Props) {
     game: game.id,
     revision: game.picture.revision,
     source,
-    ...years,
-    ...(source === "Online" && online),
+    ...(source === "Online" ? online : years),
   };
   return (
     <section className={panel} aria-label={`Lichess ${source}`}>
       <div className={heading}>
         <ReferenceSelect entries={entries ?? []} view={view} value={key} />
-        <div className={tabs}>
+        <div className={tabs} data-explorer>
           <button
             type="button"
             aria-label="Moves"
@@ -184,11 +73,15 @@ export function ExplorerPane({ game, app, source }: Props) {
             <BookOpen size={15} />
             <span>Games</span>
           </button>
-          <YearFilter
-            range={years}
-            apply={(next) => view.filterYears(next, [key])}
-          />
-          {source === "Online" && <OnlineFilter />}
+          {source === "Online" ? (
+            <OnlineFilter />
+          ) : (
+            <YearFilter
+              column="Lichess Masters"
+              range={years}
+              apply={(next) => view.filterYears(next, [key])}
+            />
+          )}
           {previous?.includes(key) ? (
             <button
               type="button"
@@ -238,7 +131,6 @@ function ExplorerResults({
   list: boolean;
   showGames: () => void;
 }) {
-  const { game: id, revision, source, since, until, speed, rating } = query;
   const waiting = useRef<HTMLParagraphElement>(null);
   const [answer, setAnswer] = useState<ExplorerAnswer>();
   const [attempt, setAttempt] = useState(0);
@@ -253,7 +145,7 @@ function ExplorerResults({
         // A closing tile stays mounted and inert until its fade ends.
         () => waiting.current?.closest("section[inert]") === null,
       ),
-    [id, revision, source, since, until, speed, rating, attempt],
+    [attempt],
   );
 
   if (!answer)
@@ -335,7 +227,11 @@ function ExplorerResults({
                   onClick={() => {
                     setError("");
                     void game
-                      .edit({ type: "PlayMove", revision, ...play })
+                      .edit({
+                        type: "PlayMove",
+                        revision: query.revision,
+                        ...play,
+                      })
                       .catch((reason) => setError(errorText(reason)));
                   }}
                 >
