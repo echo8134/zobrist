@@ -225,7 +225,9 @@ done
     const work = mkdtempSync(join(tmpdir(), "zobrist-engines-"));
     const first = join(work, "sample-a");
     const second = join(work, "sample-b");
-    const empty = "No local engines added.";
+    const empty = "No local engines yet";
+    const emptyMessage =
+      'main:not([hidden]) section[aria-label="Engines"] > div > p';
     try {
       for (const path of [first, second]) {
         writeFileSync(path, '#!/bin/sh\ntouch "$0.launched"\n', {
@@ -233,9 +235,23 @@ done
         });
       }
       await visitPage(work, "Engines", async (session) => {
-        await expect(session.$("main:not([hidden]) p")).toHaveText(empty);
+        await expect(session.$(emptyMessage)).toHaveText(empty);
+        const catalog = session.$(
+          'main:not([hidden]) section[aria-label="Public engines"]',
+        );
+        await expect(
+          catalog.$$("article[data-engine]"),
+        ).toBeElementsArrayOfSize(2);
+        await expect(catalog.$('[data-engine="Stockfish"]')).toHaveAttribute(
+          "aria-label",
+          "Stockfish",
+        );
+        await expect(catalog.$('[data-engine="Lc0"]')).toHaveAttribute(
+          "aria-label",
+          "Leela Chess Zero",
+        );
         await pick("Engine", null, session);
-        await expect(session.$("main:not([hidden]) p")).toHaveText(empty);
+        await expect(session.$(emptyMessage)).toHaveText(empty);
         for (const path of [first, second, first]) {
           await pick("Engine", path, session);
           await expect(
@@ -264,7 +280,7 @@ done
         await checkRows(session, work, ["sample-a"]);
         expect(existsSync(second)).toBe(true);
         await session.$("main:not([hidden]) li").$("button=Remove").click();
-        await expect(session.$("main:not([hidden]) p")).toHaveText(empty);
+        await expect(session.$(emptyMessage)).toHaveText(empty);
         expect(existsSync(first)).toBe(true);
       });
       expect(

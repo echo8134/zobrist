@@ -10,7 +10,7 @@ export type CollectionRequest = { "type": "LocalLibrary",
 /**
  * What the player chose in Files or Settings.
  */
-action: LibraryAction, } | { "type": "PickEnginePath" } | { "type": "EngineInventory", 
+action: LibraryAction, } | { "type": "PickEnginePath" } | { "type": "CheckEngineUpdates" } | { "type": "CancelEngineDownload" } | { "type": "PollEngineDownload" } | { "type": "EngineInventory", 
 /**
  * The requested inventory operation.
  */

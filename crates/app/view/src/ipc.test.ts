@@ -119,6 +119,10 @@ test("quitting waits for a new board and a save that was waiting for a field", a
 });
 
 test.each([
+  {
+    type: "EngineInventory",
+    action: { type: "Download", engine: "Stockfish", variant: "Universal" },
+  },
   { type: "ImportDatabase", source: "a.pgn", destination: "a.zobrist" },
   {
     type: "ImportChessBase",
@@ -196,6 +200,31 @@ test("closing twice abandons the task immediately and still waits for the pendin
   } finally {
     finishEdit();
     finishImport();
+  }
+});
+
+test("a second close lets Rust abandon a blocked engine transfer before quitting", async () => {
+  let finish = () => {};
+  invoke
+    .mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+  const operation = ask({
+    type: "EngineInventory",
+    action: { type: "Download", engine: "Stockfish", variant: "Universal" },
+  });
+  try {
+    expect(answersOnTheirWay("quit")).toBeUndefined();
+    await prepareToClose(AbortSignal.abort(), vi.fn());
+    expect(invoke).toHaveBeenCalledWith("answer", {
+      request: { type: "PrepareToClose", abandon: true },
+    });
+  } finally {
+    finish();
+    await operation;
   }
 });
 

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90">
+<title>Stockfish</title>
+<defs>
+<linearGradient id="ocean" x1="0%" y1="0%" x2="75%" y2="100%"><stop stop-color="#ebfcff"/><stop offset=".44" stop-color="#8bd6ef"/><stop offset="1" stop-color="#3b8db9"/></linearGradient>
+<linearGradient id="foam" x1="0%" y1="14%" x2="65%" y2="80%"><stop stop-color="#fff"/><stop offset="1" stop-color="#a8e8f4"/></linearGradient>
+<linearGradient id="deep" x1="0%" y1="0%" x2="25%" y2="100%"><stop stop-color="#51b8d7"/><stop offset="1" stop-color="#265b8d"/></linearGradient>
+</defs>
+<g transform="rotate(-7 60 45)">
+<path d="M37 24 61 10 69 12 77 30 55 23Z" fill="url(#ocean)"/>
+<path d="m60 14 9-2 8 18-11-3Z" fill="#488caf"/>
+<path d="M45 61 63 77 69 62 77 54 62 60Z" fill="url(#deep)"/>
+<path d="m40 63 13 3 10 11-15-5Z" fill="#91d9ee"/>
+<path d="M78 42 95 33 115 19 108 43 114 65 96 53 78 49Z" fill="url(#ocean)"/>
+<path d="M84 45 115 19 108 43Z" fill="#73c5df"/>
+<path d="M84 45 108 43 114 65Z" fill="#438ab3"/>
+<path d="m6 41 21-14 19-4 18 2 28 19-15 10-24 10-24-4L11 49l14-2Z" fill="url(#ocean)"/>
+<path d="m6 41 21-14 19-4 18 2-23 6-16 7Z" fill="url(#foam)"/>
+<path d="m11 49 14-2 14-5-7 12Z" fill="#e1fbff"/>
+<path d="m11 49 21 5 21 10-24-4Z" fill="#b9e8f7"/>
+<path d="m46 24-5 7-5 13-7 16 11-12 4-15Z" fill="#1c405b"/>
+<path d="m42 45 4-13 18-7 11 8Z" fill="#94def1"/>
+<path d="m41 48 34-15 17 11-19 1-19 6Z" fill="#60b7db"/>
+<path d="m31 60 10-12 15 1 36-5-39 20Z" fill="#418bad"/>
+<path d="m31 60 10-12 12 16Z" fill="#afe4f2"/>
+<path d="m44 46 25-6-14 14-12 2Z" fill="#213f5c"/>
+<path d="m44 46 21-5-16 9-6 6Z" fill="#c2f0f7"/>
+<path d="m65 41-10 13-12 2 6-6Z" fill="#73c3de"/>
+<path d="m13 43 13-3-3 5Z" fill="#285979"/>
+<circle cx="27.5" cy="35.5" r="4.3" fill="#c6f4ff"/><circle cx="27.5" cy="35.5" r="3.1" fill="#15354b"/><circle cx="26.4" cy="34.4" r="1" fill="white"/>
+</g></svg>

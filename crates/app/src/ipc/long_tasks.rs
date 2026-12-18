@@ -13,12 +13,13 @@ enum Task {
     Pgn(PathBuf),
     Import,
     Download,
+    EngineDownload,
 }
 
 impl Task {
     fn close_message(&self) -> &'static str {
         match self {
-            Self::Download => {
+            Self::Download | Self::EngineDownload => {
                 "A download is still running. zobrist closes when it finishes. Close again to stop it and quit."
             }
             Self::Pgn(_) | Self::Import => {
@@ -123,6 +124,13 @@ impl SharedGames {
             DesktopRequest::Account(AccountRequest::DownloadLichessGames { .. })
         ) {
             Task::Download
+        } else if matches!(
+            request,
+            DesktopRequest::Collection(super::CollectionRequest::EngineInventory {
+                action: super::EngineAction::Download { .. }
+            })
+        ) {
+            Task::EngineDownload
         } else {
             return Ok(None);
         };
@@ -134,6 +142,16 @@ impl SharedGames {
             return Err(io::ErrorKind::Interrupted.into());
         }
         tasks.running.retain(|(_, write)| write.strong_count() > 0);
+        if matches!(kind, Task::EngineDownload)
+            && tasks
+                .running
+                .iter()
+                .any(|(task, _)| matches!(task, Task::EngineDownload))
+        {
+            return Err(io::Error::other(
+                "Another engine installation is in progress.",
+            ));
+        }
         if let Task::Pgn(destination) = &kind
             && tasks
                 .running
@@ -162,6 +180,17 @@ impl SharedGames {
             .running
             .push((kind, Arc::downgrade(&write.permission)));
         Ok(Some(write))
+    }
+
+    pub(super) fn cancel_engine_download(&self) -> bool {
+        self.long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .running
+            .iter()
+            .filter(|(task, _)| matches!(task, Task::EngineDownload))
+            .find_map(|(_, write)| write.upgrade())
+            .is_some_and(|write| write.try_abandon())
     }
 
     fn database_import(&self, destination: &Path) -> Option<Arc<PendingWrite>> {
