@@ -180,7 +180,7 @@ async function openCopy(path: string, number: number, match?: PositionMatch) {
         : `Game ${number} could not be opened from ${path}.`;
     throw new Error(answer.system ? `${reason} ${answer.system}` : reason);
   }
-  return answer;
+  return { ...answer, databaseTarget: { path, number, ...match } };
 }
 
 export async function openPositionGame(

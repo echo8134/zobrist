@@ -6,11 +6,14 @@ import {
 } from "../component";
 import type { PageName } from "../components/list";
 import type { ChangedGameFile } from "../generated/ChangedGameFile";
+import type { DatabaseGameTarget } from "../generated/DatabaseGameTarget";
 import type { EditableTag } from "../generated/EditableTag";
+import type { GameFile } from "../generated/GameFile";
 import type { GameFileRefusal } from "../generated/GameFileRefusal";
 import type { GamePicture } from "../generated/GamePicture";
 import type { NotationMove } from "../generated/NotationMove";
 import type { Promotion } from "../generated/Promotion";
+import type { Request } from "../generated/Request";
 import type { Response } from "../generated/Response";
 import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
 import type { Side } from "../generated/Side";
@@ -35,10 +38,19 @@ export type SaveRefusal = Extract<SaveGameAnswer, { type: "Refusal" }>;
 export type PositionPanelState = (
   | { type: "openingSetup" }
   | { type: "setup"; draft: PositionSetup }
-  | { type: "paste"; text: string }
+  | { type: "paste"; text: string; combined?: boolean; problem?: string }
 ) & { status?: "pending" | "refused" };
 
+export type RecentGame = {
+  documentPath?: string | undefined;
+  game: number;
+  name: string;
+  target: Extract<Request, { type: "OpenGame" | "OpenDatabaseGame" }>;
+};
+
 export type Tab = {
+  fresh?: boolean;
+  pasteDraft?: string;
   game: number;
   picture: GamePicture;
   sequence?: GameSequence | undefined;
@@ -59,6 +71,7 @@ export type TabKey = number | string;
 type Split = readonly [number, TabKey] | readonly [TabKey, number];
 
 export type Shown = {
+  recentGames?: readonly RecentGame[];
   documents?: readonly DocumentTab[];
   documentPath?: string | undefined;
   tabs: readonly Tab[];
@@ -81,6 +94,8 @@ export type Change =
   | Extract<Response, { type: "RestoreBoards" }>
   | {
       type: "openTab";
+      fresh?: boolean;
+      databaseTarget?: DatabaseGameTarget | undefined;
       game: number;
       picture: GamePicture;
       sequence?: GameSequence | undefined;
@@ -92,6 +107,7 @@ export type Change =
       fromDocument?: string;
       openingProblem?: string | null;
     }
+  | ({ type: "deletedGame" } & GameFile)
   | { type: "setPanel"; game: number; panel: PositionPanelState | undefined }
   | { type: "showTab"; game: number }
   | { type: "toggleSplit" }
@@ -103,6 +119,7 @@ export type Change =
       type: "drawPicture";
       game: number;
       picture: GamePicture;
+      positionSet?: boolean;
       saveWarning?: string | undefined;
       from?: BoardPlace | undefined;
     }
@@ -222,7 +239,52 @@ export function apply(shown: Shown, change: Change): Shown {
         shownTab: change.selected ?? undefined,
         page: "Home",
       };
+    case "deletedGame":
+      return {
+        ...shown,
+        recentGames:
+          shown.recentGames?.flatMap((item) => {
+            const { target } = item;
+            if (
+              target.type !== "OpenGame" ||
+              (target.path !== change.path &&
+                item.documentPath !== change.path) ||
+              target.number < change.number
+            )
+              return [item];
+            return target.number === change.number
+              ? []
+              : [{ ...item, target: { ...target, number: target.number - 1 } }];
+          }) ?? [],
+      };
     case "openTab": {
+      const target = change.picture.file
+        ? { type: "OpenGame" as const, ...change.picture.file }
+        : change.databaseTarget && {
+            type: "OpenDatabaseGame" as const,
+            ...change.databaseTarget,
+          };
+      if (target) {
+        const { picture, game } = change;
+        const players = ["White", "Black"].map(
+          (side) => picture.tags.find((tag) => tag.name === side)?.value || "?",
+        );
+        const name = players.join(" – ");
+        const isSame = (item: RecentGame) =>
+          item.target.type === target.type &&
+          item.target.path === target.path &&
+          item.target.number === target.number;
+        // The document can use a picker path while Rust returns the canonical file.
+        const documentPath =
+          change.fromDocument ?? shown.recentGames?.find(isSame)?.documentPath;
+        shown = {
+          ...shown,
+          recentGames: [
+            { game, target, name, documentPath },
+            ...(shown.recentGames ?? []).filter((item) => !isSame(item)),
+          ].slice(0, 3),
+        };
+      }
       const origin = shown.tabs.find((tab) => tab.game === change.origin);
       const selected =
         change.background ||
@@ -238,6 +300,7 @@ export function apply(shown: Shown, change: Change): Shown {
         return selected;
       const opened = {
         ...newTab(change),
+        ...(change.fresh && { fresh: true }),
         openingProblem: change.openingProblem,
         sequence: change.sequence,
         fromDocument:
@@ -265,6 +328,11 @@ export function apply(shown: Shown, change: Change): Shown {
       return withChangedTab(shown, change.game, (tab) => ({
         ...tab,
         panel: change.panel,
+        ...(tab.panel?.type === "paste" &&
+          tab.panel.combined &&
+          !change.panel && {
+            pasteDraft: tab.panel.status === "pending" ? "" : tab.panel.text,
+          }),
       }));
     case "showTab":
       return selectTab(shown, change.game);
@@ -324,6 +392,12 @@ export function apply(shown: Shown, change: Change): Shown {
         ({ refusedSave: _, ...tab }) => ({
           ...tab,
           ...(tab.sequence && { keepCopy: true }),
+          ...(tab.fresh &&
+            (change.positionSet ||
+              change.picture.unsaved ||
+              change.picture.file ||
+              change.picture.canUndo ||
+              change.picture.notation.length > 0) && { fresh: false }),
           picture: change.picture,
           saveWarning: change.saveWarning,
         }),
@@ -447,8 +521,72 @@ export function apply(shown: Shown, change: Change): Shown {
 
 export async function openTab(change: (change: Change) => void) {
   const { game, picture } = await ask({ type: "NewGame" });
-  change({ type: "openTab", game, picture });
+  change({ type: "openTab", game, picture, fresh: true });
   return { game, picture };
+}
+
+export async function reopenRecent(
+  { game, target }: RecentGame,
+  origin: number,
+  now: (game: number) => Tab | undefined,
+  change: (change: Change) => void,
+) {
+  const existing = now(game);
+  const file = existing?.picture.file;
+  const matches =
+    target.type === "OpenGame"
+      ? file?.path === target.path && file.number === target.number
+      : existing?.picture.database === target.path;
+  const opened = existing && matches ? existing : (await ask(target)).answer;
+  if ("type" in opened && opened.type === "Refusal") {
+    throw new Error(
+      "This game is no longer available. Check the source in Files.",
+    );
+  }
+  change({
+    type: "openTab",
+    origin,
+    game: opened.game,
+    picture: opened.picture,
+    ...(target.type === "OpenDatabaseGame" && { databaseTarget: target }),
+  });
+}
+
+export async function applyPosition(
+  game: number,
+  fen: string,
+  now: (game: number) => Tab | undefined,
+  change: (change: Change) => void,
+) {
+  await answersOnTheirWay(game);
+  const tab = now(game);
+  if (!tab) return false;
+  const destination = tab.fresh ? game : (await ask({ type: "NewGame" })).game;
+  const { change: answer } = await ask({
+    type: "SetStartPosition",
+    game: destination,
+    fen,
+  });
+  if (!answer || answer.refused) {
+    if (destination !== game)
+      await ask({ type: "CloseGame", game: destination });
+    return false;
+  }
+  if (destination === game)
+    change({
+      type: "drawPicture",
+      game,
+      picture: answer.picture,
+      positionSet: true,
+    });
+  else
+    change({
+      type: "openTab",
+      origin: game,
+      game: destination,
+      picture: answer.picture,
+    });
+  return true;
 }
 
 export async function browseGames(
@@ -488,6 +626,7 @@ export async function browseGames(
   const next = {
     game: opened.game,
     picture: opened.picture,
+    databaseTarget: opened.databaseTarget,
     sequence: { ...sequence, position },
   };
   if (

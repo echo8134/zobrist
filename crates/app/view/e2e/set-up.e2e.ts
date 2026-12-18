@@ -236,7 +236,49 @@ describe("setting up a position and exchanging game text", () => {
     await expectSetupAvailable();
   });
 
-  it("sets up pieces, plays from the position, and restores the old game with undo", async () => {
+  it("keeps starting actions until the first legal move and out of the replay", async () => {
+    const before = await tabs().length;
+    const paste = () => named("Paste PGN / FEN");
+    await expect(named("Open game")).toBeDisplayed();
+    await named("Board editor").click();
+    await expect(fen()).toHaveValue(
+      "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    );
+    await named("Cancel").click();
+    await clickSquare("e2");
+    await expect(paste()).toBeDisplayed();
+    await clickSquare("e5");
+    await expect(paste()).toBeDisplayed();
+    await play("e2", "e4");
+    await expectMoves(["1.e4"]);
+    await expect(tabs()).toBeElementsArrayOfSize(before);
+    await expect(paste()).not.toExist();
+    await browser.keys("Home");
+    await expectBoard(startPositionWithWhiteAtBottom);
+    await expect(paste()).not.toExist();
+  });
+
+  it("preserves rejected input and starts a legal FEN on the free board", async () => {
+    const before = await tabs().length;
+    await named("Paste PGN / FEN").click();
+    await pasteText("PGN or FEN", empty);
+    await named("Use position").click();
+    await expect(browser.$("main aside [role=alert]")).toHaveText(
+      "This FEN does not describe a legal position.",
+    );
+    await expect(named("PGN or FEN")).toHaveValue(empty);
+    await named("Cancel").click();
+    await named("Paste PGN / FEN").click();
+    await expect(named("PGN or FEN")).toHaveValue(empty);
+    await named("PGN or FEN").setValue("4k3/4p3/8/8/8/8/8/4K3 b - - 0 12");
+    await named("Use position").click();
+    await expect(tabs()).toBeElementsArrayOfSize(before);
+    await expect(named("Paste PGN / FEN")).not.toExist();
+    await play("e7", "e5");
+    await expectMoves(["12...e5"]);
+  });
+
+  it("sets up pieces in a separate tab and keeps the original game intact", async () => {
     await play("e2", "e4");
     await chooseBoardTool("Edit", "Set up position…");
     await expectPanelTools();
@@ -295,14 +337,20 @@ describe("setting up a position and exchanging game text", () => {
     await expect(fen()).toHaveValue(threePieces);
     await expectBoard(drawnThreePieces);
 
+    const before = await tabs().length;
     await named("Use position").click();
+    await expect(tabs()).toBeElementsArrayOfSize(before + 1);
     await expectSetupAvailable();
     await expectMoves([]);
     await expectBoard(drawnThreePieces);
     await browser.keys(["Control", "z"]);
+    await expectBoard(startPositionWithWhiteAtBottom);
+    await browser.keys(["Control", "y"]);
+    await expectBoard(drawnThreePieces);
+    await tabs()[before - 1]?.click();
     await expectMoves(["1.e4"]);
     await expectBoard(drawnAfterWhitePawn);
-    await browser.keys(["Control", "y"]);
+    await tabs()[before]?.click();
     await expectMoves([]);
     await expectBoard(drawnThreePieces);
     await clickSquare("e2");

@@ -69,6 +69,7 @@ function render(current = tab) {
         change: vi.fn(),
         now: () => current,
         selected: () => current.game,
+        recentGames: () => [],
         protectCopy: vi.fn(),
         saveTarget: vi.fn(),
         app: { openOnBoard: vi.fn(), tell: vi.fn() },

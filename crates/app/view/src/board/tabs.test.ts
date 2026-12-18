@@ -8,6 +8,7 @@ import { boardSession } from "./boardSession";
 import { PositionPanel } from "./PositionPanel";
 import {
   apply,
+  applyPosition,
   browseGames,
   type Change,
   closeOrAsk,
@@ -17,6 +18,7 @@ import {
   openTab,
   placeToAskFor,
   refusedSaveLine,
+  reopenRecent,
   type Shown,
   save,
   setTag,
@@ -322,6 +324,22 @@ test("temporary panels and board orientation stay with the individual game in a 
   ]);
 });
 
+function openButton(node: ReactNode): (() => Promise<void>) | undefined {
+  if (
+    !isValidElement<{ children: ReactNode; onClick?: () => Promise<void> }>(
+      node,
+    )
+  )
+    return;
+  if (node.type === "button" && node.props.children === "Open as new game")
+    return node.props.onClick;
+  for (const child of Children.toArray(node.props.children)) {
+    const open = openButton(child);
+    if (open) return open;
+  }
+  return undefined;
+}
+
 test("a pasted game that finishes on the other board opens in the background", async () => {
   const { change, shown } = tabState({
     tabs: [],
@@ -338,22 +356,12 @@ test("a pasted game that finishes on the other board opens in the background", a
   });
   const [tab] = shown().tabs;
   if (!tab) throw new Error("Missing first board");
-  const panel = PositionPanel({ tab, change, onEditSetup: vi.fn() });
-  function openButton(node: ReactNode): (() => Promise<void>) | undefined {
-    if (
-      !isValidElement<{ children: ReactNode; onClick?: () => Promise<void> }>(
-        node,
-      )
-    )
-      return;
-    if (node.type === "button" && node.props.children === "Open as new game")
-      return node.props.onClick;
-    for (const child of Children.toArray(node.props.children)) {
-      const open = openButton(child);
-      if (open) return open;
-    }
-    return undefined;
-  }
+  const panel = PositionPanel({
+    tab,
+    now: () => tab,
+    change,
+    onEditSetup: vi.fn(),
+  });
   const open = openButton(panel);
   if (!open) throw new Error("Missing Open as new game");
   vi.mocked(ask).mockResolvedValueOnce({
@@ -689,7 +697,15 @@ test("a tab opens with the game that Rust answered and closes that game with its
 
   expect(vi.mocked(ask).mock.calls).toEqual([[{ type: "NewGame" }]]);
   expect(shown()).toEqual({
-    tabs: [{ game: 7, picture, bottomSide: "white", gameData: "closed" }],
+    tabs: [
+      {
+        game: 7,
+        picture,
+        bottomSide: "white",
+        gameData: "closed",
+        fresh: true,
+      },
+    ],
     page: "Home",
     shownTab: 7,
   });
@@ -1832,4 +1848,215 @@ test("the question ends with Keep, with the close of its tab, and when its game 
     apply(asking, { type: "drawPicture", game: 7, picture: changedFromFile })
       .asksToClose,
   ).toBe(7);
+});
+
+test("only a fresh board offers starting actions until its first accepted edit", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const empty = {
+    ...picture,
+    notation: [],
+    tags: [],
+    file: null,
+    unsaved: false,
+  };
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "NewGame",
+    game: 1,
+    picture: empty,
+  });
+  await openTab(change);
+  change({
+    type: "openTab",
+    game: 2,
+    picture: { ...empty, canSaveCopy: true },
+  });
+  change({
+    type: "openTab",
+    game: 3,
+    picture: { ...empty, file: { path: "a.pgn", number: 1 } },
+  });
+  change({ type: "showTab", game: 1 });
+  change({ type: "drawPicture", game: 1, picture: empty });
+  expect(shown().tabs.map((t) => !!t.fresh)).toEqual([true, false, false]);
+  change({
+    type: "drawPicture",
+    game: 1,
+    picture: { ...empty, unsaved: true, notation: [{} as NotationMove] },
+  });
+  change({ type: "drawPlace", game: 1, picture: empty });
+  expect(shown().tabs[0]?.fresh).toBeFalsy();
+});
+
+test("a position takes a free board but leaves a running game in its own tab", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const fen = "4k3/4p3/8/8/8/8/8/4K3 b - - 0 12";
+  const setup = { ...picture, fen, turn: "black" as const };
+  vi.mocked(ask).mockResolvedValueOnce({ type: "NewGame", game: 1, picture });
+  await openTab(change);
+  const now = () => shown().tabs[0];
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "SetStartPosition",
+    change: { refused: false, picture: setup },
+  });
+  await applyPosition(1, fen, now, change);
+  expect(shown().tabs.map((t) => [t.game, t.picture.turn, !!t.fresh])).toEqual([
+    [1, "black", false],
+  ]);
+  vi.mocked(ask)
+    .mockResolvedValueOnce({ type: "NewGame", game: 2, picture })
+    .mockResolvedValueOnce({
+      type: "SetStartPosition",
+      change: { refused: false, picture: pictureAfterE4 },
+    });
+  await applyPosition(1, pictureAfterE4.fen, now, change);
+  expect(shown().tabs.map((t) => [t.game, t.picture.fen])).toEqual([
+    [1, fen],
+    [2, pictureAfterE4.fen],
+  ]);
+});
+
+test("recent games distinguish rows, move a reopened game to the front and follow deletion", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  for (const number of [1, 2, 3, 4, 2])
+    change({
+      type: "openTab",
+      game: number,
+      picture: { ...picture, tags: [], file: { path: "club.pgn", number } },
+    });
+  const rows = () => shown().recentGames?.map((item) => item.target.number);
+  expect(rows()).toEqual([2, 4, 3]);
+  change({ type: "closeTab", game: 4 });
+  change({ type: "deletedGame", path: "club.pgn", number: 2 });
+  expect(rows()).toEqual([3, 2]);
+});
+
+test.each([
+  "1/2-1/2",
+  '[FEN "4k3/4p3/8/8/8/8/8/4K3 b - - 0 12"]\n\n12... e5 *',
+])("the combined field sends %s to the PGN reader", async (text) => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture, fresh: true });
+  change({
+    type: "setPanel",
+    game: 1,
+    panel: { type: "paste", combined: true, text },
+  });
+  const [tab] = shown().tabs;
+  if (!tab) throw new Error("Missing board");
+  const submit = openButton(
+    PositionPanel({ tab, now: () => tab, change, onEditSetup: vi.fn() }),
+  );
+  if (!submit) throw new Error("Expected Open as new game");
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "OpenPgnText",
+    opened: { game: 2, picture, problem: null },
+  });
+  await submit();
+  expect(ask).toHaveBeenCalledWith({ type: "OpenPgnText", text });
+  expect(shown().shownTab).toBe(2);
+  expect(shown().tabs[1]?.fresh).toBeFalsy();
+});
+
+test("a failed PGN keeps the draft and discards the partial board", async () => {
+  const text = "1. e4 e5 2. Ke3 *";
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture, fresh: true });
+  change({
+    type: "setPanel",
+    game: 1,
+    panel: { type: "paste", combined: true, text },
+  });
+  const [tab] = shown().tabs;
+  if (!tab) throw new Error("Missing board");
+  const submit = openButton(
+    PositionPanel({ tab, now: () => tab, change, onEditSetup: vi.fn() }),
+  );
+  if (!submit) throw new Error("Expected Open as new game");
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "OpenPgnText",
+    opened: { game: 2, picture, problem: "illegal move Ke3, 2 moves kept" },
+  });
+  await submit();
+  expect(ask).toHaveBeenLastCalledWith({ type: "CloseGame", game: 2 });
+  expect(shown().tabs[0]?.panel).toMatchObject({
+    text,
+    status: "refused",
+    problem: "illegal move Ke3",
+  });
+  change({ type: "setPanel", game: 1, panel: undefined });
+  expect(shown().tabs[0]?.pasteDraft).toBe(text);
+});
+
+test("a closed row follows deletion from the document even with a different canonical path", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({
+    type: "openTab",
+    game: 3,
+    fromDocument: "link.pgn",
+    picture: { ...savedInFile, tags: [] },
+  });
+  change({ type: "closeTab", game: 3 });
+  change({ type: "deletedGame", path: "link.pgn", number: 1 });
+  expect(shown().recentGames?.[0]?.target.number).toBe(1);
+});
+test("recent games reuse unsaved boards but do not follow a Save as copy", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 3, picture: { ...savedInFile, tags: [] } });
+  const [recent] = shown().recentGames ?? [];
+  if (!recent) throw new Error("Missing recent game");
+  const now = (game: number) => shown().tabs.find((t) => t.game === game);
+  change({
+    type: "drawPicture",
+    game: 3,
+    picture: { ...changedFromFile, tags: [] },
+  });
+  change({ type: "openTab", game: 4, picture, fresh: true });
+  await reopenRecent(recent, 4, now, change);
+  expect(shown().shownTab).toBe(3);
+  expect(ask).not.toHaveBeenCalled();
+  change({
+    type: "drawPicture",
+    game: 3,
+    picture: { ...savedInFile, tags: [], file: { ...inClub, number: 8 } },
+  });
+  change({ type: "showTab", game: 4 });
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "OpenGame",
+    answer: { type: "Game", game: 5, picture: { ...savedInFile, tags: [] } },
+  });
+  await reopenRecent(recent, 4, now, change);
+  expect(ask).toHaveBeenCalledWith({
+    type: "OpenGame",
+    path: "/games/club.pgn",
+    number: 2,
+  });
+  expect(shown().shownTab).toBe(5);
 });

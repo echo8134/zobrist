@@ -32,6 +32,7 @@ import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
 import { BoardAppearanceDialog } from "./BoardSettings";
 import { GameDataForm } from "./GameDataForm";
+import { MiniSelection } from "./MiniSelection";
 import { NotationTools } from "./NotationTools";
 import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
@@ -41,6 +42,7 @@ import {
   continuations,
   gameOf,
   placeToAskFor,
+  type RecentGame,
   refusedSaveLine,
   type SaveTool,
   save,
@@ -158,6 +160,7 @@ export type Boards = {
   /** The tab as it is now, also before React drew it. */
   now: (game: number) => Tab | undefined;
   selected: () => number | undefined;
+  recentGames: () => readonly RecentGame[];
   protectCopy: (game: number) => boolean;
   /** The PGN file that takes a game without a file. */
   saveTarget: () => string | undefined;
@@ -395,7 +398,9 @@ export function BoardPage({
     <Board
       key={panel?.type === "setup" ? "setup" : "game"}
       focused={focused}
-      inert={panel?.type !== "paste" && panel?.status === "pending"}
+      inert={
+        panel?.type === "paste" ? !!panel.combined : panel?.status === "pending"
+      }
       setup={
         panel?.type === "setup"
           ? {
@@ -483,6 +488,16 @@ export function BoardPage({
               />
             )}
             <beside.view
+              newGameActions={
+                name === "Notation" &&
+                tab.fresh && (
+                  <MiniSelection
+                    tab={tab}
+                    boards={boards}
+                    setup={tools.setup}
+                  />
+                )
+              }
               game={game}
               app={app}
               focused={focused && !panel && !appearanceOpen}
@@ -654,6 +669,7 @@ export function BoardPage({
               <PositionPanel
                 tab={tab}
                 change={change}
+                now={now}
                 onEditSetup={onEditSetup}
               />
             </aside>

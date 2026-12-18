@@ -615,6 +615,7 @@ export function PgnDocument({
         version: choice.version,
       });
       if (answer.type === "Refusal") throw new Error(answer.message);
+      app.tell("deletedGame", { path, number: choice.row.number });
       for (const changed of answer.tabs) app.tell("gameFileChanged", changed);
       await readFileAgain(path);
     } catch (error) {

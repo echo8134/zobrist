@@ -84,6 +84,7 @@ export function useBoardMenus(
     }
   }
 
+  const setup = () => openSetup(game, picture.fen, change);
   const inMode = panel !== undefined;
   const saves = [
     {
@@ -164,7 +165,7 @@ export function useBoardMenus(
         {
           name: "Set up position…",
           disabled: inMode,
-          run: () => openSetup(game, picture.fen, change),
+          run: setup,
         },
         { separator: "variations" },
         ...variations,
@@ -190,6 +191,7 @@ export function useBoardMenus(
   }
   return {
     menus,
+    setup,
     turn,
     notation: [saves, history, variations],
     copied: current && "copied" in current ? current.copied : undefined,

@@ -133,10 +133,12 @@ function symbolEntries<Sign extends string>(
 
 /** The recorded evaluation and clock of the current move, then the moves of the game. */
 export function NotationFace({
+  newGameActions,
   game,
   focused,
 }: {
   game: Game;
+  newGameActions?: ReactNode;
   focused: boolean;
 }) {
   const { picture } = game;
@@ -524,11 +526,12 @@ export function NotationFace({
         )}
         {!training &&
           picture.notation.length === 0 &&
-          picture.startComments.length === 0 && (
+          picture.startComments.length === 0 &&
+          (newGameActions || (
             <p className={empty}>
               Play a move or paste a PGN from the Edit menu.
             </p>
-          )}
+          ))}
         {training && !visible.length && (
           <p className={empty}>
             {picture.turn === "white" ? "White" : "Black"} to move

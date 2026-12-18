@@ -1,0 +1,59 @@
+.selection {
+  min-height: 100%;
+  width: min(238px, 100%);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  gap: 2px;
+  font-size: var(--analysis-reading-size);
+}
+.selection button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  text-align: left;
+  min-height: 35px;
+  padding: 6px 10px;
+  gap: 11px;
+  border: none;
+  border-radius: var(--button-corner-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 450;
+  overflow-wrap: anywhere;
+}
+.selection svg {
+  flex: none;
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  color: var(--analysis-muted);
+}
+.selection svg + svg {
+  margin-left: auto;
+  width: 13px;
+}
+.selection button:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--analysis-accent);
+  background: var(--analysis-tint);
+}
+.selection button:is(:hover, :focus-visible, [aria-expanded="true"]) svg {
+  color: inherit;
+}
+.selection p {
+  margin: 0;
+  color: var(--refusal-color);
+  overflow-wrap: anywhere;
+}
+@container tile (max-width: 240px) {
+  .selection button {
+    padding-inline: 3px;
+    gap: 6px;
+  }
+}
+@container tile (max-height: 210px) {
+  .selection button {
+    min-height: 32px;
+  }
+}

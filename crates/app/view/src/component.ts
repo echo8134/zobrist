@@ -1,7 +1,9 @@
 import type { LucideIcon } from "lucide-react";
 import { createContext, type ReactNode } from "react";
 import type { ChangedGameFile } from "./generated/ChangedGameFile";
+import type { DatabaseGameTarget } from "./generated/DatabaseGameTarget";
 import type { DesktopRequest } from "./generated/DesktopRequest";
+import type { GameFile } from "./generated/GameFile";
 import type { GamePicture } from "./generated/GamePicture";
 import type { Response } from "./generated/Response";
 import type { Side } from "./generated/Side";
@@ -72,7 +74,12 @@ type Beside = {
    * `tile`, so the stylesheet of a face asks that container for the rules of a tile and for
    * the size of its box. The code of a face does not know where it stands.
    */
-  view: (props: { game: Game; app: App; focused: boolean }) => ReactNode;
+  view: (props: {
+    game: Game;
+    app: App;
+    focused: boolean;
+    newGameActions?: ReactNode;
+  }) => ReactNode;
   hasDraft?: (board: object, changedOnly: boolean) => boolean;
   /** Seed a newly opened analysis tile from this visible pane. Other tiles stay independent. */
   copySelection?: (source: object, target: object) => void;
@@ -195,7 +202,11 @@ export function isSaveKey({
 export type GameSequence = {
   position: number;
   total: number;
-  open(position: number): Promise<{ game: number; picture: GamePicture }>;
+  open(position: number): Promise<{
+    game: number;
+    picture: GamePicture;
+    databaseTarget?: DatabaseGameTarget;
+  }>;
 };
 
 export type App = {
@@ -204,6 +215,7 @@ export type App = {
     game: number;
     picture: GamePicture;
     sequence?: GameSequence;
+    databaseTarget?: DatabaseGameTarget;
     /** The reference face that should seed the comparison on the new board. */
     source?: object;
     /** Do not interrupt a field the player started editing while this game was loading. */
@@ -233,6 +245,7 @@ export type Notices = {
   databaseWritten: { path: string };
   /** A game of a file moved in its file or left it. */
   gameFileChanged: ChangedGameFile;
+  deletedGame: GameFile;
   /** The player dropped paths on the window. */
   pathsDropped: { paths: string[] };
 };

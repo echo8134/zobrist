@@ -187,6 +187,7 @@ export function Frame() {
         for (const { component, app } of pages)
           component.page.openPgn?.(path, app);
       },
+      deletedGame: (file) => change({ type: "deletedGame", ...file }),
       gameFileChanged: (changed) =>
         change({ type: "updateGameFile", ...changed }),
     };
@@ -275,6 +276,7 @@ export function Frame() {
       change,
       now: (game) => newest.current.tabs.find((each) => each.game === game),
       selected: () => newest.current.shownTab,
+      recentGames: () => newest.current.recentGames ?? [],
       protectCopy: (game) =>
         newest.current.asksToClose === game || hasDraft(game),
       saveTarget: () =>
