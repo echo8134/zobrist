@@ -1,5 +1,6 @@
 import { browser, expect } from "@wdio/globals";
 import { expectMove, play, rightClick } from "./board";
+import { nativeClick } from "./native-pointer";
 import { tile } from "./tiles";
 
 const notation = () => tile("Notation");
@@ -89,9 +90,13 @@ describe("training and variation display", () => {
         "arguments[0].setSelectionRange(2, 6)",
         await editor.getElement(),
       );
-      if (middle) await browser.$(active).click({ button: "middle" });
-      else await browser.$(`${active} + button`).click();
-      await browser.$("header").$("button=Keep").click();
+      if (middle) await nativeClick(browser, browser.$(active), "middle");
+      else await nativeClick(browser, browser.$(`${active} + button`));
+      const keep = () => browser.$("header").$("button=Keep");
+      await expect(keep()).toBeDisplayed();
+      await expect(editor).not.toBeFocused();
+      // The driver's click moves the focus to the button afterwards, and the focus is lost when the button goes.
+      await nativeClick(browser, keep());
       await expect(editor).toBeFocused();
       await expect(editor).toHaveValue("A plan");
       expect(

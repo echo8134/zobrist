@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -14,6 +13,7 @@ import {
 import { pick } from "./file-picker";
 import { documentTab } from "./library";
 import { nativeKey } from "./native-key";
+import { nativeClick, nativePointer } from "./native-pointer";
 import {
   choose,
   expectTiles,
@@ -148,11 +148,7 @@ async function point(selector: string, clicks: number) {
     return [screenX + Math.floor(x + width / 2), screenY + Math.floor(y + height / 2)].join(" ");`,
     selector,
   );
-  execFileSync("python3", [
-    fileURLToPath(new URL("./native-pointer.py", import.meta.url)),
-    ...place.split(" "),
-    String(clicks),
-  ]);
+  nativePointer("move", ...place.split(" "), "click", "1", String(clicks));
 }
 const hover = (name: string) => point(`main section[aria-label="${name}"]`, 0);
 const square = () => rectangleOf('main section[aria-label="Board"] cg-board');
@@ -200,7 +196,7 @@ describe("keyboard focus in a split", () => {
 
     const comment = tile("Comments").$("aria/Comment");
     await comment.click();
-    await list.$("aria/Open game 2").click({ button: "middle" });
+    await nativeClick(browser, list.$("aria/Open game 2"), "middle");
     await expect(header.$$("[data-board-tab]")).toBeElementsArrayOfSize(2);
     await expect(tabFromRight(2)).toHaveAttribute("aria-selected", "true");
     await expect(comment).toBeFocused();

@@ -15,6 +15,8 @@ import { expect } from "@wdio/globals";
 import { chooseBoardTool, clickSquare, expectBoard } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
+import { nativeKey } from "./native-key";
+import { nativePointer } from "./native-pointer";
 import {
   choose,
   expectTiles,
@@ -422,22 +424,44 @@ describe("the faces in their tiles", () => {
     await expectTiles(initial, app);
     const grip = 'main button[aria-label="Move Engine"]';
     const { x, y } = await rectangleOf(grip, app);
-    const pointer = () => app.action("pointer", { id: "moveEngine" });
-    const drag = () =>
-      pointer()
-        .move({ x: x + 10, y: y + 10 })
-        .down()
-        .move({ x: 946, y: 490, duration: 100 });
-    await drag().perform(true);
-    await expect(app.$('[data-side="above"][data-active]')).toBeDisplayed();
-    await expectTiles(initial, app);
-    await app.keys("Escape");
-    await expect(app.$('[data-moving="Engine"]')).not.toExist();
-    await pointer().up().perform();
+    const origin = await inWindow<{ x: number; y: number }>(
+      app,
+      "return { x: screenX, y: screenY };",
+    );
+    const to = (across: number, down: number) => [
+      "move",
+      String(Math.round(origin.x + across)),
+      String(Math.round(origin.y + down)),
+    ];
+    // The grip captures the pointer, and only real input reaches a capture.
+    // The halfway stop shows that the tile follows the held button before the pointer goes on.
+    const drag = async () => {
+      nativePointer(
+        ...to(x + 10, y + 10),
+        "press",
+        "1",
+        ...to((x + 10 + 946) / 2, (y + 10 + 490) / 2),
+      );
+      await expect(app.$('[data-moving="Engine"]')).toExist();
+      nativePointer(...to(946, 490));
+    };
+    try {
+      await drag();
+      await expect(app.$('[data-side="above"][data-active]')).toBeDisplayed();
+      await expectTiles(initial, app);
+      await app.keys("Escape");
+      await expect(app.$('[data-moving="Engine"]')).not.toExist();
+    } finally {
+      nativePointer("release", "1");
+    }
     await expectTiles(initial, app);
     await expect(app.$('[role="menu"]')).not.toExist();
 
-    await drag().up().perform();
+    try {
+      await drag();
+    } finally {
+      nativePointer("release", "1");
+    }
     await expectTiles(
       {
         Board: board,
@@ -453,7 +477,8 @@ describe("the faces in their tiles", () => {
     await expect(
       app.$('[role="menuitem"][aria-label="Database"]'),
     ).toBeFocused();
-    await app.keys("Enter");
+    // The driver's Enter does not press the focused menu entry.
+    nativeKey("enter");
     const beside = {
       Board: board,
       Notation: upper,
