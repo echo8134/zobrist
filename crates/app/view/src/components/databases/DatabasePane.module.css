@@ -69,6 +69,12 @@ th .year {
   gap: var(--tab-strip-gap);
   color: var(--analysis-muted);
 }
+:where(.tabs) .year span {
+  max-width: 10em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tabs .year {
   display: inline-flex;
   align-items: center;
@@ -128,9 +134,13 @@ th .year[aria-pressed="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.bounds select {
+  max-width: 100%;
+}
 .bounds label {
   flex-direction: column;
 }
+.bounds select,
 .bounds input {
   box-sizing: border-box;
   width: 100%;

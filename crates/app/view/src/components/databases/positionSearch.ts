@@ -14,6 +14,20 @@ const searches = new WeakMap<object, ReturnType<typeof newSearch>>();
 export type Years = Pick<DatabasePositionQuery, "since" | "until">;
 const allYears: Years = {};
 
+export const explorerSources = [
+  "Masters",
+  "Online",
+] as const satisfies readonly ExplorerDatabase[];
+
+export function explorerKey(source: ExplorerDatabase) {
+  return `lichess:${source}`;
+}
+export function explorerAt(key: string) {
+  return explorerSources.find((source) => explorerKey(source) === key);
+}
+
+export type OnlineFilters = Pick<ExplorerQuery, "speed" | "rating">;
+
 type MoveFilter = Pick<DatabasePositionQuery, "game" | "revision" | "path"> & {
   san: string;
 };
@@ -74,6 +88,7 @@ export function explore(
 }
 
 function newSearch() {
+  let online: OnlineFilters = {};
   let path: string | undefined;
   let compared: string[] | undefined;
   let previous: string[] | undefined;
@@ -94,8 +109,16 @@ function newSearch() {
   // A local scan can outlive the board currently showing this face.
   const enqueue = requestQueue();
   return {
+    online: () => online,
+    filterOnline(next: OnlineFilters) {
+      online = next;
+      for (const notify of listeners) notify();
+    },
     explorer: () => explorer,
     setExplorer(source: ExplorerDatabase) {
+      if (compared?.length) previous = compared;
+      compared = undefined;
+      move = undefined;
       explorer = source;
       for (const notify of listeners) notify();
     },
@@ -149,7 +172,8 @@ function newSearch() {
       if (next) explorer = undefined;
       if (!next && compared?.length) {
         previous = compared;
-        if (!path || !compared.includes(path)) path = compared[0];
+        if (!path || !compared.includes(path))
+          path = compared.find((entry) => !explorerAt(entry));
       }
       compared =
         next?.length === 0 && path && previous?.includes(path)
@@ -172,7 +196,8 @@ function newSearch() {
     },
     selected: () => path,
     select(next: string | undefined) {
-      if (path === next) return;
+      if (path === next && !explorer) return;
+      explorer = undefined;
       path = next;
       for (const notify of listeners) notify();
     },

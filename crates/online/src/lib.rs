@@ -9,7 +9,10 @@ pub use account::{
     LichessGrant, LichessSignIn, SignInControl, SignInError, SignInOutcome, WITHDRAW_MANUALLY,
     revoke_grant,
 };
-pub use explorer::{ExplorerMove, ExplorerResult, ExplorerSource, ExplorerStats, lookup_explorer};
+pub use explorer::{
+    ExplorerFilters, ExplorerGame, ExplorerGameId, ExplorerMove, ExplorerResult, ExplorerSource,
+    ExplorerStats, fetch_explorer_game, lookup_explorer,
+};
 pub use player::{
     PlayerExportError, download_player_games, download_player_games_for_task,
     download_player_games_with_history,
@@ -94,11 +97,15 @@ fn game_id(link: &str) -> Result<&str, FetchError> {
         .strip_suffix("/white")
         .or_else(|| path.strip_suffix("/black"))
         .unwrap_or(path);
-    if id.len() == 8 && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    if valid_id(id) {
         Ok(id)
     } else {
         Err(FetchError::InvalidLink)
     }
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 /// Download the PGN export and return its single finished standard game.
@@ -129,7 +136,8 @@ fn read_response(response: Response) -> Result<Vec<u8>, FetchError> {
 enum Endpoint<'a> {
     Export(&'a str),
     Tablebase(&'a str),
-    Explorer(ExplorerSource, &'a str, &'a str),
+    Explorer(ExplorerFilters, &'a str, &'a str),
+    MasterGame(&'a str, &'a str),
     Exchange(&'a [(&'a str, &'a str)]),
     Account(&'a str),
     Withdraw(&'a str),
@@ -178,7 +186,7 @@ fn request<T, E: From<FetchError>>(
     let client = client.build().map_err(|_| FetchError::Unavailable)?;
     let host = origin(match endpoint {
         Endpoint::Tablebase(_) => "https://tablebase.lichess.org",
-        Endpoint::Explorer(..) => "https://explorer.lichess.org",
+        Endpoint::Explorer(..) | Endpoint::MasterGame(..) => "https://explorer.lichess.org",
         Endpoint::Account(_)
         | Endpoint::Exchange(_)
         | Endpoint::Withdraw(_)
@@ -190,7 +198,10 @@ fn request<T, E: From<FetchError>>(
             Url::parse_with_params(&format!("{host}/standard"), [("fen", fen)])
                 .map_err(|_| FetchError::Unavailable)?,
         ),
-        Endpoint::Explorer(source, fen, token) => source.request(&client, &host, fen, token)?,
+        Endpoint::Explorer(filters, fen, token) => filters.request(&client, &host, fen, token)?,
+        Endpoint::MasterGame(id, token) => client
+            .get(format!("{host}/masters/pgn/{id}"))
+            .bearer_auth(token),
         Endpoint::Exchange(fields) => client.post(format!("{host}/api/token")).form(fields),
         Endpoint::Account(token) => client.get(format!("{host}/api/account")).bearer_auth(token),
         Endpoint::Withdraw(token) => client
@@ -222,7 +233,7 @@ fn check_status(
         StatusCode::NO_CONTENT if matches!(endpoint, Endpoint::Withdraw(_)) => Ok(()),
         StatusCode::OK if !matches!(endpoint, Endpoint::Withdraw(_)) => Ok(()),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-            if matches!(endpoint, Endpoint::Explorer(..)) =>
+            if matches!(endpoint, Endpoint::Explorer(..) | Endpoint::MasterGame(..)) =>
         {
             Err(FetchError::Unauthorized)
         }
@@ -315,7 +326,11 @@ mod tests {
 
     #[test]
     fn explorer_rejects_redirects_and_uses_the_shared_cooldown() {
-        let endpoint = Endpoint::Explorer(ExplorerSource::Masters, "test fen", "fixture");
+        let endpoint = Endpoint::Explorer(
+            ExplorerFilters::new(ExplorerSource::Masters, None, None, None, None).unwrap(),
+            "test fen",
+            "fixture",
+        );
         let mut cooldown = None;
         for (status, error) in [
             (StatusCode::FOUND, FetchError::Unavailable),

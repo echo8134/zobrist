@@ -40,6 +40,18 @@
 .results {
   flex: 1;
 }
+.matrix[data-wide="true"] {
+  flex: 1;
+}
+.matrix caption {
+  padding: var(--tile-content-margin) 0;
+  color: var(--analysis-muted);
+  text-align: left;
+}
+.matrix th [role="status"] {
+  white-space: normal;
+  max-width: var(--collection-width);
+}
 .matrix + .results {
   border-left: 1px solid var(--list-line-color);
 }

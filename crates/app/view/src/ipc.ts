@@ -62,7 +62,10 @@ export function ask<Asked extends Request>(
     longRequests.add(pending);
     return pending;
   }
-  const game = "game" in request ? request.game : undefined;
+  const game =
+    "game" in request && request.type !== "OpenExplorerGame"
+      ? request.game
+      : undefined;
   // A fetched link joins the session when its answer opens the tab.
   const changesBoards =
     game === undefined
@@ -70,6 +73,7 @@ export function ask<Asked extends Request>(
         request.type === "OpenPgnText" ||
         request.type === "OpenGame" ||
         request.type === "OpenDatabaseGame" ||
+        request.type === "OpenExplorerGame" ||
         request.type === "DeletePgnGame" ||
         request.type === "CheckpointBoards"
       : request.type !== "GamePgn" && request.type !== "Analysis";

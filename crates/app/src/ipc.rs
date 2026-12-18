@@ -696,6 +696,11 @@ pub enum Response {
         /// The continuations at this position or a reason for refusal.
         answer: ExplorerAnswer,
     },
+    /// One Lichess example, opened at the matching position.
+    OpenExplorerGame {
+        /// The opened board or a reason for refusal.
+        answer: OpenGameLinkAnswer,
+    },
     /// Public games added to the chosen PGN.
     DownloadLichessGames {
         /// Number published, including zero for an empty export.
@@ -1077,7 +1082,7 @@ pub struct OpenedGame {
     problem: Option<String>,
 }
 
-/// The result of opening a public game link.
+/// The result of opening a public game link or explorer example.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "type")]
 pub enum OpenGameLinkAnswer {
@@ -1085,7 +1090,7 @@ pub enum OpenGameLinkAnswer {
     Opened {
         /// The game's number for this run of the app.
         game: usize,
-        /// The picture at the starting position.
+        /// The picture at the requested position.
         picture: Box<GamePicture>,
     },
     /// The link did not produce a finished game.

@@ -177,13 +177,15 @@ Each answer identifies the game, its position revision and the search. The engin
 
 ### One client for outgoing connections to chess sites
 
-Selecting Lichess Masters or Lichess Online in a database tile requests aggregate statistics for the current position through the connected account. The grant remains in Rust. Explorer tiles share a request queue. Replies belong to the requested source and board revision. Playing a suggested move checks that revision against the open game. Local reference files remain independent of the online connection.
+Selecting Lichess Masters or Lichess Online in a database tile requests position totals, continuations and a bounded sample of game headers through the connected account. The explorer applies year bounds and, for Online, speed and rating groups. A comparison that includes Lichess uses position totals for move shares and marks unreported moves. Game lists stay separate because the sample cannot be paged or merged into the local result count. New boards never inherit an online selection.
+
+Explorer tiles share a request queue. Replies belong to the requested source, filters and board revision. Playing a suggested move checks that revision against the open game. Opening an example downloads one finished standard game, finds the first matching main-line position before a move, and checks the account and board again before inserting the copy. Previous and Next keep the original position for local replay even if the player closes the source board. Network access stays outside the games lock.
 
 The CLI and desktop both open public Lichess links through `zobrist-online`. The crate owns the provider's HTTPS address, request limits, and cooldown. It uses `reqwest` (MIT OR Apache-2.0) with native TLS and returns game types from `zobrist-core`. Keeping this code in each interface would duplicate the request rules. Putting it in `core` would give the chess model an I/O dependency.
 
 For a player download, `online` uses `time` to convert the selected UTC dates and `serde_json` to extract the PGN from each export record. Its dependency on `store` lets both interfaces call one operation that publishes the entire batch or reports a refusal. The PGN keeps its variant tags and annotations, and the local destination path stays on the device. After the export is complete, the batch uses the same staged write as other PGN saves. A desktop caller can supply its history folder and receive a capture warning. The CLI supplies no history folder.
 
-For Lichess sign-in, `online` creates a PKCE challenge and binds a temporary listener on the loopback interface. It checks the callback path and state before exchanging the code and reading the account. The same HTTP client serializes these operations and grant withdrawal with other site requests. It sends a bearer token only to the account or withdrawal endpoint and disables redirects.
+For Lichess sign-in, `online` creates a PKCE challenge and binds a temporary listener on the loopback interface. It checks the callback path and state before exchanging the code and reading the account. The same HTTP client serializes these operations and grant withdrawal with other site requests. It disables redirects. The grant stays in Rust and goes only to account and withdrawal endpoints, explorer lookups and Masters PGN requests. Public Online game exports receive no grant.
 
 Future connections to chess sites belong in this crate. Revisit the client choice if a provider requires a transport it cannot support.
 

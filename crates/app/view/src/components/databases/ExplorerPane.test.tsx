@@ -32,6 +32,7 @@ vi.mock("react", async (original) => {
 const found: ExplorerAnswer = {
   type: "Found",
   counts: { games: 2000, white: 900, draws: 600, black: 500 },
+  games: [],
   moves: [
     {
       san: "e4",
@@ -42,7 +43,9 @@ const found: ExplorerAnswer = {
 };
 
 function render(face: object, answer: ExplorerAnswer | undefined) {
-  vi.mocked(useState).mockReturnValueOnce([answer, vi.fn()]);
+  vi.mocked(useState)
+    .mockReturnValueOnce([false, vi.fn()])
+    .mockReturnValueOnce([answer, vi.fn()]);
   return renderToStaticMarkup(
     <FaceIdentity value={face}>
       <DatabasePane
@@ -91,12 +94,14 @@ test("both Lichess references open without a local collection and stay independe
   const table = render(masters, found);
   expect(table).toContain('aria-label="Lichess Masters"');
   expect(table).toContain('aria-label="Play e4"');
-  expect(table).toContain('title="50.0% of games at this position">1,000');
+  expect(table).toContain(
+    'title="50.0% of games at this position"><button type="button" aria-label="Show examples after e4">1,000',
+  );
   expect(table).toContain('title="420">42%');
   expect(table).toContain('title="350">35%');
   expect(table).toContain('title="230">23%');
   expect(table).toContain("2,000");
-  expect(table).not.toContain('aria-label="Games"');
+  expect(table).toContain('aria-label="Games" aria-pressed="false"');
   expect(
     render(online, { type: "Refused", reason: "Connect Lichess in User." }),
   ).toContain("Retry");
@@ -104,6 +109,7 @@ test("both Lichess references open without a local collection and stay independe
     render(online, {
       type: "Found",
       counts: { games: 0, white: 0, draws: 0, black: 0 },
+      games: [],
       moves: [],
     }),
   ).toContain("No games match this position.");
@@ -196,4 +202,28 @@ test("board walks debounce lookups and only current tiles receive answers", asyn
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("online choices never cause another board to send its position", () => {
+  const face = {};
+  const view = positionSearch(face);
+  view.select("Club.zobrist");
+  view.compare(["lichess:Masters", "Club.zobrist", "lichess:Online"]);
+  const board = {};
+  databases.beside.copySelection(face, board);
+  expect(positionSearch(board).comparing()).toEqual(["Club.zobrist"]);
+  view.setExplorer("Online");
+  expect(view.comparing()).toBeUndefined();
+  expect(view.previousComparison()).toEqual([
+    "lichess:Masters",
+    "Club.zobrist",
+    "lichess:Online",
+  ]);
+  view.select("Club.zobrist");
+  expect(view.explorer()).toBeUndefined();
+  view.compare(["lichess:Online"]);
+  const fresh = {};
+  databases.beside.copySelection(face, fresh);
+  expect(positionSearch(fresh).comparing()).toBeUndefined();
+  expect(positionSearch(fresh).explorer()).toBeUndefined();
 });

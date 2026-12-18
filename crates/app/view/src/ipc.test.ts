@@ -384,3 +384,29 @@ test("a checkpoint waits for a game opening from a collection", async () => {
     vi.useRealTimers();
   }
 });
+
+test("opening a Lichess example holds a checkpoint but never a save of its source", async () => {
+  let finish = () => {};
+  invoke.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const pending = ask({
+    type: "OpenExplorerGame",
+    game: 7,
+    revision: 0,
+    source: "Masters",
+    id: "Master01",
+  });
+  try {
+    expect(answersOnTheirWay(7)).toBeUndefined();
+    expect(answersOnTheirWay("boards")).toBeInstanceOf(Promise);
+    expect(answersOnTheirWay("quit")).toBeInstanceOf(Promise);
+  } finally {
+    finish();
+    await pending;
+    await finishRequests();
+  }
+  expect(answersOnTheirWay("boards")).toBeUndefined();
+});

@@ -5,10 +5,15 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove};
 use ts_rs::TS;
-use zobrist_core::game::Move;
-use zobrist_online::{ExplorerResult, ExplorerSource, ExplorerStats, FetchError};
+use zobrist_core::game::{Game, Move};
+use zobrist_online::{
+    ExplorerFilters, ExplorerGameId, ExplorerResult, ExplorerSource, ExplorerStats, FetchError,
+};
 
-use super::{SharedGames, accounts::explorer_token, database_games::Continuation};
+use super::{
+    GameEditor, GameSource, Games, OpenGame, OpenGameLinkAnswer, Place, SharedGames,
+    accounts::explorer_token, database_games::Continuation,
+};
 
 #[derive(Clone, Copy, Deserialize, TS)]
 enum ExplorerDatabase {
@@ -16,12 +21,107 @@ enum ExplorerDatabase {
     Online,
 }
 
-/// The view names a board, never an address, credential or arbitrary FEN.
 #[derive(Deserialize, TS)]
-pub struct ExplorerQuery {
+struct ExplorerBoard {
     game: usize,
     revision: usize,
     source: ExplorerDatabase,
+}
+
+/// A lookup always takes its position from the named board.
+#[derive(Deserialize, TS)]
+#[ts(rename = "ExplorerQuery")]
+pub(super) struct ExplorerFields {
+    #[serde(flatten)]
+    board: ExplorerBoard,
+    #[ts(optional)]
+    since: Option<u16>,
+    #[ts(optional)]
+    until: Option<u16>,
+    #[ts(
+        optional,
+        type = "'ultraBullet' | 'bullet' | 'blitz' | 'rapid' | 'classical' | 'correspondence'"
+    )]
+    speed: Option<String>,
+    #[ts(
+        optional,
+        type = "0 | 1000 | 1200 | 1400 | 1600 | 1800 | 2000 | 2200 | 2500"
+    )]
+    rating: Option<u16>,
+}
+
+/// A board and the provider filters valid for its source.
+#[derive(Deserialize)]
+#[serde(try_from = "ExplorerFields")]
+pub struct ExplorerQuery {
+    board: ExplorerBoard,
+    filters: ExplorerFilters,
+}
+
+impl TryFrom<ExplorerFields> for ExplorerQuery {
+    type Error = &'static str;
+
+    fn try_from(fields: ExplorerFields) -> Result<Self, Self::Error> {
+        let filters = ExplorerFilters::new(
+            fields.board.source(),
+            fields.since,
+            fields.until,
+            fields.speed.as_deref(),
+            fields.rating,
+        )
+        .ok_or("Invalid filters for this Lichess database.")?;
+        Ok(Self {
+            board: fields.board,
+            filters,
+        })
+    }
+}
+
+struct SelectedId(ExplorerGameId);
+
+impl<'de> Deserialize<'de> for SelectedId {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        String::deserialize(input)?
+            .parse()
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+struct FrozenPosition(Chess);
+
+impl<'de> Deserialize<'de> for FrozenPosition {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        super::database_games::parse_position(&String::deserialize(input)?)
+            .map(Self)
+            .ok_or_else(|| serde::de::Error::custom("Invalid replay position."))
+    }
+}
+
+/// A single selected example at a specific board revision.
+#[derive(Deserialize, TS)]
+pub struct ExplorerTarget {
+    #[serde(flatten)]
+    board: ExplorerBoard,
+    #[ts(type = "string")]
+    id: SelectedId,
+    /// Previous and Next replay locally at the first example's position.
+    #[ts(optional, type = "string")]
+    #[serde(rename = "positionFen")]
+    position_fen: Option<FrozenPosition>,
+}
+
+/// Metadata for a sampled game with a verified continuation.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+pub struct ExplorerExample {
+    id: String,
+    san: String,
+    white: String,
+    black: String,
+    result: String,
+    date: String,
+    event: String,
+    recent: bool,
 }
 
 /// Exact outcome counts for a position or one continuation.
@@ -72,6 +172,8 @@ pub enum ExplorerAnswer {
         counts: ExplorerCounts,
         /// The most frequently played moves.
         moves: Vec<ExplorerMove>,
+        /// Selected examples, never a full result set.
+        games: Vec<ExplorerExample>,
     },
     /// The account, position or service is unavailable.
     Refused {
@@ -82,46 +184,111 @@ pub enum ExplorerAnswer {
 
 const CHANGED: &str = "The board position has changed.";
 const CONNECT: &str = "Connect Lichess in User to use the opening explorer.";
-const UNAVAILABLE: &str = "The Lichess opening explorer is busy or unavailable. Try again.";
+const UNAVAILABLE: &str =
+    "The Lichess opening explorer is busy or unavailable. Check your connection and try again.";
+
+impl ExplorerBoard {
+    fn source(&self) -> ExplorerSource {
+        match self.source {
+            ExplorerDatabase::Masters => ExplorerSource::Masters,
+            ExplorerDatabase::Online => ExplorerSource::Online,
+        }
+    }
+
+    fn position(&self, games: &Games) -> Option<Chess> {
+        games
+            .open_games
+            .get(&self.game)
+            .filter(|open| open.position.revision == self.revision)
+            .map(|open| open.editor.position().clone())
+    }
+
+    fn start(
+        &self,
+        games: &SharedGames,
+        directory: &Path,
+        frozen: Option<FrozenPosition>,
+    ) -> Result<(Chess, String), &'static str> {
+        let position = match frozen {
+            Some(FrozenPosition(position)) => position,
+            None => self.position(&games.games.blocking_lock()).ok_or(CHANGED)?,
+        };
+        let token = explorer_token(directory)
+            .map_err(|_| "Could not read the Lichess account. Check User.")?
+            .ok_or(CONNECT)?;
+        Ok((position, token))
+    }
+}
+
+const ACCOUNT_CHANGED: &str = "The connected Lichess account changed. Check User.";
+
+impl ExplorerTarget {
+    pub(super) fn open(
+        self,
+        games: &SharedGames,
+        directory: &Path,
+        fetch: impl FnOnce(ExplorerSource, &ExplorerGameId, &str) -> Result<Game, FetchError>,
+    ) -> OpenGameLinkAnswer {
+        let refused = |reason: &str| OpenGameLinkAnswer::Refused {
+            reason: reason.to_owned(),
+        };
+        let frozen = self.position_fen.is_some();
+        let (position, token) = match self.board.start(games, directory, self.position_fen) {
+            Ok(start) => start,
+            Err(reason) => return refused(reason),
+        };
+        let game = match fetch(self.board.source(), &self.id.0, &token) {
+            Ok(game) => game,
+            Err(error) => return refused(&error.to_string()),
+        };
+        let Some(ply) = game
+            .steps()
+            .position(|step| step.position_before() == &position)
+        else {
+            return refused("The game does not continue from this position.");
+        };
+        let source = GameSource::copy_of(&game);
+        let mut editor = GameEditor::new(game);
+        if editor.go_to(Place(vec![0; ply])).is_err() {
+            return refused(UNAVAILABLE);
+        }
+        let open = OpenGame::new(editor, source);
+        let picture = Box::new(open.picture());
+        if explorer_token(directory).ok().flatten().as_ref() != Some(&token) {
+            return refused(ACCOUNT_CHANGED);
+        }
+        let mut current = games.games.blocking_lock();
+        if !frozen && self.board.position(&current).is_none() {
+            return refused(CHANGED);
+        }
+        OpenGameLinkAnswer::Opened {
+            game: current.insert(open),
+            picture,
+        }
+    }
+}
 
 impl ExplorerQuery {
     pub(super) fn lookup(
         self,
         games: &SharedGames,
         directory: &Path,
-        fetch: impl FnOnce(ExplorerSource, &str, &str) -> Result<ExplorerResult, FetchError>,
+        fetch: impl FnOnce(ExplorerFilters, &str, &str) -> Result<ExplorerResult, FetchError>,
     ) -> ExplorerAnswer {
         let refused = |reason: &str| ExplorerAnswer::Refused {
             reason: reason.to_owned(),
         };
-        let current = || {
-            games
-                .games
-                .blocking_lock()
-                .open_games
-                .get(&self.game)
-                .filter(|open| open.position.revision == self.revision)
-                .map(|open| open.editor.position().clone())
-        };
-        let Some(position) = current() else {
-            return refused(CHANGED);
-        };
-        let token = match explorer_token(directory) {
-            Ok(Some(token)) => token,
-            Ok(None) => return refused(CONNECT),
-            Err(_) => return refused("Could not read the Lichess account. Check User."),
-        };
-        let source = match self.source {
-            ExplorerDatabase::Masters => ExplorerSource::Masters,
-            ExplorerDatabase::Online => ExplorerSource::Online,
+        let (position, token) = match self.board.start(games, directory, None) {
+            Ok(start) => start,
+            Err(reason) => return refused(reason),
         };
         let fen = Fen::from_position(&position, EnPassantMode::Legal).to_string();
-        let result = fetch(source, &fen, &token);
-        if current().is_none() {
+        let result = fetch(self.filters, &fen, &token);
+        if self.board.position(&games.games.blocking_lock()).is_none() {
             return refused(CHANGED);
         }
         if explorer_token(directory).ok().flatten().as_ref() != Some(&token) {
-            return refused("The connected Lichess account changed. Check User.");
+            return refused(ACCOUNT_CHANGED);
         }
         match result {
             Ok(result) => continuations(&position, result).unwrap_or_else(|| refused(UNAVAILABLE)),
@@ -147,7 +314,25 @@ fn continuations(position: &Chess, result: ExplorerResult) -> Option<ExplorerAns
             counts: row.stats.into(),
         });
     }
+    let games = result
+        .games
+        .into_iter()
+        .filter_map(|row| {
+            let legal = row.uci.parse::<UciMove>().ok()?.to_move(position).ok()?;
+            Some(ExplorerExample {
+                id: row.id,
+                san: SanPlus::from_move(position.clone(), legal).to_string(),
+                white: row.white,
+                black: row.black,
+                result: row.result.to_owned(),
+                event: row.event,
+                date: row.date,
+                recent: row.recent,
+            })
+        })
+        .collect();
     Some(ExplorerAnswer::Found {
+        games,
         counts: result.stats.into(),
         moves,
     })
@@ -162,6 +347,16 @@ mod tests {
 
     fn fixture(uci: &str) -> ExplorerResult {
         ExplorerResult {
+            games: vec![zobrist_online::ExplorerGame {
+                id: "Ab12Cd34".to_owned(),
+                uci: uci.to_owned(),
+                white: "Ada".to_owned(),
+                black: "Ben".to_owned(),
+                result: "1-0",
+                date: "2020".to_owned(),
+                event: "rapid".to_owned(),
+                recent: true,
+            }],
             stats: ExplorerStats {
                 white: 7,
                 draws: 2,
@@ -175,6 +370,44 @@ mod tests {
                     black: 2,
                 },
             }],
+        }
+    }
+
+    #[test]
+    fn explorer_rejects_bad_filters_and_ids_before_account_or_network_access() {
+        for fields in [
+            json!({"source":"Online","speed":"fast"}),
+            json!({"source":"Online","rating":2300}),
+            json!({"source":"Masters","speed":"rapid"}),
+            json!({"source":"Masters","rating":0}),
+            json!({"source":"Masters","since":2024,"until":2023}),
+            json!({"source":"Online","since":0}),
+            json!({"source":"Online","until":10000}),
+        ] {
+            let mut query = fields;
+            query["game"] = json!(1);
+            query["revision"] = json!(0);
+            query["type"] = json!("LookupExplorer");
+            assert!(
+                serde_json::from_value::<DesktopRequest>(query.clone()).is_err(),
+                "{query}"
+            );
+        }
+        let target = json!({"type":"OpenExplorerGame","game":1,"revision":0,"id":"../other","source":"Masters"});
+        assert!(serde_json::from_value::<DesktopRequest>(target).is_err());
+    }
+
+    #[test]
+    fn explorer_rejects_invalid_replay_positions_at_the_ipc_boundary() {
+        for fen in ["garbage", "8/8/8/8/8/8/8/8 w - - 0 1"] {
+            let target = json!({
+                "type":"OpenExplorerGame","game":1,"revision":0,"source":"Masters",
+                "id":"Master01","positionFen":fen
+            });
+            assert!(
+                serde_json::from_value::<DesktopRequest>(target).is_err(),
+                "{fen}"
+            );
         }
     }
 
@@ -221,8 +454,11 @@ mod tests {
                 refused(message)
             );
         }
-        let answer = query().lookup(&games, &directory, |source, fen, token| {
-            assert_eq!(source, ExplorerSource::Online);
+        let answer = query().lookup(&games, &directory, |filters, fen, token| {
+            assert_eq!(
+                filters,
+                ExplorerFilters::new(ExplorerSource::Online, None, None, None, None).unwrap()
+            );
             assert_eq!(
                 fen,
                 "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
@@ -236,6 +472,7 @@ mod tests {
             json!({
                 "type":"LookupExplorer",
                 "answer":{"type":"Found","counts":{"games":13,"white":7,"draws":2,"black":4},
+                "games":[{"id":"Ab12Cd34","san":"e4","white":"Ada","black":"Ben","result":"1-0","date":"2020","event":"rapid","recent":true}],
                 "moves":[{"san":"e4","play":{"from":"e2","to":"e4","promotion":null},
                 "counts":{"games":6,"white":3,"draws":1,"black":2}}]}
             })
@@ -266,6 +503,74 @@ mod tests {
             query().lookup(&games, &directory, |_, _, _| unreachable!()),
             refused("The board position has changed.")
         );
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn explorer_opens_the_first_matching_position_and_rejects_stale_or_missing_games()
+    -> io::Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("zobrist-examples-{}", std::process::id()));
+        fs::create_dir(&directory)?;
+        fs::write(
+            directory.join("accounts.json"),
+            br#"{"lichess":{"id":"rook","username":"Rook","token":"fixture-only"}}"#,
+        )?;
+        let games = SharedGames::default();
+        let start = games.games.blocking_lock().open_pgn("1. e4 e5 *").unwrap();
+        let navigate = |place| {
+            games.games.blocking_lock().answer(Request::GoTo {
+                game: start.game,
+                place,
+            })
+        };
+        let board = serde_json::to_value(navigate(vec![0]))?;
+        let target = || {
+            let request: DesktopRequest = serde_json::from_value(json!({
+                "type":"OpenExplorerGame","game":start.game,
+                "revision":board["picture"]["revision"],"source":"Masters","id":"Master01"
+            }))
+            .unwrap();
+            let DesktopRequest::Account(AccountRequest::OpenExplorerGame(target)) = request else {
+                unreachable!()
+            };
+            target
+        };
+        let fetch = |text: &str| {
+            let mut reader = Games::default();
+            let opened = reader.open_pgn(text).unwrap();
+            Ok(reader.open_games[&opened.game].editor.game().clone())
+        };
+        let missing = target().open(&games, &directory, |_, _, _| fetch("1. d4 d5 1-0"));
+        assert_eq!(
+            serde_json::to_value(missing)?,
+            json!({"type":"Refused","reason":"The game does not continue from this position."})
+        );
+        let answer = target().open(&games, &directory, |source, id, token| {
+            assert_eq!(source, ExplorerSource::Masters);
+            assert_eq!(id.as_ref(), "Master01");
+            assert_eq!(token, "fixture-only");
+            fetch("1. e4 Nf6 2. Nf3 Ng8 3. Ng1 e5 1-0")
+        });
+        let result = serde_json::to_value(answer)?;
+        assert_eq!(result["type"], "Opened");
+        assert_eq!(result["picture"]["place"], json!([0]));
+        assert_eq!(result["picture"]["fen"], board["picture"]["fen"]);
+        let stale = target().open(&games, &directory, |_, _, _| {
+            drop(navigate(vec![0, 0]));
+            fetch("1. e4 e5 1-0")
+        });
+        assert_eq!(
+            serde_json::to_value(stale)?,
+            json!({"type":"Refused","reason":"The board position has changed."})
+        );
+        assert_eq!(games.games.blocking_lock().open_games.len(), 2);
+        let frozen: ExplorerTarget = serde_json::from_value(json!({
+            "game":start.game, "revision":board["picture"]["revision"],
+            "source":"Online","id":"OnLine01","positionFen":board["picture"]["fen"]
+        }))?;
+        let next = frozen.open(&games, &directory, |_, _, _| fetch("1. e4 c5 0-1"));
+        assert_eq!(serde_json::to_value(next)?["picture"]["place"], json!([0]));
         fs::remove_dir_all(directory)
     }
 

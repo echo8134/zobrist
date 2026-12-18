@@ -18,7 +18,7 @@ use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
 };
 use super::workos::{ZobristAccount, ZobristAction};
-use super::{ExplorerQuery, Response, RunningWrite, SharedGames};
+use super::{ExplorerQuery, Response, RunningWrite, SharedGames, explorer::ExplorerTarget};
 
 /// Actions on this device's link to Lichess.
 #[derive(Deserialize, TS)]
@@ -68,7 +68,9 @@ pub enum AccountRequest {
         action: LichessAction,
     },
     /// Look up the current position using the saved grant.
-    LookupExplorer(ExplorerQuery),
+    LookupExplorer(#[ts(as = "super::explorer::ExplorerFields")] ExplorerQuery),
+    /// Download a single example and open it at this position.
+    OpenExplorerGame(ExplorerTarget),
     /// Append public games for the saved name and keep the previous PGN.
     DownloadLichessGames {
         /// The saved name shown when the player chose Download.
@@ -145,6 +147,13 @@ impl AccountRequest {
                 let row = connection.apply(action, &directory, &window.config().identifier)?;
                 Ok(Response::LichessAccount { row })
             }
+            Self::OpenExplorerGame(target) => Ok(Response::OpenExplorerGame {
+                answer: target.open(
+                    &window.state::<SharedGames>(),
+                    &directory,
+                    zobrist_online::fetch_explorer_game,
+                ),
+            }),
             Self::LookupExplorer(query) => Ok(Response::LookupExplorer {
                 answer: query.lookup(
                     &window.state::<SharedGames>(),

@@ -12,12 +12,18 @@ import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAns
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
 import { errorText } from "../../ipc";
 import { Comparison, MatchingGames } from "./Comparison";
+import { ReferenceSelect } from "./DatabaseChoices";
 import { pageSize } from "./DatabaseGames";
 import styles from "./DatabasePane.module.css";
 import { loadDatabases, openPositionGame, useDatabases } from "./DatabasesPage";
-import { ExplorerPane, explorerSources } from "./ExplorerPane";
+import { ExplorerPane } from "./ExplorerPane";
 import { LineCheck } from "./LineCheck";
-import { positionSearch, type Years } from "./positionSearch";
+import {
+  explorerAt,
+  explorerSources,
+  positionSearch,
+  type Years,
+} from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
 const { panel, heading, tabs, content, message, refusal, paging } = styles;
@@ -52,7 +58,7 @@ export function DatabaseTools({
       entries={[
         {
           name: "Choose comparison sources…",
-          disabled: !showComparison || !entries?.length,
+          disabled: !showComparison,
           run: () => {
             const target = showComparison?.();
             if (target) positionSearch(target).requestSources(true);
@@ -112,9 +118,7 @@ export function DatabasePane({ game, app }: { game: Game; app: App }) {
   const view = positionSearch(use(FaceIdentity));
   const source = useSyncExternalStore(view.subscribe, view.explorer);
   if (source)
-    return (
-      <ExplorerPane game={game} source={source} select={view.setExplorer} />
-    );
+    return <ExplorerPane key={source} game={game} app={app} source={source} />;
   return <LocalPane game={game} app={app} />;
 }
 
@@ -146,10 +150,25 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
   useEffect(() => {
     if (entries) select(source?.path);
   }, [entries, select, source]);
+  if (paths) {
+    if (chosenTab) setTab(undefined);
+    return (
+      <Comparison
+        game={game}
+        app={app}
+        entries={entries ?? []}
+        paths={paths}
+        reference={source?.path ?? ""}
+        selection={move}
+      />
+    );
+  }
   if (!entries || !source) {
     return (
       <section className={panel} aria-label="Databases">
-        <h2>Databases</h2>
+        <div className={heading}>
+          <ReferenceSelect entries={[]} view={positionSearch(face)} value="" />
+        </div>
         <p className={error ? refusal : message} role="status">
           {error?.message ??
             (entries
@@ -157,19 +176,6 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
               : "Loading collections…")}
         </p>
       </section>
-    );
-  }
-  if (paths) {
-    if (chosenTab) setTab(undefined);
-    return (
-      <Comparison
-        game={game}
-        app={app}
-        entries={entries}
-        paths={paths}
-        reference={source.path}
-        selection={move}
-      />
     );
   }
   const {
@@ -181,22 +187,11 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
   return (
     <section className={panel} aria-label="Databases">
       <div className={heading}>
-        <select
-          aria-label="Reference database"
+        <ReferenceSelect
+          entries={entries}
+          view={positionSearch(face)}
           value={source.path}
-          title={source.path}
-          onChange={(event) => select(event.target.value)}
-        >
-          {entries.map(({ name, path }) => (
-            <option key={path} value={path} title={path}>
-              {entries.some(
-                (other) => other.name === name && other.path !== path,
-              )
-                ? path
-                : name}
-            </option>
-          ))}
-        </select>
+        />
         <div className={tabs}>
           {(["Moves", "Games"] as const).map((name) => (
             <button
@@ -219,17 +214,19 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
             range={range}
             apply={(next) => filterYears(next, [source.path])}
           />
-          {previous && entries.some(({ path }) => previous.includes(path)) && (
-            <button
-              type="button"
-              onClick={() => compare(previous)}
-              aria-label="Back to comparison"
-              title="Back to comparison"
-            >
-              <ChevronLeft size={15} aria-hidden="true" />
-              <span>Back to Compare</span>
-            </button>
-          )}
+          {previous &&
+            (previous.some(explorerAt) ||
+              entries.some(({ path }) => previous.includes(path))) && (
+              <button
+                type="button"
+                onClick={() => compare(previous)}
+                aria-label="Back to comparison"
+                title="Back to comparison"
+              >
+                <ChevronLeft size={15} aria-hidden="true" />
+                <span>Back to Compare</span>
+              </button>
+            )}
           {!previous?.includes(source.path) && (
             <button
               type="button"

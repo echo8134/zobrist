@@ -35,9 +35,15 @@ import {
   saveCard,
   useDatabases,
 } from "./DatabasesPage";
+import { ExplorerComparison } from "./ExplorerComparison";
 import { GamePreview } from "./GamePreview";
 import { blankCard } from "./Library";
-import { positionSearch } from "./positionSearch";
+import {
+  explorerAt,
+  explorerKey,
+  explorerSources,
+  positionSearch,
+} from "./positionSearch";
 import { YearFilter } from "./YearFilter";
 
 const {
@@ -112,8 +118,8 @@ export function Comparison({
   const [detail, setDetail] = useState<string>();
   const [all, setAll] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const available = paths.filter((path) =>
-    entries.some((entry) => entry.path === path),
+  const available = paths.filter(
+    (path) => explorerAt(path) || entries.some((entry) => entry.path === path),
   );
   const selected = available.length
     ? available
@@ -122,7 +128,10 @@ export function Comparison({
         ...entries
           .filter((entry) => entry.path !== reference)
           .map((entry) => entry.path),
-      ].slice(0, 2);
+      ]
+        .filter(Boolean)
+        .slice(0, 2);
+  const mixed = !reference || selected.some(explorerAt);
   const selection =
     selectedMove && selected.includes(selectedMove.path)
       ? selectedMove
@@ -131,11 +140,15 @@ export function Comparison({
   const names = new Map(
     entries.map(({ path, name }) => [
       path,
-      entries.some((other) => other.name === name && other.path !== path)
+      explorerSources.some(
+        (source) => name.replace(/\.zobrist$/i, "") === `Lichess ${source}`,
+      ) || entries.some((other) => other.name === name && other.path !== path)
         ? path
         : name.replace(/\.zobrist$/i, ""),
     ]),
   );
+  for (const source of explorerSources)
+    names.set(explorerKey(source), `Lichess ${source}`);
   useEffect(() => {
     if (paths.length !== selected.length || paths[0] !== selected[0])
       compare(selected);
@@ -157,10 +170,13 @@ export function Comparison({
         </>
       }
     >
-      {entries.map(({ path }) => {
+      {Array.from(names.keys(), (path) => {
         const checked = selected.includes(path);
         return (
-          <label key={path} title={path}>
+          <label
+            key={path}
+            title={explorerAt(path) ? "Send this position to Lichess" : path}
+          >
             <input
               type="checkbox"
               checked={checked}
@@ -257,9 +273,21 @@ export function Comparison({
   const current = answer?.key === key ? answer.value : undefined;
   const matches = current?.type === "Matches" ? current : undefined;
   useEffect(() => {
-    if (all) return;
+    if (all || mixed) return;
     return lookup(query, (value) => setAnswer({ key, value }));
-  }, [key, lookup, all]);
+  }, [key, lookup, all, mixed]);
+
+  if (mixed)
+    return (
+      <ExplorerComparison
+        game={game}
+        app={app}
+        names={names}
+        selected={selected}
+        options={options}
+        versions={versions}
+      />
+    );
 
   function showSingle(path = source) {
     if (path) select(path);

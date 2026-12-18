@@ -118,6 +118,62 @@ export async function startGameExports() {
     const path = request.url ?? "/";
     const url = new URL(path, "http://127.0.0.1");
     requests.push(path);
+    if (url.pathname === "/masters" || url.pathname === "/lichess") {
+      if (request.headers.authorization !== "Bearer fixture-only-grant") {
+        response.writeHead(401).end();
+        return;
+      }
+      const online = url.pathname === "/lichess";
+      const afterMove = url.searchParams.get("fen")?.includes(" b ");
+      const uci = afterMove ? "e7e5" : "e2e4";
+      const game = {
+        uci,
+        id: online ? "OnLine01" : "Master01",
+        winner: "white",
+        white: { name: "Ada", rating: 2350 },
+        black: { name: "Ben", rating: 2280 },
+        year: 2020,
+        month: "2020-05",
+        ...(online ? { speed: "rapid" } : { event: "Spring Open" }),
+      };
+      response.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          white: 10,
+          draws: 5,
+          black: 5,
+          moves: [{ uci, white: 8, draws: 2, black: 2 }],
+          topGames: [game],
+          ...(online && {
+            recentGames: [
+              game,
+              { ...game, id: "OnLine02", white: { name: "Eve", rating: 2310 } },
+            ],
+          }),
+        }),
+      );
+      return;
+    }
+    if (
+      url.pathname === "/masters/pgn/Master01" ||
+      url.pathname === "/game/export/OnLine01" ||
+      url.pathname === "/game/export/OnLine02"
+    ) {
+      const master = url.pathname.startsWith("/masters");
+      if (
+        request.headers.authorization !==
+          (master ? "Bearer fixture-only-grant" : undefined) ||
+        request.headers.accept !== "application/x-chess-pgn"
+      ) {
+        response.writeHead(403).end();
+        return;
+      }
+      response
+        .writeHead(200, { "Content-Type": "application/x-chess-pgn" })
+        .end(
+          `[White "${url.pathname.endsWith("02") ? "Eve" : "Ada"}"]\n[Black "Ben"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 1-0\n`,
+        );
+      return;
+    }
     if (url.pathname === "/standard") {
       const body = text(request);
       if (

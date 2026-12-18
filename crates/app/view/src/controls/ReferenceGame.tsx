@@ -1,16 +1,13 @@
 import type { KeyboardEvent, RefObject } from "react";
 import type { DatabasePositionGame } from "../generated/DatabasePositionGame";
 
-type Match = Pick<
-  DatabasePositionGame,
-  "number" | "ply" | "white" | "black" | "result" | "event"
->;
+type Match = Pick<DatabasePositionGame, "white" | "black" | "result" | "event">;
 
 type Props<Game extends Match> = {
   busy: boolean;
   open: (game: Game) => void;
 } & (
-  | { game: Game & { year: number | null } }
+  | { game: Game & { number: number; year: number | null } }
   | {
       game: Game & { date: string };
       browse: {
@@ -82,7 +79,7 @@ export function ReferenceGame<Game extends Match>(props: Props<Game>) {
       disabled={busy}
       onClick={() => open(game)}
       onKeyDown={navigate}
-      title={`#${game.number} · ${white} vs ${black} · ${game.event}`}
+      title={`#${props.game.number} · ${white} vs ${black} · ${game.event}`}
     >
       <span className="truncate">{white}</span>
       <span className="truncate">{black}</span>

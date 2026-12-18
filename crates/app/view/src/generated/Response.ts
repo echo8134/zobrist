@@ -99,7 +99,11 @@ row: LichessRow, } | { "type": "LookupExplorer",
 /**
  * The continuations at this position or a reason for refusal.
  */
-answer: ExplorerAnswer, } | { "type": "DownloadLichessGames", 
+answer: ExplorerAnswer, } | { "type": "OpenExplorerGame", 
+/**
+ * The opened board or a reason for refusal.
+ */
+answer: OpenGameLinkAnswer, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.
  */

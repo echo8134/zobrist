@@ -199,7 +199,7 @@ pub enum DatabasePositionAnswer {
     },
 }
 
-fn parse_position(text: &str) -> Option<Chess> {
+pub(super) fn parse_position(text: &str) -> Option<Chess> {
     text.parse::<Fen>()
         .ok()?
         .into_position::<Chess>(CastlingMode::Chess960)
