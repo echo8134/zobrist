@@ -1850,7 +1850,7 @@ test("the question ends with Keep, with the close of its tab, and when its game 
   ).toBe(7);
 });
 
-test("only a fresh board offers starting actions until its first accepted edit", async () => {
+test("only a fresh board offers starting actions and replay leaves them hidden", async () => {
   const { change, shown } = tabState({
     tabs: [],
     shownTab: undefined,
@@ -1888,6 +1888,48 @@ test("only a fresh board offers starting actions until its first accepted edit",
     picture: { ...empty, unsaved: true, notation: [{} as NotationMove] },
   });
   change({ type: "drawPlace", game: 1, picture: empty });
+  expect(shown().tabs[0]?.fresh).toBeFalsy();
+});
+
+test("undoing the first move restores the starting actions and redo hides them again", async () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const empty = {
+    ...picture,
+    notation: [],
+    file: null,
+    unsaved: false,
+    canUndo: false,
+  };
+  const moved = {
+    ...pictureAfterE4,
+    notation: [{ text: "e4" } as NotationMove],
+    unsaved: true,
+    canUndo: true,
+  };
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "NewGame",
+    game: 1,
+    picture: empty,
+  });
+  await openTab(change);
+  change({ type: "drawPicture", game: 1, picture: moved });
+  change({
+    type: "drawPlace",
+    game: 1,
+    picture: { ...moved, fen: empty.fen, place: [] },
+  });
+  expect(shown().tabs[0]?.fresh).toBeFalsy();
+  change({
+    type: "drawPicture",
+    game: 1,
+    picture: { ...empty, canRedo: true },
+  });
+  expect(shown().tabs[0]?.fresh).toBe(true);
+  change({ type: "drawPicture", game: 1, picture: moved });
   expect(shown().tabs[0]?.fresh).toBeFalsy();
 });
 

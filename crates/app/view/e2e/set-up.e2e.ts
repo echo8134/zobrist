@@ -256,6 +256,13 @@ describe("setting up a position and exchanging game text", () => {
     await browser.keys("Home");
     await expectBoard(startPositionWithWhiteAtBottom);
     await expect(paste()).not.toExist();
+    await browser.keys(["Control", "z"]);
+    await expectMoves([]);
+    await expect(paste()).toBeDisplayed();
+    await browser.keys(["Control", "y"]);
+    await expectMoves(["1.e4"]);
+    await expect(paste()).not.toExist();
+    await expect(tabs()).toBeElementsArrayOfSize(before);
   });
 
   it("preserves rejected input and starts a legal FEN on the free board", async () => {

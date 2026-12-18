@@ -49,6 +49,7 @@ export type RecentGame = {
 };
 
 export type Tab = {
+  /** Only a board started blank can return to its initial state through Undo. */
   fresh?: boolean;
   pasteDraft?: string;
   game: number;
@@ -389,15 +390,18 @@ export function apply(shown: Shown, change: Change): Shown {
       return withChangedTab(
         change.picture.unsaved ? shown : withoutQuestionOf(shown, change.game),
         change.game,
-        ({ refusedSave: _, ...tab }) => ({
+        ({ refusedSave: _, fresh, ...tab }) => ({
           ...tab,
           ...(tab.sequence && { keepCopy: true }),
-          ...(tab.fresh &&
-            (change.positionSet ||
-              change.picture.unsaved ||
-              change.picture.file ||
-              change.picture.canUndo ||
-              change.picture.notation.length > 0) && { fresh: false }),
+          ...(fresh !== undefined &&
+            !change.positionSet &&
+            !change.picture.file &&
+            !change.picture.canSaveCopy && {
+              fresh:
+                !change.picture.unsaved &&
+                !change.picture.canUndo &&
+                change.picture.notation.length === 0,
+            }),
           picture: change.picture,
           saveWarning: change.saveWarning,
         }),
