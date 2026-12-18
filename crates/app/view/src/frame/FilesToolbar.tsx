@@ -7,6 +7,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  FolderSymlink,
   Grid2X2Plus,
   History,
   Link2,
@@ -16,9 +17,19 @@ import {
 import { useId, useRef, useState } from "react";
 import { type FileKind, type FileListing, fileKinds } from "../component";
 import { Menu, type MenuEntries } from "../controls/Menu";
+import { ask, errorText } from "../ipc";
 import styles from "./FilesToolbar.module.css";
 
-const { bar, trigger, primary, divider, field, popup, number } = styles;
+const {
+  bar,
+  trigger,
+  primary,
+  divider,
+  field,
+  popup,
+  number,
+  folderError: notice,
+} = styles;
 const icons = {
   "All files": Files,
   Favorites: Star,
@@ -52,6 +63,7 @@ export function FilesToolbar({
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchId = useId();
   const [expanded, setExpanded] = useState(!!search);
+  const [folderError, setFolderError] = useState("");
   const [menu, setMenu] = useState<string>();
   const reveal = (action: () => void) => () => {
     searchButton.current?.closest("main")?.scrollTo(0, 0);
@@ -169,6 +181,31 @@ export function FilesToolbar({
       {dropdown("New", create)}
       <span className={divider} />
       {dropdown(kind, kinds, databases.count + pgn.count)}
+      <button
+        type="button"
+        aria-label="Open library folder"
+        title="Open library folder"
+        className={trigger}
+        onClick={async () => {
+          setFolderError("");
+          try {
+            await ask({ type: "LocalLibrary", action: { Open: null } });
+          } catch (error) {
+            setFolderError(errorText(error));
+          }
+        }}
+      >
+        <FolderSymlink aria-hidden="true" />
+      </button>
+      {folderError && (
+        <button
+          type="button"
+          className={notice}
+          onClick={() => setFolderError("")}
+        >
+          <span role="alert">{folderError}</span> ×
+        </button>
+      )}
       <search
         className={field}
         onBlur={(event) => {

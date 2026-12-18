@@ -17,6 +17,7 @@ use zobrist_online::{
 use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
 };
+use super::local_library::{LibraryResult, plain};
 use super::workos::{ZobristAccount, ZobristAction};
 use super::{ExplorerQuery, Response, RunningWrite, SharedGames, explorer::ExplorerTarget};
 
@@ -112,7 +113,7 @@ const DID_NOT_CONNECT: &str = "Lichess did not connect the account.";
 
 /// The single sign-in shared by all requests in this app instance.
 #[derive(Default)]
-pub struct AccountConnection(Mutex<Activity>);
+pub struct AccountConnection(Mutex<Activity>, Mutex<Option<(PathBuf, [u8; 32])>>);
 
 #[derive(Default)]
 enum Activity {
@@ -201,6 +202,77 @@ impl AccountRequest {
 }
 
 impl AccountConnection {
+    pub(super) fn import(
+        &self,
+        source: &Path,
+        directory: &Path,
+        confirm: bool,
+    ) -> io::Result<LibraryResult> {
+        use sha2::{Digest as _, Sha256};
+        use std::fs;
+
+        let activity = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other(DID_NOT_CONNECT))?;
+        if matches!(*activity, Activity::Running { .. }) {
+            return Err(io::Error::other(
+                "Finish or cancel the sign-in on User first.",
+            ));
+        }
+        let mut selection = self
+            .1
+            .lock()
+            .map_err(|_| io::Error::other(DID_NOT_CONNECT))?;
+        let previous = selection.take();
+        let _lock = lock_collection(directory, "accounts.lock")?;
+        let target = directory.join("accounts.json");
+        let mut record: serde_json::Map<String, serde_json::Value> = if plain(&target, false)? {
+            serde_json::from_slice(&fs::read(&target)?)
+                .map_err(|_| io::Error::other("Recover your account file first."))?
+        } else {
+            serde_json::Map::new()
+        };
+        if record.get("lichess").is_some_and(|value| !value.is_null()) {
+            return Err(io::Error::other(
+                "Your account file already contains data. Check User before importing.",
+            ));
+        }
+        let path = source.join("accounts.json");
+        let unavailable = || io::Error::other("No readable Lichess connection in this profile.");
+        if !plain(&path, false)? {
+            return Err(unavailable());
+        }
+        let bytes = fs::read(&path).map_err(|_| unavailable())?;
+        let accounts: Accounts = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+        let grant = accounts.lichess.ok_or_else(unavailable)?;
+        let version = (path, Sha256::digest(&bytes).into());
+        if !confirm {
+            *selection = Some(version);
+            return Ok(LibraryResult::Confirm {
+                name: grant.username,
+            });
+        }
+        if previous != Some(version) {
+            return Err(io::Error::other(
+                "The selection changed. Review the connection again.",
+            ));
+        }
+        // A pre-OAuth file may still carry the player's old display name.
+        if record.is_empty() {
+            publish_collection(
+                &target,
+                &Accounts {
+                    lichess: Some(grant),
+                },
+            )?;
+        } else {
+            record.insert("lichess".to_owned(), serde_json::to_value(grant)?);
+            publish_collection(&target, &record)?;
+        }
+        Ok(LibraryResult::Message { text: "Connection imported. Open User to check it. Disconnecting also revokes access for the original grant.".to_owned() })
+    }
+
     fn apply(
         &self,
         action: LichessAction,

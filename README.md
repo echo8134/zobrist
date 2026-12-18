@@ -6,6 +6,24 @@ A chess database for my own games, written in Rust. A personal, for-fun project.
 
 After [Zobrist hashing](https://chessprogramming.org/Zobrist_Hashing), the trick chess programs use to give every position a number.
 
+## Personal desktop builds and test copies
+
+Run these commands from the intended checkout with the pinned Node and pnpm versions and the Rust toolchain on PATH. The builder compiles the view and the desktop executable. It prints the verified profile and the path to launch. It does not update a running installation.
+
+```sh
+pnpm --dir crates/app/view install --frozen-lockfile
+node ops/desktop.mjs personal
+node ops/desktop.mjs test study
+```
+
+For normal updates, close the previous copy, run the **personal** command again and launch its printed executable. Keep the same OS user and local data location. On Linux this includes XDG_DATA_HOME. The personal ID is `io.github.echo8134.zobrist.nightly`. The app uses Local App Data on Windows, the user data directory on Linux and Application Support on macOS. Run the executable with `--profile-id` to check its embedded identifier without opening a window. An inherited TAURI_CONFIG prevents the builder from running. On PowerShell clear it in that shell with `Remove-Item Env:TAURI_CONFIG` if set. On a POSIX shell use `unset TAURI_CONFIG`. Copying or renaming an executable preserves its embedded ID.
+
+For an independent build use **test** and a unique lowercase name starting with a letter. Reuse that name for subsequent builds of the same experiment. Each test has its own output, lock, profile and library choice. Use synthetic data there. The builder uses a separate Cargo target directory from the WebDriver suite. Launch the verified copy printed by the builder.
+
+In **Settings → Local library**, choose a folder for new chess files. The folder button on **Files** opens it. With the default, the app creates Zobrist in your system Documents folder on first use. A disconnected custom folder stays selected. The save dialog still lets you pick another destination. Changing this choice leaves registered files in place.
+
+To recover older data, close the source build, choose **Import from a previous profile → Find profiles** and select the source. **Import references** adds missing registrations and collection details, keeping current values on conflict. Retry after an interruption. Return to Files to see changes. To reuse a valid Lichess grant, choose **Review Lichess connection**, check the account and confirm separately. Both profiles then use the same grant and disconnecting either one revokes it. The original profiles retain their sessions, engine registrations, settings and history. Only import from builds you trust. Keep the private profile out of shared or synchronized folders.
+
 ## Optional desktop sign-in
 
 The desktop app works offline without an account. Signing in to Zobrist leaves local boards, files and the Lichess connection on this device. It does not sync games or open web analyses.

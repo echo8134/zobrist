@@ -1,7 +1,7 @@
 //! Native databases that the player has registered on this device.
 
 mod chess_base;
-mod library;
+pub(super) mod library;
 mod open_files;
 
 pub use library::{CollectionCard, PreviewFrame};

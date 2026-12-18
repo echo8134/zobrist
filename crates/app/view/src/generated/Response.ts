@@ -18,6 +18,7 @@ import type { ExplorerAnswer } from "./ExplorerAnswer";
 import type { FileCollection } from "./FileCollection";
 import type { GamePicture } from "./GamePicture";
 import type { GameRow } from "./GameRow";
+import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
 import type { OpenGameAnswer } from "./OpenGameAnswer";
 import type { OpenGameLinkAnswer } from "./OpenGameLinkAnswer";
@@ -279,7 +280,11 @@ path: string | null, } | { "type": "CancelChessBaseImport",
 /**
  * False if the request arrived before startup or after completion.
  */
-running: boolean, } | { "type": "PickNewDatabasePath", 
+running: boolean, } | { "type": "LocalLibrary", 
+/**
+ * Only display information crosses this boundary.
+ */
+result: LibraryResult, } | { "type": "PickNewDatabasePath", 
 /**
  * The absolute path returned by the system.
  */

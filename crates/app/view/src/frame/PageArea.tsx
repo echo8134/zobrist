@@ -15,6 +15,7 @@ import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
 import { ask } from "../ipc";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
+import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
 
 const { overview, groups, empty, panel, dismiss } = styles;
@@ -383,6 +384,7 @@ export function PageArea({
       ) : page === "Settings" ? (
         <Suspense>
           <VersionLine />
+          <LibrarySettings />
           <BoardSettingsForm />
         </Suspense>
       ) : shown ? (

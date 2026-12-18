@@ -305,7 +305,10 @@ export function DatabasesPage({
 
   function compose(sources: string[], backup = false) {
     run(async () => {
-      const { path: destination } = await ask({ type: "PickNewDatabasePath" });
+      const { path: destination } = await ask({
+        type: "PickNewDatabasePath",
+        backup,
+      });
       if (!destination) return;
       keep({
         error: null,
