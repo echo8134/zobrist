@@ -66,7 +66,9 @@ async fn answer(
                 .await
                 .map_err(|error| error.to_string());
         }
-        DesktopRequest::Collection(request) => spawn_blocking(move || request.answer(&window)),
+        DesktopRequest::Collection(request) => {
+            spawn_blocking(move || request.answer(&window, write.as_ref()))
+        }
         DesktopRequest::Databases(request) => {
             spawn_blocking(move || request.answer(&window, write.as_ref()))
         }

@@ -7,6 +7,7 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { StartFaceTasks } from "../../component";
+import type { EngineOffer } from "../../generated/EngineOffer";
 import type { Response } from "../../generated/Response";
 import {
   addVariation,
@@ -14,7 +15,7 @@ import {
   followAnalysis,
   searchMeasurements,
 } from "./EngineAnalysis";
-import { EnginesPage } from "./EnginesPage";
+import { EnginesPage, EngineTools } from "./EnginesPage";
 
 const ask = vi.hoisted(() => vi.fn());
 vi.mock("../../ipc", () => ({ ask }));
@@ -46,6 +47,114 @@ function stoppedTile(entries: (typeof engine)[] | undefined, error = "") {
     }),
   );
 }
+
+test("a download leaves analysis available on the board and toolbar", () => {
+  const state = {
+    entries: [engine],
+    pending: { type: "Download", engine: "Lc0", variant: "Dnnl" },
+    error: "",
+  };
+  vi.mocked(useSyncExternalStore).mockReturnValue(state);
+  const tile = renderToStaticMarkup(
+    createElement(EngineAnalysis, {
+      game: 7,
+      origin: { revision: 10, place: [] },
+      draw: vi.fn(),
+    }),
+  );
+  expect(tile).toContain('aria-label="Start engine">');
+  const toolbar = renderToStaticMarkup(
+    createElement(EngineTools, { running: false, toggle: vi.fn() }),
+  );
+  expect(toolbar).toContain('aria-pressed="false">');
+});
+
+test("the public catalog shows build choices and only one action for each reviewed project", () => {
+  const stockfish: EngineOffer = {
+    engine: "Stockfish",
+    name: "Stockfish",
+    version: "19",
+    platform: "Windows x64",
+    source:
+      "https://github.com/official-stockfish/Stockfish/releases/tag/sf_19",
+    builds: [{ variant: "Universal", bytes: 81431614 }],
+    installed: null,
+  };
+  const leela: EngineOffer = {
+    engine: "Lc0",
+    name: "Leela Chess Zero",
+    version: "0.32.1",
+    platform: "Windows x64",
+    source: "https://github.com/LeelaChessZero/lc0/releases/tag/v0.32.1",
+    builds: [
+      { variant: "Dnnl", bytes: 24001097 },
+      { variant: "Cuda12", bytes: 581970338 },
+    ],
+    installed: null,
+  };
+  const render = (offers: EngineOffer[], extra: object = {}) => {
+    vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+      entries: [],
+      offers,
+      error: "",
+      ...extra,
+    });
+    return renderToStaticMarkup(createElement(EnginesPage));
+  };
+  const page = render([stockfish, leela]);
+  expect(page).toContain("Public engines");
+  expect(page).toContain('aria-label="Install Stockfish"');
+  expect(page).toContain('aria-label="Install Leela Chess Zero"');
+  expect(page).toContain("81.4 MB");
+  expect(page).toContain("CPU · DNNL");
+  expect(page).toContain("GPU · CUDA 12");
+  expect(page).toContain("Cloud engines");
+  expect(page).toContain("Planned");
+  const pending = render([stockfish, leela], {
+    pending: { type: "Download", engine: "Stockfish", variant: "Universal" },
+  });
+  expect(pending).toContain("Cancel download");
+  expect(pending).not.toContain('aria-label="Install Stockfish"');
+  const current = render([
+    {
+      ...stockfish,
+      installed: {
+        variant: "Universal",
+        path: "/a",
+        version: "19",
+        update: false,
+      },
+    },
+    { ...leela, builds: [], platform: "Linux x64" },
+  ]);
+  expect(current).toContain("Installed");
+  expect(current).not.toContain('aria-label="Install Stockfish"');
+  expect(current).toContain("No package for Linux x64");
+  expect(current).not.toContain('aria-label="Install Leela Chess Zero"');
+  const update = render([
+    {
+      ...stockfish,
+      installed: {
+        variant: "Universal",
+        path: "/a",
+        version: "18",
+        update: true,
+      },
+    },
+    {
+      ...leela,
+      installed: {
+        variant: "Dnnl",
+        path: "/b",
+        version: "0.32.0",
+        update: true,
+      },
+    },
+  ]);
+  expect(update).toContain('aria-label="Update Stockfish"');
+  expect(update).toContain('aria-label="Update Leela Chess Zero"');
+  expect(update).toContain("Update all");
+});
 
 test("an empty tile offers both setup actions in place of a failed start", () => {
   const markup = stoppedTile([]);

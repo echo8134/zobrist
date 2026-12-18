@@ -5,7 +5,7 @@ import type { PickerChoice } from "./PickerChoice";
 /**
  * A request about a desktop collection or its file picker.
  */
-export type CollectionRequest = { "type": "PickEnginePath" } | { "type": "EngineInventory", 
+export type CollectionRequest = { "type": "PickEnginePath" } | { "type": "CheckEngineUpdates" } | { "type": "CancelEngineDownload" } | { "type": "PollEngineDownload" } | { "type": "EngineInventory", 
 /**
  * The requested inventory operation.
  */

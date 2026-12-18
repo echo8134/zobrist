@@ -10,6 +10,7 @@ use ts_rs::TS;
 use zobrist_engine::Identity;
 
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
+use super::{CatalogEngine, EngineVariant, engine_catalog};
 
 /// A change to the ordered inventory, or a request to read it.
 #[derive(Deserialize, TS)]
@@ -17,6 +18,13 @@ use super::file_collection::{list_recovery, lock_collection, publish_collection,
 pub enum EngineAction {
     /// List all registrations.
     List,
+    /// Install a pinned release for this computer.
+    Download {
+        /// The project chosen by the player.
+        engine: CatalogEngine,
+        /// The build chosen from the offer.
+        variant: EngineVariant,
+    },
     /// Register an installed program selected by the player.
     Register {
         /// The absolute path from the file picker.
@@ -61,7 +69,7 @@ pub enum EngineAction {
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 pub struct EngineEntry {
     name: String,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     installed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -95,6 +103,17 @@ enum EngineTest {
     },
 }
 
+impl From<io::Result<Identity>> for EngineTest {
+    fn from(result: io::Result<Identity>) -> Self {
+        match result {
+            Ok(Identity { name, author }) => Self::Ready { name, author },
+            Err(error) => Self::Failed {
+                message: error.to_string(),
+            },
+        }
+    }
+}
+
 type Overrides = BTreeMap<String, String>;
 
 /// Read the default program and its overrides together only when starting an analysis.
@@ -104,17 +123,48 @@ pub(super) fn default_program(directory: &Path) -> io::Result<(PathBuf, Override
         .next()
         .map(|entry| entry.path)
         .ok_or_else(|| io::Error::other("Open Engines to add or install a local UCI engine."))?;
-    let values = read_settings(directory)?.remove(&path).unwrap_or_default();
+    engine_catalog::check_launch(directory, &path)?;
+    let mut values = read_settings(directory)?.remove(&path).unwrap_or_default();
+    if let Some(network) = engine_catalog::network(&path)
+        && !values
+            .keys()
+            .any(|key| key.eq_ignore_ascii_case("WeightsFile"))
+    {
+        values.insert("WeightsFile".to_owned(), network);
+    }
     Ok((path, values))
 }
 
 impl EngineAction {
+    pub(super) fn answer(
+        self,
+        directory: &Path,
+        write: Option<&super::RunningWrite>,
+    ) -> io::Result<super::Response> {
+        let entries = if let Some(write) = write {
+            self.apply_with(directory, write.permission())?
+        } else {
+            self.apply(directory)?
+        };
+        let offers = engine_catalog::offers(directory, &entries);
+        Ok(super::Response::EngineInventory { entries, offers })
+    }
+
     pub(super) fn apply(self, directory: &Path) -> io::Result<Vec<EngineEntry>> {
-        let inventory = directory.join("engines.json");
+        self.apply_with(directory, &zobrist_store::PendingWrite::default())
+    }
+
+    fn apply_with(
+        self,
+        directory: &Path,
+        task: &zobrist_store::PendingWrite,
+    ) -> io::Result<Vec<EngineEntry>> {
         let _lock = match self {
-            Self::List | Self::Test { .. } | Self::Settings { .. } | Self::SaveSettings { .. } => {
-                None
-            }
+            Self::List
+            | Self::Download { .. }
+            | Self::Test { .. }
+            | Self::Settings { .. }
+            | Self::SaveSettings { .. } => None,
             Self::Register { .. }
             | Self::Install { .. }
             | Self::SetDefault { .. }
@@ -124,20 +174,17 @@ impl EngineAction {
         let mut installed = None;
         match self {
             Self::List => return Ok(entries),
+            Self::Download { engine, variant } => return engine.install(variant, directory, task),
             Self::Settings { path } => return settings(directory, entries, &path, None),
             Self::SaveSettings { path, values } => {
                 return settings(directory, entries, &path, Some(values));
             }
             Self::Test { path } => {
                 let index = registered(&entries, &path)?;
-                let result =
-                    executable(&path).and_then(|program| zobrist_engine::test_engine(&program));
-                entries[index].test = Some(match result {
-                    Ok(Identity { name, author }) => EngineTest::Ready { name, author },
-                    Err(error) => EngineTest::Failed {
-                        message: error.to_string(),
-                    },
-                });
+                let result = engine_catalog::check_launch(directory, &path)
+                    .and_then(|()| executable(&path))
+                    .and_then(|program| zobrist_engine::test_engine(&program));
+                entries[index].test = Some(result.into());
                 return Ok(entries);
             }
             Self::Register { path } => {
@@ -145,45 +192,18 @@ impl EngineAction {
                 if entries.iter().any(|entry| entry.path == path) {
                     return Ok(entries);
                 }
+                if let Some(project) = engine_catalog::managed(directory, &path)
+                    && registered_project(directory, &entries, project).is_some()
+                {
+                    return Err(io::Error::other(
+                        "This project is already installed. Use its catalog entry to update it.",
+                    ));
+                }
                 entries.push(entry(path, directory)?);
             }
             Self::Install { path } => {
-                let source = entry(executable(&path)?, directory)?;
-                let folder = directory.canonicalize()?.join("engines");
-                fs::create_dir_all(&folder)?;
-                if folder.canonicalize()? != folder {
-                    return Err(io::Error::other(
-                        "The local engine folder points outside the collection.",
-                    ));
-                }
-                let copy = entry(folder.join(&source.name), directory)?;
+                let copy = copy_program(directory, &path)?;
                 let destination = &copy.path;
-                let mut input = File::open(source.path)?;
-                let mut output = File::create_new(destination).map_err(|error| {
-                    if error.kind() == ErrorKind::AlreadyExists {
-                        io::Error::new(
-                            ErrorKind::AlreadyExists,
-                            format!(
-                                "An engine already exists at {}. Use Add engine… to link it or rename the new file.",
-                                destination.display()
-                            ),
-                        )
-                    } else {
-                        error
-                    }
-                })?;
-                let copied = (|| {
-                    io::copy(&mut input, &mut output)?;
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt as _;
-                        let mode = input.metadata()?.permissions().mode() & 0o777;
-                        output.set_permissions(fs::Permissions::from_mode(mode))?;
-                    }
-                    output.sync_all()
-                })();
-                drop(output);
-                copied.inspect_err(|_| drop(fs::remove_file(destination)))?;
                 if entries.iter().any(|entry| entry.path == *destination) {
                     return Ok(entries);
                 }
@@ -203,13 +223,99 @@ impl EngineAction {
             }
         }
         let paths: Vec<_> = entries.iter().map(|entry| &entry.path).collect();
-        publish_collection(&inventory, &paths).inspect_err(|_| {
+        publish_collection(&directory.join("engines.json"), &paths).inspect_err(|_| {
             if let Some(copy) = installed {
                 drop(fs::remove_file(copy));
             }
         })?;
         Ok(entries)
     }
+}
+
+fn copy_program(directory: &Path, path: &Path) -> io::Result<EngineEntry> {
+    let source = entry(executable(path)?, directory)?;
+    let folder = directory.canonicalize()?.join("engines");
+    fs::create_dir_all(&folder)?;
+    if folder.canonicalize()? != folder {
+        return Err(io::Error::other(
+            "The local engine folder points outside the collection.",
+        ));
+    }
+    let copy = entry(folder.join(&source.name), directory)?;
+    let destination = &copy.path;
+    let mut input = File::open(source.path)?;
+    let mut output = File::create_new(destination).map_err(|error| {
+                    if error.kind() == ErrorKind::AlreadyExists {
+                        io::Error::new(
+                            ErrorKind::AlreadyExists,
+                            format!(
+                                "An engine already exists at {}. Use Add engine… to link it or rename the new file.",
+                                destination.display()
+                            ),
+                        )
+                    } else {
+                        error
+                    }
+                })?;
+    let copied = (|| {
+        io::copy(&mut input, &mut output)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = input.metadata()?.permissions().mode() & 0o777;
+            output.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        output.sync_all()
+    })();
+    drop(output);
+    copied.inspect_err(|_| drop(fs::remove_file(destination)))?;
+    Ok(copy)
+}
+
+fn registered_project(
+    directory: &Path,
+    entries: &[EngineEntry],
+    project: CatalogEngine,
+) -> Option<usize> {
+    entries
+        .iter()
+        .position(|old| engine_catalog::managed(directory, &old.path) == Some(project))
+}
+
+pub(super) fn register_release(
+    directory: &Path,
+    path: &Path,
+    engine: CatalogEngine,
+    identity: Identity,
+) -> io::Result<Vec<EngineEntry>> {
+    let _lock = lock_collection(directory, "engines.lock")?;
+    let mut entries = read(directory)?;
+    let mut release = entry(path.to_owned(), directory)?;
+    release.test = Some(Ok(identity).into());
+    if let Some(index) = registered_project(directory, &entries, engine) {
+        let old = &entries[index].path;
+        if old != path {
+            let mut settings = read_settings(directory)?;
+            if let Some(values) = settings.get(old).cloned()
+                && !settings.contains_key(path)
+            {
+                settings.insert(path.to_owned(), values);
+                publish_collection(&directory.join("engine-settings.json"), &settings)?;
+            }
+        }
+        let count = entries.len();
+        let same = old == path;
+        entries.retain(|entry| engine_catalog::managed(directory, &entry.path) != Some(engine));
+        entries.insert(index, release);
+        if same && entries.len() == count {
+            return Ok(entries);
+        }
+    } else {
+        entries.push(release);
+    }
+    let paths: Vec<_> = entries.iter().map(|entry| &entry.path).collect();
+    publish_collection(&directory.join("engines.json"), &paths)?;
+    Ok(entries)
 }
 
 fn read_settings(directory: &Path) -> io::Result<BTreeMap<PathBuf, Overrides>> {
@@ -228,7 +334,15 @@ fn settings(
     requested: Option<Overrides>,
 ) -> io::Result<Vec<EngineEntry>> {
     registered(&entries, path)?;
-    let options = zobrist_engine::engine_options(&executable(path)?)?;
+    engine_catalog::check_launch(directory, path)?;
+    let mut options = zobrist_engine::engine_options(&executable(path)?)?;
+    if let Some(network) = engine_catalog::network(path)
+        && let Some(weights) = options
+            .iter_mut()
+            .find(|option| option.name.eq_ignore_ascii_case("WeightsFile"))
+    {
+        weights.initial = network;
+    }
     // Keep a slow handshake outside the catalog lock. Removal may have won the race.
     let _lock = if let Some(values) = &requested {
         zobrist_engine::validate_options(&options, values)?;
@@ -280,7 +394,7 @@ fn settings(
     Ok(entries)
 }
 
-fn registered(entries: &[EngineEntry], path: &Path) -> io::Result<usize> {
+pub(super) fn registered(entries: &[EngineEntry], path: &Path) -> io::Result<usize> {
     entries
         .iter()
         .position(|entry| entry.path == path)
@@ -326,10 +440,11 @@ fn entry(path: PathBuf, directory: &Path) -> io::Result<EngineEntry> {
     {
         return Ok(EngineEntry {
             name: name.to_owned(),
-            installed: directory
-                .join("engines")
-                .canonicalize()
-                .is_ok_and(|folder| path.parent() == Some(&folder)),
+            installed: engine_catalog::managed(directory, &path).is_some()
+                || directory
+                    .join("engines")
+                    .canonicalize()
+                    .is_ok_and(|folder| path.parent() == Some(&folder)),
             test: None,
             settings: None,
             path,

@@ -9,6 +9,7 @@ mod board_appearance;
 mod database_collection;
 mod database_games;
 mod database_line;
+mod engine_catalog;
 mod engines;
 mod explorer;
 mod file_collection;
@@ -31,6 +32,7 @@ pub use database_games::{
     DatabasePositionGame, DatabasePositionQuery,
 };
 pub use database_line::{DatabaseLineAnswer, DatabaseLineQuery};
+pub use engine_catalog::{CatalogEngine, EngineOffer, EngineVariant, ReleaseCheck};
 pub use engines::{EngineAction, EngineEntry};
 pub use explorer::{ExplorerAnswer, ExplorerQuery};
 pub use file_collection::{
@@ -856,6 +858,23 @@ pub enum Response {
     EngineInventory {
         /// The default comes first.
         entries: Vec<EngineEntry>,
+        /// Official builds for this computer.
+        offers: Vec<EngineOffer>,
+    },
+    /// Latest stable upstream tags for supported projects.
+    CheckEngineUpdates {
+        /// Metadata only. Installation still requires a package from the catalog.
+        releases: Vec<ReleaseCheck>,
+    },
+    /// Whether cancellation won the race with publication.
+    CancelEngineDownload {
+        /// True while the download could still be abandoned.
+        abandoned: bool,
+    },
+    /// Progress of the single active engine installation.
+    PollEngineDownload {
+        /// Bytes received, up to the pinned file size.
+        received: u32,
     },
     /// The path the player chose, or nothing after cancellation.
     PickPgnPath {

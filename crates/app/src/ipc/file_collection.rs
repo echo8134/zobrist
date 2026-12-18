@@ -20,6 +20,12 @@ use super::{EngineAction, PgnFile, PgnFileAnswer, RefusalReason, Response, pgn_f
 pub enum CollectionRequest {
     /// Choose a local engine program.
     PickEnginePath,
+    /// Ask the two official projects about stable releases.
+    CheckEngineUpdates,
+    /// Cancel the download before it publishes any files.
+    CancelEngineDownload,
+    /// Check the current engine download without touching the inventory.
+    PollEngineDownload,
     /// Read or change the registered local engines.
     EngineInventory {
         /// The requested inventory operation.
@@ -277,16 +283,26 @@ impl CollectionEntry {
 
 impl CollectionRequest {
     /// Answers on a blocking thread. A dialog or a folder read never takes the game lock.
-    pub fn answer(self, window: &Window) -> io::Result<Response> {
+    pub fn answer(
+        self,
+        window: &Window,
+        write: Option<&super::RunningWrite>,
+    ) -> io::Result<Response> {
         let data_directory = || window.path().app_local_data_dir().map_err(io::Error::other);
         let file_dialog = || window.dialog().file().set_parent(window);
+        let games = || window.state::<super::SharedGames>();
         let database_dialog = || file_dialog().add_filter("zobrist databases", &["zobrist"]);
         match self {
             Self::PickEnginePath => Ok(Response::PickEnginePath {
                 path: picker_path(file_dialog().blocking_pick_file())?,
             }),
-            Self::EngineInventory { action } => Ok(Response::EngineInventory {
-                entries: action.apply(&data_directory()?)?,
+            Self::EngineInventory { action } => action.answer(&data_directory()?, write),
+            Self::CheckEngineUpdates => Ok(super::engine_catalog::check_updates()),
+            Self::CancelEngineDownload => Ok(Response::CancelEngineDownload {
+                abandoned: games().cancel_engine_download(),
+            }),
+            Self::PollEngineDownload => Ok(Response::PollEngineDownload {
+                received: super::engine_catalog::received(),
             }),
             Self::PickPgnPath { choice, folder } => Ok(Response::PickPgnPath {
                 path: choice.pick(window, folder)?,
@@ -298,13 +314,11 @@ impl CollectionRequest {
             Self::PickDatabaseSource => Ok(Response::PickDatabaseSource {
                 path: pick_database_source(window)?,
             }),
-            Self::PollDatabaseImport { destination } => Ok(window
-                .state::<super::SharedGames>()
-                .poll_database_import(&destination)),
+            Self::PollDatabaseImport { destination } => {
+                Ok(games().poll_database_import(&destination))
+            }
             Self::CancelDatabaseImport { destination } => Ok(Response::CancelDatabaseImport {
-                abandoned: window
-                    .state::<super::SharedGames>()
-                    .cancel_database_import(&destination),
+                abandoned: games().cancel_database_import(&destination),
             }),
             Self::PickChessBaseSource => Ok(Response::PickChessBaseSource {
                 path: picker_path(
@@ -314,9 +328,7 @@ impl CollectionRequest {
                 )?,
             }),
             Self::CancelChessBaseImport { destination } => Ok(Response::CancelChessBaseImport {
-                running: window
-                    .state::<super::SharedGames>()
-                    .cancel_chess_base_import(&destination),
+                running: games().cancel_chess_base_import(&destination),
             }),
             Self::PickNewDatabasePath => Ok(Response::PickNewDatabasePath {
                 path: picker_path(

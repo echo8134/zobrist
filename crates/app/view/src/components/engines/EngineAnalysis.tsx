@@ -202,7 +202,7 @@ export function EngineAnalysis({
   const search = useRef<ReturnType<typeof followAnalysis> | undefined>(
     undefined,
   );
-  const { entries, busy, reading, error, inspect, dialog } =
+  const { entries, busy, startBlocked, reading, error, inspect, dialog } =
     useEngineSettings(true);
   const selected = entries?.[0];
   const [program, setProgram] = useState<Pick<EngineEntry, "name" | "path">>();
@@ -215,7 +215,7 @@ export function EngineAnalysis({
     setAskedLines(count);
   }
   const start = useCallback(() => {
-    if (!selected || busy) return;
+    if (!selected || startBlocked) return;
     // The UCI name need not match the file name. A new default applies only to the next start.
     const { path, name } = selected;
     search.current = followAnalysis(
@@ -231,14 +231,14 @@ export function EngineAnalysis({
       },
       name,
     );
-  }, [game, origin, askedLines, selected, busy]);
+  }, [game, origin, askedLines, selected, startBlocked]);
   useLayoutEffect(() => {
     if (search.current) search.current.follow(origin, askedLines);
-    else if (startWhenOpened && !busy) {
+    else if (startWhenOpened && !startBlocked) {
       setStartWhenOpened(false);
       start();
     }
-  }, [origin, askedLines, busy, start, startWhenOpened]);
+  }, [origin, askedLines, startBlocked, start, startWhenOpened]);
   useLayoutEffect(
     () => () => {
       search.current?.stop();
@@ -358,7 +358,7 @@ export function EngineAnalysis({
         <button
           type="button"
           aria-label={searching ? "Stop engine" : "Start engine"}
-          disabled={!searching && busy}
+          disabled={!searching && startBlocked}
           onClick={toggle}
         >
           {searching ? (

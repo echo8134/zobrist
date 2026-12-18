@@ -44,6 +44,7 @@ export function ask<Asked extends Request>(
   if (request.type === "PrepareToClose") return answer;
   // A read-only lookup can outlive a save or the board that requested it.
   if (
+    request.type === "CheckEngineUpdates" ||
     request.type === "LookupTablebase" ||
     request.type === "LookupExplorer" ||
     request.type === "PreviewDatabaseGame" ||
@@ -56,6 +57,8 @@ export function ask<Asked extends Request>(
     request.type === "ComposeDatabase" ||
     request.type === "ImportDatabase" ||
     request.type === "ImportChessBase" ||
+    (request.type === "EngineInventory" &&
+      request.action.type === "Download") ||
     request.type === "DownloadLichessGames"
   ) {
     const pending = answer.finally(() => longRequests.delete(pending));

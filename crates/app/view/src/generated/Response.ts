@@ -14,6 +14,7 @@ import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
 import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
 import type { EngineEntry } from "./EngineEntry";
+import type { EngineOffer } from "./EngineOffer";
 import type { ExplorerAnswer } from "./ExplorerAnswer";
 import type { FileCollection } from "./FileCollection";
 import type { GamePicture } from "./GamePicture";
@@ -27,6 +28,7 @@ import type { PgnFileAnswer } from "./PgnFileAnswer";
 import type { PositionChange } from "./PositionChange";
 import type { PositionDraft } from "./PositionDraft";
 import type { PreviewFrame } from "./PreviewFrame";
+import type { ReleaseCheck } from "./ReleaseCheck";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
 import type { TablebaseAnswer } from "./TablebaseAnswer";
 import type { VariationAnswer } from "./VariationAnswer";
@@ -231,7 +233,23 @@ path: string | null, } | { "type": "EngineInventory",
 /**
  * The default comes first.
  */
-entries: Array<EngineEntry>, } | { "type": "PickPgnPath", 
+entries: Array<EngineEntry>, 
+/**
+ * Official builds for this computer.
+ */
+offers: Array<EngineOffer>, } | { "type": "CheckEngineUpdates", 
+/**
+ * Metadata only. Installation still requires a package from the catalog.
+ */
+releases: Array<ReleaseCheck>, } | { "type": "CancelEngineDownload", 
+/**
+ * True while the download could still be abandoned.
+ */
+abandoned: boolean, } | { "type": "PollEngineDownload", 
+/**
+ * Bytes received, up to the pinned file size.
+ */
+received: number, } | { "type": "PickPgnPath", 
 /**
  * The absolute path returned by the system.
  */

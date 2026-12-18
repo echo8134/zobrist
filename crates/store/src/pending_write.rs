@@ -82,11 +82,14 @@ impl PendingWrite {
         work(directories)
     }
 
-    pub(super) fn check(&self) -> io::Result<()> {
+    /// Returns an interruption if the owner may no longer prepare a write.
+    pub fn check(&self) -> io::Result<()> {
         self.prepare(|_| Ok(()))
     }
 
-    pub(super) fn begin_publication(&self) -> io::Result<()> {
+    /// Claims the right to publish unless the owner has already abandoned this write.
+    /// After success the owner must call `finish` even if publication fails.
+    pub fn begin_publication(&self) -> io::Result<()> {
         let mut phase = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*phase, Phase::Abandoned(_) | Phase::Finished) {
             return Err(io::ErrorKind::Interrupted.into());
