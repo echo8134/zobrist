@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +7,7 @@ import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
 import { exportOrigin, exportPaths, replyWith } from "./game-export";
 import { expectFilePickerReady, expectSelectedCollection } from "./library";
-import { inWindow } from "./tiles";
+import { nativeClick } from "./native-pointer";
 
 describe("Lichess in a database tile", () => {
   let work: string;
@@ -92,18 +91,7 @@ describe("Lichess in a database tile", () => {
           const first = table.$('tbody button[aria-label^="Select Ada"]');
           if (master) {
             await first.waitForDisplayed();
-            // The embedded driver does not synthesize a native double click.
-            const point = await inWindow<string>(
-              app,
-              `const {x,y,width,height} = document.querySelector(arguments[0]).getBoundingClientRect();
-              return [screenX + Math.floor(x + width / 2), screenY + Math.floor(y + height / 2)].join(" ");`,
-              'main:not([hidden]) table[aria-label="Lichess sample games"] tbody button[aria-label^="Select Ada"]',
-            );
-            execFileSync("python3", [
-              fileURLToPath(new URL("./native-pointer.py", import.meta.url)),
-              ...point.split(" "),
-              "2",
-            ]);
+            await nativeClick(app, first, "double");
           } else {
             await first.click();
             await app.keys("ArrowDown");

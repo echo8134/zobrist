@@ -43,7 +43,20 @@ describe("local library", () => {
         await panel.$("summary").click();
         await panel.$("button=Find profiles").click();
         const source = panel.$("select");
-        await source.selectByVisibleText(legacy);
+        const chooseProfile = async (name: string) => {
+          await source.waitForDisplayed();
+          await expect(source.$(`option=${name}`)).toExist();
+          // The native select popup is outside the embedded web view.
+          await app.execute(
+            `const select = arguments[0];
+             select.value = arguments[1];
+             select.dispatchEvent(new Event("change", { bubbles: true }));`,
+            await source.getElement(),
+            name,
+          );
+          await expect(source).toHaveValue(name);
+        };
+        await chooseProfile(legacy);
         await panel.$("button=Import references").click();
         await expect(panel).toHaveText(
           expect.stringContaining("References added · 2"),
@@ -55,7 +68,7 @@ describe("local library", () => {
         expect(JSON.parse(readFileSync(catalog(nightly), "utf8"))).toEqual(
           [...files].sort(),
         );
-        await source.selectByVisibleText(preview);
+        await chooseProfile(preview);
         await panel.$("button=Review Lichess connection").click();
         await panel.$("button=Cancel").click();
         expect(existsSync(grant(nightly))).toBe(false);

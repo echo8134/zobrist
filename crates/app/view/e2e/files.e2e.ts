@@ -484,6 +484,11 @@ describe("the PGN files page", () => {
     mkdirSync(folder);
     copyFileSync(clean, `${folder}/Round-10.pgn`);
     await pick("Folder", folder);
+    await expect(documentTab(browser, folder)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(selection()).toBeDisplayed();
     await expect(pathLine(folder)).toBeDisplayed();
     const contents = selection().$('[aria-label="Folder contents"]');
     await expect(contents.$$("button")).toBeElementsArrayOfSize(1);
@@ -634,6 +639,11 @@ describe("the PGN files page", () => {
   it("creates an empty file and never replaces a file", async () => {
     const created = `${work}/new.pgn`;
     await pick("New", created);
+    await expect(documentTab(browser, created)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(selection()).toBeDisplayed();
 
     await expect(selection().$("h1")).toHaveText("new.pgn");
     await expect(pathLine(created)).toBeDisplayed();

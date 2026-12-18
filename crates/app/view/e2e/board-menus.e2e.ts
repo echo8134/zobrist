@@ -238,7 +238,13 @@ describe("the board menus", () => {
         app,
       );
       const pane = tile("Database", app);
-      await expect(pane.$("h2=Databases")).toBeDisplayed();
+      await expect(pane.$('section[aria-label="Databases"]')).toBeDisplayed();
+      const source = pane.$('select[aria-label="Reference database"]');
+      await expect(source).toBeDisplayed();
+      await expect(source).toHaveValue("");
+      await expect(source.$("option=Choose database")).toExist();
+      await expect(source.$("option=Lichess Masters")).toExist();
+      await expect(source.$("option=Lichess Online")).toExist();
       await expect(pane.$("p")).toBeDisplayed();
       await expect(pane.$("p")).toHaveText(
         "Add a collection or import a PGN in Files.",
