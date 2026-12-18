@@ -1,5 +1,8 @@
 //! Analysis of the position at the player's place in an open game.
 
+mod cloud;
+pub use cloud::CloudAnswer;
+
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -113,8 +116,9 @@ enum AnalysisState {
     },
 }
 
+/// A complete legal variation with White-relative evaluation and numbered notation.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
-struct AnalysisLine {
+pub struct AnalysisLine {
     moves: Vec<String>,
     evaluation: String,
     notation: String,
@@ -122,22 +126,26 @@ struct AnalysisLine {
 
 impl AnalysisLine {
     fn at(line: Line, root: &Chess) -> Option<Self> {
-        let evaluation = match line.score {
+        Self::replay(line.moves, line.score, root.turn(), root)
+    }
+
+    fn replay(moves: Vec<String>, score: Score, perspective: Color, root: &Chess) -> Option<Self> {
+        let evaluation = match score {
             Score::Centipawns(value) => {
-                let white = root.turn().fold_wb(i64::from(value), -i64::from(value));
+                let white = perspective.fold_wb(i64::from(value), -i64::from(value));
                 let sign = if white < 0 { "−" } else { "+" };
                 let magnitude = white.unsigned_abs();
                 format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100)
             }
             Score::Mate(value) => {
-                let winner = if value > 0 { root.turn() } else { !root.turn() };
+                let winner = if value > 0 { perspective } else { !perspective };
                 let side = winner.fold_wb("White", "Black");
                 format!("{side} mates in {}", value.unsigned_abs())
             }
         };
         let mut position = root.clone();
         let mut notation = String::new();
-        for coordinates in &line.moves {
+        for coordinates in &moves {
             let chess_move = coordinates
                 .parse::<UciMove>()
                 .ok()?
@@ -159,7 +167,7 @@ impl AnalysisLine {
             .ok()?;
         }
         Some(Self {
-            moves: line.moves,
+            moves,
             evaluation,
             notation,
         })
@@ -170,6 +178,7 @@ pub(super) struct BoardPosition {
     place: Place,
     pub(super) revision: usize,
     search: EnginePosition,
+    cloud_lines: Vec<Vec<String>>,
 }
 
 impl BoardPosition {
@@ -178,6 +187,7 @@ impl BoardPosition {
             revision: 0,
             place: editor.place().clone(),
             search: search_position(editor),
+            cloud_lines: Vec::new(),
         }
     }
 
@@ -187,6 +197,7 @@ impl BoardPosition {
             self.place.clone_from(editor.place());
             self.revision = self.revision.strict_add(1);
             self.search = search;
+            self.cloud_lines.clear();
         }
     }
 }
@@ -382,7 +393,13 @@ impl EngineVariation {
         if open.position.revision != self.revision || open.editor.place().0 != self.place {
             return VariationAnswer::Refused;
         }
-        match open.edit(|editor| editor.add_variation(&moves)) {
+        VariationAnswer::insert(open, &moves)
+    }
+}
+
+impl VariationAnswer {
+    fn insert(open: &mut super::OpenGame, moves: &[UciMove]) -> Self {
+        match open.edit(|editor| editor.add_variation(moves)) {
             Ok(true) => VariationAnswer::Added {
                 picture: Box::new(open.picture()),
             },

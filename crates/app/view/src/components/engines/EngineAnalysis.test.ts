@@ -55,6 +55,13 @@ test("an empty tile offers both setup actions in place of a failed start", () =>
   expect(markup).not.toContain('aria-label="Start engine"');
 });
 
+test("the empty engine tile discloses the FEN recipient before lookup", () => {
+  const markup = stoppedTile([]);
+  expect(markup).toContain("Lichess Cloud");
+  expect(markup).toContain("Sends this position (FEN) to Lichess.");
+  expect(ask).not.toHaveBeenCalled();
+});
+
 test("a failed inventory lookup offers Retry and leaves the selection alone", () => {
   const markup = stoppedTile(undefined, "Cannot read the engine list.");
   expect(markup).toContain("Cannot read the engine list.");

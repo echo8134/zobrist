@@ -3,6 +3,7 @@ import type { AddedPgnPath } from "./AddedPgnPath";
 import type { AnalysisSnapshot } from "./AnalysisSnapshot";
 import type { BoardAppearance } from "./BoardAppearance";
 import type { BoardPicture } from "./BoardPicture";
+import type { CloudAnswer } from "./CloudAnswer";
 import type { CollectionCard } from "./CollectionCard";
 import type { CollectionEntry } from "./CollectionEntry";
 import type { CollectionFile } from "./CollectionFile";
@@ -80,7 +81,15 @@ selected: number | null,
 /**
  * Where to find the original session if any part could not be restored.
  */
-warning?: string, } | { "type": "CheckpointBoards" } | { "type": "QuitWithBoards" } | { "type": "AddEngineVariation", 
+warning?: string, } | { "type": "CheckpointBoards" } | { "type": "QuitWithBoards" } | { "type": "LookupCloud", 
+/**
+ * Stored lines or the reason they are unavailable.
+ */
+answer: CloudAnswer, } | { "type": "AddCloudVariation", 
+/**
+ * Whether the notation changed.
+ */
+answer: VariationAnswer, } | { "type": "AddEngineVariation", 
 /**
  * Whether anything changed in the game.
  */

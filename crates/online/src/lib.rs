@@ -1,6 +1,7 @@
 //! Fetch games, opening statistics and endgame tablebase results from Lichess.
 
 mod account;
+mod cloud;
 mod explorer;
 mod player;
 mod tablebase;
@@ -9,6 +10,7 @@ pub use account::{
     LichessGrant, LichessSignIn, SignInControl, SignInError, SignInOutcome, WITHDRAW_MANUALLY,
     revoke_grant,
 };
+pub use cloud::{CloudEvaluation, CloudScore, lookup_cloud};
 pub use explorer::{
     ExplorerFilters, ExplorerGame, ExplorerGameId, ExplorerMove, ExplorerResult, ExplorerSource,
     ExplorerStats, fetch_explorer_game, lookup_explorer,
@@ -136,6 +138,7 @@ fn read_response(response: Response) -> Result<Vec<u8>, FetchError> {
 enum Endpoint<'a> {
     Export(&'a str),
     Tablebase(&'a str),
+    Cloud(&'a str),
     Explorer(ExplorerFilters, &'a str, &'a str),
     MasterGame(&'a str, &'a str),
     Exchange(&'a [(&'a str, &'a str)]),
@@ -166,8 +169,8 @@ fn request<T, E: From<FetchError>>(
     deadline: Option<Duration>,
     consume: impl FnOnce(Response) -> Result<T, E>,
 ) -> Result<T, E> {
-    // Automatic lookups must not queue old positions or grants behind a long download.
-    let mut cooldown = if matches!(endpoint, Endpoint::Explorer(..)) {
+    // Position lookups must not queue old positions or grants behind a long download.
+    let mut cooldown = if matches!(endpoint, Endpoint::Explorer(..) | Endpoint::Cloud(_)) {
         COOLDOWN.try_lock().map_err(|_| FetchError::Unavailable)?
     } else {
         COOLDOWN.lock().map_err(|_| FetchError::Unavailable)?
@@ -190,10 +193,18 @@ fn request<T, E: From<FetchError>>(
         Endpoint::Account(_)
         | Endpoint::Exchange(_)
         | Endpoint::Withdraw(_)
+        | Endpoint::Cloud(_)
         | Endpoint::Export(_) => LICHESS,
     })?;
     let request = match endpoint {
         Endpoint::Export(path) => client.get(format!("{host}{path}")),
+        Endpoint::Cloud(fen) => client.get(
+            Url::parse_with_params(
+                &format!("{host}/api/cloud-eval"),
+                [("fen", fen), ("multiPv", "5")],
+            )
+            .map_err(|_| FetchError::Unavailable)?,
+        ),
         Endpoint::Tablebase(fen) => client.get(
             Url::parse_with_params(&format!("{host}/standard"), [("fen", fen)])
                 .map_err(|_| FetchError::Unavailable)?,

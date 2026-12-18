@@ -36,7 +36,27 @@ text: string, } | { "type": "OpenGameLink",
 /**
  * The link entered by the player.
  */
-link: string, } | { "type": "OpenDatabaseGame" } & DatabaseGameTarget | { "type": "SearchDatabasePosition" } & DatabasePositionQuery | { "type": "CompareDatabasePosition" } & DatabaseComparisonQuery | { "type": "CheckDatabaseLine" } & DatabaseLineQuery | { "type": "LookupTablebase", 
+link: string, } | { "type": "OpenDatabaseGame" } & DatabaseGameTarget | { "type": "SearchDatabasePosition" } & DatabasePositionQuery | { "type": "CompareDatabasePosition" } & DatabaseComparisonQuery | { "type": "CheckDatabaseLine" } & DatabaseLineQuery | { "type": "LookupCloud", 
+/**
+ * The open board.
+ */
+game: number, 
+/**
+ * Position at the click.
+ */
+revision: number, } | { "type": "AddCloudVariation", 
+/**
+ * The open board.
+ */
+game: number, 
+/**
+ * Position at the lookup.
+ */
+revision: number, 
+/**
+ * The complete selected continuation.
+ */
+moves: Array<string>, } | { "type": "LookupTablebase", 
 /**
  * The open game on the board.
  */
