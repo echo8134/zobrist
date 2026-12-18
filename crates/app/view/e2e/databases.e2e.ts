@@ -11,6 +11,7 @@ import {
   expectSelectedCollection,
   showFiles,
 } from "./library";
+import { nativeClick } from "./native-pointer";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const main = () => browser.$("main:not([hidden])");
@@ -75,7 +76,7 @@ describe("local databases", () => {
         overview.$$('button[aria-label="Masters.zobrist"]'),
       ).toBeElementsArrayOfSize(1);
       await expect(entry()).toBeEnabled();
-      await entry().click({ button: "middle" });
+      await nativeClick(browser, entry(), "middle");
       await expect(documentTab(browser, database)).toHaveAttribute(
         "aria-selected",
         "false",

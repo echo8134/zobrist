@@ -20,6 +20,7 @@ import {
   expectSelectedCollection,
 } from "./library";
 import { nativeKey } from "./native-key";
+import { nativeClick } from "./native-pointer";
 import { choose, inWindow, tile, tiles } from "./tiles";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -248,13 +249,25 @@ describe("games in a collection", () => {
       await expect(rows()).toBeElementsArrayOfSize(2);
       await app.$("button=Show preview").click();
       await expect(title).toExist();
-      await app.$("aria/Last preview position (End)").click();
-      const step = app.$(
-        'main:not([hidden]) aside[aria-label="Game preview"] button[aria-current="step"]',
-      );
-      const last = await step.getText();
+      const end = () => app.$("aria/Last preview position (End)");
+      await expect(end()).toBeEnabled();
+      // Only a real click moves the focus into the preview, where the arrow keys are read.
+      await nativeClick(app, end());
+      // Real input arrives after the call returns. The button is disabled once the last position shows.
+      await expect(end()).toBeDisabled();
+      const line =
+        'main:not([hidden]) aside[aria-label="Game preview"] nav[aria-label="Main line"]';
+      // A kept element stays the same move button, so every check looks the current step up again.
+      const step = () => app.$(`${line} button[aria-current="step"]`);
+      const labels = await app
+        .$$(`${line} button`)
+        .map((move) => move.getText());
+      const [previous, last] = labels.slice(-2);
+      if (!previous || !last) throw new Error("Missing preview moves");
+      await expect(step()).toHaveText(last);
       await app.keys("ArrowLeft");
-      await expect(step).not.toHaveText(last);
+      await expect(step()).toHaveText(previous);
+      await expect(step()).not.toHaveText(last);
     });
   });
 
@@ -263,10 +276,10 @@ describe("games in a collection", () => {
       await field(app, "Event").setValue("Harbor");
       await expectNumbers(app, [1, 2]);
       const boards = () => app.$$("header [data-board-tab]");
-      await app.$(table).$("aria/Preview game 1").click({ button: "middle" });
+      await nativeClick(app, app.$(table).$("aria/Preview game 1"), "middle");
       await expect(boards()).toBeElementsArrayOfSize(1);
       await expectSelectedCollection(app, browse);
-      await app.$(table).$("aria/Preview game 2").click({ button: "right" });
+      await nativeClick(app, app.$(table).$("aria/Preview game 2"), "right");
       const menu = app.$('[role="menu"][aria-label="Game actions"]');
       await expect(menu.$("button=Open in new tab")).toBeEnabled();
       await menu.$("button=Open in background tab").click();
@@ -445,8 +458,19 @@ describe("games in a collection", () => {
       ).toBeDisplayed();
       await app.keys("Escape");
       await app.setWindowSize(1280, 800);
+      await expect(
+        pane.$('fieldset[aria-label="Choose comparison sources"]'),
+      ).not.toBeDisplayed();
+      await expect(matrix).toBeDisplayed();
       await expect(rows.$$("tbody tr")).toBeElementsArrayOfSize(1);
-      await rows.$('button[aria-label="Select Ada – Ben"]').doubleClick();
+      const boards = () => app.$$('header [role="tab"][data-board-tab]');
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await nativeClick(
+        app,
+        rows.$('button[aria-label="Select Ada – Ben"]'),
+        "double",
+      );
+      await expect(boards()).toBeElementsArrayOfSize(2);
       await expect(
         app.$('header [data-board-tab][aria-selected="true"]'),
       ).toHaveText("Ada - Ben");
@@ -473,9 +497,10 @@ describe("games in a collection", () => {
       const other = join(directory, "Other.zobrist");
       await importPgn(app, fixture, other);
       await documentTab(app, browse).click();
-      await app.$(`${table} tbody td:nth-child(2)`).doubleClick();
+      await nativeClick(app, app.$(`${table} tbody td:nth-child(2)`), "double");
+      // Looked up before the board shows, the visible page would stay the page behind it.
+      await app.$('main:not([hidden]) button[aria-label="Compare"]').click();
       const board = app.$("main:not([hidden])");
-      await board.$('button[aria-label="Compare"]').click();
       const matrix = board.$('table[aria-label="Move comparison"]');
       await matrix.$("button=Other").click();
       const single = board.$('section[aria-label="Databases"]');
@@ -505,8 +530,8 @@ describe("games in a collection", () => {
       const other = join(directory, "Other.zobrist");
       await importPgn(app, fixture, other);
       await app.$("header").$("aria/New board").click();
+      await app.$('main:not([hidden]) button[aria-label="Compare"]').click();
       const board = app.$("main:not([hidden])");
-      await board.$('button[aria-label="Compare"]').click();
       const pane = board.$('section[aria-label="Database comparison"]');
       const matrix = pane.$('table[aria-label="Move comparison"]');
       const filter = matrix.$('button[aria-label="Filter Other by year"]');
@@ -584,8 +609,8 @@ describe("games in a collection", () => {
       const other = join(directory, "Other.zobrist");
       await importPgn(app, fixture, other);
       await app.$("header").$("aria/New board").click();
+      await app.$('main:not([hidden]) button[aria-label="Compare"]').click();
       const board = app.$("main:not([hidden])");
-      await board.$('button[aria-label="Compare"]').click();
       await board.$('button[aria-label="Choose comparison sources"]').click();
       await board
         .$('fieldset[aria-label="Choose comparison sources"] label input')
@@ -599,13 +624,21 @@ describe("games in a collection", () => {
       await board.$('button[aria-label="Play e4"]').click();
       await board.$('button[aria-label="Games after e5"]').click();
       const players = board.$('button[aria-label="Select Ada – Ben"]');
-      await players.click({ button: "right" });
+      await nativeClick(app, players, "right");
       await app.$("button=Preview game").click();
       await expect(
         board.$('aside[aria-label="Game preview"] button[aria-current="step"]'),
       ).toHaveText("1. e4");
       await expect(board.$('ol button[aria-current="true"]')).toHaveText("e4");
-      await players.doubleClick();
+      const boards = () => app.$$("header [data-board-tab]");
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await nativeClick(
+        app,
+        app.$('main:not([hidden]) button[aria-label="Select Ada – Ben"]'),
+        "double",
+      );
+      // The next check keeps the tab it finds first, so the new tab must exist before it starts.
+      await expect(boards()).toBeElementsArrayOfSize(2);
       await expect(
         app.$('header [data-board-tab][aria-selected="true"]'),
       ).toHaveText("Ada - Ben");
@@ -709,7 +742,12 @@ describe("games in a collection", () => {
       await expect(first.$("span=Ada - Ben")).toBeDisplayed();
       await first.$("button=Moves").click();
       await first.$("aria/Games after Nf3").click();
-      await first.$("span=Ben - Cora").doubleClick();
+      await expect(first.$("span=Ben - Cora")).toBeDisplayed();
+      await expect(first.$("span=Ada - Ben")).not.toExist();
+      const boards = () => app.$$('header [role="tab"][data-board-tab]');
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await nativeClick(app, first.$("span=Ben - Cora"), "double");
+      await expect(boards()).toBeElementsArrayOfSize(2);
       await expect(
         app.$('header [role="tab"][data-board-tab][aria-selected="true"]'),
       ).toHaveText("Ben - Cora");
@@ -807,7 +845,7 @@ describe("games in a collection", () => {
       const original = readFileSync(browse);
       await chooseResult(app, "0-1");
       await expectNumbers(app, [2]);
-      await app.$(`${table} tbody td:nth-child(2)`).doubleClick();
+      await nativeClick(app, app.$(`${table} tbody td:nth-child(2)`), "double");
       await expect(
         app.$('header [role="tab"][data-board-tab][aria-selected="true"]'),
       ).toHaveText("Cora - Ada");

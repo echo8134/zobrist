@@ -16,6 +16,7 @@ import {
 } from "./board";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
+import { nativeClick } from "./native-pointer";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -518,7 +519,18 @@ describe("the data of a game", () => {
 
     await browser.keys(["Control", "s"]);
     await expect(saveButton()).toBeDisplayed();
-    await browser.$("dialog:modal h2").click();
+    // The driver's click sends no press, so it leaves the focus on the first button.
+    await nativeClick(browser, browser.$("dialog:modal h2"));
+    await browser.waitUntil(() =>
+      browser.execute<boolean, []>(
+        'return ["BODY", "DIALOG"].includes(document.activeElement.tagName);',
+      ),
+    );
+    // Enter counts as outside a field only when no control of the dialog holds the focus.
+    const focused: unknown = await browser.execute(
+      "return document.activeElement.tagName;",
+    );
+    expect(["BODY", "DIALOG"]).toContain(focused);
     nativeKey("enter");
 
     await expect(tab(4).$("span:empty")).not.toExist();
