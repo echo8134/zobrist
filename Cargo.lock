@@ -5714,6 +5714,7 @@ version = "0.3.0"
 dependencies = [
  "crc32fast",
  "ruzstd",
+ "sha2 0.11.1",
  "shakmaty",
  "winapi-util",
  "zip",

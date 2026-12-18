@@ -1,11 +1,15 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
+use sha2::{Digest, Sha256};
+use shakmaty::Outcome;
 use zip::ZipArchive;
+use zobrist_core::game::Move;
 use zobrist_core::pgn::{self, Entry};
 
 use crate::{DatabaseWriter, PendingWrite};
@@ -32,6 +36,93 @@ pub enum ImportError {
     Read(io::Error),
     /// Creating the database or recording a diagnostic failed.
     Create(io::Error),
+}
+
+/// Builds a fresh collection from ordered, curated plain PGNs. Every source must
+/// contain finished games with unique, nonempty `GameURL`, `Source`, `SourceURL`,
+/// `License` and `LicenseURL` tags per game. The curator supplies stable game URLs
+/// and verifies the source, license and event before import.
+///
+/// Returns (games, duplicates). Only identical PGN exports with the same `GameURL`
+/// may repeat. A changed record, even a correction, requires resolving the
+/// disagreement in the inputs. Memory holds one URL and digest per distinct game.
+pub fn build_reference(sources: &[PathBuf], destination: &Path) -> io::Result<(usize, usize)> {
+    let mut writer = DatabaseWriter::create(destination)?;
+    let mut seen = HashMap::new();
+    let mut duplicates = 0;
+    let mut encoded = Vec::new();
+    for source in sources {
+        let mut number = 0;
+        let mut collect = |entry| {
+            number += 1;
+            if let Some(reason) = problem_line(&entry) {
+                return Err(io::Error::other(reason));
+            }
+            let Entry::Game { game, .. } = entry else {
+                return Err(io::Error::other("expected a game"));
+            };
+            let required = |name: &str| {
+                let mut tags = game.tags().iter().filter(|tag| tag.name == name);
+                match (tags.next(), tags.next()) {
+                    (Some(tag), None) if !matches!(tag.value.trim(), "" | "?") => {
+                        Ok(tag.value.as_str())
+                    }
+                    _ => Err(io::Error::other(format!(
+                        "expected one nonempty {name} tag"
+                    ))),
+                }
+            };
+            let url = required("GameURL")?.trim();
+            for name in ["Source", "SourceURL", "License", "LicenseURL"] {
+                required(name)?;
+            }
+            if game.result() == Outcome::Unknown || required("Result")? != game.result().to_string()
+            {
+                return Err(io::Error::other(
+                    "expected a finished game with matching Result",
+                ));
+            }
+            if game.steps().next().is_none() {
+                return Err(io::Error::other("game has no moves"));
+            }
+            if game.steps().any(|step| step.node().played() == Move::Null) {
+                return Err(io::Error::other("null move in main line"));
+            }
+            encoded.clear();
+            pgn::write_game(&game, &mut encoded)?;
+            let digest = Sha256::digest(&encoded);
+            if let Some(previous) = seen.get(url) {
+                if previous != &digest {
+                    return Err(io::Error::other(format!("conflict for GameURL {url}")));
+                }
+                duplicates += 1;
+            } else {
+                seen.insert(url.to_owned(), digest);
+                writer.push(&game)?;
+            }
+            Ok(())
+        };
+        let mut result = Ok(());
+        let read = File::open(source).and_then(|file| {
+            pgn::read_complete_games(file, |entry| {
+                if result.is_ok() {
+                    result = collect(entry);
+                }
+            })
+        });
+        let location = if result.is_err() { number } else { number + 1 };
+        result.and(read).map_err(|error| {
+            io::Error::other(format!("{} at game {location}: {error}", source.display()))
+        })?;
+        if number == 0 {
+            return Err(io::Error::other(format!("{} is empty", source.display())));
+        }
+    }
+    if seen.is_empty() {
+        return Err(io::Error::other("expected at least one source"));
+    }
+    writer.finish()?;
+    Ok((seen.len(), duplicates))
 }
 
 /// Reads the PGN once and publishes a new database after all games and diagnostics are written.

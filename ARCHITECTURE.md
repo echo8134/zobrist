@@ -20,6 +20,8 @@ Creates a game database in zobrist's own file format, verifies its checksums, an
 
 Database imports read a plain PGN, a selected PGN inside a ZIP, or a Zstandard-compressed PGN. The `zip` crate reads stored and deflated entries without extracting files. When a ZIP contains several PGNs, the player picks one by its full name. The store checks that name and checksum again before reading the game stream. `ruzstd` decodes Zstandard frames. Both streams feed the PGN reader and the same staged database writer. The Files editor continues to work with plain PGNs.
 
+The CLI's `database reference` command builds a new snapshot from curated plain PGNs in order. The curator assigns stable GameURL tags and supplies source and license tags. The store rejects incomplete games and compares SHA-256 digests of normalized PGN exports for repeated URLs. It skips identical copies and refuses conflicting records before publication. The store uses the existing `sha2` package to keep one digest per URL in memory. Regular PGN imports and merges keep duplicates.
+
 ### `crates/engine` (zobrist-engine)
 
 Runs a local UCI program and collects its name, ranked lines, depth and search speed. It reads advertised options and validates values against the program's current UCI declarations. It uses the standard library.

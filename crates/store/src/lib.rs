@@ -57,8 +57,8 @@ mod query;
 mod reference;
 
 pub use import::{
-    ImportError, PgnReport, import_pgn, import_pgn_for_task, problem_line, read_pgn_entries,
-    zip_pgns,
+    ImportError, PgnReport, build_reference, import_pgn, import_pgn_for_task, problem_line,
+    read_pgn_entries, zip_pgns,
 };
 pub use pending_write::PendingWrite;
 pub use pgn_file::{

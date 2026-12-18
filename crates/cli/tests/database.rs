@@ -359,3 +359,98 @@ fn lists_every_match_by_default_and_accepts_a_one_based_page() {
         assert_eq!(text.lines().last(), Some(last));
     }
 }
+
+const RECORD: &str = r#"[Event "Cup"]
+[Site "Hall"]
+[Date "2025.01.01"]
+[Round "1"]
+[White "Alpha"]
+[Black "Beta"]
+[Result "1-0"]
+[GameURL "https://example.org/1"]
+[Source "Tournament"]
+[SourceURL "https://example.org/games"]
+[License "CC BY-SA 4.0"]
+[LicenseURL "https://creativecommons.org/licenses/by-sa/4.0/"]
+
+1. e4 e5 1-0
+"#;
+
+#[test]
+fn reference_keeps_distinct_games_and_skips_replays_in_source_order() {
+    let directory = Directory::new("reference").unwrap();
+    let first = directory.0.join("first.pgn");
+    let second = directory.0.join("second.pgn");
+    let other = RECORD.replace("org/1", "org/2").replace("Alpha", "Gamma");
+    fs::write(&first, RECORD).unwrap();
+    fs::write(&second, &other).unwrap();
+    let database = directory.0.join("cup.zobrist");
+    let build = |target: &str, sources: &[&Path]| {
+        command()
+            .args(["database", "reference"])
+            .arg(directory.0.join(target))
+            .args(sources)
+            .output()
+            .unwrap()
+    };
+    let output = build("cup.zobrist", &[&first, &second, &first]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"games: 2\nduplicates: 1\n");
+    assert_eq!(output.stderr, b"");
+    assert_eq!(
+        export(&database).unwrap().stdout,
+        format!("{RECORD}\n{other}").as_bytes()
+    );
+    assert!(build("again.zobrist", &[&first, &second]).status.success());
+    assert_eq!(build("cup.zobrist", &[&second]).status.code(), Some(2));
+    assert_eq!(
+        fs::read(database).unwrap(),
+        fs::read(directory.0.join("again.zobrist")).unwrap()
+    );
+}
+
+#[test]
+fn reference_refuses_conflicts_or_incomplete_sources_before_publication() {
+    let directory = Directory::new("refused").unwrap();
+    let first = directory.0.join("first.pgn");
+    let second = directory.0.join("second.pgn");
+    let database = directory.0.join("cup.zobrist");
+    fs::write(&first, RECORD).unwrap();
+    for (record, reason) in [
+        (RECORD.replace("e4 e5", "d4 d5"), "conflict"),
+        (RECORD.replace("e4 e5", "e4"), "conflict"),
+        (RECORD.replace("1-0", "0-1"), "conflict"),
+        (RECORD.replace("e5 1-0", "e5 0-1"), "Result"),
+        (RECORD.replace("1-0", "*"), "Result"),
+        (RECORD.replace("1. e4 e5 ", ""), "moves"),
+        (RECORD.replace("e5", "Ke7"), "illegal move"),
+        (RECORD.replace("e5", "--"), "null move"),
+        (RECORD.replace("e5 1-0", "1-0 e5"), "final result"),
+        (RECORD.replace("GameURL", "Missing"), "GameURL"),
+        (RECORD.replace("org/1", "org/1 "), "conflict"),
+        (
+            format!("{RECORD}\n{RECORD}")
+                .trim_end_matches("1-0\n")
+                .to_owned(),
+            "final result",
+        ),
+        (RECORD.replace("SourceURL", "Missing"), "SourceURL"),
+        (RECORD.replace("LicenseURL", "License"), "License"),
+        (RECORD.replace("CC BY-SA 4.0", " "), "License"),
+        (String::new(), "empty"),
+    ] {
+        fs::write(&second, record).unwrap();
+        let output = command()
+            .args(["database", "reference"])
+            .args([&database, &first, &second])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            message.contains("second.pgn") && message.contains(reason),
+            "{message}"
+        );
+        assert!(!database.exists());
+    }
+}
