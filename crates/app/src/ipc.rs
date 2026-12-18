@@ -20,7 +20,7 @@ mod tablebase;
 mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow};
-pub use analysis::{AnalysisRequest, AnalysisSnapshot, VariationAnswer};
+pub use analysis::{AnalysisRequest, AnalysisSnapshot, CloudAnswer, VariationAnswer};
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use database_collection::{
     CollectionCard, DatabaseEntry, DatabaseMember, DatabaseRequest, PreviewFrame,
@@ -129,6 +129,22 @@ pub enum Request {
     CompareDatabasePosition(DatabaseComparisonQuery),
     /// Check the selected moves against one reference collection.
     CheckDatabaseLine(DatabaseLineQuery),
+    /// Ask for stored analysis of the displayed position.
+    LookupCloud {
+        /// The open board.
+        game: usize,
+        /// Position at the click.
+        revision: usize,
+    },
+    /// Add one of this board's stored lines to the notation.
+    AddCloudVariation {
+        /// The open board.
+        game: usize,
+        /// Position at the lookup.
+        revision: usize,
+        /// The complete selected continuation.
+        moves: Vec<String>,
+    },
     /// Look up the board position the player selected.
     LookupTablebase {
         /// The open game on the board.
@@ -671,6 +687,16 @@ pub enum Response {
     CheckpointBoards,
     /// The session was written and the window can close.
     QuitWithBoards,
+    /// The result of one explicit Lichess Cloud lookup.
+    LookupCloud {
+        /// Stored lines or the reason they are unavailable.
+        answer: CloudAnswer,
+    },
+    /// The result of selecting a stored line.
+    AddCloudVariation {
+        /// Whether the notation changed.
+        answer: VariationAnswer,
+    },
     /// The result of adding the engine row selected on the board.
     AddEngineVariation {
         /// Whether anything changed in the game.
@@ -1494,6 +1520,20 @@ impl Games {
         }
     }
 
+    fn set_start_position(&mut self, game: usize, fen: Option<Chess>) -> Response {
+        Response::SetStartPosition {
+            change: self.open_games.get_mut(&game).map(|open| {
+                let refused = fen.is_none_or(|position| {
+                    open.edit(|editor| editor.set_start_position(position).is_err())
+                });
+                PositionChange {
+                    picture: open.picture(),
+                    refused,
+                }
+            }),
+        }
+    }
+
     fn close(&mut self, game: usize) -> FirstStep {
         let Some(open) = self.open_games.remove(&game) else {
             return FirstStep::Answer(Box::new(Response::CloseGame));
@@ -1519,17 +1559,7 @@ impl Games {
             Request::DescribePosition { input } => Response::DescribePosition {
                 draft: input.describe(),
             },
-            Request::SetStartPosition { game, fen } => Response::SetStartPosition {
-                change: self.open_games.get_mut(&game).map(|open| {
-                    let refused = fen.is_none_or(|position| {
-                        open.edit(|editor| editor.set_start_position(position).is_err())
-                    });
-                    PositionChange {
-                        picture: open.picture(),
-                        refused,
-                    }
-                }),
-            },
+            Request::SetStartPosition { game, fen } => self.set_start_position(game, fen),
             Request::OpenPgnText { text } => Response::OpenPgnText {
                 opened: self.open_pgn(&text),
             },
@@ -1538,6 +1568,14 @@ impl Games {
             Request::SearchDatabasePosition(query) => return query.search(self),
             Request::CompareDatabasePosition(query) => return query.search(self),
             Request::CheckDatabaseLine(query) => return query.check(self),
+            Request::LookupCloud { game, revision } => return self.cloud(game, revision),
+            Request::AddCloudVariation {
+                game,
+                revision,
+                moves,
+            } => Response::AddCloudVariation {
+                answer: self.add_cloud_variation(game, revision, &moves),
+            },
             Request::LookupTablebase { game, revision } => return self.tablebase(game, revision),
             Request::GamePgn { game } => Response::GamePgn(self.open_games.get(&game).into()),
             Request::SetTag { game, tag, text } => Response::SetTag {

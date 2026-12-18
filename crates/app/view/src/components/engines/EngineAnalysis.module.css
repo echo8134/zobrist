@@ -1,3 +1,60 @@
+.sources {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.cloudBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--analysis-branch-gap) var(--analysis-label-gap);
+  padding: var(--tile-head-padding) var(--tile-text-margin);
+  color: var(--analysis-muted);
+  font-size: var(--analysis-subtitle-size);
+}
+
+.cloudBar span {
+  flex: 1 1 9em;
+}
+
+.cloudBar b {
+  color: var(--text-color);
+  font-size: var(--text-size);
+}
+
+.cloudBar button {
+  display: inline-flex;
+  gap: var(--position-button-gap);
+  align-items: center;
+  border: none;
+  border-radius: var(--button-corner-radius);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: var(--analysis-heading-weight);
+  padding: var(--move-padding);
+  min-height: var(--move-line-height);
+  cursor: pointer;
+}
+
+.cloudBar button:enabled:hover {
+  background: var(--analysis-tint);
+}
+
+.cloudBar button:disabled {
+  color: var(--analysis-muted);
+  cursor: wait;
+}
+
+.cloudBar svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+}
+
 .panel {
   --accent: var(--analysis-accent, #246854);
   flex: none;
@@ -151,6 +208,13 @@
   margin: var(--tile-head-padding) var(--tile-text-margin) 0;
 }
 
+.panel.cloud {
+  flex: none;
+  max-height: 55%;
+  overflow: auto;
+  border-top: 1px solid var(--analysis-line);
+}
+
 /* In a tile the header is the head of the tile, and the lines take the rest and scroll. */
 @container tile (min-width: 0) {
   .panel {
@@ -182,6 +246,35 @@
     flex: 1;
     max-height: none;
     margin-top: 0;
+  }
+}
+
+/* In a short engine tile scroll both sources together so neither loses its rows. */
+@container tile (max-height: 250px) {
+  .panel:has(+ .cloud ol),
+  .panel:has(+ .cloud [role="status"]) {
+    flex: 1 0 auto;
+  }
+
+  .panel:not(.cloud) ol {
+    flex: auto;
+    min-height: var(--move-line-height);
+  }
+
+  .panel.cloud {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .panel.cloud ol {
+    flex: none;
+  }
+
+  .cloudBar:first-child:has(b) {
+    padding-right: var(--tile-corner-room);
+    position: sticky;
+    top: 0;
+    background: var(--background-color);
   }
 }
 
