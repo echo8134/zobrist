@@ -26,6 +26,7 @@
   background: none;
   color: var(--entry-color);
   font: inherit;
+  user-select: none;
 }
 
 .entry[aria-current="page"] {

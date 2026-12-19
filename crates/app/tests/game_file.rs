@@ -149,6 +149,51 @@ fn opening_a_game_again_answers_with_the_game_that_is_open() -> io::Result<()> {
 }
 
 #[test]
+fn repertoire_moves_include_variations_and_survive_a_missing_source() -> io::Result<()> {
+    let directory = folder("repertoire")?;
+    let source = directory.join("Lines.pgn");
+    let first = directory.join("First.zobrist");
+    let second = directory.join("Second.zobrist");
+    fs::write(&source, "1. e4 e5 (1... c5 2. Nf3 (2. c3)) *\n")?;
+    zobrist_store::import_pgn(&source, &first, |_| Ok(())).unwrap();
+    fs::write(&source, "1. e4 c5 *\n\n1. d4 d5 *\n")?;
+    zobrist_store::import_pgn(&source, &second, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    ask(&games, json!({"type":"NewGame"}))?;
+    let lookup = |revision, paths: &[&Path]| {
+        ask(
+            &games,
+            json!({"type":"RepertoireMoves","game":1,"revision":revision,"paths":paths}),
+        )
+    };
+    assert_eq!(
+        lookup(0, &[&first, &second])?,
+        json!({"type":"RepertoireMoves","unavailable":false,
+            "moves":[{"from":"e2","to":"e4"},{"from":"d2","to":"d4"}]})
+    );
+    ask(
+        &games,
+        json!({"type":"PlayMove","game":1,"from":"e2","to":"e4","promotion":null}),
+    )?;
+    assert_eq!(lookup(0, &[&first])?["moves"], json!([]));
+    assert_eq!(
+        lookup(1, &[&directory.join("missing.zobrist"), &first, &second])?,
+        json!({"type":"RepertoireMoves","unavailable":true,
+            "moves":[{"from":"e7","to":"e5"},{"from":"c7","to":"c5"}]})
+    );
+    ask(
+        &games,
+        json!({"type":"PlayMove","game":1,"from":"c7","to":"c5","promotion":null}),
+    )?;
+    assert_eq!(
+        lookup(2, &[&first])?["moves"],
+        json!([{"from":"g1","to":"f3"},{"from":"c2","to":"c3"}])
+    );
+    assert_eq!(lookup(2, &[&second])?["moves"], json!([]));
+    fs::remove_dir_all(directory)
+}
+
+#[test]
 fn searches_the_current_board_in_a_native_collection_and_opens_a_matching_game() -> io::Result<()> {
     let directory = folder("native-position")?;
     let source = directory.join("Examples.pgn");

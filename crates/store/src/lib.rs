@@ -57,8 +57,8 @@ mod query;
 mod reference;
 
 pub use import::{
-    ImportError, PgnReport, build_reference, import_pgn, import_pgn_for_task, problem_line,
-    read_pgn_entries, zip_pgns,
+    ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
+    import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
 };
 pub use pending_write::PendingWrite;
 pub use pgn_file::{
@@ -72,7 +72,8 @@ pub use pgn_history::{
 };
 
 pub use compose::{
-    AppendedGame, append_database_game, append_database_game_excluding, compose_collection,
+    AddedGames, AppendedGame, append_database_game, append_database_game_excluding,
+    compose_collection,
 };
 pub use query::{
     ComparisonGame, ComparisonMove, DatabaseMove, GameColumn, GameList, GameQuery,

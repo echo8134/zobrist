@@ -1,7 +1,21 @@
-import { BookOpen, ChevronLeft, Columns2, Database, List } from "lucide-react";
-import { use, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  BookOpen,
+  ChevronLeft,
+  Columns2,
+  Database,
+  List,
+  TriangleAlert,
+} from "lucide-react";
+import {
+  use,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   type App,
+  BoardIdentity,
   type DatabaseControls,
   FaceIdentity,
   type Game,
@@ -10,6 +24,7 @@ import { ContinuationTable } from "../../controls/ContinuationTable";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
+import type { MoveSquares } from "../../generated/MoveSquares";
 import { errorText } from "../../ipc";
 import { CloudPane } from "./CloudPane";
 import { Comparison, MatchingGames } from "./Comparison";
@@ -18,6 +33,7 @@ import { pageSize } from "./DatabaseGames";
 import styles from "./DatabasePane.module.css";
 import { loadDatabases, openPositionGame, useDatabases } from "./DatabasesPage";
 import { ExplorerPane } from "./ExplorerPane";
+import { repertoireRoles } from "./Library";
 import { LineCheck } from "./LineCheck";
 import {
   cloudAt,
@@ -123,6 +139,43 @@ export function DatabaseTools({
 
 const idle = () => () => {};
 const inactive = () => undefined;
+
+export function RepertoireHints({
+  game,
+  onMoves,
+}: {
+  game: Game;
+  onMoves: (moves: MoveSquares[]) => void;
+}) {
+  const { entries, cards, versions, error } = useDatabases(true, false);
+  const search = positionSearch(use(BoardIdentity));
+  const { revision, turn } = game.picture;
+  const paths = (entries ?? [])
+    .filter(({ path }) => cards[path]?.role === repertoireRoles[turn])
+    .map(({ path }) => path);
+  const query = { game: game.id, revision, paths };
+  const key = JSON.stringify([query, paths.map((path) => versions.get(path))]);
+  const [unavailable, setUnavailable] = useState(false);
+  useLayoutEffect(() => {
+    setUnavailable(false);
+    if (!paths.length) return;
+    const cancel = search.repertoire(query, ({ moves, unavailable }) => {
+      onMoves(moves);
+      setUnavailable(unavailable);
+    });
+    return () => {
+      cancel();
+      onMoves([]);
+    };
+  }, [search, key, onMoves]);
+  if (!unavailable && error?.source !== "Page") return null;
+  const message = "Some repertoire databases are unavailable.";
+  return (
+    <span role="status" title={message} aria-label={message}>
+      <TriangleAlert size={14} aria-hidden="true" />
+    </span>
+  );
+}
 
 export function DatabasePane({ game, app }: { game: Game; app: App }) {
   const view = positionSearch(use(FaceIdentity));

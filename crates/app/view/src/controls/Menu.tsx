@@ -3,11 +3,12 @@ import { type RefObject, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import styles from "./Menu.module.css";
 
-const { menu: menuList, atPoint } = styles;
+const { menu: menuList, atPoint, leading } = styles;
 
 export type MenuAction = {
   name: string;
   icon?: LucideIcon;
+  trailingIcon?: LucideIcon;
   shortcut?: string;
   checked?: boolean;
   disabled: boolean;
@@ -255,8 +256,11 @@ export function Menu({
               }}
             >
               {entry.checked && <Check aria-hidden="true" />}
-              {entry.icon && <entry.icon aria-hidden="true" />}
+              {entry.icon && (
+                <entry.icon className={leading} aria-hidden="true" />
+              )}
               {entry.name}
+              {entry.trailingIcon && <entry.trailingIcon aria-hidden="true" />}
               {entry.shortcut && <span> {entry.shortcut}</span>}
             </button>
           );

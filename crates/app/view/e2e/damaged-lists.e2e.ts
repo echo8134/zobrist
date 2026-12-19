@@ -14,7 +14,7 @@ const engines = join(directory, "engines.json");
 const accounts = join(directory, "accounts.json");
 const broken = Buffer.from("{broken");
 const accountMessage = `Could not read the account list at ${accounts}. Your PGN files and online accounts are untouched. Restore the list from a backup or move it aside, then reopen User.`;
-const alert = () => browser.$('main [role="alert"]');
+const alert = () => browser.$('main:not([hidden]) [role="alert"]');
 
 async function screenshot(name: string) {
   const picture = await browser.saveScreenshot(join(screenshots, name));
@@ -66,7 +66,9 @@ describe("damaged local lists", () => {
     );
     writeFileSync(accounts, broken);
     await connect.click();
-    await expect(browser.$("button=Cancel")).not.toExist();
+    await expect(
+      browser.$("main:not([hidden])").$("button=Cancel"),
+    ).not.toExist();
     expect(readFileSync(accounts)).toEqual(broken);
     await expect(alert()).toHaveText(accountMessage);
   });

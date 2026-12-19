@@ -2,14 +2,21 @@ import type { EffectCallback } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
 import { FaceIdentity, type Game } from "../../component";
-import { DatabasePane } from "./DatabasePane";
+import { DatabasePane, RepertoireHints } from "./DatabasePane";
 import { positionSearch } from "./positionSearch";
 
 const ask = vi.hoisted(() => vi.fn());
+const layouts = vi.hoisted(() => [] as EffectCallback[]);
 vi.mock("../../ipc", () => ({ ask, errorText: String }));
 vi.mock("./DatabasesPage", () => ({
   useDatabases: () => ({
     versions: new Map(),
+    cards: {
+      "Mega.zobrist": { role: "Reference" },
+      "Corr.zobrist": { role: "BlackRepertoire" },
+      "Club.zobrist": { role: "WhiteRepertoire" },
+      "Removed.zobrist": { role: "WhiteRepertoire" },
+    },
     entries: ["Mega.zobrist", "Corr.zobrist", "Club.zobrist"].map((path) => ({
       name: path,
       path,
@@ -20,12 +27,72 @@ vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useSyncExternalStore: (_: unknown, current: () => unknown) => current(),
   useEffect: (run: EffectCallback) => run(),
+  useLayoutEffect: (run: EffectCallback) => layouts.push(run),
 }));
 
 beforeEach(() => {
+  layouts.length = 0;
   ask.mockReset().mockResolvedValue({
     answer: { type: "Matches", total: 0, moves: [], rows: [] },
   });
+});
+
+test("hints query registered sources for the moving side and ignore old answers", async () => {
+  const onMoves = vi.fn();
+  function show(turn: "white" | "black", revision: number) {
+    renderToStaticMarkup(
+      <RepertoireHints
+        game={{
+          id: 7,
+          picture: { revision, turn } as Game["picture"],
+          edit: vi.fn(),
+          draw: vi.fn(),
+        }}
+        onMoves={onMoves}
+      />,
+    );
+    return layouts.pop()?.();
+  }
+  let finish = (_: unknown) => {};
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  ask.mockReturnValueOnce(pending).mockResolvedValueOnce({
+    type: "RepertoireMoves",
+    moves: [{ from: "c7", to: "c5" }],
+    unavailable: true,
+  });
+  const leave = show("white", 3);
+  await Promise.resolve();
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "RepertoireMoves",
+    game: 7,
+    revision: 3,
+    paths: ["Club.zobrist"],
+  });
+  leave?.();
+  const skip = show("black", 4);
+  skip?.();
+  const disable = show("black", 6);
+  await Promise.resolve();
+  expect(ask).toHaveBeenCalledTimes(1);
+  finish({
+    type: "RepertoireMoves",
+    moves: [{ from: "e2", to: "e4" }],
+    unavailable: false,
+  });
+  await vi.waitFor(() =>
+    expect(onMoves).toHaveBeenLastCalledWith([{ from: "c7", to: "c5" }]),
+  );
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "RepertoireMoves",
+    game: 7,
+    revision: 6,
+    paths: ["Corr.zobrist"],
+  });
+  disable?.();
+  expect(onMoves).toHaveBeenLastCalledWith([]);
 });
 
 function render(face: object, revision = 3) {

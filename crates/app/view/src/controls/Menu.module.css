@@ -58,6 +58,7 @@
 .menu button[role="menuitemcheckbox"],
 .menu:has([aria-checked]) button {
   display: grid;
+  grid-auto-flow: column;
   grid-template-columns: var(--icon-button-icon-size) 1fr;
 
   &:not([aria-checked="true"])::before {
@@ -65,8 +66,7 @@
   }
 }
 
-.menu button[aria-checked="false"]:has(> svg),
-.menu button[aria-checked="true"]:has(> svg + svg) {
+.menu button[aria-checked]:has(> .leading) {
   grid-template-columns: var(--icon-button-icon-size) var(
       --icon-button-icon-size
     ) 1fr;

@@ -10,13 +10,15 @@ import {
   UserRound,
 } from "lucide-react";
 import { type MouseEvent, useState } from "react";
-import type { FileKind } from "../../component";
+import type { FileOptions } from "../../component";
 import files from "../../controls/CollectionPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
 import { Menu, type MenuPoint } from "../../controls/Menu";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionRole } from "../../generated/CollectionRole";
+import type { CollectionTag } from "../../generated/CollectionTag";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
+import type { TagEdit } from "../../generated/TagEdit";
 import { ask, errorText } from "../../ipc";
 import page from "./Library.module.css";
 
@@ -28,12 +30,22 @@ export const blankCard: CollectionCard = {
 };
 export type Cards = Record<string, CollectionCard>;
 
+export const repertoireRoles = {
+  white: "WhiteRepertoire",
+  black: "BlackRepertoire",
+} as const;
+
+function isRepertoire(role: CollectionRole) {
+  return role === repertoireRoles.white || role === repertoireRoles.black;
+}
+
 const {
   library: pageLibrary,
   groups: pageGroups,
   open: pageOpen,
   name: pageName,
   choices: pageChoices,
+  shown: pageShown,
 } = page;
 const {
   line: filesLine,
@@ -45,8 +57,8 @@ const {
 } = files;
 const roles = [
   ["MyGames", "My games", UserRound],
-  ["WhiteRepertoire", "White repertoire", ChessKnight],
-  ["BlackRepertoire", "Black repertoire", ChessKnight],
+  [repertoireRoles.white, "White repertoire", ChessKnight],
+  [repertoireRoles.black, "Black repertoire", ChessKnight],
   ["Training", "Training", GraduationCap],
   ["Correspondence", "Correspondence", Mail],
   ["Reference", "Reference", BookOpen],
@@ -57,9 +69,11 @@ type Props = {
   listing: ReturnType<typeof groupCollections>;
   entries: DatabaseEntry[];
   cards: Cards;
+  tags: readonly CollectionTag[];
   busy: boolean;
   inspect: (path: string, background?: boolean) => void;
   save: (path: string, card: CollectionCard) => void;
+  editTags: (edit: TagEdit) => void;
   remove: (path: string) => void;
   compose: (paths: string[], backup?: boolean) => void;
 };
@@ -69,16 +83,32 @@ type Active = {
   submenu?: string | null;
   trigger: HTMLElement;
 };
-type Edit = { entry: DatabaseEntry; kind: "Rename" | "Merge" };
+type Edit = { entry: DatabaseEntry; kind: "Rename" | "Merge" | "Tag" };
+const editTitles = {
+  Rename: "Rename in Files",
+  Merge: "Merge into a new collection",
+  Tag: "New tag",
+};
+const editActions = {
+  Rename: "Save",
+  Merge: "Choose destination…",
+  Tag: "Create tag",
+};
 
 function displayName(entry: DatabaseEntry, card: CollectionCard) {
   return card.title || entry.name.replace(/\.zobrist$/i, "") || entry.name;
+}
+function tagNames(tags: readonly CollectionTag[], path: string) {
+  return tags.flatMap(({ name, collections }) =>
+    collections.includes(path) ? [name] : [],
+  );
 }
 export function groupCollections(
   entries: DatabaseEntry[],
   cards: Cards,
   search: string,
-  kind: FileKind,
+  kind: FileOptions["fileKind"],
+  tags: readonly CollectionTag[] = [],
 ) {
   const needle = search.toLocaleLowerCase().trim();
   const names = new Map<string, number>();
@@ -86,6 +116,7 @@ export function groupCollections(
   let count = 0;
   for (const entry of entries) {
     const card = cards[entry.path] ?? blankCard;
+    if (kind === "Opening repertoire" && !isRepertoire(card.role)) continue;
     const name = displayName(entry, card);
     names.set(name, (names.get(name) ?? 0) + 1);
     const label = roles.find(([role]) => role === card.role)?.[1];
@@ -93,9 +124,13 @@ export function groupCollections(
       kind === "PGN files" ||
       kind === "Folders" ||
       (kind === "Favorites" && !card.favorite) ||
-      ![name, entry.name, entry.path, label].some((value) =>
-        value?.toLocaleLowerCase().includes(needle),
-      )
+      ![
+        name,
+        entry.name,
+        entry.path,
+        label,
+        ...tagNames(tags, entry.path),
+      ].some((value) => value?.toLocaleLowerCase().includes(needle))
     )
       continue;
     count++;
@@ -105,16 +140,24 @@ export function groupCollections(
     groups.set(key, group);
   }
 
-  return { groups, names, count, searching: !!needle };
+  return {
+    groups,
+    names,
+    count,
+    searching: !!needle,
+    repertoire: kind === "Opening repertoire",
+  };
 }
 
 export function Library({
-  listing: { groups, names, searching },
+  listing: { groups, names, searching, repertoire },
   entries,
   cards,
+  tags,
   busy,
   inspect,
   save,
+  editTags,
   remove,
   compose,
 }: Props) {
@@ -146,6 +189,18 @@ export function Library({
       <div className={pageGroups}>
         {roles.map(([key, label]) => {
           const group = groups.get(key) ?? [];
+          if (
+            repertoire &&
+            !busy &&
+            groups.size === 1 &&
+            !group.length &&
+            isRepertoire(key)
+          )
+            return (
+              <p key={key} className={filesLine}>
+                In Files, open a database menu and choose Use as → {label}.
+              </p>
+            );
           return (
             <FileGroup
               key={key}
@@ -162,6 +217,38 @@ export function Library({
                     roles.find(([value]) => value === card.role) ?? roles[6];
                   const display = displayName(entry, card);
                   const subtitle = (names.get(display) ?? 0) > 1 ? path : "";
+                  const assigned = tagNames(tags, path);
+                  const openButton = (
+                    <button
+                      type="button"
+                      className={pageOpen}
+                      aria-label={name}
+                      aria-description={path}
+                      disabled={busy}
+                      onClick={(event) =>
+                        inspect(path, event.ctrlKey || event.metaKey)
+                      }
+                      onMouseDown={(event) => {
+                        if (event.button === 1) event.preventDefault();
+                      }}
+                      onAuxClick={(event) => {
+                        if (event.button === 1) {
+                          event.preventDefault();
+                          inspect(path, true);
+                        }
+                      }}
+                    >
+                      <Icon aria-hidden="true" />
+                      <span>
+                        {display}
+                        {subtitle && <small>{subtitle}</small>}
+                        {assigned.length > 0 && (
+                          <small data-tags="">{assigned.join(" · ")}</small>
+                        )}
+                      </span>
+                    </button>
+                  );
+                  if (repertoire) return <li key={path}>{openButton}</li>;
                   const favorite = () =>
                     save(path, { ...card, favorite: !card.favorite });
                   return (
@@ -169,31 +256,7 @@ export function Library({
                       key={path}
                       onContextMenu={(event) => show(entry, event)}
                     >
-                      <button
-                        type="button"
-                        className={pageOpen}
-                        aria-label={name}
-                        aria-description={path}
-                        disabled={busy}
-                        onClick={(event) =>
-                          inspect(path, event.ctrlKey || event.metaKey)
-                        }
-                        onMouseDown={(event) => {
-                          if (event.button === 1) event.preventDefault();
-                        }}
-                        onAuxClick={(event) => {
-                          if (event.button === 1) {
-                            event.preventDefault();
-                            inspect(path, true);
-                          }
-                        }}
-                      >
-                        <Icon aria-hidden="true" />
-                        <span>
-                          {display}
-                          {subtitle && <small>{subtitle}</small>}
-                        </span>
-                      </button>
+                      {openButton}
                       <button
                         type="button"
                         aria-label={`Favorite ${name}`}
@@ -272,6 +335,47 @@ export function Library({
               })),
             },
             {
+              name: "Tags",
+              entries: [
+                ...tags.map(({ name, collections }) => {
+                  const assigned = collections.includes(selected.path);
+                  return {
+                    name,
+                    checked: assigned,
+                    disabled: busy,
+                    run: () =>
+                      editTags({
+                        Assign: {
+                          name,
+                          path: selected.path,
+                          assigned: !assigned,
+                        },
+                      }),
+                  };
+                }),
+                ...(tags.length > 0 ? [{ separator: "new tag" }] : []),
+                {
+                  name: "New tag…",
+                  disabled: busy,
+                  run: () => setEdit({ kind: "Tag", entry: selected }),
+                },
+              ],
+            },
+            ...(tags.length > 0
+              ? [
+                  {
+                    name: "Show in My games",
+                    entries: tags.map(({ name, showInMyGames }) => ({
+                      name,
+                      checked: showInMyGames,
+                      disabled: busy,
+                      run: () =>
+                        editTags({ Show: { name, shown: !showInMyGames } }),
+                    })),
+                  },
+                ]
+              : []),
+            {
               name: "Rename in Files…",
               disabled: busy,
               run: () => setEdit({ kind: "Rename", entry: selected }),
@@ -330,18 +434,43 @@ export function Library({
                   ...(cards[path] ?? blankCard),
                   title: String(form.get("title") ?? ""),
                 });
+              else if (edit.kind === "Tag")
+                editTags({
+                  Create: {
+                    name: String(form.get("tag") ?? ""),
+                    showInMyGames: form.has("shown"),
+                    collections: [path],
+                  },
+                });
               else if (hasSources)
                 compose([path, ...form.getAll("sources").map(String)]);
               setEdit(undefined);
             }}
           >
             <h2 id="library-action" className={filesTitle}>
-              {edit.kind === "Rename"
-                ? "Rename in Files"
-                : "Merge into a new collection"}
+              {editTitles[edit.kind]}
             </h2>
             <p className={filesPathText}>{edit.entry.path}</p>
-            {edit.kind === "Rename" ? (
+            {edit.kind === "Tag" ? (
+              <>
+                <input
+                  aria-label="Tag name"
+                  className={pageName}
+                  name="tag"
+                  placeholder="My Blitz Games"
+                  required
+                  maxLength={64}
+                />
+                <label className={pageShown}>
+                  <input type="checkbox" name="shown" />
+                  Show in My games
+                </label>
+                <p className={filesLine}>
+                  The tag is saved in this profile. The database file stays
+                  unchanged.
+                </p>
+              </>
+            ) : edit.kind === "Rename" ? (
               <>
                 <input
                   aria-label="Display name"
@@ -399,7 +528,7 @@ export function Library({
                 type="submit"
                 disabled={edit.kind === "Merge" && !hasSources}
               >
-                {edit.kind === "Merge" ? "Choose destination…" : "Save"}
+                {editActions[edit.kind]}
               </button>
             </div>
           </form>

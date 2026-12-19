@@ -15,7 +15,7 @@ import {
   type Tab,
 } from "./tabs";
 
-const { row: menuRow, title, group, copied: status, badge } = styles;
+const { row: menuRow, title, group, copied: status } = styles;
 
 type BoardMenu = {
   name: "Game" | "Edit" | "View" | "Layout";
@@ -194,12 +194,10 @@ export function useBoardMenus(
 export function BoardMenus({
   menus,
   copied,
-  side,
   navigation,
   engine,
   databases,
 }: Pick<ReturnType<typeof useBoardMenus>, "menus" | "copied"> & {
-  side: "A" | "B" | undefined;
   navigation: ReactNode;
   engine: ReactNode;
   databases: ReactNode;
@@ -208,11 +206,6 @@ export function BoardMenus({
   const row = useRef<HTMLDivElement>(null);
   return (
     <div className={menuRow} ref={row}>
-      {side && (
-        <span className={badge} aria-hidden="true">
-          {side}
-        </span>
-      )}
       {menus.map(({ name, entries }) => (
         <div className={group} key={name}>
           <button

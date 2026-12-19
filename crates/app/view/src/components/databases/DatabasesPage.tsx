@@ -1,20 +1,24 @@
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { FileOptions, PageApp } from "../../component";
+import type { FileOptions, Notices, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import type { CollectionCard } from "../../generated/CollectionCard";
+import type { CollectionTag } from "../../generated/CollectionTag";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
 import type { DatabaseComparisonQuery } from "../../generated/DatabaseComparisonQuery";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { DatabaseMember } from "../../generated/DatabaseMember";
 import type { DatabasePositionGame } from "../../generated/DatabasePositionGame";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
+import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { GameOrigin } from "../../generated/GameOrigin";
+import type { TagEdit } from "../../generated/TagEdit";
 import { ask, errorText } from "../../ipc";
 import { ChessBaseImport, type Choice } from "./ChessBaseImport";
 import { DatabaseGames, firstPage, pageSize } from "./DatabaseGames";
 import page from "./DatabasesPage.module.css";
 import { blankCard, type Cards, groupCollections, Library } from "./Library";
+import { useLichessStudies } from "./LichessStudies";
 import { PgnProgress } from "./PgnProgress";
 
 const { refresh: pageRefresh, document: documentPage } = page;
@@ -52,7 +56,9 @@ type Kept = {
     choice?: DatabaseMember;
   } | null;
   entries: DatabaseEntry[] | null;
+  cardsLoaded: boolean;
   cards: Cards;
+  tags: CollectionTag[];
   message: string | null;
   selected: Selection | null;
   error: { source: "Import" | "Page"; message: string } | null;
@@ -63,7 +69,9 @@ let kept: Kept = {
   versions: new Map(),
   archive: null,
   entries: null,
+  cardsLoaded: false,
   cards: {},
+  tags: [],
   message: null,
   selected: null,
   error: null,
@@ -80,6 +88,7 @@ export function databaseWritten(path: string) {
   const versions = new Map(kept.versions);
   versions.set(path, (versions.get(path) ?? 0) + 1);
   keep({ versions });
+  if (!kept.entries?.some((entry) => entry.path === path)) loadDatabases();
 }
 
 function subscribe(notify: () => void) {
@@ -112,16 +121,51 @@ function openCollection(app: PageApp, path: string, background = false) {
     kept.cards[path]?.title ||
     kept.entries?.find((e) => e.path === path)?.name ||
     path;
-  app.openDocument(path, name.replace(/\.zobrist$/i, ""), background);
+  // Without a wish for the background, the frame decides where the document opens.
+  app.openDocument(
+    path,
+    name.replace(/\.zobrist$/i, ""),
+    background || undefined,
+  );
+}
+
+async function readLists() {
+  const { entries } = await ask({ type: "ListDatabases" });
+  try {
+    const { cards, tags } = await ask({ type: "LibraryCards" });
+    keep({ entries, cards, tags, cardsLoaded: true });
+  } catch (error) {
+    keep({ cardsLoaded: false });
+    throw error;
+  }
+}
+
+/** Another page read the lists itself, so this store may not know the collection yet. */
+export function openDatabase(
+  { path, title, background }: Notices["openDatabase"],
+  app: PageApp,
+) {
+  const open = () => app.openDocument(path, title, background);
+  if (kept.entries?.some((entry) => entry.path === path)) open();
+  else
+    void readLists().then(open, (cause: unknown) =>
+      keep({ error: { source: "Page", message: errorText(cause) } }),
+    );
 }
 
 export function convertPgn(path: string, app: PageApp) {
   app.showPage();
   if (kept.activity !== "Ready") return;
-  run(() => save(path, app, undefined, () => keep({ archive: null })));
+  run(() =>
+    save({ type: "ImportDatabase", source: path }, app, () =>
+      keep({ archive: null }),
+    ),
+  );
 }
 
 export async function saveCard(path: string, card: CollectionCard) {
+  if (!kept.cardsLoaded)
+    throw new Error("Reopen Files to load the collection settings.");
   if (kept.activity !== "Ready")
     throw new Error("Files is busy. Please retry.");
   keep({ activity: "Busy" });
@@ -133,11 +177,23 @@ export async function saveCard(path: string, card: CollectionCard) {
   }
 }
 
+async function editTags(edit: TagEdit) {
+  if (kept.activity !== "Ready")
+    throw new Error("Files is busy. Please retry.");
+  // A refused tag name must not stay on the page after the next tag edit.
+  keep({
+    activity: "Busy",
+    error: kept.error?.source === "Import" ? kept.error : null,
+  });
+  try {
+    keep({ tags: (await ask({ type: "EditCollectionTags", edit })).tags });
+  } finally {
+    keep({ activity: "Ready" });
+  }
+}
+
 export function loadDatabases() {
-  run(async () => {
-    keep({ entries: (await ask({ type: "ListDatabases" })).entries });
-    keep({ cards: (await ask({ type: "LibraryCards" })).cards });
-  }, true);
+  run(readLists, true);
 }
 
 export function useDatabases(load = true, aliases = true) {
@@ -293,11 +349,21 @@ export function DatabasesPage({
   app: PageApp;
   active: boolean;
 }) {
-  const { entries, error, activity, cards, message, archive } = useDatabases(
-    active,
-    false,
-  );
+  const state = useDatabases(active, false);
+  const { error, activity, cards, tags, message, archive } = state;
+  const entries = state.cardsLoaded ? state.entries : null;
+  const { tell } = app;
+  useEffect(() => {
+    if (active && entries) tell("libraryChanged", undefined);
+  }, [active, entries, cards, tags, tell]);
   const busy = activity !== "Ready";
+  const online = useLichessStudies({
+    active: active && fileKind === "All files",
+    search: fileFilter,
+    busy,
+    onImport: (name, id) =>
+      run(() => save({ type: "ImportLichessStudy", name, id }, app)),
+  });
   const [chessBase, setChessBase] = useState<Choice>();
   function setArchive(archive: Kept["archive"]) {
     keep({ archive });
@@ -375,9 +441,13 @@ export function DatabasesPage({
           setArchive({ source, members });
           return;
         }
-        return save(source, app, members[0]);
+        const member = members[0];
+        return save(
+          { type: "ImportDatabase", source, ...(member && { member }) },
+          app,
+        );
       }
-      return save(source, app);
+      return save({ type: "ImportDatabase", source }, app);
     });
   }
 
@@ -399,9 +469,14 @@ export function DatabasesPage({
       className={archiveForm}
       onSubmit={(event) => {
         event.preventDefault();
-        if (archive.choice)
+        const member = archive.choice;
+        if (member)
           run(() =>
-            save(archive.source, app, archive.choice, () => setArchive(null)),
+            save(
+              { type: "ImportDatabase", source: archive.source, member },
+              app,
+              () => setArchive(null),
+            ),
           );
       }}
     >
@@ -446,7 +521,15 @@ export function DatabasesPage({
       </fieldset>
     </form>
   );
-  const listing = groupCollections(entries ?? [], cards, fileFilter, fileKind);
+  const listing = groupCollections(
+    entries ?? [],
+    cards,
+    fileFilter,
+    fileKind,
+    tags,
+  );
+  const visibleError =
+    listing.repertoire && error?.source === "Import" ? null : error;
   const status = (
     <>
       {chessBase && (
@@ -464,12 +547,12 @@ export function DatabasesPage({
           }}
         />
       )}
-      {message && (
+      {!listing.repertoire && message && (
         <p className={progress} role="status">
           {message}
         </p>
       )}
-      {importing && (
+      {!listing.repertoire && importing && (
         <div className={progress} role="status">
           <span title={importing.source}>{importing.source}</span>
           <ArrowRight aria-label="to" />
@@ -477,9 +560,9 @@ export function DatabasesPage({
           <PgnProgress destination={importing.destination} />
         </div>
       )}
-      {error && (
+      {visibleError && (
         <p className={refusal} role="status">
-          {error.message}
+          {visibleError.message}
         </p>
       )}
     </>
@@ -490,6 +573,7 @@ export function DatabasesPage({
         listing={listing}
         entries={entries}
         cards={cards}
+        tags={tags}
         busy={busy}
         inspect={(path, background) => openCollection(app, path, background)}
         save={(path, card) => {
@@ -507,6 +591,11 @@ export function DatabasesPage({
               }),
             );
         }}
+        editTags={(edit) => {
+          void editTags(edit).catch((cause) =>
+            keep({ error: { source: "Page", message: errorText(cause) } }),
+          );
+        }}
         remove={remove}
         compose={compose}
       />
@@ -516,8 +605,9 @@ export function DatabasesPage({
         open: add,
         create: () => compose([]),
         busy,
-        ready: !!entries && !error,
+        ready: !!entries && !visibleError,
         count: listing.count,
+        online,
         picker,
         status,
         content,
@@ -526,26 +616,32 @@ export function DatabasesPage({
         <>
           {status}
           {content}
+          {online}
         </>
       );
 }
 
-async function save(
-  source: string,
-  app: PageApp,
-  member?: DatabaseMember,
-  onStart?: () => void,
-) {
+type ImportSource =
+  | Omit<Extract<DesktopRequest, { type: "ImportDatabase" }>, "destination">
+  | Omit<
+      Extract<DesktopRequest, { type: "ImportLichessStudy" }>,
+      "destination"
+    >;
+
+async function save(request: ImportSource, app: PageApp, onStart?: () => void) {
   const { path: destination } = await ask({ type: "PickNewDatabasePath" });
   if (!destination) return;
   onStart?.();
-  const origin = member ? `${source} › ${member.name}` : source;
+  const origin =
+    request.type === "ImportLichessStudy"
+      ? "Lichess"
+      : request.member
+        ? `${request.source} › ${request.member.name}`
+        : request.source;
   keep({ activity: { source: origin, destination }, error: null });
   try {
     const { entries, path, games, problems, firstProblem } = await ask({
-      type: "ImportDatabase",
-      source,
-      ...(member && { member }),
+      ...request,
       destination,
     });
     keep({

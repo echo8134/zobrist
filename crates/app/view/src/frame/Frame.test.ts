@@ -50,7 +50,9 @@ test("only background presses on game rows bypass pane activation and editor blu
       tabs: [{ game: 1, picture: { tags: [] } }],
       shownTab: 1,
       documents: [list],
-      split: [1, list.path],
+      pairs: [
+        { left: { board: 1 }, right: { document: list.path }, share: 50 },
+      ],
     },
     vi.fn(),
   ]);

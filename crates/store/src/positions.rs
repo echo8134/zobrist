@@ -1,5 +1,6 @@
 //! A source-local candidate filter. Only replay and Chess equality can produce a match.
 
+use std::collections::HashMap;
 use std::ops::{Range, RangeInclusive};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -11,11 +12,21 @@ use crate::{Database, OpenError, POSITION_STRIDE};
 
 const BUDGET: usize = 64 * 1024 * 1024;
 const PAWN_BYTES: usize = 5;
+const MAX_REPERTOIRE_POSITIONS: usize = 100_000;
 
 #[derive(Debug, Default)]
 pub(super) struct PositionIndex {
     build: Mutex<()>,
     ready: OnceLock<Signatures>,
+    repertoire: Mutex<Repertoire>,
+}
+
+#[derive(Debug, Default)]
+enum Repertoire {
+    #[default]
+    Unread,
+    Indexed(HashMap<Chess, Vec<shakmaty::Move>>),
+    Scan,
 }
 
 #[derive(Debug)]
@@ -137,6 +148,50 @@ impl Signature<'_> {
 }
 
 impl Database {
+    /// All continuations in the game trees, including variations and repeated positions.
+    pub fn repertoire_moves(&self, target: &Chess) -> Result<Vec<shakmaty::Move>, OpenError> {
+        let mut index = self
+            .positions
+            .repertoire
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut lines = match &*index {
+            Repertoire::Indexed(table) => {
+                return Ok(table.get(target).cloned().unwrap_or_default());
+            }
+            Repertoire::Unread => Some(HashMap::new()),
+            Repertoire::Scan => None,
+        };
+        let mut matches = Vec::new();
+        let mut decoder = self.decoder()?;
+        while let Some(game) = decoder.next_game()? {
+            let mut pending = vec![game.steps()];
+            while let Some(line) = pending.pop() {
+                for step in line {
+                    pending.extend(step.variations());
+                    let Move::Legal(played) = step.node().played() else {
+                        continue;
+                    };
+                    let before = step.position_before();
+                    if before == target && !matches.contains(&played) {
+                        matches.push(played);
+                    }
+                    if let Some(table) = &mut lines {
+                        let moves: &mut Vec<_> = table.entry(before.clone()).or_default();
+                        if !moves.contains(&played) {
+                            moves.push(played);
+                        }
+                        if table.len() > MAX_REPERTOIRE_POSITIONS {
+                            lines = None;
+                        }
+                    }
+                }
+            }
+        }
+        *index = lines.map_or(Repertoire::Scan, Repertoire::Indexed);
+        Ok(matches)
+    }
+
     pub(super) fn visit_positions(
         &self,
         target: &Chess,

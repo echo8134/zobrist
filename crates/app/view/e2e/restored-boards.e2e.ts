@@ -123,7 +123,7 @@ describe("boards after quitting and starting zobrist", function () {
   });
   afterEach(() => rmSync(work, { recursive: true, force: true }));
 
-  it("places the selected section on either side of a restored board without losing a move", async () => {
+  it("places a page on either side of a restored board without losing a move", async () => {
     await withDesktopApp(work, async (app) => {
       await newBoard(app);
       await play(app, "e2", "e4", "e4");
@@ -132,7 +132,7 @@ describe("boards after quitting and starting zobrist", function () {
       await expectMove(app, "e4");
       const open = () => app.$$('header [role="tab"]');
       await expect(open()).toBeElementsArrayOfSize(1);
-      const divider = () => app.$('[aria-label="Board divider"]');
+      const divider = () => app.$('[aria-label="Pane divider"]');
       const board = app.$("header [data-board-tab]");
       await app.$("main[data-game]").$("button=Layout").click();
       await expect(
@@ -146,7 +146,9 @@ describe("boards after quitting and starting zobrist", function () {
         await app.$("nav").$(`aria/${name}`).click();
         const section = app.$(`header [role="tab"][aria-label="${name}"]`);
         await expect(section).toHaveAttribute("aria-selected", "true");
-        await expect(open()).toBeElementsArrayOfSize(2);
+        // Files became a half of a pair, so it stays when Engines takes the preview.
+        const count = side === "left" ? 2 : 3;
+        await expect(open()).toBeElementsArrayOfSize(count);
         if (side === "left") await board.click();
         const points = String(
           await app.execute(
@@ -187,19 +189,19 @@ describe("boards after quitting and starting zobrist", function () {
           }
         }
         await expect(
-          app.$$('[aria-label="Board divider"]'),
+          app.$$('[aria-label="Pane divider"]'),
         ).toBeElementsArrayOfSize(1);
         await expect(
           app.$(
             side === "left"
-              ? 'main[aria-label="Board B"]'
-              : 'main[aria-label="Board A"]',
+              ? 'main[data-game][aria-label="Right pane"]'
+              : 'main[data-game][aria-label="Left pane"]',
           ),
         ).toBeDisplayed();
         await expect(app.$("main[data-section]:not([hidden]) h1")).toHaveText(
           name,
         );
-        await expect(open()).toBeElementsArrayOfSize(2);
+        await expect(open()).toBeElementsArrayOfSize(count);
         await expect(tabs(app)).toBeElementsArrayOfSize(1);
         await expectMove(app, "e4");
         const actions = app.$('[role="menu"][aria-label="Tab actions"]');
@@ -215,7 +217,7 @@ describe("boards after quitting and starting zobrist", function () {
         await nativeClick(app, board, "right");
         await actions.$("aria/Single view").click();
         await expect(divider()).not.toExist();
-        await expect(open()).toBeElementsArrayOfSize(2);
+        await expect(open()).toBeElementsArrayOfSize(count);
         await expectMove(app, "e4");
       }
     });

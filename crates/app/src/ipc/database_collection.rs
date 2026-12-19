@@ -4,7 +4,7 @@ mod chess_base;
 pub(super) mod library;
 mod open_files;
 
-pub use library::{CollectionCard, PreviewFrame};
+pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager as _, Window};
 use ts_rs::TS;
 use zobrist_store::{
-    Database, ImportError, OpenError, PendingWrite, import_pgn_for_task, zip_pgns,
+    Database, ImportError, OpenError, PendingWrite, import_pgn_export_for_task,
+    import_pgn_for_task, zip_pgns,
 };
 
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
@@ -26,6 +27,24 @@ use super::{DatabaseGameQuery, Response, RunningWrite};
 pub struct DatabaseEntry {
     name: String,
     path: PathBuf,
+}
+
+/// A new native database and the updated collection list.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseImport {
+    entries: Vec<DatabaseEntry>,
+    path: PathBuf,
+    #[ts(type = "number")]
+    games: u64,
+    problems: usize,
+    first_problem: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ImportSource<'a> {
+    File(&'a Path, Option<&'a DatabaseMember>),
+    Study(&'a [u8]),
 }
 
 /// One full path in a ZIP and the checksum to check again at import time.
@@ -47,6 +66,11 @@ pub enum DatabaseRequest {
         path: PathBuf,
         /// Personal metadata, separate from the source.
         card: CollectionCard,
+    },
+    /// Create, assign or show one of the player's tags in this profile.
+    EditCollectionTags {
+        /// The change to make.
+        edit: TagEdit,
     },
     /// Preview a game without adding it to the board session.
     PreviewDatabaseGame {
@@ -135,6 +159,7 @@ impl DatabaseRequest {
         match self {
             Self::LibraryCards => library::list(directory),
             Self::SaveCollectionCard { path, card } => library::save(directory, path, card),
+            Self::EditCollectionTags { edit } => library::edit_tags(directory, edit),
             Self::PreviewDatabaseGame { path, number } => library::preview(&path, number),
             Self::ComposeDatabase {
                 sources,
@@ -163,7 +188,13 @@ impl DatabaseRequest {
                 source,
                 member,
                 destination,
-            } => import_database(directory, &source, member.as_ref(), destination, write),
+            } => import_database(
+                directory,
+                ImportSource::File(&source, member.as_ref()),
+                destination,
+                write,
+            )
+            .map(Response::ImportDatabase),
             Self::ImportChessBase {
                 source,
                 destination,
@@ -222,22 +253,14 @@ fn explorer_selection(path: &Path) -> std::process::Command {
     command
 }
 
-fn import_database(
+pub(super) fn import_database(
     directory: &Path,
-    source: &Path,
-    member: Option<&DatabaseMember>,
+    source: ImportSource<'_>,
     destination: PathBuf,
     write: Option<&RunningWrite>,
-) -> io::Result<Response> {
+) -> io::Result<DatabaseImport> {
     let catalog = directory.join("databases.json");
-    file_name(source)?;
     file_name(&destination)?;
-    if !super::file_collection::is_database_source(source) {
-        return Err(io::Error::new(
-            ErrorKind::InvalidInput,
-            "Choose a .pgn, .zip or .pgn.zst file.",
-        ));
-    }
     if !destination
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zobrist"))
@@ -249,19 +272,40 @@ fn import_database(
     }
     let standalone = PendingWrite::default();
     let task = write.map_or(&standalone, |write| write.permission().as_ref());
-    let (report, catalog) = import_pgn_for_task(
-        source,
-        member.map(|file| (file.name.as_str(), file.crc32)),
-        &destination,
-        task,
-        |_| Ok(()),
-        || CatalogEdit::open(directory, &catalog),
-    )
+    let register = || CatalogEdit::open(directory, &catalog);
+    let (report, catalog) = match source {
+        ImportSource::File(source, member) => {
+            file_name(source)?;
+            if !super::file_collection::is_database_source(source) {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "Choose a .pgn, .zip or .pgn.zst file.",
+                ));
+            }
+            import_pgn_for_task(
+                source,
+                member.map(|file| (file.name.as_str(), file.crc32)),
+                &destination,
+                task,
+                |_| Ok(()),
+                register,
+            )
+        }
+        ImportSource::Study(bytes) => {
+            import_pgn_export_for_task(bytes, &destination, task, register)
+        }
+    }
     .map_err(|error| match error {
-        ImportError::Read(error) => io::Error::new(
-            error.kind(),
-            format!("Could not read {}: {error}", source.display()),
-        ),
+        ImportError::Read(error) => match source {
+            ImportSource::File(source, _) => io::Error::new(
+                error.kind(),
+                format!("Could not read {}: {error}", source.display()),
+            ),
+            ImportSource::Study(_) => io::Error::new(
+                error.kind(),
+                format!("Could not import this Lichess study. {error} Check that chapter on Lichess and try again."),
+            ),
+        },
         ImportError::Create(error) if error.kind() == ErrorKind::Interrupted => {
             io::Error::new(error.kind(), "Import cancelled.")
         }
@@ -287,7 +331,7 @@ fn import_database(
                 ),
             )
         })?;
-    Ok(Response::ImportDatabase {
+    Ok(DatabaseImport {
         entries,
         path: destination,
         games: report.games,
@@ -326,8 +370,12 @@ pub(super) fn open_comparison(paths: &[PathBuf]) -> io::Result<Vec<Database>> {
 }
 
 pub(super) fn open_database(path: &Path) -> io::Result<Database> {
+    open_source(path, 0)
+}
+
+pub(super) fn open_source(path: &Path, rank: usize) -> io::Result<Database> {
     file_name(path)?;
-    open_files::open(path, 0)
+    open_files::open(path, rank)
 }
 
 pub(super) fn database_error(error: OpenError) -> io::Error {
@@ -485,6 +533,85 @@ mod tests {
         DatabaseRequest::RemoveDatabase { path: path.clone() }.apply(&directory, None)?;
         drop(fs::File::options().write(true).open(&path)?);
         fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn study_import_publishes_all_chapters_or_leaves_the_catalog_untouched() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let directory = folder.path();
+        let destination = directory.join("Study.zobrist");
+        let games = crate::ipc::SharedGames::default();
+        let request = serde_json::from_value(json!({
+            "type":"ImportLichessStudy", "id":"a12Cd3E4", "name":"Rook", "destination":destination
+        }))?;
+        let write = games.start_write(&request)?.unwrap();
+        assert!(games.cancel_database_import(&destination));
+        let import = |bytes: &[u8], write| {
+            import_database(
+                directory,
+                ImportSource::Study(bytes),
+                destination.clone(),
+                write,
+            )
+        };
+        let pgn = br#"[Event "First"]
+[Orientation "black"]
+[Variant "Standard"]
+
+1. e4 {Idea} (1. d4) *
+
+[Event "Second"]
+[Variant "Chess960"]
+[FEN "rbbqnknr/pppppppp/8/8/8/8/PPPPPPPP/RBBQNKNR w HAha - 0 1"]
+
+1. Nh3 Nh6 2. O-O e6 *"#;
+        assert_eq!(
+            import(pgn, Some(&write)).unwrap_err().kind(),
+            ErrorKind::Interrupted
+        );
+        for invalid in [
+            "",
+            "not a study",
+            "*",
+            "[Event \"Partial\"]\n\n1. e4",
+            "[Event \"Explosions\"]\n[Variant \"Atomic\"]\n\n1. e4 d5 2. exd5 *",
+            "[Event \"Partial\"]\n\n[Event \"Second\"]\n\n1. e4 *",
+            "[Event \"Good\"]\n\n1. e4 *\n\n[Event \"Broken\"]\n\n1. Ke3 *",
+        ] {
+            assert_eq!(
+                import(invalid.as_bytes(), None).unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
+        }
+        assert_eq!(directory.read_dir()?.count(), 0);
+        let result = import(pgn, None)?;
+        assert_eq!(
+            json!(Response::ImportLichessStudy(result)),
+            json!({
+                "type":"ImportLichessStudy", "games":2, "path":destination, "problems":0, "firstProblem":null,
+                "entries":[{"name":"Study.zobrist", "path":destination}]
+            })
+        );
+        assert_eq!(
+            import(pgn, None).unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            json!(DatabaseRequest::ListDatabases.apply(directory, None)?)["entries"][0]["path"],
+            json!(destination)
+        );
+        let mut database = Database::open(&destination).unwrap();
+        let mut chapters = database.games().unwrap();
+        let first = chapters.next().unwrap().unwrap();
+        assert_eq!(first.tag("Orientation"), Some("black"));
+        assert_eq!(first.counts().variations, 1);
+        assert_eq!(first.counts().comments, 1);
+        assert_eq!(
+            chapters.next().unwrap().unwrap().tag("Event"),
+            Some("Second")
+        );
+        assert!(chapters.next().is_none());
+        Ok(())
     }
 
     #[test]

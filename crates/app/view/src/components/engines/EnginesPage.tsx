@@ -35,7 +35,7 @@ import styles from "./EnginesPage.module.css";
 import leelaMark from "./leela.svg";
 import stockfishMark from "./stockfish.svg";
 
-const { confirmation, confirmationActions, title, pathText } = collection;
+const { confirmation, confirmationActions, title } = collection;
 const {
   localChoice,
   panel,
@@ -68,6 +68,7 @@ const {
   defaultEngine,
   gear,
   remove,
+  confirmRemove,
   notes,
 } = styles;
 
@@ -104,6 +105,8 @@ function subscribe(notify: () => void) {
 }
 
 const cloudKey = "zobrist.lichessCloudDefault";
+export const cloudDisclosure =
+  "Automatically sends each position (FEN) on this board to Lichess until stopped or closed.";
 
 function readCloudDefault() {
   try {
@@ -315,8 +318,8 @@ export function EngineTools({
   }));
   const options: MenuEntries = [
     {
-      name: "Lichess Cloud",
-      icon: Cloud,
+      name: "Lichess Engine",
+      trailingIcon: Cloud,
       checked: preferred,
       disabled: typeof pending === "object" && pending.type === "SetDefault",
       run: () => preferCloud(true),
@@ -324,7 +327,7 @@ export function EngineTools({
     { separator: "local" },
     ...labels.map(({ name, path, is_default }) => ({
       name:
-        name === "Lichess Cloud" ||
+        name === "Lichess Engine" ||
         labels.some((entry) => entry.name === name && entry.path !== path)
           ? `${name} · ${path}`
           : name,
@@ -334,35 +337,47 @@ export function EngineTools({
         void chooseLocal(path, is_default);
       },
     })),
-    ...(selected
+    ...(!selected
       ? [
-          { separator: "options" },
-          {
-            name: "Add engine tile",
-            disabled: !add || startBlocked,
-            run: () => add?.(),
-          },
-          {
-            name: "Engine settings…",
-            disabled: busy,
-            run: () => inspect(selected.path),
-          },
-        ]
-      : [
           {
             name: busy ? "Loading engines…" : "No local engines",
             disabled: true,
             run: () => {},
           },
-        ]),
+        ]
+      : []),
+    ...(selected || preferred
+      ? [
+          { separator: "options" },
+          {
+            name: "Add engine tile",
+            disabled: !add || (!preferred && startBlocked),
+            run: () => add?.(),
+          },
+          ...(selected
+            ? [
+                {
+                  name: "Engine settings…",
+                  disabled: busy,
+                  run: () => inspect(selected.path),
+                },
+              ]
+            : []),
+        ]
+      : []),
     { separator: "engines" },
     { name: "Add engine…", disabled: busy, run: () => change("Register") },
     { name: "Install engine…", disabled: busy, run: () => change("Install") },
   ];
   return (
     <ToolbarButton
-      icon={preferred ? Cloud : Cpu}
+      icon={Cpu}
       label={label}
+      title={
+        preferred && !running
+          ? `Start Lichess Engine. ${cloudDisclosure}`
+          : label
+      }
       active={running}
       run={
         !preferred &&
@@ -815,7 +830,11 @@ function LocalEnginesHeader({
   );
 }
 
-export function EnginesPage() {
+export function EnginesPage({
+  active = true,
+}: {
+  active?: boolean | undefined;
+}) {
   const {
     state,
     entries,
@@ -828,8 +847,8 @@ export function EnginesPage() {
     dialog,
   } = useEngineSettings(true);
   const cloudInfo = useRef<HTMLDialogElement>(null);
-  const [removing, setRemoving] =
-    useState<Pick<Entries[number], "name" | "path">>();
+  const [removing, setRemoving] = useState<string>();
+  const cancelRemoval = useRef<HTMLButtonElement>(null);
   const preferred = useCloudDefault();
   const testing =
     typeof pending === "object" && pending.type === "Test"
@@ -867,11 +886,23 @@ export function EnginesPage() {
         <ul className={engines}>
           {entries.map(({ name, path, installed, test, is_default }, index) => {
             const active = is_default && !preferred;
+            const confirming = removing === path;
             const project = state.offers?.find(
               (item) => item.installed?.path === path,
             );
             return (
-              <li key={path} data-default={active}>
+              <li
+                key={path}
+                data-default={active}
+                onKeyDown={(event) => {
+                  if (confirming && event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cancelRemoval.current?.focus();
+                    setRemoving(undefined);
+                  }
+                }}
+              >
                 {project && (
                   <img
                     className={mark}
@@ -916,50 +947,71 @@ export function EnginesPage() {
                     <div role="alert">{test.message}</div>
                   )}
                 </div>
-                {active ? (
-                  <span className={defaultEngine}>Default</span>
+                {confirming ? (
+                  <>
+                    <span role="status">Remove from list?</span>
+                    <button
+                      type="button"
+                      className={confirmRemove}
+                      disabled={busy}
+                      aria-describedby={`engine-${index}`}
+                      onClick={() => {
+                        setRemoving(undefined);
+                        void change({ type: "Remove", path });
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-describedby={`engine-${index}`}
-                    onClick={() => chooseLocal(path, is_default)}
-                  >
-                    Make default
-                  </button>
+                  <>
+                    {active ? (
+                      <span className={defaultEngine}>Default</span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-describedby={`engine-${index}`}
+                        onClick={() => chooseLocal(path, is_default)}
+                      >
+                        Make default
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-describedby={`engine-${index}`}
+                      onClick={() => change({ type: "Test", path })}
+                    >
+                      {testing === path ? "Testing…" : "Test"}
+                    </button>
+                    <button
+                      type="button"
+                      className={gear}
+                      aria-label={`Settings for ${project?.name ?? name}`}
+                      title={`Settings for ${project?.name ?? name}`}
+                      aria-haspopup="dialog"
+                      aria-describedby={`engine-${index}`}
+                      disabled={busy && reading !== path}
+                      aria-disabled={busy}
+                      onClick={() => inspect(path, project?.name)}
+                    >
+                      <Settings aria-hidden="true" />
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
-                  disabled={busy}
+                  ref={confirming ? cancelRemoval : undefined}
+                  className={confirming ? undefined : remove}
+                  disabled={busy && !confirming}
                   aria-describedby={`engine-${index}`}
-                  onClick={() => change({ type: "Test", path })}
+                  onClick={(event) => {
+                    event.currentTarget.focus();
+                    setRemoving(confirming ? undefined : path);
+                  }}
                 >
-                  {testing === path ? "Testing…" : "Test"}
-                </button>
-                <button
-                  type="button"
-                  className={gear}
-                  aria-label={`Settings for ${project?.name ?? name}`}
-                  title={`Settings for ${project?.name ?? name}`}
-                  aria-haspopup="dialog"
-                  aria-describedby={`engine-${index}`}
-                  disabled={busy && reading !== path}
-                  aria-disabled={busy}
-                  onClick={() => inspect(path, project?.name)}
-                >
-                  <Settings aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className={remove}
-                  disabled={busy}
-                  aria-describedby={`engine-${index}`}
-                  aria-haspopup="dialog"
-                  onClick={() =>
-                    setRemoving({ name: project?.name ?? name, path })
-                  }
-                >
-                  Remove
+                  {confirming ? "Cancel" : "Remove"}
                 </button>
               </li>
             );
@@ -982,8 +1034,11 @@ export function EnginesPage() {
         </div>
         <div className={cloud}>
           <div className={engine} id="lichess-cloud-engine">
-            <strong>Lichess Cloud</strong>
-            <p>Look up saved position evaluations from Lichess.</p>
+            <strong>Lichess Engine</strong>
+            <p>
+              When running, automatically sends each position to Lichess for
+              stored analysis.
+            </p>
           </div>
           {preferred ? (
             <span className={defaultEngine}>Default</span>
@@ -1002,8 +1057,8 @@ export function EnginesPage() {
           <button
             type="button"
             className={gear}
-            title="About Lichess Cloud"
-            aria-label="About Lichess Cloud"
+            title="About Lichess Engine"
+            aria-label="About Lichess Engine"
             aria-haspopup="dialog"
             onClick={() => cloudInfo.current?.showModal()}
           >
@@ -1013,11 +1068,11 @@ export function EnginesPage() {
         <dialog
           ref={cloudInfo}
           className={about}
-          aria-label="About Lichess Cloud"
+          aria-label="About Lichess Engine"
         >
           <form method="dialog">
             <div className={projectName}>
-              <h3>Lichess Cloud</h3>
+              <h3>Lichess Engine</h3>
               <button type="submit" aria-label="Close">
                 <X aria-hidden="true" />
               </button>
@@ -1027,46 +1082,15 @@ export function EnginesPage() {
               Use a local engine to analyse any position or work offline.
             </p>
             <p>
-              Choosing this default sends nothing. On the board, you can send
-              one position (FEN) to Lichess or allow automatic updates for that
-              board.
+              Choosing this default sends nothing. Lichess Engine automatically
+              sends each position (FEN) on the board to Lichess while it runs.
+              Show Lichess line does the same during local analysis. That choice
+              stays on until you turn it off or close the board.
             </p>
           </form>
         </dialog>
       </section>
-      {removing && (
-        <dialog
-          className={confirmation}
-          data-block-file-drop
-          onKeyDown={cancelOnEscape}
-          aria-labelledby="remove-engine"
-          ref={(element) => {
-            if (element && !element.open) element.showModal();
-          }}
-          onClose={({ currentTarget }) => {
-            setRemoving(undefined);
-            if (currentTarget.returnValue === "remove")
-              void change({ type: "Remove", path: removing.path });
-          }}
-        >
-          <h3 id="remove-engine" className={title}>
-            Remove {removing.name}?
-          </h3>
-          <bdi className={pathText}>{removing.path}</bdi>
-          <p>
-            Only the registration will be removed. The program stays on disk.
-          </p>
-          <form method="dialog" className={confirmationActions}>
-            <button type="submit" value="cancel">
-              Cancel
-            </button>
-            <button type="submit" value="remove" disabled={busy}>
-              Remove
-            </button>
-          </form>
-        </dialog>
-      )}
-      {dialog}
+      {active && dialog}
     </section>
   );
 }

@@ -11,6 +11,8 @@ use sha2::{Digest as _, Sha256};
 
 use super::{Endpoint, LICHESS, REQUEST_TIMEOUT, origin, read_response, request};
 
+const STUDY_SCOPE: &str = "study:read";
+
 /// Instructions for the player when Lichess grant withdrawal fails.
 pub const WITHDRAW_MANUALLY: &str =
     "To withdraw the access, open Security in your Lichess account.";
@@ -23,6 +25,8 @@ pub struct LichessGrant {
     pub username: String,
     /// The credential for authenticated lookups and grant withdrawal.
     pub token: String,
+    /// Whether the player allowed read-only access to studies.
+    pub study_read: bool,
 }
 
 /// Sign-in failed or ended before Lichess confirmed the account.
@@ -116,6 +120,7 @@ impl LichessSignIn {
             &format!("{}/oauth", origin(LICHESS).map_err(|_| SignInError)?),
             [
                 ("response_type", "code"),
+                ("scope", STUDY_SCOPE),
                 ("client_id", self.client_id.as_str()),
                 ("redirect_uri", self.redirect.as_str()),
                 ("state", &self.state),
@@ -208,9 +213,17 @@ impl LichessSignIn {
             .map_err(|_| SignInError)?;
             serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|_| SignInError)
         };
-        let Ok(token) = json(Endpoint::Exchange(&fields))
-            .and_then(|response| text_field(&response, "access_token"))
-        else {
+        let Ok((token, study_read)) = json(Endpoint::Exchange(&fields)).and_then(|response| {
+            // OAuth may omit the scope when it matches the request.
+            let study_read = response.get("scope").is_none_or(|scope| {
+                scope.as_str().is_some_and(|scopes| {
+                    scopes
+                        .split_ascii_whitespace()
+                        .any(|scope| scope == STUDY_SCOPE)
+                })
+            });
+            Ok((text_field(&response, "access_token")?, study_read))
+        }) else {
             return Ok(SignInOutcome::NotConnected);
         };
         let Ok((id, username)) = json(Endpoint::Account(&token)).and_then(|account| {
@@ -229,6 +242,7 @@ impl LichessSignIn {
             id,
             username,
             token,
+            study_read,
         };
         store(&grant).map_err(|error| {
             if revoke_grant(&grant.token).is_ok() {

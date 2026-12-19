@@ -59,6 +59,7 @@ export type Tab = {
   /** Only untouched copies can be replaced while browsing. */
   keepCopy?: boolean;
   bottomSide: Side;
+  repertoireHints?: boolean;
   panel?: PositionPanelState | undefined;
   openingProblem?: string | null | undefined;
   gameData: "closed" | "open" | "openToSave";
@@ -68,22 +69,39 @@ export type Tab = {
 };
 
 export type DocumentTab = { path: string; title: string; page: PageName };
-export const sectionKey = Symbol("section");
-export type TabKey = number | string | typeof sectionKey;
-type Split = readonly [number, TabKey] | readonly [TabKey, number];
+/** A page from the icon bar in the strip. Its identity stays while its tab is open. */
+export type PageTab = { id: number; page: PageName };
+/** A board by its game, a document by its path, or a page by the identity of its tab. */
+export type TabKey =
+  | { readonly board: number }
+  | { readonly document: string }
+  | { readonly page: number };
+/** Two tabs that share the window. The left one takes `share` percent of the width. */
+export type Pair = { left: TabKey; right: TabKey; share: number };
 
+/**
+ * One tab has the focus: the shown board, else the shown document, else the shown page tab.
+ * Without any of them the window shows Files as the start page, which is no tab.
+ */
 export type Shown = {
   recentGames?: readonly RecentGame[];
   documents?: readonly DocumentTab[];
+  /** The document in view while no board has the focus. */
   documentPath?: string | undefined;
+  pages?: readonly PageTab[] | undefined;
+  /** The tab that took the initial Files view when another page was placed beside it. */
+  startPage?: number | undefined;
+  /** The page tab in view while no board and no document has the focus. */
+  shownPage?: number | undefined;
+  /** The one page tab that the next page from the icon bar takes over. */
+  preview?: number | undefined;
   tabs: readonly Tab[];
   page: PageName;
-  section?: PageName;
   shownTab: Tab["game"] | undefined;
-  /** The board to pair with a page when the player drags its tab. */
-  awayFrom?: number | undefined;
-  /** Two games or a document or section beside a game. Only the selected tab gets shortcuts. */
-  split?: Split | undefined;
+  /** Previously focused tabs, most recent first, for returning after a page closes. */
+  awayFrom?: readonly TabKey[] | undefined;
+  /** A tab stands in one pair at most. The pair of the focused tab fills the window. */
+  pairs?: readonly Pair[] | undefined;
   /** The tab that asks whether to close it with the changes of its game. */
   asksToClose?: Tab["game"];
 };
@@ -113,11 +131,18 @@ export type Change =
   | ({ type: "deletedGame" } & GameFile)
   | { type: "setPanel"; game: number; panel: PositionPanelState | undefined }
   | { type: "showTab"; game: number }
+  | { type: "showPageTab"; id: number }
+  /** Pairs the focused tab with a tab of its own, or returns its pair to two single tabs. */
   | { type: "toggleSplit" }
-  | { type: "placeTab"; game: number; side: 0 | 1 }
-  | { type: "placeSection"; side: 0 | 1 }
-  | { type: "placeDocument"; path: string; side: 0 | 1 }
+  /** Puts a tab on one side of the window that shows `beside`, or of the window in view. */
+  | { type: "placeTab"; key: TabKey; side: 0 | 1; beside?: TabKey }
+  /** The same for a page dragged from the icon bar. */
+  | { type: "placePage"; page: PageName; side: 0 | 1; beside?: TabKey }
+  | { type: "swapSides"; key: TabKey }
+  | { type: "separate"; key: TabKey }
+  | { type: "resizePair"; key: TabKey; share: number }
   | { type: "turnBoard"; game: number }
+  | { type: "toggleRepertoireHints"; game: number }
   | { type: "setGameData"; game: number; gameData: Tab["gameData"] }
   | {
       type: "drawPicture";
@@ -135,17 +160,102 @@ export type Change =
   | { type: "closeTab"; game: number }
   | { type: "openDocument"; document: DocumentTab; background?: boolean }
   | { type: "closeDocument"; path: string }
-  | { type: "showPage"; page: PageName };
+  /** A plain choice in the icon bar. It adds no tab beyond the one preview. */
+  | { type: "showPage"; page: PageName }
+  /** A page tab of its own that stays, opened behind the tab in view. */
+  | { type: "openPage"; page: PageName }
+  | { type: "keepPage"; id: number }
+  | { type: "closePage"; id: number };
+
+export function sameTab(left: TabKey | undefined, right: TabKey | undefined) {
+  if (!left || !right) return false;
+  if ("board" in left) return "board" in right && left.board === right.board;
+  if ("document" in left)
+    return "document" in right && left.document === right.document;
+  return "page" in right && left.page === right.page;
+}
+
+export function focusOf({
+  shownTab,
+  documentPath,
+  shownPage,
+}: Shown): TabKey | undefined {
+  if (shownTab !== undefined) return { board: shownTab };
+  if (documentPath !== undefined) return { document: documentPath };
+  return shownPage === undefined ? undefined : { page: shownPage };
+}
+
+export function pairOf(shown: Shown, key: TabKey | undefined) {
+  return shown.pairs?.find(
+    ({ left, right }) => sameTab(left, key) || sameTab(right, key),
+  );
+}
+
+export function activePair(shown: Shown) {
+  return pairOf(shown, focusOf(shown));
+}
+
+function tabKeys({ pages = [], documents = [], tabs }: Shown): TabKey[] {
+  return [
+    ...pages.map(({ id }) => ({ page: id })),
+    ...documents.map(({ path }) => ({ document: path })),
+    ...tabs.map(({ game }) => ({ board: game })),
+  ];
+}
+
+/** Pages, documents and boards in this order. A pair stands where the first of its two tabs would stand alone. */
+export function stripOf(shown: Shown): readonly (TabKey | Pair)[] {
+  const drawn = new Set<Pair>();
+  return tabKeys(shown).flatMap((key): (TabKey | Pair)[] => {
+    const pair = pairOf(shown, key);
+    if (!pair) return [key];
+    if (drawn.has(pair)) return [];
+    drawn.add(pair);
+    return [pair];
+  });
+}
+
+/** The tab that Layout pairs with a single tab. It never takes a tab out of another pair. */
+export function partnerOf(shown: Shown, key: TabKey): TabKey | undefined {
+  const alone = tabKeys(shown).filter((each) => !pairOf(shown, each));
+  const place = alone.findIndex((each) => sameTab(each, key));
+  if (place < 0) return undefined;
+  if (!("board" in key)) {
+    const boards = shown.tabs.filter(({ game }) =>
+      alone.some((each) => sameTab(each, { board: game })),
+    );
+    const related = boards.find(({ game, fromDocument }) =>
+      "document" in key
+        ? fromDocument === key.document
+        : sameTab(shown.awayFrom?.[0], { board: game }),
+    );
+    const board = related ?? boards.at(-1);
+    if (board) return { board: board.game };
+  }
+  return alone[place + 1] ?? alone[place - 1];
+}
+
+/** The board of the pair in view that gives its half to a game that opens in front. */
+function boardGivingWay(shown: Shown, origin?: number) {
+  const pair = activePair(shown);
+  const boards = pair
+    ? [pair.left, pair.right].flatMap((key) =>
+        "board" in key ? [key.board] : [],
+      )
+    : [];
+  return (
+    boards.find((game) => game === origin) ??
+    boards.find((game) => game === shown.shownTab) ??
+    (boards.length === 1 ? boards[0] : undefined)
+  );
+}
 
 export function tabOrigin(
   shown: Shown,
   change: Extract<Change, { type: "openTab" }>,
 ) {
   return (
-    change.replace ??
-    change.origin ??
-    shown.shownTab ??
-    (shown.split ? shown.awayFrom : undefined)
+    change.replace ?? change.origin ?? shown.shownTab ?? boardGivingWay(shown)
   );
 }
 
@@ -164,67 +274,12 @@ function withChangedTab(
   };
 }
 
-export function sectionTab({ shownTab, documentPath, page, section }: Shown) {
-  return shownTab === undefined && documentPath === undefined ? page : section;
-}
-
-export function activeSplit({ split, shownTab, documentPath }: Shown) {
-  const active = shownTab ?? documentPath ?? sectionKey;
-  return split?.some((key) => key === active) ? split : undefined;
-}
-
-/** Dropping one half on the other swaps the pair. A page always needs a board beside it. */
-export function splitFor(
-  shown: Shown,
-  key: TabKey,
-  side: 0 | 1,
-): Split | undefined {
-  const split = activeSplit(shown);
-  const opposite = split
-    ? split[side === 0 ? 1 : 0]
-    : (shown.shownTab ?? shown.documentPath ?? sectionKey);
-  const other =
-    opposite !== key &&
-    (typeof key === "number" || typeof opposite === "number")
-      ? opposite
-      : split?.[side];
-  if (typeof other === "number" && other !== key)
-    return side === 0 ? [key, other] : [other, key];
-  if (
-    typeof key === "number" &&
-    other !== undefined &&
-    typeof other !== "number"
-  )
-    return side === 0 ? [key, other] : [other, key];
-  const board =
-    (key === sectionKey
-      ? shown.tabs.find((tab) => tab.game === shown.awayFrom)?.game
-      : undefined) ?? shown.tabs.find((tab) => tab.game !== key)?.game;
-  if (board !== undefined) return side === 0 ? [key, board] : [board, key];
-  const document = shown.documents?.at(-1);
-  if (document && typeof key === "number")
-    return side === 0 ? [key, document.path] : [document.path, key];
-  if (typeof key === "number" && shown.section)
-    return side === 0 ? [key, sectionKey] : [sectionKey, key];
-  return undefined;
-}
-
-function selectTab(shown: Shown, game: number | undefined): Shown {
-  const { split } = shown;
-  const previous = shown.shownTab ?? shown.awayFrom;
-  if (game !== undefined && split && !split.some((key) => key === game)) {
-    const replaceLeft =
-      typeof split[1] !== "number" ||
-      (typeof split[0] === "number" && previous === split[0]);
-    shown = {
-      ...shown,
-      split: replaceLeft ? [game, split[1]] : [split[0], game],
-    };
-  }
-  return {
+/** Moves the focus and nothing else. Without a key the start page shows. */
+function focusOn(shown: Shown, key: TabKey | undefined): Shown {
+  const game = key && "board" in key ? key.board : undefined;
+  const left: Shown = {
     ...shown,
     shownTab: game,
-    awayFrom: game === undefined ? previous : undefined,
     tabs: shown.tabs.map((tab) =>
       tab.game === shown.shownTab &&
       tab.game !== game &&
@@ -233,6 +288,133 @@ function selectTab(shown: Shown, game: number | undefined): Shown {
         : tab,
     ),
   };
+  if (key && "board" in key) return { ...left, awayFrom: undefined };
+  if (key && "document" in key) {
+    const document = shown.documents?.find((d) => d.path === key.document);
+    if (!document) return shown;
+    return {
+      ...left,
+      documentPath: document.path,
+      shownPage: undefined,
+      page: document.page,
+      awayFrom: undefined,
+    };
+  }
+  const tab = key && shown.pages?.find(({ id }) => id === key.page);
+  if (key && !tab) return shown;
+  const before = focusOf(shown);
+  return {
+    ...left,
+    documentPath: undefined,
+    shownPage: tab?.id,
+    page: tab?.page ?? "Home",
+    awayFrom: !tab
+      ? undefined
+      : [
+          ...(before && !sameTab(before, key) ? [before] : []),
+          ...(shown.awayFrom ?? []).filter(
+            (each) => !sameTab(each, key) && !sameTab(each, before),
+          ),
+        ],
+  };
+}
+
+/** The pair of a tab ends and both of its tabs stay open. */
+function apart(shown: Shown, key: TabKey): Shown {
+  const pairs = shown.pairs?.filter((pair) => pair !== pairOf(shown, key));
+  return { ...shown, pairs: pairs?.length ? pairs : undefined };
+}
+
+/** A tab that leaves the strip leaves its pair, and the other half stays open on its own. */
+function withoutTab(shown: Shown, key: TabKey): Shown {
+  return {
+    ...apart(shown, key),
+    awayFrom: shown.awayFrom?.filter((each) => !sameTab(each, key)),
+  };
+}
+
+function otherHalf(shown: Shown, key: TabKey) {
+  const pair = pairOf(shown, key);
+  return pair && (sameTab(pair.left, key) ? pair.right : pair.left);
+}
+
+/**
+ * Puts `key` on one side of the window that shows `beside` and gives it the focus. In a full
+ * pair it takes the place of the tab on that side, which stays open on its own. A preview
+ * that becomes a half stays.
+ */
+function place(shown: Shown, key: TabKey, beside: TabKey, side: 0 | 1): Shown {
+  const target = pairOf(shown, beside);
+  const stays = target
+    ? side === 0
+      ? target.right
+      : target.left
+    : sameTab(key, beside)
+      ? undefined
+      : beside;
+  if (!stays) return shown;
+  const other = sameTab(stays, key) ? otherHalf(shown, key) : stays;
+  if (!other) return shown;
+  const pair = {
+    left: side === 0 ? key : other,
+    right: side === 0 ? other : key,
+    share: target?.share ?? 50,
+  };
+  if (
+    target &&
+    sameTab(target.left, pair.left) &&
+    sameTab(target.right, pair.right)
+  )
+    return sameTab(focusOf(shown), key) ? shown : focusOn(shown, key);
+  const own = pairOf(shown, key);
+  const rest = (shown.pairs ?? []).filter(
+    (each) => each !== own || each === target,
+  );
+  const { preview } = shown;
+  const kept =
+    preview !== undefined &&
+    [key, other].some((half) => sameTab(half, { page: preview }));
+  return focusOn(
+    {
+      ...shown,
+      pairs: target
+        ? rest.map((each) => (each === target ? pair : each))
+        : [...rest, pair],
+      preview: kept ? undefined : preview,
+    },
+    key,
+  );
+}
+
+/** A tab placed in the window where it stands alone goes beside the tab that Layout would give it. */
+function placeInView(
+  shown: Shown,
+  key: TabKey,
+  beside: TabKey,
+  side: 0 | 1,
+): Shown {
+  const alone = sameTab(key, beside) && !pairOf(shown, key);
+  const partner = alone ? partnerOf(shown, key) : beside;
+  return partner ? place(shown, key, partner, side) : shown;
+}
+
+/** A window without a tab shows the start page, so a tab placed beside it makes Files a tab. */
+function withTarget(shown: Shown, beside: TabKey | undefined): [Shown, TabKey] {
+  const target = beside ?? focusOf(shown);
+  if (target) return [shown, target];
+  const page = { id: nextPage(shown), page: "Home" } as const;
+  return [
+    { ...shown, startPage: page.id, pages: [...(shown.pages ?? []), page] },
+    { page: page.id },
+  ];
+}
+
+function nextPage({ pages = [] }: Shown) {
+  return Math.max(0, ...pages.map(({ id }) => id)) + 1;
+}
+
+function isOpen(shown: Shown, key: TabKey) {
+  return tabKeys(shown).some((each) => sameTab(each, key));
 }
 
 /** A tab asks only while it is open and its game has changes. */
@@ -308,18 +490,17 @@ export function apply(shown: Shown, change: Change): Shown {
         };
       }
       const origin = shown.tabs.find((tab) => tab.game === change.origin);
-      const selected =
+      const background =
         change.background ||
         (change.fromDocument !== undefined &&
           (shown.shownTab !== undefined ||
             change.fromDocument !== shown.documentPath)) ||
         (change.origin !== undefined &&
-          (change.origin !== shown.shownTab || origin?.gameData !== "closed"))
-          ? shown
-          : selectTab(shown, change.game);
+          (change.origin !== shown.shownTab || origin?.gameData !== "closed"));
+      const key = { board: change.game };
       // Rust answers a game of a file that is open already with that open game.
-      if (selected.tabs.some((tab) => tab.game === change.game))
-        return selected;
+      if (shown.tabs.some((tab) => tab.game === change.game))
+        return background ? shown : focusOn(shown, key);
       const opened = {
         ...newTab(change),
         ...(change.fresh && { fresh: true }),
@@ -331,20 +512,38 @@ export function apply(shown: Shown, change: Change): Shown {
             ? origin.fromDocument
             : shown.tabs.find((t) => t.game === change.replace)?.fromDocument),
       };
-      if (change.replace !== undefined) {
-        return {
-          ...selected,
-          tabs: selected.tabs.map((tab) =>
-            tab.game === change.replace
-              ? { ...opened, bottomSide: tab.bottomSide }
-              : tab,
-          ),
-        };
-      }
-      return {
-        ...selected,
-        tabs: [...selected.tabs, opened],
+      // The new game stands where the board it replaces stood, also as a half of a pair.
+      const gives =
+        change.replace ??
+        (background ? undefined : boardGivingWay(shown, change.origin));
+      const takes = (each: TabKey) =>
+        gives !== undefined && sameTab(each, { board: gives }) ? key : each;
+      const next: Shown = {
+        ...shown,
+        tabs:
+          change.replace === undefined
+            ? [...shown.tabs, opened]
+            : shown.tabs.map((tab) =>
+                tab.game === change.replace
+                  ? {
+                      ...opened,
+                      bottomSide: tab.bottomSide,
+                      ...(tab.repertoireHints && { repertoireHints: true }),
+                    }
+                  : tab,
+              ),
+        pairs: shown.pairs?.map((pair) => ({
+          ...pair,
+          left: takes(pair.left),
+          right: takes(pair.right),
+        })),
+        ...(change.replace !== undefined && {
+          awayFrom: shown.awayFrom?.map(takes),
+          shownTab:
+            shown.shownTab === change.replace ? change.game : shown.shownTab,
+        }),
       };
+      return background ? next : focusOn(next, key);
     }
     case "setPanel":
       return withChangedTab(shown, change.game, (tab) => ({
@@ -357,68 +556,74 @@ export function apply(shown: Shown, change: Change): Shown {
           }),
       }));
     case "showTab":
-      return selectTab(shown, change.game);
+      return focusOn(shown, { board: change.game });
+    case "showPageTab":
+      return focusOn(shown, { page: change.id });
     case "toggleSplit": {
-      const pair = activeSplit(shown);
-      if (pair)
-        return {
-          ...shown,
-          split: undefined,
-          awayFrom:
-            pair.some((key) => key === sectionKey) &&
-            shown.shownTab === undefined
-              ? pair.find((key) => typeof key === "number")
-              : undefined,
-        };
-      const { tabs, shownTab } = shown;
-      if (shownTab === undefined) {
-        if (shown.documentPath === undefined)
-          return apply(shown, { type: "placeSection", side: 0 });
-        const board =
-          tabs.find((tab) => tab.fromDocument === shown.documentPath) ??
-          tabs.at(-1);
-        if (!board) return shown;
-        return { ...shown, split: [shown.documentPath, board.game] };
-      }
-      const index = tabs.findIndex(({ game }) => game === shownTab);
-      const next = tabs[index + 1] ?? tabs[index - 1];
-      if (!next) return { ...shown, split: splitFor(shown, shownTab, 1) };
+      const focus = focusOf(shown);
+      if (!focus) return shown;
+      if (pairOf(shown, focus)) return apart(shown, focus);
+      const partner = partnerOf(shown, focus);
+      if (!partner) return shown;
+      const order = tabKeys(shown);
+      const first = order.find(
+        (key) => sameTab(key, focus) || sameTab(key, partner),
+      );
+      return place(shown, focus, partner, sameTab(first, focus) ? 0 : 1);
+    }
+    case "placeTab": {
+      if (!isOpen(shown, change.key)) return shown;
+      const [prepared, beside] = withTarget(shown, change.beside);
+      const put = change.beside ? place : placeInView;
+      const next = put(prepared, change.key, beside, change.side);
+      return next === prepared ? shown : next;
+    }
+    case "placePage": {
+      const [prepared, beside] = withTarget(shown, change.beside);
+      const { pages = [], preview } = prepared;
+      const target = pairOf(prepared, beside);
+      const inWindow = target ? [target.left, target.right] : [beside];
+      const existing =
+        pages.find(
+          ({ id, page }) =>
+            page === change.page &&
+            inWindow.some((key) => sameTab(key, { page: id })),
+        ) ??
+        pages.find(
+          ({ id, page }) =>
+            page === change.page &&
+            (id === preview || !pairOf(prepared, { page: id })),
+        );
+      const tab = existing ?? { id: nextPage(prepared), page: change.page };
+      const put = change.beside ? place : placeInView;
+      const next = put(
+        existing ? prepared : { ...prepared, pages: [...pages, tab] },
+        { page: tab.id },
+        beside,
+        change.side,
+      );
+      return next === prepared ? shown : next;
+    }
+    case "swapSides":
       return {
         ...shown,
-        split: tabs[index + 1] ? [shownTab, next.game] : [next.game, shownTab],
+        pairs: shown.pairs?.map((pair) =>
+          pair === pairOf(shown, change.key)
+            ? { left: pair.right, right: pair.left, share: pair.share }
+            : pair,
+        ),
       };
-    }
-    case "placeSection": {
-      const section = sectionTab(shown);
-      const split = splitFor(shown, sectionKey, change.side);
-      if (!section || !split) return shown;
-      return selectTab(
-        { ...shown, split, section, page: section, documentPath: undefined },
-        undefined,
-      );
-    }
-    case "placeTab":
-    case "placeDocument": {
-      const key = change.type === "placeTab" ? change.game : change.path;
-      const split = splitFor(shown, key, change.side);
-      if (!split) return shown;
-      if (typeof key === "number") {
-        if (!shown.tabs.some((tab) => tab.game === key)) return shown;
-        return {
-          ...selectTab(shown, key),
-          split,
-          ...(split.some((item) => item === sectionKey) && {
-            section: shown.page,
-          }),
-        };
-      }
-      const document = shown.documents?.find((item) => item.path === key);
-      if (!document) return shown;
-      return selectTab(
-        { ...shown, split, page: document.page, documentPath: key },
-        undefined,
-      );
-    }
+    case "separate":
+      return apart(shown, change.key);
+    case "resizePair":
+      return {
+        ...shown,
+        pairs: shown.pairs?.map((pair) =>
+          pair === pairOf(shown, change.key)
+            ? { ...pair, share: Math.max(25, Math.min(75, change.share)) }
+            : pair,
+        ),
+      };
     case "setGameData":
       return withChangedTab(shown, change.game, (tab) => ({
         ...tab,
@@ -428,6 +633,11 @@ export function apply(shown: Shown, change: Change): Shown {
       return withChangedTab(shown, change.game, (tab) => ({
         ...tab,
         bottomSide: tab.bottomSide === "white" ? "black" : "white",
+      }));
+    case "toggleRepertoireHints":
+      return withChangedTab(shown, change.game, (tab) => ({
+        ...tab,
+        repertoireHints: !tab.repertoireHints,
       }));
     case "drawPicture":
       if (change.from !== undefined) {
@@ -487,40 +697,28 @@ export function apply(shown: Shown, change: Change): Shown {
     case "keepTab":
       return withoutQuestionOf(shown, shown.asksToClose);
     case "closeTab": {
+      const key = { board: change.game };
       const place = shown.tabs.findIndex((tab) => tab.game === change.game);
-      const tabAtRight = shown.tabs[place + 1];
-      const tabAtLeft = shown.tabs[place - 1];
-      const other = shown.split?.some((key) => key === change.game)
-        ? shown.split.find((game) => game !== change.game)
-        : undefined;
-      const origin =
-        shown.shownTab === change.game && typeof other !== "number"
-          ? shown.documents?.find(
-              (d) =>
-                d.path ===
-                (typeof other === "string"
-                  ? other
-                  : shown.tabs[place]?.fromDocument),
-            )
-          : undefined;
-      return {
-        ...withoutQuestionOf(shown, change.game),
-        ...(origin && { page: origin.page, documentPath: origin.path }),
-        split: other === undefined ? shown.split : undefined,
-        awayFrom:
-          other === undefined && shown.awayFrom !== change.game
-            ? shown.awayFrom
-            : undefined,
-        tabs: shown.tabs.filter((tab) => tab.game !== change.game),
-        shownTab:
-          shown.shownTab === change.game
-            ? origin || other === sectionKey
-              ? undefined
-              : typeof other === "number"
-                ? other
-                : (tabAtRight ?? tabAtLeft)?.game
-            : shown.shownTab,
-      };
+      const remaining = withoutTab(
+        {
+          ...withoutQuestionOf(shown, change.game),
+          tabs: shown.tabs.filter((tab) => tab.game !== change.game),
+        },
+        key,
+      );
+      if (shown.shownTab !== change.game) return remaining;
+      const source = shown.documents?.find(
+        (d) => d.path === shown.tabs[place]?.fromDocument,
+      );
+      const neighbour = shown.tabs[place + 1] ?? shown.tabs[place - 1];
+      const next =
+        otherHalf(shown, key) ??
+        (source && { document: source.path }) ??
+        (neighbour && { board: neighbour.game });
+      // Without another board the document or page behind the boards shows again.
+      return next
+        ? focusOn(remaining, next)
+        : { ...remaining, shownTab: undefined };
     }
     case "openDocument": {
       const current = shown.documents ?? [];
@@ -529,56 +727,109 @@ export function apply(shown: Shown, change: Change): Shown {
         ? current.map((d) => (d.path === document.path ? document : d))
         : [...current, document];
       if (change.background) return { ...shown, documents };
-      const { split } = shown;
-      return selectTab(
-        {
-          ...shown,
-          split:
-            split &&
-            typeof split[0] !== "number" &&
-            typeof split[1] === "number"
-              ? [document.path, split[1]]
-              : split &&
-                  typeof split[1] !== "number" &&
-                  typeof split[0] === "number"
-                ? [split[0], document.path]
-                : split,
-          documents,
-          page: document.page,
-          documentPath: document.path,
-        },
-        undefined,
-      );
+      return focusOn({ ...shown, documents }, { document: document.path });
     }
     case "closeDocument": {
-      const documents = (shown.documents ?? []).filter(
-        (d) => d.path !== change.path,
-      );
-      const paired = shown.split?.some((key) => key === change.path);
-      const board = paired
-        ? shown.split?.find((key) => typeof key === "number")
-        : undefined;
-      const remaining = paired
-        ? { ...shown, documents, split: undefined, awayFrom: undefined }
-        : { ...shown, documents };
-      if (shown.documentPath !== change.path) return remaining;
-      return {
-        ...remaining,
-        page: shown.section ?? "Home",
-        documentPath: undefined,
-        shownTab: shown.shownTab ?? board,
-      };
-    }
-    case "showPage":
-      return selectTab(
+      const key = { document: change.path };
+      const remaining = withoutTab(
         {
           ...shown,
-          page: change.page,
-          section: change.page,
-          documentPath: undefined,
+          documents: (shown.documents ?? []).filter(
+            (d) => d.path !== change.path,
+          ),
         },
-        undefined,
+        key,
       );
+      if (shown.documentPath !== change.path) return remaining;
+      const preview = shown.pages?.find(
+        ({ id }) => id === (shown.preview ?? shown.startPage),
+      );
+      const behind = {
+        ...remaining,
+        documentPath: undefined,
+        shownPage: preview?.id,
+        page: preview?.page ?? "Home",
+      };
+      const partner = otherHalf(shown, key);
+      return shown.shownTab === undefined && partner
+        ? focusOn(behind, partner)
+        : behind;
+    }
+    case "showPage": {
+      const { pages = [], preview } = shown;
+      const focus = focusOf(shown);
+      if (!focus && change.page === "Home") return shown;
+      const pair = activePair(shown);
+      const inView = [focus, pair?.left, pair?.right]
+        .map((key) =>
+          pages.find(
+            ({ id, page }) =>
+              page === change.page && sameTab(key, { page: id }),
+          ),
+        )
+        .find((tab) => tab !== undefined);
+      const kept = pages.find(
+        ({ id, page }) =>
+          page === change.page &&
+          id !== preview &&
+          !pairOf(shown, { page: id }),
+      );
+      const tab = inView ??
+        kept ?? { id: preview ?? nextPage(shown), page: change.page };
+      if (tab === inView || tab === kept)
+        return focusOn(shown, { page: tab.id });
+      return focusOn(
+        {
+          ...shown,
+          pages:
+            preview === undefined
+              ? [...pages, tab]
+              : pages.map((each) => (each.id === preview ? tab : each)),
+          preview: tab.id,
+          startPage:
+            shown.startPage ?? (change.page === "Home" ? tab.id : undefined),
+        },
+        { page: tab.id },
+      );
+    }
+    case "openPage":
+      return {
+        ...shown,
+        pages: [
+          ...(shown.pages ?? []),
+          { id: nextPage(shown), page: change.page },
+        ],
+      };
+    case "keepPage":
+      return shown.preview === change.id
+        ? { ...shown, preview: undefined }
+        : shown;
+    case "closePage": {
+      const key = { page: change.id };
+      const pages = shown.pages?.filter(({ id }) => id !== change.id);
+      const shows = shown.shownPage === change.id;
+      const remaining = withoutTab(
+        {
+          ...shown,
+          pages: pages?.length ? pages : undefined,
+          startPage:
+            shown.startPage === change.id ? undefined : shown.startPage,
+          preview: shown.preview === change.id ? undefined : shown.preview,
+          ...(shows && { shownPage: undefined, page: "Home" as const }),
+        },
+        key,
+      );
+      return shows && shown.shownTab === undefined
+        ? focusOn(
+            remaining,
+            otherHalf(shown, key) ??
+              remaining.awayFrom?.[0] ??
+              (remaining.startPage === undefined
+                ? undefined
+                : { page: remaining.startPage }),
+          )
+        : remaining;
+    }
   }
 }
 

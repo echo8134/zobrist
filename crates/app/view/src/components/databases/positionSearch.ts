@@ -14,6 +14,8 @@ import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuer
 import type { ExplorerAnswer } from "../../generated/ExplorerAnswer";
 import type { ExplorerDatabase } from "../../generated/ExplorerDatabase";
 import type { ExplorerQuery } from "../../generated/ExplorerQuery";
+import type { RepertoireHints } from "../../generated/RepertoireHints";
+import type { RepertoireQuery } from "../../generated/RepertoireQuery";
 import { ask, errorText } from "../../ipc";
 
 const searches = new WeakMap<object, ReturnType<typeof newSearch>>();
@@ -424,6 +426,15 @@ function newSearch() {
       explorer = source;
       cloud = undefined;
       for (const notify of listeners) notify();
+    },
+    repertoire(query: RepertoireQuery, show: (hints: RepertoireHints) => void) {
+      return enqueue<RepertoireHints>(
+        async () => ({
+          answer: await ask({ type: "RepertoireMoves", ...query }),
+        }),
+        (answer) =>
+          show("moves" in answer ? answer : { moves: [], unavailable: true }),
+      );
     },
     checkLine(
       query: DatabaseLineQuery,

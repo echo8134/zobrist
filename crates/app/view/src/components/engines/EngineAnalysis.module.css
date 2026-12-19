@@ -1,63 +1,3 @@
-.sources {
-  position: relative;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.cloudBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--analysis-branch-gap) var(--analysis-label-gap);
-  padding: var(--tile-head-padding) var(--tile-text-margin);
-  color: var(--analysis-muted);
-  font-size: var(--analysis-subtitle-size);
-}
-
-.cloudBar span {
-  flex: 1 1 9em;
-}
-
-.cloudBar b {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--position-button-gap);
-  color: var(--text-color);
-  font-size: var(--text-size);
-}
-
-.cloudBar button {
-  display: inline-flex;
-  gap: var(--position-button-gap);
-  align-items: center;
-  border: none;
-  border-radius: var(--button-corner-radius);
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-weight: var(--analysis-heading-weight);
-  padding: var(--move-padding);
-  min-height: var(--move-line-height);
-  cursor: pointer;
-}
-
-.cloudBar button:enabled:hover {
-  background: var(--analysis-tint);
-}
-
-.cloudBar > button:disabled {
-  color: var(--analysis-muted);
-  cursor: wait;
-}
-
-.cloudBar svg {
-  width: var(--icon-button-icon-size);
-  height: var(--icon-button-icon-size);
-}
-
 .panel {
   --accent: var(--analysis-accent, #246854);
   flex: none;
@@ -91,7 +31,7 @@
   background: var(--accent);
 }
 
-.panel small {
+.panel header small {
   grid-row: 2;
   grid-column: 1 / -1;
   font-size: inherit;
@@ -109,6 +49,11 @@
 
 .lineControls button {
   width: var(--move-line-height);
+}
+
+.lineControls button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--analysis-tint);
 }
 
 .panel header > button,
@@ -136,9 +81,18 @@
   font-weight: var(--top-bar-name-weight);
 }
 
+.stored svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+}
+
 .panel header > button svg {
   width: var(--game-data-name-size);
   height: var(--game-data-name-size);
+  fill: currentColor;
+}
+
+.lineControls button[aria-pressed="true"] svg {
   fill: currentColor;
 }
 
@@ -151,7 +105,7 @@
 .panel li {
   display: grid;
   grid-template-columns: var(--list-number-width) minmax(0, 1fr) max-content;
-  align-items: baseline;
+  align-items: center;
   column-gap: var(--position-button-gap);
   min-height: var(--move-line-height);
   line-height: var(--move-line-height);
@@ -211,25 +165,14 @@
   margin: var(--tile-head-padding) var(--tile-text-margin) 0;
 }
 
-.panel.cloud {
-  flex: none;
-  max-height: 55%;
-  overflow: auto;
-  border-top: 1px solid var(--analysis-line);
-}
-
-.panel.cloud:first-child {
-  max-height: 65%;
-}
-.cloud:first-child .cloudBar:first-child {
-  padding-right: var(--tile-corner-room);
-}
-.cloudBar .lineControls button {
-  justify-content: center;
-}
-.cloudBar .lineControls button:disabled {
-  color: var(--dim-icon-button-color);
-  cursor: default;
+.stored {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--position-button-gap);
+  color: var(--file-line-color);
+  font-size: var(--analysis-subtitle-size);
+  vertical-align: middle;
+  line-height: normal;
 }
 
 /* In a tile the header is the head of the tile, and the lines take the rest and scroll. */
@@ -266,38 +209,7 @@
   }
 }
 
-/* In a short engine tile scroll both sources together so neither loses its rows. */
-@container tile (max-height: 250px) {
-  .panel:has(+ .cloud ol),
-  .panel:has(+ .cloud [role="status"]),
-  .cloud + .panel {
-    flex: 1 0 auto;
-  }
-
-  .panel:not(.cloud) ol {
-    flex: auto;
-    min-height: var(--move-line-height);
-  }
-
-  .panel.cloud:first-child,
-  .panel.cloud {
-    max-height: none;
-    overflow: visible;
-  }
-
-  .panel.cloud ol {
-    flex: none;
-  }
-
-  .cloudBar:first-child {
-    padding-right: var(--tile-corner-room);
-    position: sticky;
-    top: 0;
-    background: var(--background-color);
-  }
-}
-
-@container tile (min-width: 540px) {
+@container tile (min-width: 440px) {
   .panel header {
     grid-template-columns: minmax(0, max-content) max-content minmax(
         max-content,
@@ -305,9 +217,10 @@
       ) max-content;
   }
 
-  .panel small {
+  .panel header small {
     grid-row: 1;
     grid-column: 2;
+    font-size: var(--analysis-subtitle-size);
   }
 
   .lineControls {
@@ -328,7 +241,7 @@
     justify-self: start;
   }
 
-  .panel small {
+  .panel header small {
     grid-row: 3;
   }
 }

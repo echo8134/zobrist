@@ -11,8 +11,10 @@ import type { CloudSearchAnswer } from "./CloudSearchAnswer";
 import type { CollectionCard } from "./CollectionCard";
 import type { CollectionEntry } from "./CollectionEntry";
 import type { CollectionFile } from "./CollectionFile";
+import type { CollectionTag } from "./CollectionTag";
 import type { DatabaseComparisonAnswer } from "./DatabaseComparisonAnswer";
 import type { DatabaseEntry } from "./DatabaseEntry";
+import type { DatabaseImport } from "./DatabaseImport";
 import type { DatabaseLineAnswer } from "./DatabaseLineAnswer";
 import type { DatabaseMember } from "./DatabaseMember";
 import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
@@ -26,6 +28,7 @@ import type { GamePicture } from "./GamePicture";
 import type { GameRow } from "./GameRow";
 import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
+import type { LichessStudy } from "./LichessStudy";
 import type { OpenGameAnswer } from "./OpenGameAnswer";
 import type { OpenGameLinkAnswer } from "./OpenGameLinkAnswer";
 import type { OpenedGame } from "./OpenedGame";
@@ -35,6 +38,7 @@ import type { PositionChange } from "./PositionChange";
 import type { PositionDraft } from "./PositionDraft";
 import type { PreviewFrame } from "./PreviewFrame";
 import type { ReleaseCheck } from "./ReleaseCheck";
+import type { RepertoireHints } from "./RepertoireHints";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
 import type { TablebaseAnswer } from "./TablebaseAnswer";
 import type { VariationAnswer } from "./VariationAnswer";
@@ -47,7 +51,15 @@ export type Response = { "type": "LibraryCards",
 /**
  * Personal collection settings.
  */
-cards: { [key in string]: CollectionCard }, } | { "type": "SaveCollectionCard", 
+cards: { [key in string]: CollectionCard }, 
+/**
+ * The player's tags, by name.
+ */
+tags: Array<CollectionTag>, } | { "type": "EditCollectionTags", 
+/**
+ * Every tag that a collection has, by name.
+ */
+tags: Array<CollectionTag>, } | { "type": "SaveCollectionCard", 
 /**
  * Personal collection settings after the edit.
  */
@@ -111,7 +123,19 @@ row: ZobristRow, } | { "type": "LichessAccount",
 /**
  * The row shown on User.
  */
-row: LichessRow, } | { "type": "LookupExplorer", 
+row: LichessRow, } | { "type": "LichessStudyAccount", 
+/**
+ * Display name of the linked player.
+ */
+name: string | null, 
+/**
+ * The browser sign-in is still in progress.
+ */
+pending: boolean, } | { "type": "ListLichessStudies", 
+/**
+ * Available studies in the order returned by Lichess.
+ */
+studies: Array<LichessStudy>, } | { "type": "ImportLichessStudy" } & DatabaseImport | { "type": "LookupExplorer", 
 /**
  * The continuations at this position or a reason for refusal.
  */
@@ -147,7 +171,23 @@ file: string,
 /**
  * A history warning after a successful append.
  */
-warning: string | null, } | { "type": "Version", 
+warning: string | null, } | { "type": "ImportLichessGames", 
+/**
+ * Games added after the games the collection already had.
+ */
+added: number, 
+/**
+ * Games the collection already had, known by their Lichess ID.
+ */
+skipped: number, 
+/**
+ * Games that zobrist could not read completely, such as a chess variant.
+ */
+leftOut: number, 
+/**
+ * The collection of the account. It exists once a game was added.
+ */
+path: string, } | { "type": "Version", 
 /**
  * The version of this crate.
  */
@@ -359,27 +399,7 @@ entries: Array<DatabaseEntry>,
 /**
  * The verified number of games in the database.
  */
-games: number, } | { "type": "ImportDatabase", 
-/**
- * The registered collections after the import.
- */
-entries: Array<DatabaseEntry>, 
-/**
- * Where the new collection was saved.
- */
-path: string, 
-/**
- * Number of games written, including games with recoverable problems.
- */
-games: number, 
-/**
- * Total number of problems in the source.
- */
-problems: number, 
-/**
- * The first diagnostic in source order, when present.
- */
-firstProblem: string | null, } | { "type": "ImportChessBase", 
+games: number, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
 /**
  * The registered collections after the import.
  */
@@ -479,4 +499,4 @@ answer: SaveGameAnswer | null, } | { "type": "AppendDatabaseGame",
 /**
  * Absent when the game is no longer open.
  */
-answer: SaveGameAnswer | null, };
+answer: SaveGameAnswer | null, } | { "type": "RepertoireMoves" } & RepertoireHints;

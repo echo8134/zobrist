@@ -1,13 +1,18 @@
 //! Personal library labels, saved game filters and nondestructive collection operations.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shakmaty::{Color, EnPassantMode, Position, fen::Fen};
 use ts_rs::TS;
-use zobrist_store::{PendingWrite, compose_collection};
+use zobrist_store::{Database, PendingWrite, compose_collection};
+
+use crate::ipc::local_library::LibraryFolder;
 
 use super::{
     CatalogEdit, DatabaseGameQuery, Response, RunningWrite, database_error, file_name,
@@ -42,6 +47,308 @@ pub struct CollectionCard {
 
 type Cards = BTreeMap<PathBuf, CollectionCard>;
 
+/// A label of the player's own. One definition decides for all of its collections
+/// whether they appear in My games.
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionTag {
+    name: String,
+    show_in_my_games: bool,
+    collections: BTreeSet<PathBuf>,
+}
+
+/// One change to the player's tags.
+#[derive(Deserialize, TS)]
+pub enum TagEdit {
+    /// Define a tag together with its first collections.
+    Create(CollectionTag),
+    /// Give an existing tag to a collection, or take it away.
+    Assign {
+        /// The exact name of the tag.
+        name: String,
+        /// A registered collection.
+        path: PathBuf,
+        /// Whether the collection has the tag afterwards.
+        assigned: bool,
+    },
+    /// Choose whether the collections of a tag appear in My games.
+    Show {
+        /// The exact name of the tag.
+        name: String,
+        /// Whether My games lists the collections of the tag.
+        shown: bool,
+    },
+}
+
+fn tags(directory: &Path) -> io::Result<Vec<CollectionTag>> {
+    read_list(
+        &directory.join("tags.json"),
+        "collection tags",
+        "Keep the original file and restore your collection settings from a backup.",
+        |bytes| Ok(serde_json::from_slice(bytes)?),
+    )
+}
+
+pub(super) fn edit_tags(directory: &Path, edit: TagEdit) -> io::Result<Response> {
+    let _lock = lock_collection(directory, "databases.lock")?;
+    let registered = paths(&directory.join("databases.json"))?;
+    let listed = |path: &PathBuf| {
+        if registered.contains(path) {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "This collection is no longer listed in Files.",
+            ))
+        }
+    };
+    let mut tags = tags(directory)?;
+    let missing = || io::Error::other("This tag no longer exists.");
+    match edit {
+        TagEdit::Create(mut tag) => {
+            let name = std::mem::take(&mut tag.name);
+            name.trim().clone_into(&mut tag.name);
+            if tag.name.is_empty()
+                || tag.name.chars().count() > 64
+                || tag.name.chars().any(char::is_control)
+            {
+                return Err(io::Error::other("Give the tag a short single-line name."));
+            }
+            let folded = tag.name.to_lowercase();
+            if let Some(existing) = tags.iter().find(|tag| tag.name.to_lowercase() == folded) {
+                return Err(io::Error::other(format!(
+                    "A tag named “{}” already exists. Assign that tag instead.",
+                    existing.name
+                )));
+            }
+            if tag.collections.is_empty() {
+                return Err(io::Error::other("Choose a collection for the tag."));
+            }
+            tag.collections.iter().try_for_each(listed)?;
+            tags.push(tag);
+            tags.sort_by_cached_key(|tag| tag.name.to_lowercase());
+        }
+        TagEdit::Assign {
+            name,
+            path,
+            assigned,
+        } => {
+            let tag = tags
+                .iter_mut()
+                .find(|tag| tag.name == name)
+                .ok_or_else(missing)?;
+            if assigned {
+                listed(&path)?;
+                tag.collections.insert(path);
+            } else {
+                tag.collections.remove(&path);
+            }
+            // A tag lives as long as a collection has it, so no list of unused tags builds up.
+            tags.retain(|tag| !tag.collections.is_empty());
+        }
+        TagEdit::Show { name, shown } => {
+            tags.iter_mut()
+                .find(|tag| tag.name == name)
+                .ok_or_else(missing)?
+                .show_in_my_games = shown;
+        }
+    }
+    publish_collection(&directory.join("tags.json"), &tags)?;
+    Ok(Response::EditCollectionTags { tags })
+}
+
+#[derive(Deserialize, Serialize)]
+struct LichessCollection {
+    path: PathBuf,
+    identity: [u64; 2],
+    games: u64,
+    digest: [u8; 32],
+    registering: bool,
+}
+
+// An ordinary board save replaces the file but preserves every existing game in order.
+// Copying another database over this file can preserve its number but change its games.
+fn game_prefix(database: &mut Database, games: u64) -> io::Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    let mut bytes = Vec::new();
+    let mut records = database.games().map_err(database_error)?;
+    for _ in 0..games {
+        let game = records
+            .next()
+            .ok_or(io::ErrorKind::UnexpectedEof)?
+            .map_err(database_error)?;
+        bytes.clear();
+        zobrist_core::pgn::write_game(&game, &mut bytes)?;
+        digest.update(bytes.len().to_le_bytes());
+        digest.update(&bytes);
+    }
+    Ok(digest.finalize().into())
+}
+
+impl LichessCollection {
+    fn prepared(path: &Path, staged: &Path, registering: bool) -> io::Result<Self> {
+        let mut database = Database::open(staged).map_err(database_error)?;
+        let games = database.game_count();
+        Ok(Self {
+            path: path.to_owned(),
+            identity: database.file_identity()?,
+            games,
+            digest: game_prefix(&mut database, games)?,
+            registering,
+        })
+    }
+
+    fn current(&self) -> io::Result<Option<[u64; 2]>> {
+        let mut database = match Database::open(&self.path).map_err(database_error) {
+            Ok(database) => database,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let identity = database.file_identity()?;
+        if self.games == 0
+            || database.game_count() < self.games
+            || (identity != self.identity
+                && (self.registering || database.game_count() == self.games))
+            || game_prefix(&mut database, self.games)? != self.digest
+        {
+            return Ok(None);
+        }
+        Ok(Some(identity))
+    }
+
+    fn register(&self, directory: &Path, registered: &mut BTreeSet<PathBuf>) -> io::Result<()> {
+        let mut cards = read(directory)?;
+        cards
+            .entry(self.path.clone())
+            .or_insert(CollectionCard {
+                title: String::new(),
+                role: CollectionRole::MyGames,
+                favorite: false,
+                searches: Vec::new(),
+            })
+            .role = CollectionRole::MyGames;
+        publish_collection(&directory.join("library.json"), &cards)?;
+        if registered.insert(self.path.clone()) {
+            publish_collection(&directory.join("databases.json"), registered)?;
+        }
+        Ok(())
+    }
+}
+
+/// Adds the new public games of one Lichess account to the collection that belongs to it.
+/// The first game creates the collection and lists it in Files as My games. A later import
+/// requires the same games in the same order. Only an interrupted first registration
+/// can be completed without a matching entry in Files.
+pub(in crate::ipc) fn import_lichess_games(
+    directory: &Path,
+    account: &str,
+    username: &str,
+    (from, to): (&str, &str),
+    write: &Arc<PendingWrite>,
+) -> io::Result<Response> {
+    let batch = zobrist_online::player_games_for_import(username, from, to, write)
+        .map_err(io::Error::other)?;
+    // Files can remove a registration while the export is in flight.
+    let _lock = lock_collection(directory, "databases.lock")?;
+    let catalog = directory.join("databases.json");
+    let owned_file = directory.join("lichess-collections.json");
+    let mut owned: BTreeMap<String, LichessCollection> = read_list(
+        &owned_file,
+        "the list of Lichess collections",
+        "Keep the original file and restore it from a backup.",
+        |bytes| Ok(serde_json::from_slice(bytes)?),
+    )?;
+    let known = owned.remove(account);
+    let mut registered = paths(&catalog)?;
+    let expected = known
+        .as_ref()
+        .filter(|entry| registered.contains(&entry.path) || entry.registering)
+        .map(LichessCollection::current)
+        .transpose()?
+        .flatten();
+    let (collection, registering) = if let Some(entry) =
+        known.as_ref().filter(|_| expected.is_some())
+    {
+        (entry.path.clone(), entry.registering)
+    } else {
+        let folder = if let Some(folder) = LibraryFolder::Databases.destination(directory) {
+            folder
+        } else {
+            let folder = directory.join("Databases");
+            fs::create_dir_all(&folder)?;
+            folder
+        };
+        let free = (1..100)
+            .map(|number| match number {
+                1 => folder.join(format!("Lichess {username}.zobrist")),
+                _ => folder.join(format!("Lichess {username} {number}.zobrist")),
+            })
+            .find(|path| {
+                let own = known.as_ref().is_some_and(|entry| entry.path == *path);
+                (!registered.contains(path) || own)
+                    && !owned.values().any(|entry| entry.path == *path)
+                    && matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
+            })
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "No free file name for the Lichess collection in {}. Move old files named “Lichess {username}” away.",
+                    folder.display()
+                ))
+            })?;
+        (free, true)
+    };
+    let report = match batch {
+        Some(batch) => batch.add_new_to_database(
+            &collection,
+            expected,
+            zobrist_online::lichess_game_id,
+            |prepared| {
+                owned.insert(
+                    account.to_owned(),
+                    LichessCollection::prepared(&collection, prepared, registering)?,
+                );
+                // A failed append must leave the previous proof usable.
+                if expected.is_none() {
+                    publish_collection(&owned_file, &owned)?;
+                }
+                Ok(())
+            },
+        )?,
+        None => zobrist_store::AddedGames::default(),
+    };
+    if report.added == 0
+        && let Some(entry) = known
+        && expected.is_some()
+        && entry.registering
+    {
+        owned.insert(account.to_owned(), entry);
+    }
+    if let Some(entry) = owned.get_mut(account) {
+        if entry.registering {
+            entry.register(directory, &mut registered).map_err(|error| {
+                let path = collection.display();
+                io::Error::new(error.kind(), format!(
+                    "The games were saved at {path}. Retry the import to complete registration. {error}"
+                ))
+            })?;
+            entry.registering = false;
+        }
+        publish_collection(&owned_file, &owned)?;
+    }
+    Ok(Response::ImportLichessGames {
+        added: report.added,
+        skipped: report.skipped,
+        left_out: report.left_out,
+        path: collection,
+    })
+}
+
 pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Cards> {
     read_list(
         &directory.join("library.json"),
@@ -54,6 +361,7 @@ pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Cards> {
 pub(super) fn list(directory: &Path) -> io::Result<Response> {
     Ok(Response::LibraryCards {
         cards: read(directory)?,
+        tags: tags(directory)?,
     })
 }
 
@@ -87,6 +395,7 @@ pub(super) fn save(
             "This collection is no longer listed in Files.",
         ));
     }
+    tags(directory)?;
     let mut cards = read(directory)?;
     cards.insert(path, card);
     publish_collection(&directory.join("library.json"), &cards)?;
@@ -233,5 +542,99 @@ mod tests {
         assert_eq!(paths(&directory.join("databases.json"))?.len(), 1);
         super::super::open_files::forget(&path);
         fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn one_tag_definition_serves_every_collection_and_leaves_the_cards_alone() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-tags-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let club = directory.join("Club.zobrist");
+        let online = directory.join("Online.zobrist");
+        let removed = directory.join("Removed.zobrist");
+        publish_collection(&directory.join("databases.json"), &json!([club, online]))?;
+        let old = json!({ (club.to_string_lossy()): {"title":"Club nights","role":"MyGames","favorite":true,"searches":[]} });
+        publish_collection(&directory.join("library.json"), &old)?;
+        let cards = fs::read(directory.join("library.json"))?;
+        fs::write(directory.join("tags.json"), b"{")?;
+        let refuse: DatabaseRequest = serde_json::from_value(json!({
+            "type":"SaveCollectionCard","path":club,
+            "card":{"title":"","role":"General","favorite":true,"searches":[]}
+        }))?;
+        assert!(refuse.apply(&directory, None).is_err());
+        assert_eq!(fs::read(directory.join("library.json"))?, cards);
+        fs::remove_file(directory.join("tags.json"))?;
+        let ask = |request| -> io::Result<serde_json::Value> {
+            let request: DatabaseRequest = serde_json::from_value(request)?;
+            Ok(serde_json::to_value(request.apply(&directory, None)?)?)
+        };
+        let edit = |edit| ask(json!({"type":"EditCollectionTags","edit":edit}));
+        let refusal = |edit| edit_text(ask(json!({"type":"EditCollectionTags","edit":edit})));
+        let create = |name: &str, shown: bool, path: &Path| json!({"Create":{"name":name,"showInMyGames":shown,"collections":[path]}});
+
+        let before = ask(json!({"type":"LibraryCards"}))?;
+        assert_eq!(before["tags"], json!([]));
+        assert_eq!(before["cards"], old);
+
+        assert_eq!(
+            edit(create(" My Blitz Games ", false, &club))?["tags"],
+            json!([{"name":"My Blitz Games","showInMyGames":false,"collections":[club]}])
+        );
+        assert_eq!(
+            refusal(create("my blitz games", true, &online)),
+            "A tag named “My Blitz Games” already exists. Assign that tag instead."
+        );
+        for name in ["", "  ", "two\nlines", &"x".repeat(65)] {
+            assert_eq!(
+                refusal(create(name, false, &club)),
+                "Give the tag a short single-line name."
+            );
+        }
+        assert_eq!(
+            refusal(create("Elsewhere", false, &removed)),
+            "This collection is no longer listed in Files."
+        );
+        assert_eq!(
+            refusal(json!({"Assign":{"name":"My Blitz Games","path":removed,"assigned":true}})),
+            "This collection is no longer listed in Files."
+        );
+        edit(json!({"Assign":{"name":"My Blitz Games","path":online,"assigned":true}}))?;
+        edit(create("My Rapid Games", true, &online))?;
+        assert_eq!(
+            edit(json!({"Show":{"name":"My Blitz Games","shown":true}}))?["tags"],
+            json!([
+                {"name":"My Blitz Games","showInMyGames":true,"collections":[club, online]},
+                {"name":"My Rapid Games","showInMyGames":true,"collections":[online]}
+            ])
+        );
+        assert_eq!(
+            edit(json!({"Show":{"name":"My Blitz Games","shown":false}}))?["tags"][0]["showInMyGames"],
+            false
+        );
+
+        let reopened = ask(json!({"type":"LibraryCards"}))?;
+        assert_eq!(
+            reopened["tags"],
+            json!([
+                {"name":"My Blitz Games","showInMyGames":false,"collections":[club, online]},
+                {"name":"My Rapid Games","showInMyGames":true,"collections":[online]}
+            ])
+        );
+        assert_eq!(reopened["cards"], old);
+
+        edit(json!({"Assign":{"name":"My Blitz Games","path":club,"assigned":false}}))?;
+        assert_eq!(
+            edit(json!({"Assign":{"name":"My Blitz Games","path":online,"assigned":false}}))?["tags"],
+            json!([{"name":"My Rapid Games","showInMyGames":true,"collections":[online]}])
+        );
+        assert_eq!(
+            refusal(json!({"Show":{"name":"My Blitz Games","shown":true}})),
+            "This tag no longer exists."
+        );
+        assert_eq!(fs::read(directory.join("library.json"))?, cards);
+        fs::remove_dir_all(directory)
+    }
+
+    fn edit_text(answer: io::Result<serde_json::Value>) -> String {
+        answer.map_or_else(|error| error.to_string(), |answer| answer.to_string())
     }
 }

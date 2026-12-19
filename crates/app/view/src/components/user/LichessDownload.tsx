@@ -1,8 +1,9 @@
 import { useState, useSyncExternalStore } from "react";
+import { DateRange, reversedDates } from "../../controls/DateRange";
 import { ask, errorText } from "../../ipc";
 import styles from "./UserPage.module.css";
 
-const { nameForm, dateRange, actions, refusal } = styles;
+const { nameForm, actions, refusal } = styles;
 
 type Download = { name: string; busy: boolean; message: string };
 
@@ -70,7 +71,7 @@ export function LichessDownload({
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const job = useSyncExternalStore(subscribe, () => current);
-  const reversed = from !== "" && to !== "" && from > to;
+  const reversed = reversedDates(from, to);
   const disabled = writing || !from || !to || reversed || job?.busy;
   return (
     <form
@@ -81,28 +82,15 @@ export function LichessDownload({
         if (!disabled) void download(name, from, to, onGamesWritten);
       }}
     >
-      <div className={dateRange}>
-        <label>
-          From
-          <input
-            type="date"
-            required
-            value={from}
-            disabled={job?.busy}
-            onChange={(event) => setFrom(event.target.value)}
-          />
-        </label>
-        <label>
-          To
-          <input
-            type="date"
-            required
-            value={to}
-            disabled={job?.busy}
-            onChange={(event) => setTo(event.target.value)}
-          />
-        </label>
-      </div>
+      <DateRange
+        from={from}
+        to={to}
+        disabled={!!job?.busy}
+        onChange={(start, end) => {
+          setFrom(start);
+          setTo(end);
+        }}
+      />
       <div className={actions}>
         <button type="submit" disabled={disabled}>
           Download games

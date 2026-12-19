@@ -22,7 +22,10 @@ export function ask<Asked extends Request>(
   });
   // A reader blocked on input may outlive its permission to publish. Release the
   // sender and the close check only once Rust has revoked that permission.
-  if (request.type === "ImportDatabase") {
+  if (
+    request.type === "ImportDatabase" ||
+    request.type === "ImportLichessStudy"
+  ) {
     const { destination } = request;
     let cancel = () => {};
     const stopped = new Promise<never>((_, reject) => {
@@ -48,8 +51,11 @@ export function ask<Asked extends Request>(
     request.type === "CheckEngineUpdates" ||
     request.type === "LookupTablebase" ||
     request.type === "LookupExplorer" ||
+    request.type === "LichessStudyAccount" ||
+    request.type === "ListLichessStudies" ||
     request.type === "PreviewDatabaseGame" ||
     request.type === "CheckDatabaseLine" ||
+    request.type === "RepertoireMoves" ||
     request.type === "SearchDatabasePosition" ||
     request.type === "CompareDatabasePosition" ||
     request.type === "ConnectCloud" ||
@@ -60,10 +66,12 @@ export function ask<Asked extends Request>(
   if (
     request.type === "ComposeDatabase" ||
     request.type === "ImportDatabase" ||
+    request.type === "ImportLichessStudy" ||
     request.type === "ImportChessBase" ||
     (request.type === "EngineInventory" &&
       request.action.type === "Download") ||
-    request.type === "DownloadLichessGames"
+    request.type === "DownloadLichessGames" ||
+    request.type === "ImportLichessGames"
   ) {
     const pending = answer.finally(() => longRequests.delete(pending));
     longRequests.add(pending);

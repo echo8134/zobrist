@@ -13,13 +13,14 @@ enum Task {
     Pgn(PathBuf),
     Import,
     Download,
+    LichessImport,
     EngineDownload,
 }
 
 impl Task {
     fn close_message(&self) -> &'static str {
         match self {
-            Self::Download | Self::EngineDownload => {
+            Self::Download | Self::LichessImport | Self::EngineDownload => {
                 "A download is still running. zobrist closes when it finishes. Close again to stop it and quit."
             }
             Self::Pgn(_) | Self::Import => {
@@ -102,37 +103,35 @@ impl SharedGames {
             .unwrap_or_else(PoisonError::into_inner)
             .running
             .iter()
-            .any(|(task, write)| matches!(task, Task::Download) && write.strong_count() > 0)
+            .any(|(task, write)| {
+                matches!(task, Task::Download | Task::LichessImport) && write.strong_count() > 0
+            })
         {
             return Err(io::Error::other("Wait for the download to finish."));
         }
-        let kind = if let DesktopRequest::Databases(DatabaseRequest::ImportDatabase {
-            destination,
-            ..
-        }) = request
-        {
-            Task::Pgn(destination.clone())
-        } else if matches!(
-            request,
+        let kind = match request {
+            DesktopRequest::Databases(DatabaseRequest::ImportDatabase { destination, .. })
+            | DesktopRequest::Account(AccountRequest::ImportLichessStudy { destination, .. }) => {
+                Task::Pgn(destination.clone())
+            }
             DesktopRequest::Databases(
                 DatabaseRequest::ImportChessBase { .. } | DatabaseRequest::ComposeDatabase { .. },
-            )
-        ) {
-            Task::Import
-        } else if matches!(
-            request,
-            DesktopRequest::Account(AccountRequest::DownloadLichessGames { .. })
-        ) {
-            Task::Download
-        } else if matches!(
-            request,
+            ) => Task::Import,
+            DesktopRequest::Account(AccountRequest::ImportLichessGames { .. }) => {
+                Task::LichessImport
+            }
+            DesktopRequest::Account(AccountRequest::DownloadLichessGames { .. }) => Task::Download,
             DesktopRequest::Collection(super::CollectionRequest::EngineInventory {
-                action: super::EngineAction::Download { .. }
-            })
-        ) {
-            Task::EngineDownload
-        } else {
-            return Ok(None);
+                action: super::EngineAction::Download { .. },
+            }) => Task::EngineDownload,
+            DesktopRequest::Editor(_)
+            | DesktopRequest::Session(_)
+            | DesktopRequest::Analysis(_)
+            | DesktopRequest::Collection(_)
+            | DesktopRequest::Account(_)
+            | DesktopRequest::Appearance(_)
+            | DesktopRequest::Databases(_)
+            | DesktopRequest::Cloud(_) => return Ok(None),
         };
         let mut tasks = self
             .long_tasks
@@ -142,6 +141,14 @@ impl SharedGames {
             return Err(io::ErrorKind::Interrupted.into());
         }
         tasks.running.retain(|(_, write)| write.strong_count() > 0);
+        if matches!(kind, Task::LichessImport)
+            && tasks
+                .running
+                .iter()
+                .any(|(task, _)| matches!(task, Task::LichessImport))
+        {
+            return Err(io::Error::other("A Lichess import is already running."));
+        }
         if matches!(kind, Task::EngineDownload)
             && tasks
                 .running

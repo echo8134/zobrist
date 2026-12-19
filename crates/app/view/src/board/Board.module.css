@@ -13,6 +13,16 @@
   isolation: isolate;
 }
 
+.repertoireHint {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 2px var(--board-hint),
+    inset 0 0 10px 2px var(--board-hint-glow);
+}
+
 [data-board-palette="azure"] {
   --light-square: var(--board-azure-light);
   --dark-square: var(--board-azure-dark);

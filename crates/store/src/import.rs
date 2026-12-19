@@ -153,27 +153,12 @@ pub fn import_pgn_for_task<T>(
     member: Option<(&str, u32)>,
     destination: &Path,
     task: &PendingWrite,
-    mut diagnostics: impl FnMut(Option<String>) -> io::Result<()>,
+    diagnostics: impl FnMut(Option<String>) -> io::Result<()>,
     before_publication: impl FnOnce() -> T,
 ) -> Result<(PgnReport, T), ImportError> {
     let file = File::open(source).map_err(ImportError::Read)?;
-    let mut writer =
-        DatabaseWriter::create_for_task(destination, task).map_err(ImportError::Create)?;
-    let mut report = PgnReport::default();
-    let collect = |entry| {
-        task.check().map_err(ImportError::Create)?;
-        let diagnostic = report.count(&entry);
-        if diagnostic.is_some() || report.games == 1 || report.games.is_multiple_of(256) {
-            task.record_pgn_progress(&report, diagnostic.as_deref());
-        }
-        if let Some(line) = diagnostic {
-            diagnostics(Some(line)).map_err(ImportError::Create)?;
-        }
-        if let Entry::Game { game, .. } = entry {
-            writer.push(&game).map_err(ImportError::Create)?;
-        }
-        Ok(())
-    };
+    let mut import = StagedPgn::new(destination, task, diagnostics)?;
+    let collect = |entry| import.push(&entry);
     let extension = source.extension().unwrap_or_default();
     if extension.eq_ignore_ascii_case("zip") {
         let mut archive = ZipArchive::new(BufReader::new(file))
@@ -238,12 +223,103 @@ pub fn import_pgn_for_task<T>(
     } else {
         read_pgn_entries(file, ImportError::Read, collect)?;
     }
-    task.record_pgn_progress(&report, None);
-    diagnostics(None).map_err(ImportError::Create)?;
-    let prepared = writer
-        .finish_for_task(task, before_publication)
-        .map_err(ImportError::Create)?;
-    Ok((report, prepared))
+    import.finish(before_publication)
+}
+
+/// Import an in-memory PGN export. Require at least one complete, tagged game and
+/// reject the whole export if a game is damaged or uses unsupported rules.
+pub fn import_pgn_export_for_task<T>(
+    bytes: &[u8],
+    destination: &Path,
+    task: &PendingWrite,
+    before_publication: impl FnOnce() -> T,
+) -> Result<(PgnReport, T), ImportError> {
+    let invalid = |number: u64| {
+        ImportError::Read(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Game {number} is missing, incomplete or unsupported."),
+        ))
+    };
+    let mut import = StagedPgn::new(destination, task, |_| Ok(()))?;
+    let mut result = Ok(());
+    let read = pgn::read_complete_games(bytes, |entry| {
+        if result.is_ok() {
+            result = match &entry {
+                Entry::Game {
+                    game,
+                    problem: None,
+                    range: Some(_),
+                } if !game.tags().is_empty()
+                    && matches!(
+                        game.tag("Variant"),
+                        None | Some("Standard" | "From Position" | "Chess960")
+                    ) =>
+                {
+                    import.push(&entry)
+                }
+                Entry::Game { .. } | Entry::StrayText { .. } => {
+                    Err(invalid(import.report.games + 1))
+                }
+            };
+        }
+    });
+    result?;
+    if read.is_err() || import.report.games == 0 {
+        return Err(invalid(import.report.games + 1));
+    }
+    import.finish(before_publication)
+}
+
+struct StagedPgn<'a, F> {
+    writer: DatabaseWriter,
+    report: PgnReport,
+    task: &'a PendingWrite,
+    diagnostics: F,
+}
+
+impl<'a, F: FnMut(Option<String>) -> io::Result<()>> StagedPgn<'a, F> {
+    fn new(
+        destination: &Path,
+        task: &'a PendingWrite,
+        diagnostics: F,
+    ) -> Result<Self, ImportError> {
+        Ok(Self {
+            writer: DatabaseWriter::create_for_task(destination, task)
+                .map_err(ImportError::Create)?,
+            report: PgnReport::default(),
+            task,
+            diagnostics,
+        })
+    }
+
+    fn push(&mut self, entry: &Entry) -> Result<(), ImportError> {
+        self.task.check().map_err(ImportError::Create)?;
+        let diagnostic = self.report.count(entry);
+        if diagnostic.is_some() || self.report.games == 1 || self.report.games.is_multiple_of(256) {
+            self.task
+                .record_pgn_progress(&self.report, diagnostic.as_deref());
+        }
+        if diagnostic.is_some() {
+            (self.diagnostics)(diagnostic).map_err(ImportError::Create)?;
+        }
+        if let Entry::Game { game, .. } = entry {
+            self.writer.push(game).map_err(ImportError::Create)?;
+        }
+        Ok(())
+    }
+
+    fn finish<T>(
+        mut self,
+        before_publication: impl FnOnce() -> T,
+    ) -> Result<(PgnReport, T), ImportError> {
+        self.task.record_pgn_progress(&self.report, None);
+        (self.diagnostics)(None).map_err(ImportError::Create)?;
+        let prepared = self
+            .writer
+            .finish_for_task(self.task, before_publication)
+            .map_err(ImportError::Create)?;
+        Ok((self.report, prepared))
+    }
 }
 
 /// Full names and checksums of the PGNs available for import, in archive order.

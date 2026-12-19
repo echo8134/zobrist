@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { expect } from "@wdio/globals";
-import { play } from "./board";
+import { expectMove, play } from "./board";
 import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
 import {
@@ -226,6 +226,63 @@ describe("games in a collection", () => {
       },
       { PATH: `${directory}:${PATH}`, LOCATIONS: log },
     );
+  });
+
+  it("lists the assigned repertoire and lights up only the matching destination while dragging", async () => {
+    await onCollection(async (app) => {
+      await allCollections(app);
+      await app.$("aria/Manage Browse.zobrist").click();
+      await app.$('[role="menu"]').$("aria/Use as").click();
+      await app
+        .$('[role="menu"][aria-label="Use as"]')
+        .$("aria/White repertoire")
+        .click();
+      await expect(
+        app.$('section[aria-label="White repertoire"]'),
+      ).toBeDisplayed();
+      await app.$("nav").$("aria/Opening repertoire").click();
+      const page = app.$('main[data-section="Opening repertoire"]');
+      await page
+        .$('section[aria-label="White repertoire"]')
+        .$("aria/Browse.zobrist")
+        .click();
+      await expectSelectedCollection(app, browse);
+      await app.$("header").$("aria/New board").click();
+      const toggle = app.$('button[aria-label="Repertoire hints"]');
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      const hint = () => app.$("[data-repertoire-hint]");
+      await expect(hint()).not.toExist();
+      const points = await app.execute(`
+        const board = document.querySelector("main[data-game] cg-board").getBoundingClientRect();
+        return [2, 3, 4].map(rank => [
+          screenX + Math.floor(board.x + 4.5 * board.width / 8),
+          screenY + Math.floor(board.y + (8.5 - rank) * board.height / 8)
+        ].join(" ")).join(",");
+      `);
+      const [start, other, target] = String(points)
+        .split(",")
+        .map((point) => point.split(" "));
+      if (!start || !other || !target) throw new Error("Missing board squares");
+      nativePointer("move", ...start, "press", "1");
+      try {
+        nativePointer("move", ...target);
+        await expect(hint()).toBeDisplayed();
+        await expect(hint()).toHaveAttribute("data-repertoire-hint", "e4");
+        nativePointer("move", ...other);
+        await expect(hint()).not.toExist();
+        nativePointer("move", ...target);
+        await expect(hint()).toBeDisplayed();
+        await expect(hint()).toHaveAttribute("data-repertoire-hint", "e4");
+      } finally {
+        nativePointer("release", "1");
+      }
+      await expectMove(app, "e4");
+      await expect(hint()).not.toExist();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    });
   });
 
   it("finds a collection by its role and restores its saved filters and sort after quitting", async function () {
@@ -495,6 +552,7 @@ describe("games in a collection", () => {
         "Engine options",
         "Compare",
         "Database options",
+        "Repertoire hints",
       ]);
       await tools.click();
       const menu = app.$('[role="menu"][aria-label="Database options"]');

@@ -13,7 +13,7 @@ use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{MainLine, Move};
 use zobrist_store::{Database, GameColumn, GameQuery, pgn_year};
 
-use super::database_collection::{database_error, open_comparison, open_database};
+use super::database_collection::{database_error, open_comparison, open_database, open_source};
 use super::{
     FirstStep, GameFileRefusal, GamePicture, GameRow, GameSource, Games, MoveSquares, OpenGame,
     OpenGameAnswer, Promotion, Response,
@@ -240,6 +240,58 @@ fn search_position(
             }
         }
     })
+}
+
+/// The displayed position and the collections assigned to the side to move.
+#[derive(Clone, Deserialize, TS)]
+pub struct RepertoireQuery {
+    game: usize,
+    revision: usize,
+    paths: Vec<PathBuf>,
+}
+
+/// Distinct square pairs. An unavailable source leaves matches from other sources intact.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, TS)]
+pub struct RepertoireHints {
+    moves: Vec<MoveSquares>,
+    unavailable: bool,
+}
+
+impl RepertoireQuery {
+    pub(super) fn search(self, games: &Games) -> FirstStep {
+        search_position(
+            games,
+            self.game,
+            self.revision,
+            None,
+            move |position| {
+                let mut hints = RepertoireHints::default();
+                for (rank, path) in self.paths.iter().enumerate() {
+                    let source = open_source(path, rank).and_then(|database| {
+                        database.repertoire_moves(position).map_err(database_error)
+                    });
+                    let Ok(continuations) = source else {
+                        hints.unavailable = true;
+                        continue;
+                    };
+                    for played in continuations {
+                        if let Some(squares) = MoveSquares::from_move(played, position.turn())
+                            && !hints.moves.contains(&squares)
+                        {
+                            hints.moves.push(squares);
+                        }
+                    }
+                }
+                Ok(Response::RepertoireMoves(hints))
+            },
+            |_| {
+                Response::RepertoireMoves(RepertoireHints {
+                    moves: Vec::new(),
+                    unavailable: true,
+                })
+            },
+        )
+    }
 }
 
 impl DatabasePositionQuery {

@@ -4,6 +4,7 @@ mod account;
 mod cloud;
 mod explorer;
 mod player;
+mod studies;
 mod tablebase;
 
 pub use account::{
@@ -17,8 +18,9 @@ pub use explorer::{
 };
 pub use player::{
     PlayerExportError, download_player_games, download_player_games_for_task,
-    download_player_games_with_history,
+    download_player_games_with_history, lichess_game_id, player_games_for_import,
 };
+pub use studies::{RECONNECT_STUDIES, Study, download_study, list_studies};
 pub use tablebase::{
     TablebaseError, TablebaseMove, TablebaseOutcome, TablebaseResult, lookup_tablebase,
 };
@@ -46,7 +48,7 @@ static COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
 pub enum FetchError {
     /// The submitted link does not identify a public Lichess game.
     InvalidLink,
-    /// The site rejected the saved explorer grant.
+    /// The site rejected the saved grant.
     Unauthorized,
     /// The site returned HTTP 404.
     NotFound,
@@ -123,12 +125,16 @@ pub fn fetch_game(link: &str) -> Result<Game, FetchError> {
 }
 
 fn read_response(response: Response) -> Result<Vec<u8>, FetchError> {
+    read_bounded(response, MAX_RESPONSE_BYTES)
+}
+
+fn read_bounded(response: impl std::io::Read, limit: u64) -> Result<Vec<u8>, FetchError> {
     let mut bytes = Vec::new();
     let length = response
-        .take(MAX_RESPONSE_BYTES + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| FetchError::Unavailable)?;
-    if length as u64 > MAX_RESPONSE_BYTES {
+    if length as u64 > limit {
         return Err(FetchError::TooLarge);
     }
     Ok(bytes)
@@ -141,6 +147,7 @@ enum Endpoint<'a> {
     Cloud(&'a str),
     Explorer(ExplorerFilters, &'a str, &'a str),
     MasterGame(&'a str, &'a str),
+    Studies(&'a str, &'a str),
     Exchange(&'a [(&'a str, &'a str)]),
     Account(&'a str),
     Withdraw(&'a str),
@@ -191,6 +198,7 @@ fn request<T, E: From<FetchError>>(
         Endpoint::Tablebase(_) => "https://tablebase.lichess.org",
         Endpoint::Explorer(..) | Endpoint::MasterGame(..) => "https://explorer.lichess.org",
         Endpoint::Account(_)
+        | Endpoint::Studies(..)
         | Endpoint::Exchange(_)
         | Endpoint::Withdraw(_)
         | Endpoint::Cloud(_)
@@ -198,6 +206,9 @@ fn request<T, E: From<FetchError>>(
     })?;
     let request = match endpoint {
         Endpoint::Export(path) => client.get(format!("{host}{path}")),
+        Endpoint::Studies(path, token) => client
+            .get(format!("{host}/api/study/{path}"))
+            .bearer_auth(token),
         Endpoint::Cloud(fen) => client.get(
             Url::parse_with_params(
                 &format!("{host}/api/cloud-eval"),
@@ -244,7 +255,10 @@ fn check_status(
         StatusCode::NO_CONTENT if matches!(endpoint, Endpoint::Withdraw(_)) => Ok(()),
         StatusCode::OK if !matches!(endpoint, Endpoint::Withdraw(_)) => Ok(()),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-            if matches!(endpoint, Endpoint::Explorer(..) | Endpoint::MasterGame(..)) =>
+            if matches!(
+                endpoint,
+                Endpoint::Explorer(..) | Endpoint::MasterGame(..) | Endpoint::Studies(..)
+            ) =>
         {
             Err(FetchError::Unauthorized)
         }

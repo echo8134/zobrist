@@ -124,16 +124,6 @@ summary.row:focus-visible {
     calc(var(--user-row-inset) + var(--user-piece-size) + var(--user-row-gap));
 }
 
-.nameForm input {
-  width: 100%;
-  height: var(--field-height);
-  padding: var(--field-padding);
-  border: 1px solid var(--field-line-color);
-  border-radius: var(--field-corner-radius);
-  color: inherit;
-  font: inherit;
-}
-
 .actions {
   display: flex;
   gap: var(--user-row-gap);
@@ -164,15 +154,4 @@ summary.row:focus-visible {
 
 .refusal {
   color: var(--refusal-color);
-}
-
-.dateRange {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--user-row-gap);
-}
-
-.dateRange label {
-  display: grid;
-  gap: var(--game-data-name-gap);
 }

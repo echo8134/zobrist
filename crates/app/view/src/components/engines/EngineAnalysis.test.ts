@@ -1,3 +1,4 @@
+import { Cloud } from "lucide-react";
 import {
   createElement,
   type EffectCallback,
@@ -7,6 +8,7 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { FaceIdentity, PublishAnalysis, StartFaceTasks } from "../../component";
+import { Menu } from "../../controls/Menu";
 import type { EngineOffer } from "../../generated/EngineOffer";
 import type { Response } from "../../generated/Response";
 import {
@@ -111,7 +113,7 @@ test("the public catalog shows build choices and only one action for each review
   expect(page).toContain("GPU · CUDA 12");
   expect(page).toContain("Cloud engines");
   expect(page).not.toContain("Planned");
-  expect(page).toContain("Lichess Cloud");
+  expect(page).toContain("Lichess Engine");
   expect(page).toContain("Local engines");
   expect(page.indexOf("Public engines")).toBeLessThan(
     page.indexOf("Local engines"),
@@ -120,11 +122,11 @@ test("the public catalog shows build choices and only one action for each review
     page.indexOf("Cloud engines"),
   );
   const cloud = page.slice(page.indexOf("Cloud engines"));
-  expect(cloud).toContain("Lichess Cloud");
+  expect(cloud).toContain("Lichess Engine");
   expect(cloud).toContain(">Make default</button>");
-  expect(cloud).toContain('aria-label="About Lichess Cloud"');
+  expect(cloud).toContain('aria-label="About Lichess Engine"');
   expect(cloud).toContain("position (FEN)");
-  expect(cloud).not.toContain("Use Lichess Cloud by default");
+  expect(cloud).not.toContain("Use Lichess Engine by default");
   expect(page).toContain("local engine");
   expect(ask).not.toHaveBeenCalled();
   const pending = render([stockfish, leela], {
@@ -181,12 +183,53 @@ test("an empty tile offers both setup actions in place of a failed start", () =>
   expect(markup).not.toContain('aria-label="Start engine"');
 });
 
-test("the empty engine tile discloses the FEN recipient before lookup", () => {
+test("the empty engine tile has no dormant lookup controls", () => {
   const markup = stoppedTile([]);
-  expect(markup).toContain("Lichess Cloud");
-  expect(markup).toContain("Sends this position (FEN) to Lichess.");
+  expect(markup).not.toContain("Lichess");
+  expect(markup).not.toContain("Auto…");
   expect(ask).not.toHaveBeenCalled();
 });
+
+test.each([true, false])(
+  "the toolbar keeps its CPU icon with cloud default %s",
+  (preferred) => {
+    vi.mocked(useSyncExternalStore)
+      .mockReturnValueOnce({ entries: [], error: "" })
+      .mockReturnValueOnce(preferred);
+    const toolbar = renderToStaticMarkup(
+      createElement(EngineTools, { running: false, toggle: vi.fn() }),
+    );
+    expect(toolbar).toContain("lucide-cpu");
+    expect(toolbar).not.toContain("lucide-cloud");
+  },
+);
+
+test.each([true, false])(
+  "the Lichess icon follows its label when checked is %s",
+  (checked) => {
+    const markup = renderToStaticMarkup(
+      createElement(Menu, {
+        name: "Engine options",
+        entries: [
+          {
+            name: "Lichess Engine",
+            trailingIcon: Cloud,
+            checked,
+            disabled: false,
+            run: vi.fn(),
+          },
+        ],
+        placement: { titles: { current: null } },
+        onClose: vi.fn(),
+      }),
+    );
+    expect(markup).toContain("lucide-cloud");
+    expect(markup.indexOf(">Lichess Engine")).toBeGreaterThan(0);
+    expect(markup.indexOf(">Lichess Engine")).toBeLessThan(
+      markup.indexOf("lucide-cloud"),
+    );
+  },
+);
 
 test("a failed inventory lookup offers Retry and leaves the selection alone", () => {
   const markup = stoppedTile(undefined, "Cannot read the engine list.");
@@ -208,6 +251,9 @@ test("the stopped tile identifies the selected program and its settings", () => 
   expect(markup).toContain("local-uci</h2>");
   expect(markup).toContain('aria-label="Settings for local-uci"');
   expect(markup).toContain('aria-label="Start engine"');
+  expect(markup).toContain('aria-label="Show Lichess line"');
+  expect(markup).toContain('aria-pressed="false"');
+  expect(ask).not.toHaveBeenCalled();
 });
 
 test("the stopped tile uses the local default even when it is listed second", () => {
@@ -470,7 +516,9 @@ test("the main button can reopen the tile while the first inventory read is pend
   expect(ask).not.toHaveBeenCalled();
 });
 
-test("the preferred cloud publishes consent controls for this tile without starting the local default", () => {
+test("opening Lichess Engine explicitly starts analysis without a local default or a prompt", async () => {
+  vi.useFakeTimers();
+  ask.mockResolvedValue({ answer: { type: "Missing" } });
   const effects: EffectCallback[] = [];
   const publish = vi.fn();
   const tile = {};
@@ -478,7 +526,7 @@ test("the preferred cloud publishes consent controls for this tile without start
     effects.push(effect);
   });
   vi.mocked(useSyncExternalStore)
-    .mockReturnValueOnce({ entries: [engine], error: "" })
+    .mockReturnValueOnce({ entries: [], error: "" })
     .mockReturnValueOnce(true);
   const markup = renderToStaticMarkup(
     createElement(
@@ -497,18 +545,28 @@ test("the preferred cloud publishes consent controls for this tile without start
   );
   const cleanups = effects.map((effect) => effect());
   try {
-    expect(markup).toContain("Allow auto updates");
+    expect(markup).toContain("Lichess Engine");
+    expect(markup).toContain('aria-label="Stop engine"');
+    expect(markup).not.toContain("Allow auto updates");
+    expect(markup).not.toContain("Manual only");
+    expect(markup).not.toContain("Set up an engine");
     expect(publish).toHaveBeenCalledExactlyOnceWith(
       tile,
       expect.objectContaining({
-        current: false,
-        running: false,
-        start: expect.any(Function),
+        current: true,
+        running: true,
       }),
     );
     expect(ask).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(ask).toHaveBeenCalledExactlyOnceWith({
+      type: "LookupCloud",
+      game: 7,
+      revision: 10,
+    });
   } finally {
     for (const cleanup of cleanups) cleanup?.();
+    vi.useRealTimers();
   }
 });
 
@@ -538,7 +596,7 @@ test("Cloud is the only marked default while the second local engine remains the
 });
 
 test.each([false, true])(
-  "a pending local start owns Stop even when switching to Cloud (%s)",
+  "a pending local start stays local when switching to Lichess (%s)",
   async (cloud) => {
     const tile = {};
     const publish = vi.fn();
@@ -581,29 +639,21 @@ test.each([false, true])(
       );
       expect(publish).toHaveBeenLastCalledWith(
         tile,
-        expect.objectContaining({ current: true, running: true }),
+        expect.objectContaining({ current: !cloud, running: true }),
       );
-      const control = publish.mock.calls.at(-1)?.[1];
-      if (cloud) {
-        expect(markup).toContain("Allow auto updates");
-        control.stop();
-        expect(ask).toHaveBeenCalledTimes(2);
-        expect(ask).toHaveBeenLastCalledWith(
-          expect.objectContaining({
-            game: 7,
-            action: "Stop",
-            generation: ask.mock.calls[0]?.[0].generation,
-          }),
-        );
-      } else {
-        expect(control.stop).toBeUndefined();
-      }
+      expect(markup).toContain('aria-label="Show Lichess line"');
+      expect(markup).toContain('aria-pressed="false"');
+      expect(markup).not.toContain("Allow auto updates");
     } finally {
       await Promise.resolve();
     }
     expect(ask).toHaveBeenCalledTimes(2);
     expect(ask).toHaveBeenLastCalledWith(
-      expect.objectContaining({ action: "Stop" }),
+      expect.objectContaining({
+        game: 7,
+        action: "Stop",
+        generation: ask.mock.calls[0]?.[0].generation,
+      }),
     );
   },
 );

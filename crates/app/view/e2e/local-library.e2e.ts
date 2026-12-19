@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
+import { nativePointer } from "./native-pointer";
 
 describe("local library", () => {
   it("adds missing references once and imports only the confirmed connection", async () => {
@@ -74,9 +75,37 @@ describe("local library", () => {
         expect(existsSync(grant(nightly))).toBe(false);
         await panel.$("button=Review Lichess connection").click();
         await expect(panel).toHaveText(expect.stringContaining("Fixture"));
+        const user = await app.$("nav").$("aria/User").getElement();
+        const points = String(
+          await app.execute(
+            `
+          const r = arguments[0].getBoundingClientRect();
+          return [screenX+r.x+r.width/2,screenY+r.y+r.height/2,screenX+innerWidth*0.8,screenY+innerHeight/2].map(Math.floor).join(" ");
+        `,
+            user,
+          ),
+        ).split(" ");
+        try {
+          nativePointer(
+            "move",
+            ...points.slice(0, 2),
+            "press",
+            "1",
+            "move",
+            ...points.slice(2),
+          );
+          await expect(app.$("div=Place on right")).toBeDisplayed();
+        } finally {
+          nativePointer("release", "1");
+        }
+        const adjacent = app.$('main[data-section="User"]:not([hidden])');
+        await expect(adjacent.$("button=Connect")).toBeEnabled();
         await panel.$("button=Import connection").click();
         await expect(panel).toHaveText(
           expect.stringContaining("Connection imported."),
+        );
+        await expect(adjacent.$("summary")).toHaveText(
+          expect.stringContaining("Connected as Fixture"),
         );
       });
       await visitPage(work, "User", async (app) => {

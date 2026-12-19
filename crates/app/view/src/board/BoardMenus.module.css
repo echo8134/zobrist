@@ -11,19 +11,6 @@
   border-bottom: 1px solid var(--notation-tools-line-color);
 }
 
-.badge {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: var(--entry-icon-size);
-  height: var(--entry-icon-size);
-  margin-right: var(--tab-strip-gap);
-  border: 1px solid var(--analysis-line);
-  border-radius: var(--icon-button-corner-radius);
-  font-size: var(--analysis-subtitle-size);
-  font-weight: var(--analysis-heading-weight);
-}
-
 .group {
   position: relative;
 }

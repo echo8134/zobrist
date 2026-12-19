@@ -40,7 +40,7 @@ const currentEntries = () =>
     .map((button) => button.getComputedLabel());
 const heading = () => browser.$("main:not([hidden])").$("h1");
 
-const sectionTab = () =>
+const pageTab = () =>
   browser.$('header [role="tablist"] > :first-child [role="tab"]');
 const tabs = () =>
   browser.$$('header [role="tablist"] [role="tab"][data-board-tab]');
@@ -230,8 +230,9 @@ describe("the window", () => {
 
   it("opens with the top bar, the icon bar, and the Files page", async () => {
     await expect(browser.$("header > div:first-child")).toHaveText("zobrist");
-    await expect(sectionTab()).toHaveAttribute("aria-label", "Files");
-    await expect(sectionTab()).toHaveText("");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Files");
+    await expect(pageTab()).toHaveText("Files");
+    await expect(pageTab()).not.toHaveAttribute("data-preview");
     await expect(heading()).toHaveText("Files");
     const actions = browser.$(
       'main:not([hidden]) [role="toolbar"][aria-label="Files"]',
@@ -272,10 +273,10 @@ describe("the window", () => {
     ]);
     expect(await currentEntries()).toEqual(["Files"]);
     expect(await tabs().length).toBe(0);
-    await expect(sectionTab()).toHaveAttribute("aria-selected", "true");
-    expect(await sectionTab().getLocation("x")).toBe(208 + 8);
+    await expect(pageTab()).toHaveAttribute("aria-selected", "true");
+    expect(await pageTab().getLocation("x")).toBe(208 + 8);
     expect(await plusButton().getLocation("x")).toBe(
-      208 + 8 + (await sectionTab().getSize("width")) + 4,
+      208 + 8 + (await pageTab().getSize("width")) + 4,
     );
 
     expect(await screenshot("home")).toEqual({ width: 1280, height: 800 });
@@ -306,7 +307,7 @@ describe("the window", () => {
   it("returns from Events to Files and opens and dismisses the Files menu with the keyboard", async () => {
     await entry("Events").click();
     await expect(heading()).toHaveText("Events");
-    await expect(sectionTab()).toHaveAttribute("aria-label", "Events");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Events");
     await entry("Files").click();
     await expect(heading()).toHaveText("Files");
     expect(await currentEntries()).toEqual(["Files"]);
@@ -347,9 +348,10 @@ describe("the window", () => {
       await expect(heading()).toHaveText(name);
       expect(await currentEntries()).toEqual([name]);
 
-      await expect(sectionTab()).toHaveAttribute("aria-label", name);
-      await expect(sectionTab()).toHaveAttribute("title", name);
-      await expect(sectionTab()).toHaveAttribute("aria-selected", "true");
+      await expect(pageTab()).toHaveAttribute("aria-label", name);
+      await expect(pageTab()).toHaveText(name);
+      await expect(pageTab()).toHaveAttribute("title", `${name} · Preview`);
+      await expect(pageTab()).toHaveAttribute("aria-selected", "true");
       await expect(browser.$$('header [role="tab"]')).toBeElementsArrayOfSize(
         1,
       );
@@ -421,7 +423,7 @@ describe("the window", () => {
       await expect(lichess).toHaveAttribute("open");
       await expect(description).toBeDisplayed();
       await expect(description).toHaveText(
-        "Download public games. Dates are in UTC. Overlapping downloads can add the same game twice.",
+        "Download public games. Dates are in UTC. Overlapping downloads can add the same game twice. In Files, open My Lichess Studies to import a study.",
       );
       nativeKey("enter");
       await expect(lichess).not.toHaveAttribute("open");
@@ -445,8 +447,8 @@ describe("the window", () => {
     await toggle("Collapse the icon bar").click();
 
     await expect(browser.$("header > div:first-child")).toHaveText("");
-    await expect(sectionTab()).toHaveAttribute("aria-label", "Settings");
-    await expect(sectionTab()).toHaveText("");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Settings");
+    await expect(pageTab()).toHaveText("Settings");
     expect(
       await browser.$$("nav button").map((button) => button.getComputedLabel()),
     ).toEqual([
@@ -488,8 +490,8 @@ describe("the window", () => {
     await toggle("Open the icon bar").click();
 
     await expect(browser.$("header > div:first-child")).toHaveText("zobrist");
-    await expect(sectionTab()).toHaveAttribute("aria-label", "Events");
-    await expect(sectionTab()).toHaveText("");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Events");
+    await expect(pageTab()).toHaveText("Events");
     expect(await entryNamesAreDisplayed()).toEqual([
       true,
       true,
@@ -528,13 +530,13 @@ describe("the window", () => {
     ]);
     expect(await tab(1).getSize()).toEqual({ width: 160, height: 28 });
     expect(await tab(1).getLocation("x")).toBe(
-      208 + 8 + (await sectionTab().getSize("width")) + 4,
+      208 + 8 + (await pageTab().getSize("width")) + 4,
     );
     expect(await tab(2).getLocation("x")).toBe(
-      208 + 8 + (await sectionTab().getSize("width")) + 4 + 160 + 4,
+      208 + 8 + (await pageTab().getSize("width")) + 4 + 160 + 4,
     );
     expect(await plusButton().getLocation("x")).toBe(
-      208 + 8 + (await sectionTab().getSize("width")) + 4 + 2 * (160 + 4),
+      208 + 8 + (await pageTab().getSize("width")) + 4 + 2 * (160 + 4),
     );
 
     expect(await screenshot("tabs")).toEqual({ width: 1280, height: 800 });
@@ -704,7 +706,7 @@ describe("the window", () => {
     await toggle("Collapse the icon bar").click();
 
     expect(await tab(1).getLocation("x")).toBe(
-      48 + 8 + (await sectionTab().getSize("width")) + 4,
+      48 + 8 + (await pageTab().getSize("width")) + 4,
     );
     expect(await shown()).toEqual({
       headings: [],
@@ -745,7 +747,7 @@ describe("the window", () => {
       tabsAreSelected: [],
     });
     expect(await plusButton().getLocation("x")).toBe(
-      48 + 8 + (await sectionTab().getSize("width")) + 4,
+      48 + 8 + (await pageTab().getSize("width")) + 4,
     );
   });
 

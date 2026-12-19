@@ -16,7 +16,7 @@ vi.mock("react", async (original) => ({
   useEffect: (run: EffectCallback) => effects.push(run),
 }));
 
-test("Files waits for the first PGN list even when the database list is empty", async () => {
+function libraryPages() {
   const app = {
     openDocument: vi.fn(),
     closeDocument: vi.fn(),
@@ -26,11 +26,50 @@ test("Files waits for the first PGN list even when the database list is empty", 
     openOnBoard: vi.fn(),
     tell: vi.fn(),
   };
-  const pages = components.flatMap((component) =>
+  return components.flatMap((component) =>
     component.name === "Files" || component.name === "Databases"
       ? [{ component, app }]
       : [],
   );
+}
+
+test("only the focused PGN pane supplies the board's save target", () => {
+  const files = libraryPages().find(
+    ({ component }) => component.name === "Files",
+  );
+  if (!files) throw new Error("Missing Files page");
+  const render = (focused: boolean) =>
+    renderToStaticMarkup(
+      <PageArea
+        page="Files"
+        documentPath="/league.pgn"
+        column={1}
+        active
+        onActivate={focused ? undefined : vi.fn()}
+        tabs={[]}
+        change={vi.fn()}
+        pages={[
+          {
+            ...files,
+            component: {
+              ...files.component,
+              page: {
+                ...files.component.page,
+                view: ({ active }) => (
+                  <span>{active ? "Save here" : "Other pane"}</span>
+                ),
+              },
+            },
+          },
+        ]}
+      />,
+    );
+  expect(render(false)).toContain("Other pane");
+  expect(render(true)).toContain("Save here");
+});
+
+test("Files waits for the first PGN list even when the database list is empty", async () => {
+  const pages = libraryPages();
   const render = () =>
     renderToStaticMarkup(
       <PageArea page="Home" tabs={[]} change={vi.fn()} pages={pages} />,
@@ -41,7 +80,8 @@ test("Files waits for the first PGN list even when the database list is empty", 
   });
   ask.mockImplementation(async ({ type }) => {
     if (type === "ListDatabases") return { entries: [] };
-    if (type === "LibraryCards") return { cards: {} };
+    if (type === "LibraryCards") return { cards: {}, tags: [] };
+    if (type === "LichessStudyAccount") return { name: null, pending: false };
     if (type === "GetFileCollection") return { collection: await pending };
     throw new Error(type);
   });
@@ -57,4 +97,62 @@ test("Files waits for the first PGN list even when the database list is empty", 
   });
   await vi.waitFor(() => expect(render()).toContain("League.pgn"));
   expect(render()).toContain('aria-label="Open library folder"');
+});
+
+test("Opening repertoire lists assigned databases by color and uses their saved names", async () => {
+  const pages = libraryPages();
+  const render = () =>
+    renderToStaticMarkup(
+      <PageArea
+        page="Opening repertoire"
+        tabs={[]}
+        change={vi.fn()}
+        pages={pages}
+      />,
+    );
+  const load = async (cards: object) => {
+    ask.mockImplementation(async ({ type }) => {
+      if (type === "ListDatabases") {
+        return {
+          entries: ["Club", "London", "French"].map((name) => ({
+            path: `/${name}`,
+            name: `${name}.zobrist`,
+          })),
+        };
+      }
+      if (type === "LibraryCards")
+        return {
+          cards,
+          tags: [
+            {
+              name: "Blitz",
+              showInMyGames: true,
+              collections: ["/London", "/Club"],
+            },
+          ],
+        };
+      throw new Error(type);
+    });
+    effects.length = 0;
+    render();
+    for (const effect of effects) effect();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return render();
+  };
+  expect(await load({})).toContain("Use as");
+  expect(await load({ "/London": { role: "WhiteRepertoire" } })).toContain(
+    "Use as → Black repertoire",
+  );
+  const page = await load({
+    "/Club": { role: "MyGames" },
+    "/London": { role: "WhiteRepertoire", title: "Queen pawn" },
+    "/French": { role: "BlackRepertoire" },
+  });
+  expect(page).toMatch(
+    /White repertoire.*Queen pawn.*Black repertoire.*French/,
+  );
+  expect(page).not.toContain("Club");
+  expect(page).toContain("Blitz");
+  expect(page).not.toContain("Manage Queen pawn");
+  expect(page).not.toContain("Coming soon");
 });

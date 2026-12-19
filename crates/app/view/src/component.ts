@@ -5,6 +5,7 @@ import type { DatabaseGameTarget } from "./generated/DatabaseGameTarget";
 import type { DesktopRequest } from "./generated/DesktopRequest";
 import type { GameFile } from "./generated/GameFile";
 import type { GamePicture } from "./generated/GamePicture";
+import type { MoveSquares } from "./generated/MoveSquares";
 import type { Response } from "./generated/Response";
 import type { Side } from "./generated/Side";
 
@@ -34,6 +35,10 @@ export type Component = {
 /** A board keeps its identity when a tile closes or navigation replaces the picture. */
 export const BoardIdentity = createContext<object>({});
 
+/** Revisions of shared data that can change while another page stays visible. */
+export const AccountRevision = createContext(0);
+export const LibraryRevision = createContext(0);
+
 /** Each board keeps its own face identities across remounts and changes of focus. */
 export const FaceIdentity = createContext<object>({});
 
@@ -52,7 +57,6 @@ export const AnalysisTile = createContext(1);
 export type AnalysisControl = {
   running: boolean;
   current: boolean;
-  stop?: () => void;
   start: (() => void) | undefined;
 };
 export const PublishAnalysis = createContext<
@@ -69,6 +73,10 @@ export type DatabaseControls = {
 
 type Beside = {
   databaseTools?: (props: DatabaseControls) => ReactNode;
+  repertoireHints?: (props: {
+    game: Game;
+    onMoves: (moves: MoveSquares[]) => void;
+  }) => ReactNode;
   /** Board-level controls for the analysis running in this face. */
   analysisTools?: (props: {
     running: boolean;
@@ -123,13 +131,14 @@ export type FileListing = {
   ready: boolean;
   count: number;
   content: ReactNode;
+  online?: ReactNode;
   status?: ReactNode;
   picker?: ReactNode;
 };
 
 export type FileOptions = {
   fileFilter?: string;
-  fileKind?: FileKind;
+  fileKind?: FileKind | "Opening repertoire";
   renderFiles?: (listing: FileListing) => ReactNode;
 };
 
@@ -237,6 +246,7 @@ export type App = {
 /** Only a component with a page can show a page, and only its own. */
 export type PageApp = App & {
   showPage(): void;
+  /** Without `background` the frame decides. `false` shows the document from any page. */
   openDocument(path: string, title: string, background?: boolean): void;
   closeDocument(path: string): void;
   followSelection(): () => boolean;
@@ -245,11 +255,17 @@ export type PageApp = App & {
 
 /** The facts that cross components. A component never calls another one. */
 export type Notices = {
+  accountsChanged: undefined;
+  libraryChanged: undefined;
   openPgn: { path: string };
   convertPgn: { path: string };
   /** Games were written into this PGN file. */
   gamesWritten: { path: string; picked?: string };
   databaseWritten: { path: string };
+  /** The player chose a collection of Files on another page. */
+  openDatabase: { path: string; title: string; background: boolean };
+  /** The player needs the accounts in User to go on. */
+  connectAccount: { service: "Lichess" };
   /** A game of a file moved in its file or left it. */
   gameFileChanged: ChangedGameFile;
   deletedGame: GameFile;

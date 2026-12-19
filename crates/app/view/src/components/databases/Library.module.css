@@ -122,8 +122,16 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.choices input {
+.choices input,
+.shown input {
   accent-color: var(--analysis-accent);
+}
+.shown {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  margin-top: var(--list-gap-above);
+  cursor: pointer;
 }
 .name {
   width: 100%;

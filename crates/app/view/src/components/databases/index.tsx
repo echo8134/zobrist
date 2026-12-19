@@ -1,11 +1,12 @@
 import { Database } from "lucide-react";
 import type { Component } from "../../component";
-import { DatabasePane, DatabaseTools } from "./DatabasePane";
+import { DatabasePane, DatabaseTools, RepertoireHints } from "./DatabasePane";
 import {
   convertPgn,
   DatabaseDocument,
   DatabasesPage,
   databaseWritten,
+  openDatabase,
 } from "./DatabasesPage";
 import { cloudAt, explorerAt, positionSearch } from "./positionSearch";
 
@@ -14,6 +15,7 @@ export const databases = {
   beside: {
     view: DatabasePane,
     databaseTools: DatabaseTools,
+    repertoireHints: RepertoireHints,
     copySelection: (source, target) => {
       const current = positionSearch(source);
       const next = positionSearch(target);
@@ -50,5 +52,6 @@ export const databases = {
   hears: {
     convertPgn: ({ path }, app) => convertPgn(path, app),
     databaseWritten: ({ path }) => databaseWritten(path),
+    openDatabase: (detail, app) => openDatabase(detail, app),
   },
 } as const satisfies Component;

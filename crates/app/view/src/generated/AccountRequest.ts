@@ -15,7 +15,23 @@ action: ZobristAction, } | { "type": "LichessAccount",
 /**
  * The player's action.
  */
-action: LichessAction, } | { "type": "LookupExplorer" } & ExplorerQuery | { "type": "OpenExplorerGame" } & ExplorerTarget | { "type": "DownloadLichessGames", 
+action: LichessAction, } | { "type": "LichessStudyAccount" } | { "type": "ListLichessStudies", 
+/**
+ * The name displayed when the player opened the list.
+ */
+name: string, } | { "type": "ImportLichessStudy", 
+/**
+ * The name displayed when the player selected the study.
+ */
+name: string, 
+/**
+ * The study identifier returned in the list.
+ */
+id: string, 
+/**
+ * A new local .zobrist path.
+ */
+destination: string, } | { "type": "LookupExplorer" } & ExplorerQuery | { "type": "OpenExplorerGame" } & ExplorerTarget | { "type": "DownloadLichessGames", 
 /**
  * The saved name shown when the player chose Download.
  */
@@ -31,4 +47,16 @@ to: string,
 /**
  * The local destination from the PGN picker.
  */
-path: string, };
+path: string, } | { "type": "ImportLichessGames", 
+/**
+ * The saved name shown when the player chose Import.
+ */
+name: string, 
+/**
+ * First UTC date, inclusive.
+ */
+from: string, 
+/**
+ * Last UTC date, inclusive.
+ */
+to: string, };

@@ -18,5 +18,5 @@ export const engines = {
       zone: "Board",
     },
   },
-  page: { icon: Cpu, view: () => <EnginesPage /> },
+  page: { icon: Cpu, view: ({ active }) => <EnginesPage active={active} /> },
 } as const satisfies Component;

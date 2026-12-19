@@ -179,6 +179,19 @@ done
         await expect(
           session.$('main:not([hidden]) li [role="status"]'),
         ).toHaveText("UCI ready · Returned engine");
+
+        writeFileSync(hold, "");
+        const settings = session.$(
+          'main:not([hidden]) button[aria-label^="Settings for "]',
+        );
+        await settings.click();
+        await expect(session.$("div=Reading settings…")).toBeDisplayed();
+        await session.$("nav").$("aria/Files").click();
+        rmSync(hold);
+        await expect(session.$("div=Reading settings…")).not.toExist();
+        await expect(session.$("dialog:modal")).not.toExist();
+        await session.$("nav").$("aria/Engines").click();
+        await expect(session.$("dialog:modal")).toBeDisplayed();
       });
     } finally {
       rmSync(work, { recursive: true, force: true });
@@ -232,21 +245,26 @@ done
             return original.call(window, input, options);
           };
         `);
-        const dialog = () => session.$("dialog:modal");
+        const trigger = await row.$("button=Remove").getLocation("x");
         for (const action of ["Cancel", "Escape", "Remove"]) {
           await row.$("button=Remove").click();
-          await expect(dialog()).toBeDisplayed();
-          await expect(dialog().$("h3")).toHaveText("Remove example?");
-          await expect(dialog().$("bdi")).toHaveText(copy);
-          await expect(dialog().$("p")).toHaveText(
-            "Only the registration will be removed. The program stays on disk.",
+          await expect(session.$("dialog:modal")).not.toExist();
+          await expect(row.$("strong")).toHaveText("example");
+          await expect(row.$("div[title]")).toHaveAttribute("title", copy);
+          await expect(row.$("span=Remove from list?")).toBeDisplayed();
+          await expect(row.$("button=Cancel")).toBeFocused();
+          const confirm = row.$("button=Remove");
+          expect(
+            (await confirm.getLocation("x")) + (await confirm.getSize("width")),
+          ).toBeLessThan(trigger);
+          await expect(session.$("main:not([hidden])")).toHaveText(
+            expect.stringContaining("Remove leaves the program on disk."),
           );
-          await expect(dialog().$("button=Cancel")).toBeFocused();
           if (action === "Escape") await session.keys("Escape");
-          else await dialog().$(`button=${action}`).click();
-          await expect(dialog()).not.toExist();
+          else await row.$(`button=${action}`).click();
           if (action !== "Remove") {
-            await expect(row).toBeDisplayed();
+            await expect(row.$("button=Cancel")).not.toExist();
+            await expect(row.$("button=Remove")).toBeFocused();
             expect(await session.execute("return window.removals")).toEqual([]);
           }
         }
@@ -330,15 +348,19 @@ done
           "Engine file is unavailable.",
         );
         await checkRows(session, work, ["sample-a", "sample-b"], "sample-b");
-        await session
-          .$("main:not([hidden]) li:nth-child(2)")
-          .$("button=Remove")
-          .click();
-        await session.$("dialog:modal").$("button=Remove").click();
+        const secondRow = session.$("main:not([hidden]) li:nth-child(2)");
+        await secondRow.$("button=Remove").click();
+        await expect(secondRow.$("button=Cancel")).toBeFocused();
+        await expect(
+          session.$("main:not([hidden]) li").$("button=Test"),
+        ).toBeEnabled();
+        await secondRow.$("button=Remove").click();
         await checkRows(session, work, ["sample-a"]);
         expect(existsSync(second)).toBe(true);
-        await session.$("main:not([hidden]) li").$("button=Remove").click();
-        await session.$("dialog:modal").$("button=Remove").click();
+        const firstRow = session.$("main:not([hidden]) li");
+        await firstRow.$("button=Remove").click();
+        await expect(firstRow.$("button=Cancel")).toBeFocused();
+        await firstRow.$("button=Remove").click();
         await expect(session.$(emptyMessage)).toHaveText(empty);
         expect(existsSync(first)).toBe(true);
       });

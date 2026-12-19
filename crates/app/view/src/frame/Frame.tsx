@@ -9,37 +9,40 @@ import {
 import { BoardPage, type Boards } from "../board/BoardPage";
 import { boardSession } from "../board/boardSession";
 import {
-  activeSplit,
+  activePair,
   apply,
   type Change,
   closeOrAsk,
   closeTab,
+  focusOf,
   openTab,
+  pairOf,
+  partnerOf,
   type Shown,
-  sectionKey,
-  sectionTab,
-  splitFor,
+  sameTab,
+  stripOf,
   type Tab,
   type TabKey,
-  tabName,
   tabOrigin,
 } from "../board/tabs";
 import {
+  AccountRevision,
   type App,
   BoardIdentity,
   type Component,
   isSaveKey,
+  LibraryRevision,
   type Notices,
 } from "../component";
-import { components } from "../components/list";
+import { components, type PageName } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
 import type { MenuAction } from "../controls/Menu";
 import { answersOnTheirWay, ask } from "../ipc";
 import styles from "./Frame.module.css";
-import { IconBar, sectionEntry } from "./IconBar";
+import { IconBar } from "./IconBar";
 import { type Listed, PageArea } from "./PageArea";
 import { copyTiles, useTiles } from "./TileLayer";
-import { TopBar } from "./TopBar";
+import { type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
 
 declare global {
@@ -61,7 +64,10 @@ const {
 const listedComponents: readonly Component[] = components;
 
 type Workspace = { compare: boolean };
-type Half = 0 | 1;
+/** What a drag carries: an open tab, or a page from the icon bar. */
+type Dragged =
+  | { type: "placeTab"; key: TabKey }
+  | { type: "placePage"; page: PageName };
 
 function faceOf(tile: Tile): Component["beside"] {
   return faces.find(({ beside }) => beside.tile.name === tile.kind)?.beside;
@@ -87,7 +93,7 @@ function BoardWorkspace({
   tab: Tab;
   boards: Boards;
   workspace: Workspace;
-  side: "A" | "B" | undefined;
+  side: "left" | "right" | undefined;
   focused: boolean;
   splitAction: MenuAction;
   onCompare: () => void;
@@ -129,6 +135,8 @@ function BoardWorkspace({
 
 export function Frame() {
   const [shown, setShown] = useState<Shown>();
+  const [accounts, updateAccounts] = useState(0);
+  const [library, updateLibrary] = useState(0);
   const [problem, setProblem] = useState<string>();
   const [waiting, setWaiting] = useState<string | null>(null);
   const [checkpointProblem, setCheckpointProblem] = useState<string>();
@@ -140,9 +148,10 @@ export function Frame() {
   const [iconBarOpen, setIconBarOpen] = useState(true);
   const [splitIcons, setSplitIcons] = useState(false);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
+  // A page tab keeps every page it showed, so a page that returns to it keeps its place.
+  const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
   const surface = useRef<HTMLDivElement>(null);
-  const [share, setShare] = useState(50);
-  const [dropSide, setDropSide] = useState<Half>();
+  const [drop, setDrop] = useState<DropTarget>();
   // A save or a close reads changes that React may not have drawn yet.
   const newest = useRef<Shown>({ tabs: [], page: "Home", shownTab: undefined });
   const session = useMemo(
@@ -182,15 +191,22 @@ export function Frame() {
           workspaces.set(next.game, workspace);
         }
       }
+      const open = newest.current.pages ?? [];
+      for (const id of visited.keys())
+        if (!open.some((tab) => tab.id === id)) visited.delete(id);
+      for (const { id, page } of open)
+        visited.set(id, (visited.get(id) ?? new Set()).add(page));
       setShown(newest.current);
       session.changed(before, next);
     },
-    [session, workspaces],
+    [session, workspaces, visited],
   );
   const { tell, app, pages } = useMemo(() => {
     const heard: {
       [Notice in keyof Notices]?: (detail: Notices[Notice]) => void;
     } = {
+      accountsChanged: () => updateAccounts((revision) => revision + 1),
+      libraryChanged: () => updateLibrary((revision) => revision + 1),
       openPgn: ({ path }) => {
         for (const { component, app } of pages)
           component.page.openPgn?.(path, app);
@@ -226,22 +242,24 @@ export function Frame() {
                 openDocument: (
                   path: string,
                   title: string,
-                  background = false,
+                  background?: boolean,
                 ) =>
                   change({
                     type: "openDocument",
                     document: { page: entry.name, path, title },
                     background:
-                      background ||
+                      background ??
                       (entry.name === "Databases" &&
                         (newest.current.shownTab !== undefined ||
                           newest.current.page !== "Home")),
                   }),
                 followSelection: () => {
-                  const { page, documentPath, shownTab } = newest.current;
+                  const { page, documentPath, shownTab, shownPage } =
+                    newest.current;
                   return () =>
                     page === newest.current.page &&
                     documentPath === newest.current.documentPath &&
+                    shownPage === newest.current.shownPage &&
                     shownTab === newest.current.shownTab &&
                     !document.querySelector(
                       "dialog[open][data-block-file-drop]",
@@ -400,16 +418,21 @@ export function Frame() {
     restoreFocus.current = field instanceof HTMLElement ? field : null;
   }, []);
   const requestClose = useCallback(
-    (key: string | number) => {
-      if (typeof key === "string") {
-        change({ type: "closeDocument", path: key });
+    (key: TabKey) => {
+      if ("document" in key) {
+        change({ type: "closeDocument", path: key.document });
+        return;
+      }
+      if ("page" in key) {
+        change({ type: "closePage", id: key.page });
         return;
       }
       if (newest.current.asksToClose !== undefined) return;
-      const board = document.querySelector(`main[data-game="${key}"]`);
+      const game = key.board;
+      const board = document.querySelector(`main[data-game="${game}"]`);
       if (!board?.contains(restoreFocus.current)) restoreFocus.current = null;
       restoreFocus.current?.blur();
-      void closeOrAsk(key, boards.now, change, () => hasDraft(key));
+      void closeOrAsk(game, boards.now, change, () => hasDraft(game));
     },
     [boards, change, hasDraft],
   );
@@ -444,10 +467,9 @@ export function Frame() {
         document.querySelector("dialog[open], [role=menu]")
       )
         return;
-      const current = newest.current;
-      const key = current.shownTab ?? current.documentPath;
+      const key = focusOf(newest.current);
       rememberFocus();
-      if (key !== undefined) requestClose(key);
+      if (key) requestClose(key);
     }
     window.addEventListener("keydown", closeActive);
     return () => window.removeEventListener("keydown", closeActive);
@@ -475,56 +497,84 @@ export function Frame() {
     shownTab,
     asksToClose,
     documents = [],
-    documentPath,
+    pages: pageTabs = [],
   } = shown;
-  const section = sectionEntry(sectionTab(shown));
-  const tab = tabs.find(({ game }) => game === shownTab);
-  const split = activeSplit(shown);
-  const compact = split !== undefined;
-  const sectionSelected = shownTab === undefined && documentPath === undefined;
-  const pairedSection = split?.some((key) => key === sectionKey) ?? false;
-  const sectionColumn = split?.[0] === sectionKey ? 1 : 3;
-  const sectionVisible = sectionSelected || pairedSection;
-  const sectionProps = {
+  const focus = focusOf(shown);
+  const pair = activePair(shown);
+  const share = pair?.share ?? 50;
+  const panes = pair ? [pair.left, pair.right] : focus ? [focus] : [];
+  /** Where a tab shows: in view or not, and in a pair its column and how a press gives it the focus. */
+  const paneOf = (key: TabKey, activate: Change) => {
+    const place = panes.findIndex((pane) => sameTab(pane, key));
+    const column = pair && place >= 0 ? (place === 0 ? 1 : 3) : undefined;
+    return {
+      active: place >= 0,
+      column,
+      onActivate:
+        column && !sameTab(focus, key) ? () => change(activate) : undefined,
+    } as const;
+  };
+  const listProps = {
     tabs,
     change,
     pages,
-    column: pairedSection ? sectionColumn : undefined,
-    onActivate:
-      pairedSection && !sectionSelected && section
-        ? () => change({ type: "showPage", page: section.page })
-        : undefined,
+    onAccountChange: () => tell("accountsChanged", undefined),
   } as const;
+  const filesTab = pageTabs.find((tab) => tab.id === shown.startPage);
   const splitAction: MenuAction = {
-    name: compact ? "Single view" : "Split view",
-    disabled:
-      tabs.length === 0 || (tabs.length + documents.length < 2 && !section),
+    name: pair ? "Single view" : "Split view",
+    disabled: !focus || (!pair && !partnerOf(shown, focus)),
     run: () => change({ type: "toggleSplit" }),
   };
-  const place = (key: TabKey, side: Half) =>
-    change(
-      typeof key === "number"
-        ? { type: "placeTab", game: key, side }
-        : key === sectionKey
-          ? { type: "placeSection", side }
-          : { type: "placeDocument", path: key, side },
-    );
-  const halfAt = ({ clientX, clientY }: PointerEvent) => {
+  const order = stripOf(shown).flatMap((entry) =>
+    "left" in entry ? [entry.left, entry.right] : [entry],
+  );
+  /** The drop that the pointer asks for, when it changes the tabs. */
+  const dropAt = (dragged: Dragged, { clientX, clientY }: PointerEvent) => {
     const bounds = surface.current?.getBoundingClientRect();
+    let target: DropTarget | undefined;
     if (
-      !bounds ||
-      clientX < bounds.left ||
-      clientX > bounds.right ||
-      clientY < bounds.top ||
-      clientY > bounds.bottom
-    )
-      return;
-    return clientX < bounds.left + bounds.width * (split ? share / 100 : 0.5)
-      ? 0
-      : 1;
+      bounds &&
+      clientX >= bounds.left &&
+      clientX <= bounds.right &&
+      clientY >= bounds.top &&
+      clientY <= bounds.bottom
+    ) {
+      target = {
+        side: clientX < bounds.left + (bounds.width * share) / 100 ? 0 : 1,
+      };
+    } else {
+      const tab = document
+        .elementFromPoint(clientX, clientY)
+        ?.closest<HTMLElement>("[data-strip-tab]");
+      const place = tab?.getAttribute("data-strip-tab");
+      const beside = order[Number(place)];
+      if (tab && (beside || (!focus && place === "start"))) {
+        const { left, width } = tab.getBoundingClientRect();
+        const pairBeside = pairOf(shown, beside);
+        const first = pairBeside
+          ? sameTab(pairBeside.left, beside)
+          : clientX < left + width / 2;
+        target = { ...(beside && { beside }), side: first ? 0 : 1 };
+      }
+    }
+    if (!target) return;
+    const placed: Change = { ...dragged, ...target };
+    return apply(shown, placed) === shown ? undefined : { target, placed };
   };
+  const dragOver = (dragged: Dragged, event: PointerEvent) =>
+    setDrop(dropAt(dragged, event)?.target);
+  const dropOn = (dragged: Dragged, event: PointerEvent) => {
+    const found = dropAt(dragged, event);
+    setDrop(undefined);
+    if (found) change(found.placed);
+  };
+  const cancelDrag = () => setDrop(undefined);
+  // A drop on a tab of the strip that is not in view changes no pane here.
+  const dropInView =
+    drop && (!drop.beside || panes.some((pane) => sameTab(pane, drop.beside)));
   const resize = (position: number) =>
-    setShare(Math.max(25, Math.min(75, position)));
+    pair && change({ type: "resizePair", key: pair.left, share: position });
 
   return (
     <div className={frame}>
@@ -586,44 +636,20 @@ export function Frame() {
         </p>
       )}
       <TopBar
-        iconBarOpen={compact ? splitIcons : iconBarOpen}
+        shown={shown}
+        iconBarOpen={pair ? splitIcons : iconBarOpen}
         onToggleIconBar={() =>
-          compact ? setSplitIcons(!splitIcons) : setIconBarOpen(!iconBarOpen)
+          pair ? setSplitIcons(!splitIcons) : setIconBarOpen(!iconBarOpen)
         }
-        section={section}
-        onShowSection={(page) => change({ type: "showPage", page })}
-        documents={documents}
-        selectedDocument={shownTab === undefined ? documentPath : undefined}
-        onShowDocument={(document) =>
-          change({ type: "openDocument", document })
-        }
-        onCloseDocument={requestClose}
-        split={split}
         splitAction={splitAction}
-        onDragTab={(key, event) => {
-          const side = halfAt(event);
-          setDropSide(
-            side !== undefined && splitFor(shown, key, side) ? side : undefined,
-          );
-        }}
-        onPlaceTab={place}
-        onDropTab={(key, event) => {
-          const side = halfAt(event);
-          setDropSide(undefined);
-          if (side !== undefined) place(key, side);
-        }}
-        onCancelDrag={() => setDropSide(undefined)}
-        tabs={tabs.map(({ game, picture }) => ({
-          game,
-          name: tabName(picture),
-          unsaved: picture.unsaved,
-        }))}
-        shownTab={shownTab}
-        asksToClose={asksToClose}
+        dropTarget={drop}
+        change={change}
+        onClose={requestClose}
+        onDragTab={(key, event) => dragOver({ type: "placeTab", key }, event)}
+        onDropTab={(key, event) => dropOn({ type: "placeTab", key }, event)}
+        onCancelDrag={cancelDrag}
         onOpenTab={() => openTab(change)}
-        onShowTab={(game) => change({ type: "showTab", game })}
         onBeforeTabPress={rememberFocus}
-        onCloseTab={requestClose}
         onCloseWithoutSaving={(game) => closeTab(game, change)}
         onKeepTab={() => {
           change({ type: "keepTab" });
@@ -633,9 +659,17 @@ export function Frame() {
         }}
       />
       <IconBar
-        open={compact ? splitIcons : iconBarOpen}
-        currentPage={tab === undefined ? page : undefined}
+        open={pair ? splitIcons : iconBarOpen}
+        currentPage={shownTab === undefined ? page : undefined}
         onChoose={(chosen) => change({ type: "showPage", page: chosen })}
+        onOpen={(chosen) => change({ type: "openPage", page: chosen })}
+        onDrag={(dragged, event) =>
+          dragOver({ type: "placePage", page: dragged }, event)
+        }
+        onDrop={(dragged, event) =>
+          dropOn({ type: "placePage", page: dragged }, event)
+        }
+        onCancelDrag={cancelDrag}
       />
       <div
         ref={surface}
@@ -648,56 +682,67 @@ export function Frame() {
           event.preventDefault();
         }}
         style={{
-          gridTemplateColumns: split
+          gridTemplateColumns: pair
             ? `minmax(0, ${share}fr) var(--analysis-label-gap) minmax(0, ${100 - share}fr)`
             : undefined,
         }}
       >
-        <PageArea
-          {...sectionProps}
-          active={sectionVisible && page === "Home"}
-          page="Home"
-        />
-        {sectionVisible && page !== "Home" && (
-          <PageArea {...sectionProps} page={page} />
-        )}
-        {documents.map((document) => {
-          const selected =
-            shownTab === undefined && documentPath === document.path;
-          const paired = split?.some((key) => key === document.path);
-          return (
+        <AccountRevision value={accounts}>
+          <LibraryRevision value={library}>
             <PageArea
-              key={document.path}
-              active={selected || paired === true}
-              column={
-                paired ? (split?.[0] === document.path ? 1 : 3) : undefined
-              }
-              onActivate={
-                paired && !selected
-                  ? () => change({ type: "openDocument", document })
-                  : undefined
-              }
-              documentPath={document.path}
-              tabs={tabs}
-              page={document.page}
-              change={change}
-              pages={pages}
+              {...listProps}
+              {...(filesTab?.page === "Home" && focus
+                ? paneOf(
+                    { page: filesTab.id },
+                    { type: "showPageTab", id: filesTab.id },
+                  )
+                : { active: !focus })}
+              page="Home"
             />
-          );
-        })}
-        {(split ?? (tab ? [tab.game] : [])).map((game, index) => {
-          if (typeof game !== "number") return null;
-          const board = tabs.find((item) => item.game === game);
-          const workspace = workspaces.get(game);
+            {pageTabs.flatMap((tab) => {
+              const pane = paneOf(
+                { page: tab.id },
+                { type: "showPageTab", id: tab.id },
+              );
+              return [...(visited.get(tab.id) ?? [tab.page])].map(
+                (each) =>
+                  (each !== "Home" || tab !== filesTab) && (
+                    <PageArea
+                      key={`${tab.id} ${each}`}
+                      {...listProps}
+                      {...(tab.page === each ? pane : { active: false })}
+                      page={each}
+                    />
+                  ),
+              );
+            })}
+            {documents.map((document) => (
+              <PageArea
+                key={document.path}
+                {...listProps}
+                {...paneOf(
+                  { document: document.path },
+                  { type: "openDocument", document },
+                )}
+                documentPath={document.path}
+                page={document.page}
+              />
+            ))}
+          </LibraryRevision>
+        </AccountRevision>
+        {panes.map((pane, index) => {
+          if (!("board" in pane)) return null;
+          const board = tabs.find((item) => item.game === pane.board);
+          const workspace = workspaces.get(pane.board);
           return (
             board &&
             workspace && (
               <BoardWorkspace
-                key={game}
+                key={pane.board}
                 tab={board}
                 workspace={workspace}
-                side={split ? (index === 0 ? "A" : "B") : undefined}
-                focused={game === shownTab}
+                side={pair ? (index === 0 ? "left" : "right") : undefined}
+                focused={pane.board === shownTab}
                 boards={boards}
                 splitAction={splitAction}
                 onCompare={() => setIconBarOpen(false)}
@@ -705,14 +750,14 @@ export function Frame() {
             )
           );
         })}
-        {split && (
+        {pair && (
           <input
             type="range"
             min={25}
             max={75}
             value={share}
             className={divider}
-            aria-label="Board divider"
+            aria-label="Pane divider"
             aria-valuetext={`Left pane ${Math.round(share)}%`}
             title="Drag to resize. Double-click to even out."
             onChange={(event) => resize(event.currentTarget.valueAsNumber)}
@@ -728,18 +773,18 @@ export function Frame() {
               if (bounds)
                 resize((100 * (event.clientX - bounds.left)) / bounds.width);
             }}
-            onDoubleClick={() => setShare(50)}
+            onDoubleClick={() => resize(50)}
           />
         )}
-        {dropSide !== undefined && (
+        {drop && dropInView && (
           <div
             className={target}
             style={{
-              left: dropSide === 0 ? 0 : split ? `${share}%` : "50%",
-              right: dropSide === 1 ? 0 : split ? `${100 - share}%` : "50%",
+              left: drop.side === 0 ? 0 : `${share}%`,
+              right: drop.side === 1 ? 0 : `${100 - share}%`,
             }}
           >
-            {dropSide === 0 ? "Place on left" : "Place on right"}
+            {drop.side === 0 ? "Place on left" : "Place on right"}
           </div>
         )}
       </div>

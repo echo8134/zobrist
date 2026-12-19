@@ -8,6 +8,7 @@ import {
 import { initial, write } from "@lichess-org/chessground/fen";
 import { renderResized, updateBounds } from "@lichess-org/chessground/render";
 import type { Key } from "@lichess-org/chessground/types";
+import { key2pos } from "@lichess-org/chessground/util";
 import "@lichess-org/chessground/assets/chessground.base.css";
 import "@lichess-org/chessground/assets/chessground.brown.css";
 import "./pieces.css";
@@ -31,7 +32,7 @@ import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
 import type { Move, Shapes } from "./tabs";
 
-const { board, ground } = styles;
+const { board, ground, repertoireHint } = styles;
 
 function useChessground() {
   const api = useRef<Api>(null);
@@ -105,6 +106,7 @@ export function presetFields(preset: "start" | "empty"): PositionFields {
 
 type Props = {
   picture: GamePicture;
+  repertoire: MoveSquares[] | undefined;
   bottomSide: Side;
   focused: boolean;
   inert: boolean;
@@ -149,6 +151,7 @@ function shapesOfBoard(drawn: readonly DrawShape[]): Shapes {
 
 export function Board({
   picture,
+  repertoire,
   bottomSide,
   focused,
   inert,
@@ -168,6 +171,7 @@ export function Board({
   >(undefined);
   const groundElement = useRef<HTMLElement>(null);
   const groundApi = useChessground();
+  const [candidate, setCandidate] = useState<{ from: Key; to: Key }>();
   const [promotionInPicture, setPromotionInPicture] = useState<{
     picture: GamePicture;
     squares: MoveSquares;
@@ -176,6 +180,51 @@ export function Board({
     setup === undefined && promotionInPicture?.picture === picture
       ? promotionInPicture.squares
       : null;
+
+  const watching = !!repertoire && !waitingPromotion;
+  useLayoutEffect(() => {
+    const element = groundElement.current;
+    if (!watching || !element) return;
+    const events = new AbortController();
+    const { signal } = events;
+    const clear = () => setCandidate(undefined);
+    const hover = (event: MouseEvent | TouchEvent) => {
+      const api = groundApi.current;
+      const from = api?.state.selected;
+      const point = "touches" in event ? event.touches[0] : event;
+      if (!api || !from || !point || api.state.drawable.current) return clear();
+      const to = api.getKeyAtDomPos([point.clientX, point.clientY]);
+      if (!to || to === from) return clear();
+      setCandidate((current) =>
+        current?.from === from && current.to === to ? current : { from, to },
+      );
+    };
+    element.addEventListener("mousemove", hover, { signal });
+    element.addEventListener("touchmove", hover, { signal });
+    for (const event of [
+      "mousedown",
+      "mouseleave",
+      "touchstart",
+      "touchcancel",
+      "pointercancel",
+    ]) {
+      element.addEventListener(event, clear, { signal });
+    }
+    document.addEventListener("mouseup", clear, { signal });
+    document.addEventListener("touchend", clear, { signal });
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Escape") clear();
+      },
+      { signal },
+    );
+    window.addEventListener("blur", clear, { signal });
+    return () => {
+      events.abort();
+      clear();
+    };
+  }, [watching, picture.revision, bottomSide, groundApi]);
 
   function preparePress(event: ReactMouseEvent | ReactTouchEvent) {
     const api = groundApi.current;
@@ -357,6 +406,28 @@ export function Board({
     groundApi,
   ]);
 
+  let hint = null;
+  if (
+    candidate &&
+    repertoire?.some(
+      ({ from, to }) => from === candidate.from && to === candidate.to,
+    )
+  ) {
+    const [file, rank] = key2pos(candidate.to);
+    const white = bottomSide === "white";
+    hint = (
+      <span
+        className={repertoireHint}
+        aria-hidden="true"
+        data-repertoire-hint={candidate.to}
+        style={{
+          left: `${(white ? file : 7 - file) * 12.5}%`,
+          top: `${(white ? 7 - rank : rank) * 12.5}%`,
+        }}
+      />
+    );
+  }
+
   return (
     <div className={board} inert={inert}>
       <section
@@ -418,6 +489,7 @@ export function Board({
             });
         }}
       />
+      {hint}
       {menu && closeTile && !setup && menu.picture === picture && (
         <Menu
           name="Board tools"

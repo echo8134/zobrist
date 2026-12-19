@@ -52,10 +52,10 @@ impl From<PgnWriteConflict> for io::Error {
 
 /// Complete raw PGN games staged on disk until their destination can be published.
 pub struct PgnBatch {
-    file: File,
+    pub(crate) file: File,
     _directory: Arc<StagingDirectory>,
-    write: Arc<PendingWrite>,
-    games: Option<u64>,
+    pub(crate) write: Arc<PendingWrite>,
+    pub(crate) games: Option<u64>,
     first_start: u64,
 }
 
@@ -808,7 +808,7 @@ impl Staged {
     }
 }
 
-fn failed_write() -> io::Error {
+pub(crate) fn failed_write() -> io::Error {
     io::Error::other("a previous write to this PGN file failed")
 }
 

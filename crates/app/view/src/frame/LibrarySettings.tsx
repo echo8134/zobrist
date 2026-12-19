@@ -17,7 +17,11 @@ const folders: LibraryFolder[] = [
   "Backups",
 ];
 
-export function LibrarySettings() {
+export function LibrarySettings({
+  onAccountChange,
+}: {
+  onAccountChange: () => void;
+}) {
   const [location, setLocation] =
     useState<Extract<LibraryResult, { type: "Location" }>>();
   const [profiles, setProfiles] = useState<PreviousProfile[]>();
@@ -69,6 +73,8 @@ export function LibrarySettings() {
           break;
         case "Message":
           setMessage(result.text);
+          if (typeof action === "object" && "ImportLichess" in action)
+            onAccountChange();
           break;
       }
     } catch (error) {

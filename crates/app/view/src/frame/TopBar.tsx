@@ -1,8 +1,10 @@
 import {
+  ChessPawn,
   Database,
   FileText,
-  type LucideIcon,
+  Folder,
   PanelLeft,
+  Pin,
   Plus,
   X,
 } from "lucide-react";
@@ -10,21 +12,30 @@ import {
   type MouseEvent,
   type PointerEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import {
-  type DocumentTab,
+  activePair,
+  apply,
+  type Change,
+  focusOf,
+  type Pair,
+  pairOf,
   type Shown,
-  sectionKey,
+  sameTab,
+  stripOf,
   type TabKey,
+  tabName,
 } from "../board/tabs";
-import type { PageName } from "../components/list";
 import { IconButton } from "../controls/IconButton";
 import { Menu, type MenuAction, type MenuPoint } from "../controls/Menu";
+import { pageEntry } from "./IconBar";
 import styles from "./TopBar.module.css";
+import { useTabDrag } from "./tabDrag";
 
 const {
   topBar,
@@ -38,102 +49,75 @@ const {
   tabButton,
   dot,
   closeButton,
+  keepButton,
   answers,
-  badge,
   tabLabel,
-  sectionTab,
+  leftHalf,
+  rightHalf,
+  inView,
 } = styles;
 
 const question = "Close without saving?";
 
+/** The tab in the strip and the side of it that a dragged tab would take. */
+export type DropTarget = { beside?: TabKey; side: 0 | 1 };
+
 type Props = {
-  section: { page: PageName; name: string; icon: LucideIcon } | undefined;
-  onShowSection: (page: PageName) => void;
-  documents: readonly DocumentTab[];
-  selectedDocument: string | undefined;
-  onShowDocument: (document: DocumentTab) => void;
-  onCloseDocument: (path: string) => void;
+  shown: Shown;
   iconBarOpen: boolean;
   onToggleIconBar: () => void;
-  tabs: readonly { game: number; name: string; unsaved: boolean }[];
-  shownTab: number | undefined;
-  split: Shown["split"];
   splitAction: MenuAction;
+  dropTarget: DropTarget | undefined;
+  change: (change: Change) => void;
+  onClose: (key: TabKey) => void;
   onDragTab: (key: TabKey, event: PointerEvent) => void;
   onDropTab: (key: TabKey, event: PointerEvent) => void;
-  onPlaceTab: (key: TabKey, side: 0 | 1) => void;
   onCancelDrag: () => void;
-  /** The tab that asks whether to close it with the changes of its game. */
-  asksToClose: number | undefined;
   onOpenTab: () => void;
-  onShowTab: (tab: number) => void;
   onBeforeTabPress: () => void;
-  onCloseTab: (tab: number) => void;
   onCloseWithoutSaving: (tab: number) => void;
   onKeepTab: () => void;
 };
 
 export function TopBar({
-  section,
-  onShowSection,
-  documents,
-  selectedDocument,
-  onShowDocument,
-  onCloseDocument,
+  shown,
   iconBarOpen,
   onToggleIconBar,
-  tabs,
-  shownTab,
-  split,
   splitAction,
+  dropTarget,
+  change,
+  onClose,
   onDragTab,
   onDropTab,
-  onPlaceTab,
   onCancelDrag,
-  asksToClose,
   onOpenTab,
-  onShowTab,
   onBeforeTabPress,
-  onCloseTab,
   onCloseWithoutSaving,
   onKeepTab,
 }: Props) {
-  const sectionSelected =
-    shownTab === undefined && selectedDocument === undefined;
+  const { asksToClose, preview } = shown;
+  const focus = focusOf(shown);
+  const pairInView = activePair(shown);
   const questionId = useId();
   const selected = useRef<HTMLDivElement>(null);
+  const marked: TabKey | undefined =
+    asksToClose === undefined ? focus : { board: asksToClose };
   useLayoutEffect(() => {
     selected.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [shownTab, asksToClose, selectedDocument, section?.page]);
+  }, [
+    shown.shownTab,
+    shown.documentPath,
+    shown.shownPage,
+    shown.page,
+    shown.pairs,
+    asksToClose,
+  ]);
   const [menu, setMenu] = useState<{
     key: TabKey;
     point: MenuPoint;
     trigger: HTMLElement;
   }>();
-  const current =
-    shownTab ?? selectedDocument ?? (section ? sectionKey : undefined);
-  const canSplit = !splitAction.disabled;
-  const dragged = useRef(false);
-  const dragging = useRef<{ element: Element; id: number } | undefined>(
-    undefined,
-  );
-  useLayoutEffect(() => {
-    function cancel(event: KeyboardEvent) {
-      if (event.key !== "Escape" || !dragging.current) return;
-      event.preventDefault();
-      const { element, id } = dragging.current;
-      dragged.current = true;
-      if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
-      dragging.current = undefined;
-      onCancelDrag();
-    }
-    window.addEventListener("keydown", cancel, true);
-    return () => window.removeEventListener("keydown", cancel, true);
-  }, [onCancelDrag]);
-  function close(key: TabKey) {
-    if (typeof key === "number") onCloseTab(key);
-    else if (typeof key === "string") onCloseDocument(key);
-  }
+  const drag = useTabDrag(onDragTab, onDropTab, onCancelDrag);
   function gestures(key: TabKey) {
     function openMenu(trigger: HTMLElement, point?: MenuPoint) {
       const bounds = trigger.getBoundingClientRect();
@@ -144,17 +128,14 @@ export function TopBar({
       });
     }
     return {
-      onClickCapture(event: MouseEvent) {
-        // Pointer capture sends the click back to the tab even after an outside drop.
-        if (dragged.current && event.detail) event.stopPropagation();
-      },
+      ...drag(key),
       onMouseDown(event: MouseEvent) {
         if (event.button === 1) event.preventDefault();
       },
       onAuxClick(event: MouseEvent) {
         if (event.button !== 1) return;
         event.preventDefault();
-        close(key);
+        onClose(key);
       },
       onKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
         if (
@@ -173,35 +154,180 @@ export function TopBar({
           event.clientX ? { x: event.clientX, y: event.clientY } : undefined,
         );
       },
-      onPointerDown(event: PointerEvent) {
-        dragged.current = false;
-        if (!canSplit || event.button !== 0) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        dragging.current = {
-          element: event.currentTarget,
-          id: event.pointerId,
-        };
-      },
-      onPointerMove(event: PointerEvent) {
-        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-        if (
-          !event.currentTarget.contains(
-            document.elementFromPoint(event.clientX, event.clientY),
-          )
-        )
-          dragged.current = true;
-        onDragTab(key, event);
-      },
-      onPointerUp(event: PointerEvent) {
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          onDropTab(key, event);
-      },
-      onLostPointerCapture() {
-        dragging.current = undefined;
-        onCancelDrag();
-      },
     };
   }
+  const halves = stripOf(shown).flatMap(
+    (entry): { key: TabKey; half?: "left" | "right"; pair?: Pair }[] =>
+      "left" in entry
+        ? [
+            { key: entry.left, half: "left", pair: entry },
+            { key: entry.right, half: "right", pair: entry },
+          ]
+        : [{ key: entry }],
+  );
+  const tabsInStrip = halves.map(({ key, half, pair }, place) => {
+    const asks = "board" in key && key.board === asksToClose;
+    /** One tab of the strip. A pair is two of them without a gap. */
+    const frame = (id: string, content: ReactNode) => (
+      <div
+        key={id}
+        className={[
+          closableTab,
+          half === "left" && leftHalf,
+          half === "right" && rightHalf,
+          pair && pair === pairInView && inView,
+          asks && asking,
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        data-strip-tab={place}
+        data-half={half}
+        data-drop={
+          dropTarget && sameTab(dropTarget.beside, key)
+            ? dropTarget.side === 0
+              ? "left"
+              : "right"
+            : undefined
+        }
+        onPointerDownCapture={"board" in key ? onBeforeTabPress : undefined}
+        ref={sameTab(key, marked) ? selected : undefined}
+      >
+        {content}
+      </div>
+    );
+    const common = {
+      type: "button",
+      role: "tab",
+      className: tabButton,
+      "aria-selected": sameTab(key, focus),
+      "aria-description":
+        half &&
+        (half === "left"
+          ? "Left half of a split view"
+          : "Right half of a split view"),
+    } as const;
+    const close = (title: string) => (
+      <button
+        type="button"
+        className={closeButton}
+        aria-label={`Close ${title}`}
+        onClick={() => onClose(key)}
+      >
+        <X />
+      </button>
+    );
+    if ("page" in key) {
+      const tab = shown.pages?.find(({ id }) => id === key.page);
+      if (!tab) return null;
+      const { name: title, icon: Icon } = pageEntry(tab.page);
+      const replaceable = tab.id === preview;
+      const keep = () => change({ type: "keepPage", id: tab.id });
+      return frame(
+        `page ${tab.id}`,
+        <>
+          <button
+            {...common}
+            aria-label={title}
+            title={replaceable ? `${title} · Preview` : title}
+            data-preview={replaceable ? "" : undefined}
+            {...gestures(key)}
+            onClick={() => change({ type: "showPageTab", id: tab.id })}
+            onDoubleClick={replaceable ? keep : undefined}
+          >
+            <Icon aria-hidden="true" />
+            <span className={tabLabel}>{title}</span>
+          </button>
+          {replaceable && (
+            <button
+              type="button"
+              className={keepButton}
+              aria-label={`Keep ${title}`}
+              title="Keep this tab"
+              onClick={keep}
+            >
+              <Pin />
+            </button>
+          )}
+          {close(title)}
+        </>,
+      );
+    }
+    if ("document" in key) {
+      const document = shown.documents?.find(
+        ({ path }) => path === key.document,
+      );
+      if (!document) return null;
+      const Icon = document.page === "Databases" ? Database : FileText;
+      return frame(
+        `document ${document.path}`,
+        <>
+          <button
+            {...common}
+            title={document.path}
+            {...gestures(key)}
+            onClick={() => change({ type: "openDocument", document })}
+          >
+            <Icon aria-hidden="true" />
+            <span className={tabLabel}>{document.title}</span>
+          </button>
+          {close(document.title)}
+        </>,
+      );
+    }
+    const tab = shown.tabs.find(({ game }) => game === key.board);
+    if (!tab) return null;
+    const title = tabName(tab.picture);
+    const { unsaved } = tab.picture;
+    return frame(
+      `board ${tab.game}`,
+      <>
+        <button
+          {...common}
+          data-board-tab=""
+          aria-label={unsaved ? `${title}, not saved` : undefined}
+          title={halves.length > 1 ? `${title} · Drag to either side` : title}
+          {...(!asks && gestures(key))}
+          onClick={() => change({ type: "showTab", game: tab.game })}
+        >
+          <ChessPawn aria-hidden="true" />
+          {unsaved && <span className={dot} />}
+          {asks ? (
+            <span id={questionId}>{question}</span>
+          ) : (
+            <span className={tabLabel}>{title}</span>
+          )}
+        </button>
+        {asks ? (
+          <div className={answers}>
+            <button
+              type="button"
+              aria-describedby={questionId}
+              onClick={() => onCloseWithoutSaving(tab.game)}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              aria-describedby={questionId}
+              onClick={onKeepTab}
+            >
+              Keep
+            </button>
+          </div>
+        ) : (
+          close(title)
+        )}
+      </>,
+    );
+  });
+  const places = (key: TabKey, side: 0 | 1): MenuAction => {
+    const placed = { type: "placeTab", key, side } as const;
+    return {
+      name: side === 0 ? "Place on left" : "Place on right",
+      disabled: apply(shown, placed) === shown,
+      run: () => change(placed),
+    };
+  };
   return (
     <header className={topBar}>
       <div className={iconBarOpen ? leftPart : `${leftPart} ${collapsed}`}>
@@ -214,133 +340,26 @@ export function TopBar({
       </div>
       <div className={tabStrip}>
         <div className={tabList} role="tablist" aria-label="Open tabs">
-          {section && (
+          {!focus && (
             <div
-              className={sectionTab}
-              ref={sectionSelected && !asksToClose ? selected : undefined}
+              className={closableTab}
+              data-strip-tab="start"
+              ref={asksToClose === undefined ? selected : undefined}
             >
               <button
                 type="button"
-                className={tabButton}
                 role="tab"
-                aria-selected={sectionSelected}
-                aria-label={section.name}
-                title={section.name}
-                {...gestures(sectionKey)}
-                onClick={() => onShowSection(section.page)}
+                className={tabButton}
+                aria-selected="true"
+                aria-label="Files"
+                title="Files"
               >
-                {split?.some((key) => key === sectionKey) && (
-                  <span className={badge} aria-hidden="true">
-                    {split[0] === sectionKey ? "A" : "B"}
-                  </span>
-                )}
-                <section.icon aria-hidden="true" />
+                <Folder aria-hidden="true" />
+                <span className={tabLabel}>Files</span>
               </button>
             </div>
           )}
-          {documents.map((document) => {
-            const Icon = document.page === "Databases" ? Database : FileText;
-            const active = document.path === selectedDocument;
-            return (
-              <div
-                key={document.path}
-                className={closableTab}
-                ref={active && !asksToClose ? selected : undefined}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  className={tabButton}
-                  title={document.path}
-                  aria-selected={active}
-                  onClick={() => onShowDocument(document)}
-                  {...gestures(document.path)}
-                >
-                  {split?.some((key) => key === document.path) && (
-                    <span className={badge} aria-hidden="true">
-                      {split[0] === document.path ? "A" : "B"}
-                    </span>
-                  )}
-                  <Icon aria-hidden="true" />
-                  <span className={tabLabel}>{document.title}</span>
-                </button>
-                <button
-                  className={closeButton}
-                  type="button"
-                  aria-label={`Close ${document.title}`}
-                  onClick={() => onCloseDocument(document.path)}
-                >
-                  <X />
-                </button>
-              </div>
-            );
-          })}
-          {tabs.map(({ game, name: tabName, unsaved }) => {
-            const asks = game === asksToClose;
-            const half =
-              split?.[0] === game ? "A" : split?.[1] === game ? "B" : undefined;
-            return (
-              <div
-                key={game}
-                onPointerDownCapture={onBeforeTabPress}
-                ref={game === (asksToClose ?? shownTab) ? selected : undefined}
-                className={asks ? `${closableTab} ${asking}` : closableTab}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  data-board-tab=""
-                  className={tabButton}
-                  aria-selected={game === shownTab}
-                  aria-label={unsaved ? `${tabName}, not saved` : undefined}
-                  title={
-                    canSplit ? `${tabName} · Drag to either side` : tabName
-                  }
-                  {...(!asks && gestures(game))}
-                  onClick={() => onShowTab(game)}
-                >
-                  {half && !asks && (
-                    <span className={badge} aria-hidden="true">
-                      {half}
-                    </span>
-                  )}
-                  {unsaved && <span className={dot} />}
-                  {asks ? (
-                    <span id={questionId}>{question}</span>
-                  ) : (
-                    <span className={tabLabel}>{tabName}</span>
-                  )}
-                </button>
-                {asks ? (
-                  <div className={answers}>
-                    <button
-                      type="button"
-                      aria-describedby={questionId}
-                      onClick={() => onCloseWithoutSaving(game)}
-                    >
-                      Close
-                    </button>
-                    <button
-                      type="button"
-                      aria-describedby={questionId}
-                      onClick={onKeepTab}
-                    >
-                      Keep
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className={closeButton}
-                    aria-label={`Close ${tabName}`}
-                    onClick={() => onCloseTab(game)}
-                  >
-                    <X />
-                  </button>
-                )}
-              </div>
-            );
-          })}
+          {tabsInStrip}
         </div>
         <IconButton name="New board" icon={Plus} onClick={onOpenTab} />
       </div>
@@ -349,28 +368,40 @@ export function TopBar({
           name="Tab actions"
           placement={{ point: menu.point }}
           entries={[
-            {
-              name: "Place on left",
-              disabled: !canSplit,
-              run: () => onPlaceTab(menu.key, 0),
-            },
-            {
-              name: "Place on right",
-              disabled: !canSplit,
-              run: () => onPlaceTab(menu.key, 1),
-            },
-            ...(menu.key === current ? [splitAction] : []),
-            ...(menu.key === sectionKey
-              ? []
-              : [
-                  { separator: "close" },
+            places(menu.key, 0),
+            places(menu.key, 1),
+            ...(pairOf(shown, menu.key)
+              ? [
                   {
-                    name: "Close tab",
-                    ...(menu.key === current && { shortcut: "Ctrl+W" }),
+                    name: "Swap sides",
                     disabled: false,
-                    run: () => close(menu.key),
+                    run: () => change({ type: "swapSides", key: menu.key }),
                   },
-                ]),
+                  {
+                    name: "Single view",
+                    disabled: false,
+                    run: () => change({ type: "separate", key: menu.key }),
+                  },
+                ]
+              : sameTab(menu.key, focus)
+                ? [splitAction]
+                : []),
+            ...("page" in menu.key && menu.key.page === preview
+              ? [
+                  {
+                    name: "Keep tab",
+                    disabled: false,
+                    run: () => change({ type: "keepPage", id: preview }),
+                  },
+                ]
+              : []),
+            { separator: "close" },
+            {
+              name: "Close tab",
+              ...(sameTab(menu.key, focus) && { shortcut: "Ctrl+W" }),
+              disabled: false,
+              run: () => onClose(menu.key),
+            },
           ]}
           onClose={(reason) => {
             if (reason === "dismiss") menu.trigger.focus();

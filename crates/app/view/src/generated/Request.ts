@@ -11,6 +11,7 @@ import type { MoveSymbol } from "./MoveSymbol";
 import type { PositionInput } from "./PositionInput";
 import type { PositionSymbol } from "./PositionSymbol";
 import type { Promotion } from "./Promotion";
+import type { RepertoireQuery } from "./RepertoireQuery";
 import type { ShapeEdit } from "./ShapeEdit";
 
 /**
@@ -204,4 +205,4 @@ path: string,
 /**
  * The editor revision shown when the player confirmed the copy.
  */
-editRevision: number, };
+editRevision: number, } | { "type": "RepertoireMoves" } & RepertoireQuery;

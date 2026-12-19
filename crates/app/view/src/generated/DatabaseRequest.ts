@@ -2,6 +2,7 @@
 import type { CollectionCard } from "./CollectionCard";
 import type { DatabaseGameQuery } from "./DatabaseGameQuery";
 import type { DatabaseMember } from "./DatabaseMember";
+import type { TagEdit } from "./TagEdit";
 
 /**
  * An operation on the local database catalog.
@@ -14,7 +15,11 @@ path: string,
 /**
  * Personal metadata, separate from the source.
  */
-card: CollectionCard, } | { "type": "PreviewDatabaseGame", 
+card: CollectionCard, } | { "type": "EditCollectionTags", 
+/**
+ * The change to make.
+ */
+edit: TagEdit, } | { "type": "PreviewDatabaseGame", 
 /**
  * Collection containing the game.
  */

@@ -6,6 +6,7 @@ const { iconButton } = styles;
 
 type Props = {
   name: string;
+  title?: string;
   icon: LucideIcon;
   disabled?: boolean;
   pressed?: boolean;
@@ -14,6 +15,7 @@ type Props = {
 
 export function IconButton({
   name,
+  title,
   icon: Icon,
   disabled = false,
   pressed,
@@ -24,7 +26,7 @@ export function IconButton({
       type="button"
       className={iconButton}
       aria-label={name}
-      title={name}
+      title={title ?? name}
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}

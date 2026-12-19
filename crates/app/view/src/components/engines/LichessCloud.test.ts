@@ -20,10 +20,10 @@ test("only the latest stable revision is sent and disabling discards delayed res
   ask
     .mockReturnValueOnce(reply)
     .mockResolvedValue({ answer: { type: "Missing" } });
-  const first = lookupPosition(7, 1, true, show);
+  const first = lookupPosition(7, 1, show);
   await vi.advanceTimersByTimeAsync(300);
   first();
-  const second = lookupPosition(7, 2, true, show);
+  const second = lookupPosition(7, 2, show);
   await vi.advanceTimersByTimeAsync(399);
   expect(ask).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
@@ -33,11 +33,11 @@ test("only the latest stable revision is sent and disabling discards delayed res
     revision: 2,
   });
   second();
-  const third = lookupPosition(7, 3, true, show);
+  const third = lookupPosition(7, 3, show);
   await vi.advanceTimersByTimeAsync(900);
   expect(ask).toHaveBeenCalledTimes(1);
   third();
-  lookupPosition(7, 4, true, show);
+  lookupPosition(7, 4, show);
   respond({ answer: { type: "Evaluated", depth: 32, lines: [] } });
   await vi.advanceTimersByTimeAsync(1999);
   expect(show).not.toHaveBeenCalled();
@@ -58,9 +58,9 @@ test("disabling a queued position prevents its transmission", async () => {
   const { lookupPosition } = await import("./LichessCloud");
   const show = vi.fn();
   ask.mockResolvedValue({ answer: { type: "Missing" } });
-  lookupPosition(7, 1, false, show);
-  await vi.advanceTimersByTimeAsync(5);
-  const cancel = lookupPosition(7, 2, true, show);
+  lookupPosition(7, 1, show);
+  await vi.advanceTimersByTimeAsync(400);
+  const cancel = lookupPosition(7, 2, show);
   await vi.advanceTimersByTimeAsync(500);
   cancel();
   await vi.advanceTimersByTimeAsync(5000);
@@ -82,13 +82,13 @@ test("unavailable and paused cloud answers do not trigger retries", async () => 
   ask
     .mockRejectedValueOnce(Error("timeout"))
     .mockResolvedValueOnce({ answer: paused });
-  lookupPosition(7, 1, true, show);
+  lookupPosition(7, 1, show);
   await vi.advanceTimersByTimeAsync(12000);
   expect(show).toHaveBeenCalledExactlyOnceWith({
     type: "Refused",
     reason: "Lichess Cloud is unavailable. Try again later.",
   });
-  lookupPosition(7, 2, true, show);
+  lookupPosition(7, 2, show);
   await vi.advanceTimersByTimeAsync(120000);
   expect(show).toHaveBeenLastCalledWith(paused);
   expect(ask).toHaveBeenCalledTimes(2);

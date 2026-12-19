@@ -48,6 +48,7 @@ export type Listed = {
 
 type Props = {
   page: PageName;
+  onAccountChange?: () => void;
   active?: boolean;
   column?: 1 | 3 | undefined;
   onActivate?: (() => void) | undefined;
@@ -274,8 +275,10 @@ function FilesOverview({
                   <div className={groups}>
                     {database.content}
                     {pgn.content}
+                    {database.online}
                   </div>
                   {!database.count &&
+                    (!database.online || search.trim()) &&
                     !pgn.count &&
                     !database.busy &&
                     !pgn.busy &&
@@ -287,7 +290,11 @@ function FilesOverview({
                       kind === "Favorites") &&
                     (search.trim() || kind !== "All files" ? (
                       <p className={empty}>
-                        {search.trim() ? "No matching files." : messages[kind]}
+                        {database.online
+                          ? "No matching local files."
+                          : search.trim()
+                            ? "No matching files."
+                            : messages[kind]}
                       </p>
                     ) : (
                       <h2 className={empty}>{messages[kind]}</h2>
@@ -352,6 +359,7 @@ function RecentBoards({
 
 export function PageArea({
   page,
+  onAccountChange,
   change,
   pages,
   tabs,
@@ -361,7 +369,10 @@ export function PageArea({
   documentPath,
 }: Props) {
   const library = page === "Home";
-  const shown = pages.find(({ component }) => component.name === page);
+  const repertoire = page === "Opening repertoire";
+  const shown = pages.find(
+    ({ component }) => component.name === (repertoire ? "Databases" : page),
+  );
 
   return (
     <main
@@ -370,6 +381,8 @@ export function PageArea({
       data-section={documentPath ? undefined : page}
       data-files={library || undefined}
       hidden={!active}
+      aria-label={column && (column === 1 ? "Left pane" : "Right pane")}
+      data-pane={column && (column === 1 ? "left" : "right")}
       style={{ gridColumn: column }}
       onPointerDownCapture={onActivate}
       onFocusCapture={onActivate}
@@ -387,9 +400,34 @@ export function PageArea({
         <Suspense>
           <VersionLine />
           <KeyboardShortcuts />
-          <LibrarySettings />
+          <LibrarySettings onAccountChange={() => onAccountChange?.()} />
           <BoardSettingsForm />
         </Suspense>
+      ) : repertoire && shown ? (
+        <shown.component.page.view
+          app={{
+            ...shown.app,
+            openDocument: (path, title, background = false) =>
+              change({
+                type: "openDocument",
+                document: { page: "Databases", path, title },
+                background,
+              }),
+          }}
+          fileKind="Opening repertoire"
+          renderFiles={({ status, content, ready, busy, count }) => (
+            <div className={overview}>
+              {status}
+              {ready && !busy && !count && (
+                <p className={empty}>
+                  In Files, open the menu next to a database. Under Use as,
+                  choose White repertoire or Black repertoire.
+                </p>
+              )}
+              <div className={groups}>{content}</div>
+            </div>
+          )}
+        />
       ) : shown ? (
         <shown.component.page.view
           app={
@@ -406,7 +444,7 @@ export function PageArea({
                 }
               : shown.app
           }
-          active={active}
+          active={active && (!documentPath || !onActivate)}
           {...(documentPath ? { documentPath } : {})}
         />
       ) : (

@@ -48,10 +48,9 @@
 .closableTab {
   position: relative;
   flex: none;
+  border-radius: var(--tab-corner-radius);
 }
-.sectionTab {
-  flex: none;
-}
+
 .tabButton > svg {
   flex: none;
   width: var(--entry-icon-size);
@@ -72,7 +71,7 @@
     var(--tab-padding-left);
   overflow: hidden;
   border: none;
-  border-radius: var(--tab-corner-radius);
+  border-radius: inherit;
   background: none;
   color: var(--tab-color);
   font: inherit;
@@ -81,41 +80,16 @@
   white-space: nowrap;
 }
 
-.sectionTab .tabButton {
-  width: var(--icon-button-width);
-  justify-content: center;
-  padding: 0;
-}
-.sectionTab .tabButton:has(.badge) {
-  width: auto;
-  padding-inline: var(--tab-padding-left);
-}
-.sectionTab svg {
-  margin-right: 0;
-}
-
 .tabLabel {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .tabButton:hover,
-.closeButton:hover {
+.closeButton:hover,
+.keepButton:hover {
   background-color: var(--analysis-tint);
   color: var(--analysis-accent);
-}
-
-.badge {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: var(--entry-icon-size);
-  height: var(--entry-icon-size);
-  margin-right: var(--position-button-gap);
-  border: 1px solid var(--analysis-line);
-  border-radius: var(--icon-button-corner-radius);
-  font-size: var(--analysis-subtitle-size);
-  font-weight: var(--analysis-heading-weight);
 }
 
 /* The line is a shadow, so it takes no room and the name does not move when the tab is selected. */
@@ -128,6 +102,57 @@
   box-shadow: inset 0 -2px var(--analysis-accent);
   color: var(--current-tab-color);
   font-weight: var(--analysis-main-weight);
+}
+
+/* The two tabs of a pair are one surface: no gap, round corners only outside, one line between. */
+.leftHalf,
+.rightHalf {
+  background-color: var(--tab-pair-background-color);
+}
+
+.leftHalf {
+  border-radius: var(--tab-corner-radius) 0 0 var(--tab-corner-radius);
+}
+
+.rightHalf {
+  margin-left: calc(-1 * var(--tab-strip-gap));
+  border-left: 1px solid var(--tab-pair-line-color);
+  border-radius: 0 var(--tab-corner-radius) var(--tab-corner-radius) 0;
+}
+
+.inView {
+  background-color: var(--current-tab-pair-background-color);
+}
+
+.inView .tabButton[aria-selected="true"] {
+  background-color: var(--current-tab-half-background-color);
+}
+
+/* The tab that the next page from the icon bar takes over. */
+.tabButton[data-preview] {
+  padding-right: calc(var(--tab-padding-right) + 2 * var(--close-button-size));
+}
+
+.tabButton[data-preview] .tabLabel {
+  font-style: italic;
+}
+
+/* A dragged tab takes this side of the tab under the pointer. */
+.closableTab[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: var(--tab-drop-line-width);
+  background-color: var(--analysis-accent);
+  pointer-events: none;
+}
+
+.closableTab[data-drop="left"]::after {
+  left: 0;
+}
+
+.closableTab[data-drop="right"]::after {
+  right: 0;
 }
 
 .dot {
@@ -176,7 +201,8 @@
   font-size: var(--tab-question-size);
 }
 
-.closeButton {
+.closeButton,
+.keepButton {
   position: absolute;
   top: 0;
   right: var(--tab-padding-right);
@@ -193,7 +219,12 @@
   color: var(--close-button-color);
 }
 
-.closeButton svg {
+.keepButton {
+  right: calc(var(--tab-padding-right) + var(--close-button-size));
+}
+
+.closeButton svg,
+.keepButton svg {
   width: var(--close-button-icon-size);
   height: var(--close-button-icon-size);
   stroke-width: var(--close-button-icon-stroke);

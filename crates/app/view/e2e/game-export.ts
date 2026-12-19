@@ -6,20 +6,82 @@ const portVariable = "ZOBRIST_TEST_EXPORT_PORT";
 
 type PlayerReply = "games" | "empty" | "refused" | "hold";
 
-const playerGames = [
-  {
-    createdAt: Date.parse("2026-02-01T00:00:00.000Z"),
-    pgn: '[Event "February 1"]\n[Date "2026.02.01"]\n[White "RookExample"]\n[Black "Cedar"]\n[Result "1-0"]\n\n1. c4 e5 1-0',
-  },
-  {
-    createdAt: Date.parse("2026-01-31T23:59:59.999Z"),
-    pgn: '[Event "January 31"]\n[Date "2026.01.31"]\n[White "Birch"]\n[Black "RookExample"]\n[Result "0-1"]\n\n1. d4 d5 0-1',
-  },
-  {
-    createdAt: Date.parse("2026-01-01T00:00:00.000Z"),
-    pgn: '[Event "January 1"]\n[Date "2026.01.01"]\n[White "RookExample"]\n[Black "Aster"]\n[Result "1-0"]\n\n1. e4 e5 1-0',
-  },
-];
+/** One line of the export, with the tags Lichess writes to name the game. */
+function exported(
+  id: string,
+  created: string,
+  tags: string,
+  moves: string,
+  event = "Rated blitz game",
+) {
+  const date = created.slice(0, 10).replaceAll("-", ".");
+  return {
+    id,
+    createdAt: Date.parse(created),
+    pgn: `[Event "${event}"]\n[Site "https://lichess.org/${id}"]\n[Date "${date}"]\n${tags}\n[GameId "${id}"]\n\n${moves}`,
+  };
+}
+
+const rook = (white: boolean, opponent: string, result: string) =>
+  `[White "${white ? "RookExample" : opponent}"]\n[Black "${white ? opponent : "RookExample"}"]\n[Result "${result}"]`;
+const marchFirst = exported(
+  "Tq4ZxW8b",
+  "2026-03-01T09:30:00.000Z",
+  rook(true, "Elm", "1-0"),
+  "1. e4 e5 2. Nf3 Nc6 1-0",
+);
+
+const players: Record<string, ReturnType<typeof exported>[]> = {
+  RookExample: [
+    // The export of one variant game holds a move that standard chess refuses.
+    exported(
+      "Vr6KmD3f",
+      "2026-03-03T18:00:00.000Z",
+      `${rook(false, "Fir", "0-1")}\n[Variant "Antichess"]`,
+      "1. e3 d5 2. Ke2 Bg4 3. a3 Bxe2 0-1",
+      "Rated antichess game",
+    ),
+    // Lichess sent the first game of March a second time.
+    { ...marchFirst, createdAt: Date.parse("2026-03-02T23:00:00.000Z") },
+    // The same players and moves under an ID that differs only in case are another game.
+    exported(
+      "tq4zxw8b",
+      "2026-03-02T10:00:00.000Z",
+      rook(true, "Elm", "1-0"),
+      "1. e4 e5 2. Nf3 Nc6 1-0",
+    ),
+    marchFirst,
+    exported(
+      "Xk3PqT7a",
+      "2026-02-01T00:00:00.000Z",
+      rook(true, "Cedar", "1-0"),
+      "1. c4 e5 1-0",
+      "February 1",
+    ),
+    exported(
+      "mN8rVb2c",
+      "2026-01-31T23:59:59.999Z",
+      rook(false, "Birch", "0-1"),
+      "1. d4 d5 0-1",
+      "January 31",
+    ),
+    exported(
+      "Hd5LwY9e",
+      "2026-01-01T00:00:00.000Z",
+      rook(true, "Aster", "1-0"),
+      "1. e4 e5 1-0",
+      "January 1",
+    ),
+  ],
+  KnightSample: [
+    exported(
+      "Kn7GhT2s",
+      "2026-03-01T12:00:00.000Z",
+      '[White "KnightSample"]\n[Black "Elm"]\n[Result "1-0"]',
+      "1. e4 e5 2. Nf3 Nc6 1-0",
+    ),
+  ],
+};
 
 /** The launcher serves exports to the app. The spec chooses the next reply over loopback. */
 export async function startGameExports() {
@@ -37,7 +99,13 @@ export async function startGameExports() {
   let withdrawal = "204";
   let accountStatus = 200;
   let holdExchange = false;
+  let username = "RookExample";
   const server = createServer(async (request, response) => {
+    if (request.method === "PUT" && request.url === "/account") {
+      username = await text(request);
+      response.writeHead(204).end();
+      return;
+    }
     if (request.method === "PUT" && request.url === "/hold-exchange") {
       holdExchange = (await text(request)) === "hold";
       if (!holdExchange) server.emit("release-exchange");
@@ -77,9 +145,7 @@ export async function startGameExports() {
         } else
           response
             .writeHead(accountStatus)
-            .end(
-              JSON.stringify({ id: "rookexample", username: "RookExample" }),
-            );
+            .end(JSON.stringify({ id: username.toLowerCase(), username }));
       }
       return;
     }
@@ -118,6 +184,32 @@ export async function startGameExports() {
     const path = request.url ?? "/";
     const url = new URL(path, "http://127.0.0.1");
     requests.push(path);
+    if (url.pathname.startsWith("/api/study/")) {
+      if (
+        request.method !== "GET" ||
+        request.headers.authorization !== "Bearer fixture-only-grant"
+      ) {
+        response.writeHead(401).end();
+        return;
+      }
+      if (path === "/api/study/by/RookExample") {
+        response.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        for (const [id, name] of [
+          ["Study001", "Endgames"],
+          ["Study002", "My blitz games"],
+        ]) {
+          response.write(
+            `${JSON.stringify({ id, name, createdAt: 1, updatedAt: 2 })}\n`,
+          );
+        }
+        response.end();
+      } else if (path === "/api/study/Study002.pgn?orientation=true") {
+        response
+          .writeHead(status, { "Content-Type": "application/x-chess-pgn" })
+          .end(pgn);
+      } else response.writeHead(404).end();
+      return;
+    }
     if (url.pathname === "/masters" || url.pathname === "/lichess") {
       if (request.headers.authorization !== "Bearer fixture-only-grant") {
         response.writeHead(401).end();
@@ -224,7 +316,8 @@ export async function startGameExports() {
         .end(pgn);
     } else if (
       request.method === "GET" &&
-      url.pathname === "/api/games/user/RookExample" &&
+      url.pathname.startsWith("/api/games/user/") &&
+      Object.hasOwn(players, url.pathname.slice(16)) &&
       request.headers.accept === "application/x-ndjson" &&
       url.searchParams.get("pgnInJson") === "true"
     ) {
@@ -237,7 +330,7 @@ export async function startGameExports() {
       if (playerReply === "games") {
         const since = Number(url.searchParams.get("since"));
         const until = Number(url.searchParams.get("until"));
-        for (const game of playerGames) {
+        for (const game of players[url.pathname.slice(16)] ?? []) {
           if (game.createdAt >= since && game.createdAt < until) {
             response.write(`${JSON.stringify(game)}\n`);
           }
@@ -284,6 +377,11 @@ export function replyWith(status: number, pgn = "") {
 
 export function replyWithPlayerGames(reply: PlayerReply) {
   return setReply("/player-reply", reply);
+}
+
+/** The account that the next sign-in finds. A spec that changes it sets it back. */
+export function signInAs(username: "RookExample" | "KnightSample") {
+  return setReply("/account", username);
 }
 
 export function releaseTablebase(status: 200 | 503) {

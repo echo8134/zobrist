@@ -207,13 +207,13 @@ describe("keyboard focus in a split", () => {
     await browser.keys("ArrowUp");
     await expect(actions.$("aria/Single view")).toBeFocused();
     nativeKey("enter");
-    await expect(browser.$('[aria-label="Board divider"]')).not.toExist();
+    await expect(browser.$('[aria-label="Pane divider"]')).not.toExist();
     await expect(browser.$("main[data-game]")).not.toExist();
     await expect(document).toHaveAttribute("aria-selected", "true");
     await expect(filter).toHaveValue("Gamma");
     await nativeClick(browser, document, "right");
     await actions.$("aria/Split view").click();
-    await expect(browser.$('[aria-label="Board divider"]')).toBeDisplayed();
+    await expect(browser.$('[aria-label="Pane divider"]')).toBeDisplayed();
     await expect(browser.$(current)).toHaveText("e4");
 
     const comment = tile("Comments").$("aria/Comment");
@@ -241,8 +241,8 @@ describe("keyboard focus in a split", () => {
     await choose("Layout", "Single view");
     await choose("Layout", "Split view");
 
-    const left = browser.$('main[aria-label="Board A"]');
-    const right = browser.$('main[aria-label="Board B"]');
+    const left = browser.$('main[aria-label="Left pane"]');
+    const right = browser.$('main[aria-label="Right pane"]');
     await expect(
       left.$('section[aria-label="Comments"] textarea'),
     ).toBeDisplayed();

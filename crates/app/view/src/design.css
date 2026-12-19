@@ -65,6 +65,11 @@
   --current-tab-background-color: #202629;
   --current-tab-line-color: #48555a;
   --current-tab-color: var(--text-color);
+  --tab-pair-background-color: #1b2023;
+  --current-tab-pair-background-color: #2a3236;
+  --tab-pair-line-color: var(--current-tab-line-color);
+  --current-tab-half-background-color: #26393a;
+  --tab-drop-line-width: 3px;
 
   --close-button-size: 20px;
   --close-button-corner-radius: 4px;
@@ -116,6 +121,8 @@
   --board-preview-width: 312px;
   --board-sample-height: 36px;
   --board-piece-height: 48px;
+  --board-hint: #fffce0;
+  --board-hint-glow: rgb(255 209 71 / 75%);
   --board-azure-light: #fbfcff;
   --board-azure-dark: #4678b9;
   --board-azure-last: #ffda70bf;

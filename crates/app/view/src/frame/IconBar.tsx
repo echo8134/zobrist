@@ -6,8 +6,10 @@ import {
   Settings,
   UserRoundCheck,
 } from "lucide-react";
+import type { PointerEvent } from "react";
 import { components, type PageName } from "../components/list";
 import styles from "./IconBar.module.css";
+import { useTabDrag } from "./tabDrag";
 
 const { iconBar, collapsed, group, entry, name } = styles;
 
@@ -15,10 +17,15 @@ function label(page: PageName) {
   return page === "Home" ? "Files" : page;
 }
 
+const home = { page: "Home", icon: Folder } as const;
 const pages: readonly { page: PageName; icon: LucideIcon }[] = [
-  { page: "Home", icon: Folder },
+  home,
   ...components.flatMap((entry) =>
-    "page" in entry && entry.name !== "Databases" && entry.name !== "Files"
+    "page" in entry &&
+    entry.name !== "Databases" &&
+    entry.name !== "Files" &&
+    // My games keeps its place among the pages below.
+    entry.name !== "My games"
       ? [{ page: entry.name, icon: entry.page.icon }]
       : [],
   ),
@@ -27,9 +34,11 @@ const pages: readonly { page: PageName; icon: LucideIcon }[] = [
   { page: "Tactics", icon: Puzzle },
   { page: "Settings", icon: Settings },
 ];
-export function sectionEntry(section: PageName | undefined) {
-  const entry = pages.find(({ page }) => page === section);
-  return entry && { ...entry, name: label(entry.page) };
+
+/** The icon and the name that a page has in the icon bar and on its tab. */
+export function pageEntry(shown: PageName) {
+  const entry = pages.find(({ page }) => page === shown) ?? home;
+  return { ...entry, name: label(entry.page) };
 }
 
 /** The pages whose entries stand at the bottom of the icon bar. */
@@ -39,9 +48,23 @@ type Props = {
   open: boolean;
   currentPage: PageName | undefined;
   onChoose: (page: PageName) => void;
+  /** Ctrl+click asks for a tab of its own that stays. */
+  onOpen: (page: PageName) => void;
+  onDrag: (page: PageName, event: PointerEvent) => void;
+  onDrop: (page: PageName, event: PointerEvent) => void;
+  onCancelDrag: () => void;
 };
 
-export function IconBar({ open, currentPage, onChoose }: Props) {
+export function IconBar({
+  open,
+  currentPage,
+  onChoose,
+  onOpen,
+  onDrag,
+  onDrop,
+  onCancelDrag,
+}: Props) {
+  const drag = useTabDrag(onDrag, onDrop, onCancelDrag);
   const entries = (lower: boolean) => (
     <div className={group}>
       {pages
@@ -61,7 +84,10 @@ export function IconBar({ open, currentPage, onChoose }: Props) {
                 ? "page"
                 : undefined
             }
-            onClick={() => onChoose(page)}
+            {...drag(page)}
+            onClick={(event) =>
+              event.ctrlKey || event.metaKey ? onOpen(page) : onChoose(page)
+            }
           >
             <Icon />
             <span className={name}>{label(page)}</span>

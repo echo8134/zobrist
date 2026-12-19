@@ -118,12 +118,20 @@ test("quitting waits for a new board and a save that was waiting for a field", a
   );
 });
 
+const study = {
+  type: "ImportLichessStudy",
+  name: "Player",
+  id: "Study123",
+  destination: "new.zobrist",
+} as const;
+
 test.each([
   {
     type: "EngineInventory",
     action: { type: "Download", engine: "Stockfish", variant: "Universal" },
   },
   { type: "ImportDatabase", source: "a.pgn", destination: "a.zobrist" },
+  study,
   {
     type: "ImportChessBase",
     source: "a.2cbh",
@@ -268,7 +276,15 @@ test.each(["Test", "Install", "Settings", "SaveSettings"] as const)(
 
 test.each([
   { type: "LookupTablebase", game: 4, revision: 2 },
+  {
+    type: "RepertoireMoves",
+    game: 4,
+    revision: 2,
+    paths: ["/openings.zobrist"] as string[],
+  },
   { type: "LookupExplorer", game: 4, revision: 2, source: "Online" },
+  { type: "LichessStudyAccount" },
+  { type: "ListLichessStudies", name: "Player" },
 ] as const)(
   "a game can be saved while $type is still answering",
   async (request) => {
@@ -332,7 +348,7 @@ const cancel = {
   destination: importing.destination,
 } as const;
 
-function heldImport() {
+function heldImport(request: typeof importing | typeof study = importing) {
   let finish = () => {};
   invoke.mockReturnValueOnce(
     new Promise<void>((resolve) => {
@@ -340,42 +356,45 @@ function heldImport() {
     }),
   );
   const settled = vi.fn();
-  const answer = ask(importing).then(
+  const answer = ask(request).then(
     () => settled("published"),
     (error: Error) => settled(error.message),
   );
   return { finish, settled, answer };
 }
 
-test("a confirmed cancellation releases the library and quit even while input is blocked", async () => {
-  const first = heldImport();
-  let next: ReturnType<typeof heldImport> | undefined;
-  try {
-    invoke.mockResolvedValueOnce({ type: cancel.type, abandoned: true });
-    await ask(cancel);
-    await vi.waitFor(() =>
-      expect(first.settled).toHaveBeenCalledWith("Import cancelled."),
-    );
-    next = heldImport();
-    first.finish();
-    await first.answer;
-    expect(next.settled).not.toHaveBeenCalled();
-    invoke.mockResolvedValueOnce({ type: cancel.type, abandoned: true });
-    await ask(cancel);
-    await vi.waitFor(() =>
-      expect(next?.settled).toHaveBeenCalledWith("Import cancelled."),
-    );
-    expect(first.settled).toHaveBeenCalledOnce();
-    invoke.mockResolvedValueOnce({ type: "PrepareToClose", message: null });
-    const closed = vi.fn();
-    void prepareToClose(new AbortController().signal, vi.fn()).then(closed);
-    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
-  } finally {
-    first.finish();
-    next?.finish();
-    await Promise.all([first.answer, next?.answer]);
-  }
-});
+test.each([importing, study])(
+  "a confirmed cancellation of $type releases the library and quit even while input is blocked",
+  async (request) => {
+    const first = heldImport(request);
+    let next: ReturnType<typeof heldImport> | undefined;
+    try {
+      invoke.mockResolvedValueOnce({ type: cancel.type, abandoned: true });
+      await ask(cancel);
+      await vi.waitFor(() =>
+        expect(first.settled).toHaveBeenCalledWith("Import cancelled."),
+      );
+      next = heldImport();
+      first.finish();
+      await first.answer;
+      expect(next.settled).not.toHaveBeenCalled();
+      invoke.mockResolvedValueOnce({ type: cancel.type, abandoned: true });
+      await ask(cancel);
+      await vi.waitFor(() =>
+        expect(next?.settled).toHaveBeenCalledWith("Import cancelled."),
+      );
+      expect(first.settled).toHaveBeenCalledOnce();
+      invoke.mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+      const closed = vi.fn();
+      void prepareToClose(new AbortController().signal, vi.fn()).then(closed);
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+    } finally {
+      first.finish();
+      next?.finish();
+      await Promise.all([first.answer, next?.answer]);
+    }
+  },
+);
 
 test("an import already publishing keeps its real answer after Cancel", async () => {
   const importJob = heldImport();

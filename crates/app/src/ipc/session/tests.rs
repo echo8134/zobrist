@@ -708,6 +708,42 @@ fn disconnect_waits_for_the_running_player_download() -> io::Result<()> {
 }
 
 #[test]
+fn a_lichess_import_holds_the_account_and_the_window_like_a_download() -> io::Result<()> {
+    let games = SharedGames::default();
+    let import = serde_json::from_value(
+        json!({"type":"ImportLichessGames","name":"RookExample","from":"2024-01-01","to":"2024-01-02"}),
+    )?;
+    let disconnect =
+        serde_json::from_value(json!({"type":"LichessAccount","action":"Disconnect"}))?;
+    let running = games.start_write(&import)?.unwrap();
+    assert!(
+        matches!(games.start_write(&import), Err(error) if error.to_string() == "A Lichess import is already running.")
+    );
+    let blocked = games.start_write(&disconnect);
+    assert!(
+        matches!(blocked, Err(error) if error.to_string() == "Wait for the download to finish.")
+    );
+    assert_eq!(
+        ask(
+            &games,
+            Path::new("."),
+            json!({"type":"PrepareToClose", "abandon":false}),
+        )?,
+        json!({"type":"PrepareToClose","message":"A download is still running. zobrist closes when it finishes. Close again to stop it and quit."})
+    );
+    ask(
+        &games,
+        Path::new("."),
+        json!({"type":"PrepareToClose", "abandon":true}),
+    )?;
+    assert_eq!(
+        running.permission().check().unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    Ok(())
+}
+
+#[test]
 fn closing_again_abandons_both_the_download_and_the_import() -> io::Result<()> {
     let games = SharedGames::default();
     let download = serde_json::from_value(

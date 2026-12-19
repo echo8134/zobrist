@@ -1,5 +1,6 @@
 import {
   ArrowUpDown,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -12,6 +13,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -28,6 +30,7 @@ import { opensGameInBackground } from "../controls/GameRows";
 import { IconButton } from "../controls/IconButton";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import type { EditableTag } from "../generated/EditableTag";
+import type { MoveSquares } from "../generated/MoveSquares";
 import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
@@ -42,10 +45,12 @@ import {
   type Change,
   continuations,
   gameOf,
+  type Move,
   placeToAskFor,
   type RecentGame,
   refusedSaveLine,
   type SaveTool,
+  type Shapes,
   save,
   setTag,
   type Tab,
@@ -222,12 +227,19 @@ export function BoardPage({
   boards: Boards;
   faces: Faces;
   tiles: Tiles;
-  side: "A" | "B" | undefined;
+  side: "left" | "right" | undefined;
   focused: boolean;
 }) {
   const { change, now, app } = boards;
   const { panel, picture } = tab;
-  const game = gameOf(tab, change);
+  const { game, onMove, onShapes } = useMemo(() => {
+    const game = gameOf({ game: tab.game, picture }, change);
+    return {
+      game,
+      onMove: (move: Move) => game.edit({ type: "PlayMove", ...move }),
+      onShapes: (shapes: Shapes) => game.edit({ type: "SetShapes", ...shapes }),
+    };
+  }, [tab.game, picture, change]);
   const focus = () => {
     if (boards.selected() !== tab.game)
       change({ type: "showTab", game: tab.game });
@@ -347,15 +359,17 @@ export function BoardPage({
     },
     [],
   );
-  const DatabaseTools = faces.find(({ beside }) => beside.databaseTools)?.beside
-    .databaseTools;
+  const databases = faces.find(({ beside }) => beside.databaseTools)?.beside;
+  const DatabaseTools = databases?.databaseTools;
+  const RepertoireHints = databases?.repertoireHints;
+  const [repertoireMoves, setRepertoireMoves] = useState<MoveSquares[]>([]);
   const engine = faces.find(({ beside }) => beside.analysisTools);
   const AnalysisTools = engine?.beside.analysisTools;
   const { targets, add } = tiles.analysis;
   const current = targets.find(({ tile }) => controls.get(tile)?.current);
   const idle = targets.find(({ tile }) => !controls.get(tile)?.running);
   const toggle =
-    (current && (controls.get(current.tile)?.stop ?? current.close)) ??
+    current?.close ??
     (idle
       ? () => {
           const start = controls.get(idle.tile)?.start;
@@ -433,8 +447,9 @@ export function BoardPage({
       bottomSide={tab.bottomSide}
       onFlip={tools.turn.run}
       onAppearance={() => setAppearanceOpen(true)}
-      onMove={(move) => game.edit({ type: "PlayMove", ...move })}
-      onShapes={(shapes) => game.edit({ type: "SetShapes", ...shapes })}
+      onMove={onMove}
+      onShapes={onShapes}
+      repertoire={tab.repertoireHints && !panel ? repertoireMoves : undefined}
     />
   );
   const replies = picture.hasNextMove ? continuations(picture) : [];
@@ -630,7 +645,8 @@ export function BoardPage({
         className={panel ? area : tiled}
         data-game={tab.game}
         tabIndex={-1}
-        aria-label={side ? `Board ${side}` : undefined}
+        aria-label={side && (side === "left" ? "Left pane" : "Right pane")}
+        data-pane={side}
         data-focused={side && focused ? "true" : undefined}
         onPointerDownCapture={focus}
         onFocusCapture={focus}
@@ -639,7 +655,6 @@ export function BoardPage({
         <BoardMenus
           menus={tools.menus}
           copied={tools.copied}
-          side={side}
           navigation={panel === undefined && gameNavigation}
           engine={
             panel === undefined &&
@@ -653,7 +668,22 @@ export function BoardPage({
           }
           databases={
             panel === undefined &&
-            DatabaseTools && <DatabaseTools {...tiles.databases} />
+            DatabaseTools && (
+              <>
+                <DatabaseTools {...tiles.databases} />
+                <IconButton
+                  name="Repertoire hints"
+                  icon={BookOpen}
+                  pressed={!!tab.repertoireHints}
+                  onClick={() =>
+                    change({ type: "toggleRepertoireHints", game: tab.game })
+                  }
+                />
+                {tab.repertoireHints && RepertoireHints && (
+                  <RepertoireHints game={game} onMoves={setRepertoireMoves} />
+                )}
+              </>
+            )
           }
         />
         {!panel && (

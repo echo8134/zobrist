@@ -58,7 +58,8 @@
   border-color: var(--accent);
 }
 
-.panel .remove:enabled:hover {
+.panel .remove:enabled:hover,
+.panel .confirmRemove {
   color: var(--refusal-color);
 }
 
@@ -152,8 +153,16 @@
   width: 9em;
 }
 
+.engines li > [role="status"] {
+  width: auto;
+}
+
 .engines .engine + * + button {
   width: 6.5em;
+}
+
+.engines li > button:last-child {
+  width: 6em;
 }
 
 .defaultEngine {
@@ -516,6 +525,9 @@
   }
   .engines .engine + * + button {
     width: 5.5em;
+  }
+  .engines li > button:last-child {
+    width: 5em;
   }
   .platform,
   .panel .check {

@@ -5,7 +5,8 @@ import {
   Monitor,
   User,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { AccountRevision } from "../../component";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
 import type { ZobristAction } from "../../generated/ZobristAction";
@@ -46,17 +47,27 @@ const zobristAccount = {
   lastAction: Promise.resolve<unknown>(undefined),
 };
 
-function useAccount<Action, Row extends LichessRow | ZobristRow>(source: {
-  read: () => Promise<{ row: Row }>;
-  change: (action: Action) => Promise<{ row: Row }>;
-  lastAction: Promise<unknown>;
-}) {
+function useAccount<Action, Row extends LichessRow | ZobristRow>(
+  source: {
+    read: () => Promise<{ row: Row }>;
+    change: (action: Action) => Promise<{ row: Row }>;
+    lastAction: Promise<unknown>;
+  },
+  active: boolean,
+  notify: () => void,
+) {
+  const revision = useContext(AccountRevision);
   const [account, setAccount] = useState<Row>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
 
   useEffect(() => {
+    if (!active) {
+      setAccount(undefined);
+      setError("");
+      return;
+    }
     if (busy) return;
     const current = ++generation.current;
     let timer: ReturnType<typeof setTimeout>;
@@ -88,7 +99,7 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(source: {
       ++generation.current;
       clearTimeout(timer);
     };
-  }, [busy, source]);
+  }, [active, busy, source, revision]);
 
   async function change(action: Action) {
     ++generation.current;
@@ -103,14 +114,19 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(source: {
       setError(errorText(reason));
     } finally {
       setBusy(false);
+      notify();
     }
   }
 
   return { account, busy, error, change };
 }
 
-function ZobristProfile() {
-  const { account, busy, error, change } = useAccount(zobristAccount);
+function ZobristProfile({ active, onAccountChange }: AccountProps) {
+  const { account, busy, error, change } = useAccount(
+    zobristAccount,
+    active,
+    onAccountChange,
+  );
   if (!error && (!account || account.state === "Disabled")) return null;
   const message = error || (account?.state === "SignedOut" && account.message);
   return (
@@ -182,12 +198,20 @@ function ZobristProfile() {
   );
 }
 
+type AccountProps = { active: boolean; onAccountChange: () => void };
+
 export function UserPage({
+  active,
+  onAccountChange,
   onGamesWritten,
-}: {
+}: AccountProps & {
   onGamesWritten: (path: string) => void;
 }) {
-  const { account, busy, error, change } = useAccount(lichessAccount);
+  const { account, busy, error, change } = useAccount(
+    lichessAccount,
+    active,
+    onAccountChange,
+  );
   const lichess = (
     <>
       <span className={piece}>
@@ -208,7 +232,7 @@ export function UserPage({
           <p className={secondary}>On this device</p>
         </div>
       </div>
-      <ZobristProfile />
+      <ZobristProfile active={active} onAccountChange={onAccountChange} />
       <section aria-labelledby="chess-accounts" className={accounts}>
         <h2 className={title} id="chess-accounts">
           Connected accounts
@@ -224,7 +248,8 @@ export function UserPage({
                 </summary>
                 <p className={description}>
                   Download public games. Dates are in UTC. Overlapping downloads
-                  can add the same game twice.
+                  can add the same game twice. In Files, open My Lichess Studies
+                  to import a study.
                 </p>
                 <LichessDownload
                   name={account.name}
@@ -259,6 +284,12 @@ export function UserPage({
                   )}
                 </div>
               </div>
+            )}
+            {account && account.state !== "Connected" && (
+              <p className={description}>
+                Connecting lets Zobrist read your public and private studies for
+                import in Files.
+              </p>
             )}
             {message && (
               <p role="alert" className={refusal}>

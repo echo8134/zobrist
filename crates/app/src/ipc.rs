@@ -21,16 +21,17 @@ mod session;
 mod tablebase;
 mod workos;
 
-pub use accounts::{AccountConnection, AccountRequest, LichessRow};
+pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{AnalysisRequest, AnalysisSnapshot, CloudAnswer, VariationAnswer};
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use database_collection::{
-    CollectionCard, DatabaseEntry, DatabaseMember, DatabaseRequest, PreviewFrame,
+    CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
+    PreviewFrame,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
     DatabaseGameQuery, DatabaseGameTarget, DatabaseMove, DatabasePositionAnswer,
-    DatabasePositionGame, DatabasePositionQuery,
+    DatabasePositionGame, DatabasePositionQuery, RepertoireHints, RepertoireQuery,
 };
 pub use database_line::{DatabaseLineAnswer, DatabaseLineQuery};
 pub use engine_catalog::{CatalogEngine, EngineOffer, EngineVariant, ReleaseCheck};
@@ -307,6 +308,8 @@ pub enum Request {
         #[serde(rename = "editRevision")]
         edit_revision: usize,
     },
+    /// Find moves in the repertoire for the side to move.
+    RepertoireMoves(RepertoireQuery),
 }
 
 /// A move targeted in one picture of an open game.
@@ -656,6 +659,13 @@ pub enum Response {
     LibraryCards {
         /// Personal collection settings.
         cards: BTreeMap<PathBuf, CollectionCard>,
+        /// The player's tags, by name.
+        tags: Vec<CollectionTag>,
+    },
+    /// The player's tags after a change.
+    EditCollectionTags {
+        /// Every tag that a collection has, by name.
+        tags: Vec<CollectionTag>,
     },
     /// Updated profile metadata by path.
     SaveCollectionCard {
@@ -729,6 +739,20 @@ pub enum Response {
         /// The row shown on User.
         row: LichessRow,
     },
+    /// Local snapshot for Files, without consuming a sign-in notice.
+    LichessStudyAccount {
+        /// Display name of the linked player.
+        name: Option<String>,
+        /// The browser sign-in is still in progress.
+        pending: bool,
+    },
+    /// Studies owned by the connected player.
+    ListLichessStudies {
+        /// Available studies in the order returned by Lichess.
+        studies: Vec<LichessStudy>,
+    },
+    /// A local copy of all chapters.
+    ImportLichessStudy(DatabaseImport),
     /// Opening statistics from the selected Lichess database.
     LookupExplorer {
         /// The continuations at this position or a reason for refusal.
@@ -768,6 +792,21 @@ pub enum Response {
         file: String,
         /// A history warning after a successful append.
         warning: Option<String>,
+    },
+    /// New public games added to the collection of the linked Lichess account.
+    ImportLichessGames {
+        /// Games added after the games the collection already had.
+        #[ts(type = "number")]
+        added: u64,
+        /// Games the collection already had, known by their Lichess ID.
+        #[ts(type = "number")]
+        skipped: u64,
+        /// Games that zobrist could not read completely, such as a chess variant.
+        #[ts(type = "number")]
+        #[serde(rename = "leftOut")]
+        left_out: u64,
+        /// The collection of the account. It exists once a game was added.
+        path: PathBuf,
     },
     /// The version of zobrist.
     Version {
@@ -1021,20 +1060,7 @@ pub enum Response {
         games: u64,
     },
     /// The published and registered PGN import.
-    ImportDatabase {
-        /// The registered collections after the import.
-        entries: Vec<DatabaseEntry>,
-        /// Where the new collection was saved.
-        path: std::path::PathBuf,
-        /// Number of games written, including games with recoverable problems.
-        #[ts(type = "number")]
-        games: u64,
-        /// Total number of problems in the source.
-        problems: usize,
-        /// The first diagnostic in source order, when present.
-        #[serde(rename = "firstProblem")]
-        first_problem: Option<String>,
-    },
+    ImportDatabase(DatabaseImport),
     /// A verified CBH or 2CBH import and its audit report.
     ImportChessBase {
         /// The registered collections after the import.
@@ -1147,6 +1173,8 @@ pub enum Response {
         /// Absent when the game is no longer open.
         answer: Option<SaveGameAnswer>,
     },
+    /// The squares a player can try before committing to a move.
+    RepertoireMoves(RepertoireHints),
 }
 
 /// The complete picture after a request to set the start position.
@@ -1628,6 +1656,7 @@ impl Games {
             Request::OpenDatabaseGame(target) => return target.open(),
             Request::SearchDatabasePosition(query) => return query.search(self),
             Request::CompareDatabasePosition(query) => return query.search(self),
+            Request::RepertoireMoves(query) => return query.search(self),
             Request::CheckDatabaseLine(query) => return query.check(self),
             Request::LookupCloud { game, revision } => return self.cloud(game, revision),
             Request::AddCloudVariation {

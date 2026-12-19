@@ -76,13 +76,13 @@ describe("the board menus", () => {
       await app.keys("ArrowDown");
       await expect(menu(app).$("aria/Split view")).toBeFocused();
       nativeKey("enter");
-      await expect(app.$('[aria-label="Board divider"]')).toBeDisplayed();
+      await expect(app.$('[aria-label="Pane divider"]')).toBeDisplayed();
       await app.$("nav").$("aria/Events").click();
       await expect(app.$$("main:not([hidden])")).toBeElementsArrayOfSize(1);
       const events = app.$('main[data-section="Events"]:not([hidden])');
       await expect(events.$("h1")).toHaveText("Events");
       await expect(app.$("main[data-game]")).not.toExist();
-      await expect(app.$('[aria-label="Board divider"]')).not.toExist();
+      await expect(app.$('[aria-label="Pane divider"]')).not.toExist();
       expect(
         await app.execute(
           `
@@ -97,10 +97,10 @@ describe("the board menus", () => {
       await app
         .$('header [role="tablist"] > :last-child [data-board-tab]')
         .click();
-      await expect(app.$('[aria-label="Board divider"]')).toBeDisplayed();
+      await expect(app.$('[aria-label="Pane divider"]')).toBeDisplayed();
 
-      const left = app.$('main[aria-label="Board A"]');
-      const right = app.$('main[aria-label="Board B"]');
+      const left = app.$('main[aria-label="Left pane"]');
+      const right = app.$('main[aria-label="Right pane"]');
       const current = 'section[aria-label="Notation"] ol [aria-current]';
       await expect(left.$(current)).toHaveText("e4");
       await expect(right.$(current)).toHaveText("d4");
@@ -121,7 +121,7 @@ describe("the board menus", () => {
 
       const width = await left.getSize("width");
       await app.execute(
-        "document.querySelector('input[aria-label=\"Board divider\"]').focus()",
+        "document.querySelector('input[aria-label=\"Pane divider\"]').focus()",
       );
       nativeKey("right");
       await app.waitUntil(async () => (await left.getSize("width")) > width);
@@ -151,8 +151,8 @@ describe("the board menus", () => {
     async (app) => {
       await app.$("header").$("aria/New board").click();
       await choose("Layout", "Split view", app);
-      const left = app.$('main[aria-label="Board A"]');
-      const right = app.$('main[aria-label="Board B"]');
+      const left = app.$('main[aria-label="Left pane"]');
+      const right = app.$('main[aria-label="Right pane"]');
       for (const board of [left, right]) {
         await expect(board.$('section[aria-label="Database"]')).toBeDisplayed();
         await expect(board.$('button[aria-label="Add tile"]')).not.toExist();
