@@ -4,6 +4,7 @@ import { expect } from "@wdio/globals";
 import {
   chooseBoardTool,
   expectBoard,
+  expectMove,
   play,
   showBoardTile,
   startPositionWithWhiteAtBottom,
@@ -11,7 +12,8 @@ import {
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
-import { expectTiles, tile, viewEntries } from "./tiles";
+import { nativeClick, nativePointer } from "./native-pointer";
+import { choose, expectTiles, tile, viewEntries } from "./tiles";
 
 const menu = (app: WebdriverIO.Browser) => app.$('main [role="menu"]');
 const entries = (app: WebdriverIO.Browser) =>
@@ -39,6 +41,9 @@ function onNewBoard(
     );
     try {
       await visitPage(work, "Files", async (app) => {
+        await expect(
+          app.$("main:not([hidden])").$("h2=Open a file to get started"),
+        ).toBeDisplayed();
         await pick("File", fixture, app);
         await expect(
           app.$('main:not([hidden]) section[aria-label="Selection"] h1'),
@@ -66,7 +71,33 @@ describe("the board menus", () => {
         app.$$("header [role=tab][data-board-tab]"),
       ).toBeElementsArrayOfSize(2);
       await play(app, "d2", "d4", "d4");
-      await app.$("header").$("button=Split view").click();
+      await expect(app.$("header").$("button=Split view")).not.toExist();
+      await app.$("main:not([hidden])").$("button=Layout").click();
+      await app.keys("ArrowDown");
+      await expect(menu(app).$("aria/Split view")).toBeFocused();
+      nativeKey("enter");
+      await expect(app.$('[aria-label="Board divider"]')).toBeDisplayed();
+      await app.$("nav").$("aria/Events").click();
+      await expect(app.$$("main:not([hidden])")).toBeElementsArrayOfSize(1);
+      const events = app.$('main[data-section="Events"]:not([hidden])');
+      await expect(events.$("h1")).toHaveText("Events");
+      await expect(app.$("main[data-game]")).not.toExist();
+      await expect(app.$('[aria-label="Board divider"]')).not.toExist();
+      expect(
+        await app.execute(
+          `
+        const section = arguments[0];
+        const page = section.getBoundingClientRect();
+        const workspace = section.parentElement.getBoundingClientRect();
+        return [page.x - workspace.x, page.y - workspace.y, page.width - workspace.width, page.height - workspace.height];
+      `,
+          await events.getElement(),
+        ),
+      ).toEqual([0, 0, 0, 0]);
+      await app
+        .$('header [role="tablist"] > :last-child [data-board-tab]')
+        .click();
+      await expect(app.$('[aria-label="Board divider"]')).toBeDisplayed();
 
       const left = app.$('main[aria-label="Board A"]');
       const right = app.$('main[aria-label="Board B"]');
@@ -92,12 +123,20 @@ describe("the board menus", () => {
       await app.execute(
         "document.querySelector('input[aria-label=\"Board divider\"]').focus()",
       );
-      await app.keys("ArrowRight");
+      nativeKey("right");
       await app.waitUntil(async () => (await left.getSize("width")) > width);
       await expect(right.$(current)).not.toExist();
       await right.$("aria/Next move").click();
       await expect(right.$(current)).toHaveText("d4");
-      await app.$("header").$("button=Single view").click();
+      await expect(right).toHaveAttribute("data-focused", "true");
+      await left.$("button=Layout").click();
+      await left.$('[role="menu"]').$("aria/Single view").click();
+      await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(1);
+      await expect(app.$(current)).toHaveText("e4");
+      await choose("Layout", "Split view", app);
+      await expect(left).toHaveAttribute("data-focused", "true");
+      await right.$("button=Layout").click();
+      await right.$('[role="menu"]').$("aria/Single view").click();
       await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(1);
       await expect(app.$(current)).toHaveText("d4");
       await app
@@ -111,14 +150,15 @@ describe("the board menus", () => {
     "adds and closes tiles only on the selected half of a split",
     async (app) => {
       await app.$("header").$("aria/New board").click();
-      await app.$("header").$("button=Split view").click();
+      await choose("Layout", "Split view", app);
       const left = app.$('main[aria-label="Board A"]');
       const right = app.$('main[aria-label="Board B"]');
       for (const board of [left, right]) {
         await expect(board.$('section[aria-label="Database"]')).toBeDisplayed();
-        await expect(board.$('button[aria-label="Add tile"]')).toBeDisplayed();
+        await expect(board.$('button[aria-label="Add tile"]')).not.toExist();
+        await expect(board.$("button=View")).toBeDisplayed();
       }
-      await left.$('button[aria-label="Add tile"]').click();
+      await left.$("button=View").click();
       await left.$('[role="menu"]').$("aria/Add database").click();
       await expect(left.$('section[aria-label="Database 2"]')).toBeDisplayed();
       await expect(right.$('section[aria-label="Database 2"]')).not.toExist();
@@ -133,9 +173,10 @@ describe("the board menus", () => {
       await expect(left.$('section[aria-label="Database"]')).toBeDisplayed();
       await expect(left.$('section[aria-label="Database 2"]')).toBeDisplayed();
 
-      await app.$("header").$("button=Single view").click();
+      await right.$("button=Layout").click();
+      await right.$('[role="menu"]').$("aria/Single view").click();
       await expect(app.$$("main:not([hidden])")).toBeElementsArrayOfSize(1);
-      await app.$("header").$("button=Split view").click();
+      await choose("Layout", "Split view", app);
       await expect(left.$('section[aria-label="Database 2"]')).toBeDisplayed();
       await expect(left.$('section[aria-label="Comments"]')).not.toExist();
       await expect(
@@ -155,24 +196,24 @@ describe("the board menus", () => {
           "1. e4 e5 (1... c5 2. Nf3 (2. Nc3 Nc6) 2... d6) (1... c6) 2. Nf3 *",
         );
       await app.$("aria/Open as new game").click();
-      const current = () => tile("Notation", app).$("ol button[aria-current]");
+
       const pick = () => tile("Board", app).$("aria/Choose continuation");
-      await tile("Notation", app).$("button=e4").click();
-      await app.keys("ArrowDown");
+      await nativeClick(app, tile("Notation", app).$("button=e4"));
+      nativeKey("down");
       expect(await entries(app)).toEqual(["1... e5", "1... c5", "1... c6"]);
       await app.keys("Escape");
-      await expect(current()).toHaveText("e4");
+      await expectMove(app, "e4");
       await pick().click();
-      await app.keys("ArrowDown");
+      nativeKey("down");
       await expect(menu(app).$("aria/1... c5")).toBeFocused();
       nativeKey("enter");
-      await expect(current()).toHaveText("c5");
+      await expectMove(app, "c5");
       await pick().click();
       await menu(app).$("button=2. Nc3").click();
-      await expect(current()).toHaveText("Nc3");
+      await expectMove(app, "Nc3");
       await expect(pick()).not.toExist();
-      await tile("Board", app).$("aria/Next move").click();
-      await expect(current()).toHaveText("Nc6");
+      await nativeClick(app, tile("Board", app).$("aria/Next move"));
+      await expectMove(app, "Nc6");
     },
   );
 
@@ -196,20 +237,19 @@ describe("the board menus", () => {
           app.$(`main section[aria-label="${name}"]`),
         ).toBeDisplayed();
       }
-      const current = () =>
-        app.$('main section[aria-label="Notation"] ol [aria-current]');
-      await expect(current()).toHaveText("e5");
+
+      await expectMove(app, "e5");
       await expect(control("End of line")).toBeDisabled();
-      await control("Previous move").click();
-      await expect(current()).toHaveText("e4");
+      await nativeClick(app, control("Previous move"));
+      await expectMove(app, "e4");
       await expect(app.$('[aria-label="Black to move"]')).toBeDisplayed();
       await control("Starting position").click();
       await expectBoard(startPositionWithWhiteAtBottom, app);
       await expect(control("Previous move")).toBeDisabled();
-      await control("Next move").click();
-      await expect(current()).toHaveText("e4");
+      await nativeClick(app, control("Next move"));
+      await expectMove(app, "e4");
       await control("End of line").click();
-      await expect(current()).toHaveText("e5");
+      await expectMove(app, "e5");
       await expect(app.$('[aria-label="White to move"]')).toBeDisplayed();
       await expect(tile("Notation", app).$$("ol li")).toBeElementsArrayOfSize(
         2,
@@ -242,6 +282,40 @@ describe("the board menus", () => {
       const source = pane.$('select[aria-label="Reference database"]');
       await expect(source).toBeDisplayed();
       await expect(source).toHaveValue("");
+      const grip = pane.$("aria/Move Database");
+      const maximize = pane.$("aria/Maximize Database");
+      const close = pane.$("aria/Close Database");
+      await app.$("header").$("aria/New board").moveTo();
+      const bounds = await source.getSize();
+      expect(bounds.width).toBe(517);
+      const expectControls = async (
+        opacity: 0 | 1,
+        events: "none" | "auto",
+      ) => {
+        for (const control of [grip, maximize, close])
+          await app.waitUntil(
+            async () =>
+              Number((await control.getCSSProperty("opacity")).value) ===
+                opacity &&
+              (await control.getCSSProperty("pointer-events")).value === events,
+          );
+      };
+      await expectControls(0, "none");
+      const center = await app.execute(
+        `const rect = arguments[0].getBoundingClientRect();
+         return [screenX + Math.floor(rect.x + rect.width / 2),
+           screenY + Math.floor(rect.y + rect.height / 2)].join(" ");`,
+        await pane.getElement(),
+      );
+      nativePointer("move", ...String(center).split(" "));
+      await expectControls(1, "auto");
+      expect(await source.getSize()).toEqual(bounds);
+      await app.$("header").$("aria/New board").moveTo();
+      await app.execute("arguments[0].focus()", await grip.getElement());
+      nativeKey("tab");
+      await expect(maximize).toBeFocused();
+      await expectControls(1, "auto");
+      expect(await source.getSize()).toEqual(bounds);
       await expect(source.$("option=Choose database")).toExist();
       await expect(source.$("option=Lichess Masters")).toExist();
       await expect(source.$("option=Lichess Online")).toExist();
@@ -256,7 +330,9 @@ describe("the board menus", () => {
     "shows Databases on a second board, restores it after set-up and opens its collections page",
     async (app) => {
       const pane = () =>
-        tile("Database", app).$('section[aria-label="Databases"]');
+        app.$(
+          'main:not([hidden]) section[aria-label="Database"] section[aria-label="Databases"]',
+        );
       await chooseBoardTool("View", "Add database", app);
       await expect(pane()).toBeDisplayed();
       await app.$("header").$("aria/New board").click();
@@ -271,13 +347,16 @@ describe("the board menus", () => {
       await app.$("main:not([hidden])").$("button=Cancel").click();
       await expect(pane()).toBeDisplayed();
 
+      await tile("Database", app).moveTo();
       await tile("Database", app).$("aria/Close Database").click();
       await expect(menu(app)).not.toExist();
       await expect(pane()).not.toExist();
       await app.$("nav").$("aria/Files").click();
       await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
       await expect(
-        app.$("main:not([hidden])").$("h2=Open a file to get started"),
+        app
+          .$('main:not([hidden]) section[aria-label="PGN files"]')
+          .$("button=clean.pgn"),
       ).toBeDisplayed();
     },
   );
@@ -377,7 +456,6 @@ describe("the board menus", () => {
         "Edit",
         "View",
         "Layout",
-        "Add tile",
       ]);
       expect(
         await app.execute(`
@@ -450,10 +528,9 @@ describe("the board menus", () => {
       expect(
         await app.execute(`
         const status = document.querySelector("main output").getBoundingClientRect();
-        const add = document.querySelector('main:not([hidden]) button[aria-label="Add tile"]').getBoundingClientRect();
-        return [status.right === add.left, add.right];
+        return status.right;
       `),
-      ).toEqual([true, 1280 - 8 - 8]);
+      ).toEqual(1280 - 8);
       await chooseBoardTool("Edit", "Paste PGN…", app);
       const text = app.$("main:not([hidden])").$("aria/PGN text");
       await text.click();

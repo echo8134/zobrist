@@ -22,6 +22,9 @@
 }
 
 .cloudBar b {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--position-button-gap);
   color: var(--text-color);
   font-size: var(--text-size);
 }
@@ -45,7 +48,7 @@
   background: var(--analysis-tint);
 }
 
-.cloudBar button:disabled {
+.cloudBar > button:disabled {
   color: var(--analysis-muted);
   cursor: wait;
 }
@@ -215,6 +218,20 @@
   border-top: 1px solid var(--analysis-line);
 }
 
+.panel.cloud:first-child {
+  max-height: 65%;
+}
+.cloud:first-child .cloudBar:first-child {
+  padding-right: var(--tile-corner-room);
+}
+.cloudBar .lineControls button {
+  justify-content: center;
+}
+.cloudBar .lineControls button:disabled {
+  color: var(--dim-icon-button-color);
+  cursor: default;
+}
+
 /* In a tile the header is the head of the tile, and the lines take the rest and scroll. */
 @container tile (min-width: 0) {
   .panel {
@@ -252,7 +269,8 @@
 /* In a short engine tile scroll both sources together so neither loses its rows. */
 @container tile (max-height: 250px) {
   .panel:has(+ .cloud ol),
-  .panel:has(+ .cloud [role="status"]) {
+  .panel:has(+ .cloud [role="status"]),
+  .cloud + .panel {
     flex: 1 0 auto;
   }
 
@@ -261,6 +279,7 @@
     min-height: var(--move-line-height);
   }
 
+  .panel.cloud:first-child,
   .panel.cloud {
     max-height: none;
     overflow: visible;
@@ -270,7 +289,7 @@
     flex: none;
   }
 
-  .cloudBar:first-child:has(b) {
+  .cloudBar:first-child {
     padding-right: var(--tile-corner-room);
     position: sticky;
     top: 0;

@@ -71,6 +71,7 @@ pub struct EngineEntry {
     name: String,
     pub(super) path: PathBuf,
     installed: bool,
+    is_default: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     test: Option<EngineTest>,
@@ -120,7 +121,7 @@ type Overrides = BTreeMap<String, String>;
 pub(super) fn default_program(directory: &Path) -> io::Result<(PathBuf, Overrides)> {
     let path = read(directory)?
         .into_iter()
-        .next()
+        .find(|entry| entry.is_default)
         .map(|entry| entry.path)
         .ok_or_else(|| io::Error::other("Open Engines to add or install a local UCI engine."))?;
     engine_catalog::check_launch(directory, &path)?;
@@ -212,18 +213,19 @@ impl EngineAction {
             }
             Self::SetDefault { path } => {
                 let index = registered(&entries, &path)?;
-                if index == 0 {
+                if entries[index].is_default {
                     return Ok(entries);
                 }
-                entries[..=index].rotate_right(1);
+                for entry in &mut entries {
+                    entry.is_default = entry.path == path;
+                }
             }
             Self::Remove { path } => {
                 let index = registered(&entries, &path)?;
                 entries.remove(index);
             }
         }
-        let paths: Vec<_> = entries.iter().map(|entry| &entry.path).collect();
-        publish_collection(&directory.join("engines.json"), &paths).inspect_err(|_| {
+        publish_inventory(directory, &mut entries).inspect_err(|_| {
             if let Some(copy) = installed {
                 drop(fs::remove_file(copy));
             }
@@ -305,7 +307,13 @@ pub(super) fn register_release(
         }
         let count = entries.len();
         let same = old == path;
-        entries.retain(|entry| engine_catalog::managed(directory, &entry.path) != Some(engine));
+        entries.retain(|entry| {
+            let replaced = engine_catalog::managed(directory, &entry.path) == Some(engine);
+            if replaced && entry.is_default {
+                release.is_default = true;
+            }
+            !replaced
+        });
         entries.insert(index, release);
         if same && entries.len() == count {
             return Ok(entries);
@@ -313,8 +321,7 @@ pub(super) fn register_release(
     } else {
         entries.push(release);
     }
-    let paths: Vec<_> = entries.iter().map(|entry| &entry.path).collect();
-    publish_collection(&directory.join("engines.json"), &paths)?;
+    publish_inventory(directory, &mut entries)?;
     Ok(entries)
 }
 
@@ -440,6 +447,7 @@ fn entry(path: PathBuf, directory: &Path) -> io::Result<EngineEntry> {
     {
         return Ok(EngineEntry {
             name: name.to_owned(),
+            is_default: false,
             installed: engine_catalog::managed(directory, &path).is_some()
                 || directory
                     .join("engines")
@@ -456,13 +464,41 @@ fn entry(path: PathBuf, directory: &Path) -> io::Result<EngineEntry> {
     ))
 }
 
+// Keep the legacy array whenever it can represent both order and selection.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Inventory<P> {
+    Paths(Vec<P>),
+    Selected { paths: Vec<P>, default: P },
+}
+
+fn publish_inventory(directory: &Path, entries: &mut [EngineEntry]) -> io::Result<()> {
+    if !entries.iter().any(|entry| entry.is_default)
+        && let Some(first) = entries.first_mut()
+    {
+        first.is_default = true;
+    }
+    let paths = entries.iter().map(|entry| &entry.path).collect();
+    let inventory = match entries.iter().skip(1).find(|entry| entry.is_default) {
+        Some(entry) => Inventory::Selected {
+            paths,
+            default: &entry.path,
+        },
+        None => Inventory::Paths(paths),
+    };
+    publish_collection(&directory.join("engines.json"), &inventory)
+}
+
 fn read(directory: &Path) -> io::Result<Vec<EngineEntry>> {
     read_list(
         &directory.join("engines.json"),
         "the engine list",
         &list_recovery("engine programs", "Engines"),
         |bytes| {
-            let paths: Vec<PathBuf> = serde_json::from_slice(bytes)?;
+            let (paths, selected) = match serde_json::from_slice::<Inventory<PathBuf>>(bytes)? {
+                Inventory::Paths(paths) => (paths, None),
+                Inventory::Selected { paths, default } => (paths, Some(default)),
+            };
             let mut distinct = HashSet::new();
             if paths.iter().any(|path| !distinct.insert(path)) {
                 return Err(io::Error::new(
@@ -470,10 +506,17 @@ fn read(directory: &Path) -> io::Result<Vec<EngineEntry>> {
                     "Duplicate path in the engine inventory.",
                 ));
             }
-            paths
+            let mut entries = paths
                 .into_iter()
                 .map(|path| entry(path, directory))
-                .collect()
+                .collect::<io::Result<Vec<_>>>()?;
+            if let Some(path) = selected {
+                let index = registered(&entries, &path)?;
+                entries[index].is_default = true;
+            } else if let Some(first) = entries.first_mut() {
+                first.is_default = true;
+            }
+            Ok(entries)
         },
     )
 }
@@ -543,6 +586,54 @@ mod tests {
     }
 
     #[test]
+    fn choosing_the_default_preserves_legacy_order_and_falls_back_on_removal() -> io::Result<()> {
+        let work = env::temp_dir().join(format!("zobrist-engine-default-{}", process::id()));
+        let first = fixture(&work, "stockfish")?;
+        let second = fixture(&work, "lc0")?;
+        let third = fixture(&work, "other")?;
+        let inventory = work.join("engines.json");
+        let original = serde_json::to_vec_pretty(&[&first, &second, &third])?;
+        fs::write(&inventory, &original)?;
+        assert_eq!(default_program(&work)?.0, first);
+        assert_eq!(fs::read(&inventory)?, original);
+
+        for selected in [&second, &third, &first, &second] {
+            let entries = EngineAction::SetDefault {
+                path: selected.clone(),
+            }
+            .apply(&work)?;
+            assert_eq!(
+                entries.iter().map(|entry| &entry.path).collect::<Vec<_>>(),
+                [&first, &second, &third]
+            );
+            assert_eq!(EngineAction::List.apply(&work)?, entries);
+            assert_eq!(&default_program(&work)?.0, selected);
+        }
+        let saved = fs::read(&inventory)?;
+        fs::create_dir(work.join("engines.tmp"))?;
+        assert!(
+            EngineAction::SetDefault {
+                path: first.clone()
+            }
+            .apply(&work)
+            .is_err()
+        );
+        assert_eq!(fs::read(&inventory)?, saved);
+        assert_eq!(default_program(&work)?.0, second);
+        fs::remove_dir(work.join("engines.tmp"))?;
+        EngineAction::Remove { path: first }.apply(&work)?;
+        assert_eq!(default_program(&work)?.0, second);
+        EngineAction::Remove {
+            path: second.clone(),
+        }
+        .apply(&work)?;
+        assert_eq!(default_program(&work)?.0, third);
+        EngineAction::Register { path: second }.apply(&work)?;
+        assert_eq!(default_program(&work)?.0, third);
+        fs::remove_dir_all(work)
+    }
+
+    #[test]
     fn settings_cannot_run_an_unregistered_program_or_change_the_inventory() -> io::Result<()> {
         let work = env::temp_dir().join(format!("zobrist-engine-unregistered-{}", process::id()));
         let path = fixture(&work, "other")?;
@@ -577,6 +668,10 @@ mod tests {
             registering.join().unwrap()?;
             Ok(())
         })?;
+        let original: Vec<PathBuf> = serde_json::from_slice(&fs::read(data.join("engines.json"))?)?;
+        let mut paths = original.clone();
+        paths.sort();
+        assert_eq!(paths, [first.clone(), second.clone()]);
         EngineAction::SetDefault {
             path: second.clone(),
         }
@@ -587,10 +682,12 @@ mod tests {
             std::os::unix::fs::symlink(&first, &alias)?;
             EngineAction::Register { path: alias }.apply(&data)?;
         }
-        let paths: Vec<PathBuf> = serde_json::from_slice(&fs::read(data.join("engines.json"))?)?;
-        assert_eq!(paths, [second.clone(), first.clone()]);
-        let name = first.file_name().unwrap();
-        let expected = json!([{"name": name.to_str().unwrap(), "path": second, "installed":false}, {"name": name.to_str().unwrap(), "path": first, "installed":false}]);
+        let name = first.file_name().unwrap().to_str().unwrap();
+        let expected = json!([
+            {"name":name, "path":original[0], "installed":false, "is_default":original[0] == second},
+            {"name":name, "path":original[1], "installed":false, "is_default":original[1] == second}
+        ]);
+        assert_eq!(default_program(&data)?.0, second);
         assert_eq!(json!(EngineAction::List.apply(&data)?), expected);
         fs::remove_file(&second)?;
         assert_eq!(json!(EngineAction::List.apply(&data)?), expected);

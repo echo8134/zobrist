@@ -5,4 +5,4 @@ import type { EngineTest } from "./EngineTest";
 /**
  * The file name and resolved path shown in the inventory.
  */
-export type EngineEntry = { name: string, path: string, installed: boolean, test?: EngineTest, settings?: Array<EngineOption>, };
+export type EngineEntry = { name: string, path: string, installed: boolean, is_default: boolean, test?: EngineTest, settings?: Array<EngineOption>, };

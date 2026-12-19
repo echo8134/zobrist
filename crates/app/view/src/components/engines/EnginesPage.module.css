@@ -1,4 +1,5 @@
 .toolbar,
+.cloud,
 .engines li,
 .ready {
   display: flex;
@@ -57,11 +58,6 @@
   border-color: var(--accent);
 }
 
-.panel .remove {
-  border-color: transparent;
-  color: var(--file-line-color);
-}
-
 .panel .remove:enabled:hover {
   color: var(--refusal-color);
 }
@@ -97,6 +93,7 @@
   list-style: none;
 }
 
+.cloud,
 .engines li {
   padding-block: 14px;
   border-bottom: 1px solid var(--list-line-color);
@@ -144,9 +141,26 @@
   }
 }
 
+.cloud > button,
+.engines li > button,
 .defaultEngine {
-  padding: var(--move-padding);
-  border-radius: var(--move-corner-radius);
+  justify-content: center;
+}
+
+.engine + * {
+  box-sizing: border-box;
+  width: 9em;
+}
+
+.engines .engine + * + button {
+  width: 6.5em;
+}
+
+.defaultEngine {
+  display: inline-flex;
+  align-items: center;
+  height: var(--button-height);
+  border-radius: var(--button-corner-radius);
   background: color-mix(in srgb, var(--accent) 8%, var(--background-color));
 }
 
@@ -159,18 +173,22 @@
   --accent: var(--analysis-accent);
   max-width: 1240px;
 }
-.panel > .toolbar {
-  justify-content: flex-end;
-  margin-top: calc(-1 * var(--button-height) + 2px);
-  margin-left: 100px;
+.panel .localChoice {
+  width: 100%;
+  height: auto;
+  margin-top: var(--list-gap-above);
+  padding: 12px;
+  gap: var(--files-toolbar-gap);
+  text-align: left;
+  color: var(--file-line-color);
+  line-height: 1.5;
 }
-.panel > .toolbar .install {
-  border-color: var(--button-line-color);
-  background: var(--button-background-color);
-  color: var(--button-color);
+.localChoice strong {
+  display: block;
+  color: var(--text-color);
 }
-.panel > .toolbar .install:hover {
-  background: var(--top-bar-background-color);
+.localChoice svg {
+  color: var(--accent);
 }
 .heading,
 .heading h2,
@@ -211,6 +229,10 @@
 .requirement {
   color: var(--file-line-color);
   font-size: var(--refused-save-size);
+}
+.panel > :first-child > .heading,
+.panel > .heading:first-child {
+  margin-top: 0;
 }
 .name h3 span {
   color: var(--file-line-color);
@@ -300,7 +322,6 @@
   padding: 16px 18px 0;
 }
 .description p,
-.cloud p,
 .about p {
   margin: 7px 0 0;
   color: var(--text-color);
@@ -417,11 +438,12 @@
 .status {
   margin: 0 0 12px;
 }
-.cloud .heading {
-  margin-bottom: 6px;
+.cloud {
+  border-top: 1px solid var(--list-line-color);
 }
 .cloud p {
-  margin: 0 0 0 26px;
+  margin: var(--user-caption-gap) 0 0;
+  font-size: var(--refused-save-size);
   color: var(--file-line-color);
 }
 .panel .empty {
@@ -477,10 +499,23 @@
     height: 74px;
   }
 }
+@container page (width < 610px) {
+  .engine {
+    flex-basis: 100%;
+  }
+  .mark + .engine {
+    flex-basis: calc(100% - 48px - var(--files-toolbar-gap));
+  }
+}
 @container page (width < 450px) {
-  .panel > .toolbar {
-    margin: 15px 0 0;
-    justify-content: flex-start;
+  .engines li > button:not(.gear) {
+    padding-inline: 6px;
+  }
+  .engine + * {
+    width: 8em;
+  }
+  .engines .engine + * + button {
+    width: 5.5em;
   }
   .platform,
   .panel .check {

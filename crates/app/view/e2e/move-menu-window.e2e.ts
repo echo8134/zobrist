@@ -134,7 +134,7 @@ describe("the move menu in the desktop window", () => {
     await expect(squareMenu).not.toExist();
     await expectMove(browser, "e5");
 
-    await choose("Add tile", "Board");
+    await choose("View", "Board");
     await expect(tile("Board").$("cg-board")).toBeDisplayed();
     await expectMove(browser, "e5");
     await expect(tile("Board").$("square.last-move")).toExist();

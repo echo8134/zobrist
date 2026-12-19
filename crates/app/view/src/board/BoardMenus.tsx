@@ -1,4 +1,4 @@
-import { Plus, Redo, Save, SavePlus, Undo } from "lucide-react";
+import { Redo, Save, SavePlus, Undo } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { variationTools } from "../controls/moveTools";
@@ -18,7 +18,7 @@ import {
 const { row: menuRow, title, group, copied: status, badge } = styles;
 
 type BoardMenu = {
-  name: "Game" | "Edit" | "View" | "Layout" | "Add tile";
+  name: "Game" | "Edit" | "View" | "Layout";
   entries: MenuEntries;
 };
 
@@ -125,9 +125,6 @@ export function useBoardMenus(
     disabled: false,
     run: () => change({ type: "turnBoard", game }),
   };
-  const additions: MenuEntries = tiles.view.filter(
-    (entry) => "run" in entry && !entry.checked,
-  );
   const menus: BoardMenu[] = [
     {
       name: "Game",
@@ -183,12 +180,7 @@ export function useBoardMenus(
       ],
     },
   ];
-  if (!inMode) {
-    menus.push(
-      { name: "Layout", entries: tiles.layout },
-      { name: "Add tile", entries: additions },
-    );
-  }
+  if (!inMode) menus.push({ name: "Layout", entries: tiles.layout });
   return {
     menus,
     setup,
@@ -222,11 +214,7 @@ export function BoardMenus({
         </span>
       )}
       {menus.map(({ name, entries }) => (
-        <div
-          className={group}
-          data-add={name === "Add tile" || undefined}
-          key={name}
-        >
+        <div className={group} key={name}>
           <button
             type="button"
             className={title}
@@ -238,14 +226,7 @@ export function BoardMenus({
               if (open !== undefined && open !== name) setOpen(name);
             }}
           >
-            {name === "Add tile" ? (
-              <>
-                <Plus aria-hidden="true" />
-                <span>{name}</span>
-              </>
-            ) : (
-              name
-            )}
+            {name}
           </button>
           {open === name && (
             <Menu

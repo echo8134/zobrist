@@ -15,6 +15,7 @@ import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
 import { ask } from "../ipc";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
+import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
 
@@ -366,6 +367,7 @@ export function PageArea({
     <main
       className={area}
       data-document={documentPath}
+      data-section={documentPath ? undefined : page}
       data-files={library || undefined}
       hidden={!active}
       style={{ gridColumn: column }}
@@ -384,6 +386,7 @@ export function PageArea({
       ) : page === "Settings" ? (
         <Suspense>
           <VersionLine />
+          <KeyboardShortcuts />
           <LibrarySettings />
           <BoardSettingsForm />
         </Suspense>

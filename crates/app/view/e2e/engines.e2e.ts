@@ -21,6 +21,7 @@ async function checkRows(
   session: WebdriverIO.Browser,
   work: string,
   names: string[],
+  selected = names[0],
 ) {
   const rows = session.$$("main:not([hidden]) li");
   await expect(rows).toBeElementsArrayOfSize(names.length);
@@ -28,7 +29,7 @@ async function checkRows(
     const row = session.$(`main:not([hidden]) li:nth-child(${index + 1})`);
     await expect(row.$("strong")).toHaveText(name);
     await expect(row.$("div span")).toHaveText(join(work, name));
-    if (index === 0) {
+    if (name === selected) {
       await expect(row.$("span=Default")).toBeDisplayed();
     } else {
       await expect(row.$("span=Default")).not.toExist();
@@ -192,9 +193,17 @@ done
       chmodSync(source, 0o700);
       await visitPage(work, "Engines", async (session) => {
         await answerNextPicker("PickEnginePath", source, session);
-        const install = session
-          .$("main:not([hidden])")
-          .$("aria/Install engine…");
+        const add = session.$("main:not([hidden])").$("aria/Add engine…");
+        await add.click();
+        const choices = session.$("dialog:modal");
+        await expect(choices.$("aria/Use in current folder…")).toBeEnabled();
+        await session.keys("Escape");
+        await expect(choices).not.toExist();
+        expect(
+          await session.execute("return Boolean(window.pickerRequest)"),
+        ).toBe(false);
+        await add.click();
+        const install = session.$("dialog:modal").$("aria/Copy to Zobrist…");
         await expect(install).toBeEnabled();
         await install.click();
         const row = session.$("main:not([hidden]) li");
@@ -211,8 +220,38 @@ done
         expect(readFileSync(`${copy}.commands`, "utf8")).toBe(
           "uci\nisready\nquit\n",
         );
-        await row.$("button=Remove").click();
+        await session.execute(`
+          const original = window.fetch;
+          window.removals = [];
+          window.fetch = function(input, options) {
+            if (typeof options?.body === "string" && String(input) ===
+                window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc")) {
+              const action = JSON.parse(options.body).request?.action;
+              if (action?.type === "Remove") window.removals.push(action.path);
+            }
+            return original.call(window, input, options);
+          };
+        `);
+        const dialog = () => session.$("dialog:modal");
+        for (const action of ["Cancel", "Escape", "Remove"]) {
+          await row.$("button=Remove").click();
+          await expect(dialog()).toBeDisplayed();
+          await expect(dialog().$("h3")).toHaveText("Remove example?");
+          await expect(dialog().$("bdi")).toHaveText(copy);
+          await expect(dialog().$("p")).toHaveText(
+            "Only the registration will be removed. The program stays on disk.",
+          );
+          await expect(dialog().$("button=Cancel")).toBeFocused();
+          if (action === "Escape") await session.keys("Escape");
+          else await dialog().$(`button=${action}`).click();
+          await expect(dialog()).not.toExist();
+          if (action !== "Remove") {
+            await expect(row).toBeDisplayed();
+            expect(await session.execute("return window.removals")).toEqual([]);
+          }
+        }
         await expect(row).not.toExist();
+        expect(await session.execute("return window.removals")).toEqual([copy]);
         expect(existsSync(copy)).toBe(true);
       });
     } finally {
@@ -259,8 +298,23 @@ done
           ).toBeEnabled();
         }
         await checkRows(session, work, ["sample-a", "sample-b"]);
+        const controls = (index: number) =>
+          session.execute<string, [number]>(
+            `
+            const row = document.querySelectorAll("main:not([hidden]) li")[arguments[0]];
+            return JSON.stringify([...row.children].slice(-4).map(control => {
+              const { x, width, height } = control.getBoundingClientRect();
+              return [x, width, height];
+            }));
+          `,
+            index,
+          );
+        const before = await controls(0);
+        expect(await controls(1)).toEqual(before);
         await session.$("main:not([hidden])").$("button=Make default").click();
-        await checkRows(session, work, ["sample-b", "sample-a"]);
+        await checkRows(session, work, ["sample-a", "sample-b"], "sample-b");
+        expect(await controls(0)).toEqual(before);
+        expect(await controls(1)).toEqual(before);
         mkdirSync(join(target, "e2e"), { recursive: true });
         const picture = await session.saveScreenshot(
           join(target, "e2e", "engines.png"),
@@ -270,16 +324,21 @@ done
         ]);
       });
       await visitPage(work, "Engines", async (session) => {
-        await checkRows(session, work, ["sample-b", "sample-a"]);
+        await checkRows(session, work, ["sample-a", "sample-b"], "sample-b");
         await pick("Engine", join(work, "missing"), session);
         await expect(session.$('main [role="alert"]')).toHaveText(
           "Engine file is unavailable.",
         );
-        await checkRows(session, work, ["sample-b", "sample-a"]);
-        await session.$("main:not([hidden]) li").$("button=Remove").click();
+        await checkRows(session, work, ["sample-a", "sample-b"], "sample-b");
+        await session
+          .$("main:not([hidden]) li:nth-child(2)")
+          .$("button=Remove")
+          .click();
+        await session.$("dialog:modal").$("button=Remove").click();
         await checkRows(session, work, ["sample-a"]);
         expect(existsSync(second)).toBe(true);
         await session.$("main:not([hidden]) li").$("button=Remove").click();
+        await session.$("dialog:modal").$("button=Remove").click();
         await expect(session.$(emptyMessage)).toHaveText(empty);
         expect(existsSync(first)).toBe(true);
       });

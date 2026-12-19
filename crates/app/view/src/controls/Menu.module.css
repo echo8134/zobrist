@@ -65,6 +65,13 @@
   }
 }
 
+.menu button[aria-checked="false"]:has(> svg),
+.menu button[aria-checked="true"]:has(> svg + svg) {
+  grid-template-columns: var(--icon-button-icon-size) var(
+      --icon-button-icon-size
+    ) 1fr;
+}
+
 .menu button svg {
   width: var(--icon-button-icon-size);
   height: var(--icon-button-icon-size);

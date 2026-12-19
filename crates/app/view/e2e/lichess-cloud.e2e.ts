@@ -118,6 +118,95 @@ async function ask(
 }
 
 describe("stored Lichess Cloud analysis", () => {
+  it("remembers the cloud choice without a local engine but renews consent after reload", async () => {
+    await onBoard(async (app, requests) => {
+      await app.$("main:not([hidden])").$("aria/Engine options").click();
+      const first = app.$('[role="menu"][aria-label="Engine options"] button');
+      await expect(first).toHaveAttribute("aria-label", "Lichess Cloud");
+      await expect(first.$("svg")).toExist();
+      await first.click();
+      const allow = () => cloud(app).$("button=Allow auto updates");
+      await expect(allow()).toBeEnabled();
+      await expect(cloud(app)).toHaveText(
+        expect.stringContaining("each new position (FEN)"),
+      );
+      await play(app, "e2", "e4", "e4");
+      expect(requests).toHaveLength(0);
+      await allow().click();
+      await app.waitUntil(() => requests.length === 1);
+      expect(requests[0]?.getHeader("x-position")).toBe(afterE4);
+      requests[0]?.end(
+        JSON.stringify({
+          fen: afterE4,
+          depth: 25,
+          knodes: 800,
+          pvs: [
+            { cp: 12, moves: "e7e5" },
+            { cp: 17, moves: "c7c5" },
+            { cp: 21, moves: "e7e6" },
+          ],
+        }),
+      );
+      await expect(cloud(app).$$("li")).toBeElementsArrayOfSize(2);
+      await cloud(app).$("aria/More cloud lines").click();
+      await expect(cloud(app).$$("li")).toBeElementsArrayOfSize(3);
+      await cloud(app).$("aria/Fewer cloud lines").click();
+      await expect(cloud(app).$$("li")).toBeElementsArrayOfSize(2);
+      await app.keys("ArrowLeft");
+      await app.waitUntil(() => requests.length === 2);
+      expect(requests[1]?.getHeader("x-position")).toBe(opening);
+      requests[1]?.writeHead(404).end();
+      await expect(cloud(app)).toHaveText(
+        expect.stringContaining("No stored evaluation for this position."),
+      );
+      await app.refresh();
+      await app.$("header").$("aria/New board").click();
+      await showBoardTile("Engine", app);
+      await expect(allow()).toBeEnabled();
+      await expect(cloud(app).$("button=Stop auto updates")).not.toExist();
+      await play(app, "d2", "d4", "d4");
+      await expect(allow()).toBeEnabled();
+      // A leaked auto-update would send the new position after 400 ms.
+      await app.pause(550);
+      expect(requests).toHaveLength(2);
+    });
+  });
+
+  it("stops a local fallback from the toolbar without cancelling approved cloud updates", async () => {
+    await onBoard(async (app, requests, program) => {
+      const main = app.$("main:not([hidden])");
+      const stop = () => main.$("aria/Stop engine analysis");
+      const commands = () => readFileSync(`${program}.commands`, "utf8");
+      await main.$("aria/Engine options").click();
+      await app
+        .$('[role="menu"][aria-label="Engine options"]')
+        .$("aria/Lichess Cloud")
+        .click();
+      await expect(stop()).toHaveAttribute("aria-pressed", "true");
+      await stop().click();
+      await app.waitUntil(() => commands().endsWith("quit\n"));
+      await expect(local(app).$("aria/Start engine")).toBeEnabled();
+      expect(requests).toHaveLength(0);
+
+      await cloud(app).$("button=Allow auto updates").click();
+      await app.waitUntil(() => requests.length === 1);
+      requests[0]?.writeHead(404).end();
+      await cloud(app).$("button=Start local engine").click();
+      await expect(local(app).$("li span")).toHaveText("1. e4 e5");
+      await expect(stop()).toHaveAttribute("aria-pressed", "true");
+      await stop().click();
+      await app.waitUntil(() => commands().match(/^quit$/gm)?.length === 2);
+      await expect(cloud(app).$("button=Stop auto updates")).toBeEnabled();
+      await stop().click();
+      await expect(cloud(app).$("button=Allow auto updates")).toBeEnabled();
+      await expect(main.$("aria/Start engine analysis")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      expect(requests).toHaveLength(1);
+    }, true);
+  });
+
   it("adds a stored line without replacing the local search or repeating the request", async () => {
     await onBoard(async (app, requests, program) => {
       await expect(local(app).$("li span")).toHaveText("1. e4 e5");

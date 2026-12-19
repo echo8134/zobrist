@@ -21,17 +21,6 @@
   position: relative;
 }
 
-.layer[data-movable] {
-  --tile-corner-room: calc(
-    2 *
-    var(--tile-close-inset) +
-    3 *
-    var(--close-button-size) +
-    2 *
-    var(--tile-control-gap)
-  );
-}
-
 .layer[data-comparison] {
   --tile-board-margin: var(--tile-compare-board-margin);
   --notation-actions-room: calc(
@@ -82,6 +71,18 @@
   background: var(--background-color);
 }
 
+/* Stack the actions in one column. The board keeps its square size and uses
+   the player row above the squares instead. */
+.tile:not([data-board-tile]) {
+  padding-right: calc(var(--tile-close-inset) + var(--close-button-size));
+}
+
+@media (hover: hover) {
+  .tile[data-board-tile]:not(:hover, :focus-within, [data-maximized]) {
+    --board-top-room: var(--board-label-padding);
+  }
+}
+
 .tile[hidden] {
   display: none;
 }
@@ -91,6 +92,7 @@
 }
 
 .tile[data-maximized] .controls button:first-child {
+  pointer-events: auto;
   opacity: 1;
 }
 
@@ -109,13 +111,17 @@
   text-align: center;
 }
 
-/* The corner of a tile holds the controls of its content and, at the right, its close control. */
 .controls {
+  pointer-events: none;
   position: absolute;
   top: var(--tile-close-inset);
   right: var(--tile-close-inset);
   display: flex;
   gap: var(--tile-control-gap);
+}
+
+.tile:not([data-board-tile]) .controls {
+  flex-direction: column;
 }
 
 .controls button {
@@ -135,6 +141,7 @@
 .tile:hover .controls button,
 .tile:focus-within .controls button,
 .controls button:focus-visible {
+  pointer-events: auto;
   opacity: 1;
 }
 
@@ -289,6 +296,7 @@
 
 @media (hover: none) {
   .controls button {
+    pointer-events: auto;
     opacity: 1;
   }
 }
@@ -311,7 +319,7 @@
     animation: leave var(--tile-leave-time) ease-out forwards;
   }
 
-  .controls button {
+  .tile:not([data-board-tile]) .controls button {
     transition: opacity var(--tile-control-fade-time);
   }
 

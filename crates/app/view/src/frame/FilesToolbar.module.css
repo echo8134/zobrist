@@ -57,10 +57,18 @@
   border-left: 1px solid var(--button-line-color);
   margin: 0 4px;
 }
+.bar search {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
+}
 .field {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+.bar > .trigger {
   margin-left: auto;
 }
 .field:has(input) {
@@ -87,6 +95,10 @@
   min-width: 164px;
   padding: 4px;
   box-shadow: 0 6px 16px #0003;
+}
+.field + .popup [role="menu"] {
+  left: auto;
+  right: 0;
 }
 .popup [role="menu"] button {
   justify-content: start;
@@ -115,14 +127,33 @@
     padding: 0 4px;
     gap: 3px;
   }
-  .bar[data-searching="true"] :is(.popup, .divider) {
+  .bar[data-searching="true"] > :is(.popup, .divider, .trigger) {
     display: none;
   }
+  .bar[data-searching="true"] search,
   .field:has(input) {
     width: 100%;
   }
-  .popup:nth-child(4) [role="menu"] {
-    left: min(0px, 100cqi - 315px);
+}
+@container page (width < 300px) {
+  .bar {
+    flex-wrap: wrap;
+  }
+  .divider {
+    display: none;
+  }
+  .bar search {
+    flex: 1 0 calc(100% - 26px);
+    position: relative;
+  }
+  .bar search .popup {
+    position: static;
+  }
+  .bar search .popup [role="menu"] {
+    left: 0;
+    right: auto;
+    min-width: min(164px, 100cqi - 8px);
+    max-width: calc(100cqi - 8px);
   }
 }
 
@@ -139,9 +170,4 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
-}
-@container page (width < 435px) {
-  .bar[data-searching="true"] > .trigger {
-    display: none;
-  }
 }

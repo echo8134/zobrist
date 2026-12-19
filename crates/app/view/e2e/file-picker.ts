@@ -83,7 +83,12 @@ export async function pick(
   const requestType = choice === "Engine" ? "PickEnginePath" : "PickPgnPath";
   await answerNextPicker(requestType, path, session);
   if (choice === "Engine") {
+    const inventory = await main()
+      .$('section[aria-label="Engines"]')
+      .isExisting();
     await main().$("aria/Add engine…").click();
+    if (inventory)
+      await session.$("dialog:modal").$("aria/Use in current folder…").click();
   } else if (inFolder) {
     await main().$("aria/New PGN…").click();
   } else {

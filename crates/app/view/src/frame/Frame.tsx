@@ -16,6 +16,8 @@ import {
   closeTab,
   openTab,
   type Shown,
+  sectionKey,
+  sectionTab,
   splitFor,
   type Tab,
   type TabKey,
@@ -31,9 +33,10 @@ import {
 } from "../component";
 import { components } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
+import type { MenuAction } from "../controls/Menu";
 import { answersOnTheirWay, ask } from "../ipc";
 import styles from "./Frame.module.css";
-import { IconBar } from "./IconBar";
+import { IconBar, sectionEntry } from "./IconBar";
 import { type Listed, PageArea } from "./PageArea";
 import { copyTiles, useTiles } from "./TileLayer";
 import { TopBar } from "./TopBar";
@@ -78,6 +81,7 @@ function BoardWorkspace({
   workspace,
   side,
   focused,
+  splitAction,
   onCompare,
 }: {
   tab: Tab;
@@ -85,6 +89,7 @@ function BoardWorkspace({
   workspace: Workspace;
   side: "A" | "B" | undefined;
   focused: boolean;
+  splitAction: MenuAction;
   onCompare: () => void;
 }) {
   const compare = side !== undefined || workspace.compare;
@@ -112,7 +117,10 @@ function BoardWorkspace({
         boards={{ ...boards, app }}
         side={side}
         focused={focused}
-        tiles={tiles}
+        tiles={{
+          ...tiles,
+          layout: [splitAction, { separator: "tiles" }, ...tiles.layout],
+        }}
         faces={faces}
       />
     </BoardIdentity>
@@ -392,7 +400,7 @@ export function Frame() {
     restoreFocus.current = field instanceof HTMLElement ? field : null;
   }, []);
   const requestClose = useCallback(
-    (key: TabKey) => {
+    (key: string | number) => {
       if (typeof key === "string") {
         change({ type: "closeDocument", path: key });
         return;
@@ -410,7 +418,7 @@ export function Frame() {
     const game = shown?.shownTab;
     if (
       game !== undefined &&
-      document.activeElement?.closest("main[data-document]")
+      document.activeElement?.closest("main[data-document], main[data-section]")
     ) {
       surface.current
         ?.querySelector<HTMLElement>(`main[data-game="${game}"]`)
@@ -469,16 +477,37 @@ export function Frame() {
     documents = [],
     documentPath,
   } = shown;
-  const filesVisible = shownTab === undefined && page === "Home";
-  const showFiles = () => change({ type: "showPage", page: "Home" });
+  const section = sectionEntry(sectionTab(shown));
   const tab = tabs.find(({ game }) => game === shownTab);
   const split = activeSplit(shown);
   const compact = split !== undefined;
+  const sectionSelected = shownTab === undefined && documentPath === undefined;
+  const pairedSection = split?.some((key) => key === sectionKey) ?? false;
+  const sectionColumn = split?.[0] === sectionKey ? 1 : 3;
+  const sectionVisible = sectionSelected || pairedSection;
+  const sectionProps = {
+    tabs,
+    change,
+    pages,
+    column: pairedSection ? sectionColumn : undefined,
+    onActivate:
+      pairedSection && !sectionSelected && section
+        ? () => change({ type: "showPage", page: section.page })
+        : undefined,
+  } as const;
+  const splitAction: MenuAction = {
+    name: compact ? "Single view" : "Split view",
+    disabled:
+      tabs.length === 0 || (tabs.length + documents.length < 2 && !section),
+    run: () => change({ type: "toggleSplit" }),
+  };
   const place = (key: TabKey, side: Half) =>
     change(
       typeof key === "number"
         ? { type: "placeTab", game: key, side }
-        : { type: "placeDocument", path: key, side },
+        : key === sectionKey
+          ? { type: "placeSection", side }
+          : { type: "placeDocument", path: key, side },
     );
   const halfAt = ({ clientX, clientY }: PointerEvent) => {
     const bounds = surface.current?.getBoundingClientRect();
@@ -561,8 +590,8 @@ export function Frame() {
         onToggleIconBar={() =>
           compact ? setSplitIcons(!splitIcons) : setIconBarOpen(!iconBarOpen)
         }
-        filesVisible={filesVisible}
-        onShowFiles={showFiles}
+        section={section}
+        onShowSection={(page) => change({ type: "showPage", page })}
         documents={documents}
         selectedDocument={shownTab === undefined ? documentPath : undefined}
         onShowDocument={(document) =>
@@ -570,7 +599,7 @@ export function Frame() {
         }
         onCloseDocument={requestClose}
         split={split}
-        onToggleSplit={() => change({ type: "toggleSplit" })}
+        splitAction={splitAction}
         onDragTab={(key, event) => {
           const side = halfAt(event);
           setDropSide(
@@ -608,20 +637,9 @@ export function Frame() {
         currentPage={tab === undefined ? page : undefined}
         onChoose={(chosen) => change({ type: "showPage", page: chosen })}
       />
-      <PageArea
-        active={filesVisible}
-        tabs={tabs}
-        page="Home"
-        change={change}
-        pages={pages}
-      />
-      {tab === undefined && !filesVisible && !documentPath && (
-        <PageArea tabs={tabs} page={page} change={change} pages={pages} />
-      )}
       <div
         ref={surface}
         className={workspaceArea}
-        hidden={!tab && !documentPath}
         onPointerDownCapture={(event) => {
           if (!opensGameInBackground(event)) return;
           // Leave click and auxclick to the row without activating its pane
@@ -635,6 +653,14 @@ export function Frame() {
             : undefined,
         }}
       >
+        <PageArea
+          {...sectionProps}
+          active={sectionVisible && page === "Home"}
+          page="Home"
+        />
+        {sectionVisible && page !== "Home" && (
+          <PageArea {...sectionProps} page={page} />
+        )}
         {documents.map((document) => {
           const selected =
             shownTab === undefined && documentPath === document.path;
@@ -673,6 +699,7 @@ export function Frame() {
                 side={split ? (index === 0 ? "A" : "B") : undefined}
                 focused={game === shownTab}
                 boards={boards}
+                splitAction={splitAction}
                 onCompare={() => setIconBarOpen(false)}
               />
             )

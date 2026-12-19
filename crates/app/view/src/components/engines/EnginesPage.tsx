@@ -15,7 +15,14 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import collection from "../../controls/CollectionPage.module.css";
 import type { MenuEntries } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
@@ -28,7 +35,9 @@ import styles from "./EnginesPage.module.css";
 import leelaMark from "./leela.svg";
 import stockfishMark from "./stockfish.svg";
 
+const { confirmation, confirmationActions, title, pathText } = collection;
 const {
+  localChoice,
   panel,
   card,
   banner,
@@ -92,6 +101,44 @@ function subscribe(notify: () => void) {
   return () => {
     listeners.delete(notify);
   };
+}
+
+const cloudKey = "zobrist.lichessCloudDefault";
+
+function readCloudDefault() {
+  try {
+    return window.localStorage.getItem(cloudKey) === "true";
+  } catch {
+    return false;
+  }
+}
+
+let cloudDefault = readCloudDefault();
+
+export function useCloudDefault() {
+  return (
+    useSyncExternalStore(
+      subscribe,
+      () => cloudDefault,
+      () => false,
+    ) === true
+  );
+}
+
+function preferCloud(enabled: boolean) {
+  cloudDefault = enabled;
+  try {
+    if (enabled) window.localStorage.setItem(cloudKey, "true");
+    else window.localStorage.removeItem(cloudKey);
+  } catch {
+    // When storage is unavailable the choice lasts for this session.
+  }
+  for (const notify of listeners) notify();
+}
+
+async function chooseLocal(path: string, isDefault: boolean) {
+  if (isDefault || (await change({ type: "SetDefault", path })))
+    preferCloud(false);
 }
 
 // Start reads the default asynchronously and returns only the engine's UCI name.
@@ -196,6 +243,7 @@ export function useEngineSettings(load = false) {
   return {
     state,
     entries,
+    localDefault: entries?.find((entry) => entry.is_default),
     pending,
     error,
     busy,
@@ -207,31 +255,93 @@ export function useEngineSettings(load = false) {
   };
 }
 
+export function engineLabel(
+  { name, path, test }: Pick<Entries[number], "name" | "path" | "test">,
+  offers: Inventory["offers"],
+) {
+  const project = offers?.find((item) => item.installed?.path === path);
+  if (project?.installed) return `${project.name} ${project.installed.version}`;
+  const reported = test?.type === "Ready" ? test.name : undefined;
+  const binary = name.replace(/\.exe$/i, "");
+  const stockfish =
+    /^stockfish(?:[-_ ]v?(\d+(?:\.\d+)*))?(?:[-_](?:windows|linux|macos|win))?(?:[-_](?:x86[-_]64|arm64|x64))?(?:[-_](?:universal|avx2|bmi2|sse41|avx512|avx512icl|avxvnni|vnni512))?$/i.exec(
+      binary,
+    );
+  if (stockfish) {
+    const version =
+      /^Stockfish (\d+(?:\.\d+)*)$/i.exec(reported ?? "")?.[1] ?? stockfish[1];
+    return version ? `Stockfish ${version}` : "Stockfish";
+  }
+  const leela = /^lc0(?:[-_ ]v?(\d+(?:\.\d+)*))?$/i.exec(binary);
+  if (leela) {
+    const version =
+      /^(?:Lc0|Leela Chess Zero) v?(\d+(?:\.\d+)*)$/i.exec(
+        reported ?? "",
+      )?.[1] ?? leela[1];
+    return version ? `Leela Chess Zero ${version}` : "Leela Chess Zero";
+  }
+  return name;
+}
+
 export function EngineTools({
   running,
   toggle,
+  add,
 }: {
   running: boolean;
   toggle: (() => void) | undefined;
+  add?: (() => void) | undefined;
 }) {
-  const { entries, pending, error, busy, startBlocked, inspect, dialog } =
-    useEngineSettings();
+  const {
+    state,
+    entries,
+    localDefault: selected,
+    pending,
+    error,
+    busy,
+    startBlocked,
+    inspect,
+    dialog,
+  } = useEngineSettings();
   const label = running ? "Stop engine analysis" : "Start engine analysis";
-  const selected = entries?.[0];
+  const preferred = useCloudDefault();
+  const loading =
+    pending === "Start" ||
+    (typeof pending === "object" && pending.type === "List");
+  const labels = (entries ?? []).map((entry) => ({
+    path: entry.path,
+    name: engineLabel(entry, state.offers),
+    is_default: entry.is_default,
+  }));
   const options: MenuEntries = [
-    ...(entries ?? []).map(({ name, path }, index) => ({
-      name: entries?.some((entry) => entry.name === name && entry.path !== path)
-        ? path
-        : name,
-      checked: index === 0,
+    {
+      name: "Lichess Cloud",
+      icon: Cloud,
+      checked: preferred,
+      disabled: typeof pending === "object" && pending.type === "SetDefault",
+      run: () => preferCloud(true),
+    },
+    { separator: "local" },
+    ...labels.map(({ name, path, is_default }) => ({
+      name:
+        name === "Lichess Cloud" ||
+        labels.some((entry) => entry.name === name && entry.path !== path)
+          ? `${name} · ${path}`
+          : name,
+      checked: !preferred && is_default,
       disabled: busy,
       run: () => {
-        if (index !== 0) void change({ type: "SetDefault", path });
+        void chooseLocal(path, is_default);
       },
     })),
     ...(selected
       ? [
           { separator: "options" },
+          {
+            name: "Add engine tile",
+            disabled: !add || startBlocked,
+            run: () => add?.(),
+          },
           {
             name: "Engine settings…",
             disabled: busy,
@@ -251,11 +361,17 @@ export function EngineTools({
   ];
   return (
     <ToolbarButton
-      icon={Cpu}
+      icon={preferred ? Cloud : Cpu}
       label={label}
       active={running}
       run={
-        !running && pending !== undefined && startBlocked ? undefined : toggle
+        !preferred &&
+        !running &&
+        pending !== undefined &&
+        !loading &&
+        startBlocked
+          ? undefined
+          : toggle
       }
       optionsLabel="Engine options"
       entries={options}
@@ -548,7 +664,21 @@ function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
   );
 }
 
-function Updates({ offers, busy }: { offers: EngineOffer[]; busy: boolean }) {
+function cancelOnEscape(event: KeyboardEvent<HTMLDialogElement>) {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.currentTarget.close("cancel");
+}
+
+function LocalEnginesHeader({
+  offers,
+  busy,
+}: {
+  offers: EngineOffer[];
+  busy: boolean;
+}) {
+  const addition = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<string | null>("");
   const checking = status === null;
   const updates = offers.filter((offer) => offer.installed?.update);
@@ -594,6 +724,15 @@ function Updates({ offers, busy }: { offers: EngineOffer[]; busy: boolean }) {
           <HardDrive aria-hidden="true" />
           Local engines
         </h2>
+        <button
+          type="button"
+          disabled={busy}
+          aria-haspopup="dialog"
+          onClick={() => addition.current?.showModal()}
+        >
+          <Plus aria-hidden="true" />
+          Add engine…
+        </button>
         {offers.some((item) => item.builds.length > 0) && (
           <button
             className={checkButton}
@@ -611,6 +750,62 @@ function Updates({ offers, busy }: { offers: EngineOffer[]; busy: boolean }) {
           </button>
         )}
       </div>
+      <dialog
+        ref={addition}
+        className={confirmation}
+        data-block-file-drop
+        onKeyDown={cancelOnEscape}
+        aria-label="Add local engine"
+        onClose={({ currentTarget }) => {
+          const choice = currentTarget.returnValue;
+          currentTarget.returnValue = "";
+          if (choice === "Register" || choice === "Install")
+            void change(choice);
+        }}
+      >
+        <h3 className={title}>Add local engine</h3>
+        <form method="dialog">
+          <button
+            type="submit"
+            className={localChoice}
+            value="Register"
+            aria-label="Use in current folder…"
+            aria-describedby="link-engine-description"
+            disabled={busy}
+          >
+            <HardDrive aria-hidden="true" />
+            <span>
+              <strong>Use in current folder…</strong>
+              <span id="link-engine-description">
+                Use the original program without copying it. Choose this if it
+                needs other files in the same folder.
+              </span>
+            </span>
+          </button>
+          <button
+            type="submit"
+            className={localChoice}
+            value="Install"
+            aria-label="Copy to Zobrist…"
+            aria-describedby="copy-engine-description"
+            disabled={busy}
+          >
+            <FolderInput aria-hidden="true" />
+            <span>
+              <strong>Copy to Zobrist…</strong>
+              <span id="copy-engine-description">
+                Copy one standalone program into Zobrist’s engines folder. The
+                original stays in place.
+              </span>
+            </span>
+          </button>
+          <div className={confirmationActions}>
+            <button type="submit" value="cancel">
+              Cancel
+            </button>
+          </div>
+        </form>
+      </dialog>
       {status && (
         <p className={statusMessage} role="status">
           {status}
@@ -632,15 +827,18 @@ export function EnginesPage() {
     inspect,
     dialog,
   } = useEngineSettings(true);
+  const cloudInfo = useRef<HTMLDialogElement>(null);
+  const [removing, setRemoving] =
+    useState<Pick<Entries[number], "name" | "path">>();
+  const preferred = useCloudDefault();
   const testing =
     typeof pending === "object" && pending.type === "Test"
       ? pending.path
       : undefined;
   return (
     <section className={panel} aria-label="Engines">
-      <EngineSetup busy={busy} />
       <EngineCatalog state={state} busy={busy} />
-      <Updates offers={state.offers ?? []} busy={busy} />
+      <LocalEnginesHeader offers={state.offers ?? []} busy={busy} />
       {error && !editing && (
         <p role="alert">
           {error}{" "}
@@ -667,12 +865,13 @@ export function EnginesPage() {
       )}
       {entries && entries.length > 0 && (
         <ul className={engines}>
-          {entries.map(({ name, path, installed, test }, index) => {
+          {entries.map(({ name, path, installed, test, is_default }, index) => {
+            const active = is_default && !preferred;
             const project = state.offers?.find(
               (item) => item.installed?.path === path,
             );
             return (
-              <li key={path}>
+              <li key={path} data-default={active}>
                 {project && (
                   <img
                     className={mark}
@@ -717,14 +916,14 @@ export function EnginesPage() {
                     <div role="alert">{test.message}</div>
                   )}
                 </div>
-                {index === 0 ? (
+                {active ? (
                   <span className={defaultEngine}>Default</span>
                 ) : (
                   <button
                     type="button"
                     disabled={busy}
                     aria-describedby={`engine-${index}`}
-                    onClick={() => change({ type: "SetDefault", path })}
+                    onClick={() => chooseLocal(path, is_default)}
                   >
                     Make default
                   </button>
@@ -755,7 +954,10 @@ export function EnginesPage() {
                   className={remove}
                   disabled={busy}
                   aria-describedby={`engine-${index}`}
-                  onClick={() => change({ type: "Remove", path })}
+                  aria-haspopup="dialog"
+                  onClick={() =>
+                    setRemoving({ name: project?.name ?? name, path })
+                  }
                 >
                   Remove
                 </button>
@@ -771,16 +973,99 @@ export function EnginesPage() {
           </div>
         </div>
       )}
-      <section className={cloud} aria-label="Cloud engines">
+      <section aria-label="Cloud engines">
         <div className={heading}>
           <h2>
             <Cloud aria-hidden="true" />
             Cloud engines
           </h2>
-          <small>Planned</small>
         </div>
-        <p>Run engine analysis on a remote server.</p>
+        <div className={cloud}>
+          <div className={engine} id="lichess-cloud-engine">
+            <strong>Lichess Cloud</strong>
+            <p>Look up saved position evaluations from Lichess.</p>
+          </div>
+          {preferred ? (
+            <span className={defaultEngine}>Default</span>
+          ) : (
+            <button
+              type="button"
+              aria-describedby="lichess-cloud-engine"
+              disabled={
+                typeof pending === "object" && pending.type === "SetDefault"
+              }
+              onClick={() => preferCloud(true)}
+            >
+              Make default
+            </button>
+          )}
+          <button
+            type="button"
+            className={gear}
+            title="About Lichess Cloud"
+            aria-label="About Lichess Cloud"
+            aria-haspopup="dialog"
+            onClick={() => cloudInfo.current?.showModal()}
+          >
+            <Info aria-hidden="true" />
+          </button>
+        </div>
+        <dialog
+          ref={cloudInfo}
+          className={about}
+          aria-label="About Lichess Cloud"
+        >
+          <form method="dialog">
+            <div className={projectName}>
+              <h3>Lichess Cloud</h3>
+              <button type="submit" aria-label="Close">
+                <X aria-hidden="true" />
+              </button>
+            </div>
+            <p>
+              Lichess has saved evaluations for some standard chess positions.
+              Use a local engine to analyse any position or work offline.
+            </p>
+            <p>
+              Choosing this default sends nothing. On the board, you can send
+              one position (FEN) to Lichess or allow automatic updates for that
+              board.
+            </p>
+          </form>
+        </dialog>
       </section>
+      {removing && (
+        <dialog
+          className={confirmation}
+          data-block-file-drop
+          onKeyDown={cancelOnEscape}
+          aria-labelledby="remove-engine"
+          ref={(element) => {
+            if (element && !element.open) element.showModal();
+          }}
+          onClose={({ currentTarget }) => {
+            setRemoving(undefined);
+            if (currentTarget.returnValue === "remove")
+              void change({ type: "Remove", path: removing.path });
+          }}
+        >
+          <h3 id="remove-engine" className={title}>
+            Remove {removing.name}?
+          </h3>
+          <bdi className={pathText}>{removing.path}</bdi>
+          <p>
+            Only the registration will be removed. The program stays on disk.
+          </p>
+          <form method="dialog" className={confirmationActions}>
+            <button type="submit" value="cancel">
+              Cancel
+            </button>
+            <button type="submit" value="remove" disabled={busy}>
+              Remove
+            </button>
+          </form>
+        </dialog>
+      )}
       {dialog}
     </section>
   );

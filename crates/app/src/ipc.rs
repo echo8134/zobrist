@@ -1058,6 +1058,8 @@ pub enum Response {
         #[ts(type = "number")]
         games: u64,
     },
+    /// The file manager received the selected location.
+    RevealDatabase,
     /// The remaining databases after forgetting an entry.
     RemoveDatabase {
         /// Names and locations after removal.

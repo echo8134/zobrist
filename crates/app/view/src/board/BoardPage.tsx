@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   type ReactNode,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -194,6 +195,10 @@ export type Tiles = {
   comparing: boolean;
   restore: (() => void) | undefined;
   databases: DatabaseControls;
+  analysis: {
+    targets: { tile: object; reveal: () => void; close: () => void }[];
+    add: ((manual: boolean) => void) | undefined;
+  };
   /** The entries of View that switch a tile on or add one. */
   view: MenuEntries;
   /** The entries of the menu Layout. */
@@ -330,21 +335,35 @@ export function BoardPage({
     () => setAppearanceOpen(true),
     tiles,
   );
-  const [analysis, setAnalysis] = useState<AnalysisControl>();
+  const [controls, setControls] = useState(new Map<object, AnalysisControl>());
+  const publish = useCallback(
+    (tile: object, control: AnalysisControl | undefined) => {
+      setControls((previous) => {
+        const next = new Map(previous);
+        if (control) next.set(tile, control);
+        else next.delete(tile);
+        return next;
+      });
+    },
+    [],
+  );
   const DatabaseTools = faces.find(({ beside }) => beside.databaseTools)?.beside
     .databaseTools;
   const engine = faces.find(({ beside }) => beside.analysisTools);
   const AnalysisTools = engine?.beside.analysisTools;
-  const engineTile = tiles.view.find(
-    (entry) => "run" in entry && entry.name === engine?.beside.tile.name,
-  );
-  const reveal =
-    engineTile &&
-    "run" in engineTile &&
-    !engineTile.checked &&
-    !engineTile.disabled
-      ? engineTile.run
-      : undefined;
+  const { targets, add } = tiles.analysis;
+  const current = targets.find(({ tile }) => controls.get(tile)?.current);
+  const idle = targets.find(({ tile }) => !controls.get(tile)?.running);
+  const toggle =
+    (current && (controls.get(current.tile)?.stop ?? current.close)) ??
+    (idle
+      ? () => {
+          const start = controls.get(idle.tile)?.start;
+          if (!start) return idle.close();
+          idle.reveal();
+          start();
+        }
+      : add && (() => add(false)));
   const onEditSetup = (edit: SetupEdit) =>
     editSetup(tab.game, edit, now, change);
   const setGameData = (gameData: Tab["gameData"]) =>
@@ -606,7 +625,7 @@ export function BoardPage({
   }, [focused]);
 
   return (
-    <PublishAnalysis value={setAnalysis}>
+    <PublishAnalysis value={publish}>
       <main
         className={panel ? area : tiled}
         data-game={tab.game}
@@ -626,10 +645,9 @@ export function BoardPage({
             panel === undefined &&
             AnalysisTools && (
               <AnalysisTools
-                running={analysis?.running ?? false}
-                toggle={
-                  reveal && analysis ? undefined : (analysis?.toggle ?? reveal)
-                }
+                running={Boolean(current)}
+                toggle={toggle}
+                add={add && (() => add(true))}
               />
             )
           }

@@ -49,7 +49,7 @@
   position: relative;
   flex: none;
 }
-.filesTab {
+.sectionTab {
   flex: none;
 }
 .tabButton > svg {
@@ -81,12 +81,16 @@
   white-space: nowrap;
 }
 
-.filesTab .tabButton {
+.sectionTab .tabButton {
   width: var(--icon-button-width);
   justify-content: center;
   padding: 0;
 }
-.filesTab svg {
+.sectionTab .tabButton:has(.badge) {
+  width: auto;
+  padding-inline: var(--tab-padding-left);
+}
+.sectionTab svg {
   margin-right: 0;
 }
 
@@ -96,8 +100,7 @@
 }
 
 .tabButton:hover,
-.closeButton:hover,
-.splitButton:enabled:hover {
+.closeButton:hover {
   background-color: var(--analysis-tint);
   color: var(--analysis-accent);
 }
@@ -113,33 +116,6 @@
   border-radius: var(--icon-button-corner-radius);
   font-size: var(--analysis-subtitle-size);
   font-weight: var(--analysis-heading-weight);
-}
-
-.splitButton {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--analysis-label-gap);
-  margin-inline: auto var(--top-bar-padding);
-  padding: var(--position-button-padding);
-  height: var(--button-height);
-  border: 1px solid var(--button-line-color);
-  border-radius: var(--button-corner-radius);
-  background: var(--button-background-color);
-  color: var(--button-color);
-  font: inherit;
-  font-weight: var(--analysis-main-weight);
-}
-
-.splitButton svg {
-  width: var(--icon-button-icon-size);
-  height: var(--icon-button-icon-size);
-  stroke-width: var(--icon-button-icon-stroke);
-  color: var(--analysis-accent);
-}
-
-.splitButton:disabled {
-  opacity: 0.6;
 }
 
 /* The line is a shadow, so it takes no room and the name does not move when the tab is selected. */

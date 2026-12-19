@@ -27,6 +27,11 @@ const pages: readonly { page: PageName; icon: LucideIcon }[] = [
   { page: "Tactics", icon: Puzzle },
   { page: "Settings", icon: Settings },
 ];
+export function sectionEntry(section: PageName | undefined) {
+  const entry = pages.find(({ page }) => page === section);
+  return entry && { ...entry, name: label(entry.page) };
+}
+
 /** The pages whose entries stand at the bottom of the icon bar. */
 const lowerGroup: ReadonlySet<PageName> = new Set(["User", "Settings"]);
 

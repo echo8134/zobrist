@@ -17,6 +17,7 @@ import { Menu, type MenuPoint } from "../../controls/Menu";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionRole } from "../../generated/CollectionRole";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
+import { ask, errorText } from "../../ipc";
 import page from "./Library.module.css";
 
 export const blankCard: CollectionCard = {
@@ -118,11 +119,16 @@ export function Library({
   compose,
 }: Props) {
   const [menu, setMenu] = useState<Active>();
+  const [revealError, setRevealError] = useState<{
+    path: string;
+    message: string;
+  }>();
   const [edit, setEdit] = useState<Edit>();
   const [hasSources, setHasSources] = useState(false);
   function show(entry: DatabaseEntry, event: MouseEvent<HTMLElement>) {
     event.preventDefault();
     if (busy) return;
+    setRevealError(undefined);
     const trigger = event.currentTarget;
     const rect = trigger.getBoundingClientRect();
     const point =
@@ -167,7 +173,7 @@ export function Library({
                         type="button"
                         className={pageOpen}
                         aria-label={name}
-                        title={path}
+                        aria-description={path}
                         disabled={busy}
                         onClick={(event) =>
                           inspect(path, event.ctrlKey || event.metaKey)
@@ -191,6 +197,7 @@ export function Library({
                       <button
                         type="button"
                         aria-label={`Favorite ${name}`}
+                        aria-description={subtitle || undefined}
                         aria-pressed={card.favorite}
                         title={
                           card.favorite
@@ -205,6 +212,7 @@ export function Library({
                       <button
                         type="button"
                         aria-label={`Manage ${name}`}
+                        aria-description={subtitle || undefined}
                         aria-haspopup="menu"
                         aria-expanded={menu?.entry.path === path}
                         title="Manage collection"
@@ -213,6 +221,9 @@ export function Library({
                       >
                         <Ellipsis aria-hidden="true" />
                       </button>
+                      {revealError?.path === path && (
+                        <span role="alert">{revealError.message}</span>
+                      )}
                     </li>
                   );
                 })}
@@ -234,6 +245,22 @@ export function Library({
               name: "Open in new tab",
               disabled: busy,
               run: () => inspect(selected.path),
+            },
+            {
+              name: navigator.platform.startsWith("Win")
+                ? "Show in Explorer"
+                : "Show in file manager",
+              disabled: busy,
+              run: async () => {
+                try {
+                  await ask({ type: "RevealDatabase", path: selected.path });
+                } catch (error) {
+                  setRevealError({
+                    path: selected.path,
+                    message: errorText(error),
+                  });
+                }
+              },
             },
             {
               name: "Use as",
@@ -277,7 +304,9 @@ export function Library({
           ]}
           onClose={() => {
             setMenu(undefined);
-            menu.trigger.closest("li")?.querySelector("button")?.focus();
+            const trigger = menu.trigger;
+            if (trigger instanceof HTMLButtonElement) trigger.focus();
+            else trigger.querySelector("button")?.focus();
           }}
         />
       )}

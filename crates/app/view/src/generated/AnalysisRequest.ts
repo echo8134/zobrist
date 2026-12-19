@@ -11,6 +11,10 @@ export type AnalysisRequest = { "type": "Analysis",
  */
 game: number, 
 /**
+ * One-based engine tile number. The original tile defaults to one.
+ */
+tile?: number, 
+/**
  * Identifies the run even when a stop overtakes its start.
  */
 generation: number, 

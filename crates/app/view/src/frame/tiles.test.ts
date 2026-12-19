@@ -81,6 +81,7 @@ test("a saved layout requires valid tiles and exactly one leaf per tile", () => 
   for (const tile of [
     board,
     { ...notation, comparison: true },
+    { ...notation, manual: true },
     { kind: "Other", name: "Notation" },
     { kind: "Board", name: "Notation" },
     { kind: "Database", name: "Database 11" },
@@ -197,7 +198,8 @@ test("adding an engine does not create other tiles or displace existing ones", (
     "Database 2",
     "Engine",
   ]);
-  expect(mayAdd(withEngine, "Engine")).toBe(false);
+  expect(mayAdd(withEngine, "Engine")).toBe(true);
+  expect(add(withEngine, "Engine").tiles.at(-1)?.name).toBe("Engine 2");
   const full = add(startTiling, ...Array<TileKind>(8).fill("Database"));
   expect(mayAdd(full, "Engine")).toBe(false);
 });
@@ -359,7 +361,7 @@ test("the kinds are the board and one kind from the entry of each component with
       minimum: { width: 230, height: 170 },
     },
     Engine: {
-      limit: 1,
+      limit: Number.POSITIVE_INFINITY,
       zone: "Board",
       minimum: { width: 270, height: 124 },
     },
@@ -376,7 +378,7 @@ test("the kinds are the board and one kind from the entry of each component with
   });
 });
 
-test("an engine, the comments and an endgame tablebase open once, and a database as often as the page has room", () => {
+test("comments and the tablebase open once, engines and databases as often as the page has room", () => {
   const all = add(
     startTiling,
     "Engine",
@@ -388,7 +390,12 @@ test("an engine, the comments and an endgame tablebase open once, and a database
   expect(mayAdd(startTiling, "Engine")).toBe(true);
   expect(mayAdd(startTiling, "Comments")).toBe(true);
   expect(mayAdd(startTiling, "Endgame tablebase")).toBe(true);
-  expect(mayAdd(all, "Engine")).toBe(false);
+  expect(mayAdd(all, "Engine")).toBe(true);
+  const full = add(all, "Engine", "Engine", "Engine", "Engine");
+  expect(mayAdd(full, "Engine")).toBe(false);
+  const restored = readTiling(full);
+  expect(restored?.tiles).toEqual(full.tiles);
+  expect(rounded(restored?.tree)).toEqual(rounded(full.tree));
   expect(mayAdd(all, "Comments")).toBe(false);
   expect(mayAdd(all, "Endgame tablebase")).toBe(false);
   expect(mayAdd(all, "Database")).toBe(true);
@@ -1246,4 +1253,16 @@ test("closing in a custom layout starts from the sizes on the page, so no other 
     Board: { x: 6, y: 6, width: 270, height: 708 },
     Notation: { x: 282, y: 6, width: 272, height: 708 },
   });
+});
+
+test("closing and reopening engines always reuses free slots in the ten-tile limit", () => {
+  let full = add(noTiles, ...Array<TileKind>(10).fill("Engine"));
+  for (let iteration = 0; iteration < 12; iteration++) {
+    for (const slot of ["Engine", "Engine 5", "Engine 10"]) {
+      expect(mayAdd(full, "Engine")).toBe(false);
+      full = add(close(full, slot), "Engine");
+      expect(full.tiles.at(-1)?.name).toBe(slot);
+    }
+  }
+  expect(readTiling(full)?.tiles).toEqual(full.tiles);
 });

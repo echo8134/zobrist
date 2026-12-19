@@ -7,6 +7,7 @@ import { answersOnTheirWay, ask, finishRequests, prepareToClose } from "../ipc";
 import { boardSession } from "./boardSession";
 import { PositionPanel } from "./PositionPanel";
 import {
+  activeSplit,
   apply,
   applyPosition,
   browseGames,
@@ -21,7 +22,10 @@ import {
   reopenRecent,
   type Shown,
   save,
+  sectionKey,
+  sectionTab,
   setTag,
+  splitFor,
   tabName,
   toolForKey,
 } from "./tabs";
@@ -58,6 +62,224 @@ function tabState(atStart: Shown) {
     shown: () => shown,
   };
 }
+
+test("only a chosen section follows the player to a board or document", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  expect(sectionTab(shown())).toBe("Home");
+  change({ type: "openTab", game: 1, picture });
+  expect(sectionTab(shown())).toBeUndefined();
+  change({ type: "showPage", page: "Home" });
+  change({ type: "showTab", game: 1 });
+  expect(sectionTab(shown())).toBe("Home");
+  change({ type: "showPage", page: "Events" });
+  expect(sectionTab(shown())).toBe("Events");
+  change({ type: "showPage", page: "Engines" });
+  change({
+    type: "openDocument",
+    document: { path: "lesson.pgn", title: "Lesson", page: "Files" },
+  });
+  change({ type: "showTab", game: 1 });
+  expect(sectionTab(shown())).toBe("Engines");
+  expect(shown().documents?.map((d) => d.path)).toEqual(["lesson.pgn"]);
+  change({
+    type: "RestoreBoards",
+    boards: [{ game: 1, picture: pictureAfterE4 }],
+    selected: 1,
+  });
+  expect(sectionTab(shown())).toBeUndefined();
+  expect(shown().tabs[0]?.picture).toBe(pictureAfterE4);
+});
+
+test("a section moves to either side of the last board without replacing a game", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "openTab", game: 2, picture: pictureAfterE4 });
+  change({ type: "showPage", page: "Home" });
+  expect(splitFor(shown(), sectionKey, 0)).toEqual([sectionKey, 2]);
+  expect(activeSplit(shown())).toBeUndefined();
+  change({ type: "placeSection", side: 0 });
+  expect(activeSplit(shown())).toEqual([sectionKey, 2]);
+  change({ type: "showPage", page: "Engines" });
+  change({ type: "showTab", game: 1 });
+  expect(activeSplit(shown())).toEqual([sectionKey, 1]);
+  change({ type: "placeSection", side: 1 });
+  expect(activeSplit(shown())).toEqual([1, sectionKey]);
+  expect(shown().page).toBe("Engines");
+  change({ type: "toggleSplit" });
+  expect(shown().split).toBeUndefined();
+  expect(shown().tabs.map((t) => t.picture)).toEqual([picture, pictureAfterE4]);
+  change({ type: "showTab", game: 2 });
+  change({ type: "placeSection", side: 1 });
+  expect(activeSplit(shown())).toEqual([2, sectionKey]);
+  change({
+    type: "openDocument",
+    document: { path: "lesson.pgn", title: "Lesson", page: "Files" },
+  });
+  expect(activeSplit(shown())).toEqual([2, "lesson.pgn"]);
+  change({ type: "placeSection", side: 0 });
+  expect(activeSplit(shown())).toEqual([sectionKey, 2]);
+  expect(shown().documentPath).toBeUndefined();
+  expect(shown().page).toBe("Engines");
+  change({ type: "closeTab", game: 2 });
+  expect(activeSplit(shown())).toBeUndefined();
+  expect(shown().tabs.map((t) => t.game)).toEqual([1]);
+});
+
+test.each([
+  { path: "study.pgn", title: "Study", page: "Files" },
+  { path: "games.zobrist", title: "Games", page: "Databases" },
+] as const)(
+  "dragging a restored board after closing $page keeps the chosen section",
+  (document) => {
+    const { change, shown } = tabState({
+      tabs: [],
+      shownTab: undefined,
+      page: "Home",
+    });
+    change({
+      type: "RestoreBoards",
+      boards: [{ game: 7, picture: pictureAfterE4 }],
+      selected: 7,
+    });
+    change({ type: "showPage", page: "Engines" });
+    change({ type: "openDocument", document });
+    change({ type: "showTab", game: 7 });
+    expect(shown().documentPath).toBe(document.path);
+    change({ type: "closeDocument", path: document.path });
+    expect(shown().shownTab).toBe(7);
+    expect(shown().documentPath).toBeUndefined();
+    change({ type: "placeTab", game: 7, side: 0 });
+    expect(activeSplit(shown())).toEqual([7, sectionKey]);
+    expect(sectionTab(shown())).toBe("Engines");
+    expect(shown().page).toBe("Engines");
+    expect(shown().tabs[0]?.picture).toBe(pictureAfterE4);
+  },
+);
+
+test("Layout pairs a lone restored board with the selected section and returns to the board", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({
+    type: "RestoreBoards",
+    boards: [{ game: 7, picture: pictureAfterE4 }],
+    selected: 7,
+  });
+  change({ type: "toggleSplit" });
+  expect(activeSplit(shown())).toBeUndefined();
+  change({ type: "showPage", page: "Engines" });
+  change({ type: "showTab", game: 7 });
+  change({ type: "toggleSplit" });
+  expect(activeSplit(shown())).toEqual([sectionKey, 7]);
+  expect(shown().page).toBe("Engines");
+  change({ type: "toggleSplit" });
+  expect(activeSplit(shown())).toBeUndefined();
+  expect(sectionTab(shown())).toBe("Engines");
+  expect(shown().shownTab).toBe(7);
+  expect(shown().tabs.map((tab) => tab.picture)).toEqual([pictureAfterE4]);
+});
+
+test("Events hides a two-board split until a board regains focus", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "openTab", game: 2, picture: pictureAfterE4 });
+  change({ type: "toggleSplit" });
+  expect(activeSplit(shown())).toEqual([1, 2]);
+  change({ type: "showPage", page: "Events" });
+  expect(sectionTab(shown())).toBe("Events");
+  expect(activeSplit(shown())).toBeUndefined();
+  expect(shown().shownTab).toBeUndefined();
+  change({ type: "showTab", game: 2 });
+  expect(activeSplit(shown())).toEqual([1, 2]);
+  expect(shown().tabs.map((tab) => tab.picture)).toEqual([
+    picture,
+    pictureAfterE4,
+  ]);
+});
+
+test("the section menu toggles a split with the last active board", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "openTab", game: 2, picture: pictureAfterE4 });
+  change({ type: "showPage", page: "Engines" });
+  change({ type: "toggleSplit" });
+  expect(activeSplit(shown())).toEqual([sectionKey, 2]);
+  change({ type: "toggleSplit" });
+  expect(activeSplit(shown())).toBeUndefined();
+  expect(shown().shownTab).toBeUndefined();
+  expect(sectionTab(shown())).toBe("Engines");
+  expect(shown().tabs.map((tab) => tab.picture)).toEqual([
+    picture,
+    pictureAfterE4,
+  ]);
+});
+
+test("a second drop from single view still uses the board that was beside the section", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "openTab", game: 2, picture: pictureAfterE4 });
+  change({ type: "showPage", page: "Engines" });
+  change({ type: "placeSection", side: 1 });
+  change({ type: "toggleSplit" });
+  change({ type: "placeSection", side: 0 });
+  expect(activeSplit(shown())).toEqual([sectionKey, 2]);
+});
+
+test("dragging a background board beside the start page keeps the Files tab", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture, background: true });
+  change({ type: "placeTab", game: 1, side: 0 });
+  expect(activeSplit(shown())).toEqual([1, sectionKey]);
+  expect(sectionTab(shown())).toBe("Home");
+});
+
+test("closing the focused game beside a section returns to its source document", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  const document = {
+    path: "games.pgn",
+    title: "Games",
+    page: "Files",
+  } as const;
+  change({ type: "openDocument", document });
+  change({ type: "openTab", game: 1, picture, fromDocument: document.path });
+  change({ type: "showPage", page: "Engines" });
+  change({ type: "placeSection", side: 1 });
+  change({ type: "showTab", game: 1 });
+  change({ type: "closeTab", game: 1 });
+  expect(shown().documentPath).toBe("games.pgn");
+  expect(sectionTab(shown())).toBe("Engines");
+  expect(shown().split).toBeUndefined();
+});
 
 test("a background file and game leave the list selected, closing its board returns to that list", () => {
   const { change, shown } = tabState({

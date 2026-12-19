@@ -180,7 +180,46 @@ export function FilesToolbar({
       {dropdown("Open", open)}
       {dropdown("New", create)}
       <span className={divider} />
-      {dropdown(kind, kinds, databases.count + pgn.count)}
+      <search
+        onBlur={(event) => {
+          if (!search && !event.currentTarget.contains(event.relatedTarget))
+            setExpanded(false);
+        }}
+      >
+        <div className={field}>
+          <button
+            type="button"
+            ref={searchButton}
+            aria-label="Search files"
+            title="Search files"
+            aria-expanded={expanded}
+            aria-controls={expanded ? searchId : undefined}
+            className={trigger}
+            onClick={() => (expanded ? closeSearch() : setExpanded(true))}
+          >
+            <Search aria-hidden="true" />
+          </button>
+          {expanded && (
+            <input
+              id={searchId}
+              type="search"
+              aria-label="Search files"
+              placeholder="Search files"
+              autoComplete="off"
+              ref={focusSearch}
+              value={search}
+              onChange={(event) => query(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  closeSearch();
+                }
+              }}
+            />
+          )}
+        </div>
+        {dropdown(kind, kinds, databases.count + pgn.count)}
+      </search>
       <button
         type="button"
         aria-label="Open library folder"
@@ -206,44 +245,6 @@ export function FilesToolbar({
           <span role="alert">{folderError}</span> ×
         </button>
       )}
-      <search
-        className={field}
-        onBlur={(event) => {
-          if (!search && !event.currentTarget.contains(event.relatedTarget))
-            setExpanded(false);
-        }}
-      >
-        <button
-          type="button"
-          ref={searchButton}
-          aria-label="Search files"
-          title="Search files"
-          aria-expanded={expanded}
-          aria-controls={expanded ? searchId : undefined}
-          className={trigger}
-          onClick={() => (expanded ? closeSearch() : setExpanded(true))}
-        >
-          <Search aria-hidden="true" />
-        </button>
-        {expanded && (
-          <input
-            id={searchId}
-            type="search"
-            aria-label="Search files"
-            placeholder="Search files"
-            autoComplete="off"
-            ref={focusSearch}
-            value={search}
-            onChange={(event) => query(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                closeSearch();
-              }
-            }}
-          />
-        )}
-      </search>
     </div>
   );
 }

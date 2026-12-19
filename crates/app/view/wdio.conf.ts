@@ -40,11 +40,12 @@ export const config: WebdriverIO.Config = {
           'localStorage.removeItem("zobrist.nightly.defaultLayout.v1"); document.documentElement.setAttribute("data-reloading", "");',
         );
         await browser.refresh();
-        // The embedded driver returns while the old Files tab can still be visible.
-        const files = browser.$(
-          'html:not([data-reloading]) header [role="tab"][aria-label="Files"]',
-        );
-        await files.waitForDisplayed();
+        // A restored board has no section tab until the player chooses a page.
+        await browser
+          .$(
+            'html:not([data-reloading]) header [role="tab"][aria-selected="true"]',
+          )
+          .waitForDisplayed();
         const boards = () => browser.$$("header [data-board-tab]");
         const discard = () => browser.$("header").$("button=Close");
         for (let count = await boards().length; count > 0; count--) {
@@ -60,6 +61,7 @@ export const config: WebdriverIO.Config = {
             async () => (await boards().length) === count - 1,
           );
         }
+        const files = browser.$('header [role="tab"][aria-label="Files"]');
         await browser.waitUntil(
           async () =>
             (await browser.$$('header [role="tab"]').length) === 1 &&

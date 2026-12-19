@@ -1,24 +1,29 @@
 import {
-  Columns2,
   Database,
   FileText,
-  Folder,
+  type LucideIcon,
   PanelLeft,
   Plus,
-  Square,
   X,
 } from "lucide-react";
 import {
   type MouseEvent,
   type PointerEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import type { DocumentTab, Shown, TabKey } from "../board/tabs";
+import {
+  type DocumentTab,
+  type Shown,
+  sectionKey,
+  type TabKey,
+} from "../board/tabs";
+import type { PageName } from "../components/list";
 import { IconButton } from "../controls/IconButton";
-import { Menu, type MenuPoint } from "../controls/Menu";
+import { Menu, type MenuAction, type MenuPoint } from "../controls/Menu";
 import styles from "./TopBar.module.css";
 
 const {
@@ -34,17 +39,16 @@ const {
   dot,
   closeButton,
   answers,
-  splitButton,
   badge,
   tabLabel,
-  filesTab,
+  sectionTab,
 } = styles;
 
 const question = "Close without saving?";
 
 type Props = {
-  filesVisible: boolean;
-  onShowFiles: () => void;
+  section: { page: PageName; name: string; icon: LucideIcon } | undefined;
+  onShowSection: (page: PageName) => void;
   documents: readonly DocumentTab[];
   selectedDocument: string | undefined;
   onShowDocument: (document: DocumentTab) => void;
@@ -54,7 +58,7 @@ type Props = {
   tabs: readonly { game: number; name: string; unsaved: boolean }[];
   shownTab: number | undefined;
   split: Shown["split"];
-  onToggleSplit: () => void;
+  splitAction: MenuAction;
   onDragTab: (key: TabKey, event: PointerEvent) => void;
   onDropTab: (key: TabKey, event: PointerEvent) => void;
   onPlaceTab: (key: TabKey, side: 0 | 1) => void;
@@ -70,8 +74,8 @@ type Props = {
 };
 
 export function TopBar({
-  filesVisible,
-  onShowFiles,
+  section,
+  onShowSection,
   documents,
   selectedDocument,
   onShowDocument,
@@ -81,7 +85,7 @@ export function TopBar({
   tabs,
   shownTab,
   split,
-  onToggleSplit,
+  splitAction,
   onDragTab,
   onDropTab,
   onPlaceTab,
@@ -94,21 +98,22 @@ export function TopBar({
   onCloseWithoutSaving,
   onKeepTab,
 }: Props) {
+  const sectionSelected =
+    shownTab === undefined && selectedDocument === undefined;
   const questionId = useId();
   const selected = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     selected.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [shownTab, asksToClose, selectedDocument, filesVisible]);
+  }, [shownTab, asksToClose, selectedDocument, section?.page]);
   const [menu, setMenu] = useState<{
     key: TabKey;
     point: MenuPoint;
     trigger: HTMLElement;
   }>();
-  const current = shownTab ?? selectedDocument;
-  const canSplit =
-    current !== undefined &&
-    tabs.length > 0 &&
-    tabs.length + documents.length > 1;
+  const current =
+    shownTab ?? selectedDocument ?? (section ? sectionKey : undefined);
+  const canSplit = !splitAction.disabled;
+  const dragged = useRef(false);
   const dragging = useRef<{ element: Element; id: number } | undefined>(
     undefined,
   );
@@ -117,6 +122,7 @@ export function TopBar({
       if (event.key !== "Escape" || !dragging.current) return;
       event.preventDefault();
       const { element, id } = dragging.current;
+      dragged.current = true;
       if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
       dragging.current = undefined;
       onCancelDrag();
@@ -126,10 +132,22 @@ export function TopBar({
   }, [onCancelDrag]);
   function close(key: TabKey) {
     if (typeof key === "number") onCloseTab(key);
-    else onCloseDocument(key);
+    else if (typeof key === "string") onCloseDocument(key);
   }
   function gestures(key: TabKey) {
+    function openMenu(trigger: HTMLElement, point?: MenuPoint) {
+      const bounds = trigger.getBoundingClientRect();
+      setMenu({
+        key,
+        trigger,
+        point: point ?? { x: bounds.left, y: bounds.bottom },
+      });
+    }
     return {
+      onClickCapture(event: MouseEvent) {
+        // Pointer capture sends the click back to the tab even after an outside drop.
+        if (dragged.current && event.detail) event.stopPropagation();
+      },
       onMouseDown(event: MouseEvent) {
         if (event.button === 1) event.preventDefault();
       },
@@ -138,19 +156,25 @@ export function TopBar({
         event.preventDefault();
         close(key);
       },
+      onKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+        if (
+          event.key !== "ContextMenu" &&
+          !(event.shiftKey && event.key === "F10")
+        )
+          return;
+        // WebKitGTK can send the keyboard contextmenu to the element under the pointer.
+        event.preventDefault();
+        if (!event.repeat) openMenu(event.currentTarget);
+      },
       onContextMenu(event: MouseEvent<HTMLElement>) {
         event.preventDefault();
-        const trigger = event.currentTarget;
-        const bounds = trigger.getBoundingClientRect();
-        setMenu({
-          key,
-          trigger,
-          point: event.clientX
-            ? { x: event.clientX, y: event.clientY }
-            : { x: bounds.left, y: bounds.bottom },
-        });
+        openMenu(
+          event.currentTarget,
+          event.clientX ? { x: event.clientX, y: event.clientY } : undefined,
+        );
       },
       onPointerDown(event: PointerEvent) {
+        dragged.current = false;
         if (!canSplit || event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         dragging.current = {
@@ -159,8 +183,14 @@ export function TopBar({
         };
       },
       onPointerMove(event: PointerEvent) {
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          onDragTab(key, event);
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        if (
+          !event.currentTarget.contains(
+            document.elementFromPoint(event.clientX, event.clientY),
+          )
+        )
+          dragged.current = true;
+        onDragTab(key, event);
       },
       onPointerUp(event: PointerEvent) {
         if (event.currentTarget.hasPointerCapture(event.pointerId))
@@ -172,7 +202,6 @@ export function TopBar({
       },
     };
   }
-  const SplitIcon = split ? Square : Columns2;
   return (
     <header className={topBar}>
       <div className={iconBarOpen ? leftPart : `${leftPart} ${collapsed}`}>
@@ -185,22 +214,30 @@ export function TopBar({
       </div>
       <div className={tabStrip}>
         <div className={tabList} role="tablist" aria-label="Open tabs">
-          <div
-            className={filesTab}
-            ref={filesVisible && !asksToClose ? selected : undefined}
-          >
-            <button
-              type="button"
-              className={tabButton}
-              role="tab"
-              aria-selected={filesVisible}
-              aria-label="Files"
-              title="Files"
-              onClick={onShowFiles}
+          {section && (
+            <div
+              className={sectionTab}
+              ref={sectionSelected && !asksToClose ? selected : undefined}
             >
-              <Folder aria-hidden="true" />
-            </button>
-          </div>
+              <button
+                type="button"
+                className={tabButton}
+                role="tab"
+                aria-selected={sectionSelected}
+                aria-label={section.name}
+                title={section.name}
+                {...gestures(sectionKey)}
+                onClick={() => onShowSection(section.page)}
+              >
+                {split?.some((key) => key === sectionKey) && (
+                  <span className={badge} aria-hidden="true">
+                    {split[0] === sectionKey ? "A" : "B"}
+                  </span>
+                )}
+                <section.icon aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {documents.map((document) => {
             const Icon = document.page === "Databases" ? Database : FileText;
             const active = document.path === selectedDocument;
@@ -322,37 +359,24 @@ export function TopBar({
               disabled: !canSplit,
               run: () => onPlaceTab(menu.key, 1),
             },
-            { separator: "close" },
-            {
-              name: "Close tab",
-              ...(menu.key === current && { shortcut: "Ctrl+W" }),
-              disabled: false,
-              run: () => close(menu.key),
-            },
+            ...(menu.key === current ? [splitAction] : []),
+            ...(menu.key === sectionKey
+              ? []
+              : [
+                  { separator: "close" },
+                  {
+                    name: "Close tab",
+                    ...(menu.key === current && { shortcut: "Ctrl+W" }),
+                    disabled: false,
+                    run: () => close(menu.key),
+                  },
+                ]),
           ]}
           onClose={(reason) => {
             if (reason === "dismiss") menu.trigger.focus();
             setMenu(undefined);
           }}
         />
-      )}
-      {current !== undefined && (
-        <button
-          type="button"
-          className={splitButton}
-          disabled={!canSplit}
-          title={
-            !canSplit
-              ? "Open a board and another tab to split the view"
-              : split
-                ? "Keep both tabs open"
-                : "Show tabs side by side"
-          }
-          onClick={onToggleSplit}
-        >
-          <SplitIcon aria-hidden="true" />
-          {split ? "Single view" : "Split view"}
-        </button>
       )}
     </header>
   );

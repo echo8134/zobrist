@@ -5,7 +5,7 @@ pub use cloud::CloudAnswer;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use shakmaty::{
@@ -29,6 +29,9 @@ pub enum AnalysisRequest {
     Analysis {
         /// The open game that owns the analysis.
         game: usize,
+        /// One-based engine tile number. The original tile defaults to one.
+        #[ts(optional)]
+        tile: Option<u8>,
         /// Identifies the run even when a stop overtakes its start.
         generation: usize,
         /// Number of principal variations requested by the player.
@@ -56,6 +59,8 @@ mod line_count {
 #[derive(Deserialize, TS)]
 pub struct EngineVariation {
     game: usize,
+    #[ts(optional)]
+    tile: Option<u8>,
     revision: usize,
     generation: usize,
     place: Vec<usize>,
@@ -235,29 +240,56 @@ fn search_position(editor: &GameEditor) -> EnginePosition {
 
 #[derive(Default)]
 pub(super) struct BoardAnalysis {
+    // Match the page's ten-tile limit. A slow handshake must not block a neighbouring search.
+    tiles: [Mutex<TileAnalysis>; 10],
+}
+
+impl BoardAnalysis {
+    fn tile(&self, number: Option<u8>) -> Option<MutexGuard<'_, TileAnalysis>> {
+        let index = usize::from(number.unwrap_or(1).checked_sub(1)?);
+        Some(
+            self.tiles
+                .get(index)?
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+}
+
+#[derive(Default)]
+struct TileAnalysis {
     generation: usize,
     run: Option<Result<Engine, String>>,
 }
 
-pub(super) fn close(analysis: &Mutex<BoardAnalysis>) {
-    let mut analysis = analysis
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // An already dispatched Start can still hold a reference to this closed board.
-    analysis.generation = usize::MAX;
-    analysis.run = None;
+impl TileAnalysis {
+    fn stop(&mut self, generation: usize) {
+        self.generation = generation;
+        self.run = None;
+    }
+}
+
+pub(super) fn close(board: &BoardAnalysis) {
+    for tile in &board.tiles {
+        let mut analysis = tile
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // An already dispatched Start can still hold a reference to this closed board.
+        analysis.stop(usize::MAX);
+    }
 }
 
 impl AnalysisRequest {
     /// Snapshot the editor before doing file or process work on a blocking thread.
     pub async fn answer(self, games: &SharedGames, directory: PathBuf) -> tauri::Result<Response> {
-        let (game, generation, action, line_count) = match self {
+        let (game, tile, generation, action, line_count) = match self {
             Self::Analysis {
                 game,
+                tile,
                 generation,
                 action,
                 line_count,
-            } => (game, generation, action, line_count),
+            } => (game, tile, generation, action, line_count),
             Self::AddEngineVariation(row) => {
                 let games = games.games.clone();
                 let answer = spawn_blocking(move || row.insert(&games)).await?;
@@ -288,13 +320,12 @@ impl AnalysisRequest {
             return response(0, Vec::new(), AnalysisState::Stopped);
         };
         let state = spawn_blocking(move || {
-            let mut analysis = owner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(mut analysis) = owner.tile(tile) else {
+                return AnalysisState::Stopped;
+            };
             match action {
                 AnalysisAction::Start if generation > analysis.generation => {
-                    analysis.generation = generation;
-                    analysis.run = None;
+                    analysis.stop(generation);
                     analysis.run = Some(
                         default_program(&directory)
                             .and_then(|(path, values)| {
@@ -310,8 +341,7 @@ impl AnalysisRequest {
                     );
                 }
                 AnalysisAction::Stop if generation >= analysis.generation => {
-                    analysis.generation = generation;
-                    analysis.run = None;
+                    analysis.stop(generation);
                 }
                 AnalysisAction::Start | AnalysisAction::Stop | AnalysisAction::Status => {}
             }
@@ -372,9 +402,9 @@ impl EngineVariation {
         };
         // Wait for start or stop outside the game lock. Keep both locks through the edit
         // so a restart or a move cannot invalidate this check before the new branch is in.
-        let analysis = owner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(analysis) = owner.tile(self.tile) else {
+            return VariationAnswer::Refused;
+        };
         let Some(Ok(engine)) = &analysis.run else {
             return VariationAnswer::Refused;
         };
@@ -439,6 +469,84 @@ mod tests {
 
     use super::*;
     use crate::ipc::{EngineAction, Games, PgnExport, Request};
+
+    #[test]
+    fn closing_an_engine_tile_preserves_its_neighbour_and_rejects_late_starts() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let program = register_engine(directory.path())?;
+        let commands = program.with_file_name(format!(
+            "{}.commands",
+            program.file_name().unwrap().to_string_lossy()
+        ));
+        let games = SharedGames::default();
+        let Response::NewGame { game, .. } =
+            block_on(games.answer(Request::NewGame)).map_err(io::Error::other)?
+        else {
+            unreachable!()
+        };
+        let request = |tile: u8, generation: usize, action: &str| -> io::Result<AnalysisState> {
+            let request: AnalysisRequest = serde_json::from_value(
+                json!({"type":"Analysis", "game":game, "tile":tile, "generation":generation, "action":action,"line_count":2}),
+            )?;
+            let Response::Analysis { snapshot } =
+                block_on(request.answer(&games, directory.path().to_owned()))
+                    .map_err(io::Error::other)?
+            else {
+                unreachable!()
+            };
+            Ok(snapshot.state)
+        };
+        for tile in [1, 2] {
+            let generation = usize::from(tile);
+            assert!(matches!(
+                request(tile, generation, "Start")?,
+                AnalysisState::Searching { .. }
+            ));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let AnalysisState::Searching { lines, .. } = request(tile, generation, "Status")?
+                else {
+                    unreachable!()
+                };
+                if !lines.is_empty() {
+                    assert_eq!(lines[0].notation, "1. e4 e5");
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let count = |command: &str| -> io::Result<usize> {
+            Ok(fs::read_to_string(&commands)?
+                .lines()
+                .filter(|line| *line == command)
+                .count())
+        };
+        assert_eq!(count("uci")?, 2);
+        assert_eq!(count("quit")?, 0);
+        assert_eq!(request(2, 2, "Stop")?, AnalysisState::Stopped);
+        assert_eq!(count("quit")?, 1);
+        let row: AnalysisRequest = serde_json::from_value(json!({
+            "type":"AddEngineVariation","game":game,"revision":0,"tile":2,
+            "generation":1,"place":[],"moves":["e2e4"]
+        }))?;
+        assert_eq!(
+            block_on(row.answer(&games, directory.path().to_owned())).map_err(io::Error::other)?,
+            Response::AddEngineVariation {
+                answer: VariationAnswer::Refused
+            }
+        );
+        assert_eq!(request(2, 3, "Stop")?, AnalysisState::Stopped);
+        assert_eq!(request(2, 3, "Start")?, AnalysisState::Stopped);
+        assert!(matches!(
+            request(1, 1, "Status")?,
+            AnalysisState::Searching { .. }
+        ));
+        assert_eq!(request(1, 1, "Stop")?, AnalysisState::Stopped);
+        assert_eq!(count("uci")?, 2);
+        assert_eq!(count("quit")?, 2);
+        Ok(())
+    }
 
     #[test]
     fn analysis_requests_refuse_counts_outside_one_to_five() {
@@ -618,11 +726,18 @@ mod tests {
     fn the_registered_engine_reports_its_search_and_adds_the_displayed_branch() -> io::Result<()> {
         let directory =
             std::env::temp_dir().join(format!("zobrist-engine-report-{}", std::process::id()));
-        let program = register_engine(&directory)?.canonicalize()?;
-        let action: EngineAction = serde_json::from_value(json!({
-            "type":"SaveSettings", "path":program, "values":{"Threads":"2"}
-        }))?;
-        action.apply(&directory)?;
+        let first = register_engine(&directory)?.canonicalize()?;
+        let program = register_engine(&directory.join("second"))?.canonicalize()?;
+        for request in [
+            json!({"type":"Register", "path":program}),
+            json!({"type":"SetDefault", "path":program}),
+            json!({"type":"SaveSettings", "path":program, "values":{"Threads":"2"}}),
+        ] {
+            let action: EngineAction = serde_json::from_value(request)?;
+            let entries = action.apply(&directory)?;
+            assert_eq!(entries[0].path, first);
+            assert_eq!(entries[1].path, program);
+        }
         let log = program.with_file_name(format!(
             "{}.commands",
             program.file_name().unwrap().to_string_lossy()

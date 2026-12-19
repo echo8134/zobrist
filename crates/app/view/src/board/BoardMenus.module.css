@@ -43,26 +43,6 @@
   background: var(--current-entry-background-color);
 }
 
-.group[data-add] {
-  order: 1;
-  margin-left: auto;
-  margin-right: var(--tile-content-margin);
-}
-.group[data-add] > button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--tab-strip-gap);
-  color: var(--analysis-accent);
-  font-weight: var(--analysis-main-weight);
-}
-.group:where([data-add]) > :where(button) svg {
-  height: var(--close-button-icon-size);
-  width: var(--close-button-icon-size);
-}
-.group[data-add] > div {
-  left: auto;
-  right: 0;
-}
 .copied {
   flex: 1 0 auto;
   text-align: right;
@@ -76,9 +56,6 @@
 }
 
 @container workspace (max-width: 570px) {
-  .group[data-add] > button span {
-    display: none;
-  }
   .row {
     padding-inline: var(--tab-strip-gap);
   }

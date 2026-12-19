@@ -411,7 +411,7 @@ cleanup: string | null, } | { "type": "InspectDatabase",
 /**
  * The verified number of games in the database.
  */
-games: number, } | { "type": "RemoveDatabase", 
+games: number, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
 /**
  * Names and locations after removal.
  */

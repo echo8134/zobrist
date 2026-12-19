@@ -26,6 +26,8 @@ import {
 } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
+import { nativeKey } from "./native-key";
+import { nativeClick, nativePointer } from "./native-pointer";
 import { tile, tiles } from "./tiles";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
@@ -120,6 +122,104 @@ describe("boards after quitting and starting zobrist", function () {
     copyFileSync(fixture, file);
   });
   afterEach(() => rmSync(work, { recursive: true, force: true }));
+
+  it("places the selected section on either side of a restored board without losing a move", async () => {
+    await withDesktopApp(work, async (app) => {
+      await newBoard(app);
+      await play(app, "e2", "e4", "e4");
+    });
+    await withDesktopApp(work, async (app) => {
+      await expectMove(app, "e4");
+      const open = () => app.$$('header [role="tab"]');
+      await expect(open()).toBeElementsArrayOfSize(1);
+      const divider = () => app.$('[aria-label="Board divider"]');
+      const board = app.$("header [data-board-tab]");
+      await app.$("main[data-game]").$("button=Layout").click();
+      await expect(
+        app.$('main [role="menu"]').$("aria/Split view"),
+      ).toBeDisabled();
+      await app.keys("Escape");
+      for (const [name, side] of [
+        ["Files", "left"],
+        ["Engines", "right"],
+      ] as const) {
+        await app.$("nav").$(`aria/${name}`).click();
+        const section = app.$(`header [role="tab"][aria-label="${name}"]`);
+        await expect(section).toHaveAttribute("aria-selected", "true");
+        await expect(open()).toBeElementsArrayOfSize(2);
+        if (side === "left") await board.click();
+        const points = String(
+          await app.execute(
+            `
+          const {x,y,width,height} = arguments[0].getBoundingClientRect();
+          return [screenX+x+width/2,screenY+y+height/2,
+            screenX+innerWidth*arguments[1],screenY+innerHeight/2].map(Math.floor).join(" ");
+        `,
+            await section.getElement(),
+            side === "left" ? 0.3 : 0.8,
+          ),
+        ).split(" ");
+        for (const cancel of [true, false]) {
+          const preview = app.$(`div=Place on ${side}`);
+          try {
+            nativePointer(
+              "move",
+              ...points.slice(0, 2),
+              "press",
+              "1",
+              "move",
+              ...points.slice(2),
+            );
+            await expect(preview).toBeDisplayed();
+            if (cancel) {
+              nativeKey("escape");
+              await expect(preview).not.toExist();
+            }
+          } finally {
+            nativePointer("release", "1");
+          }
+          if (cancel) {
+            await expect(divider()).not.toExist();
+            await expect(section).toHaveAttribute(
+              "aria-selected",
+              side === "left" ? "false" : "true",
+            );
+          }
+        }
+        await expect(
+          app.$$('[aria-label="Board divider"]'),
+        ).toBeElementsArrayOfSize(1);
+        await expect(
+          app.$(
+            side === "left"
+              ? 'main[aria-label="Board B"]'
+              : 'main[aria-label="Board A"]',
+          ),
+        ).toBeDisplayed();
+        await expect(app.$("main[data-section]:not([hidden]) h1")).toHaveText(
+          name,
+        );
+        await expect(open()).toBeElementsArrayOfSize(2);
+        await expect(tabs(app)).toBeElementsArrayOfSize(1);
+        await expectMove(app, "e4");
+        const actions = app.$('[role="menu"][aria-label="Tab actions"]');
+        await expect(section).toHaveAttribute("aria-selected", "true");
+        await nativeClick(app, section, "right");
+        await actions.$("aria/Single view").click();
+        await expect(divider()).not.toExist();
+        await expect(section).toHaveAttribute("aria-selected", "true");
+        await nativeClick(app, section, "right");
+        await actions.$("aria/Split view").click();
+        await expect(divider()).toBeDisplayed();
+        await board.click();
+        await nativeClick(app, board, "right");
+        await actions.$("aria/Single view").click();
+        await expect(divider()).not.toExist();
+        await expect(open()).toBeElementsArrayOfSize(2);
+        await expectMove(app, "e4");
+      }
+    });
+  });
 
   it("keeps one running copy per data directory and restores its board after quitting", async () => {
     const directory = `${work}/io.github.echo8134.zobrist.nightly`;

@@ -804,6 +804,17 @@ mod tests {
         assert_eq!(updated, [second.clone(), manual.clone()]);
         engines::register_release(&root, second, CatalogEngine::Lc0, identity())?;
         assert_eq!(EngineAction::List.apply(&root)?.len(), 2);
+
+        fs::write(&inventory, serde_json::to_vec(&[&manual, first])?)?;
+        EngineAction::SetDefault {
+            path: first.clone(),
+        }
+        .apply(&root)?;
+        engines::register_release(&root, second, CatalogEngine::Lc0, identity())?;
+        let entries = EngineAction::List.apply(&root)?;
+        assert_eq!(entries[0].path, manual);
+        assert_eq!(&entries[1].path, second);
+        assert_eq!(serde_json::to_value(entries)?[1]["is_default"], true);
         Ok(())
     }
 

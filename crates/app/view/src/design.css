@@ -305,13 +305,7 @@
   --tile-text-margin: 16px;
   /* What scrolls in a tile ends this far above the edge of the tile. */
   --tile-scroll-end: 6px;
-  /* The first row of a face leaves this much at its right end to the controls in the corner
-     of the tile: the close control with its inset at both sides. */
-  --tile-corner-room: calc(
-    36px +
-    var(--close-button-size) +
-    var(--tile-control-gap)
-  );
+  --tile-corner-room: var(--tile-content-margin);
   --tile-head-padding: 5px;
   --tile-notation-padding: 12px var(--tile-text-margin) 8px;
   /* One line of text in the field. */

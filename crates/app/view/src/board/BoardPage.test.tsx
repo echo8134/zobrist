@@ -80,6 +80,7 @@ function render(current = tab) {
         layer: () => null,
         comparing: false,
         restore: undefined,
+        analysis: { targets: [], add: undefined },
         databases: {
           comparisonTarget: undefined,
           showComparison: undefined,

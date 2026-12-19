@@ -3,4 +3,4 @@
 /**
  * A clicked row and the board position and search that produced it.
  */
-export type EngineVariation = { game: number, revision: number, generation: number, place: Array<number>, moves: Array<string>, };
+export type EngineVariation = { game: number, tile?: number, revision: number, generation: number, place: Array<number>, moves: Array<string>, };

@@ -28,6 +28,8 @@ export type Tile = {
   readonly kind: TileKind;
   /** The reference face that Compare reuses, even after a manual resize. */
   readonly comparison?: true;
+  /** Extra engine tiles stay independent of the board toolbar. */
+  readonly manual?: true;
 };
 
 type Direction = "row" | "column";
@@ -308,11 +310,15 @@ export function readTiling(value: unknown): Tiling | undefined {
   let comparing = false;
   for (const tile of stored) {
     if (!record(tile)) return;
-    const { name, comparison, kind: storedKind } = tile;
+    const { name, comparison, manual, kind: storedKind } = tile;
     if (typeof name !== "string" || names.has(name)) return;
     const kind = tileKinds.get(name);
     if (!kind || kind !== storedKind) return;
-    if (comparison !== undefined) {
+    if (manual !== undefined) {
+      if (manual !== true || kind !== "Engine" || comparison !== undefined)
+        return;
+      tiles.push({ name, kind, manual });
+    } else if (comparison !== undefined) {
       if (comparison !== true || kind !== "Database" || comparing) return;
       comparing = true;
       tiles.push({ name, kind, comparison });
@@ -521,8 +527,12 @@ export function addTile(
   tiling: Tiling,
   kind: TileKind,
   drawn: Arrangement,
+  manual = false,
 ): Tiling {
-  const tile = newTile(tiling.tiles, kind);
+  const tile = {
+    ...newTile(tiling.tiles, kind),
+    ...(kind === "Engine" && manual && { manual: true as const }),
+  };
   const tiles = [...tiling.tiles, tile];
   return tiling.layout === "Automatic"
     ? automatic(tiles)

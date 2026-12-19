@@ -303,7 +303,11 @@ describe("the faces in their tiles", () => {
     expect(
       await tile("Notation", app)
         .$$("button")
-        .map((button) => button.getAttribute("aria-label")),
+        .map(
+          async (button) =>
+            (await button.getAttribute("aria-label")) ??
+            (await button.getText()),
+        ),
     ).toEqual([
       "Save",
       "Save as new game",
@@ -312,6 +316,9 @@ describe("the faces in their tiles", () => {
       "Promote variation",
       "Delete variation",
       "Delete the rest",
+      "Open game",
+      "Paste PGN / FEN",
+      "Board editor",
       "Move Notation",
       "Maximize Notation",
       "Close Notation",
@@ -486,6 +493,7 @@ describe("the faces in their tiles", () => {
       Engine: { ...reference, x: 949, width: 325 },
     };
     await expectTiles(beside, app);
+    await tile("Engine", app).moveTo();
     await tile("Engine", app).$("aria/Maximize Engine").click();
     await expect(app.$(grip)).not.toExist();
     await app.keys("Escape");
@@ -493,6 +501,7 @@ describe("the faces in their tiles", () => {
     await expectWritten(["e4", "[e5]"]);
     await choose("Layout", "Arrange automatically", app);
     await expectTiles(initial, app);
+    await tile("Database", app).moveTo();
     await tile("Database", app).$("aria/Close Database").click();
     await expectTiles(
       { Board: boardOverEngine, Engine: engineUnderBoard, Notation: notation },
@@ -506,6 +515,7 @@ describe("the faces in their tiles", () => {
   it("ends the engine process when the tile Engine is closed", async () => {
     const pid = enginePid();
 
+    await tile("Engine", app).moveTo();
     await tile("Engine", app).$("aria/Close Engine").click();
 
     await expectTiles({ Board: board, Notation: notation }, app);
@@ -544,6 +554,10 @@ describe("the faces in their tiles", () => {
     const pid = enginePid();
     await stop().click();
     await expectExit(pid);
+    await expect(analysis).not.toExist();
+    await start().click();
+    await expect(stop()).toBeEnabled();
+    await analysis.$("aria/Stop engine").click();
     await expect(analysis.$("aria/Start engine")).toBeDisplayed();
     await analysis.$("aria/Start engine").click();
     await expect(stop()).toBeEnabled();
@@ -552,7 +566,30 @@ describe("the faces in their tiles", () => {
     await analysis.$("aria/Stop engine").click();
     await expect(start()).toHaveAttribute("aria-pressed", "false");
     await expectExit(restarted);
+    await tile("Board", app).$("aria/Maximize Board").click();
+    await expect(analysis).not.toBeDisplayed();
+    await start().click();
+    await expect(analysis.$("aria/Stop engine")).toBeDisplayed();
     await analysis.$("aria/Close Engine").click();
+    await expectTiles({ Board: board, Notation: notation }, app);
+  });
+
+  it("leaves a manually added copy of the same program running", async () => {
+    await app.$('main [aria-label="Start engine analysis"]').click();
+    await expect(tile("Engine", app).$("h2")).toHaveText("Engine A");
+    const original = enginePid();
+    await choose("Engine options", "Add engine tile", app);
+    const extra = tile("Engine 2", app);
+    await expect(extra.$("h2")).toHaveText("Engine A");
+    const other = enginePid();
+    expect(other).not.toBe(original);
+    await app.$('main [aria-label="Stop engine analysis"]').click();
+    await expectExit(original);
+    await expect(tile("Engine", app)).not.toExist();
+    await expectAlive(other);
+    await expect(extra.$("aria/Stop engine")).toBeEnabled();
+    await extra.$("aria/Close Engine 2").click();
+    await expectExit(other);
     await expectTiles({ Board: board, Notation: notation }, app);
   });
 
@@ -614,8 +651,10 @@ describe("the faces in their tiles", () => {
 
   it("cuts nothing off in a tile at its minimum size", async function () {
     this.timeout(60_000);
-    for (const name of ["Database 2", "Database"])
+    for (const name of ["Database 2", "Database"]) {
+      await tile(name, app).moveTo();
       await tile(name, app).$(`aria/Close ${name}`).click();
+    }
     await expectTiles(
       {
         Board: { x: 54, y: 86, width: 558, height: 445 },
@@ -653,6 +692,7 @@ describe("the faces in their tiles", () => {
 
     // A tablebase is narrower than a board and an engine, so it reaches its minimum width
     // only beside an engine, which is higher than the minimum height of a tablebase.
+    await tile("Engine", app).moveTo();
     await tile("Engine", app).$("aria/Close Engine").click();
     await dragGapAt("Board", "right", 630);
     await choose("View", "Engine", app);

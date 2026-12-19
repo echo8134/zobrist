@@ -13,7 +13,7 @@ export const engines = {
     ),
     tile: {
       name: "Engine",
-      limit: 1,
+      limit: Number.POSITIVE_INFINITY,
       minimum: { width: 270, height: 124 },
       zone: "Board",
     },

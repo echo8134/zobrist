@@ -1,5 +1,7 @@
 //! The zobrist desktop app.
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::{
     io::{self, IsTerminal as _, Write as _},
     path::PathBuf,

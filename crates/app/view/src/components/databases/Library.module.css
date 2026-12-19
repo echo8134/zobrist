@@ -47,7 +47,12 @@
   margin: 0;
   list-style: none;
 }
+.groups li > [role="alert"] {
+  flex-basis: 100%;
+  color: var(--refusal-color);
+}
 .groups li {
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--list-line-color);
   gap: var(--tab-strip-gap);
 }
@@ -77,12 +82,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.groups li:hover,
-.groups li:focus-within {
-  background: var(--top-bar-background-color);
+.open small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.groups li:is(:hover, :focus-within, :has([aria-expanded="true"])) {
+  background: var(--analysis-tint);
+}
+.groups li button:focus-visible {
+  outline: 1px solid var(--analysis-accent);
+  outline-offset: -1px;
 }
 .groups li button:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  background: var(--analysis-tint);
   color: var(--analysis-accent);
 }
 .groups .open svg,

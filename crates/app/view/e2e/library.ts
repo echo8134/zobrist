@@ -41,7 +41,8 @@ export function documentTab(app: WebdriverIO.Browser, path: string) {
 
 export async function showFiles(app: WebdriverIO.Browser) {
   const files = app.$('header [role="tab"][aria-label="Files"]');
-  await files.click();
+  if (await files.isExisting()) await files.click();
+  else await app.$("nav").$("aria/Files").click();
   await expect(files).toHaveAttribute("aria-selected", "true");
   await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
 }

@@ -1,50 +1,37 @@
-import {
-  CloudDownload,
-  Minus,
-  Play,
-  Plus,
-  Settings,
-  Square,
-} from "lucide-react";
+import { Minus, Play, Plus, Settings, Square } from "lucide-react";
 import {
   use,
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import type { BoardPlace, Game } from "../../component";
 import {
+  AnalysisTile,
+  FaceIdentity,
   PublishAnalysis,
   StartFaceTasks,
   sameBoardPlace,
 } from "../../component";
 import { IconButton } from "../../controls/IconButton";
-import type { CloudAnswer } from "../../generated/CloudAnswer";
 import type { EngineEntry } from "../../generated/EngineEntry";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import styles from "./EngineAnalysis.module.css";
 import {
   EngineSetup,
+  engineLabel,
   holdDefaultForStart,
   readEngines,
+  useCloudDefault,
   useEngineSettings,
 } from "./EnginesPage";
+import { LichessCloud } from "./LichessCloud";
 
 type Snapshot = Extract<Response, { type: "Analysis" }>["snapshot"];
-const {
-  panel,
-  lineControls,
-  live,
-  setup,
-  feedback,
-  sources,
-  cloud: cloudPanel,
-  cloudBar,
-} = styles;
+const { panel, lineControls, live, setup, feedback, sources } = styles;
 const speed = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 export function searchMeasurements(
@@ -72,8 +59,10 @@ export function followAnalysis(
   askedLines: number,
   show: (snapshot: Snapshot) => void,
   name = "Engine analysis",
+  tile = 1,
 ) {
   const generation = ++lastGeneration;
+  const target = tile === 1 ? {} : { tile };
   let active = true;
   let pending = false;
   let maximumLines = 5;
@@ -86,6 +75,7 @@ export function followAnalysis(
     void ask({
       type: "Analysis",
       game,
+      ...target,
       action: "Stop",
       line_count: askedLines,
       generation,
@@ -122,6 +112,7 @@ export function followAnalysis(
       const { snapshot } = await ask({
         type: "Analysis",
         game,
+        ...target,
         action: type,
         line_count: askedCount,
         generation,
@@ -187,6 +178,7 @@ export async function addVariation(
   row: Snapshot | (BoardPlace & { game: number }),
   moves: string[],
   draw: Game["draw"],
+  tile = 1,
 ) {
   const { game, revision, place } = row;
   const { answer } =
@@ -196,6 +188,7 @@ export async function addVariation(
           game,
           revision,
           generation: row.generation,
+          ...(tile === 1 ? {} : { tile }),
           place,
           moves,
         })
@@ -211,138 +204,6 @@ export async function addVariation(
   }
 }
 
-function LichessCloud({
-  game,
-  origin,
-  draw,
-  running,
-  startLocal,
-}: {
-  game: number;
-  origin: BoardPlace;
-  draw: Game["draw"];
-  running: boolean;
-  startLocal: (() => void) | undefined;
-}) {
-  const disclosure = useId();
-  const section = useRef<HTMLElement>(null);
-  const [result, setResult] = useState<CloudAnswer | { type: "Pending" }>();
-  const [notice, setNotice] = useState<string>();
-  useLayoutEffect(() => {
-    const current = section.current;
-    const container = current?.parentElement;
-    if (container && current) {
-      container.scrollTop =
-        result && result.type !== "Pending" ? current.offsetTop : 0;
-    }
-  }, [result]);
-  async function lookup() {
-    setResult({ type: "Pending" });
-    setNotice(undefined);
-    try {
-      const { answer } = await ask({
-        type: "LookupCloud",
-        game,
-        revision: origin.revision,
-      });
-      setResult(answer);
-    } catch {
-      setResult({
-        type: "Refused",
-        reason: "Lichess Cloud is unavailable. Try again later.",
-      });
-    }
-  }
-
-  return (
-    <section
-      ref={section}
-      className={`${panel} ${cloudPanel}`}
-      aria-label="Lichess Cloud"
-    >
-      {result?.type === "Evaluated" ? (
-        <>
-          <div className={cloudBar}>
-            <b>Lichess Cloud</b>
-            <span>Stored · depth {result.depth}</span>
-            <button type="button" onClick={() => setResult(undefined)}>
-              Hide
-            </button>
-          </div>
-          {notice && (
-            <span className={feedback} role="status">
-              {notice}
-            </span>
-          )}
-          <ol>
-            {result.lines.map((line) => (
-              <li key={line.notation}>
-                <strong>{line.evaluation}</strong>
-                <span>{line.notation}</span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setNotice(
-                      await addVariation(
-                        {
-                          game,
-                          revision: origin.revision,
-                          place: origin.place,
-                        },
-                        line.moves,
-                        draw,
-                      ).catch(errorText),
-                    );
-                  }}
-                >
-                  Add variation
-                </button>
-              </li>
-            ))}
-          </ol>
-        </>
-      ) : (
-        <>
-          <div className={cloudBar}>
-            <button
-              type="button"
-              disabled={result?.type === "Pending"}
-              onClick={lookup}
-              aria-describedby={disclosure}
-            >
-              <CloudDownload aria-hidden="true" />
-              Lichess Cloud
-            </button>
-            <span id={disclosure}>
-              {result?.type === "Pending"
-                ? "Looking up saved analysis…"
-                : "Sends this position (FEN) to Lichess."}
-            </span>
-          </div>
-          {(result?.type === "Missing" || result?.type === "Refused") && (
-            <div className={cloudBar} role="status">
-              <span>
-                {result.type === "Missing"
-                  ? "No stored evaluation for this position."
-                  : result.reason}
-              </span>
-              {running ? (
-                "Local analysis is running."
-              ) : startLocal ? (
-                <button type="button" onClick={startLocal}>
-                  Start local engine
-                </button>
-              ) : (
-                "Set up a local engine above."
-              )}
-            </div>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
 export function EngineAnalysis({
   game,
   origin,
@@ -352,14 +213,28 @@ export function EngineAnalysis({
   origin: BoardPlace;
   draw: Game["draw"];
 }) {
+  const number = use(AnalysisTile);
+  const identity = use(FaceIdentity);
   const search = useRef<ReturnType<typeof followAnalysis> | undefined>(
     undefined,
   );
-  const { entries, busy, startBlocked, reading, error, inspect, dialog } =
-    useEngineSettings(true);
-  const selected = entries?.[0];
-  const [program, setProgram] = useState<Pick<EngineEntry, "name" | "path">>();
-  const [startWhenOpened, setStartWhenOpened] = useState(use(StartFaceTasks));
+  const {
+    state: inventory,
+    entries,
+    localDefault: selected,
+    busy,
+    startBlocked,
+    reading,
+    error,
+    inspect,
+    dialog,
+  } = useEngineSettings(true);
+  const [program, setProgram] =
+    useState<Pick<EngineEntry, "name" | "path" | "test">>();
+  const preferred = useCloudDefault();
+  const [startWhenOpened, setStartWhenOpened] = useState(
+    use(StartFaceTasks) && !preferred,
+  );
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [askedLines, setAskedLines] = useState(requestedLines);
   const [maximumLines, setMaximumLines] = useState(5);
@@ -378,20 +253,25 @@ export function EngineAnalysis({
       (next) => {
         if (next.state.type === "Searching") {
           setMaximumLines(next.state.maximum_lines);
-          setProgram({ path, name: next.state.name });
-        }
+          setProgram(
+            next.state.name === name
+              ? selected
+              : { path, name: next.state.name },
+          );
+        } else search.current = undefined;
         setSnapshot(next);
       },
       name,
+      number,
     );
-  }, [game, origin, askedLines, selected, startBlocked]);
+  }, [game, origin, askedLines, selected, startBlocked, number]);
   useLayoutEffect(() => {
     if (search.current) search.current.follow(origin, askedLines);
     else if (startWhenOpened && !startBlocked) {
       setStartWhenOpened(false);
-      start();
+      if (!preferred) start();
     }
-  }, [origin, askedLines, startBlocked, start, startWhenOpened]);
+  }, [origin, askedLines, startBlocked, start, startWhenOpened, preferred]);
   useLayoutEffect(
     () => () => {
       search.current?.stop();
@@ -409,19 +289,35 @@ export function EngineAnalysis({
   const running = Boolean(searching);
   const shown =
     running || program?.path === selected?.path ? program : selected;
-  const toggle = useCallback(() => {
-    if (running) {
-      search.current?.stop();
-      setSnapshot(undefined);
-    } else {
-      start();
-    }
-  }, [running, start]);
+  const stop = useCallback(() => {
+    search.current?.stop();
+    search.current = undefined;
+    setSnapshot(undefined);
+  }, []);
   useLayoutEffect(() => {
-    if (!running && !selected) return;
-    publish?.({ running, toggle });
-    return () => publish?.(undefined);
-  }, [publish, running, selected, toggle]);
+    if (preferred && !running) return;
+    publish?.(identity, {
+      running: running || startWhenOpened,
+      current:
+        startWhenOpened ||
+        (running && (preferred || program?.path === selected?.path)),
+      // Keep any permitted cloud updates alive when stopping the local fallback.
+      ...(preferred && { stop }),
+      start:
+        selected || startBlocked ? () => setStartWhenOpened(true) : undefined,
+    });
+    return () => publish?.(identity, undefined);
+  }, [
+    identity,
+    preferred,
+    stop,
+    publish,
+    running,
+    startWhenOpened,
+    program?.path,
+    selected,
+    startBlocked,
+  ]);
   const measurements =
     searching &&
     searchMeasurements(searching.depth, searching.nodes_per_second);
@@ -453,59 +349,56 @@ export function EngineAnalysis({
 
   const cloud = (
     <LichessCloud
-      key={`${game}/${origin.revision}`}
+      key={`${game}/${preferred}`}
+      preferred={preferred}
       game={game}
       origin={origin}
-      draw={draw}
+      add={(moves) =>
+        addVariation(
+          { game, revision: origin.revision, place: origin.place },
+          moves,
+          draw,
+        )
+      }
       running={running}
       startLocal={selected && !startBlocked ? start : undefined}
     />
   );
-  if (!shown) {
-    return (
-      <div className={sources}>
-        <section className={panel} aria-label="Engine analysis">
-          <header>
-            <h2>{entries ? "Set up an engine" : "Engine analysis"}</h2>
-          </header>
-          <div className={setup}>
-            {error && <p role="alert">{error}</p>}
-            {entries ? (
-              <EngineSetup busy={busy} />
-            ) : busy ? (
-              "Loading engines…"
-            ) : (
-              <button
-                type="button"
-                className="actionButton"
-                onClick={readEngines}
-              >
-                Retry
-              </button>
-            )}
-          </div>
-        </section>
-        {cloud}
-      </div>
-    );
-  }
-
-  const tile = (
+  const label = shown && engineLabel(shown, inventory.offers);
+  const tile = !shown ? (
     <section className={panel} aria-label="Engine analysis">
       <header>
-        <h2 title={`${shown.name} · ${shown.path}`}>
+        <h2>{entries ? "Set up an engine" : "Engine analysis"}</h2>
+      </header>
+      <div className={setup}>
+        {error && <p role="alert">{error}</p>}
+        {entries ? (
+          <EngineSetup busy={busy} />
+        ) : busy ? (
+          "Loading engines…"
+        ) : (
+          <button type="button" className="actionButton" onClick={readEngines}>
+            Retry
+          </button>
+        )}
+      </div>
+    </section>
+  ) : (
+    <section className={panel} aria-label="Engine analysis">
+      <header>
+        <h2 title={`${label} · ${shown.path}`}>
           {searching && (
             <span className={live} aria-label="Analysing" role="img" />
           )}
-          {shown.name}
+          {label}
         </h2>
         {measurements && <small>{measurements}</small>}
         <div className={lineControls}>
           <IconButton
-            name={`Settings for ${shown.name}`}
+            name={`Settings for ${label}`}
             icon={Settings}
             disabled={busy && reading !== shown.path}
-            onClick={() => inspect(shown.path, shown.name)}
+            onClick={() => inspect(shown.path, label)}
           />
           <IconButton
             name="Fewer lines"
@@ -525,7 +418,7 @@ export function EngineAnalysis({
           type="button"
           aria-label={searching ? "Stop engine" : "Start engine"}
           disabled={!searching && startBlocked}
-          onClick={toggle}
+          onClick={searching ? stop : start}
         >
           {searching ? (
             <Square aria-hidden="true" />
@@ -559,6 +452,7 @@ export function EngineAnalysis({
                       displayed,
                       line.moves,
                       draw,
+                      number,
                     ).catch(errorText);
                     if (message && click === lastClick.current) {
                       setNotice({
@@ -581,8 +475,9 @@ export function EngineAnalysis({
   return (
     <>
       <div className={sources}>
+        {preferred && cloud}
         {tile}
-        {cloud}
+        {!preferred && cloud}
       </div>
       {dialog}
     </>

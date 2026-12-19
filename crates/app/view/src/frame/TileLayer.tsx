@@ -9,7 +9,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Tiles } from "../board/BoardPage";
-import { CloseTile, FaceIdentity, StartFaceTasks } from "../component";
+import {
+  AnalysisTile,
+  CloseTile,
+  FaceIdentity,
+  StartFaceTasks,
+} from "../component";
 import { Menu, type MenuPoint } from "../controls/Menu";
 import styles from "./TileLayer.module.css";
 import {
@@ -197,7 +202,7 @@ export function useTiles(
   } | null>(null);
   const tileDrag = useRef<AbortController | null>(null);
   const skipClick = useRef(false);
-  const [requestedTask, setRequestedTask] = useState(false);
+  const requestedTasks = useRef(new WeakSet<Tile>());
   const drag = useRef<AbortController | undefined>(undefined);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   const [page, setPage] = useState<{
@@ -279,11 +284,12 @@ export function useTiles(
     setLeaving(leaving.filter(({ tile }) => !names.includes(tile.name)));
     change(next);
   }
-  function add(kind: TileKind) {
-    const next = addTile(tiling, kind, drawn);
-    if (kind === "Engine") setRequestedTask(true);
+  function add(kind: TileKind, manual = false) {
+    const next = addTile(tiling, kind, drawn, manual);
+    const tile = next.tiles.at(-1);
+    if (tile && kind === "Engine") requestedTasks.current.add(tile);
     open(next);
-    return next.tiles.at(-1);
+    return tile;
   }
   function showCompare() {
     if (!comparison) return;
@@ -298,8 +304,13 @@ export function useTiles(
   function close(tile: Tile) {
     setTileMenu(null);
     const rectangle = drawn.rectangles[tile.name];
+    // Unmount an engine immediately. A rapid reopen must never reuse the previous run.
     // Without motion no animation ends, so nothing would take the leaving tile away.
-    if (rectangle && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    if (
+      tile.kind !== "Engine" &&
+      rectangle &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
       setLeaving([
         ...leaving.filter((each) => each.tile.name !== tile.name),
         { tile, rectangle },
@@ -417,6 +428,20 @@ export function useTiles(
   return {
     comparing,
     restore: maximized ? () => focusTile(null) : undefined,
+    analysis: {
+      targets: tiling.tiles
+        .filter((tile) => tile.kind === "Engine" && !tile.manual)
+        .map((tile) => ({
+          tile,
+          reveal: () => {
+            if (maximized && maximized !== tile) focusTile(null);
+          },
+          close: () => close(tile),
+        })),
+      add: mayAdd(tiling, "Engine")
+        ? (manual) => add("Engine", manual)
+        : undefined,
+    },
     databases: {
       comparisonTarget: comparisonTile,
       showComparison: comparisonTile
@@ -435,9 +460,11 @@ export function useTiles(
     },
     view: [
       ...kindNames
-        .filter((kind) => kinds[kind].limit === 1)
+        .filter((kind) => kind === "Engine" || kinds[kind].limit === 1)
         .map((kind) => {
-          const open = tiling.tiles.find((tile) => tile.kind === kind);
+          const open = tiling.tiles.find(
+            (tile) => tile.kind === kind && !tile.manual,
+          );
           return {
             name: kind,
             checked: open !== undefined,
@@ -447,7 +474,7 @@ export function useTiles(
         }),
       { separator: "add" },
       ...kindNames
-        .filter((kind) => kinds[kind].limit !== 1)
+        .filter((kind) => kind !== "Engine" && kinds[kind].limit !== 1)
         .map((kind) => ({
           name: `Add ${kind.charAt(0).toLowerCase()}${kind.slice(1)}`,
           disabled: !mayAdd(tiling, kind),
@@ -482,7 +509,6 @@ export function useTiles(
         <div
           ref={setLayer}
           data-comparison={comparing || undefined}
-          data-movable={movable || undefined}
           data-moving={moving?.tile.name}
           className={gliding ? `${layerClass} ${glidingClass}` : layerClass}
           style={{
@@ -532,6 +558,7 @@ export function useTiles(
                     key={tile.name}
                     aria-label={leaves ? undefined : tile.name}
                     hidden={maximized !== null && maximized !== tile}
+                    data-board-tile={tile.kind === "Board" || undefined}
                     data-maximized={maximized === tile || undefined}
                     aria-hidden={leaves || undefined}
                     inert={leaves}
@@ -570,12 +597,20 @@ export function useTiles(
                   >
                     {/* A kind without content shows the name of its tile. */}
                     <CloseTile value={() => close(tile)}>
-                      <StartFaceTasks value={requestedTask}>
-                        <FaceIdentity value={tile}>
-                          {contents[tile.kind]?.content ?? (
-                            <p className={nameClass}>{tile.name}</p>
-                          )}
-                        </FaceIdentity>
+                      <StartFaceTasks value={requestedTasks.current.has(tile)}>
+                        <AnalysisTile
+                          value={
+                            tile.kind === "Engine"
+                              ? Number(tile.name.split(" ")[1] ?? 1)
+                              : 1
+                          }
+                        >
+                          <FaceIdentity value={tile}>
+                            {contents[tile.kind]?.content ?? (
+                              <p className={nameClass}>{tile.name}</p>
+                            )}
+                          </FaceIdentity>
+                        </AnalysisTile>
                       </StartFaceTasks>
                     </CloseTile>
                     <div className={controlsClass}>

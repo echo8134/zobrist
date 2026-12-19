@@ -48,7 +48,8 @@ function render(identity: object, compare: boolean, ...actions: string[]) {
     const tiles = useTiles(vi.fn(), identity, compare, startComparison);
     const step = useRef(0);
     const action = actions[step.current++];
-    if (action === "Close comparison") tiles.databases.closeComparison?.();
+    if (action === "Extra engine") tiles.analysis.add?.(true);
+    else if (action === "Close comparison") tiles.databases.closeComparison?.();
     else if (action) {
       const entry = [...tiles.view, ...tiles.layout].find(
         (item) => "run" in item && item.name === action,
@@ -229,4 +230,37 @@ test("corrupt or inaccessible preferences do not block a board or report a succe
   );
   expect(render(board, false)).toContain('aria-label="Comments"');
   expect(render(newBoard(), false)).toContain('aria-label="Notation"');
+});
+
+test("an extra engine survives closing the original and a layout copy starts neither", () => {
+  const board = newBoard();
+  const both = render(board, false, "Engine", "Extra engine");
+  expect(both).toContain('aria-label="Engine 2"');
+  const copy = {};
+  copyTiles(board, copy, vi.fn());
+  expect(render(copy, false).match(/Idle engine/g)).toHaveLength(2);
+  const remaining = render(board, false, "Engine");
+  expect(remaining).not.toContain('aria-label="Engine"');
+  expect(remaining).toContain('aria-label="Engine 2"');
+});
+
+test("the saved layout keeps an extra engine independent after closing the original", () => {
+  render(
+    newBoard(),
+    false,
+    "Engine",
+    "Extra engine",
+    "Engine",
+    "Save as default layout",
+  );
+  const restored = newBoard();
+  expect(render(restored, false)).toContain("Idle engine");
+  const both = render(restored, false, "Engine");
+  expect(both).toContain('aria-label="Engine"');
+  expect(both).toContain('aria-label="Engine 2"');
+  expect(both.match(/Idle engine/g)).toHaveLength(1);
+  expect(both.match(/Start requested/g)).toHaveLength(1);
+  const remaining = render(restored, false, "Engine");
+  expect(remaining).not.toContain('aria-label="Engine"');
+  expect(remaining).toContain('aria-label="Engine 2"');
 });

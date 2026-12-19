@@ -48,9 +48,15 @@ export const StartFaceTasks = createContext(true);
 /** A face can append its container's close action to its own context menu. */
 export const CloseTile = createContext<(() => void) | undefined>(undefined);
 
-export type AnalysisControl = { running: boolean; toggle: () => void };
+export const AnalysisTile = createContext(1);
+export type AnalysisControl = {
+  running: boolean;
+  current: boolean;
+  stop?: () => void;
+  start: (() => void) | undefined;
+};
 export const PublishAnalysis = createContext<
-  ((control: AnalysisControl | undefined) => void) | undefined
+  ((tile: object, control: AnalysisControl | undefined) => void) | undefined
 >(undefined);
 
 /** Tile targets belong to one board. The databases component owns their selections. */
@@ -67,6 +73,7 @@ type Beside = {
   analysisTools?: (props: {
     running: boolean;
     toggle: (() => void) | undefined;
+    add: (() => void) | undefined;
   }) => ReactNode;
   /**
    * The face beside the board, which is also the content of a tile. It lives while its board

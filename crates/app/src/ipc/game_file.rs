@@ -3,7 +3,7 @@
 use std::io;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -35,7 +35,7 @@ impl SaveHistory {
 /// A game that is open in the app.
 pub(super) struct OpenGame {
     pub(super) position: super::analysis::BoardPosition,
-    pub(super) analysis: Arc<Mutex<super::analysis::BoardAnalysis>>,
+    pub(super) analysis: Arc<super::analysis::BoardAnalysis>,
     pub(super) editor: GameEditor,
     pub(super) file: GameSource,
 }

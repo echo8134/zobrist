@@ -71,13 +71,18 @@
   .notationTools {
     --icon-button-width: min(
       var(--player-control-compact-width),
-      (100cqw - var(--tile-corner-room) - 3 * var(--tab-strip-gap)) /
+      (
+        100cqw -
+        var(--tile-corner-room) -
+        var(--tile-content-margin) -
+        2 *
+        var(--tab-strip-gap)
+      ) /
       7
     );
     --notation-tools-gap: 0px;
     --icon-button-height: var(--player-control-compact-width);
     gap: var(--tab-strip-gap);
-    padding-left: var(--tab-strip-gap);
     padding-block: 0;
     min-height: var(--player-control-width);
   }

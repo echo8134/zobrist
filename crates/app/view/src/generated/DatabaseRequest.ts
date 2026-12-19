@@ -78,6 +78,10 @@ sample: boolean, } | { "type": "InspectDatabase",
 /**
  * The database to verify.
  */
+path: string, } | { "type": "RevealDatabase", 
+/**
+ * The exact location selected in Files.
+ */
 path: string, } | { "type": "RemoveDatabase", 
 /**
  * The saved location to forget.

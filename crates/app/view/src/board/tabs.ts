@@ -68,7 +68,8 @@ export type Tab = {
 };
 
 export type DocumentTab = { path: string; title: string; page: PageName };
-export type TabKey = number | string;
+export const sectionKey = Symbol("section");
+export type TabKey = number | string | typeof sectionKey;
 type Split = readonly [number, TabKey] | readonly [TabKey, number];
 
 export type Shown = {
@@ -77,10 +78,11 @@ export type Shown = {
   documentPath?: string | undefined;
   tabs: readonly Tab[];
   page: PageName;
+  section?: PageName;
   shownTab: Tab["game"] | undefined;
-  /** A component page hides both games without changing which half the player was using. */
+  /** The board to pair with a page when the player drags its tab. */
   awayFrom?: number | undefined;
-  /** Game numbers or a document path beside a game. Only the selected tab gets shortcuts. */
+  /** Two games or a document or section beside a game. Only the selected tab gets shortcuts. */
   split?: Split | undefined;
   /** The tab that asks whether to close it with the changes of its game. */
   asksToClose?: Tab["game"];
@@ -113,6 +115,7 @@ export type Change =
   | { type: "showTab"; game: number }
   | { type: "toggleSplit" }
   | { type: "placeTab"; game: number; side: 0 | 1 }
+  | { type: "placeSection"; side: 0 | 1 }
   | { type: "placeDocument"; path: string; side: 0 | 1 }
   | { type: "turnBoard"; game: number }
   | { type: "setGameData"; game: number; gameData: Tab["gameData"] }
@@ -138,7 +141,12 @@ export function tabOrigin(
   shown: Shown,
   change: Extract<Change, { type: "openTab" }>,
 ) {
-  return change.replace ?? change.origin ?? shown.shownTab ?? shown.awayFrom;
+  return (
+    change.replace ??
+    change.origin ??
+    shown.shownTab ??
+    (shown.split ? shown.awayFrom : undefined)
+  );
 }
 
 function newTab({ game, picture }: Pick<Tab, "game" | "picture">): Tab {
@@ -156,12 +164,16 @@ function withChangedTab(
   };
 }
 
+export function sectionTab({ shownTab, documentPath, page, section }: Shown) {
+  return shownTab === undefined && documentPath === undefined ? page : section;
+}
+
 export function activeSplit({ split, shownTab, documentPath }: Shown) {
-  const active = shownTab ?? documentPath;
+  const active = shownTab ?? documentPath ?? sectionKey;
   return split?.some((key) => key === active) ? split : undefined;
 }
 
-/** Dropping one half on the other swaps the pair. A list always needs a board beside it. */
+/** Dropping one half on the other swaps the pair. A page always needs a board beside it. */
 export function splitFor(
   shown: Shown,
   key: TabKey,
@@ -170,21 +182,30 @@ export function splitFor(
   const split = activeSplit(shown);
   const opposite = split
     ? split[side === 0 ? 1 : 0]
-    : (shown.shownTab ?? shown.documentPath);
+    : (shown.shownTab ?? shown.documentPath ?? sectionKey);
   const other =
     opposite !== key &&
-    !(typeof key === "string" && typeof opposite === "string")
+    (typeof key === "number" || typeof opposite === "number")
       ? opposite
       : split?.[side];
   if (typeof other === "number" && other !== key)
     return side === 0 ? [key, other] : [other, key];
-  if (typeof key === "number" && typeof other === "string")
+  if (
+    typeof key === "number" &&
+    other !== undefined &&
+    typeof other !== "number"
+  )
     return side === 0 ? [key, other] : [other, key];
-  const board = shown.tabs.find((tab) => tab.game !== key)?.game;
+  const board =
+    (key === sectionKey
+      ? shown.tabs.find((tab) => tab.game === shown.awayFrom)?.game
+      : undefined) ?? shown.tabs.find((tab) => tab.game !== key)?.game;
   if (board !== undefined) return side === 0 ? [key, board] : [board, key];
   const document = shown.documents?.at(-1);
   if (document && typeof key === "number")
     return side === 0 ? [key, document.path] : [document.path, key];
+  if (typeof key === "number" && shown.section)
+    return side === 0 ? [key, sectionKey] : [sectionKey, key];
   return undefined;
 }
 
@@ -193,7 +214,7 @@ function selectTab(shown: Shown, game: number | undefined): Shown {
   const previous = shown.shownTab ?? shown.awayFrom;
   if (game !== undefined && split && !split.some((key) => key === game)) {
     const replaceLeft =
-      typeof split[1] === "string" ||
+      typeof split[1] !== "number" ||
       (typeof split[0] === "number" && previous === split[0]);
     shown = {
       ...shown,
@@ -203,7 +224,7 @@ function selectTab(shown: Shown, game: number | undefined): Shown {
   return {
     ...shown,
     shownTab: game,
-    awayFrom: split && game === undefined ? previous : undefined,
+    awayFrom: game === undefined ? previous : undefined,
     tabs: shown.tabs.map((tab) =>
       tab.game === shown.shownTab &&
       tab.game !== game &&
@@ -338,14 +359,25 @@ export function apply(shown: Shown, change: Change): Shown {
     case "showTab":
       return selectTab(shown, change.game);
     case "toggleSplit": {
-      if (activeSplit(shown))
-        return { ...shown, split: undefined, awayFrom: undefined };
+      const pair = activeSplit(shown);
+      if (pair)
+        return {
+          ...shown,
+          split: undefined,
+          awayFrom:
+            pair.some((key) => key === sectionKey) &&
+            shown.shownTab === undefined
+              ? pair.find((key) => typeof key === "number")
+              : undefined,
+        };
       const { tabs, shownTab } = shown;
       if (shownTab === undefined) {
+        if (shown.documentPath === undefined)
+          return apply(shown, { type: "placeSection", side: 0 });
         const board =
           tabs.find((tab) => tab.fromDocument === shown.documentPath) ??
           tabs.at(-1);
-        if (!board || !shown.documentPath) return shown;
+        if (!board) return shown;
         return { ...shown, split: [shown.documentPath, board.game] };
       }
       const index = tabs.findIndex(({ game }) => game === shownTab);
@@ -356,6 +388,15 @@ export function apply(shown: Shown, change: Change): Shown {
         split: tabs[index + 1] ? [shownTab, next.game] : [next.game, shownTab],
       };
     }
+    case "placeSection": {
+      const section = sectionTab(shown);
+      const split = splitFor(shown, sectionKey, change.side);
+      if (!section || !split) return shown;
+      return selectTab(
+        { ...shown, split, section, page: section, documentPath: undefined },
+        undefined,
+      );
+    }
     case "placeTab":
     case "placeDocument": {
       const key = change.type === "placeTab" ? change.game : change.path;
@@ -363,7 +404,13 @@ export function apply(shown: Shown, change: Change): Shown {
       if (!split) return shown;
       if (typeof key === "number") {
         if (!shown.tabs.some((tab) => tab.game === key)) return shown;
-        return { ...selectTab(shown, key), split };
+        return {
+          ...selectTab(shown, key),
+          split,
+          ...(split.some((item) => item === sectionKey) && {
+            section: shown.page,
+          }),
+        };
       }
       const document = shown.documents?.find((item) => item.path === key);
       if (!document) return shown;
@@ -449,18 +496,25 @@ export function apply(shown: Shown, change: Change): Shown {
       const origin =
         shown.shownTab === change.game && typeof other !== "number"
           ? shown.documents?.find(
-              (d) => d.path === (other ?? shown.tabs[place]?.fromDocument),
+              (d) =>
+                d.path ===
+                (typeof other === "string"
+                  ? other
+                  : shown.tabs[place]?.fromDocument),
             )
           : undefined;
       return {
         ...withoutQuestionOf(shown, change.game),
         ...(origin && { page: origin.page, documentPath: origin.path }),
         split: other === undefined ? shown.split : undefined,
-        awayFrom: other === undefined ? shown.awayFrom : undefined,
+        awayFrom:
+          other === undefined && shown.awayFrom !== change.game
+            ? shown.awayFrom
+            : undefined,
         tabs: shown.tabs.filter((tab) => tab.game !== change.game),
         shownTab:
           shown.shownTab === change.game
-            ? origin
+            ? origin || other === sectionKey
               ? undefined
               : typeof other === "number"
                 ? other
@@ -481,11 +535,11 @@ export function apply(shown: Shown, change: Change): Shown {
           ...shown,
           split:
             split &&
-            typeof split[0] === "string" &&
+            typeof split[0] !== "number" &&
             typeof split[1] === "number"
               ? [document.path, split[1]]
               : split &&
-                  typeof split[1] === "string" &&
+                  typeof split[1] !== "number" &&
                   typeof split[0] === "number"
                 ? [split[0], document.path]
                 : split,
@@ -510,14 +564,19 @@ export function apply(shown: Shown, change: Change): Shown {
       if (shown.documentPath !== change.path) return remaining;
       return {
         ...remaining,
-        page: "Home",
+        page: shown.section ?? "Home",
         documentPath: undefined,
         shownTab: shown.shownTab ?? board,
       };
     }
     case "showPage":
       return selectTab(
-        { ...shown, page: change.page, documentPath: undefined },
+        {
+          ...shown,
+          page: change.page,
+          section: change.page,
+          documentPath: undefined,
+        },
         undefined,
       );
   }

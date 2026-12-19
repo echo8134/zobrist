@@ -256,7 +256,10 @@ describe("the tools above the notation", () => {
 
   it("lays out the row of buttons", async () => {
     const row = browser.$("main section[aria-label=Notation] > div");
-    expect(await row.getSize()).toEqual({ width: 569, height: 39 });
+    // The full tile includes the 28-pixel column reserved for tile controls.
+    const notation = browser.$('main section[aria-label="Notation"]');
+    expect(await notation.getSize("width")).toBe(569);
+    expect(await row.getSize()).toEqual({ width: 541, height: 39 });
     expect(await row.getLocation()).toEqual({ x: 705, y: 86 });
     const left = async (name: string) => tool(name).getLocation("x");
     expect({

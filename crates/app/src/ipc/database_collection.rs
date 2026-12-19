@@ -108,6 +108,11 @@ pub enum DatabaseRequest {
         /// The database to verify.
         path: PathBuf,
     },
+    /// Show a registered database in the system file manager.
+    RevealDatabase {
+        /// The exact location selected in Files.
+        path: PathBuf,
+    },
     /// Forget a reference to a database.
     RemoveDatabase {
         /// The saved location to forget.
@@ -175,6 +180,26 @@ impl DatabaseRequest {
             Self::InspectDatabase { path } => Ok(Response::InspectDatabase {
                 games: game_count(&path)?,
             }),
+            Self::RevealDatabase { path } => {
+                let registered = paths(&catalog)?;
+                let path = registered.get(&path).ok_or_else(|| {
+                    io::Error::other("This collection is no longer listed in Files.")
+                })?;
+                if !path.is_file() {
+                    return Err(io::Error::other(
+                        "File unavailable. Check whether it was moved or deleted.",
+                    ));
+                }
+                #[cfg(windows)]
+                let opened = explorer_selection(path).spawn().map(|_| ());
+                #[cfg(not(windows))]
+                let opened = open::that_detached(
+                    path.parent()
+                        .ok_or_else(|| io::Error::other("The file has no containing folder."))?,
+                );
+                opened.map_err(|_| io::Error::other("Could not open the file manager."))?;
+                Ok(Response::RevealDatabase)
+            }
             Self::RemoveDatabase { path } => {
                 file_name(&path)?;
                 open_files::forget(&path);
@@ -185,6 +210,16 @@ impl DatabaseRequest {
             }
         }
     }
+}
+
+#[cfg(windows)]
+fn explorer_selection(path: &Path) -> std::process::Command {
+    use std::os::windows::process::CommandExt as _;
+
+    // Explorer treats unquoted commas as separators even in paths without spaces.
+    let mut command = std::process::Command::new("explorer.exe");
+    command.raw_arg(format!("/select,\"{}\"", path.display()));
+    command
 }
 
 fn import_database(
@@ -369,6 +404,65 @@ mod tests {
     use zobrist_store::DatabaseWriter;
 
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn explorer_selects_the_exact_file_without_launching_it() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        for folder in ["West & South", "East, North", "East,North"] {
+            let folder = directory.path().join(folder);
+            fs::create_dir(&folder)?;
+            let path = folder.join("Club.zobrist");
+            fs::write(
+                &path,
+                include_bytes!("../../../store/tests/fixtures/clean.zobrist"),
+            )?;
+            let command = explorer_selection(&path);
+            assert_eq!(command.get_program(), "explorer.exe");
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                [std::ffi::OsString::from(format!(
+                    "/select,\"{}\"",
+                    path.display()
+                ))]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reveal_requires_a_registered_file_that_still_exists() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("Club.zobrist");
+        let reveal = || -> io::Result<Response> {
+            let request: DatabaseRequest = serde_json::from_value(json!({
+                "type": "RevealDatabase", "path": path
+            }))?;
+            request.apply(directory.path(), None)
+        };
+        fs::write(&path, "unregistered")?;
+        assert_eq!(
+            reveal().expect_err("not in Files").to_string(),
+            "This collection is no longer listed in Files."
+        );
+        fs::write(
+            directory.path().join("databases.json"),
+            json!([path]).to_string(),
+        )?;
+        fs::remove_file(&path)?;
+        assert_eq!(
+            reveal().expect_err("missing file").to_string(),
+            "File unavailable. Check whether it was moved or deleted."
+        );
+        fs::create_dir(&path)?;
+        assert_eq!(
+            reveal()
+                .expect_err("directory in place of a file")
+                .to_string(),
+            "File unavailable. Check whether it was moved or deleted."
+        );
+        Ok(())
+    }
 
     #[cfg(windows)]
     #[test]

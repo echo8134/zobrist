@@ -14,7 +14,8 @@
 .area[data-files] {
   padding: 0;
 }
-.area[data-files] > .heading {
+.area[data-files] > .heading,
+.area[data-section="Engines"] > .heading {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -280,4 +281,76 @@
   color: inherit;
   padding: 6px 8px;
   background: var(--analysis-tint);
+}
+
+.shortcuts {
+  max-width: var(--board-settings-width);
+  margin-top: var(--user-detail-gap);
+  padding-block: var(--user-row-inset);
+  border-block: 1px solid var(--list-line-color);
+}
+
+.shortcuts summary {
+  cursor: pointer;
+  font-weight: var(--top-bar-name-weight);
+}
+
+.shortcuts summary:focus-visible {
+  outline: 2px solid var(--analysis-accent);
+  outline-offset: 2px;
+}
+
+.shortcuts summary::marker,
+.shortcuts summary:hover,
+.shortcuts h2 {
+  color: var(--analysis-accent);
+}
+
+.shortcuts p {
+  margin: var(--user-row-gap) 0;
+  color: var(--analysis-muted);
+}
+
+.shortcutGroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--user-detail-gap) var(--settings-gap);
+}
+
+.shortcuts h2 {
+  margin: 0;
+  font-size: var(--text-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.shortcuts dl {
+  margin: 0;
+}
+
+.shortcuts dl div,
+.shortcuts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tab-strip-gap);
+}
+
+.shortcuts dl div {
+  justify-content: space-between;
+  padding-block: var(--tab-strip-gap);
+  border-top: 1px solid var(--list-line-color);
+  margin-top: var(--tab-strip-gap);
+}
+
+.shortcuts dd {
+  margin: 0 0 0 auto;
+}
+
+.shortcuts kbd {
+  padding: 0 var(--analysis-branch-gap);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--top-bar-background-color);
+  font: inherit;
+  font-size: var(--analysis-subtitle-size);
 }

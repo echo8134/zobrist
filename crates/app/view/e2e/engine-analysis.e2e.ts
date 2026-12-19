@@ -44,6 +44,47 @@ async function expectExit(pid: number) {
 }
 
 describe("the default engine on the board", () => {
+  it("starts the selected program after a restart with an existing engine list", async function () {
+    this.timeout(60_000);
+    const work = mkdtempSync(join(tmpdir(), "zobrist-engine-default-"));
+    const first = join(work, "two-lines");
+    const second = join(work, "single-line");
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    try {
+      for (const program of [first, second]) {
+        copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
+        chmodSync(program, 0o700);
+      }
+      mkdirSync(profile, { recursive: true });
+      writeFileSync(
+        join(profile, "engines.json"),
+        JSON.stringify([first, second]),
+      );
+      await openEngines(work, async (session) => {
+        const rows = session.$("main:not([hidden]) ul");
+        await expect(
+          rows.$("li:first-child").$("span=Default"),
+        ).toBeDisplayed();
+        await rows.$("button=Make default").click();
+        await expect(rows.$("li:last-child").$("span=Default")).toBeDisplayed();
+        await expect(rows.$("li:first-child strong")).toHaveText("two-lines");
+      });
+      await openEngines(work, async (session) => {
+        await session.$("header").$("aria/New board").click();
+        await showBoardTile("Engine", session);
+        const panel = session.$('section[aria-label="Engine analysis"]');
+        await expect(panel.$("h2")).toHaveText("single-line");
+        await expect(panel.$$("ol li")).toBeElementsArrayOfSize(1);
+        expect(existsSync(`${first}.commands`)).toBe(false);
+        expect(readFileSync(`${second}.commands`, "utf8")).toContain(
+          "go infinite",
+        );
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   it("starts with the tile and follows the chosen number of lines", async function () {
     this.timeout(60_000);
     const work = mkdtempSync(join(tmpdir(), "zobrist-engine-lines-"));
@@ -133,8 +174,9 @@ describe("the default engine on the board", () => {
             .click();
           await session.waitUntil(
             async () =>
-              (await session.$("main:not([hidden]) li strong").getText()) ===
-              name,
+              (await session
+                .$("main:not([hidden]) li[data-default=true] strong")
+                .getText()) === name,
           );
           await session
             .$("header [role=tablist] > :last-child [role=tab]")
@@ -289,8 +331,9 @@ describe("the default engine on the board", () => {
         await session.$("main:not([hidden])").$("button=Make default").click();
         await session.waitUntil(
           async () =>
-            (await session.$("main:not([hidden]) li strong").getText()) ===
-            "single-line",
+            (await session
+              .$("main:not([hidden]) li[data-default=true] strong")
+              .getText()) === "single-line",
         );
         await session.$("header").$("aria/New board").click();
         await showBoardTile("Engine", session);

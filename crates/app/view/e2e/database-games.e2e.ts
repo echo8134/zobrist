@@ -1,4 +1,5 @@
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
@@ -18,9 +19,10 @@ import {
   documentTab,
   expectFilePickerReady,
   expectSelectedCollection,
+  filesToolbar,
 } from "./library";
 import { nativeKey } from "./native-key";
-import { nativeClick } from "./native-pointer";
+import { nativeClick, nativePointer } from "./native-pointer";
 import { choose, inWindow, tile, tiles } from "./tiles";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -78,15 +80,162 @@ describe("games in a collection", () => {
     });
   }
 
+  it("highlights the whole collection row without opening it", async () => {
+    await onCollection(async (app) => {
+      await allCollections(app);
+      const row = app.$('section[aria-label="General"] li');
+      await expect(row.$$("button")).toBeElementsArrayOfSize(3);
+      for (const button of await row.$$("button")) {
+        const point = await app.execute(
+          `const { x, y, width, height } = arguments[0].getBoundingClientRect();
+           return [screenX + Math.floor(x + width / 2), screenY + Math.floor(y + height / 2)].join(" ");`,
+          button,
+        );
+        nativePointer("move", ...String(point).split(" "));
+        await app.waitUntil(() =>
+          app.execute<boolean, [WebdriverIO.Element]>(
+            'return arguments[0].matches(":hover")',
+            button,
+          ),
+        );
+        expect((await row.getCSSProperty("background-color")).parsed.hex).toBe(
+          "#203e38",
+        );
+        expect(
+          await app.execute(
+            "return getComputedStyle(arguments[0]).backgroundColor",
+            button,
+          ),
+        ).toBe("rgba(0, 0, 0, 0)");
+      }
+      await expect(documentTab(app, browse)).toHaveAttribute(
+        "aria-selected",
+        "false",
+      );
+      await expect(row.$("aria/Favorite Browse.zobrist")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      await expect(row.$("aria/Manage Browse.zobrist")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+    });
+  });
+
+  it("keeps search next to the file filter at both widths", async () => {
+    await onCollection(async (app) => {
+      await allCollections(app);
+      const toolbar = filesToolbar(app);
+      for (const width of [1280, 420]) {
+        await app.setWindowSize(width, 720);
+        const search = toolbar.$('button[aria-label="Search files"]');
+        const filter = toolbar.$("button*=All files");
+        await expect(toolbar.$("aria/Open library folder")).toBeDisplayed();
+        expect(
+          (await filter.getLocation("x")) -
+            (await search.getLocation("x")) -
+            (await search.getSize("width")),
+        ).toBe(2);
+        await search.click();
+        await toolbar.$("input").setValue("Browse");
+        await expect(filter).toBeDisplayed();
+        await filter.click();
+        await toolbar.$('button[aria-label="Favorites"]').click();
+        await expect(
+          app.$("main:not([hidden])").$("p=No matching files."),
+        ).toBeDisplayed();
+        await toolbar.$("button*=Favorites").click();
+        await toolbar.$('button[aria-label="All files"]').click();
+        await expect(app.$('section[aria-label="General"] li')).toBeDisplayed();
+        await search.click();
+      }
+    });
+  });
+
+  it("reveals the chosen collection from either menu without opening it", async () => {
+    const profile = join(
+      directory,
+      "data",
+      "io.github.echo8134.zobrist.nightly",
+    );
+    mkdirSync(profile, { recursive: true });
+    const first = join(directory, "First & second");
+    const second = join(directory, "Other, folder");
+    function create(folder: string) {
+      mkdirSync(folder);
+      const path = join(folder, "Club.zobrist");
+      writeFileSync(
+        path,
+        readFileSync(join(root, "crates/store/tests/fixtures/clean.zobrist")),
+      );
+      return path;
+    }
+    const paths = [create(first), create(second)] as const;
+    writeFileSync(join(profile, "databases.json"), JSON.stringify(paths));
+    const { PATH } = process.env;
+    const opener = join(directory, "xdg-open");
+    const log = join(directory, "locations");
+    writeFileSync(log, "");
+    writeFileSync(opener, '#!/bin/sh\nprintf "%s\\n" "$@" >> "$LOCATIONS"\n', {
+      mode: 0o700,
+    });
+    await visitPage(
+      directory,
+      "Files",
+      async (app) => {
+        const firstRow = app.$('section[aria-label="General"] li:first-child');
+        const secondRow = app.$(
+          'section[aria-label="General"] li:nth-child(2)',
+        );
+        await expect(
+          app.$$('section[aria-label="General"] li'),
+        ).toBeElementsArrayOfSize(2);
+        for (const [row, path] of [
+          [firstRow, paths[0]],
+          [secondRow, paths[1]],
+        ] as const) {
+          for (const action of ["Favorite", "Manage"])
+            await expect(row.$(`aria/${action} Club.zobrist`)).toHaveAttribute(
+              "aria-description",
+              path,
+            );
+        }
+        const reveal = () =>
+          app
+            .$('[role="menu"][aria-label="Manage collection"]')
+            .$("button=Show in file manager");
+        const locations = () => readFileSync(log, "utf8");
+        await expect(firstRow.$("small")).toHaveText(paths[0]);
+        await expect(secondRow.$("small")).toHaveText(paths[1]);
+        await nativeClick(app, secondRow.$("aria/Club.zobrist"), "right");
+        await nativeClick(app, reveal());
+        await app.waitUntil(() => locations() === `${second}\n`);
+        await firstRow.$("aria/Manage Club.zobrist").click();
+        await nativeClick(app, reveal());
+        await app.waitUntil(() => locations() === `${second}\n${first}\n`);
+        await expect(firstRow.$("aria/Manage Club.zobrist")).toBeFocused();
+        renameSync(paths[0], browse);
+        await firstRow.$("aria/Manage Club.zobrist").click();
+        await nativeClick(app, reveal());
+        await expect(app.$('main:not([hidden]) span[role="alert"]')).toHaveText(
+          "File unavailable. Check whether it was moved or deleted.",
+        );
+        expect(locations()).toBe(`${second}\n${first}\n`);
+        await expect(app.$$('header [role="tab"]')).toBeElementsArrayOfSize(1);
+      },
+      { PATH: `${directory}:${PATH}`, LOCATIONS: log },
+    );
+  });
+
   it("finds a collection by its role and restores its saved filters and sort after quitting", async function () {
     this.timeout(60_000);
     await onCollection(async (app) => {
       await allCollections(app);
       const general = app.$('section[aria-label="General"]');
-      await expect(general.$("aria/Browse.zobrist")).toHaveAttribute(
-        "title",
-        browse,
-      );
+      const entry = general.$("aria/Browse.zobrist");
+      expect(await entry.getAttribute("title")).toBeNull();
+      await expect(entry).toHaveAttribute("aria-description", browse);
       await general.$("aria/Manage Browse.zobrist").click();
       await app
         .$('[role="menu"][aria-label="Manage collection"]')
@@ -301,7 +450,7 @@ describe("games in a collection", () => {
   it("follows the board and distinguishes final positions, no matches and unreadable collections", async () => {
     await onCollection(async (app) => {
       await app.$("header").$("aria/New board").click();
-      await choose("Add tile", "Add database", app);
+      await choose("View", "Add database", app);
       const pane = tile("Database", app).$('section[aria-label="Databases"]');
       await expect(pane.$("aria/Games after c4")).toBeDisplayed();
       await play(app, "e2", "e4", "e4");
@@ -346,7 +495,6 @@ describe("games in a collection", () => {
         "Engine options",
         "Compare",
         "Database options",
-        "Add tile",
       ]);
       await tools.click();
       const menu = app.$('[role="menu"][aria-label="Database options"]');
@@ -769,7 +917,7 @@ describe("games in a collection", () => {
       const other = join(directory, "Other.zobrist");
       await importPgn(app, fixture, other);
       await app.$("header").$("aria/New board").click();
-      await choose("Add tile", "Add database", app);
+      await choose("View", "Add database", app);
       const select = tile("Database", app).$(
         'select[aria-label="Reference database"]',
       );
