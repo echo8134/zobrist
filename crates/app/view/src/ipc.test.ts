@@ -458,3 +458,39 @@ test("opening a Lichess example holds a checkpoint but never a save of its sourc
   }
   expect(answersOnTheirWay("boards")).toBeUndefined();
 });
+
+test("quitting waits for broadcast saves while a board checkpoint waits only for the open game", async () => {
+  let saved = () => {};
+  let opened = () => {};
+  invoke.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      saved = resolve;
+    }),
+  );
+  invoke.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      opened = resolve;
+    }),
+  );
+  void ask({
+    type: "SaveBroadcastGames",
+    snapshot: "round",
+    index: null,
+    path: "tournament.zobrist",
+  });
+  expect(answersOnTheirWay("boards")).toBeUndefined();
+  expect(answersOnTheirWay("quit")).toBeInstanceOf(Promise);
+  void ask({
+    type: "OpenBroadcastGame",
+    snapshot: "round",
+    index: 0,
+    repertoire: false,
+  });
+  expect(answersOnTheirWay("boards")).toBeInstanceOf(Promise);
+  opened();
+  await answersOnTheirWay("boards");
+  expect(answersOnTheirWay("quit")).toBeInstanceOf(Promise);
+  saved();
+  await answersOnTheirWay("quit");
+  expect(answersOnTheirWay("quit")).toBeUndefined();
+});
