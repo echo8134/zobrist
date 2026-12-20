@@ -28,8 +28,15 @@ async function drop(
     'window.dispatchEvent(new CustomEvent("zobrist-file-drop", { detail: { paths: arguments[0] } }));',
     paths,
   );
+  const path = paths[0] ?? "";
+  if (!refused) {
+    await expect(documentTab(app, path)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  }
   await expect(app.$("main:not([hidden]) h1")).toHaveText(
-    refused ? "Files" : basename(paths[0] ?? ""),
+    refused ? "Files" : basename(path),
   );
 }
 
