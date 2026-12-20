@@ -106,6 +106,7 @@ test("the public catalog shows build choices and only one action for each review
   };
   const page = render([stockfish, leela]);
   expect(page).toContain("Public engines");
+  expect(page).not.toContain("Browse more engines…");
   expect(page).toContain('aria-label="Install Stockfish"');
   expect(page).toContain('aria-label="Install Leela Chess Zero"');
   expect(page).toContain("81.4 MB");
@@ -123,10 +124,15 @@ test("the public catalog shows build choices and only one action for each review
   );
   const cloud = page.slice(page.indexOf("Cloud engines"));
   expect(cloud).toContain("Lichess Engine");
+  expect(cloud).toContain(">Free</small>");
   expect(cloud).toContain(">Make default</button>");
   expect(cloud).toContain('aria-label="About Lichess Engine"');
   expect(cloud).toContain("position (FEN)");
   expect(cloud).not.toContain("Use Lichess Engine by default");
+  expect(cloud).toContain('aria-label="Remote engines"');
+  const remote = cloud.slice(cloud.indexOf('aria-label="Remote engines"'));
+  expect(remote).toContain("Paid remote analysis is not available yet.");
+  expect(remote).not.toContain("<button");
   expect(page).toContain("local engine");
   expect(ask).not.toHaveBeenCalled();
   const pending = render([stockfish, leela], {
@@ -173,6 +179,89 @@ test("the public catalog shows build choices and only one action for each review
   expect(update).toContain('aria-label="Update Stockfish"');
   expect(update).toContain('aria-label="Update Leela Chess Zero"');
   expect(update).toContain("Update all");
+});
+
+test("Lichess stays free when set as the default engine", () => {
+  vi.mocked(useSyncExternalStore)
+    .mockReturnValueOnce({ entries: [], error: "" })
+    .mockReturnValueOnce(true);
+  const page = renderToStaticMarkup(createElement(EnginesPage));
+  expect(page).toContain(">Lichess Engine</strong><small>Free</small>");
+  expect(page).toContain(">Default</span>");
+  expect(page).not.toContain("Make default");
+});
+
+test("the browser offers compatible extra engines and shares their download state", () => {
+  const reckless: EngineOffer = {
+    engine: "Reckless",
+    name: "Reckless",
+    version: "0.9.0",
+    platform: "Linux x64",
+    source:
+      "https://github.com/codedeliveryservice/Reckless/releases/tag/v0.9.0",
+    builds: [{ variant: "Cpu", bytes: 64964984 }],
+    installed: null,
+  };
+  const render = (offer: EngineOffer, extra: object = {}) => {
+    vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+      entries: [],
+      offers: [offer],
+      error: "",
+      ...extra,
+    });
+    return renderToStaticMarkup(createElement(EnginesPage));
+  };
+  expect(render({ ...reckless, builds: [] })).not.toContain(
+    "Browse more engines…",
+  );
+  const page = render(reckless);
+  expect(page).toContain("Browse more engines…");
+  expect(page.indexOf("Browse more engines…")).toBeLessThan(
+    page.indexOf("Local engines"),
+  );
+  expect(page).not.toContain("<article");
+  expect(page).not.toContain("Lc0");
+  expect(page).toContain('aria-label="More engines"');
+  expect(page).toContain("0.9.0");
+  expect(page).toContain("65 MB");
+  expect(page).toContain('aria-label="Install Reckless"');
+  const pending = render(reckless, {
+    pending: { type: "Download", engine: "Reckless", variant: "Cpu" },
+  });
+  expect(pending).toContain("Cancel download");
+  expect(pending).not.toContain('aria-label="Install Reckless"');
+  const failed = render(reckless, {
+    error: "Download failed.",
+    retry: "Reckless",
+  });
+  const browser = failed.slice(
+    failed.indexOf('aria-label="More engines"'),
+    failed.indexOf("</dialog>"),
+  );
+  expect(browser).toContain("Download failed.");
+  expect(browser).toContain('aria-label="Retry Reckless"');
+  const installed = {
+    path: "/programs/reckless",
+    variant: "Cpu",
+    version: "0.9.0",
+    update: false,
+  } as const;
+  const current = render(
+    { ...reckless, installed },
+    {
+      entries: [{ ...engine, name: "Reckless", path: installed.path }],
+    },
+  );
+  expect(current).toContain("Installed");
+  expect(current).toContain("Reckless 0.9.0");
+  expect(current).not.toContain("<img");
+  expect(current).not.toContain('aria-label="Install Reckless"');
+  const update = render({
+    ...reckless,
+    installed: { ...installed, version: "0.8.0", update: true },
+  });
+  expect(update).toContain('aria-label="Update Reckless"');
+  expect(ask).not.toHaveBeenCalled();
 });
 
 test("an empty tile offers both setup actions in place of a failed start", () => {
