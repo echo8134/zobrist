@@ -1,5 +1,6 @@
 import { ArrowLeft, ChevronRight, Link2, X } from "lucide-react";
 import {
+  type ReactNode,
   Suspense,
   use,
   useActionState,
@@ -35,6 +36,9 @@ const {
   back,
   heading,
   versionLine,
+  settings,
+  categoryList,
+  about,
   gameLink,
   pasteForm,
   home,
@@ -49,6 +53,55 @@ const version = ask({ type: "Version" });
 
 function VersionLine() {
   return <p className={versionLine}>zobrist {use(version).version}</p>;
+}
+
+const categories = [
+  "Board appearance",
+  "Keyboard shortcuts",
+  "Local library",
+  "About",
+] as const;
+type Category = (typeof categories)[number];
+
+function Settings({ onAccountChange }: { onAccountChange: () => void }) {
+  const [selected, select] = useState<Category>("Board appearance");
+  const controls: Record<Category, ReactNode> = {
+    "Board appearance": <BoardSettingsForm />,
+    "Keyboard shortcuts": <KeyboardShortcuts />,
+    "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
+    About: (
+      <section className={about} aria-label="About">
+        <h2>About</h2>
+        <Suspense>
+          <VersionLine />
+        </Suspense>
+      </section>
+    ),
+  };
+
+  return (
+    <div className={settings}>
+      <ul className={categoryList} aria-label="Categories">
+        {categories.map((category) => (
+          <li key={category}>
+            <button
+              type="button"
+              aria-current={category === selected ? "true" : undefined}
+              onClick={() => select(category)}
+            >
+              {category}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {/* A hidden form stays mounted, so its draft and its running request outlast the visit. */}
+      {categories.map((category) => (
+        <div key={category} hidden={category !== selected}>
+          {controls[category]}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /** A component with a page, and the handle that the frame made for it. */
@@ -478,12 +531,7 @@ export function PageArea({
           active={active}
         />
       ) : page === "Settings" ? (
-        <Suspense>
-          <VersionLine />
-          <KeyboardShortcuts />
-          <LibrarySettings onAccountChange={() => onAccountChange?.()} />
-          <BoardSettingsForm />
-        </Suspense>
+        <Settings onAccountChange={() => onAccountChange?.()} />
       ) : repertoire && shown ? (
         <shown.component.page.view
           app={{

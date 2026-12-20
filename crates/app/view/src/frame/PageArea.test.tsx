@@ -1,12 +1,26 @@
 import type { EffectCallback } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { prerender } from "react-dom/static";
 import { expect, test, vi } from "vitest";
+import { BoardSettingsProvider } from "../board/BoardSettings";
 import { components } from "../components/list";
 import type { FileCollection } from "../generated/FileCollection";
 import { PageArea } from "./PageArea";
 
 const ask = vi.hoisted(() =>
-  vi.fn(async (_: { type: string }): Promise<unknown> => ({})),
+  vi.fn(async ({ type }: { type: string }): Promise<unknown> => {
+    if (type === "Version") return { version: "1.2.3" };
+    if (type === "GetBoardAppearance")
+      return {
+        appearance: {
+          pieceSet: "merida",
+          boardPalette: "ocean",
+          showCoordinates: true,
+          pieceSize: 100,
+        },
+      };
+    return {};
+  }),
 );
 vi.mock("../ipc", () => ({ ask, errorText: String }));
 const effects = vi.hoisted(() => [] as EffectCallback[]);
@@ -197,4 +211,37 @@ test("Opening repertoire lists assigned databases by color and uses their saved 
   expect(page).toContain("Blitz");
   expect(page).not.toContain("Manage Queen pawn");
   expect(page).not.toContain("Coming soon");
+});
+
+test("Settings opens on Board appearance and keeps the other categories mounted out of sight", async () => {
+  const { prelude } = await prerender(
+    <BoardSettingsProvider>
+      <PageArea page="Settings" tabs={[]} change={vi.fn()} pages={[]} />
+    </BoardSettingsProvider>,
+  );
+  const page = await new Response(prelude).text();
+  expect(
+    [...page.matchAll(/<li><button type="button"([^>]*)>([^<]+)</g)].map(
+      ([, current, name]) => [name, current],
+    ),
+  ).toEqual([
+    ["Board appearance", ' aria-current="true"'],
+    ["Keyboard shortcuts", ""],
+    ["Local library", ""],
+    ["About", ""],
+  ]);
+  expect(page).toMatch(/<div><section [^>]*aria-label="Board appearance">/);
+  expect(page).toContain('checked="" value="ocean"');
+  expect(page).toContain('checked="" value="merida"');
+  expect(page).toMatch(
+    /<div hidden=""><details [^>]*open=""><summary>Keyboard shortcuts<\/summary>/,
+  );
+  expect(page).toMatch(
+    /<div hidden=""><section [^>]*aria-label="Local library">/,
+  );
+  expect(page).toContain("Import from a previous profile");
+  expect(page).toMatch(
+    /<div hidden=""><section [^>]*aria-label="About"><h2>About<\/h2>.*zobrist <!-- -->1\.2\.3<\/p>/,
+  );
+  expect(page.match(/ hidden=""/g)).toHaveLength(3);
 });

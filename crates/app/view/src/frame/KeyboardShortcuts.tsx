@@ -84,7 +84,7 @@ export function KeyboardShortcuts() {
   ] as const;
 
   return (
-    <details className={shortcuts}>
+    <details className={shortcuts} open>
       <summary>Keyboard shortcuts</summary>
       <p>
         Focus the board or notation to annotate a move outside training mode. In

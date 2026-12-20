@@ -40,6 +40,8 @@ describe("local library", () => {
         }),
       );
       await visitPage(work, "Settings", async (app) => {
+        const page = app.$('main[data-section="Settings"]:not([hidden])');
+        await page.$("button=Local library").click();
         const panel = app.$('[aria-label="Local library"]');
         await panel.$("summary").click();
         await panel.$("button=Find profiles").click();
@@ -100,6 +102,32 @@ describe("local library", () => {
         }
         const adjacent = app.$('main[data-section="User"]:not([hidden])');
         await expect(adjacent.$("button=Connect")).toBeEnabled();
+        // Beside User the pane is narrow, so the categories stand above their controls.
+        await page.$("button=Keyboard shortcuts").click();
+        await expect(page.$("kbd=F2")).toBeDisplayed();
+        await expect(panel).not.toBeDisplayed();
+        expect(
+          await app.execute(
+            `
+          const page = arguments[0];
+          const { left, right } = page.getBoundingClientRect();
+          const list = page.querySelector("ul[aria-label=Categories]");
+          const shown = list.parentElement.querySelector(":scope > div:not([hidden])");
+          return [
+            list.getBoundingClientRect().bottom <= shown.getBoundingClientRect().top,
+            page.scrollWidth <= page.clientWidth,
+            ...[...list.querySelectorAll("button")].map((button) => {
+              const place = button.getBoundingClientRect();
+              return place.width > 0 && place.left >= left && place.right <= right;
+            }),
+          ];
+        `,
+            await page.getElement(),
+          ),
+        ).toEqual([true, true, true, true, true, true]);
+        await page.$("button=Local library").click();
+        await expect(source).toHaveValue(preview);
+        await expect(panel).toHaveText(expect.stringContaining("Fixture"));
         await panel.$("button=Import connection").click();
         await expect(panel).toHaveText(
           expect.stringContaining("Connection imported."),
