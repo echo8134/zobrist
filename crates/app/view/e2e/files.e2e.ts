@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { createZipArchiveSync, ZipEntry } from "node:zlib";
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool } from "./board";
+import { visitPage } from "./desktop-session";
 import { openFile, pick } from "./file-picker";
 import {
   exportOrigin,
@@ -197,46 +198,48 @@ describe("the PGN files page", () => {
   });
 
   it("explains database downloads beside the library folder and returns focus", async () => {
-    await browser.$("nav").$("aria/Files").click();
-    const toolbar = main().$('[role="toolbar"][aria-label="Files"]');
-    const folder = toolbar.$("aria/Open library folder");
-    const download = toolbar.$("aria/Download databases");
-    const dialog = toolbar.$("dialog");
-    for (const width of [1280, 420]) {
-      await browser.setWindowSize(width, 720);
-      await expect(download).toBeDisplayed();
-      expect(await download.getSize("height")).toBe(26);
-      expect(
-        (await download.getLocation("x")) -
-          (await folder.getLocation("x")) -
-          (await folder.getSize("width")),
-      ).toBe(2);
-      expect(await download.getLocation("y")).toBe(
-        await folder.getLocation("y"),
+    await visitPage(work, "Files", async (app) => {
+      const shown = () => app.$("main:not([hidden])");
+      const toolbar = shown().$('[role="toolbar"][aria-label="Files"]');
+      const folder = toolbar.$("aria/Open library folder");
+      const download = toolbar.$("aria/Download databases");
+      const dialog = toolbar.$("dialog");
+      for (const width of [1280, 420]) {
+        await app.setWindowSize(width, 720);
+        await expect(download).toBeDisplayed();
+        expect(await download.getSize("height")).toBe(26);
+        expect(
+          (await download.getLocation("x")) -
+            (await folder.getLocation("x")) -
+            (await folder.getSize("width")),
+        ).toBe(2);
+        expect(await download.getLocation("y")).toBe(
+          await folder.getLocation("y"),
+        );
+      }
+
+      await nativeClick(app, download);
+      await expect(dialog.$("h2")).toHaveText("Download databases");
+      await expect(dialog.$("p")).toHaveText(
+        "Database downloads are coming soon. You'll be able to save a database to your local library.",
       );
-    }
+      expect((await dialog.getCSSProperty("background-color")).parsed.hex).toBe(
+        "#1e2225",
+      );
+      await nativeClick(app, dialog.$("button=Close"));
+      await expect(dialog).not.toBeDisplayed();
+      await expect(download).toBeFocused();
 
-    await nativeClick(browser, download);
-    await expect(dialog.$("h2")).toHaveText("Download databases");
-    await expect(dialog.$("p")).toHaveText(
-      "Database downloads are coming soon. You'll be able to save a database to your local library.",
-    );
-    expect((await dialog.getCSSProperty("background-color")).parsed.hex).toBe(
-      "#1e2225",
-    );
-    await dialog.$("button=Close").click();
-    await expect(dialog).not.toBeDisplayed();
-    await expect(download).toBeFocused();
+      nativeKey("enter");
+      await expect(dialog).toBeDisplayed();
+      nativeKey("escape");
+      await expect(dialog).not.toBeDisplayed();
+      await expect(download).toBeFocused();
 
-    nativeKey("enter");
-    await expect(dialog).toBeDisplayed();
-    nativeKey("escape");
-    await expect(dialog).not.toBeDisplayed();
-    await expect(download).toBeFocused();
-
-    await browser.$("nav").$("aria/Engines").click();
-    await expect(heading()).toHaveText("Engines");
-    await expect(main().$("aria/Download databases")).not.toExist();
+      await app.$("nav").$("aria/Engines").click();
+      await expect(shown().$("h1")).toHaveText("Engines");
+      await expect(shown().$("aria/Download databases")).not.toExist();
+    });
   });
 
   it("lists a player's downloaded games in the order they were added", async () => {
