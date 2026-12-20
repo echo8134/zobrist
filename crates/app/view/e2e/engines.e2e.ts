@@ -125,7 +125,12 @@ done
         await dialog().$("summary=Advanced options").click();
         await expect(field("Use book")).toBeChecked();
         await expect(field("Book file")).toHaveValue("My lines.bin");
-        await expect(field("Style")).toHaveValue("Active");
+        // The aria selector follows a label to an input or textarea, not to a select.
+        await expect(
+          dialog().$(
+            './/select[@id=(//label[normalize-space()="Style"]/@for)]',
+          ),
+        ).toHaveValue("Active");
         await field("Reset to defaults").click();
         await expect(field("Threads")).toHaveValue("1");
         await expect(field("Use book")).not.toBeChecked();
