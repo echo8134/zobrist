@@ -22,6 +22,7 @@ import {
   replyWithPlayerGames,
 } from "./game-export";
 import { documentTab, filesAction, showFiles } from "./library";
+import { nativeKey } from "./native-key";
 import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -192,6 +193,49 @@ describe("the PGN files page", () => {
     await expect(heading()).toHaveText("Files");
     expect(await pick("New", null)).toBeNull();
     await expect(list()).not.toExist();
+  });
+
+  it("explains database downloads beside the library folder and returns focus", async () => {
+    await browser.$("nav").$("aria/Files").click();
+    const toolbar = main().$('[role="toolbar"][aria-label="Files"]');
+    const folder = toolbar.$("aria/Open library folder");
+    const download = toolbar.$("aria/Download databases");
+    const dialog = toolbar.$("dialog");
+    for (const width of [420, 1280]) {
+      await browser.setWindowSize(width, 720);
+      await expect(download).toBeDisplayed();
+      expect(await download.getSize("height")).toBe(26);
+      expect(
+        (await download.getLocation("x")) -
+          (await folder.getLocation("x")) -
+          (await folder.getSize("width")),
+      ).toBe(2);
+      expect(await download.getLocation("y")).toBe(
+        await folder.getLocation("y"),
+      );
+    }
+
+    await download.click();
+    await expect(dialog.$("h2")).toHaveText("Download databases");
+    await expect(dialog.$("p")).toHaveText(
+      "Database downloads are coming soon. You'll be able to save a database to your local library.",
+    );
+    expect((await dialog.getCSSProperty("background-color")).parsed.hex).toBe(
+      "#1e2225",
+    );
+    await dialog.$("button=Close").click();
+    await expect(dialog).not.toBeDisplayed();
+    await expect(download).toBeFocused();
+
+    nativeKey("enter");
+    await expect(dialog).toBeDisplayed();
+    nativeKey("escape");
+    await expect(dialog).not.toBeDisplayed();
+    await expect(download).toBeFocused();
+
+    await browser.$("nav").$("aria/Engines").click();
+    await expect(heading()).toHaveText("Engines");
+    await expect(main().$("aria/Download databases")).not.toExist();
   });
 
   it("lists a player's downloaded games in the order they were added", async () => {

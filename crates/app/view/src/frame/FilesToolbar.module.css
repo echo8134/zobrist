@@ -68,7 +68,7 @@
   align-items: center;
   min-width: 0;
 }
-.bar > .trigger {
+.bar search + .trigger {
   margin-left: auto;
 }
 .field:has(input) {
@@ -143,7 +143,7 @@
     display: none;
   }
   .bar search {
-    flex: 1 0 calc(100% - 26px);
+    flex: 1 0 calc(100% - 51px);
     position: relative;
   }
   .bar search .popup {
@@ -170,4 +170,35 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.downloads {
+  width: min(var(--dialog-width), 90vw);
+  padding: var(--collection-gap);
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--entry-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+  font-size: var(--text-size);
+  font-weight: normal;
+}
+.downloads::backdrop {
+  background: color-mix(in srgb, var(--text-color) 25%, transparent);
+}
+.downloads h2 {
+  margin: 0;
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+.downloads p {
+  margin: var(--files-toolbar-gap) 0 0;
+  color: var(--file-line-color);
+}
+.downloads form {
+  display: flex;
+  justify-content: end;
+  margin-top: var(--list-gap-above);
+}
+.close {
+  composes: actionButton from global;
 }
