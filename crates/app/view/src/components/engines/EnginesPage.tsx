@@ -64,6 +64,7 @@ const {
   toolbar,
   install,
   empty,
+  problem,
   ready,
   defaultEngine,
   gear,
@@ -859,8 +860,8 @@ export function EnginesPage({
       <EngineCatalog state={state} busy={busy} />
       <LocalEnginesHeader offers={state.offers ?? []} busy={busy} />
       {error && !editing && (
-        <p role="alert">
-          {error}{" "}
+        <p className={problem}>
+          <span role="alert">{error}</span>{" "}
           {!entries && (
             <button
               type="button"
