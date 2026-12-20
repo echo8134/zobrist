@@ -1,6 +1,7 @@
 //! Fetch games, opening statistics and endgame tablebase results from Lichess.
 
 mod account;
+mod broadcasts;
 mod cloud;
 mod explorer;
 mod player;
@@ -10,6 +11,9 @@ mod tablebase;
 pub use account::{
     LichessGrant, LichessSignIn, SignInControl, SignInError, SignInOutcome, WITHDRAW_MANUALLY,
     revoke_grant,
+};
+pub use broadcasts::{
+    BroadcastEvent, BroadcastRound, broadcast_events, broadcast_games, broadcast_rounds,
 };
 pub use cloud::{CloudEvaluation, CloudScore, lookup_cloud};
 pub use explorer::{
@@ -303,13 +307,7 @@ fn parse_export(bytes: &[u8]) -> Result<Game, FetchError> {
         return Err(FetchError::UnsupportedVariant);
     }
     let marker = game.result().to_string();
-    // The file reader recovers games even when their move text is cut off or trails the marker.
-    if bytes
-        .trim_ascii_end()
-        .rsplit(u8::is_ascii_whitespace)
-        .next()
-        != Some(marker.as_bytes())
-    {
+    if !ends_with_result(bytes, &marker) {
         return Err(FetchError::InvalidGame);
     }
     if game.result().is_unknown() {
@@ -319,6 +317,15 @@ fn parse_export(bytes: &[u8]) -> Result<Game, FetchError> {
         return Err(FetchError::InvalidGame);
     }
     Ok(*game)
+}
+
+// The file reader recovers games even when their move text is cut off or trails the marker.
+fn ends_with_result(bytes: &[u8], marker: &str) -> bool {
+    bytes
+        .trim_ascii_end()
+        .rsplit(u8::is_ascii_whitespace)
+        .next()
+        == Some(marker.as_bytes())
 }
 
 #[cfg(test)]
