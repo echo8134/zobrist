@@ -12,6 +12,7 @@ import {
 } from "./board";
 
 import { withDesktopApp } from "./desktop-session";
+import { nativeKey } from "./native-key";
 import { tile } from "./tiles";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
@@ -216,7 +217,7 @@ describe("board appearance", () => {
       const size = dialog.$('input[type="range"]');
       await expect(size).toHaveValue("100");
       await size.click();
-      await app.keys("Home");
+      nativeKey("home");
       await expect(size).toHaveValue("75");
       await expectPieceSize(app, 75);
       await dialog.$('button[aria-label="Reset piece size"]').click();
@@ -299,7 +300,7 @@ describe("board appearance", () => {
       await chooseBoardTool("View", "Board appearance…", app);
       const size = app.$('dialog input[type="range"]');
       await size.click();
-      await app.keys("End");
+      nativeKey("end");
       await expect(size).toHaveValue("105");
       await expectPieceSize(app, 105);
       for (const name of ["Merida", "MPChess", "Firi"]) {
