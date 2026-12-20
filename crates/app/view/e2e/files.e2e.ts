@@ -23,6 +23,7 @@ import {
 } from "./game-export";
 import { documentTab, filesAction, showFiles } from "./library";
 import { nativeKey } from "./native-key";
+import { nativeClick } from "./native-pointer";
 import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -201,7 +202,7 @@ describe("the PGN files page", () => {
     const folder = toolbar.$("aria/Open library folder");
     const download = toolbar.$("aria/Download databases");
     const dialog = toolbar.$("dialog");
-    for (const width of [420, 1280]) {
+    for (const width of [1280, 420]) {
       await browser.setWindowSize(width, 720);
       await expect(download).toBeDisplayed();
       expect(await download.getSize("height")).toBe(26);
@@ -215,7 +216,7 @@ describe("the PGN files page", () => {
       );
     }
 
-    await download.click();
+    await nativeClick(browser, download);
     await expect(dialog.$("h2")).toHaveText("Download databases");
     await expect(dialog.$("p")).toHaveText(
       "Database downloads are coming soon. You'll be able to save a database to your local library.",
