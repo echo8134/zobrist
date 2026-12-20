@@ -55,8 +55,6 @@ export function searchBroadcasts(
   });
 }
 
-// Wait for each response before scheduling the next poll. Closing a tab or
-// switching rounds also retires a request already on its way.
 export function followBroadcast<T>(
   read: () => Promise<T>,
   receive: (value: T) => void,

@@ -1,5 +1,3 @@
-//! Public tournament broadcasts and snapshots chosen for analysis or saving.
-
 use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -255,7 +253,6 @@ impl Broadcasts {
         }
         self.revision = self.revision.strict_add(1);
         let key = self.revision.to_string();
-        // Keep the preceding edition so clicking a board during a refresh uses the game shown.
         self.rounds.push_back(Round {
             id,
             latest: Snapshot {

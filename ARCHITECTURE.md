@@ -221,6 +221,10 @@ For a player download, `online` uses `time` to convert the selected UTC dates an
 
 For Lichess sign-in, `online` creates a PKCE challenge and binds a temporary listener on the loopback interface. It checks the callback path and state before exchanging the code and reading the account. The same HTTP client serializes these operations and grant withdrawal with other site requests. It disables redirects. Sign-in requests read-only access to studies with `study:read`. Players with an older grant reconnect to enable imports. The grant stays in Rust. Only account and withdrawal requests, explorer lookups, Masters PGN requests and study requests use it. Public Online game exports receive no grant.
 
+Events lists featured Lichess broadcasts and offers the past seven days of completed events in that feed. Each tournament has its own round selector. The visible live round refreshes from the public PGN export. The desktop keeps game snapshots in memory. An open or save request names the displayed snapshot and the original game index, so a newer move or a change in board order cannot change what the player chose. An expired snapshot must be loaded again.
+
+The desktop checks the broadcast main line against registered White and Black repertoires from the fifth full move onward. It matches positions for the side to move, including positions in repertoire variations. The book link opens at the deepest match. Opening the game itself starts at its latest move. Both open independent copies. A save stages one game or a whole round in a registered database and skips any GameURL already present, leaving earlier copies and annotations intact.
+
 Future connections to chess sites belong in this crate. Revisit the client choice if a provider requires a transport it cannot support.
 
 ### An own file format for the game store
