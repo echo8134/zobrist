@@ -450,6 +450,9 @@
 .cloud {
   border-top: 1px solid var(--list-line-color);
 }
+.cloud + .cloud {
+  border-top: 0;
+}
 .cloud p {
   margin: var(--user-caption-gap) 0 0;
   font-size: var(--refused-save-size);

@@ -1,4 +1,5 @@
-//! Fetch games, opening statistics and endgame tablebase results from Lichess.
+//! Fetch games, opening statistics and endgame tablebase results from Lichess,
+//! and stored evaluations from Lichess and `ChessDB`.
 
 mod account;
 mod cloud;
@@ -11,7 +12,7 @@ pub use account::{
     LichessGrant, LichessSignIn, SignInControl, SignInError, SignInOutcome, WITHDRAW_MANUALLY,
     revoke_grant,
 };
-pub use cloud::{CloudEvaluation, CloudScore, lookup_cloud};
+pub use cloud::{CloudEvaluation, CloudProvider, CloudScore, lookup_cloud};
 pub use explorer::{
     ExplorerFilters, ExplorerGame, ExplorerGameId, ExplorerMove, ExplorerResult, ExplorerSource,
     ExplorerStats, fetch_explorer_game, lookup_explorer,
@@ -42,6 +43,8 @@ const MIN_COOLDOWN: Duration = Duration::from_secs(60);
 
 // Hold the lock through the response body so all tabs share one request at a time.
 static COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
+// ChessDB is another site. A pause at one site must not stop requests to the other.
+static CHESSDB_COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
 
 /// Why a public game could not be opened.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -145,6 +148,7 @@ enum Endpoint<'a> {
     Export(&'a str),
     Tablebase(&'a str),
     Cloud(&'a str),
+    ChessDb(&'a str),
     Explorer(ExplorerFilters, &'a str, &'a str),
     MasterGame(&'a str, &'a str),
     Studies(&'a str, &'a str),
@@ -177,10 +181,18 @@ fn request<T, E: From<FetchError>>(
     consume: impl FnOnce(Response) -> Result<T, E>,
 ) -> Result<T, E> {
     // Position lookups must not queue old positions or grants behind a long download.
-    let mut cooldown = if matches!(endpoint, Endpoint::Explorer(..) | Endpoint::Cloud(_)) {
-        COOLDOWN.try_lock().map_err(|_| FetchError::Unavailable)?
+    let site = if matches!(endpoint, Endpoint::ChessDb(_)) {
+        &CHESSDB_COOLDOWN
     } else {
-        COOLDOWN.lock().map_err(|_| FetchError::Unavailable)?
+        &COOLDOWN
+    };
+    let mut cooldown = if matches!(
+        endpoint,
+        Endpoint::Explorer(..) | Endpoint::Cloud(_) | Endpoint::ChessDb(_)
+    ) {
+        site.try_lock().map_err(|_| FetchError::Unavailable)?
+    } else {
+        site.lock().map_err(|_| FetchError::Unavailable)?
     };
     if cooldown.is_some_and(|(since, duration)| since.elapsed() < duration) {
         return Err(FetchError::RateLimited.into());
@@ -197,6 +209,7 @@ fn request<T, E: From<FetchError>>(
     let host = origin(match endpoint {
         Endpoint::Tablebase(_) => "https://tablebase.lichess.org",
         Endpoint::Explorer(..) | Endpoint::MasterGame(..) => "https://explorer.lichess.org",
+        Endpoint::ChessDb(_) => "https://www.chessdb.cn",
         Endpoint::Account(_)
         | Endpoint::Studies(..)
         | Endpoint::Exchange(_)
@@ -213,6 +226,14 @@ fn request<T, E: From<FetchError>>(
             Url::parse_with_params(
                 &format!("{host}/api/cloud-eval"),
                 [("fen", fen), ("multiPv", "5")],
+            )
+            .map_err(|_| FetchError::Unavailable)?,
+        ),
+        // A lookup only reads. It never asks ChessDB to learn from or queue the position.
+        Endpoint::ChessDb(fen) => client.get(
+            Url::parse_with_params(
+                &format!("{host}/cdb.php"),
+                [("action", "querypv"), ("board", fen), ("learn", "0")],
             )
             .map_err(|_| FetchError::Unavailable)?,
         ),

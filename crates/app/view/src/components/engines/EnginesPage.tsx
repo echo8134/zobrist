@@ -25,6 +25,7 @@ import {
 import collection from "../../controls/CollectionPage.module.css";
 import type { MenuEntries } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
+import type { CloudEngine } from "../../generated/CloudEngine";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { EngineOffer } from "../../generated/EngineOffer";
 import type { EngineVariant } from "../../generated/EngineVariant";
@@ -32,6 +33,14 @@ import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import { EngineSettings } from "./EngineSettings";
 import styles from "./EnginesPage.module.css";
+import {
+  cloudDisclosure,
+  cloudEngines,
+  preferCloud,
+  removeCloud,
+  restoreCloud,
+  useCloudEngines,
+} from "./LichessCloud";
 import leelaMark from "./leela.svg";
 import stockfishMark from "./stockfish.svg";
 
@@ -104,44 +113,9 @@ function subscribe(notify: () => void) {
   };
 }
 
-const cloudKey = "zobrist.lichessCloudDefault";
-export const cloudDisclosure =
-  "Automatically sends each position (FEN) on this board to Lichess until stopped or closed.";
-
-function readCloudDefault() {
-  try {
-    return window.localStorage.getItem(cloudKey) === "true";
-  } catch {
-    return false;
-  }
-}
-
-let cloudDefault = readCloudDefault();
-
-export function useCloudDefault() {
-  return (
-    useSyncExternalStore(
-      subscribe,
-      () => cloudDefault,
-      () => false,
-    ) === true
-  );
-}
-
-function preferCloud(enabled: boolean) {
-  cloudDefault = enabled;
-  try {
-    if (enabled) window.localStorage.setItem(cloudKey, "true");
-    else window.localStorage.removeItem(cloudKey);
-  } catch {
-    // When storage is unavailable the choice lasts for this session.
-  }
-  for (const notify of listeners) notify();
-}
-
 async function chooseLocal(path: string, isDefault: boolean) {
   if (isDefault || (await change({ type: "SetDefault", path })))
-    preferCloud(false);
+    preferCloud(undefined);
 }
 
 // Start reads the default asynchronously and returns only the engine's UCI name.
@@ -307,7 +281,7 @@ export function EngineTools({
     dialog,
   } = useEngineSettings();
   const label = running ? "Stop engine analysis" : "Start engine analysis";
-  const preferred = useCloudDefault();
+  const { preferred, available } = useCloudEngines();
   const loading =
     pending === "Start" ||
     (typeof pending === "object" && pending.type === "List");
@@ -317,17 +291,17 @@ export function EngineTools({
     is_default: entry.is_default,
   }));
   const options: MenuEntries = [
-    {
-      name: "Lichess Engine",
+    ...available.map((engine) => ({
+      name: cloudEngines[engine].name,
       trailingIcon: Cloud,
-      checked: preferred,
+      checked: preferred === engine,
       disabled: typeof pending === "object" && pending.type === "SetDefault",
-      run: () => preferCloud(true),
-    },
-    { separator: "local" },
+      run: () => preferCloud(engine),
+    })),
+    ...(available.length > 0 ? [{ separator: "local" }] : []),
     ...labels.map(({ name, path, is_default }) => ({
       name:
-        name === "Lichess Engine" ||
+        available.some((engine) => cloudEngines[engine].name === name) ||
         labels.some((entry) => entry.name === name && entry.path !== path)
           ? `${name} · ${path}`
           : name,
@@ -375,7 +349,7 @@ export function EngineTools({
       label={label}
       title={
         preferred && !running
-          ? `Start Lichess Engine. ${cloudDisclosure}`
+          ? `Start ${cloudEngines[preferred].name}. ${cloudDisclosure(preferred)}`
           : label
       }
       active={running}
@@ -830,6 +804,74 @@ function LocalEnginesHeader({
   );
 }
 
+function CloudEngineRow({
+  service,
+  preferred,
+  busy,
+}: {
+  service: CloudEngine;
+  preferred: boolean;
+  busy: boolean;
+}) {
+  const information = useRef<HTMLDialogElement>(null);
+  const { name, about: paragraphs } = cloudEngines[service];
+  const label = `${service}-cloud-engine`;
+  return (
+    <div className={cloud}>
+      <div className={engine} id={label}>
+        <strong>{name}</strong>
+        <p>
+          When running, automatically sends each position to {service} for
+          stored analysis.
+        </p>
+      </div>
+      {preferred ? (
+        <span className={defaultEngine}>Default</span>
+      ) : (
+        <button
+          type="button"
+          aria-describedby={label}
+          disabled={busy}
+          onClick={() => preferCloud(service)}
+        >
+          Make default
+        </button>
+      )}
+      <button
+        type="button"
+        className={gear}
+        title={`About ${name}`}
+        aria-label={`About ${name}`}
+        aria-haspopup="dialog"
+        onClick={() => information.current?.showModal()}
+      >
+        <Info aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={remove}
+        aria-describedby={label}
+        onClick={() => removeCloud(service)}
+      >
+        Remove
+      </button>
+      <dialog ref={information} className={about} aria-label={`About ${name}`}>
+        <form method="dialog">
+          <div className={projectName}>
+            <h3>{name}</h3>
+            <button type="submit" aria-label="Close">
+              <X aria-hidden="true" />
+            </button>
+          </div>
+          {paragraphs.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+        </form>
+      </dialog>
+    </div>
+  );
+}
+
 export function EnginesPage({
   active = true,
 }: {
@@ -846,10 +888,9 @@ export function EnginesPage({
     inspect,
     dialog,
   } = useEngineSettings(true);
-  const cloudInfo = useRef<HTMLDialogElement>(null);
   const [removing, setRemoving] = useState<string>();
   const cancelRemoval = useRef<HTMLButtonElement>(null);
-  const preferred = useCloudDefault();
+  const { preferred, removed, available } = useCloudEngines();
   const testing =
     typeof pending === "object" && pending.type === "Test"
       ? pending.path
@@ -1031,64 +1072,31 @@ export function EnginesPage({
             <Cloud aria-hidden="true" />
             Cloud engines
           </h2>
-        </div>
-        <div className={cloud}>
-          <div className={engine} id="lichess-cloud-engine">
-            <strong>Lichess Engine</strong>
-            <p>
-              When running, automatically sends each position to Lichess for
-              stored analysis.
-            </p>
-          </div>
-          {preferred ? (
-            <span className={defaultEngine}>Default</span>
-          ) : (
+          {removed.map((service) => (
             <button
+              key={service}
               type="button"
-              aria-describedby="lichess-cloud-engine"
-              disabled={
-                typeof pending === "object" && pending.type === "SetDefault"
-              }
-              onClick={() => preferCloud(true)}
+              onClick={() => restoreCloud(service)}
             >
-              Make default
+              <Plus aria-hidden="true" />
+              Add {cloudEngines[service].name}
             </button>
-          )}
-          <button
-            type="button"
-            className={gear}
-            title="About Lichess Engine"
-            aria-label="About Lichess Engine"
-            aria-haspopup="dialog"
-            onClick={() => cloudInfo.current?.showModal()}
-          >
-            <Info aria-hidden="true" />
-          </button>
+          ))}
         </div>
-        <dialog
-          ref={cloudInfo}
-          className={about}
-          aria-label="About Lichess Engine"
-        >
-          <form method="dialog">
-            <div className={projectName}>
-              <h3>Lichess Engine</h3>
-              <button type="submit" aria-label="Close">
-                <X aria-hidden="true" />
-              </button>
-            </div>
-            <p>
-              Lichess has saved evaluations for some standard chess positions.
-              Use a local engine to analyse any position or work offline.
-            </p>
-            <p>
-              Choosing this default sends nothing. Lichess Engine automatically
-              sends each position (FEN) on the board to Lichess while it runs.
-              Show Lichess line does the same during local analysis. That choice
-              stays on until you turn it off or close the board.
-            </p>
-          </form>
-        </dialog>
+        {available.map((service) => (
+          <CloudEngineRow
+            key={service}
+            service={service}
+            preferred={preferred === service}
+            busy={typeof pending === "object" && pending.type === "SetDefault"}
+          />
+        ))}
+        <div className={notes}>
+          <div>
+            Remove takes a cloud engine out of the engine menu and stops its
+            lookups. Add it back here at any time.
+          </div>
+        </div>
       </section>
       {active && dialog}
     </section>
