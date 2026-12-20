@@ -559,12 +559,12 @@ describe("the window", () => {
 
     expect(await rectangleOf("main cg-board")).toEqual({
       x: 244.5,
-      y: 228,
+      y: 240,
       width: 424,
       height: 424,
     });
     expect(await turnButton().getSize()).toEqual({ width: 28, height: 28 });
-    expect(await turnButton().getLocation()).toEqual({ x: 526.5, y: 652 });
+    expect(await turnButton().getLocation()).toEqual({ x: 526.5, y: 664 });
 
     expect(await screenshot("board")).toEqual({ width: 1280, height: 800 });
   });
@@ -898,7 +898,7 @@ describe("the window", () => {
       await rectangleOf('main section[aria-label="Board"] fieldset'),
     ).toEqual({
       x: 244.5 + 6 * 53,
-      y: 228,
+      y: 240,
       width: 53,
       height: 4 * 53,
     });
@@ -927,7 +927,7 @@ describe("the window", () => {
       await rectangleOf('main section[aria-label="Board"] fieldset'),
     ).toEqual({
       x: 244.5 + 53,
-      y: 228 + 4 * 53,
+      y: 240 + 4 * 53,
       width: 53,
       height: 4 * 53,
     });
@@ -1047,7 +1047,7 @@ describe("the window", () => {
       ).toEqual({
         heightOfThePage: 40 + 268,
         notationScrolledDown: true,
-        topOfTheRowOfButtons: 40 + 40 + 6,
+        topOfTheRowOfButtons: 24 + 40 + 40 + 6,
         heightOfTheRowOfButtons: 28,
       });
     } finally {

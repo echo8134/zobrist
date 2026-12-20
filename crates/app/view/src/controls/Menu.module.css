@@ -6,6 +6,7 @@
   width: max-content;
   max-height: calc(
     100vh -
+    var(--menu-bar-height) -
     var(--top-bar-height) -
     var(--notation-tools-height)
   );

@@ -38,6 +38,8 @@
     var(--tile-control-gap)
   );
 
+  --menu-bar-height: 24px;
+
   --top-bar-height: 40px;
   --top-bar-background-color: #14181b;
   --top-bar-line-color: #333b40;

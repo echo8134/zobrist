@@ -284,9 +284,9 @@ describe("the board menus", () => {
       await databases.click();
       await expectTiles(
         {
-          Board: { x: 214, y: 86, width: 485, height: 708 },
-          Notation: { x: 705, y: 86, width: 569, height: 386 },
-          Database: { x: 705, y: 478, width: 569, height: 316 },
+          Board: { x: 214, y: 110, width: 485, height: 684 },
+          Notation: { x: 705, y: 110, width: 569, height: 373 },
+          Database: { x: 705, y: 489, width: 569, height: 305 },
         },
         app,
       );
@@ -415,9 +415,9 @@ describe("the board menus", () => {
       await expect(menu(app)).not.toExist();
       await expectTiles(
         {
-          Board: { x: 214, y: 86, width: 485, height: 576 },
-          Engine: { x: 214, y: 668, width: 485, height: 126 },
-          Notation: { x: 705, y: 86, width: 569, height: 708 },
+          Board: { x: 214, y: 110, width: 485, height: 554 },
+          Engine: { x: 214, y: 670, width: 485, height: 124 },
+          Notation: { x: 705, y: 110, width: 569, height: 684 },
         },
         app,
       );
@@ -729,10 +729,10 @@ describe("the board menus", () => {
       await showBoardTile("Comments", app);
       await showBoardTile("Endgame tablebase", app);
       const arrangement = {
-        Board: { x: 214, y: 86, width: 485, height: 576 },
-        "Endgame tablebase": { x: 214, y: 668, width: 485, height: 126 },
-        Notation: { x: 705, y: 86, width: 569, height: 548 },
-        Comments: { x: 705, y: 640, width: 569, height: 154 },
+        Board: { x: 214, y: 110, width: 485, height: 556 },
+        "Endgame tablebase": { x: 214, y: 672, width: 485, height: 122 },
+        Notation: { x: 705, y: 110, width: 569, height: 529 },
+        Comments: { x: 705, y: 645, width: 569, height: 149 },
       };
       await expectTiles(arrangement, app);
       await app.$("header").$("aria/New board").click();
@@ -761,8 +761,8 @@ describe("the board menus", () => {
       await chooseBoardTool("View", "Endgame tablebase", app);
       await expectTiles(
         {
-          Board: { x: 214, y: 86, width: 485, height: 708 },
-          Notation: { x: 705, y: 86, width: 569, height: 708 },
+          Board: { x: 214, y: 110, width: 485, height: 684 },
+          Notation: { x: 705, y: 110, width: 569, height: 684 },
         },
         app,
       );
