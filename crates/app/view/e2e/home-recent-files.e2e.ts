@@ -51,7 +51,8 @@ describe("recent PGN files in Files", () => {
     using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
     await withDesktopApp(join(work.path, "data"), async (app) => {
       const tabs = () => app.$$('header [role="tab"][data-board-tab]');
-      const selected = () => app.$('header [aria-selected="true"]');
+      const selected = () =>
+        app.$('header [role="tab"][data-board-tab][aria-selected="true"]');
       await filesAction(app, "Open", "Paste PGN…");
       await app.$("main:not([hidden])").$("aria/PGN text").setValue(game);
       await app.$("main:not([hidden])").$("button=Open as new game").click();
@@ -59,7 +60,7 @@ describe("recent PGN files in Files", () => {
       await expect(tabs()).toBeElementsArrayOfSize(1);
       await showRecentFiles(app);
       await filesAction(app, "New", "Set up position…");
-      await expect(app.$("main:not([hidden])").$("aria/FEN")).toHaveValue(
+      await expect(app.$("main[data-game]").$("aria/FEN")).toHaveValue(
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
       );
       await expect(tabs()).toBeElementsArrayOfSize(2);
