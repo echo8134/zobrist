@@ -34,9 +34,14 @@
   padding-top: 0;
   border: 0;
 }
-.table {
-  overflow: auto;
+/* WebKit resets the scroll position of a hidden box that is itself a query container, so its parent is the container. */
+.tableWidth {
   container: games / inline-size;
+  display: flex;
+}
+.table {
+  flex: 1;
+  overflow: auto;
   scrollbar-color: var(--tile-scrollbar-color) transparent;
   scrollbar-width: thin;
 }
