@@ -150,6 +150,17 @@ impl Signature<'_> {
 impl Database {
     /// All continuations in the game trees, including variations and repeated positions.
     pub fn repertoire_moves(&self, target: &Chess) -> Result<Vec<shakmaty::Move>, OpenError> {
+        Ok(self
+            .repertoire_lines([target])?
+            .remove(target)
+            .unwrap_or_default())
+    }
+
+    /// Continuations for the matching positions, scanning a large collection only once.
+    pub fn repertoire_lines<'a>(
+        &self,
+        targets: impl IntoIterator<Item = &'a Chess>,
+    ) -> Result<HashMap<&'a Chess, Vec<shakmaty::Move>>, OpenError> {
         let mut index = self
             .positions
             .repertoire
@@ -157,12 +168,18 @@ impl Database {
             .unwrap_or_else(PoisonError::into_inner);
         let mut lines = match &*index {
             Repertoire::Indexed(table) => {
-                return Ok(table.get(target).cloned().unwrap_or_default());
+                return Ok(targets
+                    .into_iter()
+                    .filter_map(|target| table.get(target).map(|moves| (target, moves.clone())))
+                    .collect());
             }
             Repertoire::Unread => Some(HashMap::new()),
             Repertoire::Scan => None,
         };
-        let mut matches = Vec::new();
+        let mut matches: HashMap<_, _> = targets
+            .into_iter()
+            .map(|target| (target, Vec::new()))
+            .collect();
         let mut decoder = self.decoder()?;
         while let Some(game) = decoder.next_game()? {
             let mut pending = vec![game.steps()];
@@ -173,8 +190,10 @@ impl Database {
                         continue;
                     };
                     let before = step.position_before();
-                    if before == target && !matches.contains(&played) {
-                        matches.push(played);
+                    if let Some(moves) = matches.get_mut(before)
+                        && !moves.contains(&played)
+                    {
+                        moves.push(played);
                     }
                     if let Some(table) = &mut lines {
                         let moves: &mut Vec<_> = table.entry(before.clone()).or_default();
@@ -189,6 +208,7 @@ impl Database {
             }
         }
         *index = lines.map_or(Repertoire::Scan, Repertoire::Indexed);
+        matches.retain(|_, moves| !moves.is_empty());
         Ok(matches)
     }
 
