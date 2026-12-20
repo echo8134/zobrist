@@ -539,14 +539,7 @@ pub(super) fn append_database(
             let SaveHistory::Directory(directory) = history else {
                 return Err(io::Error::other("The database list is unavailable."));
             };
-            if !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("zobrist"))
-                || !super::database_collection::paths(&directory.join("databases.json"))?
-                    .contains(&path)
-            {
-                return Err(io::Error::other("Select a database registered in Files."));
-            }
+            super::database_collection::check_destination(&directory, &path)?;
             let resolved = path.canonicalize()?;
             if let Some(source) = &source {
                 source.check_destination(&path, &resolved)?;

@@ -6,6 +6,7 @@
 mod accounts;
 mod analysis;
 mod board_appearance;
+mod broadcasts;
 mod database_collection;
 mod database_games;
 mod database_line;
@@ -24,6 +25,9 @@ mod workos;
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{AnalysisRequest, AnalysisSnapshot, CloudAnswer, VariationAnswer};
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
+pub use broadcasts::{
+    BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
+};
 pub use database_collection::{
     CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
     PreviewFrame,
@@ -95,6 +99,8 @@ pub enum DesktopRequest {
     Account(AccountRequest),
     /// Read or save the board preferences for this device.
     Appearance(AppearanceRequest),
+    /// Public tournament broadcasts.
+    Broadcast(BroadcastRequest),
     /// Requests about native databases registered on this device.
     Databases(DatabaseRequest),
     /// Requests about the player's Zobrist Cloud collections.
@@ -655,6 +661,47 @@ wire_symbols! {
 #[serde(tag = "type")]
 #[ts(export)]
 pub enum Response {
+    /// Available events in broadcast order.
+    ListBroadcasts {
+        /// Live or recent tournaments.
+        events: Vec<BroadcastEvent>,
+        /// Why the list could not be loaded.
+        error: Option<String>,
+    },
+    /// Started rounds of one tournament.
+    ListBroadcastRounds {
+        /// Rounds available for viewing.
+        rounds: Vec<BroadcastRound>,
+        /// Why the rounds could not be loaded.
+        error: Option<String>,
+    },
+    /// A snapshot of one round.
+    LoadBroadcastRound {
+        /// Identifies the edition shown to the player.
+        snapshot: String,
+        /// Boards in broadcast order.
+        games: Vec<BroadcastGame>,
+        /// Why the games could not be loaded.
+        error: Option<String>,
+    },
+    /// A board copy independent of future refreshes.
+    OpenBroadcastGame {
+        /// The game at the requested position.
+        opened: Option<OpenedGame>,
+        /// Why the game could not be opened.
+        error: Option<String>,
+    },
+    /// The result of saving a game or round.
+    SaveBroadcastGames {
+        /// New games written.
+        #[ts(type = "number")]
+        saved: u64,
+        /// Games already saved.
+        #[ts(type = "number")]
+        skipped: u64,
+        /// Why the games could not be saved.
+        error: Option<String>,
+    },
     /// Current profile metadata by path.
     LibraryCards {
         /// Personal collection settings.
@@ -1780,6 +1827,7 @@ impl FirstStep {
 /// The open games behind their lock, as the requests of the view share them.
 #[derive(Default)]
 pub struct SharedGames {
+    broadcasts: std::sync::Mutex<broadcasts::Broadcasts>,
     long_tasks: std::sync::Mutex<long_tasks::LongTasks>,
     games: std::sync::Arc<Mutex<Games>>,
     one_save: Mutex<session::SessionFile>,
