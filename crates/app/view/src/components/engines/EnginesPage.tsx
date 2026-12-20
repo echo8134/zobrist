@@ -12,6 +12,7 @@ import {
   Monitor,
   Plus,
   RefreshCw,
+  Server,
   Settings,
   X,
 } from "lucide-react";
@@ -57,9 +58,10 @@ const {
   choice: buildChoice,
   size,
   installed: installedLabel,
-  download: downloadButton,
   requirement,
   about,
+  browse,
+  extra,
   heading,
   platform,
   cards,
@@ -412,9 +414,15 @@ export function EngineSetup({ busy }: { busy: boolean }) {
 }
 
 const variants = {
+  Cpu: "CPU",
   Universal: "CPU · Universal",
   Dnnl: "CPU · DNNL",
   Cuda12: "GPU · CUDA 12",
+};
+
+const featured: Partial<Record<EngineOffer["engine"], string>> = {
+  Stockfish: stockfishMark,
+  Lc0: leelaMark,
 };
 
 function DownloadProgress({ bytes }: { bytes: number }) {
@@ -472,7 +480,7 @@ function DownloadProgress({ bytes }: { bytes: number }) {
   );
 }
 
-function EngineCard({
+function CatalogEntry({
   project,
   state,
   busy,
@@ -497,8 +505,83 @@ function EngineCard({
   const cuda = build?.variant === "Cuda12";
   const action =
     retry === engine ? "Retry" : installed?.update ? "Update" : "Install";
-  const icon = stockfish ? stockfishMark : leelaMark;
+  const icon = featured[engine];
   const Hardware = cuda ? Gpu : Cpu;
+  const controls = (
+    <div className={actions}>
+      {!build ? (
+        <span>No package for {project.platform}. Use Add engine…</span>
+      ) : download ? (
+        <DownloadProgress bytes={build.bytes} />
+      ) : (
+        <>
+          <div className={buildLabel}>
+            <Hardware aria-hidden="true" />
+            {builds.length > 1 && !installed ? (
+              <label className={buildChoice}>
+                {variants[build.variant]} <ChevronDown aria-hidden="true" />
+                <select
+                  disabled={busy}
+                  aria-label={`${name} build`}
+                  value={build.variant}
+                  onChange={(event) =>
+                    setChoice(
+                      builds.find((item) => item.variant === event.target.value)
+                        ?.variant,
+                    )
+                  }
+                >
+                  {builds.map((item) => (
+                    <option key={item.variant} value={item.variant}>
+                      {variants[item.variant]}
+                      {item.variant === "Cuda12" ? " · NVIDIA RTX" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              variants[build.variant]
+            )}
+            {(!installed || installed.update) && (
+              <span className={size}>
+                {Number((build.bytes / 1e6).toFixed(1))} MB
+              </span>
+            )}
+          </div>
+          {installed && !installed.update ? (
+            <span className={installedLabel}>
+              <Check aria-hidden="true" />
+              Installed
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={`${action} ${name}`}
+              onClick={() =>
+                change({ type: "Download", engine, variant: build.variant })
+              }
+            >
+              <Download aria-hidden="true" />
+              {action}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+  if (!icon) {
+    return (
+      <div className={extra}>
+        <div className={projectName}>
+          <h3>{name}</h3>
+          <span>{version}</span>
+        </div>
+        {controls}
+        {retry === engine && state.error && <p role="alert">{state.error}</p>}
+      </div>
+    );
+  }
   return (
     <article className={card} data-engine={engine} aria-label={name}>
       <div className={banner}>
@@ -528,69 +611,7 @@ function EngineCard({
             : "Explore positions with neural search on your GPU or CPU. The required network is included."}
         </p>
       </div>
-      <div className={actions}>
-        {!build ? (
-          <span>No package for {project.platform}. Use Add engine…</span>
-        ) : download ? (
-          <DownloadProgress bytes={build.bytes} />
-        ) : (
-          <>
-            <div className={buildLabel}>
-              <Hardware aria-hidden="true" />
-              {builds.length > 1 && !installed ? (
-                <label className={buildChoice}>
-                  {variants[build.variant]} <ChevronDown aria-hidden="true" />
-                  <select
-                    disabled={busy}
-                    aria-label={`${name} build`}
-                    value={build.variant}
-                    onChange={(event) =>
-                      setChoice(
-                        builds.find(
-                          (item) => item.variant === event.target.value,
-                        )?.variant,
-                      )
-                    }
-                  >
-                    {builds.map((item) => (
-                      <option key={item.variant} value={item.variant}>
-                        {variants[item.variant]}
-                        {item.variant === "Cuda12" ? " · NVIDIA RTX" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                variants[build.variant]
-              )}
-              {(!installed || installed.update) && (
-                <span className={size}>
-                  {Number((build.bytes / 1e6).toFixed(1))} MB
-                </span>
-              )}
-            </div>
-            {installed && !installed.update ? (
-              <span className={installedLabel}>
-                <Check aria-hidden="true" />
-                Installed
-              </span>
-            ) : (
-              <button
-                type="button"
-                className={downloadButton}
-                disabled={busy}
-                aria-label={`${action} ${name}`}
-                onClick={() =>
-                  change({ type: "Download", engine, variant: build.variant })
-                }
-              >
-                <Download aria-hidden="true" />
-                {action}
-              </button>
-            )}
-          </>
-        )}
-      </div>
+      {controls}
       {cuda && !installed && !download && (
         <p className={requirement}>
           Requires a compatible NVIDIA GPU and CUDA 12 driver.
@@ -624,8 +645,31 @@ function EngineCard({
 }
 
 function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
-  const { offers } = state;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Installing or cancelling can remove the focused button before Escape reaches the dialog.
+    const browser = dialog.current;
+    if (browser?.open && !browser.contains(document.activeElement))
+      close.current?.focus();
+  });
+  const { offers, pending } = state;
   if (!offers?.length) return null;
+  const more = offers.filter(
+    (offer) => !featured[offer.engine] && offer.builds.length > 0,
+  );
+  const downloading =
+    typeof pending === "object" && pending.type === "Download"
+      ? more.find((offer) => offer.engine === pending.engine)
+      : undefined;
+  const entry = (project: EngineOffer) => (
+    <CatalogEntry
+      key={project.engine}
+      project={project}
+      state={state}
+      busy={busy}
+    />
+  );
   return (
     <section aria-label="Public engines">
       <div className={heading}>
@@ -640,15 +684,46 @@ function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
         </span>
       </div>
       <div className={cards}>
-        {offers.map((project) => (
-          <EngineCard
-            key={project.engine}
-            project={project}
-            state={state}
-            busy={busy}
-          />
-        ))}
+        {offers.filter((offer) => featured[offer.engine]).map(entry)}
       </div>
+      {more.length > 0 && (
+        <>
+          <button
+            type="button"
+            className={browse}
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              event.currentTarget.focus();
+              dialog.current?.showModal();
+            }}
+          >
+            Browse more engines…
+            {downloading && <span>Downloading {downloading.name}…</span>}
+          </button>
+          <dialog
+            ref={dialog}
+            className={confirmation}
+            data-block-file-drop
+            onKeyDown={cancelOnEscape}
+            aria-label="More engines"
+          >
+            <div className={heading}>
+              <h2>More engines</h2>
+              <span className={platform}>{more[0]?.platform}</span>
+              <button
+                ref={close}
+                type="button"
+                className={gear}
+                aria-label="Close"
+                onClick={() => dialog.current?.close()}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </div>
+            {more.map(entry)}
+          </dialog>
+        </>
+      )}
     </section>
   );
 }
@@ -820,6 +895,7 @@ function CloudEngineRow({
     <div className={cloud}>
       <div className={engine} id={label}>
         <strong>{name}</strong>
+        {service === "Lichess" && <small>Free</small>}
         <p>
           When running, automatically sends each position to {service} for
           stored analysis.
@@ -944,12 +1020,10 @@ export function EnginesPage({
                   }
                 }}
               >
-                {project && (
+                {project && featured[project.engine] && (
                   <img
                     className={mark}
-                    src={
-                      project.engine === "Stockfish" ? stockfishMark : leelaMark
-                    }
+                    src={featured[project.engine]}
                     width="38"
                     height="32"
                     alt=""
@@ -1096,6 +1170,17 @@ export function EnginesPage({
             Remove takes a cloud engine out of the engine menu and stops its
             lookups. Add it back here at any time.
           </div>
+        </div>
+      </section>
+      <section aria-label="Remote engines">
+        <div className={heading}>
+          <h2>
+            <Server aria-hidden="true" />
+            Remote engines
+          </h2>
+        </div>
+        <div className={cloud}>
+          <p>Paid remote analysis is not available yet.</p>
         </div>
       </section>
       {active && dialog}
