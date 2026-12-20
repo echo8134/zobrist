@@ -277,6 +277,31 @@ done
     }
   });
 
+  it("keeps Escape available when an install action is replaced", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-more-engines-"));
+    try {
+      await visitPage(work, "Engines", async (session) => {
+        const browse = session
+          .$("main:not([hidden])")
+          .$("button=Browse more engines…");
+        await browse.click();
+        const dialog = session.$('dialog:modal[aria-label="More engines"]');
+        // Block the release directory so the real installer fails before reaching the network.
+        writeFileSync(
+          join(work, "data", "io.github.echo8134.zobrist.nightly", "engines"),
+          "",
+        );
+        await dialog.$("aria/Install PlentyChess").click();
+        await expect(dialog.$("aria/Retry PlentyChess")).toBeEnabled();
+        await session.keys("Escape");
+        await expect(dialog).not.toExist();
+        await expect(browse).toBeFocused();
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   it("remembers local engine paths and the player's default after restarting", async function () {
     this.timeout(60_000);
     const work = mkdtempSync(join(tmpdir(), "zobrist-engines-"));
@@ -307,6 +332,29 @@ done
           "aria-label",
           "Leela Chess Zero",
         );
+        const browse = catalog.$("button=Browse more engines…");
+        await browse.click();
+        const dialog = session.$('dialog:modal[aria-label="More engines"]');
+        await expect(dialog).toBeDisplayed();
+        if (process.arch === "arm64") {
+          await expect(dialog.$("aria/Install Reckless")).not.toExist();
+        } else {
+          await expect(dialog.$("aria/Install Reckless")).toBeEnabled();
+        }
+        await expect(dialog.$("aria/Install PlentyChess")).toBeEnabled();
+        await expect(dialog.$("aria/Install pawnocchio")).toBeEnabled();
+        await session.keys("Escape");
+        await expect(dialog).not.toExist();
+        await expect(browse).toBeFocused();
+        const cloud = session.$(
+          'main:not([hidden]) section[aria-label="Cloud engines"]',
+        );
+        await expect(cloud.$("small=Free")).toBeDisplayed();
+        await expect(
+          session.$(
+            'main:not([hidden]) section[aria-label="Remote engines"] p',
+          ),
+        ).toHaveText("Paid remote analysis is not available yet.");
         await pick("Engine", null, session);
         await expect(session.$(emptyMessage)).toHaveText(empty);
         for (const path of [first, second, first]) {

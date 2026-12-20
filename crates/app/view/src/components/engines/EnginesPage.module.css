@@ -239,6 +239,7 @@
   color: var(--file-line-color);
   font-size: var(--refused-save-size);
 }
+.panel dialog > .heading,
 .panel > :first-child > .heading,
 .panel > .heading:first-child {
   margin-top: 0;
@@ -251,14 +252,20 @@
 .panel .check {
   margin-left: auto;
 }
-.panel .check {
+.panel .check,
+.panel .browse {
   background: transparent;
   border-color: transparent;
   padding-inline: 5px;
   color: var(--file-line-color);
   margin-block: -4px;
 }
-.panel .check:enabled:hover {
+.panel .browse {
+  margin: 6px 0 -4px -6px;
+  font-size: var(--refused-save-size);
+}
+.panel .check:enabled:hover,
+.panel .browse:enabled:hover {
   color: var(--accent);
 }
 .size {
@@ -340,6 +347,7 @@
   max-width: 60ch;
 }
 .name small,
+.cloud small,
 .heading small {
   color: var(--accent);
   font-weight: 580;
@@ -383,7 +391,7 @@
   min-height: 30px;
   gap: 9px;
 }
-.actions svg,
+.build svg,
 .platform svg {
   color: var(--icon-button-color);
 }
@@ -417,26 +425,29 @@
 .build .size {
   margin-left: 4px;
 }
-.panel .download {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--background-color);
-  font-weight: 590;
-  font-size: 13px;
-  height: 30px;
-  justify-content: center;
-  min-width: 90px;
-}
-.download svg {
-  color: inherit;
-}
-.panel .download:enabled:hover {
-  background: color-mix(in srgb, var(--accent) 82%, var(--text-color));
-}
 .installed {
-  font-size: 13px;
-  font-weight: 600;
-  height: 30px;
+  height: var(--button-height);
+}
+.extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  border-top: 1px solid var(--list-line-color);
+  padding-block: 12px;
+}
+.extra .name {
+  flex: 1 1 150px;
+}
+.extra .name h3 {
+  font-size: var(--text-size);
+}
+.extra .actions {
+  flex: 1 1 220px;
+  padding: 0;
+}
+.extra [role="alert"] {
+  flex-basis: 100%;
 }
 .requirement {
   margin: -5px 18px 16px;
