@@ -33,6 +33,48 @@ function libraryPages() {
   );
 }
 
+test("a split document opens games in its own pane even when the file is open twice", () => {
+  const files = libraryPages().find(
+    ({ component }) => component.name === "Files",
+  );
+  if (!files) throw new Error("Missing Files page");
+  const change = vi.fn();
+  renderToStaticMarkup(
+    <PageArea
+      page="Files"
+      documentPath="/league.pgn"
+      tabKey={{ document: "copy" }}
+      column={3}
+      active
+      tabs={[]}
+      change={change}
+      pages={[
+        {
+          ...files,
+          component: {
+            ...files.component,
+            page: {
+              ...files.component.page,
+              view: ({ app }) => {
+                app.openOnBoard({ game: 42, picture: {} as never });
+                return null;
+              },
+            },
+          },
+        },
+      ]}
+    />,
+  );
+  expect(change).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "openTab",
+      game: 42,
+      fromDocument: "/league.pgn",
+      target: { document: "copy" },
+    }),
+  );
+});
+
 test("only the focused PGN pane supplies the board's save target", () => {
   const files = libraryPages().find(
     ({ component }) => component.name === "Files",

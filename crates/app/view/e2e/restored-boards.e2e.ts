@@ -137,7 +137,7 @@ describe("boards after quitting and starting zobrist", function () {
       await app.$("main[data-game]").$("button=Layout").click();
       await expect(
         app.$('main [role="menu"]').$("aria/Split view"),
-      ).toBeDisabled();
+      ).toBeEnabled();
       await app.keys("Escape");
       for (const [name, side] of [
         ["Files", "left"],
@@ -149,7 +149,7 @@ describe("boards after quitting and starting zobrist", function () {
         // Files became a half of a pair, so it stays when Engines takes the preview.
         const count = side === "left" ? 2 : 3;
         await expect(open()).toBeElementsArrayOfSize(count);
-        if (side === "left") await board.click();
+        await board.click();
         const points = String(
           await app.execute(
             `
@@ -182,10 +182,7 @@ describe("boards after quitting and starting zobrist", function () {
           }
           if (cancel) {
             await expect(divider()).not.toExist();
-            await expect(section).toHaveAttribute(
-              "aria-selected",
-              side === "left" ? "false" : "true",
-            );
+            await expect(section).toHaveAttribute("aria-selected", "false");
           }
         }
         await expect(
@@ -207,15 +204,15 @@ describe("boards after quitting and starting zobrist", function () {
         const actions = app.$('[role="menu"][aria-label="Tab actions"]');
         await expect(section).toHaveAttribute("aria-selected", "true");
         await nativeClick(app, section, "right");
-        await actions.$("aria/Single view").click();
+        await actions.$("aria/Separate views").click();
         await expect(divider()).not.toExist();
         await expect(section).toHaveAttribute("aria-selected", "true");
-        await nativeClick(app, section, "right");
-        await actions.$("aria/Split view").click();
+        await nativeClick(app, board, "right");
+        await actions.$("aria/New split view with current tab").click();
         await expect(divider()).toBeDisplayed();
         await board.click();
         await nativeClick(app, board, "right");
-        await actions.$("aria/Single view").click();
+        await actions.$("aria/Separate views").click();
         await expect(divider()).not.toExist();
         await expect(open()).toBeElementsArrayOfSize(count);
         await expectMove(app, "e4");

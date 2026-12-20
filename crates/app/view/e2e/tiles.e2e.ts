@@ -190,7 +190,11 @@ describe("keyboard focus in a split", () => {
     await choose("Layout", "Save as default layout");
     await choose("View", "Comments");
     await tile("Notation").$("button=e4").click();
-    await choose("Layout", "Split view");
+    await nativeClick(browser, documentTab(browser, path), "right");
+    await browser
+      .$('[role="menu"][aria-label="Tab actions"]')
+      .$("aria/New split view with current tab")
+      .click();
     await filter.setValue("Gamma");
     await browser.keys("ArrowLeft");
     await expect(documentTab(browser, path)).toHaveAttribute(
@@ -203,16 +207,15 @@ describe("keyboard focus in a split", () => {
     nativeKey("context-menu");
     const actions = browser.$('[role="menu"][aria-label="Tab actions"]');
     await expect(actions).toBeFocused();
-    await browser.keys("ArrowUp");
-    await browser.keys("ArrowUp");
-    await expect(actions.$("aria/Single view")).toBeFocused();
+    await browser.keys("ArrowDown");
+    await expect(actions.$("aria/Separate views")).toBeFocused();
     nativeKey("enter");
     await expect(browser.$('[aria-label="Pane divider"]')).not.toExist();
     await expect(browser.$("main[data-game]")).not.toExist();
     await expect(document).toHaveAttribute("aria-selected", "true");
     await expect(filter).toHaveValue("Gamma");
-    await nativeClick(browser, document, "right");
-    await actions.$("aria/Split view").click();
+    await nativeClick(browser, tabFromRight(1), "right");
+    await actions.$("aria/New split view with current tab").click();
     await expect(browser.$('[aria-label="Pane divider"]')).toBeDisplayed();
     await expect(browser.$(current)).toHaveText("e4");
 
@@ -239,7 +242,8 @@ describe("keyboard focus in a split", () => {
     await expect(browser.$(current)).toHaveText("e4");
     await choose("Layout", "Forget default layout");
     await choose("Layout", "Single view");
-    await choose("Layout", "Split view");
+    await nativeClick(browser, tabFromRight(1), "right");
+    await actions.$("aria/New split view with current tab").click();
 
     const left = browser.$('main[aria-label="Left pane"]');
     const right = browser.$('main[aria-label="Right pane"]');

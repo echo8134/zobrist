@@ -148,6 +148,7 @@ type Page = {
     props: FileOptions & {
       app: PageApp;
       documentPath?: string;
+      selectBeforeOpen?: boolean;
       active?: boolean;
     },
   ) => ReactNode;

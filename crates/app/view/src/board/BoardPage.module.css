@@ -5,11 +5,6 @@
   min-height: 0;
 }
 
-.area[data-focused] > :first-child,
-.tiled[data-focused] > :first-child {
-  border-bottom-color: var(--analysis-accent);
-}
-
 .area {
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--notation-area-width);

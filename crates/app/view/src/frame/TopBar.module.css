@@ -26,14 +26,12 @@
 
 .tabStrip {
   display: flex;
+  flex: 1;
   min-width: 0;
+  height: 100%;
   align-items: center;
   gap: var(--tab-strip-gap);
   padding-left: var(--tab-strip-padding);
-}
-
-.tabStrip > button {
-  flex: none;
 }
 
 .tabList {
@@ -49,15 +47,6 @@
   position: relative;
   flex: none;
   border-radius: var(--tab-corner-radius);
-}
-
-.tabButton > svg {
-  flex: none;
-  width: var(--entry-icon-size);
-  height: var(--entry-icon-size);
-  margin-right: var(--files-toolbar-gap);
-  color: var(--file-line-color);
-  stroke-width: var(--entry-icon-stroke);
 }
 
 .tabButton {
@@ -86,20 +75,13 @@
 }
 
 .tabButton:hover,
-.closeButton:hover,
-.keepButton:hover {
+.closeButton:hover {
   background-color: var(--analysis-tint);
   color: var(--analysis-accent);
 }
 
-/* The line is a shadow, so it takes no room and the name does not move when the tab is selected. */
 .tabButton[aria-selected="true"] {
-  background-color: color-mix(
-    in srgb,
-    var(--current-tab-background-color) 55%,
-    transparent
-  );
-  box-shadow: inset 0 -2px var(--analysis-accent);
+  background-color: var(--current-tab-background-color);
   color: var(--current-tab-color);
   font-weight: var(--analysis-main-weight);
 }
@@ -125,14 +107,10 @@
 }
 
 .inView .tabButton[aria-selected="true"] {
-  background-color: var(--current-tab-half-background-color);
+  background-color: transparent;
 }
 
 /* The tab that the next page from the icon bar takes over. */
-.tabButton[data-preview] {
-  padding-right: calc(var(--tab-padding-right) + 2 * var(--close-button-size));
-}
-
 .tabButton[data-preview] .tabLabel {
   font-style: italic;
 }
@@ -201,8 +179,7 @@
   font-size: var(--tab-question-size);
 }
 
-.closeButton,
-.keepButton {
+.closeButton {
   position: absolute;
   top: 0;
   right: var(--tab-padding-right);
@@ -219,16 +196,110 @@
   color: var(--close-button-color);
 }
 
-.keepButton {
-  right: calc(var(--tab-padding-right) + var(--close-button-size));
-}
-
-.closeButton svg,
-.keepButton svg {
+.closeButton svg {
   width: var(--close-button-icon-size);
   height: var(--close-button-icon-size);
   stroke-width: var(--close-button-icon-stroke);
 }
-.tabButton[aria-selected="true"] > svg {
+
+.feedbackDialog {
+  width: min(var(--dialog-width), 90vw);
+  padding: var(--collection-gap);
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--entry-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+}
+
+.feedbackDialog form {
+  display: grid;
+  gap: var(--collection-inset);
+}
+
+.feedbackDialog textarea {
+  padding: var(--collection-inset);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.feedbackDialog button {
+  justify-self: end;
+}
+
+.newTab,
+.splitControl {
+  position: relative;
+  flex: none;
+}
+
+.newTab span {
+  position: absolute;
+  top: calc(100% + var(--top-bar-gap));
+  right: 0;
+  z-index: 3;
+  padding: var(--tab-strip-gap) var(--top-bar-padding);
+  border-radius: var(--tab-corner-radius);
+  background-color: var(--current-entry-background-color);
   color: var(--analysis-accent);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.splitControl {
+  margin: 0 var(--top-bar-padding);
+}
+
+.splitControl > button {
+  display: grid;
+  place-items: center;
+  width: var(--icon-button-width);
+  height: var(--icon-button-height);
+  padding: 0;
+  border: none;
+  border-radius: var(--icon-button-corner-radius);
+  background: transparent;
+  color: var(--icon-button-color);
+}
+
+.splitControl > button svg {
+  width: var(--close-button-size);
+  height: var(--close-button-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.newTab:has(span) button,
+.splitControl > button:enabled:hover,
+.splitControl > button[aria-expanded="true"] {
+  background-color: var(--current-entry-background-color);
+  color: var(--current-tab-color);
+}
+
+.splitControl [role="menu"] {
+  left: auto;
+  right: 0;
+  top: calc(100% + var(--tab-strip-gap));
+  z-index: 3;
+}
+
+[role="menu"][aria-label="Tab actions"] {
+  min-width: var(--icon-bar-width);
+  box-shadow: var(--popover-shadow);
+}
+
+[role="menu"][aria-label="Tab actions"] button {
+  justify-content: start;
+  min-height: var(--icon-button-width);
+  gap: var(--entry-gap);
+}
+
+[role="menu"][aria-label="Tab actions"] button span {
+  margin-left: auto;
+}
+
+[role="menu"][aria-label="Tab actions"] button svg {
+  color: var(--analysis-muted);
 }

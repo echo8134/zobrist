@@ -42,9 +42,13 @@ export const databases = {
   },
   page: {
     icon: Database,
-    view: ({ app, documentPath, active, ...options }) =>
+    view: ({ app, documentPath, active, selectBeforeOpen, ...options }) =>
       documentPath ? (
-        <DatabaseDocument path={documentPath} app={app} />
+        <DatabaseDocument
+          path={documentPath}
+          app={app}
+          selectBeforeOpen={!!selectBeforeOpen}
+        />
       ) : (
         <DatabasesPage app={app} active={active ?? true} {...options} />
       ),

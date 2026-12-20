@@ -7,7 +7,27 @@ import {
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import type { Tab } from "../board/tabs";
 import { Frame } from "./Frame";
+import { hasUnappliedInput } from "./PaneChanges";
+
+test("unapplied changes belong to their board even if the last saved picture is clean", () => {
+  const tab = { picture: { fen: "original", unsaved: false } } as Tab;
+  expect(hasUnappliedInput(tab)).toBe(false);
+  expect(
+    hasUnappliedInput({ ...tab, panel: { type: "paste", text: "1. e4" } }),
+  ).toBe(true);
+  expect(hasUnappliedInput({ ...tab, pasteDraft: "1. d4" })).toBe(true);
+  expect(
+    hasUnappliedInput({
+      ...tab,
+      panel: {
+        type: "setup",
+        draft: { position: { fen: "changed" }, tool: null, raw: null },
+      },
+    } as Tab),
+  ).toBe(true);
+});
 
 const dropped = vi.hoisted(() => vi.fn());
 const hasDraft = vi.hoisted(() => vi.fn());
@@ -41,6 +61,54 @@ vi.mock("react", async (original) => {
     useState: vi.fn(react.useState),
     useLayoutEffect: (effect: EffectCallback) => effects.push(effect),
   };
+});
+
+test("the first Files view can split without another tab and keeps its sidebar width", () => {
+  for (const pair of [false, true]) {
+    vi.mocked(useState).mockReturnValueOnce([
+      {
+        tabs: [],
+        page: "Home",
+        ...(pair && {
+          shownPage: 1,
+          pages: [
+            { id: 1, page: "Home" },
+            { id: 2, page: "Events" },
+          ],
+          pairs: [
+            { left: { page: 1 }, right: { page: 2 }, share: 35, stacked: true },
+          ],
+        }),
+      },
+      vi.fn(),
+    ]);
+    function Window() {
+      const children = Children.toArray(Frame().props.children);
+      type Header = {
+        splitAction: { disabled: boolean };
+        iconBarOpen: boolean;
+      };
+      const header = children.find(
+        (item) => isValidElement<Header>(item) && item.props.splitAction,
+      );
+      if (!isValidElement<Header>(header)) throw new Error("Missing tab strip");
+      expect(header.props.splitAction.disabled).toBe(false);
+      expect(header.props.iconBarOpen).toBe(true);
+      if (pair) {
+        const area = children.at(-1);
+        if (!isValidElement<{ style: { gridTemplateRows: string } }>(area))
+          throw new Error("Missing workspace");
+        expect(area.props.style.gridTemplateRows).toContain("35fr");
+        expect(area.props.style.gridTemplateRows).toContain("65fr");
+      }
+      return null;
+    }
+    try {
+      renderToStaticMarkup(createElement(Window));
+    } finally {
+      effects.length = 0;
+    }
+  }
 });
 
 test("only background presses on game rows bypass pane activation and editor blur", () => {

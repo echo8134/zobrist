@@ -231,6 +231,7 @@
   height: var(--analysis-subtitle-size);
 }
 
+.games tr[aria-selected="true"],
 .games tr:focus-within {
   background: var(--top-bar-background-color);
 }

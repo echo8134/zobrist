@@ -13,9 +13,20 @@ import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
-import { choose, expectTiles, tile, viewEntries } from "./tiles";
+import { expectTiles, tile, viewEntries } from "./tiles";
 
 const menu = (app: WebdriverIO.Browser) => app.$('main [role="menu"]');
+async function pairBoards(app: WebdriverIO.Browser) {
+  await nativeClick(
+    app,
+    app.$('header [data-board-tab][aria-selected="false"]'),
+    "right",
+  );
+  await app
+    .$('[role="menu"][aria-label="Tab actions"]')
+    .$("aria/New split view with current tab")
+    .click();
+}
 const entries = (app: WebdriverIO.Browser) =>
   menu(app)
     .$$('[role="menuitem"], [role="menuitemcheckbox"], hr')
@@ -77,6 +88,9 @@ describe("the board menus", () => {
       await expect(menu(app).$("aria/Split view")).toBeFocused();
       nativeKey("enter");
       await expect(app.$('[aria-label="Pane divider"]')).toBeDisplayed();
+      await expect(app.$('main[aria-label="Choose a view"]')).toBeDisplayed();
+      await app.keys("Escape");
+      await pairBoards(app);
       await app.$("nav").$("aria/Events").click();
       await expect(app.$$("main:not([hidden])")).toBeElementsArrayOfSize(1);
       const events = app.$('main[data-section="Events"]:not([hidden])');
@@ -94,9 +108,7 @@ describe("the board menus", () => {
           await events.getElement(),
         ),
       ).toEqual([0, 0, 0, 0]);
-      await app
-        .$('header [role="tablist"] > :last-child [data-board-tab]')
-        .click();
+      await app.$('header [data-half="right"] [data-board-tab]').click();
       await expect(app.$('[aria-label="Pane divider"]')).toBeDisplayed();
 
       const left = app.$('main[aria-label="Left pane"]');
@@ -105,9 +117,7 @@ describe("the board menus", () => {
       await expect(left.$(current)).toHaveText("e4");
       await expect(right.$(current)).toHaveText("d4");
       await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(2);
-      await expect(
-        app.$$('main section[aria-label="Database"]'),
-      ).toBeElementsArrayOfSize(2);
+      await expect(app.$('main section[aria-label="Database"]')).not.toExist();
       await expect(app.$('main section[aria-label="Engine"]')).not.toExist();
 
       await app.keys("ArrowLeft");
@@ -133,7 +143,7 @@ describe("the board menus", () => {
       await left.$('[role="menu"]').$("aria/Single view").click();
       await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(1);
       await expect(app.$(current)).toHaveText("e4");
-      await choose("Layout", "Split view", app);
+      await pairBoards(app);
       await expect(left).toHaveAttribute("data-focused", "true");
       await right.$("button=Layout").click();
       await right.$('[role="menu"]').$("aria/Single view").click();
@@ -150,10 +160,13 @@ describe("the board menus", () => {
     "adds and closes tiles only on the selected half of a split",
     async (app) => {
       await app.$("header").$("aria/New board").click();
-      await choose("Layout", "Split view", app);
+      await pairBoards(app);
       const left = app.$('main[aria-label="Left pane"]');
       const right = app.$('main[aria-label="Right pane"]');
       for (const board of [left, right]) {
+        await expect(board.$('section[aria-label="Database"]')).not.toExist();
+        await board.$("button=Layout").click();
+        await board.$('[role="menu"]').$("aria/Compare below board").click();
         await expect(board.$('section[aria-label="Database"]')).toBeDisplayed();
         await expect(board.$('button[aria-label="Add tile"]')).not.toExist();
         await expect(board.$("button=View")).toBeDisplayed();
@@ -176,7 +189,7 @@ describe("the board menus", () => {
       await right.$("button=Layout").click();
       await right.$('[role="menu"]').$("aria/Single view").click();
       await expect(app.$$("main:not([hidden])")).toBeElementsArrayOfSize(1);
-      await choose("Layout", "Split view", app);
+      await pairBoards(app);
       await expect(left.$('section[aria-label="Database 2"]')).toBeDisplayed();
       await expect(left.$('section[aria-label="Comments"]')).not.toExist();
       await expect(

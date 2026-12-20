@@ -85,6 +85,7 @@ type Props = {
   onOpen: (number: number, background?: boolean) => void;
   onDelete: ((row: GameRow) => void) | undefined;
   deleting: boolean;
+  selectBeforeOpen?: boolean;
 };
 
 export function GameList({
@@ -94,6 +95,7 @@ export function GameList({
   onOpen,
   onDelete,
   deleting,
+  selectBeforeOpen = false,
 }: Props) {
   const { search, result, sort, descending } = query;
   const matches = useMemo(
@@ -237,6 +239,7 @@ export function GameList({
             </tr>
           </thead>
           <GameRows
+            selectBeforeOpen={selectBeforeOpen}
             rows={visible}
             open={onOpen}
             renderEvent={(row) => (

@@ -11,6 +11,11 @@
   font-weight: var(--heading-weight);
 }
 
+.back {
+  float: left;
+  margin-right: var(--analysis-label-gap);
+}
+
 .area[data-files] {
   padding: 0;
 }

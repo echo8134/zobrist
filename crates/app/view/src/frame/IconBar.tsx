@@ -35,7 +35,7 @@ const pages: readonly { page: PageName; icon: LucideIcon }[] = [
   { page: "Settings", icon: Settings },
 ];
 
-/** The icon and the name that a page has in the icon bar and on its tab. */
+/** The sidebar entry also supplies the title of a page tab. */
 export function pageEntry(shown: PageName) {
   const entry = pages.find(({ page }) => page === shown) ?? home;
   return { ...entry, name: label(entry.page) };

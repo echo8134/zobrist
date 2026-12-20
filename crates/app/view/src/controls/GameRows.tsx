@@ -28,7 +28,7 @@ export function opensGameInBackground({
   const row = target.closest("[data-game-line]");
   if (!row) return false;
   if (button === 1) return true;
-  // Ctrl/Cmd selects database rows but opens PGN games in the background.
+  // Standalone collections reserve Ctrl/Cmd for multiple selection.
   if (row.getAttribute("data-game-line") !== "open") return false;
   const control = target.closest("button");
   return !control || control === row || control.hasAttribute("data-open-game");
@@ -63,6 +63,7 @@ type Props = {
   renderEvent?: (row: GameRow) => ReactNode;
   extraColumns?: readonly ("eco" | "whiteElo" | "blackElo")[];
   inactive?: boolean;
+  selectBeforeOpen?: boolean;
   open: (number: number, background?: boolean) => void;
   browse?:
     | {
@@ -84,6 +85,7 @@ export function GameLine({
   row?:
     | {
         selected: boolean;
+        inPane?: boolean;
         select: (event: Modifiers) => void;
         copy?: () => void;
         preview?: () => void;
@@ -102,10 +104,11 @@ export function GameLine({
     <>
       <Element
         {...(button && { type: "button" as const, ...button })}
-        data-game-line={row ? "select" : "open"}
+        data-game-line={row && !row.inPane ? "select" : "open"}
         aria-selected={row?.selected}
         onClick={(event) => {
-          if (row) row.select(event);
+          if (row?.inPane && (event.ctrlKey || event.metaKey)) open(true);
+          else if (row) row.select(event);
           else open(event.ctrlKey || event.metaKey);
         }}
         onDoubleClick={(event) => {
@@ -147,7 +150,7 @@ export function GameLine({
               ? [{ name: "Preview game", disabled: false, run: row.preview }]
               : []),
             {
-              name: "Open in new tab",
+              name: row?.inPane ? "Open game" : "Open in new tab",
               disabled: false,
               run: () => open(false),
             },
@@ -190,10 +193,16 @@ export function GameRows({
   extraColumns,
   inactive,
   browse,
+  selectBeforeOpen,
 }: Props) {
-  const selection = browse?.selection;
+  const [picked, pick] = useState<GameSelection>();
+  const single = selectBeforeOpen && !browse;
+  const selection = single ? picked : browse?.selection;
   const focused = useRef<HTMLButtonElement>(null);
-  const current = selection?.current ?? selection?.anchor ?? rows[0]?.number;
+  const selected = selection?.current ?? selection?.anchor;
+  const current = rows.some((row) => row.number === selected)
+    ? selected
+    : rows[0]?.number;
   useLayoutEffect(() => {
     if (!selection || !focused.current) return;
     focused.current.focus({ preventScroll: true });
@@ -206,38 +215,61 @@ export function GameRows({
           key={row.number}
           open={(background) => open(row.number, background)}
           row={
-            browse && {
-              selected: selection?.numbers.has(row.number) ?? false,
-              select: (event) =>
-                browse.select(selectGames(rows, selection, row.number, event)),
-              copy: () => browse.copy(row.number),
-              preview: () => {
-                browse.select(selectGames(rows, selection, row.number, {}));
-                browse.showPreview?.();
-              },
-            }
+            single
+              ? {
+                  inPane: true,
+                  selected: picked?.current === row.number,
+                  select: () =>
+                    pick(selectGames(rows, undefined, row.number, {})),
+                }
+              : browse && {
+                  inPane: !!selectBeforeOpen,
+                  selected: selection?.numbers.has(row.number) ?? false,
+                  select: (event) =>
+                    browse.select(
+                      selectGames(rows, selection, row.number, event),
+                    ),
+                  copy: () => browse.copy(row.number),
+                  preview: () => {
+                    browse.select(selectGames(rows, selection, row.number, {}));
+                    browse.showPreview?.();
+                  },
+                }
           }
         >
           <td>
             <button
               type="button"
-              data-open-game={browse ? undefined : ""}
+              data-open-game={browse && !selectBeforeOpen ? undefined : ""}
               aria-label={`${browse ? "Preview" : "Open"} game ${row.number}`}
-              ref={browse && current === row.number ? focused : undefined}
-              tabIndex={browse ? (current === row.number ? 0 : -1) : undefined}
+              ref={
+                (single || browse) && current === row.number
+                  ? focused
+                  : undefined
+              }
+              tabIndex={
+                single || browse ? (current === row.number ? 0 : -1) : undefined
+              }
               onKeyDown={(event) => {
-                if (!browse || event.altKey) return;
+                if ((!browse && !single) || event.altKey) return;
                 const key = event.key;
                 if (key === "Enter") {
-                  if (!event.repeat) open(row.number);
+                  if (!event.repeat)
+                    open(
+                      row.number,
+                      !!selectBeforeOpen && (event.ctrlKey || event.metaKey),
+                    );
                 } else if (
+                  browse &&
                   (event.ctrlKey || event.metaKey) &&
                   key.toLowerCase() === "c"
                 ) {
                   browse.copy(row.number);
                 } else if (key === "ArrowUp" || key === "ArrowDown") {
                   const next = rows[index + (key === "ArrowUp" ? -1 : 1)];
-                  if (next)
+                  if (next && single)
+                    pick(selectGames(rows, undefined, next.number, {}));
+                  else if (next && browse)
                     browse.select(
                       selectGames(rows, selection, next.number, {
                         shiftKey: event.shiftKey,

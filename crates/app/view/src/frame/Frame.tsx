@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import {
   type PointerEvent,
   useCallback,
@@ -12,12 +13,13 @@ import {
   activePair,
   apply,
   type Change,
+  canGoBack,
   closeOrAsk,
   closeTab,
+  documentKey,
   focusOf,
   openTab,
   pairOf,
-  partnerOf,
   type Shown,
   sameTab,
   stripOf,
@@ -41,6 +43,8 @@ import { answersOnTheirWay, ask } from "../ipc";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type Listed, PageArea } from "./PageArea";
+import { usePaneChanges } from "./PaneChanges";
+import { SplitPicker } from "./SplitPicker";
 import { copyTiles, useTiles } from "./TileLayer";
 import { type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
@@ -57,6 +61,7 @@ const {
   waiting: waitingLine,
   problem: problemLine,
   workspaceArea,
+  closePane,
   divider,
   target,
 } = styles;
@@ -88,17 +93,21 @@ function BoardWorkspace({
   side,
   focused,
   splitAction,
+  onBack,
+  afterSave,
   onCompare,
 }: {
   tab: Tab;
   boards: Boards;
   workspace: Workspace;
-  side: "left" | "right" | undefined;
+  side: "left" | "right" | "top" | "bottom" | undefined;
+  onBack: (() => void) | undefined;
+  afterSave: (() => void) | undefined;
   focused: boolean;
   splitAction: MenuAction;
   onCompare: () => void;
 }) {
-  const compare = side !== undefined || workspace.compare;
+  const compare = workspace.compare;
   const app = useMemo<App>(
     () => ({
       ...boards.app,
@@ -120,9 +129,10 @@ function BoardWorkspace({
     <BoardIdentity value={workspace}>
       <BoardPage
         tab={tab}
-        boards={{ ...boards, app }}
+        boards={{ ...boards, app, afterSave }}
         side={side}
         focused={focused}
+        onBack={onBack}
         tiles={{
           ...tiles,
           layout: [splitAction, { separator: "tiles" }, ...tiles.layout],
@@ -146,7 +156,6 @@ export function Frame() {
     discard: () => void;
   }>();
   const [iconBarOpen, setIconBarOpen] = useState(true);
-  const [splitIcons, setSplitIcons] = useState(false);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -174,6 +183,15 @@ export function Frame() {
           workspaces.set(game, newWorkspace(false));
       } else if (next.type === "closeTab") {
         workspaces.delete(next.game);
+      } else if (
+        next.type === "placePage" ||
+        next.type === "placeTab" ||
+        next.type === "backInTab"
+      ) {
+        for (const game of workspaces.keys()) {
+          if (!newest.current.tabs.some((tab) => tab.game === game))
+            workspaces.delete(game);
+        }
       } else if (next.type === "openTab" && !workspaces.has(next.game)) {
         const origin = tabOrigin(before, next);
         const previous =
@@ -194,8 +212,8 @@ export function Frame() {
       const open = newest.current.pages ?? [];
       for (const id of visited.keys())
         if (!open.some((tab) => tab.id === id)) visited.delete(id);
-      for (const { id, page } of open)
-        visited.set(id, (visited.get(id) ?? new Set()).add(page));
+      for (const { id, page, picker } of open)
+        if (!picker) visited.set(id, (visited.get(id) ?? new Set()).add(page));
       setShown(newest.current);
       session.changed(before, next);
     },
@@ -266,18 +284,19 @@ export function Frame() {
                     );
                 },
                 renameDocument: (path: string, title: string) => {
-                  const tab = newest.current.documents?.find(
-                    (item) => item.path === path,
-                  );
-                  if (tab && title !== tab.title)
-                    change({
-                      type: "openDocument",
-                      document: { ...tab, title },
-                      background: true,
-                    });
+                  for (const tab of newest.current.documents ?? [])
+                    if (tab.path === path && tab.title !== title)
+                      change({
+                        type: "openDocument",
+                        document: { ...tab, title },
+                        background: true,
+                      });
                 },
-                closeDocument: (path: string) =>
-                  change({ type: "closeDocument", path }),
+                closeDocument: (path: string) => {
+                  for (const tab of newest.current.documents ?? [])
+                    if (tab.path === path)
+                      change({ type: "closeDocument", path: documentKey(tab) });
+                },
               },
             },
           ]
@@ -313,6 +332,7 @@ export function Frame() {
     }),
     [change, app, hasDraft],
   );
+  const { edit, prompt, afterSave } = usePaneChanges(newest, boards, hasDraft);
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
     if (restoring.current !== undefined) return;
@@ -452,6 +472,24 @@ export function Frame() {
   useLayoutEffect(() => {
     function closeActive(event: KeyboardEvent) {
       if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !document.querySelector("dialog[open], [role=menu], :popover-open")
+      ) {
+        const state = newest.current;
+        const active = activePair(state);
+        const picker = state.pages?.find(
+          (tab) =>
+            tab.picker && active && pairOf(state, { page: tab.id }) === active,
+        );
+        if (picker) {
+          event.preventDefault();
+          requestClose({ page: picker.id });
+        }
+        return;
+      }
+      if (
         event.defaultPrevented ||
         event.altKey ||
         event.shiftKey ||
@@ -502,6 +540,15 @@ export function Frame() {
   const focus = focusOf(shown);
   const pair = activePair(shown);
   const share = pair?.share ?? 50;
+  const stacked = !!pair?.stacked;
+  const sides = stacked
+    ? (["top", "bottom"] as const)
+    : (["left", "right"] as const);
+  const tracks = pair
+    ? `minmax(0, ${share}fr) var(--analysis-label-gap) minmax(0, ${100 - share}fr)`
+    : undefined;
+  const backFor = (key: TabKey) =>
+    canGoBack(shown, key) ? () => edit({ type: "backInTab", key }) : undefined;
   const panes = pair ? [pair.left, pair.right] : focus ? [focus] : [];
   /** Where a tab shows: in view or not, and in a pair its column and how a press gives it the focus. */
   const paneOf = (key: TabKey, activate: Change) => {
@@ -510,6 +557,9 @@ export function Frame() {
     return {
       active: place >= 0,
       column,
+      stacked,
+      tabKey: pairOf(shown, key) || canGoBack(shown, key) ? key : undefined,
+      onBack: backFor(key),
       onActivate:
         column && !sameTab(focus, key) ? () => change(activate) : undefined,
     } as const;
@@ -523,7 +573,7 @@ export function Frame() {
   const filesTab = pageTabs.find((tab) => tab.id === shown.startPage);
   const splitAction: MenuAction = {
     name: pair ? "Single view" : "Split view",
-    disabled: !focus || (!pair && !partnerOf(shown, focus)),
+    disabled: false,
     run: () => change({ type: "toggleSplit" }),
   };
   const order = stripOf(shown).flatMap((entry) =>
@@ -541,12 +591,32 @@ export function Frame() {
       clientY <= bounds.bottom
     ) {
       target = {
-        side: clientX < bounds.left + (bounds.width * share) / 100 ? 0 : 1,
+        side: stacked
+          ? clientY < bounds.top + (bounds.height * share) / 100
+            ? 0
+            : 1
+          : clientX < bounds.left + (bounds.width * share) / 100
+            ? 0
+            : 1,
       };
     } else {
-      const tab = document
-        .elementFromPoint(clientX, clientY)
-        ?.closest<HTMLElement>("[data-strip-tab]");
+      const pointed = document.elementFromPoint(clientX, clientY);
+      const tab = pointed?.closest<HTMLElement>("[data-strip-tab]");
+      if (
+        !tab &&
+        dragged.type === "placePage" &&
+        pointed?.closest("[data-new-tab-target]")
+      ) {
+        const placed: Change = {
+          type: "openPage",
+          page: dragged.page,
+          foreground: true,
+        };
+        return {
+          target: { newTab: true, side: 0 } satisfies DropTarget,
+          placed,
+        };
+      }
       const place = tab?.getAttribute("data-strip-tab");
       const beside = order[Number(place)];
       if (tab && (beside || (!focus && place === "start"))) {
@@ -567,17 +637,20 @@ export function Frame() {
   const dropOn = (dragged: Dragged, event: PointerEvent) => {
     const found = dropAt(dragged, event);
     setDrop(undefined);
-    if (found) change(found.placed);
+    if (found) edit(found.placed);
   };
   const cancelDrag = () => setDrop(undefined);
   // A drop on a tab of the strip that is not in view changes no pane here.
   const dropInView =
-    drop && (!drop.beside || panes.some((pane) => sameTab(pane, drop.beside)));
+    drop &&
+    !drop.newTab &&
+    (!drop.beside || panes.some((pane) => sameTab(pane, drop.beside)));
   const resize = (position: number) =>
     pair && change({ type: "resizePair", key: pair.left, share: position });
 
   return (
     <div className={frame}>
+      {prompt}
       {draftQuestion && (
         <dialog
           className={waitingLine}
@@ -637,13 +710,11 @@ export function Frame() {
       )}
       <TopBar
         shown={shown}
-        iconBarOpen={pair ? splitIcons : iconBarOpen}
-        onToggleIconBar={() =>
-          pair ? setSplitIcons(!splitIcons) : setIconBarOpen(!iconBarOpen)
-        }
+        iconBarOpen={iconBarOpen}
+        onToggleIconBar={() => setIconBarOpen(!iconBarOpen)}
         splitAction={splitAction}
         dropTarget={drop}
-        change={change}
+        change={edit}
         onClose={requestClose}
         onDragTab={(key, event) => dragOver({ type: "placeTab", key }, event)}
         onDropTab={(key, event) => dropOn({ type: "placeTab", key }, event)}
@@ -659,9 +730,22 @@ export function Frame() {
         }}
       />
       <IconBar
-        open={pair ? splitIcons : iconBarOpen}
-        currentPage={shownTab === undefined ? page : undefined}
-        onChoose={(chosen) => change({ type: "showPage", page: chosen })}
+        open={iconBarOpen}
+        currentPage={
+          shownTab === undefined &&
+          !pageTabs.some((tab) => tab.picker && tab.id === shown.shownPage)
+            ? page
+            : undefined
+        }
+        onChoose={(chosen) => {
+          const picker = pageTabs.find(
+            (tab) =>
+              tab.picker && pair && pairOf(shown, { page: tab.id }) === pair,
+          );
+          if (picker)
+            change({ type: "choosePage", id: picker.id, page: chosen });
+          else change({ type: "showPage", page: chosen });
+        }}
         onOpen={(chosen) => change({ type: "openPage", page: chosen })}
         onDrag={(dragged, event) =>
           dragOver({ type: "placePage", page: dragged }, event)
@@ -682,9 +766,8 @@ export function Frame() {
           event.preventDefault();
         }}
         style={{
-          gridTemplateColumns: pair
-            ? `minmax(0, ${share}fr) var(--analysis-label-gap) minmax(0, ${100 - share}fr)`
-            : undefined,
+          gridTemplateColumns: stacked ? undefined : tracks,
+          gridTemplateRows: stacked ? tracks : undefined,
         }}
       >
         <AccountRevision value={accounts}>
@@ -704,6 +787,23 @@ export function Frame() {
                 { page: tab.id },
                 { type: "showPageTab", id: tab.id },
               );
+              if (tab.picker) {
+                if (!pane.column) return [];
+                return [
+                  <SplitPicker
+                    key={`picker-${tab.id}`}
+                    id={tab.id}
+                    focused={sameTab(focus, { page: tab.id })}
+                    side={sides[pane.column === 1 ? 0 : 1]}
+                    change={change}
+                    isOpen={() =>
+                      !!newest.current.pages?.some(
+                        (each) => each.id === tab.id && each.picker,
+                      )
+                    }
+                  />,
+                ];
+              }
               return [...(visited.get(tab.id) ?? [tab.page])].map(
                 (each) =>
                   (each !== "Home" || tab !== filesTab) && (
@@ -718,10 +818,10 @@ export function Frame() {
             })}
             {documents.map((document) => (
               <PageArea
-                key={document.path}
+                key={documentKey(document)}
                 {...listProps}
                 {...paneOf(
-                  { document: document.path },
+                  { document: documentKey(document) },
                   { type: "openDocument", document },
                 )}
                 documentPath={document.path}
@@ -741,7 +841,9 @@ export function Frame() {
                 key={pane.board}
                 tab={board}
                 workspace={workspace}
-                side={pair ? (index === 0 ? "left" : "right") : undefined}
+                side={pair ? sides[index] : undefined}
+                onBack={backFor(pane)}
+                afterSave={afterSave(board.game)}
                 focused={pane.board === shownTab}
                 boards={boards}
                 splitAction={splitAction}
@@ -750,6 +852,21 @@ export function Frame() {
             )
           );
         })}
+        {pair &&
+          panes.map((pane, index) => (
+            <button
+              type="button"
+              className={closePane}
+              key={sides[index]}
+              data-corner={sides[index]}
+              aria-label={`Close ${sides[index]} view`}
+              title={`Close ${sides[index]} view`}
+              onPointerDown={rememberFocus}
+              onClick={() => requestClose(pane)}
+            >
+              <X aria-hidden="true" />
+            </button>
+          ))}
         {pair && (
           <input
             type="range"
@@ -758,7 +875,8 @@ export function Frame() {
             value={share}
             className={divider}
             aria-label="Pane divider"
-            aria-valuetext={`Left pane ${Math.round(share)}%`}
+            aria-orientation={stacked ? "vertical" : "horizontal"}
+            aria-valuetext={`${stacked ? "Top" : "Left"} pane ${Math.round(share)}%`}
             title="Drag to resize. Double-click to even out."
             onChange={(event) => resize(event.currentTarget.valueAsNumber)}
             onPointerDown={(event) => {
@@ -771,7 +889,11 @@ export function Frame() {
                 return;
               const bounds = surface.current?.getBoundingClientRect();
               if (bounds)
-                resize((100 * (event.clientX - bounds.left)) / bounds.width);
+                resize(
+                  stacked
+                    ? (100 * (event.clientY - bounds.top)) / bounds.height
+                    : (100 * (event.clientX - bounds.left)) / bounds.width,
+                );
             }}
             onDoubleClick={() => resize(50)}
           />
@@ -779,12 +901,25 @@ export function Frame() {
         {drop && dropInView && (
           <div
             className={target}
-            style={{
-              left: drop.side === 0 ? 0 : `${share}%`,
-              right: drop.side === 1 ? 0 : `${100 - share}%`,
-            }}
+            style={
+              stacked
+                ? {
+                    top: drop.side === 0 ? 0 : `${share}%`,
+                    bottom: drop.side === 1 ? 0 : `${100 - share}%`,
+                    left: 0,
+                    right: 0,
+                  }
+                : {
+                    left: drop.side === 0 ? 0 : `${share}%`,
+                    right: drop.side === 1 ? 0 : `${100 - share}%`,
+                  }
+            }
           >
-            {drop.side === 0 ? "Place on left" : "Place on right"}
+            {pair
+              ? `Replace ${sides[drop.side]} view`
+              : drop.side === 0
+                ? "Place on left"
+                : "Place on right"}
           </div>
         )}
       </div>

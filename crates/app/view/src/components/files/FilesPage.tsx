@@ -14,6 +14,7 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -55,6 +56,7 @@ type Selection =
   | { kind: "File"; file: PgnFile };
 
 type Document = {
+  views: number;
   entry: CollectionEntry;
   selection: Selection;
   request: number;
@@ -63,13 +65,13 @@ type Document = {
 
 type Kept = {
   fileCollection: FileCollection | null;
-  expanded: Map<string, CollectionEntry[]>;
+  folderEntries: Map<string, CollectionEntry[]>;
   selectionError: string | null;
 };
 
 let kept: Kept = {
   fileCollection: null,
-  expanded: new Map(),
+  folderEntries: new Map(),
   selectionError: null,
 };
 const documents = new Map<string, Document>();
@@ -150,6 +152,7 @@ function openDocument(
       selection: { kind: "Opening" },
       request: 0,
       register: false,
+      views: 0,
     };
     documents.set(entry.path, tab);
   }
@@ -160,7 +163,9 @@ function openDocument(
 
 function showFolder(tab: Document, children: CollectionEntry[]) {
   tab.selection = { kind: "Folder", children };
-  keep({ expanded: new Map(kept.expanded).set(tab.entry.path, children) });
+  keep({
+    folderEntries: new Map(kept.folderEntries).set(tab.entry.path, children),
+  });
 }
 
 async function readDocument(tab: Document, listed = false) {
@@ -263,6 +268,7 @@ export async function openPgnPath(
   input: "Folder" | "New" | DroppedPaths,
   app: PageApp,
   folder: string | null = null,
+  onFolder?: (path: string) => void,
 ) {
   const stillHere = app.followSelection();
   try {
@@ -288,6 +294,7 @@ export async function openPgnPath(
     tab.register = false;
     if (answer.type === "Folder") {
       showFolder(tab, answer.children);
+      onFolder?.(answer.entry.path);
     } else {
       if (input !== "New") fileWasOpened();
       tab.selection = { kind: "File", file: answer.file };
@@ -353,6 +360,8 @@ type CollectionProps = {
   search: string;
   order: string;
   folder?: boolean;
+  expanded?: Map<string, CollectionEntry[]>;
+  onExpand?: (path: string, open: boolean) => void;
 };
 
 function Collection({
@@ -361,9 +370,13 @@ function Collection({
   search,
   order,
   folder = false,
+  expanded = new Map<string, CollectionEntry[]>(),
+  onExpand,
 }: CollectionProps) {
-  const snapshot = () => kept.expanded;
-  const expanded = useSyncExternalStore(subscribe, snapshot, snapshot);
+  function open(entry: CollectionEntry, background = false) {
+    if (entry.kind === "Folder") onExpand?.(entry.path, true);
+    void openListed(entry, app, background);
+  }
   const entries = (items: CollectionEntry[], nested = false): ReactNode => {
     const visible =
       folder || nested
@@ -392,11 +405,7 @@ function Collection({
                     className={collapse}
                     type="button"
                     aria-label={`Collapse ${entry.name}`}
-                    onClick={() => {
-                      const next = new Map(expanded);
-                      next.delete(entry.path);
-                      keep({ expanded: next });
-                    }}
+                    onClick={() => onExpand?.(entry.path, false)}
                   >
                     <ChevronDown aria-hidden="true" />
                   </button>
@@ -405,12 +414,12 @@ function Collection({
                   className={entryButton}
                   type="button"
                   title={entry.path}
-                  onClick={() => void openListed(entry, app)}
+                  onClick={() => open(entry)}
                   onMouseDown={(event) => {
                     if (event.button === 1) event.preventDefault();
                   }}
                   onAuxClick={(event) => {
-                    if (event.button === 1) void openListed(entry, app, true);
+                    if (event.button === 1) open(entry, true);
                   }}
                 >
                   <Icon aria-hidden="true" />
@@ -462,11 +471,22 @@ export function FilesPage({
 }: PageProps & FileOptions) {
   const [order, setOrder] = useState("");
   const snapshot = () => kept;
-  const { fileCollection, selectionError, expanded } = useSyncExternalStore(
-    subscribe,
-    snapshot,
-    snapshot,
-  );
+  const { fileCollection, selectionError, folderEntries } =
+    useSyncExternalStore(subscribe, snapshot, snapshot);
+  const [opened, setOpened] = useState(() => new Set<string>());
+  function expand(path: string, open: boolean) {
+    setOpened((before) => {
+      const next = new Set(before);
+      if (open) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }
+  const expanded = new Map<string, CollectionEntry[]>();
+  for (const path of opened) {
+    const children = folderEntries.get(path);
+    if (children) expanded.set(path, children);
+  }
   const [recovering, setRecovering] = useState(false);
   useEffect(() => {
     if (active) void loadCollection();
@@ -535,6 +555,8 @@ export function FilesPage({
       >
         <Collection
           items={folders}
+          expanded={expanded}
+          onExpand={expand}
           app={app}
           search={fileFilter}
           order={order}
@@ -544,7 +566,8 @@ export function FilesPage({
   );
   return renderFiles
     ? renderFiles({
-        open: () => void openPgnPath("Folder", app),
+        open: () =>
+          void openPgnPath("Folder", app, null, (path) => expand(path, true)),
         create: () => void openPgnPath("New", app),
         busy: recovering || fileCollection === null,
         ready: fileCollection?.type === "Ready" && !selectionError,
@@ -563,9 +586,11 @@ export function PgnDocument({
   app,
   active = true,
   documentPath: path,
-}: PageProps & { documentPath: string }) {
+  selectBeforeOpen = false,
+}: PageProps & { documentPath: string; selectBeforeOpen?: boolean }) {
   const tab = documents.get(path);
   const snapshot = () => tab?.selection;
+  const foreground = useRef(0);
   const selected = useSyncExternalStore(subscribe, snapshot, snapshot);
   const [gameView, setGameView] = useState(firstView);
   const [search, setSearch] = useState("");
@@ -578,7 +603,9 @@ export function PgnDocument({
   useLayoutEffect(() => {
     if (!tab) return;
     documents.set(path, tab);
+    tab.views++;
     return () => {
+      if (--tab.views > 0) return;
       documents.delete(path);
       if (lastDocument === tab) lastDocument = undefined;
     };
@@ -597,8 +624,22 @@ export function PgnDocument({
       : null);
   const open = async (number: number, background?: boolean) => {
     setMessage(undefined);
+    const request = background ? undefined : ++foreground.current;
     try {
-      if (!(await openGame(path, number, app.openOnBoard, background)))
+      if (
+        !(await openGame(
+          path,
+          number,
+          (opened) => {
+            app.openOnBoard(
+              request !== undefined && request !== foreground.current
+                ? { ...opened, background: true }
+                : opened,
+            );
+          },
+          background,
+        ))
+      )
         await readFileAgain(path);
     } catch (error) {
       setMessage(errorText(error));
@@ -746,6 +787,7 @@ export function PgnDocument({
             </p>
           )}
           <GameList
+            selectBeforeOpen={selectBeforeOpen}
             rows={file.rows}
             query={gameView}
             onChange={setGameView}

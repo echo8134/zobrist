@@ -1,18 +1,28 @@
-import { ChevronRight, Link2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Link2, X } from "lucide-react";
 import {
   Suspense,
   use,
   useActionState,
+  useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { BoardSettingsForm } from "../board/BoardSettings";
 import { openSetup } from "../board/positionSetup";
-import { type Change, openTab, type Tab, tabName } from "../board/tabs";
+import {
+  type Change,
+  openTab,
+  type Tab,
+  type TabKey,
+  tabName,
+} from "../board/tabs";
 import type { Component, FileKind, PageApp } from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
+import { opensGameInBackground } from "../controls/GameRows";
+import { IconButton } from "../controls/IconButton";
 import { ask } from "../ipc";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
@@ -22,6 +32,7 @@ import styles from "./PageArea.module.css";
 const { overview, groups, empty, panel, dismiss } = styles;
 const {
   area,
+  back,
   heading,
   versionLine,
   gameLink,
@@ -42,7 +53,7 @@ function VersionLine() {
 
 /** A component with a page, and the handle that the frame made for it. */
 export type Listed = {
-  component: Extract<Component, { page: object }>;
+  component: Extract<Component, { page: object }> & { name: PageName };
   app: PageApp;
 };
 
@@ -51,6 +62,9 @@ type Props = {
   onAccountChange?: () => void;
   active?: boolean;
   column?: 1 | 3 | undefined;
+  stacked?: boolean;
+  tabKey?: TabKey | undefined;
+  onBack?: (() => void) | undefined;
   onActivate?: (() => void) | undefined;
   documentPath?: string;
   tabs: readonly Tab[];
@@ -360,14 +374,74 @@ function RecentBoards({
 export function PageArea({
   page,
   onAccountChange,
-  change,
-  pages,
+  change: dispatch,
+  pages: available,
   tabs,
   active = true,
   column,
+  stacked,
+  tabKey,
+  onBack,
   onActivate,
   documentPath,
 }: Props) {
+  const side =
+    column &&
+    (stacked
+      ? column === 1
+        ? "top"
+        : "bottom"
+      : column === 1
+        ? "left"
+        : "right");
+  const pageId = tabKey && "page" in tabKey ? tabKey.page : undefined;
+  const listId = tabKey && "document" in tabKey ? tabKey.document : undefined;
+  const target = useMemo(
+    () =>
+      pageId !== undefined
+        ? { page: pageId }
+        : listId !== undefined
+          ? { document: listId }
+          : undefined,
+    [pageId, listId],
+  );
+  const change = useCallback(
+    (action: Change) =>
+      dispatch(
+        target && (action.type === "openTab" || action.type === "openDocument")
+          ? { ...action, target }
+          : action,
+      ),
+    [dispatch, target],
+  );
+  const pages = useMemo(() => {
+    if (!target) return available;
+    const localPages = available.map(
+      ({ component, app }): Listed => ({
+        component,
+        app: {
+          ...app,
+          tell: (notice, detail) => {
+            // The collection picker can hand a PGN to Files after the original click.
+            if (notice === "openPgn" && detail && "path" in detail) {
+              for (const local of localPages)
+                local.component.page.openPgn?.(detail.path, local.app);
+              return;
+            }
+            app.tell(notice, detail);
+          },
+          openDocument: (path, title, background = false) =>
+            change({
+              type: "openDocument",
+              document: { path, title, page: component.name },
+              background,
+            }),
+          openOnBoard: (opened) => change({ type: "openTab", ...opened }),
+        },
+      }),
+    );
+    return localPages;
+  }, [available, change, target]);
   const library = page === "Home";
   const repertoire = page === "Opening repertoire";
   const shown = pages.find(
@@ -381,13 +455,20 @@ export function PageArea({
       data-section={documentPath ? undefined : page}
       data-files={library || undefined}
       hidden={!active}
-      aria-label={column && (column === 1 ? "Left pane" : "Right pane")}
-      data-pane={column && (column === 1 ? "left" : "right")}
-      style={{ gridColumn: column }}
+      aria-label={side && `${side[0]?.toUpperCase()}${side.slice(1)} pane`}
+      data-pane={side}
       onPointerDownCapture={onActivate}
+      onClickCapture={(event) => {
+        if (onActivate && !opensGameInBackground(event)) onActivate();
+      }}
       onFocusCapture={onActivate}
       data-focused={column && !onActivate ? "true" : undefined}
     >
+      {onBack && (
+        <div className={back}>
+          <IconButton name="Back" icon={ArrowLeft} onClick={onBack} />
+        </div>
+      )}
       {!documentPath && <h1 className={heading}>{library ? "Files" : page}</h1>}
       {library ? (
         <FilesOverview
@@ -445,6 +526,7 @@ export function PageArea({
               : shown.app
           }
           active={active && (!documentPath || !onActivate)}
+          selectBeforeOpen={!!tabKey}
           {...(documentPath ? { documentPath } : {})}
         />
       ) : (

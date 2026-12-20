@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   ArrowUpDown,
   BookOpen,
   ChevronLeft,
@@ -170,6 +171,7 @@ export type Boards = {
   protectCopy: (game: number) => boolean;
   /** The PGN file that takes a game without a file. */
   saveTarget: () => string | undefined;
+  afterSave?: (() => void) | undefined;
   /** The handle that every face beside the board gets. */
   app: App;
 };
@@ -222,12 +224,14 @@ export function BoardPage({
   tiles,
   side,
   focused,
+  onBack,
 }: {
   tab: Tab;
   boards: Boards;
   faces: Faces;
   tiles: Tiles;
-  side: "left" | "right" | undefined;
+  side: "left" | "right" | "top" | "bottom" | undefined;
+  onBack?: (() => void) | undefined;
   focused: boolean;
 }) {
   const { change, now, app } = boards;
@@ -328,6 +332,7 @@ export function BoardPage({
     if (await save(tab.game, tool, destination, now, change, fields)) {
       if (tool === "ConfirmDatabase" && destination) {
         app.tell("databaseWritten", { path: destination });
+        boards.afterSave?.();
         return;
       }
       const path = now(tab.game)?.picture.file?.path;
@@ -336,6 +341,7 @@ export function BoardPage({
           path,
           ...(picked && destination && { picked: destination }),
         });
+      if (tool === "ConfirmSave") boards.afterSave?.();
     }
   };
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -645,7 +651,7 @@ export function BoardPage({
         className={panel ? area : tiled}
         data-game={tab.game}
         tabIndex={-1}
-        aria-label={side && (side === "left" ? "Left pane" : "Right pane")}
+        aria-label={side && `${side[0]?.toUpperCase()}${side.slice(1)} pane`}
         data-pane={side}
         data-focused={side && focused ? "true" : undefined}
         onPointerDownCapture={focus}
@@ -655,7 +661,20 @@ export function BoardPage({
         <BoardMenus
           menus={tools.menus}
           copied={tools.copied}
-          navigation={panel === undefined && gameNavigation}
+          navigation={
+            panel === undefined && (
+              <>
+                {onBack && (
+                  <IconButton
+                    name="Back to list"
+                    icon={ArrowLeft}
+                    onClick={onBack}
+                  />
+                )}
+                {gameNavigation}
+              </>
+            )
+          }
           engine={
             panel === undefined &&
             AnalysisTools && (

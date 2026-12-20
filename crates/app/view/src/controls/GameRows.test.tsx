@@ -37,6 +37,15 @@ test("Ctrl and Cmd toggle rows without losing independent selections", () => {
   expect([...second.numbers]).toEqual([4, 8]);
 });
 
+test("a split PGN list selects a row before opening it", () => {
+  const html = renderToStaticMarkup(
+    <GameRows rows={rows} open={vi.fn()} selectBeforeOpen />,
+  );
+  expect(html.match(/aria-selected="false"/g)).toHaveLength(4);
+  expect(html.match(/tabindex="0"/gi)).toHaveLength(1);
+  expect(html).toContain('data-game-line="open"');
+});
+
 test("only a browsing list offers row previews with a single keyboard stop", () => {
   const open = vi.fn();
   const other = renderToStaticMarkup(<GameRows rows={rows} open={open} />);

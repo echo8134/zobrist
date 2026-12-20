@@ -48,13 +48,13 @@ type Selection = { path: string } & (
   | { kind: "Failed"; message: string }
 );
 
+type Archive = {
+  source: string;
+  members: DatabaseMember[];
+  choice?: DatabaseMember;
+};
 type Kept = {
   versions: ReadonlyMap<string, number>;
-  archive: {
-    source: string;
-    members: DatabaseMember[];
-    choice?: DatabaseMember;
-  } | null;
   entries: DatabaseEntry[] | null;
   cardsLoaded: boolean;
   cards: Cards;
@@ -67,7 +67,6 @@ type Kept = {
 
 let kept: Kept = {
   versions: new Map(),
-  archive: null,
   entries: null,
   cardsLoaded: false,
   cards: {},
@@ -156,11 +155,7 @@ export function openDatabase(
 export function convertPgn(path: string, app: PageApp) {
   app.showPage();
   if (kept.activity !== "Ready") return;
-  run(() =>
-    save({ type: "ImportDatabase", source: path }, app, () =>
-      keep({ archive: null }),
-    ),
-  );
+  run(() => save({ type: "ImportDatabase", source: path }, app));
 }
 
 export async function saveCard(path: string, card: CollectionCard) {
@@ -350,7 +345,7 @@ export function DatabasesPage({
   active: boolean;
 }) {
   const state = useDatabases(active, false);
-  const { error, activity, cards, tags, message, archive } = state;
+  const { error, activity, cards, tags, message } = state;
   const entries = state.cardsLoaded ? state.entries : null;
   const { tell } = app;
   useEffect(() => {
@@ -365,9 +360,7 @@ export function DatabasesPage({
       run(() => save({ type: "ImportLichessStudy", name, id }, app)),
   });
   const [chessBase, setChessBase] = useState<Choice>();
-  function setArchive(archive: Kept["archive"]) {
-    keep({ archive });
-  }
+  const [archive, setArchive] = useState<Archive | null>(null);
 
   function compose(sources: string[], backup = false) {
     run(async () => {
@@ -664,9 +657,11 @@ async function save(request: ImportSource, app: PageApp, onStart?: () => void) {
 export function DatabaseDocument({
   path,
   app,
+  selectBeforeOpen = false,
 }: {
   path: string;
   app: PageApp;
+  selectBeforeOpen?: boolean;
 }) {
   const {
     entries,
@@ -768,6 +763,7 @@ export function DatabaseDocument({
       )}
       {"games" in selected && (
         <DatabaseGames
+          selectBeforeOpen={selectBeforeOpen}
           key={entry.path}
           path={entry.path}
           refresh={refresh}

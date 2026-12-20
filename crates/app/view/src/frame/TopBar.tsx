@@ -1,11 +1,18 @@
 import {
-  ChessPawn,
-  Database,
-  FileText,
-  Folder,
+  ArrowLeftRight,
+  ArrowUpDown,
+  Columns2,
+  type LucideIcon,
+  MessageSquareWarning,
+  MoveDiagonal,
+  PanelBottomClose,
   PanelLeft,
+  PanelLeftClose,
+  PanelRightClose,
+  PanelTopClose,
   Pin,
   Plus,
+  Rows2,
   X,
 } from "lucide-react";
 import {
@@ -20,8 +27,8 @@ import {
 } from "react";
 import {
   activePair,
-  apply,
   type Change,
+  documentKey,
   focusOf,
   type Pair,
   pairOf,
@@ -32,7 +39,12 @@ import {
   tabName,
 } from "../board/tabs";
 import { IconButton } from "../controls/IconButton";
-import { Menu, type MenuAction, type MenuPoint } from "../controls/Menu";
+import {
+  Menu,
+  type MenuAction,
+  type MenuEntries,
+  type MenuPoint,
+} from "../controls/Menu";
 import { pageEntry } from "./IconBar";
 import styles from "./TopBar.module.css";
 import { useTabDrag } from "./tabDrag";
@@ -49,18 +61,30 @@ const {
   tabButton,
   dot,
   closeButton,
-  keepButton,
   answers,
   tabLabel,
   leftHalf,
   rightHalf,
   inView,
+  splitControl,
+  newTab,
+  feedbackDialog,
 } = styles;
 
 const question = "Close without saving?";
+const openSplit = "Open in split view";
 
-/** The tab in the strip and the side of it that a dragged tab would take. */
-export type DropTarget = { beside?: TabKey; side: 0 | 1 };
+function sideName(pair: Pair, first: boolean) {
+  if (pair.stacked) return first ? "Top" : "Bottom";
+  return first ? "Left" : "Right";
+}
+
+function action(name: string, icon: LucideIcon, run: () => void): MenuAction {
+  return { name, icon, run, disabled: false };
+}
+
+/** A side of a pane or tab, or a fresh tab in the strip. */
+export type DropTarget = { beside?: TabKey; side: 0 | 1; newTab?: boolean };
 
 type Props = {
   shown: Shown;
@@ -98,6 +122,10 @@ export function TopBar({
   const { asksToClose, preview } = shown;
   const focus = focusOf(shown);
   const pairInView = activePair(shown);
+  const firstActive = sameTab(pairInView?.left, focus);
+  const splitName = pairInView ? "Manage split view" : openSplit;
+  const splitButton = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLDialogElement>(null);
   const questionId = useId();
   const selected = useRef<HTMLDivElement>(null);
   const marked: TabKey | undefined =
@@ -113,12 +141,12 @@ export function TopBar({
     asksToClose,
   ]);
   const [menu, setMenu] = useState<{
-    key: TabKey;
-    point: MenuPoint;
+    key: TabKey | undefined;
+    point?: MenuPoint;
     trigger: HTMLElement;
   }>();
   const drag = useTabDrag(onDragTab, onDropTab, onCancelDrag);
-  function gestures(key: TabKey) {
+  function gestures(key?: TabKey, pair?: Pair) {
     function openMenu(trigger: HTMLElement, point?: MenuPoint) {
       const bounds = trigger.getBoundingClientRect();
       setMenu({
@@ -128,12 +156,12 @@ export function TopBar({
       });
     }
     return {
-      ...drag(key),
+      ...(key && !pair && drag(key)),
       onMouseDown(event: MouseEvent) {
         if (event.button === 1) event.preventDefault();
       },
       onAuxClick(event: MouseEvent) {
-        if (event.button !== 1) return;
+        if (!key || event.button !== 1) return;
         event.preventDefault();
         onClose(key);
       },
@@ -201,10 +229,7 @@ export function TopBar({
       className: tabButton,
       "aria-selected": sameTab(key, focus),
       "aria-description":
-        half &&
-        (half === "left"
-          ? "Left half of a split view"
-          : "Right half of a split view"),
+        pair && `${sideName(pair, half === "left")} half of a split view`,
     } as const;
     const close = (title: string) => (
       <button
@@ -219,7 +244,7 @@ export function TopBar({
     if ("page" in key) {
       const tab = shown.pages?.find(({ id }) => id === key.page);
       if (!tab) return null;
-      const { name: title, icon: Icon } = pageEntry(tab.page);
+      const title = tab.picker ? "Open…" : pageEntry(tab.page).name;
       const replaceable = tab.id === preview;
       const keep = () => change({ type: "keepPage", id: tab.id });
       return frame(
@@ -230,44 +255,30 @@ export function TopBar({
             aria-label={title}
             title={replaceable ? `${title} · Preview` : title}
             data-preview={replaceable ? "" : undefined}
-            {...gestures(key)}
+            {...gestures(key, pair)}
             onClick={() => change({ type: "showPageTab", id: tab.id })}
             onDoubleClick={replaceable ? keep : undefined}
           >
-            <Icon aria-hidden="true" />
             <span className={tabLabel}>{title}</span>
           </button>
-          {replaceable && (
-            <button
-              type="button"
-              className={keepButton}
-              aria-label={`Keep ${title}`}
-              title="Keep this tab"
-              onClick={keep}
-            >
-              <Pin />
-            </button>
-          )}
           {close(title)}
         </>,
       );
     }
     if ("document" in key) {
       const document = shown.documents?.find(
-        ({ path }) => path === key.document,
+        (item) => documentKey(item) === key.document,
       );
       if (!document) return null;
-      const Icon = document.page === "Databases" ? Database : FileText;
       return frame(
-        `document ${document.path}`,
+        `document ${key.document}`,
         <>
           <button
             {...common}
             title={document.path}
-            {...gestures(key)}
+            {...gestures(key, pair)}
             onClick={() => change({ type: "openDocument", document })}
           >
-            <Icon aria-hidden="true" />
             <span className={tabLabel}>{document.title}</span>
           </button>
           {close(document.title)}
@@ -285,11 +296,14 @@ export function TopBar({
           {...common}
           data-board-tab=""
           aria-label={unsaved ? `${title}, not saved` : undefined}
-          title={halves.length > 1 ? `${title} · Drag to either side` : title}
-          {...(!asks && gestures(key))}
+          title={
+            !pair && halves.length > 1
+              ? `${title} · Drag to either side`
+              : title
+          }
+          {...(!asks && gestures(key, pair))}
           onClick={() => change({ type: "showTab", game: tab.game })}
         >
-          <ChessPawn aria-hidden="true" />
           {unsaved && <span className={dot} />}
           {asks ? (
             <span id={questionId}>{question}</span>
@@ -320,14 +334,77 @@ export function TopBar({
       </>,
     );
   });
-  const places = (key: TabKey, side: 0 | 1): MenuAction => {
-    const placed = { type: "placeTab", key, side } as const;
-    return {
-      name: side === 0 ? "Place on left" : "Place on right",
-      disabled: apply(shown, placed) === shown,
-      run: () => change(placed),
-    };
-  };
+  const entries: MenuEntries[number][] = [];
+  if (menu) {
+    const { key } = menu;
+    const pair = pairOf(shown, key);
+    if (key && pair) {
+      const { stacked } = pair;
+      entries.push(
+        action("Separate views", MoveDiagonal, () =>
+          change({ type: "separate", key }),
+        ),
+        { separator: "close" },
+        action(
+          stacked ? "Close top view" : "Close left view",
+          stacked ? PanelTopClose : PanelLeftClose,
+          () => onClose(pair.left),
+        ),
+        action(
+          stacked ? "Close bottom view" : "Close right view",
+          stacked ? PanelBottomClose : PanelRightClose,
+          () => onClose(pair.right),
+        ),
+        { separator: "orientation" },
+        action(
+          stacked ? "Show side by side" : "Show stacked",
+          stacked ? Columns2 : Rows2,
+          () => change({ type: "toggleStack", key }),
+        ),
+        action("Reverse views", stacked ? ArrowUpDown : ArrowLeftRight, () =>
+          change({ type: "swapSides", key }),
+        ),
+        { separator: "feedback" },
+        action("Send feedback", MessageSquareWarning, () =>
+          feedback.current?.showModal(),
+        ),
+      );
+    } else if (!key || sameTab(key, focus)) {
+      entries.push({ ...splitAction, name: openSplit, icon: Columns2 });
+    } else if (pairInView) {
+      for (const side of [0, 1] as const) {
+        entries.push(
+          action(
+            `Replace ${sideName(pairInView, side === 0).toLowerCase()} view`,
+            pairInView.stacked ? Rows2 : Columns2,
+            () => change({ type: "placeTab", key, side }),
+          ),
+        );
+      }
+    } else {
+      entries.push(
+        action("New split view with current tab", Columns2, () =>
+          change({ type: "pairWith", key }),
+        ),
+      );
+    }
+    if (key && !pair) {
+      if ("page" in key && key.page === preview) {
+        entries.push(
+          action("Keep tab", Pin, () =>
+            change({ type: "keepPage", id: preview }),
+          ),
+        );
+      }
+      entries.push(
+        { separator: "close" },
+        {
+          ...action("Close tab", X, () => onClose(key)),
+          ...(sameTab(key, focus) && { shortcut: "Ctrl+W" }),
+        },
+      );
+    }
+  }
   return (
     <header className={topBar}>
       <div className={iconBarOpen ? leftPart : `${leftPart} ${collapsed}`}>
@@ -338,7 +415,7 @@ export function TopBar({
         />
         {iconBarOpen && <span className={name}>zobrist</span>}
       </div>
-      <div className={tabStrip}>
+      <div className={tabStrip} data-new-tab-target="">
         <div className={tabList} role="tablist" aria-label="Open tabs">
           {!focus && (
             <div
@@ -353,62 +430,93 @@ export function TopBar({
                 aria-selected="true"
                 aria-label="Files"
                 title="Files"
+                {...gestures()}
               >
-                <Folder aria-hidden="true" />
                 <span className={tabLabel}>Files</span>
               </button>
             </div>
           )}
           {tabsInStrip}
         </div>
-        <IconButton name="New board" icon={Plus} onClick={onOpenTab} />
+        <div className={newTab}>
+          <IconButton name="New board" icon={Plus} onClick={onOpenTab} />
+          {dropTarget?.newTab && <span>Open in new tab</span>}
+        </div>
       </div>
-      {menu && (
-        <Menu
-          name="Tab actions"
-          placement={{ point: menu.point }}
-          entries={[
-            places(menu.key, 0),
-            places(menu.key, 1),
-            ...(pairOf(shown, menu.key)
-              ? [
-                  {
-                    name: "Swap sides",
-                    disabled: false,
-                    run: () => change({ type: "swapSides", key: menu.key }),
-                  },
-                  {
-                    name: "Single view",
-                    disabled: false,
-                    run: () => change({ type: "separate", key: menu.key }),
-                  },
-                ]
-              : sameTab(menu.key, focus)
-                ? [splitAction]
-                : []),
-            ...("page" in menu.key && menu.key.page === preview
-              ? [
-                  {
-                    name: "Keep tab",
-                    disabled: false,
-                    run: () => change({ type: "keepPage", id: preview }),
-                  },
-                ]
-              : []),
-            { separator: "close" },
-            {
-              name: "Close tab",
-              ...(sameTab(menu.key, focus) && { shortcut: "Ctrl+W" }),
-              disabled: false,
-              run: () => onClose(menu.key),
-            },
-          ]}
-          onClose={(reason) => {
-            if (reason === "dismiss") menu.trigger.focus();
-            setMenu(undefined);
+      <div className={splitControl} ref={splitButton}>
+        <button
+          type="button"
+          title={splitName}
+          aria-label={splitName}
+          aria-description={
+            pairInView && `${sideName(pairInView, firstActive)} view active`
+          }
+          aria-haspopup={pairInView && "menu"}
+          aria-expanded={pairInView && Boolean(menu && !menu.point)}
+          disabled={!pairInView && splitAction.disabled}
+          onClick={({ currentTarget }) => {
+            if (!pairInView) splitAction.run();
+            else
+              setMenu(
+                menu ? undefined : { trigger: currentTarget, key: focus },
+              );
           }}
-        />
-      )}
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+          >
+            <g transform={pairInView?.stacked ? "rotate(90 12 12)" : undefined}>
+              <rect x="2.5" y="4" width="19" height="16" rx="2.4" />
+              <path d="M12 4v16" />
+              {pairInView && (
+                <rect
+                  x={firstActive ? 4.5 : 13.5}
+                  y="6"
+                  width="6"
+                  height="12"
+                  rx=".8"
+                  stroke="none"
+                  fill="var(--analysis-accent)"
+                />
+              )}
+            </g>
+          </svg>
+        </button>
+        {menu && (
+          <Menu
+            name="Tab actions"
+            placement={
+              menu.point ? { point: menu.point } : { titles: splitButton }
+            }
+            entries={entries}
+            onClose={(reason) => {
+              if (reason === "dismiss") menu.trigger.focus();
+              setMenu(undefined);
+            }}
+          />
+        )}
+      </div>
+      <dialog
+        ref={feedback}
+        className={feedbackDialog}
+        aria-label="Split view feedback"
+      >
+        <form method="dialog">
+          <strong>Split view feedback</strong>
+          Your note stays in this window until you close it. Nothing is sent.
+          <textarea
+            aria-label="Feedback"
+            rows={5}
+            placeholder="What would you change?"
+          />
+          <button type="submit" className="actionButton">
+            Close
+          </button>
+        </form>
+      </dialog>
     </header>
   );
 }

@@ -59,6 +59,7 @@ export const pageSize = 100;
 
 type Page = Extract<Response, { type: "ListDatabaseGames" }>;
 type Props = {
+  selectBeforeOpen?: boolean;
   refresh?: number;
   path: string;
   card: CollectionCard;
@@ -75,6 +76,7 @@ type Props = {
 };
 
 export function DatabaseGames({
+  selectBeforeOpen = false,
   path,
   open,
   card,
@@ -558,6 +560,7 @@ export function DatabaseGames({
               </tr>
             </thead>
             <GameRows
+              selectBeforeOpen={selectBeforeOpen}
               extraColumns={extraColumns.map(([key]) => key)}
               inactive={updating}
               browse={

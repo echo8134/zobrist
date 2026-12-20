@@ -79,6 +79,33 @@ test("cancelling the folder picker leaves the page and its selection in place", 
   ]);
 });
 
+test("a fresh Files view starts collapsed after another view opens a folder", async () => {
+  const entry = { kind: "Folder", name: "Club", path: "/Club" } as const;
+  const child = {
+    kind: "File",
+    name: "Open.pgn",
+    path: "/Club/Open.pgn",
+  } as const;
+  vi.mocked(ask)
+    .mockResolvedValueOnce({ type: "PickPgnPath", path: entry.path })
+    .mockResolvedValueOnce({
+      type: "AddPgnPath",
+      answer: {
+        type: "Folder",
+        entry,
+        entries: [entry],
+        children: [child],
+      },
+    })
+    .mockResolvedValueOnce({
+      type: "GetFileCollection",
+      collection: { type: "Ready", entries: [entry] },
+    });
+  await openPgnPath("Folder", app);
+  expect(renderPage()).toContain("Club");
+  expect(renderPage()).not.toContain("Open.pgn");
+});
+
 test("opening a PGN row in the background leaves the game list in front", async () => {
   vi.mocked(ask).mockResolvedValueOnce({
     type: "OpenGame",
