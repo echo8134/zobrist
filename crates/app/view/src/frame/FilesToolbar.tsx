@@ -164,7 +164,8 @@ export function FilesToolbar({
                     'button[aria-expanded="true"][aria-haspopup]',
                   )
                   ?.focus();
-              setMenu(undefined);
+              // A click on another trigger opens its menu before this one hears that click.
+              setMenu((open) => (open === label ? undefined : open));
             }}
           />
         )}

@@ -40,7 +40,7 @@ impl TablebaseOutcome {
         }
     }
 
-    fn opposite(self) -> Self {
+    pub(super) fn opposite(self) -> Self {
         match self {
             Self::Win => Self::Loss,
             Self::Loss => Self::Win,

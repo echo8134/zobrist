@@ -71,6 +71,13 @@ async fn answer(
         DesktopRequest::Collection(request) => {
             spawn_blocking(move || request.answer(&window, write.as_ref()))
         }
+        DesktopRequest::Broadcast(request) => spawn_blocking(move || {
+            Ok(request.answer(
+                &window.state::<SharedGames>(),
+                &data_directory(&window)?,
+                write.as_ref(),
+            ))
+        }),
         DesktopRequest::Databases(request) => {
             spawn_blocking(move || request.answer(&window, write.as_ref()))
         }

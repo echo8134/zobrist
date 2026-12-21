@@ -352,6 +352,17 @@ fn file_name(path: &Path) -> io::Result<&str> {
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Choose a database file."))
 }
 
+pub(super) fn check_destination(directory: &Path, path: &Path) -> io::Result<()> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zobrist"))
+        || !paths(&directory.join("databases.json"))?.contains(path)
+    {
+        return Err(io::Error::other("Select a database registered in Files."));
+    }
+    Ok(())
+}
+
 fn game_count(path: &Path) -> io::Result<u64> {
     Ok(open_database(path)?.game_count())
 }
