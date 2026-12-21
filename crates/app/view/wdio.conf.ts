@@ -10,6 +10,8 @@ const target = fileURLToPath(new URL("../../../target", import.meta.url));
 
 const data = `${target}/e2e/data/${process.pid}`;
 
+const cache = `${target}/e2e/cache/${process.pid}`;
+
 const app: TauriCapabilities = {
   browserName: "tauri",
   "tauri:options": { application: `${target}/debug/zobrist-app` },
@@ -45,9 +47,12 @@ export const config: WebdriverIO.Config = {
     }
     await browser.refresh();
   },
-  onComplete: () => {
+  onComplete: (_exitCode, _config, _capabilities, results) => {
     exportsServer?.close();
     rmSync(data, { recursive: true, force: true });
+    rmSync(cache, { recursive: true, force: true });
+    // WebdriverIO treats an empty shard as a successful run.
+    if (results.finished === 0) throw new Error("No desktop specs ran");
   },
   framework: "mocha",
   reporters: ["spec"],
@@ -60,7 +65,7 @@ export const config: WebdriverIO.Config = {
         // The app under test keeps its data out of the home directory.
         env: {
           XDG_DATA_HOME: data,
-          XDG_CACHE_HOME: `${target}/e2e/cache`,
+          XDG_CACHE_HOME: cache,
         },
       },
     ],
