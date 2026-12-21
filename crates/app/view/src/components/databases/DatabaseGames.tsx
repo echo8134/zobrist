@@ -19,7 +19,7 @@ import styles from "./DatabaseGames.module.css";
 import { GamePreview } from "./GamePreview";
 
 const { saved: stylesSaved, table: stylesTable, selectionTools } = styles;
-const { filters, paging, sort, detail } = styles;
+const { filters, paging, sort, detail, tableWidth } = styles;
 const { numberColumn, resultColumn, dateColumn, button, count, refusal, list } =
   files;
 
@@ -494,103 +494,105 @@ export function DatabaseGames({
             );
         }}
       >
-        <div className={stylesTable}>
-          <table
-            className={list}
-            aria-label="Collection games"
-            aria-busy={updating}
-            style={
-              shown.length
-                ? { minWidth: `${31 + shown.length * 6}rem` }
-                : undefined
-            }
-          >
-            <thead
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                chooser.current?.click();
-              }}
-            >
-              <tr>
-                {columns.map(([column, width]) => {
-                  const sorted = visibleQuery.sort === column;
-                  return (
-                    <th
-                      key={column}
-                      className={width}
-                      scope="col"
-                      aria-sort={
-                        sorted
-                          ? visibleQuery.descending
-                            ? "descending"
-                            : "ascending"
-                          : undefined
-                      }
-                    >
-                      <button
-                        type="button"
-                        className={sort}
-                        aria-label={column}
-                        onClick={() =>
-                          setQuery({
-                            ...query,
-                            sort: column,
-                            descending:
-                              query.sort === column && !query.descending,
-                            page: 1,
-                          })
-                        }
-                      >
-                        {column === "Number" ? "#" : column}
-                        {sorted && (
-                          <span aria-hidden="true">
-                            {visibleQuery.descending ? "▾" : "▴"}
-                          </span>
-                        )}
-                      </button>
-                    </th>
-                  );
-                })}
-                {extraColumns.map(([key, title]) => (
-                  <th key={key} scope="col" className={detail}>
-                    {title}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <GameRows
-              selectBeforeOpen={selectBeforeOpen}
-              extraColumns={extraColumns.map(([key]) => key)}
-              inactive={updating}
-              browse={
-                page
-                  ? {
-                      selection,
-                      select: (next) => setPicked({ page, selection: next }),
-                      copy,
-                      showPreview: () => hidePreview(false),
-                    }
+        <div className={tableWidth}>
+          <div className={stylesTable}>
+            <table
+              className={list}
+              aria-label="Collection games"
+              aria-busy={updating}
+              style={
+                shown.length
+                  ? { minWidth: `${31 + shown.length * 6}rem` }
                   : undefined
               }
-              rows={page?.rows ?? []}
-              open={(number, background) => {
-                if (!page || updating) return;
-                const index = page.rows.findIndex(
-                  (row) => row.number === number,
-                );
-                if (index >= 0)
-                  open(
-                    number,
-                    query,
-                    (query.page - 1) * pageSize + index + 1,
-                    page.total,
-                    undefined,
-                    background,
+            >
+              <thead
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  chooser.current?.click();
+                }}
+              >
+                <tr>
+                  {columns.map(([column, width]) => {
+                    const sorted = visibleQuery.sort === column;
+                    return (
+                      <th
+                        key={column}
+                        className={width}
+                        scope="col"
+                        aria-sort={
+                          sorted
+                            ? visibleQuery.descending
+                              ? "descending"
+                              : "ascending"
+                            : undefined
+                        }
+                      >
+                        <button
+                          type="button"
+                          className={sort}
+                          aria-label={column}
+                          onClick={() =>
+                            setQuery({
+                              ...query,
+                              sort: column,
+                              descending:
+                                query.sort === column && !query.descending,
+                              page: 1,
+                            })
+                          }
+                        >
+                          {column === "Number" ? "#" : column}
+                          {sorted && (
+                            <span aria-hidden="true">
+                              {visibleQuery.descending ? "▾" : "▴"}
+                            </span>
+                          )}
+                        </button>
+                      </th>
+                    );
+                  })}
+                  {extraColumns.map(([key, title]) => (
+                    <th key={key} scope="col" className={detail}>
+                      {title}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <GameRows
+                selectBeforeOpen={selectBeforeOpen}
+                extraColumns={extraColumns.map(([key]) => key)}
+                inactive={updating}
+                browse={
+                  page
+                    ? {
+                        selection,
+                        select: (next) => setPicked({ page, selection: next }),
+                        copy,
+                        showPreview: () => hidePreview(false),
+                      }
+                    : undefined
+                }
+                rows={page?.rows ?? []}
+                open={(number, background) => {
+                  if (!page || updating) return;
+                  const index = page.rows.findIndex(
+                    (row) => row.number === number,
                   );
-              }}
-            />
-          </table>
+                  if (index >= 0)
+                    open(
+                      number,
+                      query,
+                      (query.page - 1) * pageSize + index + 1,
+                      page.total,
+                      undefined,
+                      background,
+                    );
+                }}
+              />
+            </table>
+          </div>
         </div>
       </GamePreview>
     </>

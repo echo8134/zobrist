@@ -18,25 +18,31 @@ import {
 } from "../../component";
 import { IconButton } from "../../controls/IconButton";
 import type { AnalysisLine } from "../../generated/AnalysisLine";
+import type { CloudEngine } from "../../generated/CloudEngine";
 import type { EngineEntry } from "../../generated/EngineEntry";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import styles from "./EngineAnalysis.module.css";
 import {
-  cloudDisclosure,
   EngineSetup,
   engineLabel,
   holdDefaultForStart,
   readEngines,
-  useCloudDefault,
   useEngineSettings,
 } from "./EnginesPage";
-import { useLichessCloud } from "./LichessCloud";
+import {
+  cloudDisclosure,
+  cloudEngines,
+  lichessLineTiles,
+  useCloudEngines,
+  useCloudLookup,
+} from "./LichessCloud";
 
 type Snapshot = Extract<Response, { type: "Analysis" }>["snapshot"];
-type VariationSource = Snapshot | (BoardPlace & { game: number });
-type Run = "Starting local" | "Local" | "Lichess";
-const tilesWithLichessLine = new WeakMap<object, Set<number>>();
+type VariationSource =
+  | Snapshot
+  | (BoardPlace & { game: number; provider: CloudEngine });
+type Run = "Starting local" | "Local" | CloudEngine;
 const { panel, lineControls, live, setup, feedback, stored } = styles;
 const speed = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -198,7 +204,13 @@ export async function addVariation(
           place,
           moves,
         })
-      : await ask({ type: "AddCloudVariation", game, revision, moves });
+      : await ask({
+          type: "AddCloudVariation",
+          game,
+          revision,
+          provider: row.provider,
+          moves,
+        });
   switch (answer.type) {
     case "Added":
       draw(answer.picture, row);
@@ -238,39 +250,39 @@ export function EngineAnalysis({
   } = useEngineSettings(true);
   const [program, setProgram] =
     useState<Pick<EngineEntry, "name" | "path" | "test">>();
-  const preferred = useCloudDefault();
+  const { preferred, available } = useCloudEngines();
   const opening = use(StartFaceTasks);
   const [run, setRun] = useState<Run | undefined>(
-    opening ? (preferred ? "Lichess" : "Starting local") : undefined,
+    opening ? (preferred ?? "Starting local") : undefined,
   );
-  const [lichessLines, setLichessLines] = useState(2);
-  const lichess = run === "Lichess" || (!run && preferred);
-  const [showLine, setShowLine] = useState(
-    () => tilesWithLichessLine.get(board)?.has(number) ?? false,
+  const [storedLines, setStoredLines] = useState(2);
+  const cloudRun =
+    run === "Starting local" || run === "Local" ? undefined : run;
+  // An idle tile previews the preferred engine. A running tile keeps the one it started.
+  const service = run ? cloudRun : preferred;
+  const lichessListed = available.includes("Lichess");
+  const [showLine, setShowLine] = useState(() =>
+    lichessLineTiles(board).has(number),
   );
   function toggleLine() {
-    const tiles = tilesWithLichessLine.get(board) ?? new Set<number>();
+    const tiles = lichessLineTiles(board);
     if (showLine) tiles.delete(number);
     else tiles.add(number);
-    tilesWithLichessLine.set(board, tiles);
     setShowLine(!showLine);
   }
-  const extra = run === "Local" && showLine;
-  const cloud = useLichessCloud(
-    game,
-    origin.revision,
-    run === "Lichess" || extra,
-  );
+  const extra = run === "Local" && showLine && lichessListed;
+  const provider = cloudRun ?? (extra ? "Lichess" : undefined);
+  const cloud = useCloudLookup(provider, game, origin.revision);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [askedLines, setAskedLines] = useState(requestedLines);
   const [maximumLines, setMaximumLines] = useState(5);
   function chooseLines(count: number) {
-    if (lichess) return setLichessLines(count);
+    if (service) return setStoredLines(count);
     requestedLines = count;
     setAskedLines(count);
   }
   const start = useCallback(() => {
-    setRun(preferred ? "Lichess" : "Starting local");
+    setRun(preferred ?? "Starting local");
   }, [preferred]);
   useLayoutEffect(() => {
     if (search.current) {
@@ -315,7 +327,7 @@ export function EngineAnalysis({
     [],
   );
   const displayed =
-    !lichess && snapshot?.game === game && sameBoardPlace(snapshot, origin)
+    !service && snapshot?.game === game && sameBoardPlace(snapshot, origin)
       ? snapshot
       : undefined;
   const state = displayed?.state;
@@ -335,9 +347,9 @@ export function EngineAnalysis({
     publish?.(identity, {
       running: run !== undefined,
       current: preferred
-        ? run === "Lichess"
+        ? run === preferred
         : run === "Starting local" ||
-          (running && !lichess && program?.path === selected?.path),
+          (running && !service && program?.path === selected?.path),
       start: preferred || selected || startBlocked ? start : undefined,
     });
     return () => publish?.(identity, undefined);
@@ -347,19 +359,24 @@ export function EngineAnalysis({
     publish,
     run,
     running,
-    lichess,
+    service,
     start,
     program?.path,
     selected,
     startBlocked,
   ]);
+  // A tablebase answer has no search depth to report.
+  const storedDepth =
+    cloud?.type === "Evaluated" &&
+    (cloud.depth === null ? "tablebase" : `depth ${cloud.depth}`);
   const measurements =
-    lichess && cloud?.type === "Evaluated"
-      ? `Stored · depth ${cloud.depth}`
+    service && storedDepth
+      ? `Stored · ${storedDepth}`
       : searching &&
         searchMeasurements(searching.depth, searching.nodes_per_second);
-  const shownLines = lichess
-    ? lichessLines
+  const lineLimit = service ? cloudEngines[service].lines : maximumLines;
+  const shownLines = service
+    ? Math.min(storedLines, lineLimit)
     : (searching?.line_count ?? Math.min(askedLines, maximumLines));
 
   const [notice, setNotice] = useState<{
@@ -373,10 +390,21 @@ export function EngineAnalysis({
     const timer = setTimeout(() => setNotice(undefined), 3000);
     return () => clearTimeout(timer);
   }, [notice]);
+  const unlisted = cloudRun !== undefined && !available.includes(cloudRun);
+  const lineUnlisted = showLine && !lichessListed;
+  useLayoutEffect(() => {
+    // Removing a cloud engine ends its lookups here. Nothing starts in its place, and adding
+    // it back waits for the player to start it again.
+    if (unlisted) {
+      setRun(undefined);
+      setNotice(undefined);
+    }
+    if (lineUnlisted) setShowLine(false);
+  }, [unlisted, lineUnlisted]);
   const localLines = searching?.lines ?? [];
   const cloudLines =
     cloud?.type === "Evaluated"
-      ? cloud.lines.slice(0, extra ? 1 : lichessLines)
+      ? cloud.lines.slice(0, extra ? 1 : shownLines)
       : [];
   const localNotice = notice && "generation" in notice.row;
   const besideLine =
@@ -385,7 +413,8 @@ export function EngineAnalysis({
     ("generation" in notice.row
       ? notice.row.generation === displayed?.generation &&
         localLines.some((line) => line.notation === notice.notation)
-      : cloudLines.some((line) => line.notation === notice.notation));
+      : notice.row.provider === provider &&
+        cloudLines.some((line) => line.notation === notice.notation));
   const message = notice && notice.row.game === game && (
     <span className={feedback} role="status">
       {notice.message}
@@ -401,10 +430,10 @@ export function EngineAnalysis({
       >
         <strong>{line.evaluation}</strong>
         <span>
-          {!local && extra && cloud?.type === "Evaluated" && (
+          {!local && extra && storedDepth && (
             <>
               <small className={stored}>
-                <Cloud aria-hidden="true" /> Lichess · depth {cloud.depth}
+                <Cloud aria-hidden="true" /> Lichess · {storedDepth}
               </small>{" "}
             </>
           )}
@@ -434,11 +463,11 @@ export function EngineAnalysis({
       </li>
     );
   }
-  const label = lichess
-    ? "Lichess Engine"
+  const label = service
+    ? cloudEngines[service].name
     : shown && engineLabel(shown, inventory.offers);
   const tile =
-    !lichess && !shown ? (
+    !service && !shown ? (
       <section className={panel} aria-label="Engine analysis">
         <header>
           <h2>{entries ? "Set up an engine" : "Engine analysis"}</h2>
@@ -463,10 +492,14 @@ export function EngineAnalysis({
     ) : (
       <section
         className={panel}
-        aria-label={lichess ? "Lichess Engine" : "Engine analysis"}
+        aria-label={service ? cloudEngines[service].name : "Engine analysis"}
       >
         <header>
-          <h2 title={lichess ? cloudDisclosure : `${label} · ${shown?.path}`}>
+          <h2
+            title={
+              service ? cloudDisclosure(service) : `${label} · ${shown?.path}`
+            }
+          >
             {running && (
               <span className={live} aria-label="Analysing" role="img" />
             )}
@@ -474,7 +507,7 @@ export function EngineAnalysis({
           </h2>
           {measurements && <small>{measurements}</small>}
           <div className={lineControls}>
-            {!lichess && (
+            {!service && lichessListed && (
               <IconButton
                 name="Show Lichess line"
                 icon={Cloud}
@@ -487,7 +520,7 @@ export function EngineAnalysis({
                 onClick={toggleLine}
               />
             )}
-            {!lichess && shown && (
+            {!service && shown && (
               <IconButton
                 name={`Settings for ${label}`}
                 icon={Settings}
@@ -505,15 +538,15 @@ export function EngineAnalysis({
             <IconButton
               name="More lines"
               icon={Plus}
-              disabled={shownLines >= (lichess ? 5 : maximumLines)}
+              disabled={shownLines >= lineLimit}
               onClick={() => chooseLines(shownLines + 1)}
             />
           </div>
           <button
             type="button"
             aria-label={running ? "Stop engine" : "Start engine"}
-            title={lichess && !running ? cloudDisclosure : undefined}
-            disabled={!running && !lichess && startBlocked}
+            title={service && !running ? cloudDisclosure(service) : undefined}
+            disabled={!running && !service && startBlocked}
             onClick={running ? stop : start}
           >
             {running ? (
@@ -528,29 +561,29 @@ export function EngineAnalysis({
         {state?.type === "Failed" && <p role="alert">{state.message}</p>}
         {!running && state?.type !== "Failed" && (
           <p>
-            {lichess
-              ? cloudDisclosure
+            {service
+              ? cloudDisclosure(service)
               : "Start the engine to analyse this position."}
           </p>
         )}
         {searching && localLines.length === 0 && <p>Analysing…</p>}
-        {run === "Lichess" && !cloud && (
-          <p role="status">Looking up saved analysis…</p>
-        )}
-        {run === "Lichess" && cloud?.type === "Missing" && (
+        {cloudRun && !cloud && <p role="status">Looking up saved analysis…</p>}
+        {cloudRun && cloud?.type === "Missing" && (
           <p role="status">No stored evaluation for this position.</p>
         )}
         {cloud?.type === "Refused" && <p role="alert">{cloud.reason}</p>}
         {(localLines.length > 0 || cloudLines.length > 0) && (
           <ol>
             {displayed && localLines.map((line) => variation(line, displayed))}
-            {cloudLines.map((line) =>
-              variation(line, {
-                game,
-                revision: origin.revision,
-                place: origin.place,
-              }),
-            )}
+            {provider &&
+              cloudLines.map((line) =>
+                variation(line, {
+                  game,
+                  revision: origin.revision,
+                  place: origin.place,
+                  provider,
+                }),
+              )}
           </ol>
         )}
       </section>

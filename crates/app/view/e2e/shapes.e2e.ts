@@ -310,4 +310,43 @@ describe("the shapes on the board", () => {
     expect(await writtenMoves()).toEqual(["1.e4Develops the knight", "1...e5"]);
     await expectShapes(["green g1-f3"]);
   });
+
+  it("keeps a stroke that began before Rust answered the stroke before it", async () => {
+    await browser.$("header").$("aria/New board").click();
+    await expect(tab(4)).toHaveAttribute("aria-selected", "true");
+    await expectShapes([]);
+    // Rust answers the next drawing at once. The view gets that answer when the test lets it go.
+    await browser.execute(`
+      const original = window.fetch;
+      const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+      delete window.releaseShapes;
+      window.fetch = async function(input, options) {
+        if (String(input) === endpoint && typeof options?.body === "string" &&
+            JSON.parse(options.body).request.type === "SetShapes") {
+          window.fetch = original;
+          const response = await original.call(window, input, options);
+          await new Promise(resolve => { window.releaseShapes = resolve; });
+          return response;
+        }
+        return original.call(window, input, options);
+      };
+    `);
+
+    await drawWithKeys({ shift: false, alt: true }, "b1", "c3");
+    await drawWithKeys({ shift: true, alt: true }, "a2", "a4", 2, async () => {
+      await browser.waitUntil(() =>
+        browser.execute<boolean, []>("return !!window.releaseShapes"),
+      );
+      // The tab names the game as not saved in the same render that gives the board the answer.
+      expect(await tab(4).getAttribute("aria-label")).toBeNull();
+      await browser.execute("window.releaseShapes()");
+      await expect(tab(4)).toHaveAttribute("aria-label", "New game, not saved");
+    });
+    await expectShapes(["blue b1-c3", "yellow a2-a4"]);
+
+    await playMove("e2", "e4");
+    await expectShapes([]);
+    await browser.keys("ArrowLeft");
+    await expectShapes(["blue b1-c3", "yellow a2-a4"]);
+  });
 });
