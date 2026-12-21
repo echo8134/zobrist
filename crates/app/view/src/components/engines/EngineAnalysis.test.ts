@@ -214,6 +214,63 @@ test("the public catalog shows build choices and only one action for each review
   expect(update).toContain("Update all");
 });
 
+test("a card shows an Elo rating only for the exact release that a rating list tested", () => {
+  const offer = (
+    engine: EngineOffer["engine"],
+    name: string,
+    version: string,
+  ): EngineOffer => ({
+    engine,
+    name,
+    version,
+    platform: "Windows x64",
+    source: `https://example.test/${version}`,
+    builds: [{ variant: "Universal", bytes: 81431614 }],
+    installed: null,
+  });
+  const render = (offers: EngineOffer[]) => {
+    vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+      entries: [],
+      offers,
+      error: "",
+    });
+    return renderToStaticMarkup(createElement(EnginesPage));
+  };
+  const rated = render([offer("Stockfish", "Stockfish", "19")]);
+  expect(rated).toContain("<strong>3628</strong> Elo · CCRL 40/15</span>");
+  expect(rated).toContain(
+    "<dt>Rating</dt><dd>3628 Elo (+10 −10), comparable only within this list</dd>",
+  );
+  expect(rated).toContain("<dt>List</dt><dd>CCRL 40/15, 18 December 2026</dd>");
+  expect(rated).toContain(
+    "<dt>Tested</dt><dd>Stockfish 19 64-bit, 1,759 games</dd>",
+  );
+  expect(rated).toContain(
+    "<dt>Conditions</dt><dd>40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.</dd>",
+  );
+  expect(rated).toContain(
+    "<dt>Source</dt><dd>computerchess.org.uk/4040/rating_list_all.html</dd>",
+  );
+  for (const [engine, name, version] of [
+    ["Stockfish", "Stockfish", "18"],
+    ["Stockfish", "Stockfish", "19.1"],
+    ["Lc0", "Leela Chess Zero", "0.32.1"],
+    ["Lc0", "Leela Chess Zero", "19"],
+  ] as const) {
+    const unmatched = render([offer(engine, name, version)]);
+    expect(unmatched).not.toContain("Elo");
+    expect(unmatched).not.toContain("CCRL");
+    expect(unmatched).not.toContain("<dl");
+    expect(unmatched).toContain(`aria-label="Install ${name}"`);
+    expect(unmatched).toContain(
+      `<button type="button" title="About ${name}" aria-label="About ${name}" aria-haspopup="dialog">`,
+    );
+    expect(unmatched).toContain(`<h3>${name} ${version}</h3>`);
+    expect(unmatched).toContain(`GPL v3 · example.test/${version}`);
+  }
+  expect(ask).not.toHaveBeenCalled();
+});
+
 test("Lichess stays free when set as the default engine", () => {
   vi.mocked(useSyncExternalStore)
     .mockReturnValueOnce({ entries: [], error: "" })

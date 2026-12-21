@@ -59,6 +59,8 @@ const {
   size,
   installed: installedLabel,
   requirement,
+  rating,
+  evidence,
   about,
   browse,
   extra,
@@ -421,6 +423,35 @@ const variants = {
   Cuda12: "GPU · CUDA 12",
 };
 
+type Rating = {
+  elo: number;
+  plus: number;
+  minus: number;
+  list: string;
+  computed: string;
+  entry: string;
+  games: number;
+  conditions: string;
+  source: string;
+};
+
+// Elo depends on the list, the tested release and its conditions, so a rating
+// belongs to one project and release and never carries over to another.
+const ratings: Record<`${EngineOffer["engine"]} ${string}`, Rating> = {
+  "Stockfish 19": {
+    elo: 3628,
+    plus: 10,
+    minus: 10,
+    list: "CCRL 40/15",
+    computed: "18 December 2026",
+    entry: "Stockfish 19 64-bit",
+    games: 1759,
+    conditions:
+      "40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.",
+    source: "https://computerchess.org.uk/4040/rating_list_all.html",
+  },
+};
+
 const featured: Partial<Record<EngineOffer["engine"], string>> = {
   Stockfish: stockfishMark,
   Lc0: leelaMark,
@@ -507,6 +538,7 @@ function CatalogEntry({
   const action =
     retry === engine ? "Retry" : installed?.update ? "Update" : "Install";
   const icon = featured[engine];
+  const rated = ratings[`${engine} ${version}`];
   const Hardware = cuda ? Gpu : Cpu;
   const controls = (
     <div className={actions}>
@@ -605,6 +637,11 @@ function CatalogEntry({
           </h3>
           <span>{version}</span>
           {stockfish && build && <small>Recommended</small>}
+          {rated && (
+            <span className={rating}>
+              <strong>{rated.elo}</strong> Elo · {rated.list}
+            </span>
+          )}
         </div>
         <p>
           {stockfish
@@ -638,6 +675,27 @@ function CatalogEntry({
             and its files with SHA-256, then tests the UCI connection before
             adding the engine.
           </p>
+          {rated && (
+            <dl className={evidence}>
+              <dt>Rating</dt>
+              <dd>
+                {rated.elo} Elo (+{rated.plus} −{rated.minus}), comparable only
+                within this list
+              </dd>
+              <dt>List</dt>
+              <dd>
+                {rated.list}, {rated.computed}
+              </dd>
+              <dt>Tested</dt>
+              <dd>
+                {rated.entry}, {rated.games.toLocaleString("en-US")} games
+              </dd>
+              <dt>Conditions</dt>
+              <dd>{rated.conditions}</dd>
+              <dt>Source</dt>
+              <dd>{rated.source.replace("https://", "")}</dd>
+            </dl>
+          )}
           <span>GPL v3 · {source.replace("https://", "")}</span>
         </form>
       </dialog>

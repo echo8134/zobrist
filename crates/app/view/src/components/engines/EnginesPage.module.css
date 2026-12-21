@@ -361,6 +361,31 @@
   color: var(--file-line-color);
   background: color-mix(in srgb, var(--text-color) 8%, transparent);
 }
+.rating {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.rating strong {
+  color: var(--text-color);
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+.evidence {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 5px 12px;
+  margin: 0 0 13px;
+  padding-top: 12px;
+  border-top: 1px solid var(--list-line-color);
+  font-size: var(--refused-save-size);
+  line-height: 1.5;
+}
+.evidence dt {
+  color: var(--file-line-color);
+}
+.evidence dd {
+  margin: 0;
+}
 .actions {
   justify-content: space-between;
   padding: 16px 18px;
