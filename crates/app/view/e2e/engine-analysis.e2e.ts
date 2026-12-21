@@ -169,7 +169,7 @@ describe("the default engine on the board", () => {
         const enginesPage = session.$("nav").$("aria/Engines");
         async function useOtherEngine(name: string) {
           await session
-            .$("main:not([hidden])")
+            .$("main:not([hidden]) li[data-default=false]")
             .$("button=Make default")
             .click();
           await session.waitUntil(
@@ -328,7 +328,10 @@ describe("the default engine on the board", () => {
           session.$("main:not([hidden]) li").$("span=Default"),
         ).toBeDisplayed();
         await pick("Engine", one, session);
-        await session.$("main:not([hidden])").$("button=Make default").click();
+        await session
+          .$("main:not([hidden]) li[data-default=false]")
+          .$("button=Make default")
+          .click();
         await session.waitUntil(
           async () =>
             (await session
