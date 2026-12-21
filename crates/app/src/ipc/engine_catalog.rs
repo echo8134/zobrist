@@ -23,6 +23,12 @@ pub enum CatalogEngine {
     Stockfish,
     /// Leela Chess Zero.
     Lc0,
+    /// Reckless.
+    Reckless,
+    /// `PlentyChess`.
+    PlentyChess,
+    /// pawnocchio.
+    Pawnocchio,
 }
 
 /// Only a project and a compatible build can be requested by the view.
@@ -34,6 +40,8 @@ pub enum EngineVariant {
     Dnnl,
     /// NVIDIA CUDA with the runtime libraries.
     Cuda12,
+    /// CPU build for the current platform.
+    Cpu,
 }
 
 /// The reviewed release and compatible downloads for the current host.
@@ -88,7 +96,13 @@ struct Member {
     digest: &'static str,
 }
 
-const PROJECTS: [CatalogEngine; 2] = [CatalogEngine::Stockfish, CatalogEngine::Lc0];
+const PROJECTS: [CatalogEngine; 5] = [
+    CatalogEngine::Stockfish,
+    CatalogEngine::Lc0,
+    CatalogEngine::Reckless,
+    CatalogEngine::PlentyChess,
+    CatalogEngine::Pawnocchio,
+];
 const INCOMPATIBLE: &str =
     "No reviewed package for this computer. Use Add engine… to link a compatible UCI program.";
 const CORRUPT: &str = "Engine files did not match the reviewed release. Check the files and retry.";
@@ -261,6 +275,149 @@ const PACKAGES: &[Package] = &[
             },
         ],
     },
+    Package::standalone(
+        CatalogEngine::Reckless,
+        "0.9.0",
+        "linux",
+        "x86_64",
+        &Member {
+            name: "reckless-linux-generic",
+            bytes: 64_964_984,
+            digest: "a165c726227593a0364e4d52d9a5a635f1b6e2481d559f043b4563957fda8685",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Reckless,
+        "0.9.0",
+        "macos",
+        "aarch64",
+        &Member {
+            name: "reckless-macos",
+            bytes: 65_329_264,
+            digest: "b50eeea3519e7da0e583a255d9d9f86096c513384818e7f01b983c14026a6a0b",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Reckless,
+        "0.9.0",
+        "windows",
+        "x86_64",
+        &Member {
+            name: "reckless-windows-generic.exe",
+            bytes: 64_625_664,
+            digest: "26f4eb1382fb1b3fff5fa599545ec38a9e6375bf48df3f3038b7cb5a7e685c34",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::PlentyChess,
+        "8.0.0",
+        "linux",
+        "x86_64",
+        &Member {
+            name: "PlentyChess-8.0.0-linux-generic",
+            bytes: 53_545_768,
+            digest: "60e552dfc6274f5bbf1ada171f721ec5e7c08019a031844c542d4e12c91f6f64",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::PlentyChess,
+        "8.0.0",
+        "linux",
+        "aarch64",
+        &Member {
+            name: "PlentyChess-8.0.0-linux-neon",
+            bytes: 53_519_432,
+            digest: "8d996c32ea3252c0cb46e336b7a1d9cd0ce5a8888ed6f91a027bda66e271e814",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::PlentyChess,
+        "8.0.0",
+        "macos",
+        "aarch64",
+        &Member {
+            name: "PlentyChess-8.0.0-macos-neon",
+            bytes: 53_909_160,
+            digest: "50c626206b8cff74c11c830bf583560abb96f9ea6b3f0a3c490f98dc46770b21",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::PlentyChess,
+        "8.0.0",
+        "windows",
+        "x86_64",
+        &Member {
+            name: "PlentyChess-8.0.0-windows-generic.exe",
+            bytes: 55_205_376,
+            digest: "a29fb8be1edb4bc961290bda03d06acc38a4ed35c2cf9ab235c7c8db0da38ad6",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Pawnocchio,
+        "2.0.1",
+        "linux",
+        "aarch64",
+        &Member {
+            name: "pawnocchio-2.0.1-linux-aarch64",
+            bytes: 70_081_928,
+            digest: "42861edbb8d959b62326d011a8da907fcb752afb1ff089ab33569a52d288c835",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Pawnocchio,
+        "2.0.1",
+        "linux",
+        "x86_64",
+        &Member {
+            name: "pawnocchio-2.0.1-linux-x86_64",
+            bytes: 70_204_336,
+            digest: "b9d7ad6bfd19603c1673765c427a7312a9d93554eb941b09183645a3f7028f77",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Pawnocchio,
+        "2.0.1",
+        "macos",
+        "aarch64",
+        &Member {
+            name: "pawnocchio-2.0.1-macos-aarch64-apple_m1",
+            bytes: 70_109_848,
+            digest: "712e3c97af34cd0aecf57bdad31c88310391fb5421eb496d0004ec7239e4d865",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Pawnocchio,
+        "2.0.1",
+        "macos",
+        "x86_64",
+        &Member {
+            name: "pawnocchio-2.0.1-macos-x86_64",
+            bytes: 70_023_331,
+            digest: "9d64aa5102f5c46239582beb6ce33f507c2311b59e85f4889658bb64e71b4bb3",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Pawnocchio,
+        "2.0.1",
+        "windows",
+        "aarch64",
+        &Member {
+            name: "pawnocchio-2.0.1-windows-aarch64.exe",
+            bytes: 70_228_992,
+            digest: "4788313fe073ed8e725c0e37613fe099106984e1dfe5f3f82fff31898131c37c",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Pawnocchio,
+        "2.0.1",
+        "windows",
+        "x86_64",
+        &Member {
+            name: "pawnocchio-2.0.1-windows-x86_64.exe",
+            bytes: 70_419_456,
+            digest: "9dd8180d92b0084edb7ff889d3669deef3e617be6824a739f852bc0a822636b6",
+        },
+    ),
 ];
 
 impl CatalogEngine {
@@ -268,6 +425,9 @@ impl CatalogEngine {
         match self {
             Self::Stockfish => ("Stockfish", "official-stockfish/Stockfish", "sf_"),
             Self::Lc0 => ("Leela Chess Zero", "LeelaChessZero/lc0", "v"),
+            Self::Reckless => ("Reckless", "codedeliveryservice/Reckless", "v"),
+            Self::PlentyChess => ("PlentyChess", "Yoshie2000/PlentyChess", "b-v"),
+            Self::Pawnocchio => ("pawnocchio", "JonathanHallstrom/pawnocchio", "v"),
         }
     }
 
@@ -275,6 +435,9 @@ impl CatalogEngine {
         match self {
             Self::Stockfish => "19",
             Self::Lc0 => "0.32.1",
+            Self::Reckless => "0.9.0",
+            Self::PlentyChess => "8.0.0",
+            Self::Pawnocchio => "2.0.1",
         }
     }
 
@@ -527,6 +690,27 @@ impl Member {
 }
 
 impl Package {
+    const fn standalone(
+        engine: CatalogEngine,
+        version: &'static str,
+        os: &'static str,
+        arch: &'static str,
+        program: &'static Member,
+    ) -> Self {
+        Self {
+            engine,
+            version,
+            variant: EngineVariant::Cpu,
+            os,
+            arch,
+            file: program.name,
+            bytes: program.bytes,
+            digest: program.digest,
+            program: program.name,
+            files: std::slice::from_ref(program),
+        }
+    }
+
     fn supports(&self, os: &str, arch: &str) -> bool {
         self.os == os
             && (self.arch == arch
@@ -558,7 +742,11 @@ impl Package {
     }
 
     fn unpack(&self, archive: File, directory: &Path) -> io::Result<()> {
-        if Path::new(self.file)
+        if let [program] = self.files
+            && program.name == self.file
+        {
+            program.extract(directory, archive)?;
+        } else if Path::new(self.file)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
         {
@@ -713,12 +901,47 @@ mod tests {
     use crate::ipc::EngineAction;
 
     #[test]
-    fn only_the_two_reviewed_projects_are_offered() -> io::Result<()> {
+    fn only_the_five_reviewed_projects_are_offered() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let listed = json!(offers(directory.path(), &[]));
         assert_eq!(listed[0]["engine"], "Stockfish");
         assert_eq!(listed[1]["engine"], "Lc0");
-        assert_eq!(listed.as_array().unwrap().len(), 2);
+        assert_eq!(listed[2]["engine"], "Reckless");
+        assert_eq!(listed[2]["name"], "Reckless");
+        assert_eq!(listed[2]["version"], "0.9.0");
+        assert_eq!(
+            listed[2]["source"],
+            "https://github.com/codedeliveryservice/Reckless/releases/tag/v0.9.0"
+        );
+        assert_eq!(listed[3]["engine"], "PlentyChess");
+        assert_eq!(listed[3]["name"], "PlentyChess");
+        assert_eq!(listed[3]["version"], "8.0.0");
+        assert_eq!(
+            listed[3]["source"],
+            "https://github.com/Yoshie2000/PlentyChess/releases/tag/b-v8.0.0"
+        );
+        assert_eq!(listed[4]["engine"], "Pawnocchio");
+        assert_eq!(listed[4]["name"], "pawnocchio");
+        assert_eq!(listed[4]["version"], "2.0.1");
+        assert_eq!(
+            listed[4]["source"],
+            "https://github.com/JonathanHallstrom/pawnocchio/releases/tag/v2.0.1"
+        );
+        assert_eq!(listed.as_array().unwrap().len(), 5);
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            assert_eq!(
+                listed[2]["builds"],
+                json!([{"variant":"Cpu", "bytes":64_964_984}])
+            );
+            assert_eq!(
+                listed[3]["builds"],
+                json!([{"variant":"Cpu", "bytes":53_545_768}])
+            );
+            assert_eq!(
+                listed[4]["builds"],
+                json!([{"variant":"Cpu", "bytes":70_204_336}])
+            );
+        }
         Ok(())
     }
 
@@ -728,7 +951,10 @@ mod tests {
             let folder = Path::new("a profile/engines/releases").join(package.folder());
             let program = folder.join(package.program);
             let expected = match package.engine {
-                CatalogEngine::Stockfish => None,
+                CatalogEngine::Stockfish
+                | CatalogEngine::Reckless
+                | CatalogEngine::PlentyChess
+                | CatalogEngine::Pawnocchio => None,
                 CatalogEngine::Lc0 => {
                     Some(folder.join("791556.pb.gz").to_str().unwrap().to_owned())
                 }
@@ -894,23 +1120,51 @@ mod tests {
             [
                 "stockfish-windows-x86-64-universal.zip",
                 "lc0-v0.32.1-windows-cpu-dnnl.zip",
-                "lc0-v0.32.1-windows-gpu-nvidia-cuda12.zip"
+                "lc0-v0.32.1-windows-gpu-nvidia-cuda12.zip",
+                "reckless-windows-generic.exe",
+                "PlentyChess-8.0.0-windows-generic.exe",
+                "pawnocchio-2.0.1-windows-x86_64.exe",
             ]
         );
         assert_eq!(
             files("windows", "aarch64"),
-            ["stockfish-windows-arm64-universal.zip"]
+            [
+                "stockfish-windows-arm64-universal.zip",
+                "pawnocchio-2.0.1-windows-aarch64.exe"
+            ]
         );
-        for arch in ["x86_64", "aarch64"] {
-            assert_eq!(files("macos", arch), ["stockfish-macos-universal.tar.gz"]);
-        }
+        assert_eq!(
+            files("macos", "x86_64"),
+            [
+                "stockfish-macos-universal.tar.gz",
+                "pawnocchio-2.0.1-macos-x86_64"
+            ]
+        );
+        assert_eq!(
+            files("macos", "aarch64"),
+            [
+                "stockfish-macos-universal.tar.gz",
+                "reckless-macos",
+                "PlentyChess-8.0.0-macos-neon",
+                "pawnocchio-2.0.1-macos-aarch64-apple_m1",
+            ]
+        );
         assert_eq!(
             files("linux", "x86_64"),
-            ["stockfish-linux-x86-64-universal.tar.gz"]
+            [
+                "stockfish-linux-x86-64-universal.tar.gz",
+                "reckless-linux-generic",
+                "PlentyChess-8.0.0-linux-generic",
+                "pawnocchio-2.0.1-linux-x86_64",
+            ]
         );
         assert_eq!(
             files("linux", "aarch64"),
-            ["stockfish-linux-arm64-universal.tar.gz"]
+            [
+                "stockfish-linux-arm64-universal.tar.gz",
+                "PlentyChess-8.0.0-linux-neon",
+                "pawnocchio-2.0.1-linux-aarch64",
+            ]
         );
         assert_eq!(files("linux", "x86"), [] as [&str; 0]);
         assert_eq!(files("macos", "powerpc"), [] as [&str; 0]);
@@ -952,6 +1206,11 @@ mod tests {
             version(CatalogEngine::Lc0, "v0.32.1", false, false),
             Ok("0.32.1".into())
         );
+        assert_eq!(
+            version(CatalogEngine::PlentyChess, "b-v8.0.0", false, false),
+            Ok("8.0.0".into())
+        );
+        assert!(version(CatalogEngine::PlentyChess, "v8.0.0", false, false).is_err());
         for (tag, pre, draft) in [
             ("v0.33.0-rc1", false, false),
             ("v0.33", true, false),
@@ -980,6 +1239,43 @@ mod tests {
         ] {
             assert!(asset_url(location).is_err());
         }
+    }
+
+    #[test]
+    fn a_standalone_download_must_match_the_reviewed_build() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().canonicalize()?;
+        let invalid = serde_json::from_value::<EngineAction>(json!({
+            "type": "Download", "engine": "Reckless", "variant": "Cuda12"
+        }))?;
+        assert_eq!(invalid.apply(&root).unwrap_err().to_string(), INCOMPATIBLE);
+        let package = Package::standalone(
+            CatalogEngine::Reckless,
+            "test",
+            "windows",
+            "x86_64",
+            &Member {
+                name: "test.exe",
+                bytes: 3,
+                digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            },
+        );
+        let target = root.join(package.folder());
+        let publish = |bytes: &[u8]| package.publish(&target, bytes, &PendingWrite::default());
+        assert_eq!(publish(b"bad").unwrap_err().to_string(), CORRUPT);
+        assert!(!target.exists());
+        publish(b"abc")?;
+        let program = target.join("test.exe");
+        assert_eq!(fs::read(&program)?, b"abc");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(fs::metadata(&program)?.permissions().mode() & 0o777, 0o700);
+        }
+        package.verify(&target)?;
+        fs::write(&program, b"bad")?;
+        assert_eq!(package.verify(&target).unwrap_err().to_string(), CORRUPT);
+        Ok(())
     }
 
     #[test]

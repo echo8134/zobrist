@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { play, showBoardTile } from "./board";
+import { chooseBoardTool, play, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
 
@@ -23,6 +23,14 @@ const opening = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const afterE4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
 const cloud = (app: WebdriverIO.Browser) =>
   app.$('main:not([hidden]) section[aria-label="Lichess Engine"]');
+const chessdb = (app: WebdriverIO.Browser) =>
+  app.$('main:not([hidden]) section[aria-label="ChessDB"]');
+const cloudRow = (app: WebdriverIO.Browser, service: "Lichess" | "ChessDB") =>
+  app.$(
+    `main:not([hidden]) section[aria-label="Cloud engines"] div:has(> #${service}-cloud-engine)`,
+  );
+const notation = (app: WebdriverIO.Browser) =>
+  app.$('section[aria-label="Notation"]');
 const local = (app: WebdriverIO.Browser) =>
   app.$('main:not([hidden]) section[aria-label="Engine analysis"]');
 const toggle = (app: WebdriverIO.Browser) =>
@@ -45,20 +53,33 @@ async function onBoard(
   const requests: ServerResponse[] = [];
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const fields = url.searchParams;
+    const lichess =
+      url.pathname === "/api/cloud-eval" &&
+      fields.get("multiPv") === "5" &&
+      [...fields].length === 2;
+    // ChessDB only ever gets a read-only lookup with learning off.
+    const chessdb =
+      url.pathname === "/cdb.php" &&
+      fields.get("action") === "querypv" &&
+      fields.get("learn") === "0" &&
+      [...fields].length === 3;
     if (
       request.method !== "GET" ||
-      url.pathname !== "/api/cloud-eval" ||
+      !(lichess || chessdb) ||
       request.headers.authorization !== undefined ||
       request.headers.cookie !== undefined ||
-      (await text(request)) !== "" ||
-      url.searchParams.get("multiPv") !== "5" ||
-      [...url.searchParams].length !== 2
+      (await text(request)) !== ""
     ) {
       requests.push(response);
       response.writeHead(400).end();
       return;
     }
-    response.setHeader("x-position", url.searchParams.get("fen") ?? "");
+    response.setHeader("x-provider", lichess ? "Lichess" : "ChessDB");
+    response.setHeader(
+      "x-position",
+      fields.get(lichess ? "fen" : "board") ?? "",
+    );
     requests.push(response);
   });
   server.listen(0, "127.0.0.1");
@@ -116,10 +137,12 @@ async function requestFor(
   requests: ServerResponse[],
   fen: string,
   count = 1,
+  provider: "Lichess" | "ChessDB" = "Lichess",
 ) {
   await app.waitUntil(() => requests.length === count);
   const response = requests[count - 1];
   if (!response) throw Error("Missing cloud request");
+  expect(response.getHeader("x-provider")).toBe(provider);
   expect(response.getHeader("x-position")).toBe(fen);
   return response;
 }
@@ -206,7 +229,7 @@ describe("stored Lichess analysis", () => {
         await expect(first).toHaveAttribute("aria-checked", String(checked));
         expect(
           await app.execute(`
-          const [cloud, local] = document.querySelectorAll('[role="menu"][aria-label="Engine options"] button');
+          const [cloud, , local] = document.querySelectorAll('[role="menu"][aria-label="Engine options"] button');
           function label(button) {
             const range = document.createRange();
             range.selectNodeContents([...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE));
@@ -376,6 +399,34 @@ describe("stored Lichess analysis", () => {
     }, true);
   });
 
+  it("forgets the extra line of a closed tile when Lichess is removed and added back", async () => {
+    await onBoard(async (app, requests) => {
+      await toggle(app).click();
+      (await requestFor(app, requests, opening)).writeHead(404).end();
+      await toolbar(app, "Stop").click();
+      await expect(local(app)).not.toExist();
+      await app.$("nav").$("aria/Engines").click();
+      await cloudRow(app, "Lichess").$("button=Remove").click();
+      await expect(cloudRow(app, "Lichess")).not.toExist();
+      await app.$("main:not([hidden])").$("button=Add Lichess Engine").click();
+      await expect(cloudRow(app, "Lichess").$("strong")).toHaveText(
+        "Lichess Engine",
+      );
+      await app.$("header [role=tab][data-board-tab]").click();
+      await play(app, "e2", "e4", "e4");
+      await app.pause(2300);
+      expect(requests).toHaveLength(1);
+      await toolbar(app, "Start").click();
+      await expect(local(app).$("li strong")).toHaveText("−0.27");
+      await expect(toggle(app)).toHaveAttribute("aria-pressed", "false");
+      await app.pause(2300);
+      expect(requests).toHaveLength(1);
+      await toggle(app).click();
+      (await requestFor(app, requests, afterE4, 2)).writeHead(404).end();
+      await expect(toggle(app)).toHaveAttribute("aria-pressed", "true");
+    }, true);
+  });
+
   it("does not copy automatic Lichess lookups to another board", async () => {
     await onBoard(async (app, requests) => {
       await toggle(app).click();
@@ -482,6 +533,171 @@ describe("stored Lichess analysis", () => {
       await cloud(app).$("aria/Start engine").click();
       await expect(cloud(app)).toHaveText(paused);
       expect(requests).toHaveLength(1);
+    });
+  });
+});
+
+describe("stored ChessDB analysis", () => {
+  it("shows the stored line for Black, adds it to the notation and reports a position without a result", async () => {
+    await onBoard(async (app, requests) => {
+      await choose("Engine options", "ChessDB", app);
+      await expect(chessdb(app).$("aria/Start engine")).toBeEnabled();
+      await expect(chessdb(app)).toHaveText(
+        expect.stringContaining(
+          "Automatically sends each position (FEN) on this board to ChessDB",
+        ),
+      );
+      await expect(cloud(app)).not.toExist();
+      await play(app, "e2", "e4", "e4");
+      await app.pause(550);
+      expect(requests).toHaveLength(0);
+      await toolbar(app, "Start").click();
+      await expect(chessdb(app).$("aria/Stop engine")).toBeEnabled();
+      (await requestFor(app, requests, afterE4, 1, "ChessDB")).end(
+        "score:-23,depth:44,pv:e7e5|g1f3|b8c6",
+      );
+      await expect(chessdb(app).$("header small")).toHaveText(
+        "Stored · depth 44",
+      );
+      await expect(chessdb(app).$("h2")).toHaveText("ChessDB");
+      await expect(chessdb(app).$$("li")).toBeElementsArrayOfSize(1);
+      await expect(chessdb(app).$("li strong")).toHaveText("+0.23");
+      await expect(chessdb(app).$("li span")).toHaveText("1... e5 2. Nf3 Nc6");
+      await expect(chessdb(app).$("output")).toHaveText("1");
+      await expect(chessdb(app).$("aria/More lines")).toBeDisabled();
+      await expect(chessdb(app).$("aria/Fewer lines")).toBeDisabled();
+      await chessdb(app).$("li button").click();
+      await expect(notation(app).$("button=Nc6")).toBeDisplayed();
+      await app.$("main:not([hidden])").$("aria/Undo").click();
+      await expect(notation(app).$("button=Nc6")).not.toExist();
+      expect(requests).toHaveLength(1);
+      await app.keys("ArrowLeft");
+      await expect(chessdb(app).$("li")).not.toExist();
+      (await requestFor(app, requests, opening, 2, "ChessDB")).end("unknown");
+      await expect(chessdb(app)).toHaveText(
+        expect.stringContaining("No stored evaluation for this position."),
+      );
+      await expect(chessdb(app).$('[role="alert"]')).not.toExist();
+      await expect(chessdb(app).$("li")).not.toExist();
+      expect(requests).toHaveLength(2);
+    });
+  });
+
+  it("shows the tablebase result of an endgame without a depth and adds its move", async () => {
+    await onBoard(async (app, requests) => {
+      const kingTakesQueen = "4k3/3Q4/8/8/8/8/8/K7 b - - 17 42";
+      await chooseBoardTool("Edit", "Set up position…", app);
+      await app.$("main:not([hidden])").$("aria/FEN").setValue(kingTakesQueen);
+      await app.$("main:not([hidden])").$("aria/Use position").click();
+      await choose("Engine options", "ChessDB", app);
+      await chessdb(app).$("aria/Start engine").click();
+      (await requestFor(app, requests, kingTakesQueen, 1, "ChessDB")).end(
+        "score:0,depth:0,pv:e8d7",
+      );
+      await expect(chessdb(app).$("header small")).toHaveText(
+        "Stored · tablebase",
+      );
+      await expect(chessdb(app).$$("li")).toBeElementsArrayOfSize(1);
+      await expect(chessdb(app).$("li strong")).toHaveText("Draw");
+      await expect(chessdb(app).$("li span")).toHaveText("42... Kxd7");
+      await expect(chessdb(app).$('[role="alert"]')).not.toExist();
+      await chessdb(app).$("li button").click();
+      await expect(notation(app).$("button=Kxd7")).toBeDisplayed();
+      expect(requests).toHaveLength(1);
+    });
+  });
+
+  it("ignores a late ChessDB answer after the board changes to Lichess", async () => {
+    await onBoard(async (app, requests) => {
+      await choose("Engine options", "ChessDB", app);
+      await chessdb(app).$("aria/Start engine").click();
+      const late = await requestFor(app, requests, opening, 1, "ChessDB");
+      await chessdb(app).$("aria/Stop engine").click();
+      await choose("Engine options", "Lichess Engine", app);
+      await expect(chessdb(app)).not.toExist();
+      await cloud(app).$("aria/Start engine").click();
+      const current = await requestFor(app, requests, opening, 2);
+      late.end("score:31,depth:40,pv:e2e4|e7e5");
+      await app.pause(550);
+      await expect(cloud(app).$("li")).not.toExist();
+      await expect(cloud(app).$('[role="status"]')).toHaveText(
+        "Looking up saved analysis…",
+      );
+      current.writeHead(404).end();
+      await expect(cloud(app)).toHaveText(
+        expect.stringContaining("No stored evaluation for this position."),
+      );
+      await expect(cloud(app).$("li")).not.toExist();
+      expect(requests).toHaveLength(2);
+    });
+  });
+
+  it("keeps a removed ChessDB out of the menu after a restart until it is added back", async () => {
+    await onBoard(async (app, requests) => {
+      await choose("Layout", "Save as default layout", app);
+      await choose("Engine options", "ChessDB", app);
+      await chessdb(app).$("aria/Start engine").click();
+      (await requestFor(app, requests, opening, 1, "ChessDB")).end("unknown");
+      await expect(chessdb(app)).toHaveText(
+        expect.stringContaining("No stored evaluation for this position."),
+      );
+
+      await app.$("nav").$("aria/Engines").click();
+      await expect(cloudRow(app, "Lichess").$("strong")).toHaveText(
+        "Lichess Engine",
+      );
+      await expect(cloudRow(app, "ChessDB").$("span=Default")).toBeDisplayed();
+      await cloudRow(app, "ChessDB").$("button=Remove").click();
+      await expect(cloudRow(app, "ChessDB")).not.toExist();
+      await expect(
+        app.$("main:not([hidden])").$("button=Add ChessDB"),
+      ).toBeDisplayed();
+      await expect(
+        cloudRow(app, "Lichess").$("button=Make default"),
+      ).toBeDisplayed();
+
+      await app.refresh();
+      await app.$("header").$("aria/New board").click();
+      await expect(local(app).$("aria/Add engine…")).toBeEnabled();
+      await expect(chessdb(app)).not.toExist();
+      await expect(cloud(app)).not.toExist();
+      await title("Engine options", app).click();
+      await expect(menu(app).$("button")).toHaveAttribute(
+        "aria-label",
+        "Lichess Engine",
+      );
+      await expect(menu(app).$("aria/ChessDB")).not.toExist();
+      await menu(app).$("button").click();
+      await app.pause(550);
+      expect(requests).toHaveLength(1);
+      await cloud(app).$("aria/Start engine").click();
+      (await requestFor(app, requests, opening, 2)).writeHead(404).end();
+      await expect(cloud(app)).toHaveText(
+        expect.stringContaining("No stored evaluation for this position."),
+      );
+      await cloud(app).$("aria/Stop engine").click();
+
+      await app.$("nav").$("aria/Engines").click();
+      await app.$("main:not([hidden])").$("button=Add ChessDB").click();
+      await expect(cloudRow(app, "ChessDB").$("strong")).toHaveText("ChessDB");
+      await expect(
+        app.$("main:not([hidden])").$("button=Add ChessDB"),
+      ).not.toExist();
+      await expect(cloudRow(app, "Lichess").$("span=Default")).toBeDisplayed();
+      await cloudRow(app, "ChessDB").$("button=Make default").click();
+      await expect(cloudRow(app, "ChessDB").$("span=Default")).toBeDisplayed();
+      await app.$("header").$("aria/New board").click();
+      await expect(chessdb(app).$("aria/Start engine")).toBeEnabled();
+      await play(app, "e2", "e4", "e4");
+      await app.pause(550);
+      expect(requests).toHaveLength(2);
+      await chessdb(app).$("aria/Start engine").click();
+      (await requestFor(app, requests, afterE4, 3, "ChessDB")).end(
+        "score:-23,depth:44,pv:e7e5",
+      );
+      await expect(chessdb(app).$("li strong")).toHaveText("+0.23");
+      await expect(chessdb(app).$("li span")).toHaveText("1... e5");
+      expect(requests).toHaveLength(3);
     });
   });
 });

@@ -6,9 +6,9 @@ import type { AnalysisLine } from "./AnalysisLine";
  */
 export type CloudAnswer = { "type": "Evaluated", 
 /**
- * Depth of the stored search.
+ * Depth of the stored search. A tablebase answer has none.
  */
-depth: number, 
+depth: number | null, 
 /**
  * Ranked legal variations.
  */

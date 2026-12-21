@@ -81,7 +81,7 @@ export function GameLine({
   button,
   row,
 }: {
-  button?: { title: string; disabled: boolean };
+  button?: { title: string; disabled: boolean; "aria-label"?: string };
   row?:
     | {
         selected: boolean;

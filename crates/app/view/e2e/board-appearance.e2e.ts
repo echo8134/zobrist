@@ -217,7 +217,7 @@ describe("board appearance", () => {
       const size = dialog.$('input[type="range"]');
       await expect(size).toHaveValue("100");
       await size.click();
-      await app.keys("Home");
+      nativeKey("home");
       await expect(size).toHaveValue("75");
       await expectPieceSize(app, 75);
       await dialog.$('button[aria-label="Reset piece size"]').click();
@@ -244,7 +244,7 @@ describe("board appearance", () => {
       const background = await preview.getCSSProperty("background-image");
       expect(background.value).toContain("rgb(222, 234, 240)");
       expect(background.value).toContain("rgb(113, 149, 174)");
-      await app.keys("Escape");
+      nativeKey("escape");
       await expect(dialog).not.toExist();
       await expectCoordinates(app, "", "");
       expect(
@@ -300,7 +300,7 @@ describe("board appearance", () => {
       await chooseBoardTool("View", "Board appearance…", app);
       const size = app.$('dialog input[type="range"]');
       await size.click();
-      await app.keys("End");
+      nativeKey("end");
       await expect(size).toHaveValue("105");
       await expectPieceSize(app, 105);
       for (const name of ["Merida", "MPChess", "Firi"]) {
@@ -313,7 +313,7 @@ describe("board appearance", () => {
       }
       await control(app, "Cburnett").click();
       await control(app, "Brown").click();
-      await app.keys("Escape");
+      nativeKey("escape");
       await expectPiece(
         app,
         "cg-board piece.white.knight",

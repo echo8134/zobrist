@@ -44,7 +44,12 @@ export const FaceIdentity = createContext<object>({});
 
 /** A position diagram with the player's board appearance and no editor session. */
 export const PreviewBoard = createContext<
-  ((props: { fen: string; bottomSide: Side }) => ReactNode) | null
+  | ((props: {
+      fen: string;
+      bottomSide: Side;
+      lastMove?: MoveSquares | null;
+    }) => ReactNode)
+  | null
 >(null);
 
 /** An implicit workspace change can reveal an existing face without starting its task. */

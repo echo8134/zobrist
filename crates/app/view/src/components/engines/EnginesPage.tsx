@@ -12,6 +12,7 @@ import {
   Monitor,
   Plus,
   RefreshCw,
+  Server,
   Settings,
   X,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import {
 import collection from "../../controls/CollectionPage.module.css";
 import type { MenuEntries } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
+import type { CloudEngine } from "../../generated/CloudEngine";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { EngineOffer } from "../../generated/EngineOffer";
 import type { EngineVariant } from "../../generated/EngineVariant";
@@ -32,6 +34,14 @@ import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import { EngineSettings } from "./EngineSettings";
 import styles from "./EnginesPage.module.css";
+import {
+  cloudDisclosure,
+  cloudEngines,
+  preferCloud,
+  removeCloud,
+  restoreCloud,
+  useCloudEngines,
+} from "./LichessCloud";
 import leelaMark from "./leela.svg";
 import stockfishMark from "./stockfish.svg";
 
@@ -48,9 +58,12 @@ const {
   choice: buildChoice,
   size,
   installed: installedLabel,
-  download: downloadButton,
   requirement,
+  rating,
+  evidence,
   about,
+  browse,
+  extra,
   heading,
   platform,
   cards,
@@ -64,6 +77,7 @@ const {
   toolbar,
   install,
   empty,
+  problem,
   ready,
   defaultEngine,
   gear,
@@ -104,44 +118,9 @@ function subscribe(notify: () => void) {
   };
 }
 
-const cloudKey = "zobrist.lichessCloudDefault";
-export const cloudDisclosure =
-  "Automatically sends each position (FEN) on this board to Lichess until stopped or closed.";
-
-function readCloudDefault() {
-  try {
-    return window.localStorage.getItem(cloudKey) === "true";
-  } catch {
-    return false;
-  }
-}
-
-let cloudDefault = readCloudDefault();
-
-export function useCloudDefault() {
-  return (
-    useSyncExternalStore(
-      subscribe,
-      () => cloudDefault,
-      () => false,
-    ) === true
-  );
-}
-
-function preferCloud(enabled: boolean) {
-  cloudDefault = enabled;
-  try {
-    if (enabled) window.localStorage.setItem(cloudKey, "true");
-    else window.localStorage.removeItem(cloudKey);
-  } catch {
-    // When storage is unavailable the choice lasts for this session.
-  }
-  for (const notify of listeners) notify();
-}
-
 async function chooseLocal(path: string, isDefault: boolean) {
   if (isDefault || (await change({ type: "SetDefault", path })))
-    preferCloud(false);
+    preferCloud(undefined);
 }
 
 // Start reads the default asynchronously and returns only the engine's UCI name.
@@ -307,7 +286,7 @@ export function EngineTools({
     dialog,
   } = useEngineSettings();
   const label = running ? "Stop engine analysis" : "Start engine analysis";
-  const preferred = useCloudDefault();
+  const { preferred, available } = useCloudEngines();
   const loading =
     pending === "Start" ||
     (typeof pending === "object" && pending.type === "List");
@@ -317,17 +296,17 @@ export function EngineTools({
     is_default: entry.is_default,
   }));
   const options: MenuEntries = [
-    {
-      name: "Lichess Engine",
+    ...available.map((engine) => ({
+      name: cloudEngines[engine].name,
       trailingIcon: Cloud,
-      checked: preferred,
+      checked: preferred === engine,
       disabled: typeof pending === "object" && pending.type === "SetDefault",
-      run: () => preferCloud(true),
-    },
-    { separator: "local" },
+      run: () => preferCloud(engine),
+    })),
+    ...(available.length > 0 ? [{ separator: "local" }] : []),
     ...labels.map(({ name, path, is_default }) => ({
       name:
-        name === "Lichess Engine" ||
+        available.some((engine) => cloudEngines[engine].name === name) ||
         labels.some((entry) => entry.name === name && entry.path !== path)
           ? `${name} · ${path}`
           : name,
@@ -375,7 +354,7 @@ export function EngineTools({
       label={label}
       title={
         preferred && !running
-          ? `Start Lichess Engine. ${cloudDisclosure}`
+          ? `Start ${cloudEngines[preferred].name}. ${cloudDisclosure(preferred)}`
           : label
       }
       active={running}
@@ -438,9 +417,44 @@ export function EngineSetup({ busy }: { busy: boolean }) {
 }
 
 const variants = {
+  Cpu: "CPU",
   Universal: "CPU · Universal",
   Dnnl: "CPU · DNNL",
   Cuda12: "GPU · CUDA 12",
+};
+
+type Rating = {
+  elo: number;
+  plus: number;
+  minus: number;
+  list: string;
+  computed: string;
+  entry: string;
+  games: number;
+  conditions: string;
+  source: string;
+};
+
+// Elo depends on the list, the tested release and its conditions, so a rating
+// belongs to one project and release and never carries over to another.
+const ratings: Record<`${EngineOffer["engine"]} ${string}`, Rating> = {
+  "Stockfish 19": {
+    elo: 3628,
+    plus: 10,
+    minus: 10,
+    list: "CCRL 40/15",
+    computed: "18 December 2026",
+    entry: "Stockfish 19 64-bit",
+    games: 1759,
+    conditions:
+      "40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.",
+    source: "https://computerchess.org.uk/4040/rating_list_all.html",
+  },
+};
+
+const featured: Partial<Record<EngineOffer["engine"], string>> = {
+  Stockfish: stockfishMark,
+  Lc0: leelaMark,
 };
 
 function DownloadProgress({ bytes }: { bytes: number }) {
@@ -498,7 +512,7 @@ function DownloadProgress({ bytes }: { bytes: number }) {
   );
 }
 
-function EngineCard({
+function CatalogEntry({
   project,
   state,
   busy,
@@ -523,8 +537,84 @@ function EngineCard({
   const cuda = build?.variant === "Cuda12";
   const action =
     retry === engine ? "Retry" : installed?.update ? "Update" : "Install";
-  const icon = stockfish ? stockfishMark : leelaMark;
+  const icon = featured[engine];
+  const rated = ratings[`${engine} ${version}`];
   const Hardware = cuda ? Gpu : Cpu;
+  const controls = (
+    <div className={actions}>
+      {!build ? (
+        <span>No package for {project.platform}. Use Add engine…</span>
+      ) : download ? (
+        <DownloadProgress bytes={build.bytes} />
+      ) : (
+        <>
+          <div className={buildLabel}>
+            <Hardware aria-hidden="true" />
+            {builds.length > 1 && !installed ? (
+              <label className={buildChoice}>
+                {variants[build.variant]} <ChevronDown aria-hidden="true" />
+                <select
+                  disabled={busy}
+                  aria-label={`${name} build`}
+                  value={build.variant}
+                  onChange={(event) =>
+                    setChoice(
+                      builds.find((item) => item.variant === event.target.value)
+                        ?.variant,
+                    )
+                  }
+                >
+                  {builds.map((item) => (
+                    <option key={item.variant} value={item.variant}>
+                      {variants[item.variant]}
+                      {item.variant === "Cuda12" ? " · NVIDIA RTX" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              variants[build.variant]
+            )}
+            {(!installed || installed.update) && (
+              <span className={size}>
+                {Number((build.bytes / 1e6).toFixed(1))} MB
+              </span>
+            )}
+          </div>
+          {installed && !installed.update ? (
+            <span className={installedLabel}>
+              <Check aria-hidden="true" />
+              Installed
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={`${action} ${name}`}
+              onClick={() =>
+                change({ type: "Download", engine, variant: build.variant })
+              }
+            >
+              <Download aria-hidden="true" />
+              {action}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+  if (!icon) {
+    return (
+      <div className={extra}>
+        <div className={projectName}>
+          <h3>{name}</h3>
+          <span>{version}</span>
+        </div>
+        {controls}
+        {retry === engine && state.error && <p role="alert">{state.error}</p>}
+      </div>
+    );
+  }
   return (
     <article className={card} data-engine={engine} aria-label={name}>
       <div className={banner}>
@@ -547,6 +637,11 @@ function EngineCard({
           </h3>
           <span>{version}</span>
           {stockfish && build && <small>Recommended</small>}
+          {rated && (
+            <span className={rating}>
+              <strong>{rated.elo}</strong> Elo · {rated.list}
+            </span>
+          )}
         </div>
         <p>
           {stockfish
@@ -554,69 +649,7 @@ function EngineCard({
             : "Explore positions with neural search on your GPU or CPU. The required network is included."}
         </p>
       </div>
-      <div className={actions}>
-        {!build ? (
-          <span>No package for {project.platform}. Use Add engine…</span>
-        ) : download ? (
-          <DownloadProgress bytes={build.bytes} />
-        ) : (
-          <>
-            <div className={buildLabel}>
-              <Hardware aria-hidden="true" />
-              {builds.length > 1 && !installed ? (
-                <label className={buildChoice}>
-                  {variants[build.variant]} <ChevronDown aria-hidden="true" />
-                  <select
-                    disabled={busy}
-                    aria-label={`${name} build`}
-                    value={build.variant}
-                    onChange={(event) =>
-                      setChoice(
-                        builds.find(
-                          (item) => item.variant === event.target.value,
-                        )?.variant,
-                      )
-                    }
-                  >
-                    {builds.map((item) => (
-                      <option key={item.variant} value={item.variant}>
-                        {variants[item.variant]}
-                        {item.variant === "Cuda12" ? " · NVIDIA RTX" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                variants[build.variant]
-              )}
-              {(!installed || installed.update) && (
-                <span className={size}>
-                  {Number((build.bytes / 1e6).toFixed(1))} MB
-                </span>
-              )}
-            </div>
-            {installed && !installed.update ? (
-              <span className={installedLabel}>
-                <Check aria-hidden="true" />
-                Installed
-              </span>
-            ) : (
-              <button
-                type="button"
-                className={downloadButton}
-                disabled={busy}
-                aria-label={`${action} ${name}`}
-                onClick={() =>
-                  change({ type: "Download", engine, variant: build.variant })
-                }
-              >
-                <Download aria-hidden="true" />
-                {action}
-              </button>
-            )}
-          </>
-        )}
-      </div>
+      {controls}
       {cuda && !installed && !download && (
         <p className={requirement}>
           Requires a compatible NVIDIA GPU and CUDA 12 driver.
@@ -642,6 +675,27 @@ function EngineCard({
             and its files with SHA-256, then tests the UCI connection before
             adding the engine.
           </p>
+          {rated && (
+            <dl className={evidence}>
+              <dt>Rating</dt>
+              <dd>
+                {rated.elo} Elo (+{rated.plus} −{rated.minus}), comparable only
+                within this list
+              </dd>
+              <dt>List</dt>
+              <dd>
+                {rated.list}, {rated.computed}
+              </dd>
+              <dt>Tested</dt>
+              <dd>
+                {rated.entry}, {rated.games.toLocaleString("en-US")} games
+              </dd>
+              <dt>Conditions</dt>
+              <dd>{rated.conditions}</dd>
+              <dt>Source</dt>
+              <dd>{rated.source.replace("https://", "")}</dd>
+            </dl>
+          )}
           <span>GPL v3 · {source.replace("https://", "")}</span>
         </form>
       </dialog>
@@ -650,8 +704,31 @@ function EngineCard({
 }
 
 function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
-  const { offers } = state;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Installing or cancelling can remove the focused button before Escape reaches the dialog.
+    const browser = dialog.current;
+    if (browser?.open && !browser.contains(document.activeElement))
+      close.current?.focus();
+  });
+  const { offers, pending } = state;
   if (!offers?.length) return null;
+  const more = offers.filter(
+    (offer) => !featured[offer.engine] && offer.builds.length > 0,
+  );
+  const downloading =
+    typeof pending === "object" && pending.type === "Download"
+      ? more.find((offer) => offer.engine === pending.engine)
+      : undefined;
+  const entry = (project: EngineOffer) => (
+    <CatalogEntry
+      key={project.engine}
+      project={project}
+      state={state}
+      busy={busy}
+    />
+  );
   return (
     <section aria-label="Public engines">
       <div className={heading}>
@@ -666,15 +743,46 @@ function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
         </span>
       </div>
       <div className={cards}>
-        {offers.map((project) => (
-          <EngineCard
-            key={project.engine}
-            project={project}
-            state={state}
-            busy={busy}
-          />
-        ))}
+        {offers.filter((offer) => featured[offer.engine]).map(entry)}
       </div>
+      {more.length > 0 && (
+        <>
+          <button
+            type="button"
+            className={browse}
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              event.currentTarget.focus();
+              dialog.current?.showModal();
+            }}
+          >
+            Browse more engines…
+            {downloading && <span>Downloading {downloading.name}…</span>}
+          </button>
+          <dialog
+            ref={dialog}
+            className={confirmation}
+            data-block-file-drop
+            onKeyDown={cancelOnEscape}
+            aria-label="More engines"
+          >
+            <div className={heading}>
+              <h2>More engines</h2>
+              <span className={platform}>{more[0]?.platform}</span>
+              <button
+                ref={close}
+                type="button"
+                className={gear}
+                aria-label="Close"
+                onClick={() => dialog.current?.close()}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </div>
+            {more.map(entry)}
+          </dialog>
+        </>
+      )}
     </section>
   );
 }
@@ -830,6 +938,75 @@ function LocalEnginesHeader({
   );
 }
 
+function CloudEngineRow({
+  service,
+  preferred,
+  busy,
+}: {
+  service: CloudEngine;
+  preferred: boolean;
+  busy: boolean;
+}) {
+  const information = useRef<HTMLDialogElement>(null);
+  const { name, about: paragraphs } = cloudEngines[service];
+  const label = `${service}-cloud-engine`;
+  return (
+    <div className={cloud}>
+      <div className={engine} id={label}>
+        <strong>{name}</strong>
+        {service === "Lichess" && <small>Free</small>}
+        <p>
+          When running, automatically sends each position to {service} for
+          stored analysis.
+        </p>
+      </div>
+      {preferred ? (
+        <span className={defaultEngine}>Default</span>
+      ) : (
+        <button
+          type="button"
+          aria-describedby={label}
+          disabled={busy}
+          onClick={() => preferCloud(service)}
+        >
+          Make default
+        </button>
+      )}
+      <button
+        type="button"
+        className={gear}
+        title={`About ${name}`}
+        aria-label={`About ${name}`}
+        aria-haspopup="dialog"
+        onClick={() => information.current?.showModal()}
+      >
+        <Info aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={remove}
+        aria-describedby={label}
+        onClick={() => removeCloud(service)}
+      >
+        Remove
+      </button>
+      <dialog ref={information} className={about} aria-label={`About ${name}`}>
+        <form method="dialog">
+          <div className={projectName}>
+            <h3>{name}</h3>
+            <button type="submit" aria-label="Close">
+              <X aria-hidden="true" />
+            </button>
+          </div>
+          {paragraphs.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+        </form>
+      </dialog>
+    </div>
+  );
+}
+
 export function EnginesPage({
   active = true,
 }: {
@@ -846,10 +1023,9 @@ export function EnginesPage({
     inspect,
     dialog,
   } = useEngineSettings(true);
-  const cloudInfo = useRef<HTMLDialogElement>(null);
   const [removing, setRemoving] = useState<string>();
   const cancelRemoval = useRef<HTMLButtonElement>(null);
-  const preferred = useCloudDefault();
+  const { preferred, removed, available } = useCloudEngines();
   const testing =
     typeof pending === "object" && pending.type === "Test"
       ? pending.path
@@ -859,8 +1035,8 @@ export function EnginesPage({
       <EngineCatalog state={state} busy={busy} />
       <LocalEnginesHeader offers={state.offers ?? []} busy={busy} />
       {error && !editing && (
-        <p role="alert">
-          {error}{" "}
+        <p className={problem}>
+          <span role="alert">{error}</span>{" "}
           {!entries && (
             <button
               type="button"
@@ -903,12 +1079,10 @@ export function EnginesPage({
                   }
                 }}
               >
-                {project && (
+                {project && featured[project.engine] && (
                   <img
                     className={mark}
-                    src={
-                      project.engine === "Stockfish" ? stockfishMark : leelaMark
-                    }
+                    src={featured[project.engine]}
                     width="38"
                     height="32"
                     alt=""
@@ -1031,64 +1205,42 @@ export function EnginesPage({
             <Cloud aria-hidden="true" />
             Cloud engines
           </h2>
+          {removed.map((service) => (
+            <button
+              key={service}
+              type="button"
+              onClick={() => restoreCloud(service)}
+            >
+              <Plus aria-hidden="true" />
+              Add {cloudEngines[service].name}
+            </button>
+          ))}
+        </div>
+        {available.map((service) => (
+          <CloudEngineRow
+            key={service}
+            service={service}
+            preferred={preferred === service}
+            busy={typeof pending === "object" && pending.type === "SetDefault"}
+          />
+        ))}
+        <div className={notes}>
+          <div>
+            Remove takes a cloud engine out of the engine menu and stops its
+            lookups. Add it back here at any time.
+          </div>
+        </div>
+      </section>
+      <section aria-label="Remote engines">
+        <div className={heading}>
+          <h2>
+            <Server aria-hidden="true" />
+            Remote engines
+          </h2>
         </div>
         <div className={cloud}>
-          <div className={engine} id="lichess-cloud-engine">
-            <strong>Lichess Engine</strong>
-            <p>
-              When running, automatically sends each position to Lichess for
-              stored analysis.
-            </p>
-          </div>
-          {preferred ? (
-            <span className={defaultEngine}>Default</span>
-          ) : (
-            <button
-              type="button"
-              aria-describedby="lichess-cloud-engine"
-              disabled={
-                typeof pending === "object" && pending.type === "SetDefault"
-              }
-              onClick={() => preferCloud(true)}
-            >
-              Make default
-            </button>
-          )}
-          <button
-            type="button"
-            className={gear}
-            title="About Lichess Engine"
-            aria-label="About Lichess Engine"
-            aria-haspopup="dialog"
-            onClick={() => cloudInfo.current?.showModal()}
-          >
-            <Info aria-hidden="true" />
-          </button>
+          <p>Paid remote analysis is not available yet.</p>
         </div>
-        <dialog
-          ref={cloudInfo}
-          className={about}
-          aria-label="About Lichess Engine"
-        >
-          <form method="dialog">
-            <div className={projectName}>
-              <h3>Lichess Engine</h3>
-              <button type="submit" aria-label="Close">
-                <X aria-hidden="true" />
-              </button>
-            </div>
-            <p>
-              Lichess has saved evaluations for some standard chess positions.
-              Use a local engine to analyse any position or work offline.
-            </p>
-            <p>
-              Choosing this default sends nothing. Lichess Engine automatically
-              sends each position (FEN) on the board to Lichess while it runs.
-              Show Lichess line does the same during local analysis. That choice
-              stays on until you turn it off or close the board.
-            </p>
-          </form>
-        </dialog>
       </section>
       {active && dialog}
     </section>

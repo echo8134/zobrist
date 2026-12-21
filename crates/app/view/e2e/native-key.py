@@ -13,6 +13,7 @@ keys = {
     "right": (b"Right",),
     "down": (b"Down",),
     "home": (b"Home",),
+    "end": (b"End",),
     "copy-selection": (b"Control_L", b"c"),
     "paste": (b"Control_L", b"v"),
 }[sys.argv[1]]
