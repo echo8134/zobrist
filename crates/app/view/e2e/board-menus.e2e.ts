@@ -255,6 +255,7 @@ describe("the board menus", () => {
 
       await expectMove(app, "e5");
       await expect(control("End of line")).toBeDisabled();
+      await control("Previous move").waitForStable();
       await nativeClick(app, control("Previous move"));
       await expectMove(app, "e4");
       await expect(app.$('[aria-label="Black to move"]')).toBeDisplayed();
