@@ -86,6 +86,37 @@ async function createTag(
   await expect(dialog).not.toExist();
 }
 
+async function holdCardSave(app: WebdriverIO.Browser) {
+  // Keep the save until another page has read the cards. Rust still saves the card.
+  await app.execute(`
+    const original = window.fetch;
+    const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+    window.fetch = function(input, options) {
+      const type = String(input) === endpoint && typeof options?.body === "string" &&
+        JSON.parse(options.body).request.type;
+      if (type === "SaveCollectionCard") {
+        const {promise, resolve} = Promise.withResolvers();
+        window.releaseCardSave = () => {
+          window.fetch = original;
+          resolve(original.call(window, input, options));
+        };
+        return promise;
+      }
+      const answer = original.call(window, input, options);
+      if (type === "LibraryCards" && window.releaseCardSave)
+        void answer.then(() => { window.cardsReadBeforeSave = true; });
+      return answer;
+    };
+  `);
+  return {
+    cardsRead: () =>
+      app.waitUntil(() =>
+        app.execute<boolean, []>("return window.cardsReadBeforeSave === true"),
+      ),
+    release: () => app.execute("window.releaseCardSave()"),
+  };
+}
+
 const fileTags = (app: WebdriverIO.Browser, path: string) =>
   fileRow(app, path).$("small[data-tags]");
 
@@ -258,6 +289,37 @@ describe("My games", () => {
         expect(readFileSync(club)).toEqual(fixture);
         expect(readFileSync(online)).toEqual(fixture);
         expect(saved("databases.json")).toEqual([openings, online].sort());
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("shows the collections that Files uses as My games when a save finishes after the player opened My games", async () => {
+    const { work, profile, place } = workFolder("my-games-late-save-");
+    const club = place("club", "MyOTBGames.zobrist");
+    const online = place("online", "MyOTBGames.zobrist");
+    writeFileSync(
+      join(profile, "databases.json"),
+      JSON.stringify([club, online]),
+    );
+    writeFileSync(
+      join(profile, "library.json"),
+      JSON.stringify({
+        [club]: { title: "", role: "MyGames", favorite: false, searches: [] },
+      }),
+    );
+    try {
+      await visitPage(work, "My games", async (app) => {
+        await expect(rows(app)).toBeElementsArrayOfSize(1);
+        const save = await holdCardSave(app);
+        await check(app, online, "Use as", "My games", true);
+        await showMyGames(app);
+        await save.cardsRead();
+        await save.release();
+        await expect(rows(app)).toBeElementsArrayOfSize(2);
+        await expect(row(app, 1).$("small")).toHaveText(club);
+        await expect(row(app, 2).$("small")).toHaveText(online);
       });
     } finally {
       rmSync(work, { recursive: true, force: true });
