@@ -86,24 +86,27 @@ async function createTag(
   await expect(dialog).not.toExist();
 }
 
-async function holdCardSave(app: WebdriverIO.Browser) {
-  // Keep the save until another page has read the cards. Rust still saves the card.
+async function holdSave(
+  app: WebdriverIO.Browser,
+  request: "SaveCollectionCard" | "EditCollectionTags",
+) {
+  // Keep the save until another page has read the cards. Rust still saves the change.
   await app.execute(`
     const original = window.fetch;
     const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
     window.fetch = function(input, options) {
       const type = String(input) === endpoint && typeof options?.body === "string" &&
         JSON.parse(options.body).request.type;
-      if (type === "SaveCollectionCard") {
+      if (type === "${request}") {
         const {promise, resolve} = Promise.withResolvers();
-        window.releaseCardSave = () => {
+        window.releaseSave = () => {
           window.fetch = original;
           resolve(original.call(window, input, options));
         };
         return promise;
       }
       const answer = original.call(window, input, options);
-      if (type === "LibraryCards" && window.releaseCardSave)
+      if (type === "LibraryCards" && window.releaseSave)
         void answer.then(() => { window.cardsReadBeforeSave = true; });
       return answer;
     };
@@ -113,7 +116,7 @@ async function holdCardSave(app: WebdriverIO.Browser) {
       app.waitUntil(() =>
         app.execute<boolean, []>("return window.cardsReadBeforeSave === true"),
       ),
-    release: () => app.execute("window.releaseCardSave()"),
+    release: () => app.execute("window.releaseSave()"),
   };
 }
 
@@ -295,36 +298,46 @@ describe("My games", () => {
     }
   });
 
-  it("shows the collections that Files uses as My games when a save finishes after the player opened My games", async () => {
-    const { work, profile, place } = workFolder("my-games-late-save-");
-    const club = place("club", "MyOTBGames.zobrist");
-    const online = place("online", "MyOTBGames.zobrist");
-    writeFileSync(
-      join(profile, "databases.json"),
-      JSON.stringify([club, online]),
-    );
-    writeFileSync(
-      join(profile, "library.json"),
-      JSON.stringify({
-        [club]: { title: "", role: "MyGames", favorite: false, searches: [] },
-      }),
-    );
-    try {
-      await visitPage(work, "My games", async (app) => {
-        await expect(rows(app)).toBeElementsArrayOfSize(1);
-        const save = await holdCardSave(app);
-        await check(app, online, "Use as", "My games", true);
-        await showMyGames(app);
-        await save.cardsRead();
-        await save.release();
-        await expect(rows(app)).toBeElementsArrayOfSize(2);
-        await expect(row(app, 1).$("small")).toHaveText(club);
-        await expect(row(app, 2).$("small")).toHaveText(online);
-      });
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  });
+  for (const [request, menu, choice] of [
+    ["SaveCollectionCard", "Use as", "My games"],
+    ["EditCollectionTags", "Tags", "Rapid"],
+  ] as const)
+    it(`shows the collections that Files uses as My games when ${request} finishes after the player opened My games`, async () => {
+      const { work, profile, place } = workFolder("my-games-late-save-");
+      const club = place("club", "MyOTBGames.zobrist");
+      const online = place("online", "MyOTBGames.zobrist");
+      writeFileSync(
+        join(profile, "databases.json"),
+        JSON.stringify([club, online]),
+      );
+      writeFileSync(
+        join(profile, "library.json"),
+        JSON.stringify({
+          [club]: { title: "", role: "MyGames", favorite: false, searches: [] },
+        }),
+      );
+      writeFileSync(
+        join(profile, "tags.json"),
+        JSON.stringify([
+          { name: "Rapid", showInMyGames: true, collections: [club] },
+        ]),
+      );
+      try {
+        await visitPage(work, "My games", async (app) => {
+          await expect(rows(app)).toBeElementsArrayOfSize(1);
+          const save = await holdSave(app, request);
+          await check(app, online, menu, choice, true);
+          await showMyGames(app);
+          await save.cardsRead();
+          await save.release();
+          await expect(rows(app)).toBeElementsArrayOfSize(2);
+          await expect(row(app, 1).$("small")).toHaveText(club);
+          await expect(row(app, 2).$("small")).toHaveText(online);
+        });
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    });
 
   it("lists the collections of a tag that is shown in My games and follows every tag change in Files", async function () {
     this.timeout(180_000);
