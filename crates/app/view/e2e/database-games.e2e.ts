@@ -662,7 +662,7 @@ describe("games in a collection", () => {
       await expect(
         pane.$('fieldset[aria-label="Choose comparison sources"]'),
       ).toBeDisplayed();
-      await app.keys("Escape");
+      nativeKey("escape");
       await app.setWindowSize(1280, 800);
       await expect(
         pane.$('fieldset[aria-label="Choose comparison sources"]'),
@@ -1103,10 +1103,11 @@ describe("games in a collection", () => {
         app.$('header [role="tab"][data-board-tab][aria-selected="true"]');
       await expect(title()).toHaveText("Player 100 - Guest");
       const tabs = await app.$$('header [role="tab"][data-board-tab]').length;
-      await app.$("aria/Next game").click();
+      // An aria/ lookup over the whole window compares every element with every other one. Beside two lists of 100 games that takes seconds.
+      await app.$('button[aria-label="Next game"]').click();
       await expect(title()).toHaveText("Player 101 - Guest");
-      await expect(app.$("aria/Next game")).toBeDisabled();
-      await app.$("aria/Previous game").click();
+      await expect(app.$('button[aria-label="Next game"]')).toBeDisabled();
+      await app.$('button[aria-label="Previous game"]').click();
       await expect(title()).toHaveText("Player 100 - Guest");
       await expect(
         app.$$('header [role="tab"][data-board-tab]'),

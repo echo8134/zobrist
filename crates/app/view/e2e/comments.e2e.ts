@@ -331,10 +331,13 @@ describe("the comments and the symbols of a game", () => {
       Comments: { x: 705, y: 640, width: 569, height: 154 },
     });
     await expect(commentField()).toHaveSize({
-      width: 569 - 8 - 58,
+      width: 569 - 8 - 8 - 20 - 8,
       height: 70,
     });
     expect(await commentField().getLocation()).toEqual({ x: 713, y: 648 });
+    expect(
+      await browser.$('[aria-label="Move Comments"]').getLocation("x"),
+    ).toBe(1246);
     const goodMove = inComments("Good move");
     expect(await goodMove.getSize()).toEqual({ width: 28, height: 28 });
     expect(await goodMove.getLocation()).toEqual({ x: 713, y: 724 });

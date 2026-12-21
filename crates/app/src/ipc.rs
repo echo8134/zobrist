@@ -23,7 +23,9 @@ mod tablebase;
 mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
-pub use analysis::{AnalysisRequest, AnalysisSnapshot, CloudAnswer, VariationAnswer};
+pub use analysis::{
+    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, VariationAnswer,
+};
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
     BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
@@ -148,22 +150,10 @@ pub enum Request {
     CompareDatabasePosition(DatabaseComparisonQuery),
     /// Check the selected moves against one reference collection.
     CheckDatabaseLine(DatabaseLineQuery),
-    /// Ask for stored analysis of the displayed position.
-    LookupCloud {
-        /// The open board.
-        game: usize,
-        /// Position at the click.
-        revision: usize,
-    },
+    /// Ask one provider for stored analysis of the displayed position.
+    LookupCloud(CloudLookup),
     /// Add one of this board's stored lines to the notation.
-    AddCloudVariation {
-        /// The open board.
-        game: usize,
-        /// Position at the lookup.
-        revision: usize,
-        /// The complete selected continuation.
-        moves: Vec<String>,
-    },
+    AddCloudVariation(CloudVariation),
     /// Look up the board position the player selected.
     LookupTablebase {
         /// The open game on the board.
@@ -756,7 +746,7 @@ pub enum Response {
     CheckpointBoards,
     /// The session was written and the window can close.
     QuitWithBoards,
-    /// The result of one explicit Lichess Cloud lookup.
+    /// The result of one explicit lookup at a cloud engine.
     LookupCloud {
         /// Stored lines or the reason they are unavailable.
         answer: CloudAnswer,
@@ -1705,13 +1695,9 @@ impl Games {
             Request::CompareDatabasePosition(query) => return query.search(self),
             Request::RepertoireMoves(query) => return query.search(self),
             Request::CheckDatabaseLine(query) => return query.check(self),
-            Request::LookupCloud { game, revision } => return self.cloud(game, revision),
-            Request::AddCloudVariation {
-                game,
-                revision,
-                moves,
-            } => Response::AddCloudVariation {
-                answer: self.add_cloud_variation(game, revision, &moves),
+            Request::LookupCloud(lookup) => return self.cloud(lookup),
+            Request::AddCloudVariation(row) => Response::AddCloudVariation {
+                answer: self.add_cloud_variation(&row),
             },
             Request::LookupTablebase { game, revision } => return self.tablebase(game, revision),
             Request::GamePgn { game } => Response::GamePgn(self.open_games.get(&game).into()),
