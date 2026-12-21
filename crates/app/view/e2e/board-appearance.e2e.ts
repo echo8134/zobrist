@@ -411,6 +411,103 @@ describe("board appearance", () => {
     });
   });
 
+  it("shows one Settings category beside the list and keeps a changed choice while another shows", async function () {
+    this.timeout(60000);
+    const data = `${runDirectory}/settings-categories`;
+    await withDesktopApp(data, async (app) => {
+      await settings(app).click();
+      const page = app.$('main[data-section="Settings"]:not([hidden])');
+      const category = (name: string) => page.$(`button=${name}`);
+      const preview = page.$('[aria-label="Board preview"]');
+      const shortcut = page.$("kbd=F2");
+      const controls = {
+        "Board appearance": preview,
+        "Keyboard shortcuts": shortcut,
+        "Local library": page.$("summary=Import from a previous profile"),
+        About: page.$('section[aria-label="About"] p'),
+      };
+      const expectOnly = async (shown: keyof typeof controls) => {
+        await expect(category(shown)).toHaveAttribute("aria-current", "true");
+        await expect(
+          page.$$('button[aria-current="true"]'),
+        ).toBeElementsArrayOfSize(1);
+        await expect(controls[shown]).toBeDisplayed();
+        for (const [name, control] of Object.entries(controls))
+          if (name !== shown) await expect(control).not.toBeDisplayed();
+      };
+      await expectOnly("Board appearance");
+      for (const name of [
+        "Keyboard shortcuts",
+        "Local library",
+        "About",
+        "Board appearance",
+      ] as const) {
+        await category(name).click();
+        await expectOnly(name);
+      }
+      await expect(controls.About).toHaveText(
+        expect.stringContaining("zobrist "),
+      );
+      // The list stands to the left of the controls while the page is wide.
+      expect(
+        (await category("About").getLocation("x")) +
+          (await category("About").getSize("width")),
+      ).toBeLessThanOrEqual(await preview.getLocation("x"));
+
+      const size = page.$('input[type="range"]');
+      await size.click();
+      nativeKey("home");
+      await expect(size).toHaveValue("75");
+      await control(app, "Ocean").click();
+      await control(app, "Studio").click();
+      await expect(
+        preview.$$('img[src^="/pieces/studio/"]'),
+      ).toBeElementsArrayOfSize(32);
+      const background = await preview.getCSSProperty("background-image");
+      expect(background.value).toContain("rgb(222, 234, 240)");
+      expect(background.value).toContain("rgb(113, 149, 174)");
+      await category("Local library").click();
+      await expectOnly("Local library");
+      await category("Board appearance").click();
+      await expectOnly("Board appearance");
+      await expect(size).toHaveValue("75");
+      await expect(control(app, "Ocean")).toBeChecked();
+      await expect(control(app, "Studio")).toBeChecked();
+      await expect(
+        preview.$$('img[src^="/pieces/studio/"]'),
+      ).toBeElementsArrayOfSize(32);
+      expect((await preview.getCSSProperty("background-image")).value).toBe(
+        background.value,
+      );
+
+      await app.execute(
+        "arguments[0].focus()",
+        await category("Board appearance").getElement(),
+      );
+      nativeKey("tab");
+      await expect(category("Keyboard shortcuts")).toBeFocused();
+      nativeKey("enter");
+      await expectOnly("Keyboard shortcuts");
+      nativeKey("tab");
+      await expect(category("Local library")).toBeFocused();
+      nativeKey("tab");
+      await expect(category("About")).toBeFocused();
+      nativeKey("tab");
+      await expect(page.$("summary=Keyboard shortcuts")).toBeFocused();
+      nativeKey("enter");
+      await expect(shortcut).not.toBeDisplayed();
+      nativeKey("enter");
+      await expect(shortcut).toBeDisplayed();
+    });
+
+    await withDesktopApp(data, async (app) => {
+      await settings(app).click();
+      await expect(control(app, "Ocean")).toBeChecked();
+      await expect(control(app, "Studio")).toBeChecked();
+      await expect(app.$('main input[type="range"]')).toHaveValue("75");
+    });
+  });
+
   for (const [problem, contents] of Object.entries({
     "malformed JSON": "{",
     "an unknown piece set":

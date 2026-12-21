@@ -440,10 +440,11 @@ describe("the window", () => {
 
   it("shows on Settings the version that Rust answered", async () => {
     await entry("Settings").click();
+    await browser.$("main:not([hidden])").$("button=About").click();
 
-    await expect(browser.$("main:not([hidden])").$("p")).toHaveText(
-      `zobrist ${version}`,
-    );
+    await expect(
+      browser.$("main:not([hidden])").$('section[aria-label="About"]').$("p"),
+    ).toHaveText(`zobrist ${version}`);
 
     expect(await screenshot("settings")).toEqual({ width: 1280, height: 800 });
   });
