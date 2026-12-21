@@ -1,7 +1,8 @@
 //! Analysis of the position at the player's place in an open game.
 
 mod cloud;
-pub use cloud::CloudAnswer;
+use cloud::CloudEngine;
+pub use cloud::{CloudAnswer, CloudLookup, CloudVariation};
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -131,11 +132,11 @@ pub struct AnalysisLine {
 
 impl AnalysisLine {
     fn at(line: Line, root: &Chess) -> Option<Self> {
-        Self::replay(line.moves, line.score, root.turn(), root)
+        Self::replay(line.moves, Self::evaluation(line.score, root.turn()), root)
     }
 
-    fn replay(moves: Vec<String>, score: Score, perspective: Color, root: &Chess) -> Option<Self> {
-        let evaluation = match score {
+    fn evaluation(score: Score, perspective: Color) -> String {
+        match score {
             Score::Centipawns(value) => {
                 let white = perspective.fold_wb(i64::from(value), -i64::from(value));
                 let sign = if white < 0 { "−" } else { "+" };
@@ -147,7 +148,10 @@ impl AnalysisLine {
                 let side = winner.fold_wb("White", "Black");
                 format!("{side} mates in {}", value.unsigned_abs())
             }
-        };
+        }
+    }
+
+    fn replay(moves: Vec<String>, evaluation: String, root: &Chess) -> Option<Self> {
         let mut position = root.clone();
         let mut notation = String::new();
         for coordinates in &moves {
@@ -183,7 +187,7 @@ pub(super) struct BoardPosition {
     place: Place,
     pub(super) revision: usize,
     search: EnginePosition,
-    cloud_lines: Vec<Vec<String>>,
+    cloud_lines: Vec<(CloudEngine, Vec<String>)>,
 }
 
 impl BoardPosition {
