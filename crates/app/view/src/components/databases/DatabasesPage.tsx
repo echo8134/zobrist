@@ -350,7 +350,7 @@ export function DatabasesPage({
   const { tell } = app;
   useEffect(() => {
     if (active && entries) tell("libraryChanged", undefined);
-  }, [active, entries, tags, tell]);
+  }, [active, entries, tell]);
   const busy = activity !== "Ready";
   const online = useLichessStudies({
     active: active && fileKind === "All files",
@@ -587,9 +587,12 @@ export function DatabasesPage({
             );
         }}
         editTags={(edit) => {
-          void editTags(edit).catch((cause) =>
-            keep({ error: { source: "Page", message: errorText(cause) } }),
-          );
+          void editTags(edit)
+            // The player may have left Files before the save finished.
+            .then(() => tell("libraryChanged", undefined))
+            .catch((cause) =>
+              keep({ error: { source: "Page", message: errorText(cause) } }),
+            );
         }}
         remove={remove}
         compose={compose}
