@@ -221,6 +221,7 @@ describe("recent PGN files in Files", () => {
         await documentTab(app, folder).click();
         await app.$(`main:not([hidden]) button[title="${path}"]`).click();
         await expect(selection(app).$(`p=${path}`)).toBeDisplayed();
+        await expect(selection(app).$("td=Ada")).toBeDisplayed();
       }
       await pick("File", null, app);
       await showRecentFiles(app);
