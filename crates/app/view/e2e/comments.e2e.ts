@@ -325,16 +325,16 @@ describe("the comments and the symbols of a game", () => {
   it("keeps the comment field and symbol rows below notation while the tablebase opens under the board", async () => {
     await showBoardTile("Endgame tablebase");
     await expectTiles({
-      Board: { x: 214, y: 86, width: 485, height: 576 },
-      "Endgame tablebase": { x: 214, y: 668, width: 485, height: 126 },
-      Notation: { x: 705, y: 86, width: 569, height: 548 },
-      Comments: { x: 705, y: 640, width: 569, height: 154 },
+      Board: { x: 214, y: 110, width: 485, height: 556 },
+      "Endgame tablebase": { x: 214, y: 672, width: 485, height: 122 },
+      Notation: { x: 705, y: 110, width: 569, height: 529 },
+      Comments: { x: 705, y: 645, width: 569, height: 149 },
     });
     await expect(commentField()).toHaveSize({
       width: 569 - 8 - 8 - 20 - 8,
-      height: 70,
+      height: 65,
     });
-    expect(await commentField().getLocation()).toEqual({ x: 713, y: 648 });
+    expect(await commentField().getLocation()).toEqual({ x: 713, y: 653 });
     expect(
       await browser.$('[aria-label="Move Comments"]').getLocation("x"),
     ).toBe(1246);

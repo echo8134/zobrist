@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { BoardPage, type Boards } from "../board/BoardPage";
 import { boardSession } from "../board/boardSession";
 import {
@@ -46,7 +47,7 @@ import { type Listed, PageArea } from "./PageArea";
 import { usePaneChanges } from "./PaneChanges";
 import { SplitPicker } from "./SplitPicker";
 import { copyTiles, useTiles } from "./TileLayer";
-import { type DropTarget, TopBar } from "./TopBar";
+import { ApplicationMenus, type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
 
 declare global {
@@ -571,11 +572,21 @@ export function Frame() {
     onAccountChange: () => tell("accountsChanged", undefined),
   } as const;
   const filesTab = pageTabs.find((tab) => tab.id === shown.startPage);
+  /** The page takes the open picker of the pair in view, or else a tab of its own. */
+  const showPage = (chosen: PageName) => {
+    const picker = pageTabs.find(
+      (tab) => tab.picker && pair && pairOf(shown, { page: tab.id }) === pair,
+    );
+    if (picker) change({ type: "choosePage", id: picker.id, page: chosen });
+    else change({ type: "showPage", page: chosen });
+  };
   const splitAction: MenuAction = {
     name: pair ? "Single view" : "Split view",
     disabled: false,
     run: () => change({ type: "toggleSplit" }),
   };
+  const openBoard = () => openTab(change);
+  const toggleIconBar = () => setIconBarOpen(!iconBarOpen);
   const order = stripOf(shown).flatMap((entry) =>
     "left" in entry ? [entry.left, entry.right] : [entry],
   );
@@ -708,10 +719,26 @@ export function Frame() {
           {[problem, checkpointProblem].filter(Boolean).join(" ")}
         </p>
       )}
+      <ApplicationMenus
+        onOpenTab={openBoard}
+        onOpenFiles={() => {
+          flushSync(() => showPage("Home"));
+          // The keyboard goes on from the control that opens files. Of two Files panes,
+          // the first in the document need not be the one with the focus.
+          surface.current
+            ?.querySelector<HTMLElement>(
+              'main[data-files]:not([hidden]):is([data-focused], :not([data-pane])) [role="toolbar"] [aria-haspopup="menu"]',
+            )
+            ?.focus();
+        }}
+        iconBarOpen={iconBarOpen}
+        onToggleIconBar={toggleIconBar}
+        splitAction={splitAction}
+      />
       <TopBar
         shown={shown}
         iconBarOpen={iconBarOpen}
-        onToggleIconBar={() => setIconBarOpen(!iconBarOpen)}
+        onToggleIconBar={toggleIconBar}
         splitAction={splitAction}
         dropTarget={drop}
         change={edit}
@@ -719,7 +746,7 @@ export function Frame() {
         onDragTab={(key, event) => dragOver({ type: "placeTab", key }, event)}
         onDropTab={(key, event) => dropOn({ type: "placeTab", key }, event)}
         onCancelDrag={cancelDrag}
-        onOpenTab={() => openTab(change)}
+        onOpenTab={openBoard}
         onBeforeTabPress={rememberFocus}
         onCloseWithoutSaving={(game) => closeTab(game, change)}
         onKeepTab={() => {
@@ -737,15 +764,7 @@ export function Frame() {
             ? page
             : undefined
         }
-        onChoose={(chosen) => {
-          const picker = pageTabs.find(
-            (tab) =>
-              tab.picker && pair && pairOf(shown, { page: tab.id }) === pair,
-          );
-          if (picker)
-            change({ type: "choosePage", id: picker.id, page: chosen });
-          else change({ type: "showPage", page: chosen });
-        }}
+        onChoose={showPage}
         onOpen={(chosen) => change({ type: "openPage", page: chosen })}
         onDrag={(dragged, event) =>
           dragOver({ type: "placePage", page: dragged }, event)

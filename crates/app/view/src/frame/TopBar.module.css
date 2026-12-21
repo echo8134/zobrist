@@ -1,3 +1,37 @@
+.menuBar {
+  grid-area: menu-bar;
+  display: flex;
+  min-width: 0;
+  padding: 0 var(--top-bar-padding);
+  background-color: var(--top-bar-background-color);
+}
+
+.menuGroup {
+  position: relative;
+}
+
+.menuTitle {
+  height: var(--menu-bar-height);
+  padding: var(--position-button-padding);
+  border: none;
+  border-radius: var(--button-corner-radius);
+  background: transparent;
+  color: var(--tab-color);
+  font: inherit;
+}
+
+.menuTitle:hover,
+.menuTitle[aria-expanded="true"] {
+  background: var(--current-entry-background-color);
+  color: var(--current-tab-color);
+}
+
+/* An open menu hangs over the tabs and the tools of the page below. */
+.menuBar [role="menu"] {
+  z-index: 3;
+  box-shadow: var(--popover-shadow);
+}
+
 .topBar {
   grid-area: top-bar;
   min-width: 0;
@@ -202,7 +236,8 @@
   stroke-width: var(--close-button-icon-stroke);
 }
 
-.feedbackDialog {
+.feedbackDialog,
+.shortcutsDialog {
   width: min(var(--dialog-width), 90vw);
   padding: var(--collection-gap);
   border: 1px solid var(--button-line-color);
@@ -211,7 +246,13 @@
   color: inherit;
 }
 
-.feedbackDialog form {
+/* Wide enough for two columns of shortcut groups. */
+.shortcutsDialog {
+  width: min(var(--board-settings-width), 90vw);
+}
+
+.feedbackDialog form,
+.shortcutsDialog form {
   display: grid;
   gap: var(--collection-inset);
 }
@@ -226,7 +267,8 @@
   resize: vertical;
 }
 
-.feedbackDialog button {
+.feedbackDialog button,
+.shortcutsDialog button {
   justify-self: end;
 }
 

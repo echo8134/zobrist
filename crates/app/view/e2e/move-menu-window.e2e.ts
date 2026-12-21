@@ -82,7 +82,7 @@ describe("the move menu in the desktop window", () => {
     const gap = browser.$('main hr[aria-label="Resize tile widths"]');
     await gap.click();
     await browser.keys("End");
-    await expect(tile("Notation")).toHaveSize({ width: 230, height: 708 });
+    await expect(tile("Notation")).toHaveSize({ width: 230, height: 684 });
     await rightClick(move("Nf3"));
     await expect(menu()).toBeDisplayed();
     expect(

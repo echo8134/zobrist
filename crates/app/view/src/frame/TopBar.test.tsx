@@ -1,9 +1,98 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import type { Shown, Tab } from "../board/tabs";
-import { TopBar } from "./TopBar";
+import { ApplicationMenus, applicationMenus, TopBar } from "./TopBar";
 
 const start: Shown = { page: "Home", tabs: [], shownTab: undefined };
+
+function commands() {
+  return {
+    onOpenTab: vi.fn(),
+    onOpenFiles: vi.fn(),
+    iconBarOpen: true,
+    onToggleIconBar: vi.fn(),
+    splitAction: { name: "Split view", disabled: false, run: vi.fn() },
+    onShowShortcuts: vi.fn(),
+  };
+}
+
+test("File, View and Help list their entries and run the commands of the frame", () => {
+  const frame = commands();
+  const menus = applicationMenus({ ...frame, version: "1.2.3" });
+  expect(
+    menus.map(({ name, entries }) => [
+      name,
+      entries.map((entry) => ("separator" in entry ? "---" : entry.name)),
+    ]),
+  ).toEqual([
+    ["File", ["New board", "Open…"]],
+    ["View", ["Icon bar", "---", "Split view"]],
+    ["Help", ["Keyboard shortcuts", "---", "Version 1.2.3"]],
+  ]);
+  const called = [
+    ["New board", frame.onOpenTab],
+    ["Open…", frame.onOpenFiles],
+    ["Icon bar", frame.onToggleIconBar],
+    ["Split view", frame.splitAction.run],
+    ["Keyboard shortcuts", frame.onShowShortcuts],
+  ] as const;
+  for (const [chosen, command] of called) {
+    const entry = menus
+      .flatMap(({ entries }) => entries)
+      .find((each) => "run" in each && each.name === chosen);
+    if (!entry || !("run" in entry)) throw new Error(`Missing ${chosen}`);
+    expect(entry.disabled).toBe(false);
+    entry.run();
+    expect(command).toHaveBeenCalledOnce();
+    for (const [other, untouched] of called)
+      if (other !== chosen) expect(untouched).not.toHaveBeenCalled();
+    vi.mocked(command).mockClear();
+  }
+});
+
+test("View checks the icon bar while it is open and Help shows the version once Rust answered", () => {
+  const entriesOf = (iconBarOpen: boolean, version: string | undefined) =>
+    applicationMenus({ ...commands(), iconBarOpen, version }).flatMap(
+      ({ entries }) => entries,
+    );
+  expect(entriesOf(true, undefined)).toContainEqual(
+    expect.objectContaining({ name: "Icon bar", checked: true }),
+  );
+  expect(entriesOf(false, undefined)).toContainEqual(
+    expect.objectContaining({ name: "Icon bar", checked: false }),
+  );
+  expect(
+    entriesOf(true, undefined).map((entry) =>
+      "separator" in entry ? "---" : entry.name,
+    ),
+  ).toEqual([
+    "New board",
+    "Open…",
+    "Icon bar",
+    "---",
+    "Split view",
+    "Keyboard shortcuts",
+  ]);
+  expect(entriesOf(true, "0.9.0")).toContainEqual(
+    expect.objectContaining({ name: "Version 0.9.0", disabled: true }),
+  );
+});
+
+test("the menu row shows three closed menus and no shortcut reference before Help asks for it", () => {
+  const row = renderToStaticMarkup(<ApplicationMenus {...commands()} />);
+  expect(
+    row.match(/<button[^>]*aria-label="[^"]*"[^>]*aria-haspopup="menu"[^>]*>/g),
+  ).toEqual(
+    ["File", "View", "Help"].map((name) =>
+      expect.stringMatching(
+        new RegExp(`aria-label="${name}".*aria-expanded="false"`),
+      ),
+    ),
+  );
+  expect(row).not.toContain('role="menu"');
+  expect(row).not.toContain("<header");
+  expect(row).not.toContain("<dialog");
+});
 
 function render(shown: Shown) {
   return renderToStaticMarkup(

@@ -20,6 +20,7 @@ import {
   type PointerEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -45,11 +46,17 @@ import {
   type MenuEntries,
   type MenuPoint,
 } from "../controls/Menu";
+import { ask } from "../ipc";
 import { pageEntry } from "./IconBar";
+import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import styles from "./TopBar.module.css";
 import { useTabDrag } from "./tabDrag";
 
 const {
+  menuBar,
+  menuGroup,
+  menuTitle,
+  shortcutsDialog,
   topBar,
   leftPart,
   collapsed,
@@ -85,6 +92,142 @@ function action(name: string, icon: LucideIcon, run: () => void): MenuAction {
 
 /** A side of a pane or tab, or a fresh tab in the strip. */
 export type DropTarget = { beside?: TabKey; side: 0 | 1; newTab?: boolean };
+
+type ApplicationMenu = "File" | "View" | "Help";
+
+/** The commands of other controls of the frame that the application menus offer again. */
+type ApplicationCommands = {
+  onOpenTab: () => void;
+  /** Shows Files, where the player opens a file. */
+  onOpenFiles: () => void;
+  iconBarOpen: boolean;
+  onToggleIconBar: () => void;
+  splitAction: MenuAction;
+};
+
+/** The menus above the tabs. No entry has a command of its own. */
+export function applicationMenus({
+  onOpenTab,
+  onOpenFiles,
+  iconBarOpen,
+  onToggleIconBar,
+  splitAction,
+  onShowShortcuts,
+  version,
+}: ApplicationCommands & {
+  onShowShortcuts: () => void;
+  version: string | undefined;
+}): readonly { name: ApplicationMenu; entries: MenuEntries }[] {
+  return [
+    {
+      name: "File",
+      entries: [
+        { name: "New board", disabled: false, run: onOpenTab },
+        { name: "Open…", disabled: false, run: onOpenFiles },
+      ],
+    },
+    {
+      name: "View",
+      entries: [
+        {
+          name: "Icon bar",
+          checked: iconBarOpen,
+          disabled: false,
+          run: onToggleIconBar,
+        },
+        { separator: "split" },
+        splitAction,
+      ],
+    },
+    {
+      name: "Help",
+      entries: [
+        { name: "Keyboard shortcuts", disabled: false, run: onShowShortcuts },
+        ...(version === undefined
+          ? []
+          : [
+              { separator: "version" },
+              { name: `Version ${version}`, disabled: true, run: () => {} },
+            ]),
+      ],
+    },
+  ];
+}
+
+export function ApplicationMenus(commands: ApplicationCommands) {
+  const titles = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState<{
+    name: ApplicationMenu;
+    trigger: HTMLButtonElement;
+  }>();
+  const [shortcutsShown, setShortcutsShown] = useState(false);
+  const [version, setVersion] = useState<string>();
+  useEffect(() => {
+    void ask({ type: "Version" }).then((answer) => setVersion(answer.version));
+  }, []);
+  const menus = applicationMenus({
+    ...commands,
+    onShowShortcuts: () => setShortcutsShown(true),
+    version,
+  });
+  return (
+    <div className={menuBar} ref={titles}>
+      {menus.map(({ name, entries }) => {
+        const open = shown?.name === name;
+        return (
+          <div className={menuGroup} key={name}>
+            <button
+              type="button"
+              className={menuTitle}
+              aria-label={name}
+              aria-haspopup="menu"
+              aria-expanded={open}
+              onClick={({ currentTarget }) =>
+                setShown(open ? undefined : { name, trigger: currentTarget })
+              }
+              onPointerMove={({ currentTarget }) => {
+                if (shown && !open) setShown({ name, trigger: currentTarget });
+              }}
+            >
+              {name}
+            </button>
+            {open && (
+              <Menu
+                name={name}
+                entries={entries}
+                placement={{ titles }}
+                onClose={(reason) => {
+                  if (reason === "dismiss") shown?.trigger.focus();
+                  setShown(undefined);
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+      {shortcutsShown && (
+        <dialog
+          className={shortcutsDialog}
+          aria-label="Keyboard shortcuts"
+          ref={(dialog) => {
+            if (!dialog || dialog.open) return;
+            // Settings folds the reference. Here it is all that the dialog shows.
+            dialog.querySelector("details")?.setAttribute("open", "");
+            dialog.showModal();
+          }}
+          onClose={() => setShortcutsShown(false)}
+        >
+          <form method="dialog">
+            <KeyboardShortcuts />
+            <button type="submit" className="actionButton">
+              Close
+            </button>
+          </form>
+        </dialog>
+      )}
+    </div>
+  );
+}
 
 type Props = {
   shown: Shown;

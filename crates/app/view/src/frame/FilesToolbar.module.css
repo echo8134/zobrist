@@ -127,7 +127,9 @@
     padding: 0 4px;
     gap: 3px;
   }
-  .bar[data-searching="true"] > :is(.popup, .divider, .trigger) {
+  /* Open stays, because File > Open… of the application menus lands on it. */
+  .bar[data-searching="true"]
+    > :is(.popup:not(:has(> .primary)), .divider, .trigger) {
     display: none;
   }
   .bar[data-searching="true"] search,

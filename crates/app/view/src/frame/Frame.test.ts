@@ -10,6 +10,7 @@ import { expect, test, vi } from "vitest";
 import type { Tab } from "../board/tabs";
 import { Frame } from "./Frame";
 import { hasUnappliedInput } from "./PaneChanges";
+import { ApplicationMenus, TopBar } from "./TopBar";
 
 test("unapplied changes belong to their board even if the last saved picture is clean", () => {
   const tab = { picture: { fen: "original", unsaved: false } } as Tab;
@@ -108,6 +109,100 @@ test("the first Files view can split without another tab and keeps its sidebar w
     } finally {
       effects.length = 0;
     }
+  }
+});
+
+test("the application menus stand above the tab strip and share its commands", () => {
+  vi.mocked(useState).mockReturnValueOnce([
+    { tabs: [], page: "Home" },
+    vi.fn(),
+  ]);
+  function Window() {
+    const children = Children.toArray(Frame().props.children);
+    type Commands = {
+      onOpenTab: () => void;
+      onToggleIconBar: () => void;
+      iconBarOpen: boolean;
+      splitAction: object;
+    };
+    const place = children.findIndex(
+      (item) => isValidElement(item) && item.type === ApplicationMenus,
+    );
+    const menus = children[place];
+    const strip = children[place + 1];
+    if (!isValidElement<Commands>(menus) || !isValidElement<Commands>(strip))
+      throw new Error("Missing menu row or tab strip");
+    expect(strip.type).toBe(TopBar);
+    expect(menus.props.onOpenTab).toBe(strip.props.onOpenTab);
+    expect(menus.props.onToggleIconBar).toBe(strip.props.onToggleIconBar);
+    expect(menus.props.iconBarOpen).toBe(strip.props.iconBarOpen);
+    expect(menus.props.splitAction).toBe(strip.props.splitAction);
+    return null;
+  }
+  try {
+    renderToStaticMarkup(createElement(Window));
+  } finally {
+    effects.length = 0;
+  }
+});
+
+test("File > Open… goes on in the Files pane with the focus, or in a Files page that stands alone", () => {
+  const alone = { tabs: [], page: "Home" };
+  const split = {
+    ...alone,
+    shownPage: 2,
+    startPage: 1,
+    pages: [
+      { id: 1, page: "Home" },
+      { id: 2, page: "Home" },
+    ],
+    pairs: [{ left: { page: 1 }, right: { page: 2 }, share: 50 }],
+  };
+  type FilesPage = { pane?: "left" | "right"; focused?: true };
+  const cases: [object, FilesPage[], number[]][] = [
+    [alone, [{}], [1]],
+    [split, [{ pane: "left" }, { pane: "right", focused: true }], [0, 1]],
+    [split, [{ pane: "left", focused: true }, { pane: "right" }], [1, 0]],
+  ];
+  for (const [shown, files, focused] of cases) {
+    vi.mocked(useState).mockReturnValueOnce([shown, vi.fn()]);
+    const controls = files.map(() => ({ focus: vi.fn() }));
+    let openFiles = () => {};
+    function Window() {
+      const children = Children.toArray(Frame().props.children);
+      const menus = children.find(
+        (item) => isValidElement(item) && item.type === ApplicationMenus,
+      );
+      const area = children.at(-1);
+      if (
+        !isValidElement<{ onOpenFiles: () => void }>(menus) ||
+        !isValidElement<{ ref: { current: unknown } }>(area)
+      )
+        throw new Error("Missing menu row or workspace");
+      // Files pages in document order. Only a selector that names the focus passes an unfocused pane.
+      area.props.ref.current = {
+        querySelector: (selector: string) =>
+          controls[
+            files.findIndex(
+              (page) =>
+                !selector.includes("[data-focused]") ||
+                page.focused ||
+                !page.pane,
+            )
+          ],
+      };
+      openFiles = menus.props.onOpenFiles;
+      return null;
+    }
+    try {
+      renderToStaticMarkup(createElement(Window));
+      openFiles();
+    } finally {
+      effects.length = 0;
+    }
+    expect(controls.map((control) => control.focus.mock.calls.length)).toEqual(
+      focused,
+    );
   }
 });
 
