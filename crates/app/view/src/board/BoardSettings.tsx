@@ -182,7 +182,9 @@ export function BoardAppearanceDialog({ onClose }: { onClose: () => void }) {
 export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
   const settings = use(BoardSettings);
   const colours = useId();
+  const coloursLegend = useId();
   const pieces = useId();
+  const piecesLegend = useId();
   const sizeId = useId();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
@@ -237,8 +239,8 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
             )}
           </div>
           <div className={choices}>
-            <fieldset>
-              <legend>Board colours</legend>
+            <fieldset aria-labelledby={coloursLegend}>
+              <legend id={coloursLegend}>Board colours</legend>
               <div className={paletteRow}>
                 {palettes.map(([boardPalette, name]) => (
                   <label key={boardPalette} className={choice}>
@@ -259,8 +261,8 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
                 ))}
               </div>
             </fieldset>
-            <fieldset>
-              <legend>Piece set</legend>
+            <fieldset aria-labelledby={piecesLegend}>
+              <legend id={piecesLegend}>Piece set</legend>
               <div className={pieceRow}>
                 {pieceSets.map(([pieceSet, name]) => (
                   <label
