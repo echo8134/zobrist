@@ -1,6 +1,6 @@
 //! A source-local candidate filter. Only replay and Chess equality can produce a match.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::{Range, RangeInclusive};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -161,6 +161,23 @@ impl Database {
         &self,
         targets: impl IntoIterator<Item = &'a Chess>,
     ) -> Result<HashMap<&'a Chess, Vec<shakmaty::Move>>, OpenError> {
+        let mut lines = self.repertoire_entries(targets)?;
+        lines.retain(|_, moves| !moves.is_empty());
+        Ok(lines)
+    }
+
+    /// Positions present in any repertoire line, including its final position.
+    pub fn repertoire_positions<'a>(
+        &self,
+        targets: impl IntoIterator<Item = &'a Chess>,
+    ) -> Result<impl Iterator<Item = &'a Chess>, OpenError> {
+        Ok(self.repertoire_entries(targets)?.into_keys())
+    }
+
+    fn repertoire_entries<'a>(
+        &self,
+        targets: impl IntoIterator<Item = &'a Chess>,
+    ) -> Result<HashMap<&'a Chess, Vec<shakmaty::Move>>, OpenError> {
         let mut index = self
             .positions
             .repertoire
@@ -176,39 +193,44 @@ impl Database {
             Repertoire::Unread => Some(HashMap::new()),
             Repertoire::Scan => None,
         };
-        let mut matches: HashMap<_, _> = targets
-            .into_iter()
-            .map(|target| (target, Vec::new()))
-            .collect();
+        let targets: HashSet<_> = targets.into_iter().collect();
+        let mut matches = HashMap::new();
+        let mut record = |position: &Chess, next: Option<shakmaty::Move>| {
+            let add = |moves: &mut Vec<_>| {
+                if let Some(played) = next
+                    && !moves.contains(&played)
+                {
+                    moves.push(played);
+                }
+            };
+            if let Some(&target) = targets.get(position) {
+                add(matches.entry(target).or_default());
+            }
+            if let Some(table) = &mut lines {
+                add(table.entry(position.clone()).or_default());
+                if table.len() > MAX_REPERTOIRE_POSITIONS {
+                    lines = None;
+                }
+            }
+        };
         let mut decoder = self.decoder()?;
         while let Some(game) = decoder.next_game()? {
             let mut pending = vec![game.steps()];
             while let Some(line) = pending.pop() {
-                for step in line {
+                let mut line = line.peekable();
+                while let Some(step) = line.next() {
                     pending.extend(step.variations());
                     let Move::Legal(played) = step.node().played() else {
                         continue;
                     };
-                    let before = step.position_before();
-                    if let Some(moves) = matches.get_mut(before)
-                        && !moves.contains(&played)
-                    {
-                        moves.push(played);
-                    }
-                    if let Some(table) = &mut lines {
-                        let moves: &mut Vec<_> = table.entry(before.clone()).or_default();
-                        if !moves.contains(&played) {
-                            moves.push(played);
-                        }
-                        if table.len() > MAX_REPERTOIRE_POSITIONS {
-                            lines = None;
-                        }
+                    record(step.position_before(), Some(played));
+                    if line.peek().is_none() {
+                        record(&step.position_after(), None);
                     }
                 }
             }
         }
         *index = lines.map_or(Repertoire::Scan, Repertoire::Indexed);
-        matches.retain(|_, moves| !moves.is_empty());
         Ok(matches)
     }
 

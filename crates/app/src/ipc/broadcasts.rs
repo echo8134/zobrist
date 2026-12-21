@@ -388,8 +388,8 @@ fn known_positions(directory: &Path, games: &[Game]) -> io::Result<HashSet<Chess
             continue;
         };
         let positions = targets.iter().filter(|position| position.turn() == side);
-        if let Ok(lines) = source.repertoire_lines(positions) {
-            known.extend(lines.into_keys().cloned());
+        if let Ok(matches) = source.repertoire_positions(positions) {
+            known.extend(matches.cloned());
         }
     }
     Ok(known)
