@@ -82,7 +82,8 @@
   font-weight: var(--top-bar-name-weight);
 }
 
-.panel [role="alert"] {
+.panel [role="alert"],
+.panel .problem {
   margin: var(--file-line-gap-above) 0 0;
   color: var(--refusal-color);
 }

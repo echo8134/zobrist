@@ -6,6 +6,8 @@ export function nativeKey(
     | "context-menu"
     | "right"
     | "down"
+    | "home"
+    | "end"
     | "tab"
     | "shift-tab"
     | "enter"

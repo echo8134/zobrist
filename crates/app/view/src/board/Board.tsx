@@ -246,9 +246,11 @@ export function Board({
       api.set({ drawable: { enabled } });
   }
 
+  // The answer to a drawing is a new picture of the same position, and the player may already
+  // be drawing the next stroke there.
   useLayoutEffect(() => {
     if (groundApi.current) cancelDrawing(groundApi.current.state);
-  }, [picture, bottomSide, groundApi]);
+  }, [picture.revision, bottomSide, groundApi]);
 
   useLayoutEffect(() => {
     if (groundElement.current === null) {
