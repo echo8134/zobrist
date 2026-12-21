@@ -662,7 +662,7 @@ describe("games in a collection", () => {
       await expect(
         pane.$('fieldset[aria-label="Choose comparison sources"]'),
       ).toBeDisplayed();
-      await app.keys("Escape");
+      nativeKey("escape");
       await app.setWindowSize(1280, 800);
       await expect(
         pane.$('fieldset[aria-label="Choose comparison sources"]'),

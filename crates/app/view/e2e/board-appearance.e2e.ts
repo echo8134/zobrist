@@ -244,7 +244,7 @@ describe("board appearance", () => {
       const background = await preview.getCSSProperty("background-image");
       expect(background.value).toContain("rgb(222, 234, 240)");
       expect(background.value).toContain("rgb(113, 149, 174)");
-      await app.keys("Escape");
+      nativeKey("escape");
       await expect(dialog).not.toExist();
       await expectCoordinates(app, "", "");
       expect(
@@ -313,7 +313,7 @@ describe("board appearance", () => {
       }
       await control(app, "Cburnett").click();
       await control(app, "Brown").click();
-      await app.keys("Escape");
+      nativeKey("escape");
       await expectPiece(
         app,
         "cg-board piece.white.knight",

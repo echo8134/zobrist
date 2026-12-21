@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { answerNextPicker, pick } from "./file-picker";
+import { nativeKey } from "./native-key";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
 
@@ -117,7 +118,7 @@ done
         await expect(dialog()).not.toExist();
         await open("first");
         await expect(field("Threads")).toHaveValue("1");
-        await session.keys("Escape");
+        nativeKey("escape");
         await expect(dialog()).not.toExist();
         await open("second");
         await expect(field("Threads")).toHaveValue("4");
