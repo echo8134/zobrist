@@ -354,7 +354,7 @@ describe("setting up a position and exchanging game text", () => {
     await expectBoard(startPositionWithWhiteAtBottom);
     await browser.keys(["Control", "y"]);
     await expectBoard(drawnThreePieces);
-    await tabs()[before - 1]?.click();
+    await tabs()[setupTab - 1]?.click();
     await expectMoves(["1.e4"]);
     await expectBoard(drawnAfterWhitePawn);
     await tabs()[before]?.click();
@@ -518,7 +518,7 @@ describe("setting up a position and exchanging game text", () => {
     await named("Open as new game").click();
     await expect(tabs()).toBeElementsArrayOfSize(before + 2);
     await expectMoves(["1.e4", "e5"]);
-    await expect(browser.$("main aside [role=alert]")).toHaveText(
+    await expect(browser.$("main:not([hidden]) > [role=alert]")).toHaveText(
       `illegal move "Ke3" at White's move 2, 2 moves kept`,
     );
   });
@@ -530,9 +530,13 @@ describe("setting up a position and exchanging game text", () => {
     await expectSetupAvailable();
     await play("e2", "e4");
     await copyFrom("Copy PGN");
-    await expect(browser.$("main aside [role=alert]:first-of-type")).toHaveText(
-      "This game cannot be written as PGN. invalid FEN would discard the move text",
-    );
+    const reason =
+      "This game cannot be written as PGN. invalid FEN would discard the move text";
+    // The opening problem stands alone until the writer answers.
+    await expect(browser.$("main:not([hidden])").$(`p=${reason}`)).toExist();
+    await expect(
+      browser.$("main:not([hidden]) > [role=alert]:first-of-type"),
+    ).toHaveText(reason);
     await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue('[FEN "broken"]\n\n*');

@@ -311,12 +311,10 @@ describe("import a PGN into a local collection", () => {
       expect(readdirSync(collections)).toEqual([]);
       await choose();
       await app.$('input[value="No-Solutions/Mixed.pgn"]').click();
-      await answerNextPicker(
-        "PickNewDatabasePath",
-        join(collections, "Training.zobrist"),
-        app,
-      );
+      const destination = join(collections, "Training.zobrist");
+      await answerNextPicker("PickNewDatabasePath", destination, app);
       await app.$("main:not([hidden])").$("button=Continue…").click();
+      await expectSelectedCollection(app, destination);
       await expect(
         app.$("main:not([hidden])").$("span=1 game"),
       ).toBeDisplayed();

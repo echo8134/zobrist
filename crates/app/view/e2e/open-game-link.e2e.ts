@@ -24,7 +24,8 @@ async function showLibrary() {
 const field = () => browser.$("main:not([hidden])").$("aria/Lichess game link");
 const open = () => browser.$("main:not([hidden])").$("button=Open game link");
 const tabs = () => browser.$$('header [role="tab"][data-board-tab]');
-const currentTab = () => browser.$('header [aria-selected="true"]');
+const currentTab = () =>
+  browser.$('header [role="tab"][data-board-tab][aria-selected="true"]');
 const line = () =>
   browser.$('main:not([hidden]) section[aria-label="Lichess"] [role="status"]');
 
