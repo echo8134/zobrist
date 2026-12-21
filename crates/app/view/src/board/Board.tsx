@@ -65,15 +65,21 @@ function useChessground() {
 export function ReadOnlyBoard({
   fen,
   bottomSide,
+  lastMove,
 }: {
   fen: string;
   bottomSide: Side;
+  lastMove?: MoveSquares | null;
 }) {
   const element = useRef<HTMLElement>(null);
   const view = useChessground();
   useLayoutEffect(() => {
     if (!element.current) return;
-    const position = { fen, orientation: bottomSide };
+    const position = {
+      fen,
+      orientation: bottomSide,
+      lastMove: lastMove ? [lastMove.from as Key, lastMove.to as Key] : [],
+    };
     if (view.current) view.current.set(position);
     else {
       view.current = Chessground(element.current, {
@@ -83,7 +89,7 @@ export function ReadOnlyBoard({
         animation: { enabled: false },
       });
     }
-  }, [fen, bottomSide, view]);
+  }, [fen, bottomSide, lastMove, view]);
   return (
     <div className={board}>
       <section ref={element} className={ground} aria-label="Preview board" />

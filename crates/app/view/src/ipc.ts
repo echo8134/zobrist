@@ -4,7 +4,7 @@ import type { Response } from "./generated/Response";
 
 const onTheirWay = new Map<
   Promise<void>,
-  number | "boards" | "engine" | "background"
+  number | "boards" | "engine" | "database" | "background"
 >();
 const longRequests = new Set<Promise<unknown>>();
 const pendingImports = new Map<string, () => void>();
@@ -53,6 +53,9 @@ export function ask<Asked extends Request>(
     request.type === "LookupExplorer" ||
     request.type === "LichessStudyAccount" ||
     request.type === "ListLichessStudies" ||
+    request.type === "ListBroadcasts" ||
+    request.type === "ListBroadcastRounds" ||
+    request.type === "LoadBroadcastRound" ||
     request.type === "PreviewDatabaseGame" ||
     request.type === "CheckDatabaseLine" ||
     request.type === "RepertoireMoves" ||
@@ -89,6 +92,7 @@ export function ask<Asked extends Request>(
         request.type === "OpenGame" ||
         request.type === "OpenDatabaseGame" ||
         request.type === "OpenExplorerGame" ||
+        request.type === "OpenBroadcastGame" ||
         request.type === "AcceptCloudGame" ||
         request.type === "DeletePgnGame" ||
         request.type === "CheckpointBoards"
@@ -106,9 +110,11 @@ export function ask<Asked extends Request>(
     handled,
     engineOperation
       ? "engine"
-      : changesBoards
-        ? (game ?? "boards")
-        : "background",
+      : request.type === "SaveBroadcastGames"
+        ? "database"
+        : changesBoards
+          ? (game ?? "boards")
+          : "background",
   );
   return answer;
 }
@@ -135,7 +141,7 @@ export function answersOnTheirWay(
     : undefined;
 }
 
-/** Wait for board actions and, on exit, engine operations that own a file or process. */
+/** Wait for board actions and, on exit, operations that own a file or process. */
 export async function finishRequests(scope: "boards" | "quit" = "boards") {
   // Chessground delivers a completed move in a timer after the mouse event.
   await new Promise<void>((resolve) => setTimeout(resolve, 1));

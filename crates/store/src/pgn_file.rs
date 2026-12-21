@@ -78,6 +78,20 @@ impl PgnBatch {
         })
     }
 
+    /// Stages a parsed game, including the current position of a game still in progress.
+    pub fn push_game(&mut self, game: &Game) -> io::Result<()> {
+        self.write.check()?;
+        let games = self.games.take().ok_or_else(failed_write)?;
+        if games > 0 {
+            self.file.write_all(b"\n")?;
+        }
+        let mut output = BufWriter::new(&self.file);
+        pgn::write_game(game, &mut output)?;
+        output.flush()?;
+        self.games = Some(games + 1);
+        Ok(())
+    }
+
     /// Stages one finished PGN, retaining its tags, annotations and variant moves verbatim.
     /// After a failed push the batch cannot be published.
     pub fn push(&mut self, pgn: &str) -> io::Result<()> {

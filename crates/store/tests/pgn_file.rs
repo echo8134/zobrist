@@ -8,9 +8,9 @@ use shakmaty::{Chess, Outcome};
 use zobrist_core::game::{Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
-    PendingWrite, PgnBatch, PgnGameRow, PgnHistory, PgnState, PgnStateDetails, add_pgn_game,
-    add_pgn_games, delete_pgn_game, list_pgn_games, pgn_states, prepare_pgn_restore, read_pgn_game,
-    replace_pgn_game, restore_pgn_state,
+    Database, PendingWrite, PgnBatch, PgnGameRow, PgnHistory, PgnState, PgnStateDetails,
+    add_pgn_game, add_pgn_games, delete_pgn_game, list_pgn_games, pgn_states, prepare_pgn_restore,
+    read_pgn_game, replace_pgn_game, restore_pgn_state,
 };
 
 const OLD_GAME: &[u8] = b"[White \"Old\"]\n\n1. e4 e5 1-0";
@@ -32,6 +32,34 @@ fn game(text: &[u8]) -> io::Result<Game> {
 
 fn number(number: u64) -> io::Result<NonZeroU64> {
     NonZeroU64::new(number).ok_or_else(|| io::Error::other("game numbers start at 1"))
+}
+
+#[test]
+fn a_batch_keeps_an_unfinished_game_and_its_repertoire_variation() -> io::Result<()> {
+    let path = target("broadcast-batch").with_extension("zobrist");
+    let source = game(b"[GameURL \"round/game-board-1\"]\n\n1. e4 c5 (1... e5 2. Nf3) *")?;
+    let mut batch = PgnBatch::new()?;
+    batch.push_game(&source)?;
+    let report = batch.add_new_to_database(
+        &path,
+        None,
+        |game| game.tag("GameURL").map(str::to_owned),
+        |_| Ok(()),
+    )?;
+    assert_eq!((report.added, report.skipped, report.left_out), (1, 0, 0));
+    let database = Database::open(&path).map_err(io::Error::other)?;
+    let line = game(b"1. e4 e5 2. Nf3 Nc6 *")?;
+    let positions: Vec<_> = line.steps().map(|step| step.position_after()).collect();
+    for _ in 0..2 {
+        let known = database
+            .repertoire_lines(&positions)
+            .map_err(io::Error::other)?;
+        assert_eq!(known.len(), 2);
+        assert_eq!(known[&positions[0]].len(), 2);
+        assert_eq!(known[&positions[1]].len(), 1);
+    }
+    drop(database);
+    fs::remove_file(path)
 }
 
 #[test]
