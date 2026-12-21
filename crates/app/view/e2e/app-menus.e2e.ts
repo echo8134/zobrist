@@ -174,7 +174,7 @@ describe("the application menus", () => {
       await left.$('button[aria-label="Search files"]').click();
       await search.setValue("test");
 
-      // One row of tools below 435px of pane width, and two rows below 300px.
+      // Exercise both the single-row and wrapped Files toolbar.
       for (const width of [1000, 720]) {
         await app.setWindowSize(width, 600);
         await app.waitUntil(

@@ -444,23 +444,29 @@ export function NotationFace({
       focusMove();
     }
   }, [staleMenu]);
+  // A frame can run before React replaces the move buttons for this edit.
+  const [focusAfterEdit, setFocusAfterEdit] = useState<Game["picture"] | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (picture !== focusAfterEdit) return;
+    setFocusAfterEdit(null);
+    if (
+      document.activeElement === document.body ||
+      scroller.current?.contains(document.activeElement)
+    )
+      focusMove();
+  }, [picture, focusAfterEdit]);
   const edit = async (action: MoveAction) => {
     if (!menu || staleMenu) return;
-    await game.edit({
+    const answer = await game.edit({
       type: "EditMove",
       revision: menu.revision,
       editRevision: menu.editRevision,
       place: menu.move.place,
       action,
     });
-    // A variation edit can replace the button that held focus when the menu closed.
-    requestAnimationFrame(() => {
-      if (
-        document.activeElement === document.body ||
-        scroller.current?.contains(document.activeElement)
-      )
-        focusMove();
-    });
+    setFocusAfterEdit(answer);
   };
   const comments: CommentEditor = {
     draft: staleDraft ? null : draft,

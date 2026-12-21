@@ -212,6 +212,8 @@ describe("the board menus", () => {
 
       const pick = () => tile("Board", app).$("aria/Choose continuation");
       await nativeClick(app, tile("Notation", app).$("button=e4"));
+      // The real key opens the replies of the move that is current when it arrives.
+      await expectMove(app, "e4");
       nativeKey("down");
       expect(await entries(app)).toEqual(["1... e5", "1... c5", "1... c6"]);
       await app.keys("Escape");
@@ -253,6 +255,7 @@ describe("the board menus", () => {
 
       await expectMove(app, "e5");
       await expect(control("End of line")).toBeDisabled();
+      await control("Previous move").waitForStable();
       await nativeClick(app, control("Previous move"));
       await expectMove(app, "e4");
       await expect(app.$('[aria-label="Black to move"]')).toBeDisplayed();

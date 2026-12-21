@@ -3,6 +3,9 @@ import type { AddedPgnPath } from "./AddedPgnPath";
 import type { AnalysisSnapshot } from "./AnalysisSnapshot";
 import type { BoardAppearance } from "./BoardAppearance";
 import type { BoardPicture } from "./BoardPicture";
+import type { BroadcastEvent } from "./BroadcastEvent";
+import type { BroadcastGame } from "./BroadcastGame";
+import type { BroadcastRound } from "./BroadcastRound";
 import type { CloudAnswer } from "./CloudAnswer";
 import type { CloudConnection } from "./CloudConnection";
 import type { CloudOpenAnswer } from "./CloudOpenAnswer";
@@ -47,7 +50,55 @@ import type { ZobristRow } from "./ZobristRow";
 /**
  * What Rust answers. Each case has the name of its request.
  */
-export type Response = { "type": "LibraryCards", 
+export type Response = { "type": "ListBroadcasts", 
+/**
+ * Live or recent tournaments.
+ */
+events: Array<BroadcastEvent>, 
+/**
+ * Why the list could not be loaded.
+ */
+error: string | null, } | { "type": "ListBroadcastRounds", 
+/**
+ * Rounds available for viewing.
+ */
+rounds: Array<BroadcastRound>, 
+/**
+ * Why the rounds could not be loaded.
+ */
+error: string | null, } | { "type": "LoadBroadcastRound", 
+/**
+ * Identifies the edition shown to the player.
+ */
+snapshot: string, 
+/**
+ * Boards in broadcast order.
+ */
+games: Array<BroadcastGame>, 
+/**
+ * Why the games could not be loaded.
+ */
+error: string | null, } | { "type": "OpenBroadcastGame", 
+/**
+ * The game at the requested position.
+ */
+opened: OpenedGame | null, 
+/**
+ * Why the game could not be opened.
+ */
+error: string | null, } | { "type": "SaveBroadcastGames", 
+/**
+ * New games written.
+ */
+saved: number, 
+/**
+ * Games already saved.
+ */
+skipped: number, 
+/**
+ * Why the games could not be saved.
+ */
+error: string | null, } | { "type": "LibraryCards", 
 /**
  * Personal collection settings.
  */

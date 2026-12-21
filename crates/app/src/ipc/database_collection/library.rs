@@ -45,6 +45,20 @@ pub struct CollectionCard {
     searches: Vec<SavedSearch>,
 }
 
+impl CollectionCard {
+    pub(in crate::ipc) fn repertoire_side(&self) -> Option<Color> {
+        match self.role {
+            CollectionRole::WhiteRepertoire => Some(Color::White),
+            CollectionRole::BlackRepertoire => Some(Color::Black),
+            CollectionRole::General
+            | CollectionRole::MyGames
+            | CollectionRole::Reference
+            | CollectionRole::Correspondence
+            | CollectionRole::Training => None,
+        }
+    }
+}
+
 type Cards = BTreeMap<PathBuf, CollectionCard>;
 
 /// A label of the player's own. One definition decides for all of its collections

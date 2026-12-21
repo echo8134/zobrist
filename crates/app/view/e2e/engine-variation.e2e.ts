@@ -59,8 +59,13 @@ describe("an engine line in the notation", () => {
       chmodSync(program, 0o700);
       writeFileSync(file, original);
       await openEngines(work, async (session) => {
+        // An aria/ lookup under main walks every element of the page, and this test looks up dozens.
         const tool = (name: string) =>
-          session.$("main:not([hidden])").$(`aria/${name}`);
+          session.$(`main:not([hidden]) button[aria-label="${name}"]`);
+        const move = (text: string) =>
+          session
+            .$('main:not([hidden]) section[aria-label="Notation"] ol')
+            .$(`button=${text}`);
         const row = (rank = 2) =>
           session.$(
             `section[aria-label="Engine analysis"] li:nth-child(${rank})`,
@@ -103,7 +108,7 @@ describe("an engine line in the notation", () => {
         await expect(tool("Undo")).not.toBeEnabled();
         expect(await exportGame()).toBe(original);
         await insert();
-        await expect(tool("c5")).toBeDisplayed();
+        await expect(move("c5")).toBeDisplayed();
         await expect(tool("Save")).toBeEnabled();
         await expect(
           session.$("header [role=tab][data-board-tab]"),
@@ -158,8 +163,8 @@ describe("an engine line in the notation", () => {
         ).toHaveText("Variation no longer available.");
         await expect(row().$('[role="status"]')).not.toExist();
         await holdClick();
-        await tool("e4").click();
-        await expect(tool("e4")).toHaveAttribute("aria-current", "true");
+        await move("e4").click();
+        await expect(move("e4")).toHaveAttribute("aria-current", "true");
         await session.keys("ArrowLeft");
         await expect(row().$("span")).toHaveText(sicilian);
         expect(await release()).toBe("Refused");

@@ -356,8 +356,13 @@ describe("the window", () => {
         1,
       );
       if (name === "Events") {
-        await expect(browser.$("main:not([hidden])")).toHaveText(name);
-        expect(await browser.$$("main:not([hidden]) > *").length).toBe(1);
+        const events = browser.$('main[data-section="Events"]:not([hidden])');
+        for (const control of [
+          'button[aria-label="Live"]',
+          'button[aria-label="Past week"]',
+          'input[aria-label="Event, player or opening"]',
+        ])
+          await expect(events.$(control)).toBeDisplayed();
       }
     });
   }

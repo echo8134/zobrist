@@ -116,7 +116,10 @@ impl SharedGames {
             }
             DesktopRequest::Databases(
                 DatabaseRequest::ImportChessBase { .. } | DatabaseRequest::ComposeDatabase { .. },
-            ) => Task::Import,
+            )
+            | DesktopRequest::Broadcast(super::BroadcastRequest::SaveBroadcastGames { .. }) => {
+                Task::Import
+            }
             DesktopRequest::Account(AccountRequest::ImportLichessGames { .. }) => {
                 Task::LichessImport
             }
@@ -131,6 +134,7 @@ impl SharedGames {
             | DesktopRequest::Account(_)
             | DesktopRequest::Appearance(_)
             | DesktopRequest::Databases(_)
+            | DesktopRequest::Broadcast(_)
             | DesktopRequest::Cloud(_) => return Ok(None),
         };
         let mut tasks = self

@@ -16,10 +16,12 @@
   margin-right: var(--analysis-label-gap);
 }
 
-.area[data-files] {
+.area[data-files],
+.area[data-section="Events"] {
   padding: 0;
 }
 .area[data-files] > .heading,
+.area[data-section="Events"] > .heading,
 .area[data-section="Engines"] > .heading {
   position: absolute;
   width: 1px;
