@@ -117,6 +117,37 @@ fn a_repertoire_variation_matches_by_position_and_opens_at_the_matching_move() -
 }
 
 #[test]
+fn a_broadcast_matches_the_last_position_of_each_repertoire_line() -> io::Result<()> {
+    let profile = tempfile::tempdir()?;
+    let directory = profile.path();
+    let path = directory.join("Lines.zobrist");
+    let opening = "1. d4 Nf6 2. c4 e6 3. Nc3 d5 4. Nf3 Be7 5. Bg5 h6 6. Bh4";
+    compose_collection(&[], &path, &PendingWrite::default())?;
+    append_database_game(&path, &game(&format!("{opening} O-O (6... b6) *"))?)?;
+    fs::write(directory.join("databases.json"), json!([path]).to_string())?;
+    let cards = json!({
+        path.to_string_lossy(): {"role":"WhiteRepertoire", "title":"", "favorite":false, "searches":[]}
+    });
+    fs::write(directory.join("library.json"), cards.to_string())?;
+    let session = SharedGames::default();
+    for _ in 0..2 {
+        let round = serde_json::to_value(session.broadcast_round(
+            directory,
+            "round001".into(),
+            vec![
+                game(&format!("{opening} O-O 7. e3 *"))?,
+                game(&format!("{opening} b6 7. e3 *"))?,
+                game(&format!("{opening} a6 7. e3 *"))?,
+            ],
+        ))?;
+        assert_eq!(round["games"][0]["repertoire"], "6...O-O");
+        assert_eq!(round["games"][1]["repertoire"], "6...b6");
+        assert_eq!(round["games"][2]["repertoire"], "5...h6");
+    }
+    Ok(())
+}
+
+#[test]
 fn saving_a_displayed_game_then_the_new_round_keeps_one_unchanged_copy() -> io::Result<()> {
     let profile = tempfile::tempdir()?;
     let directory = profile.path();
