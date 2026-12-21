@@ -135,7 +135,7 @@
     width: 100%;
   }
 }
-@container page (width < 300px) {
+@container page (width < 360px) {
   .bar {
     flex-wrap: wrap;
   }

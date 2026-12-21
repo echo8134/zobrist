@@ -236,6 +236,23 @@ describe("the PGN files page", () => {
       await expect(dialog).not.toBeDisplayed();
       await expect(download).toBeFocused();
 
+      await app.setWindowSize(508, 720);
+      await toolbar.$("button*=All files").click();
+      await toolbar
+        .$('[role="menuitemcheckbox"][aria-label="Databases"]')
+        .click();
+      const filter = toolbar.$("button*=Databases");
+      const search = toolbar.$('button[aria-label="Search files"]');
+      await expect(filter).toBeDisplayed();
+      expect(
+        (await filter.getLocation("x")) -
+          (await search.getLocation("x")) -
+          (await search.getSize("width")),
+      ).toBe(2);
+      await nativeClick(app, search);
+      await expect(toolbar.$('input[aria-label="Search files"]')).toBeFocused();
+      nativeKey("escape");
+
       await app.$("nav").$("aria/Engines").click();
       await expect(shown().$("h1")).toHaveText("Engines");
       await expect(shown().$("aria/Download databases")).not.toExist();
