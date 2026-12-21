@@ -1,6 +1,7 @@
 import {
   ChevronDown,
   ClipboardPaste,
+  CloudDownload,
   Database,
   FilePlus2,
   Files,
@@ -29,6 +30,8 @@ const {
   popup,
   number,
   folderError: notice,
+  downloads,
+  close,
 } = styles;
 const icons = {
   "All files": Files,
@@ -62,6 +65,9 @@ export function FilesToolbar({
   const titles = useRef<HTMLDivElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchId = useId();
+  const downloadButton = useRef<HTMLButtonElement>(null);
+  const downloadDialog = useRef<HTMLDialogElement>(null);
+  const downloadTitle = useId();
   const [expanded, setExpanded] = useState(!!search);
   const [folderError, setFolderError] = useState("");
   const [menu, setMenu] = useState<string>();
@@ -237,6 +243,35 @@ export function FilesToolbar({
       >
         <FolderSymlink aria-hidden="true" />
       </button>
+      <button
+        type="button"
+        aria-label="Download databases"
+        title="Download databases"
+        aria-haspopup="dialog"
+        className={trigger}
+        ref={downloadButton}
+        onClick={() => downloadDialog.current?.showModal()}
+      >
+        <CloudDownload aria-hidden="true" />
+      </button>
+      <dialog
+        className={downloads}
+        data-block-file-drop=""
+        aria-labelledby={downloadTitle}
+        ref={downloadDialog}
+        onClose={() => downloadButton.current?.focus()}
+      >
+        <h2 id={downloadTitle}>Download databases</h2>
+        <p>
+          Database downloads are coming soon. You'll be able to save a database
+          to your local library.
+        </p>
+        <form method="dialog">
+          <button type="submit" className={close}>
+            Close
+          </button>
+        </form>
+      </dialog>
       {folderError && (
         <button
           type="button"
