@@ -23,7 +23,7 @@ canSaveCopy?: boolean,
 /**
  * The native source, kept separate from writable PGN bindings.
  */
-database?: string, startComments: Array<string>, place: Array<number>, notation: Array<NotationMove>, inVariation: boolean, hasNextMove: boolean, lastMove: MoveSquares | null, moveSymbol: MoveSymbol | null, positionSymbol: PositionSymbol | null, evaluation?: string, clock?: RecordedClock, squares: Array<ColoredSquare>, arrows: Array<Arrow>, 
+database?: string, startComments: Array<string>, place: Array<number>, notation: Array<NotationMove>, inVariation: boolean, hasNextMove: boolean, lastMove: MoveSquares | null, moveSymbol: MoveSymbol | null, positionSymbol: PositionSymbol | null, evaluation?: string, clock?: RecordedClock, elapsed?: RecordedClock, squares: Array<ColoredSquare>, arrows: Array<Arrow>, 
 /**
  * Where the game came from. A game that was never in a file has none.
  */

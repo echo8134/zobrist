@@ -339,6 +339,25 @@
   font-weight: var(--recorded-values-weight);
 }
 
+.timeFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--game-data-gap);
+  margin-top: var(--list-gap-above);
+}
+
+.timeFields input {
+  width: 100%;
+  margin-top: var(--tab-strip-gap);
+  height: var(--field-height);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
 @container tile (min-width: 0) {
   .heading {
     padding: var(--tile-notation-padding);
@@ -368,17 +387,23 @@
   }
 }
 
+@container tile (max-height: 250px) {
+  .recordedValues {
+    padding-block: var(--move-gap);
+    gap: 0 var(--analysis-label-gap);
+    font-size: var(--analysis-subtitle-size);
+  }
+  .recordedValues + .notationScroller {
+    padding-block: var(--move-gap);
+  }
+}
+
 @container tile (max-height: 210px) {
   .heading {
     padding-block: var(--tab-strip-gap);
   }
   .context {
     display: none;
-  }
-  .recordedValues {
-    padding-block: var(--move-gap);
-    gap: 0 var(--analysis-label-gap);
-    font-size: var(--analysis-subtitle-size);
   }
   .notationScroller {
     padding-block: var(--move-gap);
@@ -407,6 +432,9 @@
   .displayTools button {
     padding-inline: var(--tab-strip-gap);
   }
+}
+
+@container tile (max-width: 290px) {
   .displayTools svg {
     display: none;
   }

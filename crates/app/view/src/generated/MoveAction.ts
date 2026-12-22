@@ -21,7 +21,15 @@ text: string,
 /**
  * Zero-based index among visible comments. Omit to replace the entire side.
  */
-index?: number, } | { "type": "SetMoveSymbol", 
+index?: number, } | { "type": "SetMoveTimes", 
+/**
+ * Remaining clock time, or blank to clear it.
+ */
+clock: string, 
+/**
+ * Time spent on this move, or blank to clear it.
+ */
+elapsed: string, } | { "type": "SetMoveSymbol", 
 /**
  * The new judgement.
  */
