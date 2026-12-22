@@ -453,7 +453,9 @@ describe("the faces in their tiles", () => {
 
     await expectTiles({ Board: board, ...withDatabases }, app);
     for (const name of ["Database", "Database 2"])
-      await expect(tile(name, app).$("p")).toHaveText("Nothing to show yet.");
+      await expect(tile(name, app).$("p")).toHaveText(
+        "No collections yet. Add one on the Databases page.",
+      );
     await expect(status(app)).toHaveText("Automatic · 5 tiles");
   });
 

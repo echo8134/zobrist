@@ -5,6 +5,7 @@ import type { BoardAppearance } from "./BoardAppearance";
 import type { BoardPicture } from "./BoardPicture";
 import type { CollectionEntry } from "./CollectionEntry";
 import type { DatabaseEntry } from "./DatabaseEntry";
+import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
 import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
 import type { EngineEntry } from "./EngineEntry";
@@ -98,7 +99,11 @@ answer: OpenGameLinkAnswer, } | { "type": "OpenDatabaseGame",
 /**
  * Opening a native game never attaches a PGN save target.
  */
-answer: OpenGameAnswer, } | { "type": "LookupTablebase", 
+answer: OpenGameAnswer, } | { "type": "SearchDatabasePosition", 
+/**
+ * The result for the requested board revision.
+ */
+answer: DatabasePositionAnswer, } | { "type": "LookupTablebase", 
 /**
  * The answer to this board's lookup.
  */

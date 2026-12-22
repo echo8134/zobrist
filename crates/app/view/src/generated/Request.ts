@@ -39,7 +39,19 @@ path: string,
 /**
  * The game's original one-based number in the collection.
  */
-number: number, } | { "type": "LookupTablebase", 
+number: number, } | { "type": "SearchDatabasePosition", 
+/**
+ * The open board.
+ */
+game: number, 
+/**
+ * The position currently shown.
+ */
+revision: number, 
+/**
+ * The selected native collection.
+ */
+path: string, } | { "type": "LookupTablebase", 
 /**
  * The open game on the board.
  */

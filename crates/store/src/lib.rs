@@ -52,6 +52,7 @@ mod import;
 mod pending_write;
 mod pgn_file;
 mod pgn_history;
+mod positions;
 mod query;
 
 pub use import::{
@@ -68,6 +69,7 @@ pub use pgn_history::{
     restore_pgn_state,
 };
 
+pub use positions::{DatabaseMove, PositionMatches};
 pub use query::{GameColumn, GameList, GameQuery};
 
 use std::error::Error;
@@ -155,12 +157,18 @@ struct Part {
 pub struct Database {
     file: File,
     parts: [Part; PARTS],
+    positions: Option<Vec<u8>>,
 }
 
 impl Database {
     /// Opens a version 1 database and verifies every part before returning.
     pub fn open(path: &Path) -> Result<Self, OpenError> {
-        let mut file = File::open(path).map_err(OpenError::Read)?;
+        Self::from_file(File::open(path).map_err(OpenError::Read)?)
+    }
+
+    /// Verifies and reads the open file from the beginning, independent of its cursor.
+    pub fn from_file(mut file: File) -> Result<Self, OpenError> {
+        file.rewind()?;
         match read_bytes(&mut file) {
             Ok(bytes) if &bytes == MAGIC => {}
             Ok(_) => return Err(OpenError::NotDatabase),
@@ -213,7 +221,11 @@ impl Database {
         if next != table_offset || !parts[0].length.is_multiple_of(codec::GAME_WIDTH) {
             return Err(OpenError::Damaged);
         }
-        Ok(Self { file, parts })
+        Ok(Self {
+            file,
+            parts,
+            positions: None,
+        })
     }
 
     /// The number of games in the segment.
@@ -240,14 +252,17 @@ impl Database {
     }
 
     fn decoder(&self) -> Result<codec::Decoder<BufReader<PartReader<'_>>>, OpenError> {
-        let readers = self.parts.map(|part| {
+        Ok(codec::Decoder::new(self.readers(), self.game_count())?)
+    }
+
+    fn readers(&self) -> [BufReader<PartReader<'_>>; PARTS] {
+        self.parts.map(|part| {
             BufReader::new(PartReader {
                 file: &self.file,
                 next: part.offset,
                 end: part.offset + part.length,
             })
-        });
-        Ok(codec::Decoder::new(readers, self.game_count())?)
+        })
     }
 }
 

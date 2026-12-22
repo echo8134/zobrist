@@ -77,7 +77,9 @@ describe("the board menus", () => {
       await databases.click();
       const pane = app.$("main aside > :last-child");
       await expect(pane.$("h2=Databases")).toBeDisplayed();
-      await expect(pane.$("p=Nothing to show yet.")).toBeDisplayed();
+      await expect(
+        pane.$("p=No collections yet. Add one on the Databases page."),
+      ).toBeDisplayed();
     },
   );
 

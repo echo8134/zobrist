@@ -29,6 +29,9 @@ zobrist-engine = { path = "../engine", version = "0.3.0" }
 zobrist-online = { path = "../online", version = "0.3.0" }
 zobrist-store = { path = "../store", version = "0.3.0" }
 
+[target.'cfg(windows)'.dependencies]
+same-file = "1.0.6"
+
 [dev-dependencies]
 tauri = { version = "2.12.7", features = ["test"] }
 

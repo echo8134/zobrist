@@ -8,6 +8,7 @@ mod analysis;
 mod board_appearance;
 mod database_collection;
 mod database_games;
+mod database_search;
 mod engines;
 mod file_collection;
 mod game_file;
@@ -22,6 +23,7 @@ pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use database_collection::{DatabaseEntry, DatabaseRequest};
 pub use database_games::DatabaseGameQuery;
 use database_games::open_database_game;
+pub use database_search::{DatabaseMove, DatabasePositionAnswer};
 pub use engines::{EngineAction, EngineEntry};
 pub use file_collection::{
     AddedPgnPath, CollectionEntry, CollectionRequest, EarlierState, EntryKind, FileCollection,
@@ -118,6 +120,15 @@ pub enum Request {
         /// The game's original one-based number in the collection.
         #[ts(type = "number")]
         number: std::num::NonZeroU64,
+    },
+    /// Count games and continuations at the displayed board position.
+    SearchDatabasePosition {
+        /// The open board.
+        game: usize,
+        /// The position currently shown.
+        revision: usize,
+        /// The selected native collection.
+        path: PathBuf,
     },
     /// Look up the board position the player selected.
     LookupTablebase {
@@ -594,6 +605,11 @@ pub enum Response {
     OpenDatabaseGame {
         /// Opening a native game never attaches a PGN save target.
         answer: OpenGameAnswer,
+    },
+    /// How often each continuation was played in the collection.
+    SearchDatabasePosition {
+        /// The result for the requested board revision.
+        answer: DatabasePositionAnswer,
     },
     /// The outcomes for the position and its moves, or a refusal.
     LookupTablebase {
@@ -1222,6 +1238,21 @@ impl Games {
         }
     }
 
+    fn set_start_position(&mut self, game: usize, fen: Option<Chess>) -> Response {
+        Response::SetStartPosition {
+            change: self.open_games.get_mut(&game).map(|open| {
+                let refused = fen.is_none_or(|position| {
+                    open.edit(|editor| editor.set_start_position(position))
+                        .is_err()
+                });
+                PositionChange {
+                    picture: open.picture(),
+                    refused,
+                }
+            }),
+        }
+    }
+
     /// Applies the view's request and builds its answer before another request can edit the
     /// game. A request that waits for I/O only starts here.
     fn begin(&mut self, request: Request, history: &SaveHistory) -> FirstStep {
@@ -1237,23 +1268,17 @@ impl Games {
             Request::DescribePosition { input } => Response::DescribePosition {
                 draft: input.describe(),
             },
-            Request::SetStartPosition { game, fen } => Response::SetStartPosition {
-                change: self.open_games.get_mut(&game).map(|open| {
-                    let refused = fen.is_none_or(|position| {
-                        open.edit(|editor| editor.set_start_position(position))
-                            .is_err()
-                    });
-                    PositionChange {
-                        picture: open.picture(),
-                        refused,
-                    }
-                }),
-            },
+            Request::SetStartPosition { game, fen } => self.set_start_position(game, fen),
             Request::OpenPgnText { text } => Response::OpenPgnText {
                 opened: self.open_pgn(&text),
             },
             Request::OpenGameLink { link } => return open_game_link(link),
             Request::OpenDatabaseGame { path, number } => return open_database_game(path, number),
+            Request::SearchDatabasePosition {
+                game,
+                revision,
+                path,
+            } => return self.search_database(game, revision, path),
             Request::LookupTablebase { game, revision } => return self.tablebase(game, revision),
             Request::GamePgn { game } => Response::GamePgn(self.open_games.get(&game).into()),
             Request::SetTag { game, tag, text } => Response::SetTag {

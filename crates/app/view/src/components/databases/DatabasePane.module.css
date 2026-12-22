@@ -5,22 +5,105 @@
 }
 
 .panel h2 {
-  margin: 0;
+  margin: 0 0 var(--annotation-panel-gap);
   font-size: inherit;
   font-weight: var(--top-bar-name-weight);
 }
 
-.panel p {
-  margin: var(--annotation-panel-gap) 0 0;
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--position-button-gap) var(--annotation-panel-gap);
+}
+
+.head select {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--field-height);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: var(--text-color);
+  font: inherit;
+}
+
+.line,
+.refusal {
+  margin: 0;
+}
+
+.line {
   color: var(--file-line-color);
+}
+
+.refusal {
+  color: var(--refusal-color);
+}
+
+.head + .refusal,
+.moves {
+  margin-top: var(--position-button-gap);
+}
+
+.moves {
+  max-height: min(var(--tablebase-list-height), 25cqh);
+  overflow-y: auto;
+}
+
+.moves table {
+  min-width: calc(var(--list-result-width) + var(--list-date-width));
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.moves th,
+.moves td {
+  padding: var(--list-cell-padding);
+  height: var(--move-line-height);
+  border-bottom: 1px solid var(--list-line-color);
+}
+
+.moves th {
+  position: sticky;
+  top: 0;
+  background: var(--background-color);
+  color: var(--list-head-color);
+  font-weight: var(--list-head-weight);
+}
+
+.moves :is(th, td):last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 @container tile (min-width: 0) {
   .panel {
     flex: 1;
     min-height: 0;
-    padding: var(--tile-notation-padding);
+    padding: var(--tile-content-margin);
     border-top: none;
     overflow-y: auto;
+  }
+
+  .head {
+    padding-right: calc(var(--tile-corner-room) - var(--tile-content-margin));
+  }
+
+  .panel > .line,
+  .refusal {
+    padding: 0 calc(var(--tile-text-margin) - var(--tile-content-margin));
+  }
+
+  .panel > .line:first-child,
+  .refusal:first-child {
+    padding-right: calc(var(--tile-corner-room) - var(--tile-content-margin));
+  }
+
+  .moves {
+    max-height: none;
+    overflow-y: visible;
   }
 }
