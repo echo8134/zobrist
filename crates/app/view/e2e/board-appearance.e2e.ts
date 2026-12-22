@@ -411,10 +411,18 @@ describe("board appearance", () => {
     });
   });
 
-  it("uses the choices on open and new boards and after quitting the app", async function () {
-    this.timeout(60000);
+  const restartTest =
+    "uses the choices on open and new boards and after quitting the app";
+  let stage = "opening the app";
+  afterEach(function () {
+    if (this.currentTest?.title === restartTest && this.currentTest.isFailed())
+      console.error(`The board choices test failed while ${stage}`);
+  });
+
+  it(restartTest, async () => {
     const data = `${runDirectory}/board-appearance`;
     await withDesktopApp(data, async (app) => {
+      stage = "checking the default choices in Settings";
       await settings(app).click();
       for (const label of ["Piece set", "Board colours"]) {
         const group = app.$(`//main//fieldset[legend="${label}"]`);
@@ -448,14 +456,17 @@ describe("board appearance", () => {
       await expect(control(app, "Azure")).toHaveValue("azure");
       await expect(control(app, "Azure")).toBeChecked();
       await expect(control(app, "Show coordinates")).toBeChecked();
+      stage = "checking the default board";
       await openBoard(app, 1);
       await expectDefaultBoard(app);
+      stage = "changing the piece size from View";
       await chooseBoardTool("View", "Board appearance…", app);
       const size = app.$('dialog input[type="range"]');
       await size.click();
       nativeKey("end");
       await expect(size).toHaveValue("105");
       await expectPieceSize(app, 105);
+      stage = "changing pieces and colours from View";
       for (const name of ["Merida", "MPChess", "Firi"]) {
         await control(app, name).click();
         await expectPiece(
@@ -478,13 +489,16 @@ describe("board appearance", () => {
             .hex === "#f0d9b5",
         { timeoutMsg: "The board did not switch to Brown" },
       );
+      stage = "playing a move";
       await play(app, "e2", "e4", "e4");
       await expect(tile("Notation", app).$("aria/e4")).toBeDisplayed();
 
+      stage = "changing the choices in Settings";
       await settings(app).click();
       await control(app, "Chessnut").click();
       await control(app, "Green").click();
       await control(app, "Show coordinates").click();
+      stage = "checking the open board";
       await shownTab(app).click();
       await expectChessnutBoard(app);
       await expectCoordinates(app, "", "");
@@ -498,17 +512,22 @@ describe("board appearance", () => {
         "PPPP.PPP",
         "RNBQKBNR",
       ]);
+      stage = "checking a new board";
       await openBoard(app, 2);
       await expectChessnutBoard(app);
       await expectPieceSize(app, 105);
       expect(await drawnBoard(app)).toEqual(startPositionWithWhiteAtBottom);
       await expectCoordinates(app, "", "");
+      stage = "closing the app";
     });
 
+    stage = "reopening the app";
     await withDesktopApp(data, async (app) => {
+      stage = "checking the restored boards";
       await expect(
         app.$$("header [role=tab][data-board-tab]"),
       ).toBeElementsArrayOfSize(2);
+      stage = "checking a new board after the restart";
       await openBoard(app, 3);
       await expectChessnutBoard(app);
       await expectPieceSize(app, 105);
@@ -519,16 +538,19 @@ describe("board appearance", () => {
       expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([
         1280, 800,
       ]);
+      stage = "checking the saved choices in Settings";
       await settings(app).click();
       await expect(control(app, "Chessnut")).toHaveValue("chessnut");
       await expect(control(app, "Chessnut")).toBeChecked();
       await expect(control(app, "Green")).toHaveValue("green");
       await expect(control(app, "Green")).toBeChecked();
       await expect(control(app, "Show coordinates")).not.toBeChecked();
+      stage = "showing the coordinates after the restart";
       await control(app, "Show coordinates").click();
       await shownTab(app).click();
       await expectChessnutBoard(app);
       await expectCoordinates(app, "abcdefgh", "12345678");
+      stage = "setting up a position";
       await chooseBoardTool("Edit", "Set up position…", app);
       await expectPiece(
         app,
@@ -542,6 +564,7 @@ describe("board appearance", () => {
         await boardMenuEntry("Edit", "Set up position…", app),
       ).toBeEnabled();
       await app.keys("Escape");
+      stage = "promoting a pawn";
       const board = app.$("main cg-board");
       const square = (await board.getSize("width")) / 8;
       for (const rank of [7, 8])
@@ -561,8 +584,9 @@ describe("board appearance", () => {
           `/pieces/chessnut/${file}`,
         );
       }
+      stage = "closing the reopened app";
     });
-  });
+  }).timeout(60_000);
 
   it("shows one Settings category beside the list and keeps a changed choice while another shows", async function () {
     this.timeout(60000);
