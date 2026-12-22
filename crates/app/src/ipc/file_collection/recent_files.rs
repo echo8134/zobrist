@@ -17,7 +17,7 @@ pub(super) fn list(directory: &Path) -> io::Result<Vec<CollectionEntry>> {
     read_list(
         &directory.join("recent-files.json"),
         "the recent files list",
-        &list_recovery("existing PGN files", "Home"),
+        &list_recovery("existing PGN files", "Files"),
         |bytes| {
             let paths: Vec<PathBuf> = serde_json::from_slice(bytes)?;
             let mut seen = HashSet::new();
@@ -204,7 +204,7 @@ mod tests {
         let path = work.join("game.pgn");
         fs::write(&path, b"1. e4 *\n")?;
         let message = format!(
-            "Could not read the recent files list at {}. Your existing PGN files are untouched. Restore the list from a backup or move it aside, then reopen Home.",
+            "Could not read the recent files list at {}. Your existing PGN files are untouched. Restore the list from a backup or move it aside, then reopen Files.",
             history.display()
         );
 

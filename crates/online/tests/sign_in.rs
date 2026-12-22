@@ -9,7 +9,7 @@ use std::time::Duration;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Url, blocking::Client};
 use sha2::{Digest as _, Sha256};
-use zobrist_online::{LichessSignIn, SignInOutcome, revoke_grant};
+use zobrist_online::{LichessSignIn, SignInOutcome, download_study, list_studies, revoke_grant};
 
 const CLIENT_ID: &str = "test.chess";
 const CHILD: &str = "ZOBRIST_SIGN_IN_TEST_CHILD";
@@ -20,6 +20,25 @@ const GRANT_REQUESTS: &[&str] = &[
     "GET /api/account HTTP/1.1",
     "DELETE /api/token HTTP/1.1",
 ];
+
+#[test]
+fn lists_and_exports_private_studies_with_the_saved_grant() -> TestResult {
+    with_site(
+        &[r#"{"id":"a12Cd3E4","name":"Secret preparation"}"#],
+        &[
+            "GET /api/study/by/RookExample HTTP/1.1",
+            "GET /api/study/a12Cd3E4.pgn?orientation=true HTTP/1.1",
+        ],
+        || {
+            let studies = list_studies("RookExample", "fixture-only-grant")?;
+            assert_eq!(studies.len(), 1);
+            assert_eq!(studies[0].name, "Secret preparation");
+            let bytes = download_study(&studies[0].id, "fixture-only-grant")?;
+            assert_eq!(bytes, b"[Event \"Chapter 1\"]\n\n1. d4 *");
+            Ok(())
+        },
+    )
+}
 
 #[test]
 fn exchanges_the_browser_code_identifies_the_player_and_withdraws_the_grant() -> TestResult {
@@ -34,6 +53,7 @@ fn exchanges_the_browser_code_identifies_the_player_and_withdraws_the_grant() ->
                 attempt.finish(Duration::from_secs(5), |account| {
                     assert_eq!(account.id, "rookexample");
                     assert_eq!(account.username, "RookExample");
+                    assert!(account.study_read);
                     stored.clone_from(&account.token);
                     Ok(())
                 })?,
@@ -168,14 +188,11 @@ fn serve(site: &TcpListener, account: &str, expected: &[&str]) -> io::Result<()>
     for stream in site.incoming() {
         let mut stream = stream?;
         let mut reader = BufReader::new(&stream);
-        let mut headers = Vec::new();
-        for header in reader.by_ref().lines() {
-            let header = header?;
-            if header.is_empty() {
-                break;
-            }
-            headers.push(header);
-        }
+        let headers = reader
+            .by_ref()
+            .lines()
+            .take_while(|line| !matches!(line, Ok(value) if value.is_empty()))
+            .collect::<io::Result<Vec<_>>>()?;
         let Some(first) = headers.first() else {
             break;
         };
@@ -196,7 +213,8 @@ fn serve(site: &TcpListener, account: &str, expected: &[&str]) -> io::Result<()>
             assert_eq!(fields["client_id"], CLIENT_ID);
             assert_eq!(fields["code_challenge_method"], "S256");
             assert_eq!(fields["response_type"], "code");
-            assert_eq!(fields.len(), 6);
+            assert_eq!(fields["scope"], "study:read");
+            assert_eq!(fields.len(), 7);
             redirect = fields["redirect_uri"].to_string();
             challenge = fields["code_challenge"].to_string();
             write!(
@@ -211,13 +229,11 @@ fn serve(site: &TcpListener, account: &str, expected: &[&str]) -> io::Result<()>
                 Some("application/x-www-form-urlencoded")
             );
             assert_eq!(header("Authorization"), None);
-            let mut form = vec![
-                0;
-                header("Content-Length")
-                    .unwrap_or("")
-                    .parse()
-                    .map_err(io::Error::other)?
-            ];
+            let length = header("Content-Length")
+                .unwrap_or("")
+                .parse()
+                .map_err(io::Error::other)?;
+            let mut form = vec![0; length];
             reader.read_exact(&mut form)?;
             let form = std::str::from_utf8(&form).map_err(io::Error::other)?;
             let url = Url::parse(&format!("http://127.0.0.1/?{form}")).map_err(io::Error::other)?;
@@ -237,7 +253,15 @@ fn serve(site: &TcpListener, account: &str, expected: &[&str]) -> io::Result<()>
                 header("Authorization"),
                 Some("Bearer fixture-only-grant")
             ));
-            account
+            if first == "GET /api/study/a12Cd3E4.pgn?orientation=true HTTP/1.1" {
+                assert_eq!(header("Accept"), Some("application/x-chess-pgn"));
+                "[Event \"Chapter 1\"]\n\n1. d4 *"
+            } else {
+                if first == "GET /api/study/by/RookExample HTTP/1.1" {
+                    assert_eq!(header("Accept"), Some("application/x-ndjson"));
+                }
+                account
+            }
         };
         assert_eq!(header("User-Agent"), Some("zobrist"));
         received.push(first.clone());

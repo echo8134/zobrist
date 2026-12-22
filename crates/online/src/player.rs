@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use time::Date;
 use time::format_description::well_known::Iso8601;
+use zobrist_core::game::Game;
 use zobrist_store::{PendingWrite, PgnBatch, PgnHistory};
 
 use crate::{Endpoint, FetchError, request};
@@ -31,6 +32,8 @@ pub enum PlayerExportError {
     BatchTooLarge,
     /// Staging or publishing the PGN games failed.
     Storage(io::Error),
+    /// Staging the games or adding them to the native collection failed.
+    Collection(io::Error),
 }
 
 impl fmt::Display for PlayerExportError {
@@ -56,6 +59,10 @@ impl fmt::Display for PlayerExportError {
                 formatter,
                 "Could not add the games to the PGN file: {error}"
             ),
+            Self::Collection(error) => write!(
+                formatter,
+                "Could not add the games to the collection: {error}"
+            ),
         }
     }
 }
@@ -64,7 +71,7 @@ impl std::error::Error for PlayerExportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Request(error) => Some(error),
-            Self::Storage(error) => Some(error),
+            Self::Storage(error) | Self::Collection(error) => Some(error),
             Self::InvalidUsername
             | Self::InvalidDate
             | Self::ReversedDates
@@ -114,8 +121,48 @@ pub fn download_player_games_for_task(
     history: Option<PgnHistory<'_>>,
     write: &Arc<PendingWrite>,
 ) -> Result<(u64, Option<String>), PlayerExportError> {
+    match fetch_batch(username, from, to, write)? {
+        Some(batch) => batch
+            .append_to(destination, history)
+            .map_err(PlayerExportError::Storage),
+        None => Ok((0, None)),
+    }
+}
+
+/// Fetch the complete export before the caller locks the library and chooses the destination.
+pub fn player_games_for_import(
+    username: &str,
+    from: &str,
+    to: &str,
+    write: &Arc<PendingWrite>,
+) -> Result<Option<PgnBatch>, PlayerExportError> {
+    fetch_batch(username, from, to, write).map_err(|error| {
+        if let PlayerExportError::Storage(error) = error {
+            PlayerExportError::Collection(error)
+        } else {
+            error
+        }
+    })
+}
+
+/// The case-sensitive ID that Lichess gives a game, from the `GameId` tag of its export or
+/// from its canonical address in the `Site` tag.
+#[must_use]
+pub fn lichess_game_id(game: &Game) -> Option<String> {
+    let id = game
+        .tag("GameId")
+        .or_else(|| game.tag("Site")?.strip_prefix("https://lichess.org/"))?;
+    (id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())).then(|| id.to_owned())
+}
+
+fn fetch_batch(
+    username: &str,
+    from: &str,
+    to: &str,
+    write: &Arc<PendingWrite>,
+) -> Result<Option<PgnBatch>, PlayerExportError> {
     let path = export_path(username, from, to)?;
-    let batch = request(
+    request(
         Endpoint::Export(&path),
         "application/x-ndjson",
         None,
@@ -127,22 +174,19 @@ pub fn download_player_games_for_task(
                 write,
             )
         },
-    )?;
-    match batch {
-        Some(batch) => batch
-            .append_to(destination, history)
-            .map_err(PlayerExportError::Storage),
-        None => Ok((0, None)),
-    }
+    )
+}
+
+pub(super) fn valid_username(username: &str) -> bool {
+    // Existing usernames include forms that Lichess no longer allows at sign-up.
+    (2..=30).contains(&username.len())
+        && username
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn export_path(username: &str, from: &str, to: &str) -> Result<String, PlayerExportError> {
-    // Existing usernames include forms that Lichess no longer allows at sign-up.
-    if !(2..=30).contains(&username.len())
-        || !username
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
+    if !valid_username(username) {
         return Err(PlayerExportError::InvalidUsername);
     }
     let from = parse_date(from)?;
@@ -241,6 +285,43 @@ mod tests {
             export_path("RookExample", "2026-02-01", "2026-01-31"),
             Err(PlayerExportError::ReversedDates)
         ));
+    }
+
+    #[test]
+    fn a_game_is_known_by_its_lichess_id_and_never_by_its_moves() {
+        let id = |tags: &str| {
+            let mut found = None;
+            zobrist_core::pgn::read_games(
+                format!("{tags}\n\n1. e4 e5 1-0\n").as_bytes(),
+                |entry| {
+                    if let zobrist_core::pgn::Entry::Game { game, .. } = entry {
+                        found = lichess_game_id(&game);
+                    }
+                },
+            )
+            .unwrap();
+            found
+        };
+        assert_eq!(
+            id("[Site \"https://lichess.org/AbCd1234\"]").as_deref(),
+            Some("AbCd1234")
+        );
+        assert_eq!(
+            id("[Site \"https://lichess.org/abcd1234\"]").as_deref(),
+            Some("abcd1234")
+        );
+        assert_eq!(
+            id("[Site \"Hamburg\"]\n[GameId \"Zz99yy88\"]").as_deref(),
+            Some("Zz99yy88")
+        );
+        for unknown in [
+            "[White \"RookExample\"]\n[Black \"Cedar\"]\n[Date \"2026.02.01\"]",
+            "[Site \"https://lichess.org/AbCd1234/black\"]",
+            "[Site \"https://example.org/AbCd1234\"]",
+            "[GameId \"../../etc\"]",
+        ] {
+            assert_eq!(id(unknown), None);
+        }
     }
 
     #[test]

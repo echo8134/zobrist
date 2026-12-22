@@ -1,5 +1,5 @@
 import { Eraser } from "lucide-react";
-import { createElement } from "react";
+import { createElement, useId } from "react";
 import { presetFields } from "./Board";
 import styles from "./PositionSetupPanel.module.css";
 import toolStyles from "./PositionTools.module.css";
@@ -46,6 +46,7 @@ export function PositionSetupPanel({
   onCancel,
   refused,
 }: Props) {
+  const turnGroup = useId();
   const { position, raw, pending, tool } = setup;
   const fields = position.fields;
   const fen = raw?.field === "fen" ? raw.text : position.fen;
@@ -89,7 +90,7 @@ export function PositionSetupPanel({
             <label key={turn} className={option}>
               <input
                 type="radio"
-                name="side-to-move"
+                name={turnGroup}
                 checked={fields.turn === turn}
                 onChange={() => onEdit({ type: "Fields", fields: { turn } })}
               />

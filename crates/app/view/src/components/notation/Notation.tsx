@@ -1,9 +1,34 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import type { Game, GameEdit } from "../../component";
+import { Eye, EyeOff, GitBranch } from "lucide-react";
+import {
+  type ReactNode,
+  use,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  acceptsBoardShortcut,
+  BoardIdentity,
+  CloseTile,
+  FaceIdentity,
+  type Game,
+  isSaveKey,
+} from "../../component";
 import { Menu, type MenuAction, type MenuPoint } from "../../controls/Menu";
 import { symbols, variationTools } from "../../controls/moveTools";
+import type { MoveAction } from "../../generated/MoveAction";
 import type { NotationMove } from "../../generated/NotationMove";
 import styles from "./Notation.module.css";
+import {
+  annotationShortcut,
+  containsSelection,
+  currentMove,
+  type NotationView,
+  notationViews,
+  trainingLine,
+} from "./notationView";
 
 const {
   notation,
@@ -15,15 +40,83 @@ const {
   variation,
   recordedValues,
   notationScroller,
+  heading,
+  headline,
+  context,
+  result,
+  empty,
+  commentTools,
+  commentField,
+  commit,
+  problem,
+  displayTools,
+  branchCount,
 } = styles;
 
 type MoveMenu = {
-  place: string;
+  move: NotationMove;
   point: MenuPoint;
   button: HTMLButtonElement;
-  revision: number | null;
+  revision: number;
+  editRevision: number;
   submenu: string | null;
 };
+
+type CommentSide = "before" | "after";
+type Comments = {
+  place: number[];
+  side: CommentSide;
+  label: string;
+  texts: string[];
+};
+type Draft = Comments & {
+  index: number;
+  editRevision: number;
+  text: { current: string };
+};
+
+type Editor = { draft: Draft; saving?: boolean; error?: string };
+// A save can finish after the tile was closed, even after it was opened again.
+const editors = new WeakMap<object, Editor>();
+const listeners = new Set<() => void>();
+
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  return () => listeners.delete(notify);
+}
+
+export function changeEditor(board: object, editor: Editor | null) {
+  if (editor) editors.set(board, editor);
+  else editors.delete(board);
+  for (const notify of listeners) notify();
+}
+
+export function hasDraft(board: object, changedOnly = false) {
+  const draft = editors.get(board)?.draft;
+  return (
+    !!draft &&
+    (!changedOnly || draft.text.current !== (draft.texts[draft.index] ?? ""))
+  );
+}
+
+function moveComments(move: NotationMove, side: CommentSide): Comments {
+  return {
+    place: move.place,
+    side,
+    label: `${side} ${moveLabel(move)}`,
+    texts: side === "before" ? move.commentsBefore : move.commentsAfter,
+  };
+}
+
+function commentLabel({ label, texts }: Comments, index: number) {
+  return texts.length > 1
+    ? `${label} (${index + 1} of ${texts.length})`
+    : label;
+}
+
+function moveLabel(move: NotationMove) {
+  return `${move.number}${move.side === "white" ? "." : "..."} ${move.text}`;
+}
 
 function symbolEntries<Sign extends string>(
   choices: readonly (readonly [Sign, string])[],
@@ -39,15 +132,308 @@ function symbolEntries<Sign extends string>(
 }
 
 /** The recorded evaluation and clock of the current move, then the moves of the game. */
-export function NotationFace({ game }: { game: Game }) {
+export function NotationFace({
+  newGameActions,
+  game,
+  focused,
+}: {
+  game: Game;
+  newGameActions?: ReactNode;
+  focused: boolean;
+}) {
   const { picture } = game;
+  const closeTile = use(CloseTile);
+  const face = use(FaceIdentity);
+  const [view, setView] = useState<NotationView>(
+    () => notationViews.get(face) ?? { training: false, folded: false },
+  );
+  const [preview, setPreview] = useState<Game["picture"] | null>(null);
+  const revealed = preview === picture;
+  const changeView = (next: NotationView) => {
+    notationViews.set(face, next);
+    setView(next);
+    setPreview(null);
+  };
+  const toggleTraining = () =>
+    changeView({ ...view, training: !view.training });
+  const toggleVariations = () =>
+    changeView({ training: false, folded: !view.folded });
+  const expanded =
+    view.expanded?.revision === picture.editRevision
+      ? view.expanded.places
+      : undefined;
+  const toggleBranch = (key: string) => {
+    const places = new Set(expanded);
+    if (!places.delete(key)) places.add(key);
+    changeView({
+      ...view,
+      expanded: { revision: picture.editRevision, places },
+    });
+  };
   const [menu, setMenu] = useState<MoveMenu | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const board = use(BoardIdentity);
+  const snapshot = () => editors.get(board);
+  const editor = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const draft = editor?.draft ?? null;
+  const saving = editor?.saving;
+  const error = editor?.error;
+  const training = view.training && !draft;
+  const visible = training
+    ? trainingLine(picture.notation, picture.place, revealed)
+    : picture.notation;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const anchor = useRef<{
+    top: number;
+    direct: boolean;
+    selection?: [number, number];
+  } | null>(null);
+  const returnTo = useRef<{
+    button: HTMLButtonElement | null;
+    note: string;
+    top: number;
+  } | null>(null);
+  const startComment = useCallback(
+    (comments: Comments, target: HTMLElement, index = 0) => {
+      const direct = target.hasAttribute("data-editable");
+      anchor.current = { top: target.getBoundingClientRect().top, direct };
+      const selection = window.getSelection();
+      if (direct && selection?.rangeCount === 1 && !selection.isCollapsed) {
+        const range = selection.getRangeAt(0);
+        if (
+          range.startContainer === target.firstChild &&
+          range.endContainer === target.firstChild
+        )
+          anchor.current.selection = [range.startOffset, range.endOffset];
+      }
+      changeEditor(board, {
+        draft: {
+          ...comments,
+          index,
+          text: { current: comments.texts[index] ?? "" },
+          editRevision: picture.editRevision,
+        },
+      });
+    },
+    [board, picture.editRevision],
+  );
+  const staleDraft =
+    draft !== null && draft.editRevision !== picture.editRevision;
+  useLayoutEffect(() => {
+    const field = input.current;
+    const pane = scroller.current;
+    if (!field || !pane || !draft) return;
+    const button = pane.querySelector<HTMLButtonElement>(
+      "button[data-editing]",
+    );
+    if (anchor.current !== null) {
+      const target = anchor.current.direct || !button ? field : button;
+      pane.scrollTop += target.getBoundingClientRect().top - anchor.current.top;
+      field.focus({ preventScroll: true });
+      if (anchor.current.selection)
+        field.setSelectionRange(...anchor.current.selection);
+      anchor.current = null;
+    }
+    const reveal = () => {
+      const viewport = pane.getBoundingClientRect();
+      const bounds = field.getBoundingClientRect();
+      const row = button?.getBoundingClientRect();
+      let top = Math.min(row?.top ?? bounds.top, bounds.top);
+      let bottom = Math.max(row?.bottom ?? bounds.bottom, bounds.bottom);
+      // Other paragraphs can put the move outside the viewport. Keep the editor visible.
+      if (bottom - top > viewport.height) {
+        top = bounds.top;
+        bottom = bounds.bottom;
+      }
+      if (top < viewport.top) pane.scrollTop += top - viewport.top;
+      else if (bottom > viewport.bottom)
+        pane.scrollTop += Math.min(
+          top - viewport.top,
+          bottom - viewport.bottom,
+        );
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(pane);
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [draft, staleDraft]);
+  function cancelComment() {
+    changeEditor(board, null);
+    const button = scroller.current?.querySelector<HTMLButtonElement>(
+      "button[data-editing]",
+    );
+    if (draft && !staleDraft && input.current)
+      returnTo.current = {
+        button: button ?? null,
+        note: commentKey(draft, draft.index),
+        top: input.current.getBoundingClientRect().top,
+      };
+    if (input.current?.closest("main")?.matches(":focus-within"))
+      button?.focus({ preventScroll: true });
+  }
+  async function saveComment() {
+    if (!draft || saving || staleDraft) return;
+    const text = draft.text.current.trim();
+    if (text === (draft.texts[draft.index] ?? "")) {
+      cancelComment();
+      return;
+    }
+    changeEditor(board, { draft, saving: true });
+    try {
+      const answer = await game.edit({
+        type: "EditMove",
+        place: draft.place,
+        revision: picture.revision,
+        editRevision: draft.editRevision,
+        action: {
+          type: draft.side === "before" ? "SetCommentBefore" : "SetComment",
+          index: draft.index,
+          text,
+        },
+      });
+      if (answer) {
+        if (expanded) {
+          changeView({
+            ...view,
+            expanded: { revision: answer.editRevision, places: expanded },
+          });
+        }
+        cancelComment();
+      } else
+        changeEditor(board, {
+          draft,
+          error:
+            "Could not save this PGN comment. Check the text and try again.",
+        });
+    } catch {
+      changeEditor(board, {
+        draft,
+        error: "Could not save the comment. Try again.",
+      });
+    }
+  }
+  const field = draft && (
+    <textarea
+      key={commentKey(draft, draft.index)}
+      ref={input}
+      className={commentField}
+      aria-label={`Comment ${commentLabel(draft, draft.index)}`}
+      placeholder="Add a comment…"
+      rows={isParagraph(draft.text.current) ? 5 : 2}
+      defaultValue={draft.text.current}
+      readOnly={saving || staleDraft}
+      onContextMenu={(event) => event.stopPropagation()}
+      onChange={(event) => {
+        draft.text.current = event.currentTarget.value;
+        if (error) changeEditor(board, { draft });
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          if (!saving) cancelComment();
+        } else if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          void saveComment();
+        } else if (isSaveKey(event.nativeEvent)) {
+          // The board handles the same key and waits for this edit before saving the game.
+          void saveComment();
+        }
+      }}
+    />
+  );
   const place = picture.place.join();
+  useLayoutEffect(() => {
+    if (!focused || draft || training || !place) return;
+    const annotate = (event: KeyboardEvent) => {
+      const key = annotationShortcut(event);
+      if (!key || !acceptsBoardShortcut(event)) return;
+      const button = scroller.current?.querySelector<HTMLButtonElement>(
+        "button[aria-current]",
+      );
+      if (!button?.getClientRects().length) return;
+      const move = currentMove(picture.notation, place);
+      if (!move) return;
+      event.preventDefault();
+      if (key === "before" || key === "after") {
+        startComment(moveComments(move, key), button);
+      } else {
+        void game.edit({
+          type: "EditMove",
+          revision: picture.revision,
+          editRevision: picture.editRevision,
+          place: move.place,
+          action: {
+            type: "SetMoveSymbol",
+            symbol: move.moveSymbol === key ? null : key,
+          },
+        });
+      }
+    };
+    document.addEventListener("keydown", annotate);
+    return () => document.removeEventListener("keydown", annotate);
+  }, [focused, draft, training, place, picture, game, startComment]);
+  useLayoutEffect(() => {
+    const pane = scroller.current;
+    if (!pane || draft) return;
+    const edited = returnTo.current;
+    const target =
+      edited &&
+      (pane.querySelector(`[data-note="${edited.note}"]`) ?? edited.button);
+    returnTo.current = null;
+    const reveal = () => {
+      const viewport = pane.getBoundingClientRect();
+      // Replacing a long note changes the scroll range, even when the board stays put.
+      if (edited && target && pane.contains(target)) {
+        const row = target.getBoundingClientRect();
+        const top = Math.max(
+          viewport.top,
+          Math.min(edited.top, viewport.bottom - row.height),
+        );
+        pane.scrollTop += row.top - top;
+        return;
+      }
+      if (!place && !revealed) {
+        pane.scrollTop = 0;
+        return;
+      }
+      const active = pane.querySelector(
+        revealed ? "ol > li:last-child button" : "button[aria-current]",
+      );
+      if (!active) return;
+      const row = active.getBoundingClientRect();
+      if (row.top < viewport.top || row.bottom > viewport.bottom) {
+        pane.scrollTop +=
+          row.top - viewport.top - (viewport.height - row.height) / 2;
+      }
+    };
+    reveal();
+    let lastTop = pane.scrollTop;
+    let following = true;
+    const checkScroll = () => {
+      // A taller pane can clamp the offset. Only scrollTop can have fractional pixels.
+      const expected = Math.min(lastTop, pane.scrollHeight - pane.clientHeight);
+      if (Math.abs(pane.scrollTop - expected) > 1) following = false;
+    };
+    const observer = new ResizeObserver(() => {
+      checkScroll();
+      if (!following) return;
+      reveal();
+      lastTop = pane.scrollTop;
+    });
+    // Remember a manual scroll even if a later resize makes the whole game fit.
+    pane.addEventListener("scroll", checkScroll);
+    observer.observe(pane);
+    return () => {
+      pane.removeEventListener("scroll", checkScroll);
+      observer.disconnect();
+    };
+  }, [place, revealed, training, view.folded, draft]);
   const staleMenu =
     menu !== null &&
-    menu.revision !== null &&
-    (menu.place !== place || menu.revision !== picture.revision);
+    (menu.revision !== picture.revision ||
+      menu.editRevision !== picture.editRevision);
   const focusMove = () =>
     scroller.current
       ?.querySelector<HTMLButtonElement>("button[aria-current]")
@@ -58,65 +444,191 @@ export function NotationFace({ game }: { game: Game }) {
       focusMove();
     }
   }, [staleMenu]);
-  const edit = async (request: GameEdit) => {
-    await game.edit(request);
-    // A variation edit can replace the button that held focus when the menu closed.
-    requestAnimationFrame(() => {
-      if (
-        document.activeElement === document.body ||
-        scroller.current?.contains(document.activeElement)
-      )
-        focusMove();
+  // A frame can run before React replaces the move buttons for this edit.
+  const [focusAfterEdit, setFocusAfterEdit] = useState<Game["picture"] | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (picture !== focusAfterEdit) return;
+    setFocusAfterEdit(null);
+    if (
+      document.activeElement === document.body ||
+      scroller.current?.contains(document.activeElement)
+    )
+      focusMove();
+  }, [picture, focusAfterEdit]);
+  const edit = async (action: MoveAction) => {
+    if (!menu || staleMenu) return;
+    const answer = await game.edit({
+      type: "EditMove",
+      revision: menu.revision,
+      editRevision: menu.editRevision,
+      place: menu.move.place,
+      action,
     });
+    setFocusAfterEdit(answer);
+  };
+  const comments: CommentEditor = {
+    draft: staleDraft ? null : draft,
+    field,
+    onComment: draft || training ? undefined : startComment,
   };
   return (
     <>
-      {(picture.evaluation !== undefined || picture.clock !== undefined) && (
-        <ul className={recordedValues} aria-label="Recorded move values">
-          {picture.evaluation !== undefined && (
-            <li>
-              Evaluation <strong>{picture.evaluation}</strong>
-            </li>
-          )}
-          {picture.clock !== undefined && (
-            <li>
-              {picture.clock.side === "white" ? "White clock" : "Black clock"}{" "}
-              <strong>{picture.clock.time}</strong>
-            </li>
-          )}
-        </ul>
+      {draft ? (
+        <div className={commentTools} data-comment-tools="">
+          <strong>{commentLabel(draft, draft.index)}</strong>
+          <button
+            type="button"
+            aria-label="Cancel comment"
+            title="Cancel (Esc)"
+            disabled={saving}
+            onClick={cancelComment}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            aria-label="Save comment"
+            className={commit}
+            title="Save comment (Enter)"
+            disabled={saving || staleDraft}
+            onClick={() => void saveComment()}
+          >
+            Save
+          </button>
+        </div>
+      ) : training ? null : (
+        <GameHeading picture={picture} />
       )}
+      {error && !staleDraft && (
+        <p className={problem} role="alert">
+          {error}
+        </p>
+      )}
+      {!draft &&
+        !training &&
+        (picture.evaluation !== undefined || picture.clock !== undefined) && (
+          <ul className={recordedValues} aria-label="Recorded move values">
+            {picture.evaluation !== undefined && (
+              <li>
+                Evaluation <strong>{picture.evaluation}</strong>
+              </li>
+            )}
+            {picture.clock !== undefined && (
+              <li>
+                {picture.clock.side === "white" ? "White clock" : "Black clock"}{" "}
+                <strong>{picture.clock.time}</strong>
+              </li>
+            )}
+          </ul>
+        )}
       <div className={notationScroller} ref={scroller}>
-        <ol className={notation}>
-          {picture.startComments.length > 0 && (
+        {staleDraft && field}
+        {staleDraft && (
+          <p className={problem} role="alert">
+            The game changed. Copy your draft and reopen the comment.
+          </p>
+        )}
+        {!training &&
+          picture.notation.length === 0 &&
+          picture.startComments.length === 0 &&
+          (newGameActions || (
+            <p className={empty}>
+              Play a move or paste a PGN from the Edit menu.
+            </p>
+          ))}
+        {training && !visible.length && (
+          <p className={empty}>
+            {picture.turn === "white" ? "White" : "Black"} to move
+          </p>
+        )}
+        <ol className={notation} aria-live={training ? "polite" : undefined}>
+          {!training && picture.startComments.length > 0 && (
             <li>
-              <Comments texts={picture.startComments} />
+              {renderComments(
+                {
+                  place: [],
+                  side: "before",
+                  label: "at the start of the game",
+                  texts: picture.startComments,
+                },
+                comments,
+              )}
             </li>
           )}
           <Moves
-            moves={picture.notation}
+            moves={visible}
+            folds={
+              view.folded && !training ? { expanded, toggleBranch } : undefined
+            }
             currentPlace={place}
+            comments={comments}
             onGoTo={(place) => game.edit({ type: "GoTo", place })}
-            onMenu={async (place, point, button) => {
+            onMenu={(move, point, button) => {
               setMenu({
-                place: place.join(),
+                move,
                 point,
                 button,
-                revision: null,
+                revision: picture.revision,
+                editRevision: picture.editRevision,
                 submenu: null,
-              });
-              const arrived = await game.edit({ type: "GoTo", place });
-              // A newer right click or a dismissal owns the menu while GoTo is in flight.
-              setMenu((current) => {
-                if (current?.point !== point) return current;
-                return arrived
-                  ? { ...current, revision: arrived.revision }
-                  : null;
               });
             }}
           />
         </ol>
+        {!training && scores[picture.result] && (
+          <span className={result}>{scores[picture.result]}</span>
+        )}
       </div>
+      {!draft && (picture.notation.length > 0 || training) && (
+        <fieldset className={displayTools} aria-label="Notation display">
+          <button
+            type="button"
+            aria-pressed={training}
+            title={
+              training
+                ? "Exit training"
+                : "Hide the continuation, annotations and game result"
+            }
+            onClick={toggleTraining}
+          >
+            <EyeOff aria-hidden="true" />
+            Training
+          </button>
+          {training ? (
+            <button
+              type="button"
+              disabled={!picture.hasNextMove}
+              onClick={() => setPreview(revealed ? null : picture)}
+              title="Preview the next move without playing it"
+            >
+              <Eye aria-hidden="true" />
+              {picture.hasNextMove
+                ? revealed
+                  ? "Hide next"
+                  : "Reveal next"
+                : "End of line"}
+            </button>
+          ) : (
+            picture.notation.some((move) => move.variations.length > 0) && (
+              <button
+                type="button"
+                aria-expanded={!view.folded}
+                title={
+                  view.folded
+                    ? "Expand all variations"
+                    : "Collapse variations outside the current line"
+                }
+                onClick={toggleVariations}
+              >
+                <GitBranch aria-hidden="true" />
+                Variations
+              </button>
+            )
+          )}
+        </fieldset>
+      )}
       {menu && !staleMenu && (
         <Menu
           name="Move tools"
@@ -125,16 +637,24 @@ export function NotationFace({ game }: { game: Game }) {
             submenu: menu.submenu,
             onSubmenu: (submenu) => setMenu({ ...menu, submenu }),
           }}
-          entries={
-            menu.revision === picture.revision && menu.place === place
+          entries={[
+            ...variationTools(menu.move, (type) => edit({ type })),
+            ...(training
               ? [
-                  ...variationTools(picture, (type) => edit({ type })),
+                  { separator: "display" },
+                  {
+                    name: "Exit training",
+                    disabled: false,
+                    run: toggleTraining,
+                  },
+                ]
+              : [
                   { separator: "symbols" },
                   {
                     name: "Move symbol",
                     entries: symbolEntries(
                       symbols.move,
-                      picture.moveSymbol,
+                      menu.move.moveSymbol,
                       (symbol) => edit({ type: "SetMoveSymbol", symbol }),
                     ),
                   },
@@ -142,16 +662,44 @@ export function NotationFace({ game }: { game: Game }) {
                     name: "Position symbol",
                     entries: symbolEntries(
                       symbols.position,
-                      picture.positionSymbol,
+                      menu.move.positionSymbol,
                       (symbol) => edit({ type: "SetPositionSymbol", symbol }),
                     ),
                   },
+                  { separator: "comment" },
+                  ...(["before", "after"] as const).map((side) => {
+                    const notes = moveComments(menu.move, side);
+                    const name = `${notes.texts.length ? "Edit comment" : "Comment"} ${side}`;
+                    const shortcut = side === "before" ? "Shift+C" : "C";
+                    if (notes.texts.length > 1 && !draft) {
+                      return {
+                        name,
+                        entries: notes.texts.map((text, index) => ({
+                          name: `${index + 1}. ${text.length > 36 ? `${text.slice(0, 36)}…` : text}`,
+                          ...(index === 0 && { shortcut }),
+                          disabled: false,
+                          run: () => startComment(notes, menu.button, index),
+                        })),
+                      };
+                    }
+                    return {
+                      name,
+                      shortcut,
+                      disabled: draft !== null,
+                      run: () => startComment(notes, menu.button),
+                    };
+                  }),
+                ]),
+            ...(closeTile
+              ? [
+                  { separator: "tile" },
+                  { name: "Close tile", disabled: false, run: closeTile },
                 ]
-              : []
-          }
+              : []),
+          ]}
           onClose={() => {
             setMenu(null);
-            menu.button.focus();
+            menu.button.focus({ preventScroll: true });
           }}
         />
       )}
@@ -159,24 +707,152 @@ export function NotationFace({ game }: { game: Game }) {
   );
 }
 
-function Comments({ texts }: { texts: readonly string[] }) {
-  return texts.length > 0 && <span className={comment}>{texts.join(" ")}</span>;
+const scores = {
+  whiteWin: "1–0",
+  blackWin: "0–1",
+  draw: "½–½",
+  unknown: "",
+};
+
+function GameHeading({ picture }: Pick<Game, "picture">) {
+  const tag = (name: string) => {
+    const text = picture.tags.find((item) => item.name === name)?.value;
+    return text && !/^[?.]+$/.test(text) ? text : undefined;
+  };
+  const white = tag("White");
+  const black = tag("Black");
+  const opening =
+    [tag("Opening"), tag("Variation")].filter(Boolean).join(" · ") || undefined;
+  const event = tag("Event");
+  const code = tag("ECO");
+  const date = tag("Date")?.replace(/(?:\.\?\?)+$/, "");
+  const players =
+    white || black ? [white ?? "White", black ?? "Black"] : undefined;
+  const title = players?.join(" – ") ?? event ?? opening ?? code;
+  const details = [event, date, code, opening]
+    .filter((value) => value && value !== title)
+    .join(" · ");
+  if (!title && !details) return null;
+  return (
+    <div className={heading}>
+      {title && (
+        <h2 className={headline} title={title}>
+          {players ? (
+            <>
+              <span>{players[0]}</span>
+              {" – "}
+              <span>{players[1]}</span>
+            </>
+          ) : (
+            title
+          )}
+        </h2>
+      )}
+      {details && (
+        <div className={context} title={details}>
+          {details}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type CommentEditor = {
+  draft: Draft | null;
+  field: ReactNode;
+  onComment:
+    | ((comments: Comments, target: HTMLElement, index: number) => void)
+    | undefined;
+};
+
+function commentKey(comments: Comments, index: number) {
+  return `${comments.place.join()}:${comments.side}:${index}`;
+}
+
+function isParagraph(text: string) {
+  return text.includes("\n") || text.length >= 72;
+}
+
+function renderComments(
+  comments: Comments,
+  { draft, field, onComment }: CommentEditor,
+) {
+  const { place, side, texts } = comments;
+  const editing =
+    draft?.side === side && draft.place.join() === place.join()
+      ? draft.index
+      : undefined;
+  if (!texts.length) return editing === 0 ? field : null;
+  const introduction =
+    side === "before" &&
+    (place.length === 0 || (place.length === 1 && place[0] === 0));
+  return texts.flatMap<ReactNode>((text, index) => {
+    const key = commentKey(comments, index);
+    if (editing === index) return field;
+    const note = (
+      <span
+        key={key}
+        className={comment}
+        role="note"
+        data-note={key}
+        data-paragraph={introduction || isParagraph(text) || undefined}
+        data-editable={onComment && side}
+        title={
+          onComment &&
+          `Double-click to edit comment ${commentLabel(comments, index)}`
+        }
+        onDoubleClick={(event) => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+            return;
+          onComment?.(comments, event.currentTarget, index);
+        }}
+      >
+        {text}
+      </span>
+    );
+    return index === 0 ? note : [" ", note];
+  });
 }
 
 type MovesProps = {
   moves: readonly NotationMove[];
+  folds:
+    | {
+        expanded: ReadonlySet<string> | undefined;
+        toggleBranch: (key: string) => void;
+      }
+    | undefined;
   currentPlace: string;
+  comments: CommentEditor;
   onGoTo: (place: number[]) => void;
   onMenu: (
-    place: number[],
+    move: NotationMove,
     point: MenuPoint,
     button: HTMLButtonElement,
   ) => void;
 };
 
-function Moves({ moves, currentPlace, onGoTo, onMenu }: MovesProps) {
+function Moves({
+  moves,
+  folds,
+  currentPlace,
+  comments,
+  onGoTo,
+  onMenu,
+}: MovesProps) {
+  const editing = comments.draft?.place.join();
   return moves.map((move, index) => {
+    const key = move.place.join();
+    const expanded = folds?.expanded?.has(key) ?? false;
+    const selected = folds
+      ? move.variations.filter((branch) =>
+          containsSelection(branch, currentPlace, editing),
+        )
+      : move.variations;
+    const hidden = move.variations.length - selected.length;
+    const branches = expanded ? move.variations : selected;
     const moveBefore = moves[index - 1];
+    const editingHere = editing === key;
     const numbered =
       move.side === "white" ||
       moveBefore === undefined ||
@@ -189,8 +865,8 @@ function Moves({ moves, currentPlace, onGoTo, onMenu }: MovesProps) {
       )
       .join("");
     return (
-      <li key={move.place.join()}>
-        <Comments texts={move.commentsBefore} />
+      <li key={key}>
+        {renderComments(moveComments(move, "before"), comments)}
         <span className={step}>
           {numbered && (
             <span className={moveNumber}>
@@ -200,15 +876,14 @@ function Moves({ moves, currentPlace, onGoTo, onMenu }: MovesProps) {
           <button
             type="button"
             className={moveText}
-            aria-current={
-              move.place.join() === currentPlace ? "true" : undefined
-            }
+            data-editing={editingHere || undefined}
+            aria-current={key === currentPlace ? "true" : undefined}
             onClick={() => onGoTo(move.place)}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
               onMenu(
-                move.place,
+                move,
                 { x: event.clientX, y: event.clientY },
                 event.currentTarget,
               );
@@ -217,14 +892,35 @@ function Moves({ moves, currentPlace, onGoTo, onMenu }: MovesProps) {
             {`${move.text}${signs}`}
           </button>
         </span>
-        <Comments texts={move.commentsAfter} />
-        {move.variations.map((variationMoves) => (
+        {renderComments(moveComments(move, "after"), comments)}
+        {folds && hidden > 0 && (
+          <button
+            type="button"
+            className={branchCount}
+            aria-expanded={expanded}
+            aria-label={
+              expanded
+                ? `Collapse variations at ${moveLabel(move)}`
+                : `Show variations, ${hidden} hidden at ${moveLabel(move)}`
+            }
+            title={
+              expanded ? "Collapse variations here" : "Expand variations here"
+            }
+            onClick={() => folds.toggleBranch(key)}
+          >
+            {expanded ? "−" : "+"}
+            {hidden}
+          </button>
+        )}
+        {branches.map((variationMoves) => (
           <span key={variationMoves[0]?.place.join()} className={variation}>
             (
             <ol className={line}>
               <Moves
                 moves={variationMoves}
+                folds={folds}
                 currentPlace={currentPlace}
+                comments={comments}
                 onGoTo={onGoTo}
                 onMenu={onMenu}
               />

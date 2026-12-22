@@ -1,21 +1,24 @@
+.area,
+.tiled {
+  container: workspace / inline-size;
+  min-width: 0;
+  min-height: 0;
+}
+
 .area {
-  grid-area: area;
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--notation-area-width);
-  /* Without this the row of the frame grows with a long notation and pushes the board out of
-     the window. */
-  min-height: 0;
+}
+
+.area[aria-label] {
+  grid-template-columns: minmax(0, 1fr) min(48%, var(--notation-area-width));
 }
 
 /* A board tab that shows tiles: the menu row, the messages of the page, and under them the
    tiles, which take the rest. */
 .tiled {
-  grid-area: area;
   display: flex;
   flex-direction: column;
-  /* Without these the frame grows with the tiles, and the tiles cannot scroll. */
-  min-width: 0;
-  min-height: 0;
 }
 
 /* A message of the page stands in a line of whole pixels, so the tiles under it stay sharp. */
@@ -33,6 +36,11 @@
 .boardPart {
   padding: var(--board-part-padding)
     calc(var(--icon-button-width) + var(--position-button-gap));
+}
+
+.boardPart:has(.withPlayers) {
+  --player-height: var(--board-part-padding);
+  padding-block: 0;
 }
 
 /* The board in its tile gets its size from the tile, as the board beside the column gets it
@@ -56,6 +64,208 @@
   position: absolute;
   top: 0;
   left: calc(100% + var(--position-button-gap));
+}
+
+.withPlayers > button {
+  top: var(--player-height);
+}
+
+.withPlayers {
+  width: round(
+    down,
+    min(100cqw, 100cqh - 2 * var(--player-height)),
+    calc(var(--board-squares-per-side) * 1px)
+  );
+}
+
+.playerRow,
+.playerLabel,
+.navigation {
+  display: flex;
+  align-items: center;
+}
+
+.playerRow {
+  height: var(--player-height);
+  justify-content: space-between;
+  gap: var(--tab-strip-gap);
+  padding-inline: var(--board-label-padding);
+}
+
+.tileBoard .playerRow:first-child {
+  padding-right: var(--board-top-room);
+}
+
+.playerLabel {
+  min-width: 0;
+  gap: var(--analysis-label-gap);
+}
+
+.playerName,
+.rating {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playerName {
+  font-weight: var(--analysis-heading-weight);
+}
+
+.rating {
+  flex: none;
+  max-width: 6ch;
+  color: var(--analysis-muted);
+  font-size: var(--analysis-subtitle-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.stone,
+.toMove {
+  flex: none;
+  width: var(--player-stone-size);
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+
+.stone {
+  background-color: var(--player-stone-light);
+  border: var(--analysis-hairline) solid var(--player-stone-edge);
+}
+
+.stone[data-side="black"] {
+  background-color: var(--player-stone-dark);
+  border-color: var(--player-stone-dark);
+}
+
+.toMove {
+  width: var(--analysis-turn-size);
+  background-color: var(--analysis-accent);
+}
+
+.navigation {
+  position: relative;
+  flex: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  --icon-button-width: var(--player-control-width);
+  --icon-button-height: var(--player-height);
+}
+
+.choices > button {
+  display: grid;
+  place-items: center;
+  width: var(--icon-button-width);
+  height: var(--icon-button-height);
+  border: none;
+  border-radius: var(--icon-button-corner-radius);
+  padding: 0;
+  background: none;
+  color: var(--analysis-accent);
+  cursor: pointer;
+}
+
+.choices svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+}
+
+.choices > div {
+  top: auto;
+  bottom: 100%;
+  left: 0;
+  min-width: 0;
+  max-width: 100%;
+  max-height: calc(100cqh - 2 * var(--player-height));
+  box-shadow: var(--popover-shadow);
+}
+
+.choices button {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.choices > div button:first-child {
+  font-weight: var(--analysis-main-weight);
+}
+
+.navigation button:enabled:hover {
+  color: var(--analysis-accent);
+  background: var(--analysis-tint);
+}
+
+.gameNavigation {
+  flex: none;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tab-strip-gap);
+  margin-left: var(--position-button-gap);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--analysis-subtitle-size);
+  color: var(--analysis-muted);
+}
+
+.gameNavigation > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gameNavigation button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tab-strip-gap);
+  height: var(--button-height);
+  padding: 0 var(--tab-strip-gap);
+  border: none;
+  border-radius: var(--button-corner-radius);
+  font: inherit;
+  font-weight: var(--analysis-main-weight);
+  color: var(--analysis-accent);
+  background: none;
+  cursor: pointer;
+}
+
+.gameNavigation svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+}
+
+.gameNavigation button:enabled:hover {
+  background: var(--analysis-accent);
+  color: var(--background-color);
+}
+
+.gameNavigation button:disabled {
+  color: var(--move-number-color);
+  opacity: 0.6;
+  cursor: default;
+}
+
+@container workspace (max-width: 480px) {
+  .gameNavigation {
+    gap: 0;
+    margin-left: 0;
+  }
+  .gameNavigation button {
+    padding: 0;
+  }
+}
+
+@container (max-width: 330px) or (max-height: 385px) {
+  .navigation {
+    --icon-button-width: var(--player-control-compact-width);
+  }
+  .playerLabel {
+    gap: var(--tab-strip-gap);
+  }
+  .rating {
+    display: none;
+  }
 }
 
 /* In a window that is too low for the parts above the notation, the area scrolls as a whole
@@ -85,14 +295,4 @@
   padding: var(--refused-save-padding);
   color: var(--refusal-color);
   font-size: var(--refused-save-size);
-}
-
-/* A face that stays alive in a mode of the board. Its box takes no space of its own, and
-   [hidden] needs its own rule, because display: contents overrides the rule of the browser. */
-.keptFace {
-  display: contents;
-}
-
-.keptFace[hidden] {
-  display: none;
 }

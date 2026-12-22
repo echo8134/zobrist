@@ -1,5 +1,13 @@
 //! Native databases that the player has registered on this device.
 
+mod chess_base;
+pub(super) mod library;
+mod open_files;
+
+pub(super) use open_files::with_position_source;
+
+pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
+
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, ErrorKind};
@@ -8,7 +16,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager as _, Window};
 use ts_rs::TS;
-use zobrist_store::{Database, ImportError, OpenError, PendingWrite, import_pgn_for_task};
+use zobrist_store::{
+    Database, ImportError, OpenError, PendingWrite, import_pgn_export_for_task,
+    import_pgn_for_task, zip_pgns,
+};
 
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
 use super::{DatabaseGameQuery, Response, RunningWrite};
@@ -20,12 +31,73 @@ pub struct DatabaseEntry {
     path: PathBuf,
 }
 
+/// A new native database and the updated collection list.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseImport {
+    entries: Vec<DatabaseEntry>,
+    path: PathBuf,
+    #[ts(type = "number")]
+    games: u64,
+    problems: usize,
+    first_problem: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ImportSource<'a> {
+    File(&'a Path, Option<&'a DatabaseMember>),
+    Study(&'a [u8]),
+}
+
+/// One full path in a ZIP and the checksum to check again at import time.
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+pub struct DatabaseMember {
+    name: String,
+    crc32: u32,
+}
+
 /// An operation on the local database catalog.
 #[derive(Deserialize, TS)]
 #[serde(tag = "type")]
 pub enum DatabaseRequest {
+    /// Personal labels and saved filters for collections.
+    LibraryCards,
+    /// Save a collection title, role and named views in this profile.
+    SaveCollectionCard {
+        /// A registered source.
+        path: PathBuf,
+        /// Personal metadata, separate from the source.
+        card: CollectionCard,
+    },
+    /// Create, assign or show one of the player's tags in this profile.
+    EditCollectionTags {
+        /// The change to make.
+        edit: TagEdit,
+    },
+    /// Preview a game without adding it to the board session.
+    PreviewDatabaseGame {
+        /// Collection containing the game.
+        path: PathBuf,
+        /// Original game number.
+        #[ts(type = "number")]
+        number: std::num::NonZeroU64,
+    },
+    /// Create an empty, copied or merged collection at a new path.
+    ComposeDatabase {
+        /// Zero, one or multiple registered inputs in the intended order.
+        sources: Vec<PathBuf>,
+        /// A new destination.
+        destination: PathBuf,
+        /// Keep a backup separate from the library.
+        backup: bool,
+    },
     /// List saved references, including files that have moved.
     ListDatabases,
+    /// List the PGNs in a ZIP before choosing a destination.
+    ListDatabaseMembers {
+        /// Absolute path of the archive on this device.
+        path: PathBuf,
+    },
     /// Browse the rows of one native collection.
     ListDatabaseGames {
         /// The collection on this device.
@@ -42,12 +114,29 @@ pub enum DatabaseRequest {
     ImportDatabase {
         /// The PGN file chosen by the player.
         source: PathBuf,
+        /// The selected PGN, when importing from a ZIP.
+        #[ts(optional)]
+        member: Option<DatabaseMember>,
         /// The new native database path.
         destination: PathBuf,
+    },
+    /// Convert a CBH or 2CBH collection to a new native database and register it.
+    ImportChessBase {
+        /// The chosen CBH or 2CBH header, beside its companions.
+        source: PathBuf,
+        /// A new .zobrist path for the verified conversion.
+        destination: PathBuf,
+        /// Limit conversion to the first 1,000 source records.
+        sample: bool,
     },
     /// Read the current count from the selected database.
     InspectDatabase {
         /// The database to verify.
+        path: PathBuf,
+    },
+    /// Show a registered database in the system file manager.
+    RevealDatabase {
+        /// The exact location selected in Files.
         path: PathBuf,
     },
     /// Forget a reference to a database.
@@ -64,15 +153,32 @@ impl DatabaseRequest {
             .path()
             .app_local_data_dir()
             .map_err(io::Error::other)?;
-        self.apply(&directory, write.map(|write| write.permission().as_ref()))
+        self.apply(&directory, write)
     }
 
-    fn apply(self, directory: &Path, write: Option<&PendingWrite>) -> io::Result<Response> {
+    fn apply(self, directory: &Path, write: Option<&RunningWrite>) -> io::Result<Response> {
         let catalog = directory.join("databases.json");
         match self {
+            Self::LibraryCards => library::list(directory),
+            Self::SaveCollectionCard { path, card } => library::save(directory, path, card),
+            Self::EditCollectionTags { edit } => library::edit_tags(directory, edit),
+            Self::PreviewDatabaseGame { path, number } => library::preview(&path, number),
+            Self::ComposeDatabase {
+                sources,
+                destination,
+                backup,
+            } => library::compose(directory, &sources, destination, backup, write),
             Self::ListDatabases => Ok(Response::ListDatabases {
                 entries: entries(&paths(&catalog)?)?,
             }),
+            Self::ListDatabaseMembers { path } => {
+                file_name(&path)?;
+                let members = zip_pgns(&path)?
+                    .into_iter()
+                    .map(|(name, crc32)| DatabaseMember { name, crc32 })
+                    .collect();
+                Ok(Response::ListDatabaseMembers { members })
+            }
             Self::ListDatabaseGames { path, query } => query.list(&path),
             Self::AddDatabase { path } => {
                 let games = game_count(&path)?;
@@ -82,65 +188,54 @@ impl DatabaseRequest {
             }
             Self::ImportDatabase {
                 source,
+                member,
                 destination,
-            } => {
-                file_name(&destination)?;
-                let mut first_problem = None;
-                let standalone = PendingWrite::default();
-                let (report, catalog) = import_pgn_for_task(
-                    &source,
-                    &destination,
-                    write.unwrap_or(&standalone),
-                    |line| {
-                        if first_problem.is_none() {
-                            first_problem = line;
-                        }
-                        Ok(())
-                    },
-                    || CatalogEdit::open(directory, &catalog),
-                )
-                .map_err(|error| match error {
-                    ImportError::Read(error) => io::Error::new(
-                        error.kind(),
-                        format!("Could not read {}: {error}", source.display()),
-                    ),
-                    ImportError::Create(error) if error.kind() == ErrorKind::AlreadyExists => {
-                        io::Error::new(
-                            error.kind(),
-                            format!(
-                                "A file already exists at {}. Choose a new file.",
-                                destination.display()
-                            ),
-                        )
-                    }
-                    ImportError::Create(error) => io::Error::new(
-                        error.kind(),
-                        format!("Could not create {}: {error}", destination.display()),
-                    ),
-                })?;
-                let entries = catalog.and_then(|catalog| catalog.update(|paths| paths.insert(destination.clone())))
-                    .map_err(|error| {
-                        io::Error::new(
-                            error.kind(),
-                            format!(
-                                "The collection was saved at {}. {error} Use “Add collection…” to register the saved file.",
-                                destination.display()
-                            ),
-                        )
-                    })?;
-                Ok(Response::ImportDatabase {
-                    entries,
-                    path: destination,
-                    games: report.games,
-                    problems: report.problems,
-                    first_problem,
-                })
-            }
+            } => import_database(
+                directory,
+                ImportSource::File(&source, member.as_ref()),
+                destination,
+                write,
+            )
+            .map(Response::ImportDatabase),
+            Self::ImportChessBase {
+                source,
+                destination,
+                sample,
+            } => chess_base::import(
+                directory,
+                &source,
+                &destination,
+                sample,
+                write
+                    .and_then(RunningWrite::chess_base)
+                    .ok_or_else(|| io::Error::other("The import was not started."))?,
+            ),
             Self::InspectDatabase { path } => Ok(Response::InspectDatabase {
                 games: game_count(&path)?,
             }),
+            Self::RevealDatabase { path } => {
+                let registered = paths(&catalog)?;
+                let path = registered.get(&path).ok_or_else(|| {
+                    io::Error::other("This collection is no longer listed in Files.")
+                })?;
+                if !path.is_file() {
+                    return Err(io::Error::other(
+                        "File unavailable. Check whether it was moved or deleted.",
+                    ));
+                }
+                #[cfg(windows)]
+                let opened = explorer_selection(path).spawn().map(|_| ());
+                #[cfg(not(windows))]
+                let opened = open::that_detached(
+                    path.parent()
+                        .ok_or_else(|| io::Error::other("The file has no containing folder."))?,
+                );
+                opened.map_err(|_| io::Error::other("Could not open the file manager."))?;
+                Ok(Response::RevealDatabase)
+            }
             Self::RemoveDatabase { path } => {
                 file_name(&path)?;
+                open_files::forget(&path);
                 Ok(Response::RemoveDatabase {
                     entries: CatalogEdit::open(directory, &catalog)?
                         .update(|paths| paths.remove(&path))?,
@@ -148,6 +243,103 @@ impl DatabaseRequest {
             }
         }
     }
+}
+
+#[cfg(windows)]
+fn explorer_selection(path: &Path) -> std::process::Command {
+    use std::os::windows::process::CommandExt as _;
+
+    // Explorer treats unquoted commas as separators even in paths without spaces.
+    let mut command = std::process::Command::new("explorer.exe");
+    command.raw_arg(format!("/select,\"{}\"", path.display()));
+    command
+}
+
+pub(super) fn import_database(
+    directory: &Path,
+    source: ImportSource<'_>,
+    destination: PathBuf,
+    write: Option<&RunningWrite>,
+) -> io::Result<DatabaseImport> {
+    let catalog = directory.join("databases.json");
+    file_name(&destination)?;
+    if !destination
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zobrist"))
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "Choose a new .zobrist file.",
+        ));
+    }
+    let standalone = PendingWrite::default();
+    let task = write.map_or(&standalone, |write| write.permission().as_ref());
+    let register = || CatalogEdit::open(directory, &catalog);
+    let (report, catalog) = match source {
+        ImportSource::File(source, member) => {
+            file_name(source)?;
+            if !super::file_collection::is_database_source(source) {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "Choose a .pgn, .zip or .pgn.zst file.",
+                ));
+            }
+            import_pgn_for_task(
+                source,
+                member.map(|file| (file.name.as_str(), file.crc32)),
+                &destination,
+                task,
+                |_| Ok(()),
+                register,
+            )
+        }
+        ImportSource::Study(bytes) => {
+            import_pgn_export_for_task(bytes, &destination, task, register)
+        }
+    }
+    .map_err(|error| match error {
+        ImportError::Read(error) => match source {
+            ImportSource::File(source, _) => io::Error::new(
+                error.kind(),
+                format!("Could not read {}: {error}", source.display()),
+            ),
+            ImportSource::Study(_) => io::Error::new(
+                error.kind(),
+                format!("Could not import this Lichess study. {error} Check that chapter on Lichess and try again."),
+            ),
+        },
+        ImportError::Create(error) if error.kind() == ErrorKind::Interrupted => {
+            io::Error::new(error.kind(), "Import cancelled.")
+        }
+        ImportError::Create(error) if error.kind() == ErrorKind::AlreadyExists => io::Error::new(
+            error.kind(),
+            format!(
+                "A file already exists at {}. Choose a new file.",
+                destination.display()
+            ),
+        ),
+        ImportError::Create(error) => io::Error::new(
+            error.kind(),
+            format!("Could not create {}: {error}", destination.display()),
+        ),
+    })?;
+    let entries = catalog.and_then(|catalog| catalog.update(|paths| paths.insert(destination.clone())))
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "The collection was saved at {}. {error} Use “Open file…” to register the saved file.",
+                    destination.display()
+                ),
+            )
+        })?;
+    Ok(DatabaseImport {
+        entries,
+        path: destination,
+        games: report.games,
+        problems: report.problems,
+        first_problem: task.pgn_progress().2,
+    })
 }
 
 fn file_name(path: &Path) -> io::Result<&str> {
@@ -162,13 +354,41 @@ fn file_name(path: &Path) -> io::Result<&str> {
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Choose a database file."))
 }
 
+pub(super) fn check_destination(directory: &Path, path: &Path) -> io::Result<()> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zobrist"))
+        || !paths(&directory.join("databases.json"))?.contains(path)
+    {
+        return Err(io::Error::other("Select a database registered in Files."));
+    }
+    Ok(())
+}
+
 fn game_count(path: &Path) -> io::Result<u64> {
     Ok(open_database(path)?.game_count())
 }
 
+pub(super) fn open_comparison(paths: &[PathBuf]) -> io::Result<Vec<Database>> {
+    paths
+        .iter()
+        .enumerate()
+        .map(|(rank, path)| {
+            file_name(path)?;
+            open_files::open(path, rank).map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })
+        })
+        .collect()
+}
+
 pub(super) fn open_database(path: &Path) -> io::Result<Database> {
+    open_source(path, 0)
+}
+
+pub(super) fn open_source(path: &Path, rank: usize) -> io::Result<Database> {
     file_name(path)?;
-    Database::open(path).map_err(database_error)
+    open_files::open(path, rank)
 }
 
 pub(super) fn database_error(error: OpenError) -> io::Error {
@@ -181,11 +401,11 @@ pub(super) fn database_error(error: OpenError) -> io::Error {
     }
 }
 
-fn paths(catalog: &Path) -> io::Result<BTreeSet<PathBuf>> {
+pub(super) fn paths(catalog: &Path) -> io::Result<BTreeSet<PathBuf>> {
     read_list(
         catalog,
         "the database collection",
-        &list_recovery("existing database files", "Databases"),
+        &list_recovery("existing database files", "Files"),
         |bytes| {
             let paths: BTreeSet<PathBuf> = serde_json::from_slice(bytes)?;
             for path in &paths {
@@ -246,6 +466,266 @@ mod tests {
 
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn explorer_selects_the_exact_file_without_launching_it() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        for folder in ["West & South", "East, North", "East,North"] {
+            let folder = directory.path().join(folder);
+            fs::create_dir(&folder)?;
+            let path = folder.join("Club.zobrist");
+            fs::write(
+                &path,
+                include_bytes!("../../../store/tests/fixtures/clean.zobrist"),
+            )?;
+            let command = explorer_selection(&path);
+            assert_eq!(command.get_program(), "explorer.exe");
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                [std::ffi::OsString::from(format!(
+                    "/select,\"{}\"",
+                    path.display()
+                ))]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reveal_requires_a_registered_file_that_still_exists() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("Club.zobrist");
+        let reveal = || -> io::Result<Response> {
+            let request: DatabaseRequest = serde_json::from_value(json!({
+                "type": "RevealDatabase", "path": path
+            }))?;
+            request.apply(directory.path(), None)
+        };
+        fs::write(&path, "unregistered")?;
+        assert_eq!(
+            reveal().expect_err("not in Files").to_string(),
+            "This collection is no longer listed in Files."
+        );
+        fs::write(
+            directory.path().join("databases.json"),
+            json!([path]).to_string(),
+        )?;
+        fs::remove_file(&path)?;
+        assert_eq!(
+            reveal().expect_err("missing file").to_string(),
+            "File unavailable. Check whether it was moved or deleted."
+        );
+        fs::create_dir(&path)?;
+        assert_eq!(
+            reveal()
+                .expect_err("directory in place of a file")
+                .to_string(),
+            "File unavailable. Check whether it was moved or deleted."
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn removing_an_opened_database_releases_the_registered_file() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-release-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let path = directory.join("Sample.zobrist");
+        fs::write(
+            &path,
+            include_bytes!("../../../store/tests/fixtures/clean.zobrist"),
+        )?;
+        DatabaseRequest::AddDatabase { path: path.clone() }.apply(&directory, None)?;
+        let games = crate::ipc::SharedGames::default();
+        let request = serde_json::from_value(json!({
+            "type":"OpenDatabaseGame", "path":path, "number":1
+        }))?;
+        let opened =
+            tauri::async_runtime::block_on(games.answer(request)).map_err(io::Error::other)?;
+        assert_eq!(json!(opened)["answer"]["game"], 1);
+        DatabaseRequest::RemoveDatabase { path: path.clone() }.apply(&directory, None)?;
+        drop(fs::File::options().write(true).open(&path)?);
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn study_import_publishes_all_chapters_or_leaves_the_catalog_untouched() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let directory = folder.path();
+        let destination = directory.join("Study.zobrist");
+        let games = crate::ipc::SharedGames::default();
+        let request = serde_json::from_value(json!({
+            "type":"ImportLichessStudy", "id":"a12Cd3E4", "name":"Rook", "destination":destination
+        }))?;
+        let write = games.start_write(&request)?.unwrap();
+        assert!(games.cancel_database_import(&destination));
+        let import = |bytes: &[u8], write| {
+            import_database(
+                directory,
+                ImportSource::Study(bytes),
+                destination.clone(),
+                write,
+            )
+        };
+        let pgn = br#"[Event "First"]
+[Orientation "black"]
+[Variant "Standard"]
+
+1. e4 {Idea} (1. d4) *
+
+[Event "Second"]
+[Variant "Chess960"]
+[FEN "rbbqnknr/pppppppp/8/8/8/8/PPPPPPPP/RBBQNKNR w HAha - 0 1"]
+
+1. Nh3 Nh6 2. O-O e6 *"#;
+        assert_eq!(
+            import(pgn, Some(&write)).unwrap_err().kind(),
+            ErrorKind::Interrupted
+        );
+        for invalid in [
+            "",
+            "not a study",
+            "*",
+            "[Event \"Partial\"]\n\n1. e4",
+            "[Event \"Explosions\"]\n[Variant \"Atomic\"]\n\n1. e4 d5 2. exd5 *",
+            "[Event \"Partial\"]\n\n[Event \"Second\"]\n\n1. e4 *",
+            "[Event \"Good\"]\n\n1. e4 *\n\n[Event \"Broken\"]\n\n1. Ke3 *",
+        ] {
+            assert_eq!(
+                import(invalid.as_bytes(), None).unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
+        }
+        assert_eq!(directory.read_dir()?.count(), 0);
+        let result = import(pgn, None)?;
+        assert_eq!(
+            json!(Response::ImportLichessStudy(result)),
+            json!({
+                "type":"ImportLichessStudy", "games":2, "path":destination, "problems":0, "firstProblem":null,
+                "entries":[{"name":"Study.zobrist", "path":destination}]
+            })
+        );
+        assert_eq!(
+            import(pgn, None).unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            json!(DatabaseRequest::ListDatabases.apply(directory, None)?)["entries"][0]["path"],
+            json!(destination)
+        );
+        let mut database = Database::open(&destination).unwrap();
+        let mut chapters = database.games().unwrap();
+        let first = chapters.next().unwrap().unwrap();
+        assert_eq!(first.tag("Orientation"), Some("black"));
+        assert_eq!(first.counts().variations, 1);
+        assert_eq!(first.counts().comments, 1);
+        assert_eq!(
+            chapters.next().unwrap().unwrap().tag("Event"),
+            Some("Second")
+        );
+        assert!(chapters.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn pgn_import_counts_and_cancellation_belong_to_one_destination() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-progress-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let source = directory.join("games.pgn");
+        let destination = directory.join("result.zobrist");
+        let other = directory.join("other.zobrist");
+        fs::write(
+            &source,
+            "[White \"Ada\"]\n\n1. Ke3 *\n\n[White \"Ben\"]\n\n1. d4 *\n",
+        )?;
+        let games = crate::ipc::SharedGames::default();
+        let request = |path: &Path| DatabaseRequest::ImportDatabase {
+            source: source.clone(),
+            member: None,
+            destination: path.to_owned(),
+        };
+        let start = |path| games.start_write(&crate::ipc::DesktopRequest::Databases(request(path)));
+        let write = start(&destination)?.unwrap();
+        let cancelled = start(&other)?.unwrap();
+        assert!(start(&other).is_err());
+        assert!(games.cancel_database_import(&other));
+        assert_eq!(json!(games.poll_database_import(&other))["running"], false);
+        assert!(!games.cancel_database_import(&other));
+        let replacement = start(&other)?.unwrap();
+        assert_eq!(
+            request(&other)
+                .apply(&directory, Some(&cancelled))
+                .unwrap_err()
+                .to_string(),
+            "Import cancelled."
+        );
+        assert!(!other.exists());
+        drop(cancelled);
+        assert_eq!(json!(games.poll_database_import(&other))["running"], true);
+        drop(replacement);
+        assert!(!directory.join("databases.json").exists());
+        let result = import_pgn_for_task(
+            &source,
+            None,
+            &destination,
+            write.permission(),
+            |diagnostic| {
+                if diagnostic.is_some() {
+                    assert_eq!(
+                        json!(games.poll_database_import(&destination)),
+                        json!({"type":"PollDatabaseImport","running":true,"games":1,"problems":1,
+                        "firstProblem":"game 1 (Ada - ?): illegal move \"Ke3\" at White's move 1, 0 moves kept"})
+                    );
+                } else {
+                    assert_eq!(json!(games.poll_database_import(&destination))["games"], 2);
+                    assert!(games.cancel_database_import(&destination));
+                }
+                Ok(())
+            },
+            || (),
+        );
+        assert!(
+            matches!(result, Err(ImportError::Create(error)) if error.kind() == ErrorKind::Interrupted)
+        );
+        assert_eq!(json!(games.prepare_to_close(false))["message"], json!(null));
+        drop(write);
+        assert_eq!(
+            json!(games.poll_database_import(&destination)),
+            json!({
+                "type":"PollDatabaseImport", "running":false, "games":0, "problems":0, "firstProblem":null
+            })
+        );
+        assert_eq!(directory.read_dir()?.count(), 1);
+        assert!(source.is_file());
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn pgn_import_refuses_a_chess_base_source_and_a_non_database_destination() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-format-{}", process::id()));
+        fs::create_dir(&directory)?;
+        for (input, output) in [
+            ("import.cbh", "result.zobrist"),
+            ("import.pgn", "result.cbh"),
+        ] {
+            let source = directory.join(input);
+            fs::write(&source, "1. e4 *")?;
+            let destination = directory.join(output);
+            let error = DatabaseRequest::ImportDatabase {
+                source: source.clone(),
+                member: None,
+                destination: destination.clone(),
+            }
+            .apply(&directory, None)
+            .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidInput);
+            assert_eq!(fs::read(&source)?, b"1. e4 *");
+            assert!(!destination.exists());
+        }
+        assert!(!directory.join("databases.json").exists());
+        fs::remove_dir_all(directory)
+    }
+
     #[test]
     fn an_import_can_be_registered_after_recovering_the_list() -> io::Result<()> {
         let directory = env::temp_dir().join(format!("zobrist-import-recovery-{}", process::id()));
@@ -257,6 +737,7 @@ mod tests {
         let destination = directory.join("Study.zobrist");
         let error = DatabaseRequest::ImportDatabase {
             source,
+            member: None,
             destination: destination.clone(),
         }
         .apply(&directory, None)
@@ -264,7 +745,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "The collection was saved at {}. Could not read the database collection at {}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Databases. Use “Add collection…” to register the saved file.",
+                "The collection was saved at {}. Could not read the database collection at {}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files. Use “Open file…” to register the saved file.",
                 destination.display(),
                 list.display()
             )
@@ -295,6 +776,7 @@ mod tests {
         let destination = directory.join("Two.zobrist");
         let answer = DatabaseRequest::ImportDatabase {
             source,
+            member: None,
             destination: destination.clone(),
         }
         .apply(&directory, None)?;
@@ -320,7 +802,7 @@ mod tests {
         DatabaseWriter::create(&database)?.finish()?;
         let original = fs::read(&database)?;
         let message = format!(
-            "Could not read the database collection at {}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Databases.",
+            "Could not read the database collection at {}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files.",
             list.display()
         );
 

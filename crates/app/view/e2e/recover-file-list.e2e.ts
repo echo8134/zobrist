@@ -14,12 +14,13 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
+import { documentTab } from "./library";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
 const collection = (app: WebdriverIO.Browser) =>
-  app.$('section[aria-label="Collection"]');
+  app.$('main:not([hidden]) section[aria-label="Collection"]');
 const status = (app: WebdriverIO.Browser) =>
   collection(app).$('[role="status"]');
 const recover = (app: WebdriverIO.Browser) =>
@@ -27,20 +28,20 @@ const recover = (app: WebdriverIO.Browser) =>
 const contents = (path: string) => readFileSync(path, "utf8");
 
 async function checkEntries(app: WebdriverIO.Browser) {
-  const rows = collection(app).$$("ul > li > button");
+  const rows = collection(app).$$("ul > li button[title] > span:first-of-type");
   await expect(rows).toBeElementsArrayOfSize(2);
   expect(await rows.map((button) => button.getText())).toEqual([
-    "Club",
     "Study.pgn",
+    "Club",
   ]);
 }
 
 async function reopen(app: WebdriverIO.Browser) {
-  await app.$("nav").$("aria/Home").click();
+  await app.$("nav").$("aria/Engines").click();
   await app.$("nav").$("aria/Files").click();
 }
 
-describe("recovery of the Files collection", () => {
+describe("recovery of the PGN files collection", () => {
   let work: string;
   let data: string;
   let club: string;
@@ -54,7 +55,7 @@ describe("recovery of the Files collection", () => {
 
   beforeEach(() => {
     work = mkdtempSync(join(tmpdir(), "zobrist-recover-"));
-    data = join(work, "data", "io.github.echo8134.zobrist");
+    data = join(work, "data", "io.github.echo8134.zobrist.nightly");
     club = join(work, "Club");
     study = join(work, "Study.pgn");
     const fixture = join(data, "pgn-history", "fixture");
@@ -80,11 +81,13 @@ describe("recovery of the Files collection", () => {
   it("keeps both chosen entries across restarts and preserves the damaged list on recovery", async () => {
     await visitPage(work, "Files", async (app) => {
       await pick("Folder", club, app);
-      await expect(collection(app).$("button=Club")).toHaveAttribute(
-        "aria-current",
+      await expect(documentTab(app, club)).toHaveAttribute(
+        "aria-selected",
         "true",
       );
       await pick("File", study, app);
+      await expect(app.$("main:not([hidden]) h1")).toHaveText("Study.pgn");
+      await reopen(app);
       await checkEntries(app);
     });
     const good = contents(live);

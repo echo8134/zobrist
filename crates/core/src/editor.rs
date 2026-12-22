@@ -283,6 +283,7 @@ struct EditorState {
 #[derive(Debug)]
 pub struct GameEditor {
     current: EditorState,
+    edit_revision: usize,
     previous: Vec<EditorState>,
     undone: Vec<EditorState>,
 }
@@ -293,9 +294,16 @@ impl GameEditor {
     pub fn new(game: Game) -> Self {
         Self {
             current: EditorState::at_start(game),
+            edit_revision: 0,
             previous: Vec::new(),
             undone: Vec::new(),
         }
+    }
+
+    /// Counts changes to the game, including undo and redo, independently of navigation.
+    #[must_use]
+    pub fn edit_revision(&self) -> usize {
+        self.edit_revision
     }
 
     /// Whether a change is available to undo.
@@ -316,6 +324,7 @@ impl GameEditor {
             return false;
         };
         self.undone.push(mem::replace(&mut self.current, previous));
+        self.edit_revision = self.edit_revision.strict_add(1);
         true
     }
 
@@ -325,6 +334,7 @@ impl GameEditor {
             return false;
         };
         self.previous.push(mem::replace(&mut self.current, undone));
+        self.edit_revision = self.edit_revision.strict_add(1);
         true
     }
 
@@ -509,6 +519,74 @@ impl GameEditor {
         })
     }
 
+    /// Replaces the visible notation text of a move, preserving recorded data and the cursor.
+    pub fn set_move_comment_at(
+        &mut self,
+        place: &Place,
+        text: &str,
+    ) -> Result<(), AnnotationError> {
+        self.edit_move_comment(place, text, false, None)
+    }
+
+    /// Replaces the text immediately before a move without changing the selected position.
+    pub fn set_comment_before_at(
+        &mut self,
+        place: &Place,
+        text: &str,
+    ) -> Result<(), AnnotationError> {
+        self.edit_move_comment(place, text, true, None)
+    }
+
+    /// Replaces a single displayed comment or, without an index, the whole side.
+    /// Index zero also starts the first visible comment. An empty path is valid
+    /// only for an opening comment in a game without moves.
+    pub fn edit_move_comment(
+        &mut self,
+        place: &Place,
+        text: &str,
+        before: bool,
+        index: Option<usize>,
+    ) -> Result<(), AnnotationError> {
+        let text = text.trim();
+        validate_comment(text).map_err(|_| AnnotationError::InvalidComment)?;
+        // The inline field cannot display commands, so a paste must not change hidden data.
+        if crate::comment::MoveReadings::default().read_comment(text) != text {
+            return Err(AnnotationError::InvalidComment);
+        }
+        self.change(|state| {
+            let comments = if place.0.is_empty() && before && index.is_some() {
+                let MainLine::Empty { comments } = &mut state.game.main_line else {
+                    return Err(AnnotationError::NoMove);
+                };
+                comments
+            } else {
+                let node = EditorState::node_at(&mut state.game, place)?;
+                if before {
+                    &mut node.comments_before
+                } else {
+                    &mut node.comments_after
+                }
+            };
+            let range = if let Some(index) = index {
+                match crate::comment::MoveReadings::default()
+                    .visible_comments(comments)
+                    .nth(index)
+                {
+                    Some((slot, _)) => slot..slot + 1,
+                    None if index == 0 => comments.len()..comments.len(),
+                    None => return Err(AnnotationError::InvalidComment),
+                }
+            } else {
+                0..comments.len()
+            };
+            let comment = crate::comment::with_recorded_commands(text, &comments[range.clone()]);
+            validate_comment(&crate::comment::movetext(&comment, before))
+                .map_err(|_| AnnotationError::InvalidComment)?;
+            comments.splice(range, (!comment.is_empty()).then_some(comment));
+            Ok(())
+        })
+    }
+
     /// Replaces the shapes at the current place and keeps its comment text.
     pub fn set_shapes(&mut self, shapes: &Shapes) -> Result<(), AnnotationError> {
         self.change(|state| state.edit_comment(|text, _| shapes::join(&text, shapes)))
@@ -563,7 +641,16 @@ impl GameEditor {
 
     /// Replaces all move judgements at the current move, keeping the other glyphs in order.
     pub fn set_move_symbol(&mut self, symbol: Option<MoveSymbol>) -> Result<(), AnnotationError> {
-        self.change(|state| state.set_move_symbol(symbol))
+        self.set_move_symbol_at(&self.current.place.clone(), symbol)
+    }
+
+    /// Replaces the judgement of the specified move without selecting it.
+    pub fn set_move_symbol_at(
+        &mut self,
+        place: &Place,
+        symbol: Option<MoveSymbol>,
+    ) -> Result<(), AnnotationError> {
+        self.change(|state| state.set_move_symbol(place, symbol))
     }
 
     /// Replaces all position assessments at the current move, keeping the other glyphs in order.
@@ -571,22 +658,46 @@ impl GameEditor {
         &mut self,
         symbol: Option<PositionSymbol>,
     ) -> Result<(), AnnotationError> {
-        self.change(|state| state.set_position_symbol(symbol))
+        self.set_position_symbol_at(&self.current.place.clone(), symbol)
+    }
+
+    /// Replaces the assessment after the specified move without selecting it.
+    pub fn set_position_symbol_at(
+        &mut self,
+        place: &Place,
+        symbol: Option<PositionSymbol>,
+    ) -> Result<(), AnnotationError> {
+        self.change(|state| state.set_position_symbol(place, symbol))
     }
 
     /// Promotes the current variation one level and stays on the same move.
     pub fn promote(&mut self) -> Result<(), EditVariationError> {
-        self.change(EditorState::promote)
+        self.promote_at(&self.current.place.clone())
+    }
+
+    /// Promotes the variation containing the specified move and keeps the selected move.
+    pub fn promote_at(&mut self, place: &Place) -> Result<(), EditVariationError> {
+        self.change(|state| state.promote(place))
     }
 
     /// Deletes the current variation and returns to the position before its first move.
     pub fn delete_variation(&mut self) -> Result<(), EditVariationError> {
-        self.change(EditorState::delete_variation)
+        self.delete_variation_at(&self.current.place.clone())
+    }
+
+    /// Deletes the specified variation. A selection inside it returns to its parent position.
+    pub fn delete_variation_at(&mut self, place: &Place) -> Result<(), EditVariationError> {
+        self.change(|state| state.delete_variation(place))
     }
 
     /// Deletes every continuation after the current place.
     pub fn delete_rest(&mut self) {
-        self.change(EditorState::delete_rest);
+        let _deleted = self.delete_rest_at(&self.current.place.clone());
+    }
+
+    /// Removes the continuations after a place, returning there if the selection is removed.
+    pub fn delete_rest_at(&mut self, place: &Place) -> Result<(), NoSuchPlace> {
+        self.change(|state| state.delete_rest(place))
     }
 
     fn change<T>(&mut self, change: impl FnOnce(&mut EditorState) -> T) -> T {
@@ -601,6 +712,7 @@ impl GameEditor {
         // Playing a move already in the game advances the place and preserves both histories.
         let changed = self.current.game != before.game;
         if changed {
+            self.edit_revision = self.edit_revision.strict_add(1);
             self.previous.push(before);
             self.undone.clear();
         }
@@ -667,7 +779,7 @@ impl EditorState {
                 MainLine::Moves(line) => &mut line.first.comments_before,
             }
         } else {
-            &mut self.current_node()?.comments_after
+            &mut Self::node_at(&mut self.game, &self.place)?.comments_after
         };
         let (text, shapes) = split_comments(comments);
         let comment = edit(text, shapes);
@@ -679,8 +791,12 @@ impl EditorState {
         Ok(())
     }
 
-    fn set_move_symbol(&mut self, symbol: Option<MoveSymbol>) -> Result<(), AnnotationError> {
-        let glyphs = &mut self.current_node()?.annotation_symbols;
+    fn set_move_symbol(
+        &mut self,
+        place: &Place,
+        symbol: Option<MoveSymbol>,
+    ) -> Result<(), AnnotationError> {
+        let glyphs = &mut Self::node_at(&mut self.game, place)?.annotation_symbols;
         glyphs.retain(|&glyph| MoveSymbol::from_glyph(glyph).is_none());
         if let Some(symbol) = symbol {
             glyphs.insert(0, AnnotationSymbol(symbol as u8));
@@ -690,9 +806,10 @@ impl EditorState {
 
     fn set_position_symbol(
         &mut self,
+        place: &Place,
         symbol: Option<PositionSymbol>,
     ) -> Result<(), AnnotationError> {
-        let glyphs = &mut self.current_node()?.annotation_symbols;
+        let glyphs = &mut Self::node_at(&mut self.game, place)?.annotation_symbols;
         glyphs.retain(|&glyph| PositionSymbol::from_glyph(glyph).is_none());
         if let Some(symbol) = symbol {
             let after_moves = glyphs
@@ -704,19 +821,22 @@ impl EditorState {
         Ok(())
     }
 
-    fn current_node(&mut self) -> Result<&mut Node, AnnotationError> {
-        let MainLine::Moves(line) = &mut self.game.main_line else {
+    fn node_at<'game>(
+        game: &'game mut Game,
+        place: &Place,
+    ) -> Result<&'game mut Node, AnnotationError> {
+        let MainLine::Moves(line) = &mut game.main_line else {
             return Err(AnnotationError::NoMove);
         };
-        Continuation::last_played(line, &self.place)
+        Continuation::last_played(line, place)
             .and_then(|(line, index)| line.nodes_mut().nth(index))
             .ok_or(AnnotationError::NoMove)
     }
 
-    fn promote(&mut self) -> Result<(), EditVariationError> {
-        let ply = self.place.variation_ply()?;
+    fn promote(&mut self, target: &Place) -> Result<(), EditVariationError> {
+        let ply = target.variation_ply()?;
         let (outer, slot, outer_choice) =
-            Continuation::outer(&mut self.game.main_line, &self.place, ply, |_| {})?;
+            Continuation::outer(&mut self.game.main_line, target, ply, |_| {})?;
         // The replaced move's alternatives stay at this ply. Only later moves and their
         // variations gain a level of nesting.
         if outer.line.rest[outer.index..]
@@ -736,15 +856,24 @@ impl EditorState {
         alternatives.splice(after_slot..after_slot, mem::take(&mut replaced.variations));
         replaced.variations = alternatives;
         outer.line.rest.extend(new_rest);
-        self.place.0[ply] = outer_choice;
+        // Flattened choices at this ply keep their numbers except for the two swapped moves.
+        if self.place.0.starts_with(&target.0[..ply])
+            && let Some(choice) = self.place.0.get_mut(ply)
+        {
+            if *choice == target.0[ply] {
+                *choice = outer_choice;
+            } else if *choice == outer_choice {
+                *choice = target.0[ply];
+            }
+        }
         Ok(())
     }
 
-    fn delete_variation(&mut self) -> Result<(), EditVariationError> {
-        let ply = self.place.variation_ply()?;
+    fn delete_variation(&mut self, target: &Place) -> Result<(), EditVariationError> {
+        let ply = target.variation_ply()?;
         let mut position = self.game.start_position().clone();
         let (outer, slot, _) =
-            Continuation::outer(&mut self.game.main_line, &self.place, ply, |node| {
+            Continuation::outer(&mut self.game.main_line, target, ply, |node| {
                 node.replay(&mut position);
             })?;
         let replaced = outer
@@ -752,23 +881,40 @@ impl EditorState {
             .nodes_mut()
             .nth(outer.index)
             .ok_or(EditVariationError::NoVariation)?;
-        replaced.variations.remove(slot);
-        self.place.0.truncate(ply);
-        self.position = position;
+        let removed = replaced.variations.remove(slot);
+        if self.place.0.starts_with(&target.0[..ply])
+            && let Some(choice) = self.place.0.get_mut(ply)
+            && *choice >= target.0[ply]
+        {
+            let count = first_move_count(&removed.first);
+            if *choice < target.0[ply] + count {
+                self.place.0.truncate(ply);
+                self.position = position;
+            } else {
+                *choice -= count;
+            }
+        }
         Ok(())
     }
 
-    fn delete_rest(&mut self) {
+    fn delete_rest(&mut self, target: &Place) -> Result<(), NoSuchPlace> {
+        let mut position = self.game.start_position().clone();
         let MainLine::Moves(line) = &mut self.game.main_line else {
-            return;
+            return target.0.is_empty().then_some(()).ok_or(NoSuchPlace);
         };
-        if self.place.0.is_empty() {
+        if target.0.is_empty() {
             self.game.main_line = MainLine::Empty {
                 comments: Vec::new(),
             };
-        } else if let Ok(next) = Continuation::at(line, &self.place.0, |_| {}) {
+        } else {
+            let next = Continuation::at(line, &target.0, |node| node.replay(&mut position))?;
             next.line.rest.truncate(next.index - 1);
         }
+        if self.place.0.starts_with(&target.0) {
+            self.place.clone_from(target);
+            self.position = position;
+        }
+        Ok(())
     }
 }
 
@@ -835,6 +981,9 @@ impl<'game> Continuation<&'game mut Line> {
         let MainLine::Moves(line) = main else {
             return Err(EditVariationError::NoVariation);
         };
+        // A forged or obsolete target may still name a real branch but no move on it.
+        Continuation::at(&*line, &place.0, |_| {})
+            .map_err(|NoSuchPlace| EditVariationError::NoVariation)?;
         let next = Self::at(line, &place.0[..ply], visit)
             .map_err(|NoSuchPlace| EditVariationError::NoVariation)?;
         let mut path = next

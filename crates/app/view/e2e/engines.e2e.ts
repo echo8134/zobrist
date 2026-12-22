@@ -1,7 +1,10 @@
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -10,7 +13,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
-import { pick } from "./file-picker";
+import { answerNextPicker, pick } from "./file-picker";
+import { nativeKey } from "./native-key";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
 
@@ -18,14 +22,15 @@ async function checkRows(
   session: WebdriverIO.Browser,
   work: string,
   names: string[],
+  selected = names[0],
 ) {
-  const rows = session.$$("main li");
+  const rows = session.$$("main:not([hidden]) li");
   await expect(rows).toBeElementsArrayOfSize(names.length);
   for (const [index, name] of names.entries()) {
-    const row = session.$(`main li:nth-child(${index + 1})`);
+    const row = session.$(`main:not([hidden]) li:nth-child(${index + 1})`);
     await expect(row.$("strong")).toHaveText(name);
     await expect(row.$("div span")).toHaveText(join(work, name));
-    if (index === 0) {
+    if (name === selected) {
       await expect(row.$("span=Default")).toBeDisplayed();
     } else {
       await expect(row.$("span=Default")).not.toExist();
@@ -35,12 +40,282 @@ async function checkRows(
 }
 
 describe("the page Engines", () => {
+  it("edits only the chosen engine and saves a reset only on Save", async function () {
+    this.timeout(60_000);
+    const work = mkdtempSync(join(tmpdir(), "zobrist-engine-options-"));
+    const first = join(work, "first");
+    const second = join(work, "second");
+    try {
+      for (const program of [first, second]) {
+        writeFileSync(
+          program,
+          `#!/bin/sh
+touch "$0.launched"
+while read -r command; do
+  case "$command" in
+    uci)
+      echo 'option name Hash type spin default 16 min 1 max 33554432'
+      echo 'option name Threads type spin default 1 min 1 max 1024'
+      echo 'option name MultiPV type spin default 1 min 1 max 5'
+      echo 'option name Clear Hash type button'
+      echo 'option name Use book type check default false'
+      echo 'option name Style type combo default Quiet var Quiet var Active'
+      echo 'option name Book file type string default <empty>'
+      echo uciok ;;
+    isready) echo readyok ;;
+    quit) exit ;;
+  esac
+done
+`,
+          { mode: 0o700 },
+        );
+      }
+      await visitPage(work, "Engines", async (session) => {
+        const dialog = () => session.$("dialog:modal");
+        const field = (name: string) => dialog().$(`aria/${name}`);
+        const open = async (name: string) => {
+          await session
+            .$("main:not([hidden])")
+            .$(`aria/Settings for ${name}`)
+            .click();
+          await expect(dialog()).toBeDisplayed();
+        };
+        for (const path of [first, second]) {
+          await pick("Engine", path, session);
+          await expect(
+            session.$("main:not([hidden])").$("aria/Add engine…"),
+          ).toBeEnabled();
+          expect(existsSync(`${path}.launched`)).toBe(false);
+        }
+        await open("second");
+        expect(existsSync(`${first}.launched`)).toBe(false);
+        await expect(field("Threads")).toHaveValue("1");
+        await expect(field("Threads")).toHaveAttribute("max", "1024");
+        await expect(field("Memory (Hash, MB)")).toHaveAttribute(
+          "max",
+          "33554432",
+        );
+        await expect(field("Memory (Hash, MB) slider")).toHaveAttribute(
+          "max",
+          "1024",
+        );
+        await expect(dialog().$("b=MultiPV")).toBeDisplayed();
+        await expect(dialog().$("label=MultiPV")).not.toExist();
+        await field("Threads").setValue("1025");
+        await expect(field("Save")).not.toBeEnabled();
+        await field("Threads").setValue("4");
+        await field("Memory (Hash, MB)").setValue("4096");
+        await dialog().$("summary=Advanced options").click();
+        await field("Use book").click();
+        await field("Book file").setValue("My lines.bin");
+        // The native select popup is outside the web view.
+        await session.execute(`
+          const select = document.querySelector("dialog:modal select");
+          select.value = "Active";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        `);
+        await field("Save").click();
+        await expect(dialog()).not.toExist();
+        await open("first");
+        await expect(field("Threads")).toHaveValue("1");
+        nativeKey("escape");
+        await expect(dialog()).not.toExist();
+        await open("second");
+        await expect(field("Threads")).toHaveValue("4");
+        await expect(field("Memory (Hash, MB)")).toHaveValue("4096");
+        await dialog().$("summary=Advanced options").click();
+        await expect(field("Use book")).toBeChecked();
+        await expect(field("Book file")).toHaveValue("My lines.bin");
+        // The aria selector follows a label to an input or textarea, not to a select.
+        await expect(
+          dialog().$(
+            './/select[@id=(//label[normalize-space()="Style"]/@for)]',
+          ),
+        ).toHaveValue("Active");
+        await field("Reset to defaults").click();
+        await expect(field("Threads")).toHaveValue("1");
+        await expect(field("Use book")).not.toBeChecked();
+        await field("Cancel").click();
+        await open("second");
+        await expect(field("Threads")).toHaveValue("4");
+        await field("Reset to defaults").click();
+        await field("Save").click();
+        await expect(dialog()).not.toExist();
+        await open("second");
+        await expect(field("Threads")).toHaveValue("1");
+        await expect(field("Memory (Hash, MB)")).toHaveValue("16");
+        await field("Cancel").click();
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a test result when the player leaves Engines during the handshake", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-test-return-"));
+    const program = join(work, "waiting");
+    const hold = `${program}.hold`;
+    try {
+      writeFileSync(hold, "");
+      writeFileSync(
+        program,
+        `#!/bin/sh
+while read -r command; do
+  case "$command" in
+    uci)
+      while [ -e "$0.hold" ]; do sleep 0.02; done
+      echo 'id name Returned engine'
+      echo uciok ;;
+    isready) echo readyok ;;
+    quit) exit ;;
+  esac
+done
+`,
+        { mode: 0o700 },
+      );
+      await visitPage(work, "Engines", async (session) => {
+        await pick("Engine", program, session);
+        await session.$("main:not([hidden]) li").$("button=Test").click();
+        await expect(
+          session.$("main:not([hidden]) li").$("button=Testing…"),
+        ).toBeDisplayed();
+        await session.$("nav").$("aria/Files").click();
+        await session.$("nav").$("aria/Engines").click();
+        rmSync(hold);
+        await expect(
+          session.$('main:not([hidden]) li [role="status"]'),
+        ).toHaveText("UCI ready · Returned engine");
+
+        writeFileSync(hold, "");
+        const settings = session.$(
+          'main:not([hidden]) button[aria-label^="Settings for "]',
+        );
+        await settings.click();
+        await expect(session.$("div=Reading settings…")).toBeDisplayed();
+        await session.$("nav").$("aria/Files").click();
+        rmSync(hold);
+        await expect(session.$("div=Reading settings…")).not.toExist();
+        await expect(session.$("dialog:modal")).not.toExist();
+        await session.$("nav").$("aria/Engines").click();
+        await expect(session.$("dialog:modal")).toBeDisplayed();
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("installs a standalone copy and tests it only on request", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-install-"));
+    const source = join(work, "example");
+    try {
+      copyFileSync(new URL("./analysis-engine.sh", import.meta.url), source);
+      chmodSync(source, 0o700);
+      await visitPage(work, "Engines", async (session) => {
+        await answerNextPicker("PickEnginePath", source, session);
+        const add = session.$("main:not([hidden])").$("aria/Add engine…");
+        await add.click();
+        const choices = session.$("dialog:modal");
+        await expect(choices.$("aria/Use in current folder…")).toBeEnabled();
+        await session.keys("Escape");
+        await expect(choices).not.toExist();
+        expect(
+          await session.execute("return Boolean(window.pickerRequest)"),
+        ).toBe(false);
+        await add.click();
+        const install = session.$("dialog:modal").$("aria/Copy to Zobrist…");
+        await expect(install).toBeEnabled();
+        await install.click();
+        const row = session.$("main:not([hidden]) li");
+        await expect(row.$("small")).toHaveText("Installed");
+        const copy = await row.$("div span").getText();
+        expect(copy).not.toBe(source);
+        expect(readFileSync(copy, "utf8")).toBe(readFileSync(source, "utf8"));
+        expect(existsSync(`${copy}.commands`)).toBe(false);
+        rmSync(source);
+        await row.$("button=Test").click();
+        await expect(row.$('[role="status"]')).toHaveText(
+          "UCI ready · Engine A · A Team",
+        );
+        expect(readFileSync(`${copy}.commands`, "utf8")).toBe(
+          "uci\nisready\nquit\n",
+        );
+        await session.execute(`
+          const original = window.fetch;
+          window.removals = [];
+          window.fetch = function(input, options) {
+            if (typeof options?.body === "string" && String(input) ===
+                window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc")) {
+              const action = JSON.parse(options.body).request?.action;
+              if (action?.type === "Remove") window.removals.push(action.path);
+            }
+            return original.call(window, input, options);
+          };
+        `);
+        const trigger = await row.$("button=Remove").getLocation("x");
+        for (const action of ["Cancel", "Escape", "Remove"]) {
+          await row.$("button=Remove").click();
+          await expect(session.$("dialog:modal")).not.toExist();
+          await expect(row.$("strong")).toHaveText("example");
+          await expect(row.$("div[title]")).toHaveAttribute("title", copy);
+          await expect(row.$("span=Remove from list?")).toBeDisplayed();
+          await expect(row.$("button=Cancel")).toBeFocused();
+          const confirm = row.$("button=Remove");
+          expect(
+            (await confirm.getLocation("x")) + (await confirm.getSize("width")),
+          ).toBeLessThan(trigger);
+          await expect(session.$("main:not([hidden])")).toHaveText(
+            expect.stringContaining("Remove leaves the program on disk."),
+          );
+          if (action === "Escape") await session.keys("Escape");
+          else await row.$(`button=${action}`).click();
+          if (action !== "Remove") {
+            await expect(row.$("button=Cancel")).not.toExist();
+            await expect(row.$("button=Remove")).toBeFocused();
+            expect(await session.execute("return window.removals")).toEqual([]);
+          }
+        }
+        await expect(row).not.toExist();
+        expect(await session.execute("return window.removals")).toEqual([copy]);
+        expect(existsSync(copy)).toBe(true);
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps Escape available when an install action is replaced", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-more-engines-"));
+    try {
+      await visitPage(work, "Engines", async (session) => {
+        const browse = session
+          .$("main:not([hidden])")
+          .$("button=Browse more engines…");
+        await browse.click();
+        const dialog = session.$('dialog:modal[aria-label="More engines"]');
+        // Block the release directory so the real installer fails before reaching the network.
+        writeFileSync(
+          join(work, "data", "io.github.echo8134.zobrist.nightly", "engines"),
+          "",
+        );
+        await dialog.$("aria/Install PlentyChess").click();
+        await expect(dialog.$("aria/Retry PlentyChess")).toBeEnabled();
+        await session.keys("Escape");
+        await expect(dialog).not.toExist();
+        await expect(browse).toBeFocused();
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   it("remembers local engine paths and the player's default after restarting", async function () {
     this.timeout(60_000);
     const work = mkdtempSync(join(tmpdir(), "zobrist-engines-"));
     const first = join(work, "sample-a");
     const second = join(work, "sample-b");
-    const empty = "No local engines added.";
+    const empty = "No local engines yet";
+    const emptyMessage =
+      'main:not([hidden]) section[aria-label="Engines"] > div > p';
     try {
       for (const path of [first, second]) {
         writeFileSync(path, '#!/bin/sh\ntouch "$0.launched"\n', {
@@ -48,16 +323,70 @@ describe("the page Engines", () => {
         });
       }
       await visitPage(work, "Engines", async (session) => {
-        await expect(session.$("main p")).toHaveText(empty);
+        await expect(session.$(emptyMessage)).toHaveText(empty);
+        const catalog = session.$(
+          'main:not([hidden]) section[aria-label="Public engines"]',
+        );
+        await expect(
+          catalog.$$("article[data-engine]"),
+        ).toBeElementsArrayOfSize(2);
+        await expect(catalog.$('[data-engine="Stockfish"]')).toHaveAttribute(
+          "aria-label",
+          "Stockfish",
+        );
+        await expect(catalog.$('[data-engine="Lc0"]')).toHaveAttribute(
+          "aria-label",
+          "Leela Chess Zero",
+        );
+        const browse = catalog.$("button=Browse more engines…");
+        await browse.click();
+        const dialog = session.$('dialog:modal[aria-label="More engines"]');
+        await expect(dialog).toBeDisplayed();
+        if (process.arch === "arm64") {
+          await expect(dialog.$("aria/Install Reckless")).not.toExist();
+        } else {
+          await expect(dialog.$("aria/Install Reckless")).toBeEnabled();
+        }
+        await expect(dialog.$("aria/Install PlentyChess")).toBeEnabled();
+        await expect(dialog.$("aria/Install pawnocchio")).toBeEnabled();
+        await session.keys("Escape");
+        await expect(dialog).not.toExist();
+        await expect(browse).toBeFocused();
+        const cloud = session.$(
+          'main:not([hidden]) section[aria-label="Cloud engines"]',
+        );
+        await expect(cloud.$("small=Free")).toBeDisplayed();
+        await expect(
+          session.$(
+            'main:not([hidden]) section[aria-label="Remote engines"] p',
+          ),
+        ).toHaveText("Paid remote analysis is not available yet.");
         await pick("Engine", null, session);
-        await expect(session.$("main p")).toHaveText(empty);
+        await expect(session.$(emptyMessage)).toHaveText(empty);
         for (const path of [first, second, first]) {
           await pick("Engine", path, session);
-          await expect(session.$("main").$("aria/Add engine…")).toBeEnabled();
+          await expect(
+            session.$("main:not([hidden])").$("aria/Add engine…"),
+          ).toBeEnabled();
         }
         await checkRows(session, work, ["sample-a", "sample-b"]);
-        await session.$("main").$("button=Make default").click();
-        await checkRows(session, work, ["sample-b", "sample-a"]);
+        const controls = (index: number) =>
+          session.execute<string, [number]>(
+            `
+            const row = document.querySelectorAll("main:not([hidden]) li")[arguments[0]];
+            return JSON.stringify([...row.children].slice(-4).map(control => {
+              const { x, width, height } = control.getBoundingClientRect();
+              return [x, width, height];
+            }));
+          `,
+            index,
+          );
+        const before = await controls(0);
+        expect(await controls(1)).toEqual(before);
+        await session.$("main:not([hidden])").$("button=Make default").click();
+        await checkRows(session, work, ["sample-a", "sample-b"], "sample-b");
+        expect(await controls(0)).toEqual(before);
+        expect(await controls(1)).toEqual(before);
         mkdirSync(join(target, "e2e"), { recursive: true });
         const picture = await session.saveScreenshot(
           join(target, "e2e", "engines.png"),
@@ -67,17 +396,26 @@ describe("the page Engines", () => {
         ]);
       });
       await visitPage(work, "Engines", async (session) => {
-        await checkRows(session, work, ["sample-b", "sample-a"]);
+        await checkRows(session, work, ["sample-a", "sample-b"], "sample-b");
         await pick("Engine", join(work, "missing"), session);
         await expect(session.$('main [role="alert"]')).toHaveText(
           "Engine file is unavailable.",
         );
-        await checkRows(session, work, ["sample-b", "sample-a"]);
-        await session.$("main li").$("button=Remove").click();
+        await checkRows(session, work, ["sample-a", "sample-b"], "sample-b");
+        const secondRow = session.$("main:not([hidden]) li:nth-child(2)");
+        await secondRow.$("button=Remove").click();
+        await expect(secondRow.$("button=Cancel")).toBeFocused();
+        await expect(
+          session.$("main:not([hidden]) li").$("button=Test"),
+        ).toBeEnabled();
+        await secondRow.$("button=Remove").click();
         await checkRows(session, work, ["sample-a"]);
         expect(existsSync(second)).toBe(true);
-        await session.$("main li").$("button=Remove").click();
-        await expect(session.$("main p")).toHaveText(empty);
+        const firstRow = session.$("main:not([hidden]) li");
+        await firstRow.$("button=Remove").click();
+        await expect(firstRow.$("button=Cancel")).toBeFocused();
+        await firstRow.$("button=Remove").click();
+        await expect(session.$(emptyMessage)).toHaveText(empty);
         expect(existsSync(first)).toBe(true);
       });
       expect(

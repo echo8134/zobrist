@@ -1,11 +1,14 @@
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight, type LucideIcon } from "lucide-react";
 import { type RefObject, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import styles from "./Menu.module.css";
 
-const { menu: menuList, atPoint } = styles;
+const { menu: menuList, atPoint, leading } = styles;
 
 export type MenuAction = {
   name: string;
+  icon?: LucideIcon;
+  trailingIcon?: LucideIcon;
   shortcut?: string;
   checked?: boolean;
   disabled: boolean;
@@ -22,8 +25,8 @@ type Placement =
   | { titles: RefObject<HTMLDivElement | null> }
   | {
       point: MenuPoint;
-      submenu: string | null;
-      onSubmenu: (name: string | null) => void;
+      submenu?: string | null;
+      onSubmenu?: (name: string | null) => void;
     };
 
 function placeInWindow(element: HTMLElement, x: number, y: number) {
@@ -112,7 +115,8 @@ export function Menu({
       if (point && event instanceof MouseEvent) {
         // The dismissing press must not move a piece or activate the control beneath it.
         event.preventDefault();
-        event.stopPropagation();
+        // Close before the new target opens its own menu, and let that request reach it.
+        if (event.type !== "contextmenu") event.stopPropagation();
         // The contextmenu event already handled a right click, possibly opening another move's menu.
         if (event.type === "auxclick" && event.button === 2) return;
       }
@@ -128,7 +132,7 @@ export function Menu({
             menu.current
               ?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')
               ?.focus();
-            placement.onSubmenu(null);
+            placement.onSubmenu?.(null);
           } else if (event.key === "Escape") onClose("dismiss");
           break;
         case "ArrowRight":
@@ -169,7 +173,7 @@ export function Menu({
     if (point) {
       document.addEventListener("pointerdown", closeOutside, true);
       document.addEventListener("auxclick", closeOutside, true);
-      document.addEventListener("contextmenu", closeOutside);
+      document.addEventListener("contextmenu", closeOutside, true);
     }
     document.addEventListener("click", closeOutside, Boolean(point));
     document.addEventListener("focusin", closeOutside);
@@ -177,7 +181,7 @@ export function Menu({
       document.removeEventListener("keydown", handleKey, true);
       document.removeEventListener("pointerdown", closeOutside, true);
       document.removeEventListener("auxclick", closeOutside, true);
-      document.removeEventListener("contextmenu", closeOutside);
+      document.removeEventListener("contextmenu", closeOutside, true);
       document.removeEventListener("click", closeOutside, Boolean(point));
       document.removeEventListener("focusin", closeOutside);
     };
@@ -192,6 +196,10 @@ export function Menu({
       <div
         ref={ref}
         role="menu"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
         aria-label={label}
         tabIndex={-1}
         className={point ? `${menuList} ${atPoint}` : menuList}
@@ -201,7 +209,7 @@ export function Menu({
           if ("entries" in entry) {
             const open = () => {
               if ("onSubmenu" in placement && submenu !== entry)
-                placement.onSubmenu(entry.name);
+                placement.onSubmenu?.(entry.name);
             };
             return (
               <button
@@ -240,7 +248,7 @@ export function Menu({
               disabled={entry.disabled}
               onPointerMove={() => {
                 if (ref === menu && submenu && "onSubmenu" in placement)
-                  placement.onSubmenu(null);
+                  placement.onSubmenu?.(null);
               }}
               onClick={() => {
                 onClose("dismiss");
@@ -248,7 +256,11 @@ export function Menu({
               }}
             >
               {entry.checked && <Check aria-hidden="true" />}
+              {entry.icon && (
+                <entry.icon className={leading} aria-hidden="true" />
+              )}
               {entry.name}
+              {entry.trailingIcon && <entry.trailingIcon aria-hidden="true" />}
               {entry.shortcut && <span> {entry.shortcut}</span>}
             </button>
           );
@@ -256,10 +268,12 @@ export function Menu({
       </div>
     );
   }
-  return (
+  const menus = (
     <>
       {list(name, entries, menu)}
       {submenu && list(submenu.name, submenu.entries, second)}
     </>
   );
+  // A tile clips its contents and can establish the containing block for fixed elements.
+  return point ? createPortal(menus, document.body) : menus;
 }

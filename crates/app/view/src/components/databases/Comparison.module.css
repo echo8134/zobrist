@@ -1,0 +1,443 @@
+.panel {
+  container: comparison / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  height: var(--collection-min-height);
+  min-width: 0;
+  color: var(--text-color);
+  font-size: var(--analysis-subtitle-size);
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--list-line-color);
+}
+
+@container tile (min-width: 0) {
+  .panel {
+    flex: 1;
+    height: auto;
+    border: 0;
+  }
+}
+
+.whole {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.matrix,
+.results {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--tile-text-margin) var(--tile-scroll-end);
+}
+.matrix {
+  flex: 0 0 46.5%;
+}
+.results {
+  flex: 1;
+}
+.matrix[data-wide="true"] {
+  flex: 1;
+}
+.matrix caption {
+  padding: var(--tile-content-margin) 0;
+  color: var(--analysis-muted);
+  text-align: left;
+}
+.matrix th [role="status"] {
+  white-space: normal;
+  max-width: var(--collection-width);
+}
+.matrix + .results {
+  border-left: 1px solid var(--list-line-color);
+}
+.toolbar,
+.gameTools,
+.actions,
+.pageButtons,
+.sources {
+  display: flex;
+  align-items: center;
+  gap: var(--tab-strip-gap);
+}
+.toolbar {
+  flex: none;
+  height: var(--notation-tools-height);
+  white-space: nowrap;
+  padding-inline: var(--tile-text-margin) var(--tile-corner-room);
+  border-bottom: 1px solid var(--list-line-color);
+}
+.gameTools {
+  flex: 1;
+  min-width: 0;
+  padding-left: var(--files-toolbar-gap);
+  border-left: 1px solid var(--list-line-color);
+}
+.gameTools .actions {
+  margin-left: auto;
+}
+.panel button:not(:disabled) {
+  cursor: pointer;
+}
+.toolbar button,
+.matrix button,
+.games button,
+.pageButtons button,
+.dropdown button,
+.alert button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--move-corner-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  gap: var(--tab-strip-gap);
+  white-space: nowrap;
+}
+.toolbar button,
+.pageButtons button {
+  min-height: var(--close-button-size);
+}
+.toolbar .single {
+  margin-left: auto;
+  padding-inline: var(--tab-strip-gap);
+  color: var(--analysis-accent);
+  font-weight: var(--top-bar-name-weight);
+}
+.single svg {
+  display: none;
+}
+.toolbar svg,
+.pageButtons svg,
+.matrix svg {
+  flex: none;
+  width: var(--close-button-icon-size);
+  height: var(--close-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+  color: var(--analysis-muted);
+}
+.toolbar > button:first-child svg:first-child,
+.toolbar :where(.title) svg,
+.matrix .moveName:hover,
+.alert button {
+  color: var(--analysis-accent);
+}
+.title,
+.toolbar strong,
+.matrix .heading,
+.matrix .moveName,
+.games .players {
+  font-weight: var(--top-bar-name-weight);
+}
+.title,
+.muted,
+.filter span,
+.dropdown :where(label) span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toolbar .title:is(strong) {
+  padding-inline: var(--files-toolbar-gap);
+  border-left: 1px solid var(--list-line-color);
+}
+.toolbar button.title,
+.toolbar button:first-child {
+  flex: none;
+}
+.pageButtons button,
+.toolbar :where(.actions) button,
+.toolbar .filter {
+  padding: 0 var(--position-button-gap);
+  min-width: var(--close-button-size);
+}
+.toolbar :where(.actions) button[aria-pressed="true"],
+.toolbar .filter {
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+.toolbar .filter {
+  min-width: 0;
+}
+.toolbar :where(.filter) svg {
+  color: currentColor;
+}
+.count,
+.muted,
+.pageButtons,
+.message,
+.dropdown,
+.matrix th,
+.games th {
+  color: var(--analysis-muted);
+}
+.count {
+  padding: 0 var(--tab-strip-gap);
+  border-radius: var(--move-corner-radius);
+  background: var(--list-line-color);
+  font-size: var(--game-data-name-size);
+}
+.muted {
+  margin-left: var(--tab-strip-gap);
+  font-size: var(--game-data-name-size);
+}
+.toolbar button:hover,
+.pageButtons button:enabled:hover,
+.dropdown label:hover,
+.scroll tbody tr:hover,
+.scroll tbody tr:focus-within {
+  background-color: var(--current-entry-background-color);
+}
+.dropdown {
+  width: min(100vw, var(--collection-width));
+  inset: auto;
+  margin: 0;
+  padding: var(--tile-head-padding);
+  border: 1px solid var(--button-line-color);
+  background: var(--background-color);
+  color: var(--text-color);
+  border-radius: var(--field-corner-radius);
+  box-shadow: var(--popover-shadow);
+}
+.dropdown label {
+  display: flex;
+  gap: var(--files-toolbar-gap);
+  align-items: center;
+  justify-content: flex-start;
+  min-height: var(--list-row-height);
+  padding: var(--entry-padding);
+  border-radius: var(--field-corner-radius);
+}
+.dropdown input {
+  margin: 0;
+  accent-color: var(--analysis-accent);
+}
+.list {
+  display: flex;
+  flex-direction: column;
+}
+.list,
+.scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tile-scrollbar-color) transparent;
+}
+.scroll table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+}
+.scroll th,
+.scroll td {
+  height: var(--list-row-height);
+  padding: 0 var(--tab-strip-gap);
+  border-bottom: 1px solid var(--list-line-color);
+  white-space: nowrap;
+}
+.scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background-color);
+  font-weight: var(--list-head-weight);
+  font-size: var(--game-data-name-size);
+}
+.matrix th:not(:first-child),
+.matrix td:not(:first-child) {
+  text-align: center;
+  min-width: var(--list-result-width);
+}
+.matrix :is(th, td):first-child {
+  padding-left: 0;
+  position: sticky;
+  left: 0;
+  background: var(--background-color);
+  z-index: 1;
+}
+.matrix th:first-child {
+  z-index: 2;
+}
+.matrix :where(th) button {
+  display: flex;
+  width: 100%;
+  gap: 0;
+}
+.columnTitle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tab-strip-gap);
+}
+.matrix .columnTitle button {
+  width: auto;
+  min-height: var(--close-button-size);
+}
+.matrix .columnTitle button:last-child {
+  min-width: var(--close-button-size);
+}
+.matrix th .heading {
+  display: block;
+  max-width: var(--tab-width);
+  color: var(--text-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.matrix th button:hover,
+.games .sources button:hover {
+  color: var(--analysis-accent);
+  text-decoration: underline;
+}
+.matrix th :where(button) svg {
+  width: var(--game-data-name-size);
+  height: var(--game-data-name-size);
+}
+.matrix .share {
+  width: 100%;
+  position: relative;
+  height: var(--move-line-height);
+  background-color: color-mix(in srgb, var(--text-color) 3%, transparent);
+  font-weight: var(--analysis-main-weight);
+}
+.share span {
+  position: relative;
+}
+.matrix .share:disabled {
+  color: var(--analysis-muted);
+}
+.matrix .share:enabled:hover,
+.matrix .share[aria-pressed="true"] {
+  outline: 1px solid var(--analysis-accent);
+  color: var(--analysis-accent);
+}
+.share .bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background-color: color-mix(in srgb, var(--analysis-accent) 24%, transparent);
+}
+.scroll:has(.games) {
+  container-type: inline-size;
+}
+.games tbody tr {
+  cursor: pointer;
+  user-select: none;
+}
+.games tbody tr[aria-selected="true"] {
+  background-color: var(--analysis-tint);
+}
+.games tbody tr[aria-selected="true"] td:first-child {
+  box-shadow: inset var(--analysis-branch-line) 0 var(--analysis-accent);
+}
+.games .players,
+.games .sources button {
+  display: block;
+  max-width: min(45cqi, var(--game-link-width));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  scroll-margin-block: var(--list-row-height) var(--tab-strip-gap);
+}
+.games tbody tr[aria-selected="true"] .players {
+  color: var(--analysis-accent);
+}
+.games .sources button {
+  color: var(--analysis-muted);
+  font-size: var(--game-data-name-size);
+  max-width: min(15cqi, var(--tab-width));
+}
+.sources button + button::before {
+  content: "· ";
+}
+.message,
+.alert {
+  padding: var(--tile-content-margin) 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.alert {
+  color: var(--refusal-color);
+}
+.pageButtons {
+  flex: none;
+  justify-content: flex-end;
+}
+.pageButtons button:disabled {
+  opacity: 0.4;
+}
+.toolbar button.boardOnly {
+  display: none;
+}
+.gameTools > button:first-child span {
+  display: none;
+}
+
+@container comparison (max-width: 760px) {
+  .matrix,
+  .results {
+    flex: 1;
+    padding-inline: var(--tile-content-margin);
+  }
+  .matrix + .results {
+    border: 0;
+  }
+  .toolbar {
+    padding-left: var(--tile-content-margin);
+  }
+  .toolbar button.boardOnly {
+    display: inline-flex;
+  }
+  .whole[data-full="false"][data-picked="false"] .results,
+  .whole[data-picked="true"] .matrix,
+  .toolbar[data-full="false"][data-picked="false"] .gameTools,
+  .toolbar[data-picked="true"] > .actions {
+    display: none;
+  }
+  .muted {
+    display: none;
+  }
+}
+@container comparison (max-width: 425px) {
+  .toolbar .actions button,
+  .toolbar .filter {
+    padding-inline: var(--tab-strip-gap);
+  }
+  .toolbar,
+  .toolbar .actions,
+  .gameTools {
+    gap: var(--move-gap);
+  }
+  .toolbar .count,
+  .toolbar .title:has(svg):not(:first-child) {
+    display: none;
+  }
+  .toolbar button.title,
+  .toolbar .boardOnly,
+  .toolbar button:first-child {
+    font-size: var(--game-data-name-size);
+  }
+  .gameTools {
+    padding-left: 0;
+    border: 0;
+  }
+}
+@container comparison (width < 340px) {
+  .toolbar > button:first-child strong,
+  .single span {
+    display: none;
+  }
+  .single svg {
+    display: block;
+  }
+  .toolbar .single {
+    padding-inline: var(--move-gap);
+  }
+}

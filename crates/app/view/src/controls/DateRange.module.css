@@ -1,0 +1,20 @@
+.range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--user-row-gap);
+}
+
+.range label {
+  display: grid;
+  gap: var(--game-data-name-gap);
+}
+
+.range input {
+  width: 100%;
+  height: var(--field-height);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  color: inherit;
+  font: inherit;
+}

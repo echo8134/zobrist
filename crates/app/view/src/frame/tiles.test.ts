@@ -3,15 +3,19 @@ import {
   addTile,
   arrange,
   closeTile,
+  compareTiles,
   evenOut,
   kinds,
   layOutAutomatically,
   mayAdd,
+  readTiling,
   resizeAtGap,
   startTiling,
   type TileKind,
   type Tiling,
   type Tree,
+  tileMoveAt,
+  tileMoves,
 } from "./tiles";
 
 /** The tile area of a window of 1280 by 800 pixels. */
@@ -26,6 +30,179 @@ const add = (tiling: Tiling, ...kinds: TileKind[]) =>
 const close = (tiling: Tiling, ...names: string[]) =>
   names.reduce((each, name) => closeTile(each, name, drawn(each)), tiling);
 const noTiles = close(startTiling, "Board", "Notation");
+
+test("saved custom layouts restore numbered references and relative divider positions", () => {
+  const saved = readTiling({
+    layout: "Custom",
+    tiles: [
+      { kind: "Board", name: "Board" },
+      { kind: "Database", name: "Database 2", comparison: true },
+    ],
+    tree: {
+      direction: "row",
+      parts: [
+        { share: 0.6, tree: "Database 2" },
+        { share: 0.4, tree: "Board" },
+      ],
+    },
+  });
+  if (!saved) throw new Error("Missing saved layout");
+  expect(saved.layout).toBe("Custom");
+  expect(saved.tiles[1]?.comparison).toBe(true);
+  expect(drawn(saved).rectangles).toEqual({
+    "Database 2": { x: 6, y: 6, width: 632, height: 708 },
+    Board: { x: 644, y: 6, width: 422, height: 708 },
+  });
+  expect(drawn(saved, narrow).rectangles).toEqual({
+    "Database 2": { x: 6, y: 6, width: 312, height: 708 },
+    Board: { x: 324, y: 6, width: 230, height: 708 },
+  });
+});
+
+test("a saved layout requires valid tiles and exactly one leaf per tile", () => {
+  const board = { kind: "Board", name: "Board" };
+  const notation = { kind: "Notation", name: "Notation" };
+  const saved = { layout: "Custom", tiles: [board, notation] };
+  const left = { share: 0.5, tree: "Board" };
+  const right = { share: 0.5, tree: "Notation" };
+  const row = (...parts: unknown[]) => ({ direction: "row", parts });
+  for (const tree of [
+    undefined,
+    "Board",
+    row(left),
+    row(left, left),
+    row(left, { ...right, tree: "Engine" }),
+    row(left, { ...right, share: -1 }),
+    row(left, { ...right, share: 0.4 }),
+    row(left, { ...right, share: "0.5" }),
+    { direction: "diagonal", parts: [left, right] },
+  ])
+    expect(readTiling({ ...saved, tree })).toBeUndefined();
+  for (const tile of [
+    board,
+    { ...notation, comparison: true },
+    { ...notation, manual: true },
+    { kind: "Other", name: "Notation" },
+    { kind: "Board", name: "Notation" },
+    { kind: "Database", name: "Database 11" },
+    { kind: "__proto__", name: "__proto__" },
+  ])
+    expect(
+      readTiling({ ...saved, tiles: [board, tile], tree: row(left, right) }),
+    ).toBeUndefined();
+  expect(readTiling(noTiles)).toBeUndefined();
+  expect(readTiling({ ...startTiling, layout: "Compare" })).toBeUndefined();
+  expect(readTiling({ ...startTiling, layout: "Unknown" })).toBeUndefined();
+});
+
+const destinations = (tiling: Tiling, name: string, on = page) =>
+  tileMoves(tiling, name, { ...on, gap: 6 });
+
+test("moving an engine over and then beside a reference keeps the tiles and the notation in place", () => {
+  const initial = add(startTiling, "Engine", "Database");
+  const over = destinations(initial, "Engine").find(
+    (move) => move.target === "Database" && move.side === "above",
+  );
+  if (!over) throw new Error("Missing edge above the database");
+  expect(over.result.tiles).toBe(initial.tiles);
+  expect(over.result.layout).toBe("Custom");
+  expect(drawn(over.result).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 485, height: 708 },
+    Notation: { x: 497, y: 6, width: 569, height: 386 },
+    Engine: { x: 497, y: 398, width: 569, height: 155 },
+    Database: { x: 497, y: 559, width: 569, height: 155 },
+  });
+  const beside = destinations(over.result, "Engine").find(
+    (move) => move.target === "Database" && move.side === "right",
+  );
+  if (!beside) throw new Error("Missing right edge of the database");
+  expect(beside.result.tiles).toBe(initial.tiles);
+  expect(drawn(beside.result).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 485, height: 708 },
+    Notation: { x: 497, y: 6, width: 569, height: 386 },
+    Database: { x: 497, y: 398, width: 282, height: 316 },
+    Engine: { x: 785, y: 398, width: 281, height: 316 },
+  });
+});
+
+test("a move within a split preserves custom sizes and ignores the current edge", () => {
+  const original = custom(startTiling);
+  const moves = destinations(original, "Notation");
+  expect(moves.map(({ target, side }) => [target, side])).toEqual([
+    ["Board", "left"],
+    ["Board", "above"],
+    ["Board", "below"],
+  ]);
+  const [left] = moves;
+  if (!left) throw new Error("Missing left edge");
+  expect(drawn(left.result).rectangles).toEqual({
+    Notation: { x: 6, y: 6, width: 469, height: 708 },
+    Board: { x: 481, y: 6, width: 585, height: 708 },
+  });
+});
+
+test("a move cannot target itself, a closed tile, or an edge that needs more room", () => {
+  const initial = add(startTiling, "Database", "Engine");
+  expect(
+    destinations(initial, "Engine", narrow)
+      .filter((move) => move.target === "Database")
+      .map((move) => move.side),
+  ).toEqual(["above", "below"]);
+  expect(destinations(initial, "Database 2")).toEqual([]);
+  expect(destinations(close(startTiling, "Notation"), "Board")).toEqual([]);
+});
+
+test("the pointer chooses the nearest edge, leaving the middle, gaps and invalid edges free", () => {
+  const initial = add(startTiling, "Database", "Engine");
+  const moves = destinations(initial, "Engine");
+  const hit = (x: number, y: number) => tileMoveAt(moves, drawn(initial), x, y);
+  expect(hit(770, 399)?.side).toBe("above");
+  expect(hit(770, 713)?.side).toBe("below");
+  expect(hit(498, 520)?.side).toBe("left");
+  expect(hit(1065, 520)?.side).toBe("right");
+  expect(hit(770, 530)).toBeUndefined();
+  expect(hit(770, 395)).toBeUndefined();
+  expect(hit(10, 620)).toBeUndefined();
+  expect(
+    tileMoveAt(
+      destinations(initial, "Engine", narrow),
+      drawn(initial, narrow),
+      552,
+      520,
+    ),
+  ).toBeUndefined();
+});
+
+test("moving the comparison preserves its identity for Compare and reopening", () => {
+  const comparison = compareTiles(startTiling);
+  if (!comparison) throw new Error("Missing comparison");
+  const moved = destinations(comparison, "Database").find(
+    (move) => move.target === "Notation" && move.side === "below",
+  );
+  if (!moved) throw new Error("Missing lower edge");
+  expect(moved.result.tiles).toBe(comparison.tiles);
+  expect(compareTiles(moved.result)).toEqual(comparison);
+  expect(close(moved.result, "Database").tiles).toEqual(startTiling.tiles);
+});
+
+test("adding an engine does not create other tiles or displace existing ones", () => {
+  expect(add(noTiles, "Engine").tiles).toEqual([
+    { name: "Engine", kind: "Engine" },
+  ]);
+  const twoSources = add(startTiling, "Database", "Database");
+  const withEngine = add(twoSources, "Engine");
+  expect(withEngine.tiles.map((tile) => tile.name)).toEqual([
+    "Board",
+    "Notation",
+    "Database",
+    "Database 2",
+    "Engine",
+  ]);
+  expect(mayAdd(withEngine, "Engine")).toBe(true);
+  expect(add(withEngine, "Engine").tiles.at(-1)?.name).toBe("Engine 2");
+  const full = add(startTiling, ...Array<TileKind>(8).fill("Database"));
+  expect(mayAdd(full, "Engine")).toBe(false);
+});
 
 function gapAt(tiling: Tiling, split: number[], after: number, on = page) {
   const gap = drawn(tiling, on).gaps.find(
@@ -68,6 +245,68 @@ test("the page starts with the board at 46 percent of the width and the notation
       [0.54, "Notation"],
     ]),
     layout: "Automatic",
+  });
+});
+
+test("Compare puts a full-width database below the board and notation without starting an engine", () => {
+  const comparison = compareTiles(startTiling);
+  if (!comparison) throw new Error("Compare did not fit");
+  expect(comparison.layout).toBe("Compare");
+  expect(comparison.tiles).toEqual([
+    { name: "Board", kind: "Board" },
+    { name: "Notation", kind: "Notation" },
+    { name: "Database", kind: "Database", comparison: true },
+  ]);
+  expect(drawn(comparison, { width: 981, height: 760 }).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 425, height: 467 },
+    Notation: { x: 437, y: 6, width: 538, height: 467 },
+    Database: { x: 6, y: 479, width: 969, height: 275 },
+  });
+  expect(drawn(comparison, { width: 661, height: 688 }).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 360, height: 449 },
+    Notation: { x: 372, y: 6, width: 283, height: 449 },
+    Database: { x: 6, y: 461, width: 649, height: 221 },
+  });
+});
+
+test("Compare restores the board, keeps the other database and reuses its own reference", () => {
+  const existing = add(close(startTiling, "Board"), "Database");
+  const comparison = compareTiles(existing);
+  if (!comparison) throw new Error("Compare did not fit");
+  expect(comparison.tiles[1]).toBe(existing.tiles[1]);
+  expect(comparison.tiles[2]).toEqual({ name: "Board", kind: "Board" });
+  expect(comparison.tiles[3]).toEqual({
+    name: "Database 2",
+    kind: "Database",
+    comparison: true,
+  });
+  const restored = compareTiles(custom(comparison));
+  expect(restored?.tiles[3]).toBe(comparison.tiles[3]);
+  expect(restored).toEqual(comparison);
+  expect(
+    compareTiles(add(startTiling, ...Array<TileKind>(8).fill("Database"))),
+  ).toBeUndefined();
+});
+
+test("resizing either split in Compare leaves the other gap in place", () => {
+  const comparison = compareTiles(startTiling);
+  if (!comparison) throw new Error("Compare did not fit");
+  const half = { width: 661, height: 688 };
+  const taller = resizeAtGap(comparison, gapAt(comparison, [], 0, half), 30);
+  expect(taller.layout).toBe("Custom");
+  expect(drawn(taller, half).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 360, height: 479 },
+    Notation: { x: 372, y: 6, width: 283, height: 479 },
+    Database: { x: 6, y: 491, width: 649, height: 191 },
+  });
+  const wider = resizeAtGap(comparison, gapAt(comparison, [0], 0, half), 30);
+  expect(drawn(wider, half).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 390, height: 449 },
+    Notation: { x: 402, y: 6, width: 253, height: 449 },
+    Database: { x: 6, y: 461, width: 649, height: 221 },
+  });
+  expect(drawn(close(wider, "Database", "Notation"), half).rectangles).toEqual({
+    Board: { x: 6, y: 6, width: 649, height: 676 },
   });
 });
 
@@ -122,7 +361,7 @@ test("the kinds are the board and one kind from the entry of each component with
       minimum: { width: 230, height: 170 },
     },
     Engine: {
-      limit: 1,
+      limit: Number.POSITIVE_INFINITY,
       zone: "Board",
       minimum: { width: 270, height: 124 },
     },
@@ -139,7 +378,7 @@ test("the kinds are the board and one kind from the entry of each component with
   });
 });
 
-test("an engine, the comments and an endgame tablebase open once, and a database as often as the page has room", () => {
+test("comments and the tablebase open once, engines and databases as often as the page has room", () => {
   const all = add(
     startTiling,
     "Engine",
@@ -151,7 +390,12 @@ test("an engine, the comments and an endgame tablebase open once, and a database
   expect(mayAdd(startTiling, "Engine")).toBe(true);
   expect(mayAdd(startTiling, "Comments")).toBe(true);
   expect(mayAdd(startTiling, "Endgame tablebase")).toBe(true);
-  expect(mayAdd(all, "Engine")).toBe(false);
+  expect(mayAdd(all, "Engine")).toBe(true);
+  const full = add(all, "Engine", "Engine", "Engine", "Engine");
+  expect(mayAdd(full, "Engine")).toBe(false);
+  const restored = readTiling(full);
+  expect(restored?.tiles).toEqual(full.tiles);
+  expect(rounded(restored?.tree)).toEqual(rounded(full.tree));
   expect(mayAdd(all, "Comments")).toBe(false);
   expect(mayAdd(all, "Endgame tablebase")).toBe(false);
   expect(mayAdd(all, "Database")).toBe(true);
@@ -1009,4 +1253,16 @@ test("closing in a custom layout starts from the sizes on the page, so no other 
     Board: { x: 6, y: 6, width: 270, height: 708 },
     Notation: { x: 282, y: 6, width: 272, height: 708 },
   });
+});
+
+test("closing and reopening engines always reuses free slots in the ten-tile limit", () => {
+  let full = add(noTiles, ...Array<TileKind>(10).fill("Engine"));
+  for (let iteration = 0; iteration < 12; iteration++) {
+    for (const slot of ["Engine", "Engine 5", "Engine 10"]) {
+      expect(mayAdd(full, "Engine")).toBe(false);
+      full = add(close(full, slot), "Engine");
+      expect(full.tiles.at(-1)?.name).toBe(slot);
+    }
+  }
+  expect(readTiling(full)?.tiles).toEqual(full.tiles);
 });

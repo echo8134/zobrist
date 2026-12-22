@@ -1,12 +1,25 @@
+import {
+  Bookmark,
+  Columns3,
+  Copy,
+  PanelRightOpen,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import files from "../../controls/CollectionPage.module.css";
-import { GameRows } from "../../controls/GameRows";
+import { GameRows, type GameSelection } from "../../controls/GameRows";
+import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
+import type { HeaderFilters } from "../../generated/HeaderFilters";
 import type { Response } from "../../generated/Response";
-import { ask } from "../../ipc";
+import { ask, errorText } from "../../ipc";
+import { Choices } from "./DatabaseChoices";
 import styles from "./DatabaseGames.module.css";
+import { GamePreview } from "./GamePreview";
 
-const { filters, paging, sort } = styles;
+const { saved: stylesSaved, table: stylesTable, selectionTools } = styles;
+const { filters, paging, sort, detail, tableWidth } = styles;
 const { numberColumn, resultColumn, dateColumn, button, count, refusal, list } =
   files;
 
@@ -18,27 +31,89 @@ const columns = [
   ["Date", dateColumn],
   ["Event"],
 ] as const;
+const details = [
+  ["eco", "ECO"],
+  ["whiteElo", "White Elo"],
+  ["blackElo", "Black Elo"],
+] as const;
+type Detail = (typeof details)[number][0];
 const textFilters = [
   ["player", "Player"],
   ["event", "Event"],
   ["year", "Year"],
 ] as const;
+const extraFilters: HeaderFilters = {
+  white: "",
+  black: "",
+  since: null,
+  until: null,
+};
 const emptyFilters = { player: null, event: null, year: null, result: null };
-const firstPage: DatabaseGameQuery = {
+export const firstPage: DatabaseGameQuery = {
   ...emptyFilters,
   sort: "Number",
   descending: false,
   page: 1,
 };
-const pageSize = 100;
+export const pageSize = 100;
 
 type Page = Extract<Response, { type: "ListDatabaseGames" }>;
-type Props = { path: string; open: (number: number) => void };
+type Props = {
+  selectBeforeOpen?: boolean;
+  refresh?: number;
+  path: string;
+  card: CollectionCard;
+  saveCard: (card: CollectionCard) => Promise<void>;
+  busy: boolean;
+  open: (
+    number: number,
+    query: DatabaseGameQuery,
+    position: number,
+    total: number,
+    match?: { ply: number; expectedFen: string },
+    background?: boolean,
+  ) => void;
+};
 
-export function DatabaseGames({ path, open }: Props) {
+export function DatabaseGames({
+  selectBeforeOpen = false,
+  path,
+  open,
+  card,
+  saveCard,
+  busy,
+  refresh = 0,
+}: Props) {
+  const [advanced, setAdvanced] = useState(false);
+  const [shown, setShown] = useState<Detail[]>([]);
+  const chooser = useRef<HTMLButtonElement>(null);
+  const extraColumns = details.filter(([key]) => shown.includes(key));
+  const [naming, setNaming] = useState(false);
+  const [picked, setPicked] = useState<{
+    page: Page;
+    selection: GameSelection;
+  }>();
+  const [previewHidden, hidePreview] = useState(false);
+  const [copied, setCopied] = useState("");
+  const [label, setLabel] = useState("");
+  const [failure, setFailure] = useState("");
+  async function save(next: CollectionCard, adding = false) {
+    setFailure("");
+    try {
+      await saveCard(next);
+      if (adding) {
+        setNaming(false);
+        setLabel("");
+      }
+    } catch (cause) {
+      setFailure(errorText(cause));
+    }
+  }
   const [query, setQuery] = useState(firstPage);
   const [answer, setAnswer] = useState<{
+    path: string;
     query: DatabaseGameQuery;
+    refresh: number;
     page: Page | string;
   } | null>(null);
   const pending = useRef(Promise.resolve());
@@ -50,29 +125,85 @@ export function DatabaseGames({ path, open }: Props) {
       if (!current) return;
       try {
         const page = await ask({ type: "ListDatabaseGames", path, query });
-        if (current) setAnswer({ query, page });
+        if (current) setAnswer({ path, query, refresh, page });
       } catch (error) {
-        if (current) setAnswer({ query, page: String(error) });
+        if (current) setAnswer({ path, query, refresh, page: String(error) });
       }
     });
     return () => {
       current = false;
     };
-  }, [path, query]);
+  }, [path, query, refresh]);
 
   function filter(key: keyof typeof emptyFilters, value: string) {
     setQuery({ ...query, [key]: value || null, page: 1 });
   }
 
-  const filtered = query.player || query.event || query.year || query.result;
-  const result = answer?.query === query ? answer.page : null;
+  function updateExtra(change: Partial<HeaderFilters>) {
+    const { extra, ...basic } = query;
+    const next = { ...(extra ?? extraFilters), ...change };
+    const active =
+      next.white || next.black || next.since !== null || next.until !== null;
+    setQuery({ ...basic, ...(active && { extra: next }), page: 1 });
+  }
+  const filtered =
+    query.player || query.event || query.year || query.result || query.extra;
+  const taken = card.searches.some(
+    (saved) => saved.name.toLowerCase() === label.trim().toLowerCase(),
+  );
+  const result =
+    answer?.path === path && answer.refresh === refresh ? answer.page : null;
+  const updating = answer?.query !== query;
   const page = typeof result === "string" ? null : result;
+  const visibleQuery = page && answer ? answer.query : query;
+  const selection = picked?.page === page ? picked.selection : undefined;
+  // Keep the pointer over the same cell between the two clicks of a double-click.
+  const preview =
+    !previewHidden &&
+    (page?.rows.find((row) => row.number === selection?.current) ??
+      page?.rows[0]);
+  const countSelected = selection?.numbers.size ?? 0;
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(""), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  async function copy(number: number) {
+    if (!page || updating) return;
+    const numbers = selection?.numbers.has(number)
+      ? selection.numbers
+      : new Set([number]);
+    const rows = page.rows.filter((row) => numbers.has(row.number));
+    const text = rows
+      .map((row) =>
+        [
+          row.number,
+          row.white,
+          row.black,
+          row.result,
+          row.date,
+          row.event,
+          ...extraColumns.map(([key]) => row[key] ?? "–"),
+        ].join("\t"),
+      )
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(
+        rows.length === 1 ? "Copied row" : `Copied ${rows.length} rows`,
+      );
+    } catch (error) {
+      setFailure(errorText(error));
+    }
+  }
   const hasPages =
     query.page > 1 ||
     (answer && typeof answer.page !== "string" && answer.page.total > pageSize);
 
   let status = "";
-  if (typeof result === "string") {
+  if (updating) {
+    status = "Loading games…";
+  } else if (typeof result === "string") {
     status = result;
   } else if (!page) {
     status = "Loading games…";
@@ -87,6 +218,43 @@ export function DatabaseGames({ path, open }: Props) {
 
   return (
     <>
+      {failure && (
+        <p role="alert" className={refusal}>
+          {failure}
+        </p>
+      )}
+      {card.searches.length > 0 && (
+        <div className={stylesSaved}>
+          <span>Saved searches</span>
+          {card.searches.map((search) => (
+            <div key={search.name}>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdvanced(!!search.query.extra);
+                  setQuery({ ...search.query, page: 1 });
+                }}
+              >
+                {search.name}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                title="Remove saved search"
+                aria-label={`Remove saved search ${search.name}`}
+                onClick={() =>
+                  void save({
+                    ...card,
+                    searches: card.searches.filter((other) => other !== search),
+                  })
+                }
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className={filters}>
         {textFilters.map(([key, label]) => (
           <label key={key}>
@@ -116,12 +284,115 @@ export function DatabaseGames({ path, open }: Props) {
         <button
           type="button"
           className={button}
+          aria-expanded={advanced}
+          onClick={() => setAdvanced(!advanced)}
+        >
+          <SlidersHorizontal aria-hidden="true" />
+          {query.extra ? "More filters •" : "More filters"}
+        </button>
+        <button
+          type="button"
+          className={button}
+          aria-expanded={naming}
+          onClick={() => setNaming(!naming)}
+          disabled={busy}
+        >
+          <Bookmark aria-hidden="true" />
+          Save search…
+        </button>
+        <button
+          type="button"
+          className={button}
           disabled={!filtered}
-          onClick={() => setQuery({ ...query, ...emptyFilters, page: 1 })}
+          onClick={() =>
+            setQuery({
+              ...firstPage,
+              sort: query.sort,
+              descending: query.descending,
+            })
+          }
         >
           Clear filters
         </button>
       </div>
+      {advanced && (
+        <div className={filters}>
+          {(["white", "black"] as const).map((key) => (
+            <label key={key}>
+              {key === "white" ? "White player" : "Black player"}
+              <input
+                type="text"
+                size={14}
+                value={query.extra?.[key] ?? ""}
+                onChange={(event) => updateExtra({ [key]: event.target.value })}
+              />
+            </label>
+          ))}
+          {(["since", "until"] as const).map((key) => (
+            <label key={key}>
+              {key === "since" ? "From year" : "Through year"}
+              <input
+                type="text"
+                size={4}
+                maxLength={4}
+                inputMode="numeric"
+                value={query.extra?.[key] ?? ""}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (/^\d{0,4}$/.test(value))
+                    updateExtra({ [key]: value ? Number(value) : null });
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+      {naming && (
+        <form
+          className={filters}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (busy || !label.trim() || taken || updating || !page) return;
+            void save(
+              {
+                ...card,
+                searches: [
+                  ...card.searches,
+                  { name: label.trim(), query: { ...query, page: 1 } },
+                ],
+              },
+              true,
+            );
+          }}
+        >
+          <label>
+            Search name
+            <input
+              type="text"
+              required
+              disabled={busy}
+              maxLength={60}
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+          </label>
+          {taken && <span className={refusal}>Choose a different name.</span>}
+          <button
+            type="submit"
+            className={button}
+            disabled={busy || taken || !label.trim() || !page || updating}
+          >
+            Save filters and sort
+          </button>
+          <button
+            type="button"
+            className={button}
+            onClick={() => setNaming(false)}
+          >
+            Cancel
+          </button>
+        </form>
+      )}
       <div className={paging}>
         <p
           aria-live="polite"
@@ -129,12 +400,59 @@ export function DatabaseGames({ path, open }: Props) {
         >
           {status}
         </p>
+        <div className={selectionTools}>
+          <Choices
+            label="Choose game columns"
+            trigger={chooser}
+            className={button}
+            opener={<Columns3 size={15} aria-hidden="true" />}
+          >
+            {details.map(([key, title]) => (
+              <label key={key}>
+                <input
+                  type="checkbox"
+                  checked={shown.includes(key)}
+                  onChange={(event) =>
+                    setShown(
+                      event.target.checked
+                        ? [...shown, key]
+                        : shown.filter((value) => value !== key),
+                    )
+                  }
+                />
+                {title}
+              </label>
+            ))}
+          </Choices>
+          {previewHidden && (
+            <button
+              type="button"
+              className={button}
+              onClick={() => hidePreview(false)}
+            >
+              <PanelRightOpen size={15} aria-hidden="true" /> Show preview
+            </button>
+          )}
+          <span role="status">
+            {copied || (countSelected > 0 ? `${countSelected} selected` : "")}
+          </span>
+          <button
+            type="button"
+            className={button}
+            disabled={updating || !selection?.current}
+            title="Copy selected table rows (Ctrl+C)"
+            onClick={() => selection?.current && void copy(selection.current)}
+          >
+            <Copy aria-hidden="true" />
+            Copy rows
+          </button>
+        </div>
         {hasPages && (
           <>
             <button
               type="button"
               className={button}
-              disabled={!page || query.page === 1}
+              disabled={updating || !page || query.page === 1}
               onClick={() => setQuery({ ...query, page: query.page - 1 })}
             >
               Previous
@@ -142,7 +460,9 @@ export function DatabaseGames({ path, open }: Props) {
             <button
               type="button"
               className={button}
-              disabled={!page || query.page * pageSize >= page.total}
+              disabled={
+                updating || !page || query.page * pageSize >= page.total
+              }
               onClick={() => setQuery({ ...query, page: query.page + 1 })}
             >
               Next
@@ -150,51 +470,131 @@ export function DatabaseGames({ path, open }: Props) {
           </>
         )}
       </div>
-      <table className={list} aria-label="Collection games">
-        <thead>
-          <tr>
-            {columns.map(([column, width]) => {
-              const sorted = query.sort === column;
-              return (
-                <th
-                  key={column}
-                  className={width}
-                  scope="col"
-                  aria-sort={
-                    sorted
-                      ? query.descending
-                        ? "descending"
-                        : "ascending"
-                      : undefined
-                  }
-                >
-                  <button
-                    type="button"
-                    className={sort}
-                    aria-label={column}
-                    onClick={() =>
-                      setQuery({
-                        ...query,
-                        sort: column,
-                        descending: sorted && !query.descending,
-                        page: 1,
-                      })
-                    }
-                  >
-                    {column === "Number" ? "#" : column}
-                    {sorted && (
-                      <span aria-hidden="true">
-                        {query.descending ? "▾" : "▴"}
-                      </span>
-                    )}
-                  </button>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <GameRows rows={page?.rows ?? []} open={open} />
-      </table>
+      <GamePreview
+        game={
+          preview
+            ? {
+                path,
+                number: preview.number,
+                title: `${preview.white} – ${preview.black}`,
+              }
+            : undefined
+        }
+        onClose={() => hidePreview(true)}
+        onOpen={(ply, expectedFen) => {
+          if (!page || !preview || updating) return;
+          const index = page.rows.indexOf(preview);
+          if (index >= 0)
+            open(
+              preview.number,
+              query,
+              (query.page - 1) * pageSize + index + 1,
+              page.total,
+              { ply, expectedFen },
+            );
+        }}
+      >
+        <div className={tableWidth}>
+          <div className={stylesTable}>
+            <table
+              className={list}
+              aria-label="Collection games"
+              aria-busy={updating}
+              style={
+                shown.length
+                  ? { minWidth: `${31 + shown.length * 6}rem` }
+                  : undefined
+              }
+            >
+              <thead
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  chooser.current?.click();
+                }}
+              >
+                <tr>
+                  {columns.map(([column, width]) => {
+                    const sorted = visibleQuery.sort === column;
+                    return (
+                      <th
+                        key={column}
+                        className={width}
+                        scope="col"
+                        aria-sort={
+                          sorted
+                            ? visibleQuery.descending
+                              ? "descending"
+                              : "ascending"
+                            : undefined
+                        }
+                      >
+                        <button
+                          type="button"
+                          className={sort}
+                          aria-label={column}
+                          onClick={() =>
+                            setQuery({
+                              ...query,
+                              sort: column,
+                              descending:
+                                query.sort === column && !query.descending,
+                              page: 1,
+                            })
+                          }
+                        >
+                          {column === "Number" ? "#" : column}
+                          {sorted && (
+                            <span aria-hidden="true">
+                              {visibleQuery.descending ? "▾" : "▴"}
+                            </span>
+                          )}
+                        </button>
+                      </th>
+                    );
+                  })}
+                  {extraColumns.map(([key, title]) => (
+                    <th key={key} scope="col" className={detail}>
+                      {title}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <GameRows
+                selectBeforeOpen={selectBeforeOpen}
+                extraColumns={extraColumns.map(([key]) => key)}
+                inactive={updating}
+                browse={
+                  page
+                    ? {
+                        selection,
+                        select: (next) => setPicked({ page, selection: next }),
+                        copy,
+                        showPreview: () => hidePreview(false),
+                      }
+                    : undefined
+                }
+                rows={page?.rows ?? []}
+                open={(number, background) => {
+                  if (!page || updating) return;
+                  const index = page.rows.findIndex(
+                    (row) => row.number === number,
+                  );
+                  if (index >= 0)
+                    open(
+                      number,
+                      query,
+                      (query.page - 1) * pageSize + index + 1,
+                      page.total,
+                      undefined,
+                      background,
+                    );
+                }}
+              />
+            </table>
+          </div>
+        </div>
+      </GamePreview>
     </>
   );
 }

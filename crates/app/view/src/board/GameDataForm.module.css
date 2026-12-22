@@ -21,9 +21,41 @@
 
 .form {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--game-data-gap);
   padding: var(--game-data-padding);
+}
+
+.destination {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: var(--game-data-gap);
+  padding-bottom: var(--game-data-gap);
+  border-bottom: 1px solid var(--game-data-line-color);
+}
+
+.path {
+  display: flex;
+  align-items: baseline;
+  gap: var(--game-data-gap);
+  overflow-wrap: anywhere;
+}
+
+.path strong {
+  flex-shrink: 0;
+  max-width: 70%;
+}
+
+.path span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--game-data-gap);
 }
 
 .actions {
@@ -74,6 +106,16 @@
 /* The choice is drawn like a field, and the arrow at its right says that it opens. */
 .choice select {
   appearance: none;
+}
+
+.pickers .choice {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.pickers select {
+  padding-right: 24px;
+  text-overflow: ellipsis;
 }
 
 .choice svg {

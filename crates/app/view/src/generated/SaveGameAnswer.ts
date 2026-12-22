@@ -15,7 +15,7 @@ picture: GamePicture, } | { "type": "SavedWithWarning",
  */
 picture: GamePicture, 
 /**
- * The reason history was unavailable.
+ * A problem that must not trigger another write.
  */
 warning: string, } | { "type": "Refusal", 
 /**

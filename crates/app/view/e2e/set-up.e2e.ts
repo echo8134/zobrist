@@ -5,6 +5,7 @@ import {
   boardMenuEntry,
   chooseBoardTool,
   expectBoard,
+  showBoardTile,
   startPositionWithWhiteAtBottom,
 } from "./board";
 import { pick } from "./file-picker";
@@ -13,10 +14,11 @@ import { nativeKey } from "./native-key";
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
-const named = (name: string) => browser.$("main").$(`aria/${name}`);
+const named = (name: string) =>
+  browser.$("main:not([hidden])").$(`aria/${name}`);
 const fen = () => named("FEN");
-const notation = () => browser.$("main aside ol");
-const tabs = () => browser.$$("header [role=tab]");
+const notation = () => browser.$("main section[aria-label=Notation] ol");
+const tabs = () => browser.$$("header [role=tab][data-board-tab]");
 const tools = ["Set up position…", "Copy FEN", "Copy PGN", "Paste PGN…"];
 
 const afterWhitePawn =
@@ -65,20 +67,22 @@ async function clickSquare(square: string) {
 }
 
 async function play(from: string, to: string) {
-  const moves = browser.$$("main aside li");
+  const moves = browser.$$("main section[aria-label=Notation] ol li");
   const before = await moves.length;
   await clickSquare(from);
   await clickSquare(to);
-  await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(before + 1);
+  await expect(
+    browser.$$("main section[aria-label=Notation] ol li"),
+  ).toBeElementsArrayOfSize(before + 1);
 }
 
 async function expectMoves(moves: string[]) {
-  await expect(browser.$$("main aside li")).toBeElementsArrayOfSize(
-    moves.length,
-  );
+  await expect(
+    browser.$$("main section[aria-label=Notation] ol li"),
+  ).toBeElementsArrayOfSize(moves.length);
   expect(
     await browser.execute(`
-    return [...document.querySelectorAll("main aside li")].map(move => move.textContent)
+    return [...document.querySelectorAll("main section[aria-label=Notation] ol li")].map(move => move.textContent)
   `),
   ).toEqual(moves);
 }
@@ -143,8 +147,11 @@ async function pasteText(name: string, text: string) {
 describe("recorded evaluation and clock in a PGN file", () => {
   let directory: string;
   const readings = () =>
-    browser.$$('main aside [aria-label="Recorded move values"] li');
-  const selectedTab = () => browser.$("header [role=tab][aria-selected=true]");
+    browser.$$(
+      'main section[aria-label=Notation] [aria-label="Recorded move values"] li',
+    );
+  const selectedTab = () =>
+    browser.$("header [role=tab][data-board-tab][aria-selected=true]");
 
   before(async () => {
     mkdirSync(screenshots, { recursive: true });
@@ -160,7 +167,9 @@ describe("recorded evaluation and clock in a PGN file", () => {
     );
     await browser.$("nav").$("aria/Files").click();
     await pick("File", file);
-    await expect(browser.$$("main table tbody tr")).toBeElementsArrayOfSize(3);
+    await expect(
+      browser.$$("main:not([hidden]) table tbody tr"),
+    ).toBeElementsArrayOfSize(3);
   });
   after(() => rmSync(directory, { recursive: true, force: true }));
 
@@ -174,7 +183,8 @@ describe("recorded evaluation and clock in a PGN file", () => {
   }
 
   it("follows the selected move through a variation and copies its original comment", async () => {
-    await browser.$("main table").$("td=Alex").click();
+    await browser.$("main:not([hidden]) table").$("td=Alex").click();
+    await showBoardTile("Comments");
     await selectMove("e4", ["Evaluation +0.34", "White clock 0:04:59"]);
     await expect(notation().$$("span=Centre.")).toBeElementsArrayOfSize(1);
     await expect(notation()).not.toHaveText(expect.stringContaining("[%"));
@@ -206,11 +216,11 @@ describe("recorded evaluation and clock in a PGN file", () => {
   });
 
   it("shows a recorded mate and leaves an unreadable clock in the notation", async () => {
-    await browser.$("nav").$("aria/Files").click();
-    await browser.$("main table").$("td=Mate").click();
+    await browser.$("header").$("button=recorded.pgn").click();
+    await browser.$("main:not([hidden]) table").$("td=Mate").click();
     await selectMove("g4", ["Evaluation #-1"]);
-    await browser.$("nav").$("aria/Files").click();
-    await browser.$("main table").$("td=Plan").click();
+    await browser.$("header").$("button=recorded.pgn").click();
+    await browser.$("main:not([hidden]) table").$("td=Plan").click();
     await selectMove("d4", []);
     await expect(notation()).toHaveText(
       expect.stringContaining("Plan. [%clk later]"),
@@ -226,7 +236,56 @@ describe("setting up a position and exchanging game text", () => {
     await expectSetupAvailable();
   });
 
-  it("sets up pieces, plays from the position, and restores the old game with undo", async () => {
+  it("keeps starting actions until the first legal move and out of the replay", async () => {
+    const before = await tabs().length;
+    const paste = () => named("Paste PGN / FEN");
+    await expect(named("Open game")).toBeDisplayed();
+    await named("Board editor").click();
+    await expect(fen()).toHaveValue(
+      "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    );
+    await named("Cancel").click();
+    await clickSquare("e2");
+    await expect(paste()).toBeDisplayed();
+    await clickSquare("e5");
+    await expect(paste()).toBeDisplayed();
+    await play("e2", "e4");
+    await expectMoves(["1.e4"]);
+    await expect(tabs()).toBeElementsArrayOfSize(before);
+    await expect(paste()).not.toExist();
+    await browser.keys("Home");
+    await expectBoard(startPositionWithWhiteAtBottom);
+    await expect(paste()).not.toExist();
+    await browser.keys(["Control", "z"]);
+    await expectMoves([]);
+    await expect(paste()).toBeDisplayed();
+    await browser.keys(["Control", "y"]);
+    await expectMoves(["1.e4"]);
+    await expect(paste()).not.toExist();
+    await expect(tabs()).toBeElementsArrayOfSize(before);
+  });
+
+  it("preserves rejected input and starts a legal FEN on the free board", async () => {
+    const before = await tabs().length;
+    await named("Paste PGN / FEN").click();
+    await pasteText("PGN or FEN", empty);
+    await named("Use position").click();
+    await expect(browser.$("main aside [role=alert]")).toHaveText(
+      "This FEN does not describe a legal position.",
+    );
+    await expect(named("PGN or FEN")).toHaveValue(empty);
+    await named("Cancel").click();
+    await named("Paste PGN / FEN").click();
+    await expect(named("PGN or FEN")).toHaveValue(empty);
+    await named("PGN or FEN").setValue("4k3/4p3/8/8/8/8/8/4K3 b - - 0 12");
+    await named("Use position").click();
+    await expect(tabs()).toBeElementsArrayOfSize(before);
+    await expect(named("Paste PGN / FEN")).not.toExist();
+    await play("e7", "e5");
+    await expectMoves(["12...e5"]);
+  });
+
+  it("sets up pieces in a separate tab and keeps the original game intact", async () => {
     await play("e2", "e4");
     await chooseBoardTool("Edit", "Set up position…");
     await expectPanelTools();
@@ -278,19 +337,27 @@ describe("setting up a position and exchanging game text", () => {
     await browser.$("header").$("aria/New board").click();
     await expectSetupAvailable();
     await browser
-      .$(`header [role=tablist] > :nth-child(${setupTab}) [role=tab]`)
+      .$(
+        `header [role=tablist] > :nth-child(${setupTab} of :has(> [data-board-tab])) [role=tab]`,
+      )
       .click();
     await expect(fen()).toHaveValue(threePieces);
     await expectBoard(drawnThreePieces);
 
+    const before = await tabs().length;
     await named("Use position").click();
+    await expect(tabs()).toBeElementsArrayOfSize(before + 1);
     await expectSetupAvailable();
     await expectMoves([]);
     await expectBoard(drawnThreePieces);
     await browser.keys(["Control", "z"]);
+    await expectBoard(startPositionWithWhiteAtBottom);
+    await browser.keys(["Control", "y"]);
+    await expectBoard(drawnThreePieces);
+    await tabs()[setupTab - 1]?.click();
     await expectMoves(["1.e4"]);
     await expectBoard(drawnAfterWhitePawn);
-    await browser.keys(["Control", "y"]);
+    await tabs()[before]?.click();
     await expectMoves([]);
     await expectBoard(drawnThreePieces);
     await clickSquare("e2");
@@ -396,6 +463,35 @@ describe("setting up a position and exchanging game text", () => {
     await expectMoves(["1.e4", "e5"]);
   });
 
+  it("protects a pasted game's edits after switching tabs and closes it after undo", async () => {
+    const before = await tabs().length;
+    const header = browser.$("header");
+    const copy = () => header.$("button=Ada - Bo");
+    const close = () => header.$("aria/Close Ada - Bo");
+    await chooseBoardTool("Edit", "Paste PGN…");
+    await pasteText("PGN text", '[White "Ada"]\n[Black "Bo"]\n\n1. e4 *');
+    await named("Open as new game").click();
+    await expect(copy()).toHaveAttribute("aria-selected", "true");
+    await notation().$("button=e4").click();
+    await expect(notation().$("[aria-current]")).toHaveText("e4");
+    await expect(copy().$("span:empty")).not.toExist();
+    await play("e7", "e5");
+    await expect(copy()).toHaveAttribute("aria-label", "Ada - Bo, not saved");
+    await header.$("aria/New board").click();
+    await expect(copy()).toHaveAttribute("aria-selected", "false");
+    await close().click();
+    await expect(header.$("button=Close without saving?")).toExist();
+    await header.$("button=Keep").click();
+    await copy().click();
+    await expectMoves(["1.e4", "e5"]);
+    await browser.keys(["Control", "z"]);
+    await expectMoves(["1.e4"]);
+    await expect(copy().$("span:empty")).not.toExist();
+    await close().click();
+    await expect(tabs()).toBeElementsArrayOfSize(before + 1);
+    await expect(copy()).not.toExist();
+  });
+
   it("opens named and partial games in new tabs and explains unreadable text", async () => {
     const before = await tabs().length;
     await chooseBoardTool("Edit", "Paste PGN…");
@@ -405,9 +501,9 @@ describe("setting up a position and exchanging game text", () => {
     );
     await named("Open as new game").click();
     await expect(tabs()).toBeElementsArrayOfSize(before + 1);
-    await expect(browser.$("header [role=tab][aria-selected=true]")).toHaveText(
-      "Alpha - Beta",
-    );
+    await expect(
+      browser.$("header [role=tab][data-board-tab][aria-selected=true]"),
+    ).toHaveText("Alpha - Beta");
     await expectMoves(["1.d4", "d5", "2.c4"]);
 
     await chooseBoardTool("Edit", "Paste PGN…");
@@ -422,7 +518,7 @@ describe("setting up a position and exchanging game text", () => {
     await named("Open as new game").click();
     await expect(tabs()).toBeElementsArrayOfSize(before + 2);
     await expectMoves(["1.e4", "e5"]);
-    await expect(browser.$("main aside [role=alert]")).toHaveText(
+    await expect(browser.$("main:not([hidden]) > [role=alert]")).toHaveText(
       `illegal move "Ke3" at White's move 2, 2 moves kept`,
     );
   });
@@ -434,9 +530,13 @@ describe("setting up a position and exchanging game text", () => {
     await expectSetupAvailable();
     await play("e2", "e4");
     await copyFrom("Copy PGN");
-    await expect(browser.$("main aside [role=alert]:first-of-type")).toHaveText(
-      "This game cannot be written as PGN. invalid FEN would discard the move text",
-    );
+    const reason =
+      "This game cannot be written as PGN. invalid FEN would discard the move text";
+    // The opening problem stands alone until the writer answers.
+    await expect(browser.$("main:not([hidden])").$(`p=${reason}`)).toExist();
+    await expect(
+      browser.$("main:not([hidden]) > [role=alert]:first-of-type"),
+    ).toHaveText(reason);
     await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue('[FEN "broken"]\n\n*');

@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool } from "./board";
+import { chooseBoardTool, fromMiddleOfBoard, showBoardTile } from "./board";
 import { pick } from "./file-picker";
 
 const screenshots = fileURLToPath(
@@ -24,25 +24,27 @@ const fileText = () => readFileSync(file, "utf8");
 const board = () => browser.$("main cg-board");
 const tab = (positionFromLeft: number) =>
   browser.$(
-    `header [role="tablist"] > :nth-child(${positionFromLeft}) [role="tab"]`,
+    `header [role="tablist"] > :nth-child(${positionFromLeft} of :has(> [data-board-tab])) [role="tab"]`,
   );
-const tabs = () => browser.$$('header [role="tab"]');
+const tabs = () => browser.$$('header [role="tab"][data-board-tab]');
 const dot = (positionFromLeft: number) => tab(positionFromLeft).$("span:empty");
 const closeButton = (positionFromLeft: number) =>
   browser.$(
-    `header [role="tablist"] > :nth-child(${positionFromLeft}) > [aria-label^="Close "]`,
+    `header [role="tablist"] > :nth-child(${positionFromLeft} of :has(> [data-board-tab])) > [aria-label^="Close "]`,
   );
-const tool = (name: string) => browser.$("main aside").$(`aria/${name}`);
-const refusedSave = () => browser.$('main aside [role="alert"]');
+const tool = (name: string) =>
+  browser.$("main section[aria-label=Notation]").$(`aria/${name}`);
+const refusedSave = () => browser.$('main:not([hidden]) > [role="alert"]');
 const form = () => browser.$("dialog:modal form");
 const confirmSave = () => form().$("aria/Save").click();
-const commentField = () => browser.$("main aside").$("aria/Comment");
+const commentField = () =>
+  browser.$("main section[aria-label=Comments]").$("aria/Comment");
 
 /** The notation as text, with the current move in brackets. */
 async function notation() {
   // The test code has no types of the window, so the script is a string and its result has no type.
   const text: unknown = await browser.execute(`
-    const texts = document.createTreeWalker(document.querySelector("main aside ol"), NodeFilter.SHOW_TEXT);
+    const texts = document.createTreeWalker(document.querySelector("main section[aria-label=Notation] ol"), NodeFilter.SHOW_TEXT);
     const parts = [];
     while (texts.nextNode()) {
       const text = texts.currentNode.textContent;
@@ -54,31 +56,34 @@ async function notation() {
   return text;
 }
 
-/** Where the middle of a square lies from the middle of the board, with White at the bottom. */
-async function fromMiddleOfBoard(square: string) {
-  const squareSide = (await board().getSize("width")) / 8;
-  return {
-    x: ("abcdefgh".indexOf(square.charAt(0)) - 3.5) * squareSide,
-    y: (4.5 - Number(square.charAt(1))) * squareSide,
-  };
-}
-
 async function playMove(from: string, to: string) {
-  const movesBefore = await browser.$$("main aside li").length;
+  const movesBefore = await browser.$$(
+    "main section[aria-label=Notation] ol li",
+  ).length;
   await board().click(await fromMiddleOfBoard(from));
   await board().click(await fromMiddleOfBoard(to));
   await browser.waitUntil(
-    async () => (await browser.$$("main aside li").length) === movesBefore + 1,
+    async () =>
+      (await browser.$$("main section[aria-label=Notation] ol li").length) ===
+      movesBefore + 1,
     { timeoutMsg: `the notation did not get the move ${from}${to}` },
   );
 }
 
-async function showFilesPage() {
+async function showFilesPage(path = file) {
+  const existing = browser.$(
+    `header [role=tab][title=${JSON.stringify(path)}]`,
+  );
+  if (await existing.isExisting()) {
+    await existing.click();
+    await expect(existing).toHaveAttribute("aria-selected", "true");
+    return;
+  }
   await browser.$("nav").$("aria/Files").click();
-  await expect(browser.$("main h1")).toHaveText("Files");
+  await expect(browser.$("main:not([hidden]) h1")).toHaveText("Files");
 }
 
-const rows = () => browser.$$("main table tbody tr");
+const rows = () => browser.$$("main:not([hidden]) table tbody tr");
 async function listedGames() {
   const texts: string[][] = [];
   for (const row of await rows().getElements()) {
@@ -90,7 +95,7 @@ async function listedGames() {
 /** The text of every field of the form and of its choice. */
 async function shownData() {
   const result: unknown = await browser.execute(`
-    return document.querySelector("dialog:modal form select").selectedOptions[0].textContent;
+    return document.querySelector("dialog:modal form select[id]").selectedOptions[0].textContent;
   `);
   const texts: Record<string, unknown> = { Result: result };
   for (const name of ["White", "Black", "Event", "Site", "Date", "Round"]) {
@@ -143,12 +148,12 @@ describe("the games of a file in tabs", () => {
     copyFileSync(fixture, file);
   });
 
-  it("asks for a file on the page Files before it saves a new game", async () => {
+  it("asks for a PGN destination on the board before it saves a new game", async () => {
     await browser.$("header").$("aria/New board").click();
     await expect(board()).toExist();
     expect(
       await browser
-        .$$("main aside > div:first-child button")
+        .$$("main section[aria-label=Notation] > div:first-child button")
         .map((button) => button.getComputedLabel()),
     ).toEqual([
       "Save",
@@ -163,15 +168,13 @@ describe("the games of a file in tabs", () => {
     expect(await tool("Save as new game").isEnabled()).toBe(false);
     await expect(dot(1)).not.toExist();
 
-    // The two buttons stand at the left end of the row, with 12 px behind them.
+    // The two buttons stand at the left end of the row, with 8 px behind them.
     const saveLeft = await tool("Save").getLocation("x");
-    expect(saveLeft).toBe(960 + 1 + 8);
+    expect(saveLeft).toBe(705 + 8);
     expect(await tool("Save as new game").getLocation("x")).toBe(
-      saveLeft + 32 + 2,
+      saveLeft + 28 + 2,
     );
-    expect(await tool("Undo").getLocation("x")).toBe(
-      saveLeft + 2 * 32 + 2 + 12,
-    );
+    expect(await tool("Undo").getLocation("x")).toBe(saveLeft + 2 * 28 + 2 + 8);
 
     await playMove("e2", "e4");
 
@@ -182,27 +185,14 @@ describe("the games of a file in tabs", () => {
 
     await tool("Save").click();
 
-    await expect(refusedSave()).toHaveText(
-      "Open a file on the page Files first.",
-    );
-    expect(await form().isDisplayed()).toBe(false);
-    expect(await refusedSave().getLocation()).toEqual({
-      x: 961,
-      y: 40 + 40 + 40,
-    });
-    expect((await refusedSave().getCSSProperty("font-size")).value).toBe(
-      "12px",
-    );
-    expect((await refusedSave().getCSSProperty("color")).parsed.hex).toBe(
-      "#b3261e",
-    );
-    expect((await refusedSave().getCSSProperty("padding")).value).toBe(
-      "6px 16px",
-    );
+    await expect(form().$("aria/Save")).toBeDisabled();
+    await expect(form().$("button=Existing PGN…")).toBeEnabled();
+    await expect(form().$("button=New PGN…")).toBeEnabled();
+    await form().$("button=Cancel").click();
+    await expect(form()).not.toExist();
     await expect(dot(1)).toExist();
     expect(fileText()).toBe(readFileSync(fixture, "utf8"));
 
-    // The line goes with the next change of the game.
     await playMove("e7", "e5");
     await expect(refusedSave()).not.toExist();
   });
@@ -250,6 +240,7 @@ describe("the games of a file in tabs", () => {
     await browser.waitUntil(
       async () => (await notation()) === "1. f3 e5 2. g4 [Qh4#]",
     );
+    await showBoardTile("Comments");
     await commentField().setValue("Fool's mate");
     await board().click(await fromMiddleOfBoard("a5"));
 
@@ -262,10 +253,10 @@ describe("the games of a file in tabs", () => {
     expect(await tool("Save").isEnabled()).toBe(true);
     expect(await dot(2).getSize()).toEqual({ width: 6, height: 6 });
     expect((await dot(2).getCSSProperty("background-color")).parsed.hex).toBe(
-      "#444444",
+      "#79d7c1",
     );
     const fromDotToName: unknown = await browser.execute(`
-      const dot = document.querySelector('header [role="tab"][aria-selected="true"] span');
+      const dot = document.querySelector('header [role="tab"][data-board-tab][aria-selected="true"] span');
       const name = document.createRange();
       name.selectNodeContents(dot.nextSibling);
       return name.getBoundingClientRect().x - dot.getBoundingClientRect().right;
@@ -316,7 +307,7 @@ describe("the games of a file in tabs", () => {
     ]);
   });
 
-  it("adds a new game to the file of the page Files as its last game", async () => {
+  it("adds a new game to the file of the PGN files page as its last game", async () => {
     await tab(1).click();
     await expect(dot(1)).toExist();
 
@@ -342,6 +333,10 @@ describe("the games of a file in tabs", () => {
     await expect(tab(2)).toHaveAttribute("aria-selected", "true");
 
     await chooseBoardTool("Game", "Save as new game");
+    expect(fileText()).toBe(
+      `${firstGame}\n${secondGame("Epsilon")}\n${newGame}`,
+    );
+    await confirmSave();
 
     await browser.waitUntil(
       async () =>
@@ -380,6 +375,7 @@ describe("the games of a file in tabs", () => {
     expect(fileText()).toBe(changedOutside);
 
     await tool("Save as new game").click();
+    await confirmSave();
 
     await expect(refusedSave()).not.toExist();
     await expect(dot(3)).not.toExist();
@@ -460,7 +456,7 @@ describe("the games of a file in tabs", () => {
       document.querySelector("dialog:modal form button").click();
       return Promise.resolve().then(() => {
         if (document.querySelector("dialog:modal")) throw Error("Game data is still open");
-        document.querySelector('header [role="tablist"] > :nth-child(1) > [aria-label^="Close "]').click();
+        document.querySelector('header [role="tablist"] > :nth-child(1 of :has(> [data-board-tab])) > [aria-label^="Close "]').click();
       });
     `);
 
@@ -506,6 +502,7 @@ describe("the games of a file in tabs", () => {
     await browser.$("header").$("aria/New board").click();
     await expect(tab(3)).toHaveAttribute("aria-selected", "true");
     await playMove("e2", "e4");
+    await showBoardTile("Comments");
     await commentField().setValue("King's pawn");
 
     await browser.keys(["Control", "s"]);
@@ -537,8 +534,11 @@ describe("the games of a file in tabs", () => {
        }`,
       await saveAsNew,
     );
+    await expect(browser.$$("dialog:modal form")).toBeElementsArrayOfSize(1);
+    expect(readFileSync(path, "utf8")).toBe(newGame);
+    await confirmSave();
 
-    await showFilesPage();
+    await showFilesPage(path);
     await expect(rows()).toBeElementsArrayOfSize(2);
     expect(readFileSync(path, "utf8")).toBe(`${newGame}\n${newGame}`);
     await browser.saveScreenshot(`${screenshots}/save-as-new-double-click.png`);

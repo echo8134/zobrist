@@ -10,8 +10,8 @@ use clap::{Parser, Subcommand};
 use zobrist_core::game::Game;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
-    Database, GameColumn, GameQuery, ImportError, PgnGameRow, PgnReport, add_pgn_games, import_pgn,
-    problem_line, read_pgn_entries, replace_pgn_game,
+    Database, GameColumn, GameQuery, ImportError, PgnGameRow, PgnReport, add_pgn_games,
+    build_reference, import_pgn, problem_line, read_pgn_entries, replace_pgn_game,
 };
 
 /// A personal chess database.
@@ -129,6 +129,14 @@ enum DatabaseCommand {
         /// The database file to create.
         database: PathBuf,
     },
+    /// Build a reference from finished games. Skip identical copies and refuse conflicting records for a game URL.
+    Reference {
+        /// New database to create.
+        database: PathBuf,
+        /// Curated plain PGNs with `GameURL`, `Source`, `SourceURL`, `License` and `LicenseURL` per game.
+        #[arg(required = true)]
+        sources: Vec<PathBuf>,
+    },
     /// Write the games in a database as PGN.
     Export {
         /// The database file to read.
@@ -202,6 +210,18 @@ fn main() -> ExitCode {
                 exit_code(&database, list_database(&database, &query, page))
             }
             DatabaseCommand::Create { pgn, database } => exit_code(&pgn, create(&pgn, &database)),
+            DatabaseCommand::Reference { database, sources } => {
+                let result = build_reference(&sources, &database)
+                    .map_err(|error| Failure::Create(database.clone(), error))
+                    .and_then(|(games, duplicates)| {
+                        writeln!(
+                            io::stdout().lock(),
+                            "games: {games}\nduplicates: {duplicates}"
+                        )?;
+                        Ok(0)
+                    });
+                exit_code(&database, result)
+            }
             DatabaseCommand::Export { database } => exit_code(&database, export(&database)),
         },
     }

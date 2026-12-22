@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>White pawn</title>
+  <g fill="#fffdf5" stroke="#161c25" stroke-width="2.8" stroke-linejoin="round">
+    <path d="M25 29a10.5 10.5 0 1 1 14 0l1 5h-16z"/>
+    <path d="M26 34h12q0 10 7 15l1 2H18l1-2q7-5 7-15Z"/>
+    <rect x="22" y="30" width="20" height="6" rx="3"/>
+    <path d="M19 49h26l4 6v2H15v-2Z"/>
+  </g>
+  <g fill="none" stroke="#161c25" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M25 33h14M21 50h22"/>
+  </g>
+</svg>

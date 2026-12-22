@@ -14,6 +14,7 @@ const choices: readonly { piece: Promotion; name: string }[] = [
 
 type Props = {
   side: Side;
+  focused: boolean;
   targetSquare: string;
   bottomSide: Side;
   onChoose: (piece: Promotion) => void;
@@ -22,12 +23,14 @@ type Props = {
 
 export function PromotionChooser({
   side,
+  focused,
   targetSquare,
   bottomSide,
   onChoose,
   onCancel,
 }: Props) {
   useEffect(() => {
+    if (!focused) return;
     const cancelOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         onCancel();
@@ -35,7 +38,7 @@ export function PromotionChooser({
     };
     document.addEventListener("keydown", cancelOnEscape);
     return () => document.removeEventListener("keydown", cancelOnEscape);
-  }, [onCancel]);
+  }, [focused, onCancel]);
 
   const columnFromFileA = "abcdefgh".indexOf(targetSquare.charAt(0));
   const columnFromLeft =

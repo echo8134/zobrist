@@ -504,6 +504,68 @@ fn promotion_swaps_only_two_choices_among_first_move_variations() -> io::Result<
 }
 
 #[test]
+fn editing_another_branch_keeps_an_unaffected_choice_or_the_nearest_parent() -> io::Result<()> {
+    for (before, after) in [
+        (&[][..], &[][..]),
+        (&[0], &[0]),
+        (&[1], &[]),
+        (&[2], &[]),
+        (&[3], &[1]),
+    ] {
+        let mut editor = open(FIRST_MOVE_VARIATIONS)?;
+        editor.go_to(Place(before.to_vec())).unwrap();
+        let selected = editor.position().clone();
+        editor.delete_variation_at(&Place(vec![1])).unwrap();
+        assert_state(&editor, after, "1. e4 (1. Nf3) *\n")?;
+        if after.is_empty() {
+            assert_eq!(editor.position(), &Chess::default());
+        } else {
+            assert_eq!(editor.position(), &selected);
+        }
+        assert!(editor.undo());
+        assert_state(&editor, before, FIRST_MOVE_VARIATIONS)?;
+        assert_eq!(editor.position(), &selected);
+    }
+    let mut editor = open(NESTED_GAME)?;
+    editor.go_to(Place(vec![0, 1])).unwrap();
+    let parent = editor.position().clone();
+    editor.go_to(Place(vec![0, 1, 1])).unwrap();
+    editor.delete_rest_at(&Place(vec![0, 1])).unwrap();
+    assert_state(&editor, &[0, 1], "1. e4 e5 (1... c5) 2. Nf3 Nc6 *\n")?;
+    assert_eq!(editor.position(), &parent);
+    Ok(())
+}
+
+#[test]
+fn promotion_rebases_only_the_exchanged_branches_even_at_the_same_ply() -> io::Result<()> {
+    for (before, after) in [
+        (&[][..], &[][..]),
+        (&[0], &[1]),
+        (&[1], &[0]),
+        (&[2], &[2]),
+        (&[3], &[3]),
+    ] {
+        let mut editor = open(FIRST_MOVE_VARIATIONS)?;
+        editor.go_to(Place(before.to_vec())).unwrap();
+        let position = editor.position().clone();
+        editor.promote_at(&Place(vec![1])).unwrap();
+        assert_state(&editor, after, "1. d4 (1. e4) (1. c4) (1. Nf3) *\n")?;
+        assert_eq!(editor.position(), &position);
+    }
+    let mut editor = open(NESTED_GAME)?;
+    editor.go_to(Place(vec![0, 0, 0])).unwrap();
+    let position = editor.position().clone();
+    editor.promote_at(&Place(vec![0, 1, 1])).unwrap();
+    assert_state(
+        &editor,
+        &[0, 0, 0],
+        "1. e4 e5 (1... c5 2. Nc3 (2. Nf3)) 2. Nf3 Nc6 *\n",
+    )?;
+    assert_eq!(editor.position(), &position);
+    Ok(())
+}
+
+#[test]
 fn deleting_a_variation_returns_to_the_position_before_its_first_move() -> io::Result<()> {
     for (game, before, after, expected) in [
         (
@@ -616,6 +678,42 @@ fn a_sibling_at_the_depth_limit_keeps_its_place_during_promotion() -> io::Result
 }
 
 const ANNOTATION_GAME: &str = "1. e4 e5 (1... c5) 2. Nf3 *\n";
+
+#[test]
+fn ordinary_comments_stay_ordinary_and_a_literal_directive_is_escaped() -> io::Result<()> {
+    let original = "1. e4 {Plan} {[%other before] No change} 1... e5 (1... c5) 2. Nf3 *\n";
+    let mut editor = open(original)?;
+    assert_state(&editor, &[], original)?;
+    editor
+        .set_comment_before_at(&Place(vec![0]), "Start")
+        .unwrap();
+    editor
+        .set_comment_before_at(&Place(vec![0, 0]), "Reply")
+        .unwrap();
+    editor
+        .set_comment_before_at(&Place(vec![0, 0, 0]), "Continue")
+        .unwrap();
+    editor
+        .set_move_comment_at(&Place(vec![0, 0]), "[%zobrist before] Literal")
+        .unwrap();
+    let expected = "{Start} 1. e4 {Plan} {[%other before] No change} {[%zobrist before] Reply} 1... e5 {[%zobrist literal] [%zobrist before] Literal} (1... c5) {Continue} 2. Nf3 *\n";
+    assert_state(&editor, &[], expected)?;
+    let mut reopened = open(expected)?;
+    assert_eq!(reopened.game(), editor.game());
+    reopened
+        .set_comment_before_at(&Place(vec![0, 0]), "")
+        .unwrap();
+    let mut steps = reopened.game().steps();
+    assert_eq!(
+        steps.next().unwrap().node().comments_after(),
+        ["Plan", "[%other before] No change"]
+    );
+    assert_eq!(
+        steps.next().unwrap().node().comments_before(),
+        [] as [String; 0]
+    );
+    Ok(())
+}
 
 #[test]
 fn sets_replaces_and_removes_the_comment_at_a_place() -> io::Result<()> {

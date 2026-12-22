@@ -552,7 +552,7 @@ impl ProtectedChange {
                 // Read from the captured file so the list, range and surviving bytes describe one snapshot.
                 let mut snapshot = open_state(&capture.path)?;
                 read_header(&mut snapshot)?;
-                stage_without_game(&target, number, expected, snapshot, &staged.file)?;
+                stage_without_game(path, &target, number, expected, snapshot, &staged.file)?;
             }
             staged.file.sync_all()?;
             staged.publish_if(|| {

@@ -1,0 +1,98 @@
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::http::header;
+use axum::response::Html;
+use axum::routing::get;
+
+pub(super) fn routes(directory: &Path) -> io::Result<Router> {
+    // Register the files once so request paths are never used for file access.
+    let directory = directory.canonicalize()?;
+    let web = directory.join("web.html");
+    let index = if web.try_exists()? {
+        web
+    } else {
+        directory.join("index.html")
+    };
+    if !index.symlink_metadata()?.is_file() {
+        return Err(io::Error::other("Expected a regular web entry file."));
+    }
+    let html = Bytes::from(fs::read(index)?);
+    let index = get(move || async move { Html(html) });
+    let mut routes = Router::new()
+        .route("/", index.clone())
+        .route("/index.html", index);
+    let pieces = directory.join("pieces").join("cburnett");
+    if pieces.try_exists()? {
+        if pieces.canonicalize()? != pieces {
+            return Err(io::Error::other("Expected a local piece set."));
+        }
+        let license = pieces.join("LICENSE.txt");
+        if license.try_exists()? && license.symlink_metadata()?.is_file() {
+            let text = fs::read_to_string(license)?;
+            routes = routes.route(
+                "/pieces/cburnett/LICENSE.txt",
+                get(move || async move { text }),
+            );
+        }
+        for side in ['w', 'b'] {
+            for kind in ['K', 'Q', 'R', 'B', 'N', 'P'] {
+                let name = format!("{side}{kind}.svg");
+                let path = pieces.join(&name);
+                if path.try_exists()? && path.symlink_metadata()?.is_file() {
+                    let image = Bytes::from(fs::read(path)?);
+                    routes =
+                        routes.route(
+                            &format!("/pieces/cburnett/{name}"),
+                            get(move || async move {
+                                ([(header::CONTENT_TYPE, "image/svg+xml")], image)
+                            }),
+                        );
+                }
+            }
+        }
+    }
+    let assets = directory.join("assets");
+    if !assets.try_exists()? {
+        return Ok(routes);
+    }
+    if assets.canonicalize()? != assets {
+        return Err(io::Error::other("Expected a local assets directory."));
+    }
+    for entry in fs::read_dir(assets)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !entry.file_type()?.is_file()
+            || name.starts_with('.')
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        {
+            continue;
+        }
+        let content_type = match entry
+            .path()
+            .extension()
+            .and_then(|extension| extension.to_str())
+        {
+            Some("js") => "text/javascript",
+            Some("css") => "text/css",
+            Some("svg") => "image/svg+xml",
+            Some("png") => "image/png",
+            Some("webp") => "image/webp",
+            Some("woff2") => "font/woff2",
+            Some("txt") if name == "inter-license.txt" => "text/plain; charset=utf-8",
+            _ => continue,
+        };
+        let bytes = Bytes::from(fs::read(entry.path())?);
+        routes = routes.route(
+            &format!("/assets/{name}"),
+            get(move || async move { ([(header::CONTENT_TYPE, content_type)], bytes) }),
+        );
+    }
+    Ok(routes)
+}

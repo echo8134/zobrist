@@ -1,4 +1,5 @@
 .board {
+  container: chessboard / inline-size;
   position: relative;
   width: 100%;
   aspect-ratio: 1;
@@ -12,13 +13,112 @@
   isolation: isolate;
 }
 
-[data-board-palette="green"] .ground cg-board {
-  background-color: var(--board-green-light);
+.repertoireHint {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 2px var(--board-hint),
+    inset 0 0 10px 2px var(--board-hint-glow);
+}
+
+[data-board-palette="azure"] {
+  --light-square: var(--board-azure-light);
+  --dark-square: var(--board-azure-dark);
+  --last: var(--board-azure-last);
+  --selection: var(--board-azure-selection);
+  --target: var(--board-azure-target);
+  --label: var(--board-azure-label);
+}
+
+[data-board-palette="fjord"] {
+  --light-square: var(--board-fjord-light);
+  --dark-square: var(--board-fjord-dark);
+  --last: var(--board-fjord-last);
+  --selection: var(--board-fjord-selection);
+  --target: var(--board-fjord-target);
+  --label: var(--board-fjord-label);
+}
+
+:is([data-board-palette="azure"], [data-board-palette="fjord"]) .ground {
+  & :global(.last-move) {
+    background-color: var(--last);
+  }
+
+  & :global(.selected) {
+    background-color: var(--selection);
+  }
+
+  & :global(.move-dest) {
+    background: radial-gradient(var(--target) 21%, transparent 23%);
+  }
+
+  & :global(.oc.move-dest) {
+    background: radial-gradient(transparent 78%, var(--target) 80%);
+  }
+
+  & :global(.move-dest:is(:hover, .hover)) {
+    background: var(--selection);
+  }
+
+  & :global(.coord-light) {
+    color: var(--label);
+  }
+
+  & :global(.coord-dark) {
+    color: var(--player-stone-light);
+  }
+}
+
+[data-board-palette="brown"] {
+  --light-square: var(--board-brown-light);
+  --dark-square: var(--board-brown-dark);
+}
+
+[data-board-palette="green"] {
+  --light-square: var(--board-green-light);
+  --dark-square: var(--board-green-dark);
+}
+
+[data-board-palette="ocean"] {
+  --light-square: var(--board-ocean-light);
+  --dark-square: var(--board-ocean-dark);
+}
+
+[data-board-palette="slate"] {
+  --light-square: var(--board-slate-light);
+  --dark-square: var(--board-slate-dark);
+}
+
+[data-board-palette="jade"] {
+  --light-square: var(--board-jade-light);
+  --dark-square: var(--board-jade-dark);
+}
+
+[data-board-palette="walnut"] {
+  --light-square: var(--board-walnut-light);
+  --dark-square: var(--board-walnut-dark);
+}
+
+[data-board-palette="rose"] {
+  --light-square: var(--board-rose-light);
+  --dark-square: var(--board-rose-dark);
+}
+
+[data-board-palette="lavender"] {
+  --light-square: var(--board-lavender-light);
+  --dark-square: var(--board-lavender-dark);
+}
+
+.ground cg-board,
+.squares {
+  background-color: var(--light-square);
   background-image: conic-gradient(
-    var(--board-green-dark) 25%,
-    var(--board-green-light) 0 50%,
-    var(--board-green-dark) 0 75%,
-    var(--board-green-light) 0
+    var(--dark-square) 25%,
+    var(--light-square) 0 50%,
+    var(--dark-square) 0 75%,
+    var(--light-square) 0
   );
   background-size: 25% 25%;
 }
@@ -52,4 +152,18 @@
 .ground:global(.cg-wrap) :global(.files) > * {
   display: flex;
   align-items: flex-end;
+}
+
+@container chessboard (max-width: 460px) {
+  .ground {
+    --coordinate-size: var(--coordinate-compact-size);
+    --coordinate-padding: var(--coordinate-compact-padding);
+  }
+}
+
+@container chessboard (max-width: 344px) {
+  .ground {
+    --coordinate-size: 8px;
+    --coordinate-padding: 1px;
+  }
 }

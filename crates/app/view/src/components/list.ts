@@ -4,6 +4,7 @@ import { databases } from "./databases";
 import { engines } from "./engines";
 import { events } from "./events";
 import { files } from "./files";
+import { myGames } from "./mygames";
 import { notation } from "./notation";
 import { tablebase } from "./tablebase";
 import { user } from "./user";
@@ -18,13 +19,14 @@ export const components = [
   comments,
   tablebase,
   user,
+  myGames,
 ] as const satisfies readonly Component[];
 
 type Listed = (typeof components)[number];
-/** A component with a face beside the board. */
-export type BesideName = Extract<Listed, { beside: object }>["name"];
 /** A page of the frame, or the page of a component. */
 export type PageName =
   | "Home"
+  | "Opening repertoire"
+  | "Tactics"
   | "Settings"
   | Extract<Listed, { page: object }>["name"];

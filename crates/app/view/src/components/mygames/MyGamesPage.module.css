@@ -1,0 +1,154 @@
+/* The bar and the rows follow the Files toolbar and its collection rows. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  margin-top: var(--list-gap-above);
+  border-bottom: 1px solid var(--list-line-color);
+  font-size: 12px;
+  font-weight: 500;
+}
+.popup {
+  position: relative;
+}
+.trigger {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: var(--button-corner-radius);
+  background: transparent;
+  white-space: nowrap;
+  font: inherit;
+  color: var(--analysis-accent);
+  cursor: pointer;
+}
+.trigger svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: var(--icon-button-icon-stroke);
+}
+.trigger svg:last-child {
+  width: 12px;
+  height: 12px;
+}
+.trigger:hover,
+.trigger[aria-expanded="true"] {
+  background: var(--analysis-tint);
+}
+.popup [role="menu"] {
+  top: calc(100% + 3px);
+  min-width: 164px;
+  padding: 4px;
+  box-shadow: 0 6px 16px #0003;
+}
+.popup [role="menu"] button {
+  justify-content: start;
+  min-height: 27px;
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.content {
+  max-width: calc(2 * var(--user-content-width) + 60px);
+  font-size: 12.5px;
+}
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tab-strip-gap);
+  border-bottom: 1px solid var(--list-line-color);
+}
+.rows li:is(:hover, :focus-within) {
+  background: var(--analysis-tint);
+}
+.open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  min-width: 0;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--entry-corner-radius);
+  padding: 0 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.open:focus-visible {
+  outline: 1px solid var(--analysis-accent);
+  outline-offset: -1px;
+}
+.open svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--analysis-accent);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+.open span,
+.open small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.open small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--file-line-color);
+  font-size: var(--analysis-subtitle-size);
+  font-weight: var(--list-head-weight);
+}
+.empty {
+  margin: 12px 0;
+  color: var(--file-line-color);
+}
+.refusal {
+  color: var(--refusal-color);
+}
+
+.panel {
+  display: grid;
+  gap: var(--game-data-name-gap);
+  max-width: var(--user-content-width);
+  padding: 12px 0;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--list-line-color);
+}
+.panel h2,
+.panel p {
+  margin: 0;
+}
+.panel h2 {
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+.panel form {
+  display: grid;
+  gap: var(--game-data-name-gap);
+}
+.actions {
+  display: flex;
+  gap: var(--user-row-gap);
+  margin-top: var(--user-caption-gap);
+}
+.action {
+  composes: actionButton from global;
+}
+.action:disabled {
+  color: var(--dim-icon-button-color);
+  cursor: default;
+}

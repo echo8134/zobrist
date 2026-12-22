@@ -3,7 +3,7 @@
 use std::io;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -35,7 +35,7 @@ impl SaveHistory {
 /// A game that is open in the app.
 pub(super) struct OpenGame {
     pub(super) position: super::analysis::BoardPosition,
-    pub(super) analysis: Arc<Mutex<super::analysis::BoardAnalysis>>,
+    pub(super) analysis: Arc<super::analysis::BoardAnalysis>,
     pub(super) editor: GameEditor,
     pub(super) file: GameSource,
 }
@@ -44,12 +44,72 @@ pub(super) struct OpenGame {
 pub(super) enum GameSource {
     #[serde(rename = "deleted")]
     Deleted,
+    #[serde(skip)]
+    Copy(Box<OriginalGame>, Option<DatabaseSource>),
     // Existing board sessions store a file object or null in the origin field.
     #[serde(untagged)]
     Listed(Box<InFile>),
     #[default]
     #[serde(untagged)]
     New,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub(super) struct OriginalGame(#[serde(with = "super::session::game_pgn")] Game);
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub(super) struct DatabaseSource {
+    pub(super) path: PathBuf,
+    pub(super) resolved: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<[u64; 2]>,
+}
+
+impl DatabaseSource {
+    fn check_destination(&self, path: &Path, resolved: &Path) -> io::Result<()> {
+        if self.path == path
+            || self.resolved == resolved
+            || same_file::is_same_file(&self.resolved, resolved).map_err(|_| {
+                io::Error::other(
+                    "The source cannot be verified. Restore its location or save a PGN copy.",
+                )
+            })?
+        {
+            return Err(io::Error::other(
+                "Choose a different database to keep the source unchanged.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl GameSource {
+    pub(super) fn copy_of(game: &Game) -> Self {
+        Self::Copy(Box::new(OriginalGame(game.clone())), None)
+    }
+
+    pub(super) fn database_copy(
+        game: Game,
+        path: PathBuf,
+        resolved: PathBuf,
+        identity: [u64; 2],
+    ) -> Self {
+        Self::Copy(
+            Box::new(OriginalGame(game)),
+            Some(DatabaseSource {
+                path,
+                resolved,
+                identity: Some(identity),
+            }),
+        )
+    }
+
+    pub(super) fn database(&self) -> Option<&DatabaseSource> {
+        match self {
+            Self::Copy(_, path) => path.as_ref(),
+            Self::Deleted | Self::Listed(_) | Self::New => None,
+        }
+    }
 }
 
 /// Where an open game came from, with the game as that file holds it.
@@ -94,13 +154,16 @@ pub(super) struct SavedState {
 }
 
 impl SavedState {
-    /// Compares the game with the game as its file holds it. The picture gets this each time
-    /// anew, so it cannot say "saved" while the file holds another game.
+    /// Compare content with the last open or save, independent of navigation and undo history.
     pub(super) fn of(game: &Game, source: &GameSource) -> Self {
         match source {
             GameSource::Listed(file) => Self {
                 file: Some(GameFile::from(file.as_ref())),
                 unsaved: *game != file.held,
+            },
+            GameSource::Copy(original, _) => Self {
+                file: None,
+                unsaved: *game != original.0,
             },
             GameSource::Deleted => Self {
                 file: None,
@@ -388,11 +451,11 @@ pub enum SaveGameAnswer {
         /// The picture of the game, which names its file and its number there.
         picture: Box<GamePicture>,
     },
-    /// The PGN was saved but its earlier state could not be kept.
+    /// The game was written but history or directory synchronization failed.
     SavedWithWarning {
         /// The picture of the saved game.
         picture: Box<GamePicture>,
-        /// The reason history was unavailable.
+        /// A problem that must not trigger another write.
         warning: String,
     },
     /// Rust did not save the game.
@@ -448,6 +511,69 @@ fn write_in_place(
 ) -> Result<Option<String>, Refused> {
     replace_pgn_game(path, number, game, Some(held), history)
         .map_err(|error| Refused::writing(&error, Some(path)))
+}
+
+pub(super) fn append_database(
+    games: &Games,
+    game: usize,
+    path: PathBuf,
+    edit_revision: usize,
+    history: &SaveHistory,
+) -> FirstStep {
+    let Some(open) = games.open_games.get(&game) else {
+        return FirstStep::Answer(Box::new(Response::AppendDatabaseGame { answer: None }));
+    };
+    if open.editor.edit_revision() != edit_revision {
+        return FirstStep::Answer(Box::new(Response::AppendDatabaseGame {
+            answer: Some(SaveGameAnswer::Refusal {
+                reason: GameFileRefusal::CannotWrite,
+                system: Some("The game has changed. Check the game data and try again.".into()),
+            }),
+        }));
+    }
+    let history = history.clone();
+    let source = open.file.database().cloned();
+    let copy = open.editor.game().clone();
+    FirstStep::blocking_work(move || {
+        let written = (|| -> io::Result<(PathBuf, zobrist_store::AppendedGame)> {
+            let SaveHistory::Directory(directory) = history else {
+                return Err(io::Error::other("The database list is unavailable."));
+            };
+            super::database_collection::check_destination(&directory, &path)?;
+            let resolved = path.canonicalize()?;
+            if let Some(source) = &source {
+                source.check_destination(&path, &resolved)?;
+            }
+            let added = zobrist_store::append_database_game_excluding(
+                &path,
+                &copy,
+                source.and_then(|source| source.identity),
+            )?;
+            Ok((resolved, added))
+        })();
+        move |games: &mut Games| {
+            let answer = games.open_games.get_mut(&game).map(|open| match written {
+                Ok((resolved, added)) => {
+                    open.file = GameSource::database_copy(copy, path, resolved, added.file_identity);
+                    let picture = Box::new(open.picture());
+                    match added.sync_error {
+                        None => SaveGameAnswer::Saved { picture },
+                        Some(error) => SaveGameAnswer::SavedWithWarning {
+                            picture,
+                            warning: format!(
+                                "Game added. The system could not confirm the change on disk. Check the database before saving again. {error}"
+                            ),
+                        },
+                    }
+                }
+                Err(error) => SaveGameAnswer::Refusal {
+                    reason: GameFileRefusal::CannotWrite,
+                    system: Some(error.to_string()),
+                },
+            });
+            Response::AppendDatabaseGame { answer }
+        }
+    })
 }
 
 pub(super) fn save_as(

@@ -1,0 +1,13 @@
+{
+  "collections": [
+    {"id": "sample", "name": "Sample games", "path": "references/sample.zobrist"}
+  ],
+  "users": [
+    {
+      "id": "player",
+      "name": "Test player",
+      "codeSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "collections": ["sample"]
+    }
+  ]
+}

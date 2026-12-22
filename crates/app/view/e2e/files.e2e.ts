@@ -11,10 +11,21 @@ import {
   writeSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createZipArchiveSync, ZipEntry } from "node:zlib";
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool } from "./board";
-import { pick } from "./file-picker";
-import { exportOrigin, exportPaths, replyWithPlayerGames } from "./game-export";
+import { visitPage } from "./desktop-session";
+import { openFile, pick } from "./file-picker";
+import {
+  exportOrigin,
+  exportPaths,
+  replyWith,
+  replyWithPlayerGames,
+} from "./game-export";
+import { documentTab, filesAction, showFiles } from "./library";
+import { nativeKey } from "./native-key";
+import { nativeClick } from "./native-pointer";
+import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -30,14 +41,20 @@ const cleanRows = [
   ["2", "Gamma", "Delta", "0-1", "2024.01.01", "Example"],
 ];
 
-const main = () => browser.$("main");
+const main = () => browser.$("main:not([hidden])");
 const heading = () => main().$("h1");
 const selection = () => main().$('section[aria-label="Selection"]');
 const pathLine = (path: string) => selection().$(`p=${path}`);
 const count = (text: string) => selection().$(`span=${text}`);
 const button = (name: string) => main().$(`button=${name}`);
-const line = () => main().$('[role="status"]');
-const list = () => main().$("table");
+const line = () =>
+  main().$(
+    'section:is([aria-label="Selection"],[aria-label="Collection"]) [role="status"]',
+  );
+const list = () => main().$('table[aria-label="PGN games"]');
+
+const collection = () => main().$('section[aria-label="Collection"]');
+const entry = (path: string) => collection().$(`button[title="${path}"]`);
 const headCells = () => list().$$("thead th");
 const rows = () => list().$$("tbody tr");
 async function cellTexts() {
@@ -48,10 +65,26 @@ async function cellTexts() {
   return texts;
 }
 const lineColor = async () => (await line().getCSSProperty("color")).parsed.hex;
-const tabs = () => browser.$$('header [role="tab"]');
+const tabs = () => browser.$$('header [role="tab"][data-board-tab]');
+const searchGames = () => selection().$("aria/Search games");
+
+async function selectOption(label: string, value: string) {
+  // The native select popup lives outside the web view.
+  await browser.execute(
+    `const select = arguments[0];
+     select.value = arguments[1];
+     select.dispatchEvent(new Event("change", { bubbles: true }));`,
+    await main().$(`select[aria-label="${label}"]`).getElement(),
+    value,
+  );
+}
 
 async function open(path: string) {
   await pick("File", path);
+  await expect(documentTab(browser, path)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 }
 
 /**
@@ -75,7 +108,42 @@ async function openHeldBack(path: string) {
   };
 }
 
-describe("the page Files", () => {
+async function submitAndWait(
+  type: "OpenGameLink" | "OpenPgnText",
+  submit: string,
+  whileOpening: () => Promise<void>,
+) {
+  await browser.execute(
+    `
+      const [type] = arguments;
+      const original = window.fetch;
+      const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+      delete window.releaseGame;
+      window.fetch = async function(input, options) {
+        if (String(input) === endpoint && typeof options?.body === "string" &&
+            JSON.parse(options.body).request.type === type) {
+          window.fetch = original;
+          const response = await original.call(window, input, options);
+          await new Promise(resolve => { window.releaseGame = resolve; });
+          return response;
+        }
+        return original.call(window, input, options);
+      };
+    `,
+    type,
+  );
+  await button(submit).click();
+  await browser.waitUntil(() =>
+    browser.execute<boolean, []>("return !!window.releaseGame"),
+  );
+  try {
+    await whileOpening();
+  } finally {
+    await browser.execute("window.releaseGame()");
+  }
+}
+
+describe("the PGN files page", () => {
   before(async () => {
     // Before each command the service asks a second plugin which window has the focus, and
     // the app does not carry that plugin. A window that the test chose itself turns that off.
@@ -84,34 +152,111 @@ describe("the page Files", () => {
     mkdirSync(work, { recursive: true });
   });
 
-  it("offers Open and New PGN and has no selected file", async () => {
+  it("offers one file picker with folder and new PGN actions and has no selected file", async () => {
     await browser.$("nav").$("aria/Files").click();
 
     await expect(heading()).toHaveText("Files");
+    const toolbar = main().$('[role="toolbar"][aria-label="Files"]');
+    expect(await toolbar.getSize("height")).toBe(34);
+    const open = toolbar.$("button=Open");
+    const create = toolbar.$("button=New");
+    expect(await open.getSize("height")).toBe(26);
+    expect(await create.getSize("height")).toBe(26);
     expect(
-      await main()
-        .$$("button")
-        .map((each) => each.getText()),
-    ).toEqual(["Open", "New PGN…"]);
+      (await create.getLocation("x")) -
+        (await open.getLocation("x")) -
+        (await open.getSize("width")),
+    ).toBe(2);
+    await expect(
+      toolbar.$('[aria-haspopup="menu"]:nth-child(1)'),
+    ).toBeDisplayed();
+    await expect(button("Open file…")).not.toExist();
+    await open.click();
+    await expect(button("Open file…")).toBeEnabled();
+    await expect(button("Open folder…")).toBeEnabled();
+    await expect(button("Open PGN…")).not.toExist();
+    await create.click();
+    await expect(button("New PGN…")).toBeEnabled();
+    await expect(button("New database…")).toBeEnabled();
+    await create.click();
+    const filter = toolbar.$("button*=All files");
+    await filter.click();
+    await toolbar
+      .$('[role="menuitemcheckbox"][aria-label="Favorites"]')
+      .click();
+    await expect(main().$("p=No favorites yet.")).toBeDisplayed();
+    await toolbar.$("button*=Favorites").click();
+    await toolbar
+      .$('[role="menuitemcheckbox"][aria-label="All files"]')
+      .click();
     await expect(line()).not.toExist();
     await expect(list()).not.toExist();
-    const open = button("Open");
-    const create = button("New PGN…");
-    expect(await open.getSize("height")).toBe(28);
-    expect(await create.getSize("height")).toBe(28);
-    const headingBottom =
-      (await heading().getLocation("y")) + (await heading().getSize("height"));
-    expect((await open.getLocation("y")) - headingBottom).toBeCloseTo(16);
-    const openRight =
-      (await open.getLocation("x")) + (await open.getSize("width"));
-    expect((await create.getLocation("x")) - openRight).toBe(8);
-
-    await open.click();
-    await expect(button("PGN file…")).toBeDisplayed();
-    await expect(button("Folder…")).toBeDisplayed();
-    await open.click();
+    await pick("File", null);
+    await expect(heading()).toHaveText("Files");
     expect(await pick("New", null)).toBeNull();
     await expect(list()).not.toExist();
+  });
+
+  it("explains database downloads beside the library folder and returns focus", async () => {
+    await visitPage(work, "Files", async (app) => {
+      const shown = () => app.$("main:not([hidden])");
+      const toolbar = shown().$('[role="toolbar"][aria-label="Files"]');
+      const folder = toolbar.$("aria/Open library folder");
+      const download = toolbar.$("aria/Download databases");
+      const dialog = toolbar.$("dialog");
+      for (const width of [1280, 420]) {
+        await app.setWindowSize(width, 720);
+        await expect(download).toBeDisplayed();
+        expect(await download.getSize("height")).toBe(26);
+        expect(
+          (await download.getLocation("x")) -
+            (await folder.getLocation("x")) -
+            (await folder.getSize("width")),
+        ).toBe(2);
+        expect(await download.getLocation("y")).toBe(
+          await folder.getLocation("y"),
+        );
+      }
+
+      await nativeClick(app, download);
+      await expect(dialog.$("h2")).toHaveText("Download databases");
+      await expect(dialog.$("p")).toHaveText(
+        "Database downloads are coming soon. You'll be able to save a database to your local library.",
+      );
+      expect((await dialog.getCSSProperty("background-color")).parsed.hex).toBe(
+        "#1e2225",
+      );
+      await nativeClick(app, dialog.$("button=Close"));
+      await expect(dialog).not.toBeDisplayed();
+      await expect(download).toBeFocused();
+
+      nativeKey("enter");
+      await expect(dialog).toBeDisplayed();
+      nativeKey("escape");
+      await expect(dialog).not.toBeDisplayed();
+      await expect(download).toBeFocused();
+
+      await app.setWindowSize(508, 720);
+      await toolbar.$("button*=All files").click();
+      await toolbar
+        .$('[role="menuitemcheckbox"][aria-label="Databases"]')
+        .click();
+      const filter = toolbar.$("button*=Databases");
+      const search = toolbar.$('button[aria-label="Search files"]');
+      await expect(filter).toBeDisplayed();
+      expect(
+        (await filter.getLocation("x")) -
+          (await search.getLocation("x")) -
+          (await search.getSize("width")),
+      ).toBe(2);
+      await nativeClick(app, search);
+      await expect(toolbar.$('input[aria-label="Search files"]')).toBeFocused();
+      nativeKey("escape");
+
+      await app.$("nav").$("aria/Engines").click();
+      await expect(shown().$("h1")).toHaveText("Engines");
+      await expect(shown().$("aria/Download databases")).not.toExist();
+    });
   });
 
   it("lists a player's downloaded games in the order they were added", async () => {
@@ -188,7 +333,7 @@ describe("the page Files", () => {
     ]);
 
     download();
-    await button("study.pgn").click();
+    await button("Refresh").click();
     await expect(rows()).toBeElementsArrayOfSize(5);
     expect(await cellTexts()).toEqual([
       ...contents,
@@ -206,29 +351,36 @@ describe("the page Files", () => {
     copyFileSync(clean, repertoire);
     writeFileSync(`${folder}/Notes.txt`, "Match notes");
     await pick("Folder", folder);
-    const tournaments = button("Tournaments");
-    await expect(tournaments).toHaveAttribute("aria-current", "true");
-    await expect(tournaments).toHaveAttribute("aria-expanded", "true");
+    await expect(documentTab(browser, folder)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(heading()).toHaveText("Tournaments");
     await expect(button("Club.pgn")).toBeDisplayed();
     await expect(button("Notes.txt")).not.toExist();
     expect(await pick("New", null)).toBe(folder);
-    await expect(tournaments).toHaveAttribute("aria-current", "true");
+    await expect(documentTab(browser, folder)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(button("Club.pgn")).toBeDisplayed();
     await expect(list()).not.toExist();
     await open(repertoire);
-    await expect(selection().$("h2")).toHaveText("Repertoire.pgn");
+    await expect(selection().$("h1")).toHaveText("Repertoire.pgn");
     await expect(pathLine(repertoire)).toBeDisplayed();
     await pick("File", null);
-    await expect(button("Repertoire.pgn")).toHaveAttribute(
-      "aria-current",
+    await expect(heading()).toHaveText("Files");
+    await documentTab(browser, repertoire).click();
+    await expect(documentTab(browser, repertoire)).toHaveAttribute(
+      "aria-selected",
       "true",
     );
     expect(await cellTexts()).toEqual(cleanRows);
 
     await browser.refresh();
     await browser.$("nav").$("aria/Files").click();
-    await expect(button("Repertoire.pgn")).toBeDisplayed();
-    await tournaments.click();
+    await expect(entry(repertoire)).toBeDisplayed();
+    await entry(folder).click();
     await expect(button("Club.pgn")).toBeDisplayed();
     await button("Club.pgn").click();
     await expect(pathLine(tournament)).toBeDisplayed();
@@ -247,19 +399,33 @@ describe("the page Files", () => {
     mkdirSync(folder);
     const path = `${folder}/test.pgn`;
     const files = () => browser.$("nav").$("aria/Files").click();
-    const tool = (name: string) => browser.$("main aside").$(`aria/${name}`);
+    const tool = (name: string) => tile("Notation").$(`aria/${name}`);
     const form = () => browser.$("dialog:modal form");
     await files();
-    await expect(button("New PGN…")).toBeDisplayed();
+    await expect(button("New")).toBeDisplayed();
     await pick("Folder", folder);
-    await expect(button("Weekend")).toHaveAttribute("aria-current", "true");
-    expect(await pick("New", `${folder}/test`)).toBe(folder);
-    await expect(main().$$("button=test.pgn")).toBeElementsArrayOfSize(1);
-    await expect(main().$(`button[title="${folder}"] + ul button`)).toHaveText(
-      "test.pgn",
+    await expect(documentTab(browser, folder)).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
-    await expect(button("test.pgn")).toHaveAttribute("aria-current", "true");
-    await expect(selection().$("h2")).toHaveText("test.pgn");
+    expect(await pick("New", `${folder}/test`)).toBe(folder);
+    await expect(documentTab(browser, path)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await documentTab(browser, folder).click();
+    await expect(selection().$$("button=test.pgn")).toBeElementsArrayOfSize(1);
+    await files();
+    await expect(
+      collection().$$(`button[title="${path}"]`),
+    ).toBeElementsArrayOfSize(1);
+    await expect(
+      collection().$(
+        `li:has(> div > button[title="${folder}"]) ul button[title="${path}"]`,
+      ),
+    ).toBeDisplayed();
+    await documentTab(browser, path).click();
+    await expect(selection().$("h1")).toHaveText("test.pgn");
     await expect(pathLine(path)).toBeDisplayed();
     await expect(count("0 games")).toBeDisplayed();
     await expect(list()).toBeDisplayed();
@@ -273,25 +439,30 @@ describe("the page Files", () => {
     await form().$("button=Close").click();
     await tool("Save").click();
     await form().$("aria/Save").click();
-    await expect(browser.$('header [role="tab"] span:empty')).not.toExist();
-    await files();
+    await expect(
+      browser.$('header [role="tab"][data-board-tab] span:empty'),
+    ).not.toExist();
+    await documentTab(browser, path).click();
     await expect(count("1 game")).toBeDisplayed();
     expect(await cellTexts()).toEqual([["1", "Alpha", "?", "*", "?", "?"]]);
     expect(readFileSync(path, "utf8")).toBe('[White "Alpha"]\n\n*\n');
 
     await rows()[0]?.click();
     await expect(tabs()).toBeElementsArrayOfSize(1);
-    await expect(browser.$('header [role="tab"]')).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(
+      browser.$('header [role="tab"][data-board-tab]'),
+    ).toHaveAttribute("aria-selected", "true");
     await chooseBoardTool("Game", "Edit game data…");
     await form().$("aria/Black").setValue("Beta");
     await browser.keys(["Control", "s"]);
-    await expect(browser.$('header [role="tab"]')).toHaveText("Alpha - Beta");
-    await expect(browser.$('header [role="tab"] span:empty')).not.toExist();
+    await expect(browser.$('header [role="tab"][data-board-tab]')).toHaveText(
+      "Alpha - Beta",
+    );
+    await expect(
+      browser.$('header [role="tab"][data-board-tab] span:empty'),
+    ).not.toExist();
     await form().$("button=Close").click();
-    await files();
+    await documentTab(browser, path).click();
     await expect(count("1 game")).toBeDisplayed();
     await expect(list().$("td=Beta")).toBeDisplayed();
     expect(await cellTexts()).toEqual([["1", "Alpha", "Beta", "*", "?", "?"]]);
@@ -316,26 +487,186 @@ describe("the page Files", () => {
     expect(await cellTexts()).toEqual(cleanRows);
     await expect(line()).not.toExist();
 
-    // The collection and the gap beside it take 264 px of the page.
-    expect(await list().getSize("width")).toBe(1280 - 208 - 32 - 40 - 240 - 24);
+    expect(await list().getSize("width")).toBe(1280 - 208 - 32 - 40);
     expect(await headCells().map((cell) => cell.getSize("width"))).toEqual([
       48,
-      expect.closeTo(512 / 3, 0),
-      expect.closeTo(512 / 3, 0),
+      expect.closeTo(776 / 3, 0),
+      expect.closeTo(776 / 3, 0),
       72,
       104,
-      expect.closeTo(512 / 3, 0),
+      expect.closeTo(776 / 3, 0),
     ]);
     expect(await rows().map((row) => row.getSize("height"))).toEqual([28, 28]);
     const pathBottom =
       (await pathLine(clean).getLocation("y")) +
       (await pathLine(clean).getSize("height"));
-    expect((await list().getLocation("y")) - pathBottom).toBeCloseTo(16);
+    expect((await searchGames().getLocation("y")) - pathBottom).toBeCloseTo(16);
+    expect((await list().getLocation("y")) - pathBottom).toBeCloseTo(52);
+  });
+
+  it("finds and opens the original game after sorting and filtering, then resumes the same list", async () => {
+    const path = `${work}/search.pgn`;
+    copyFileSync(clean, path);
+    await open(path);
+    await expect(pathLine(path)).toBeDisplayed();
+    const white = list().$("button=White");
+    await white.click();
+    await expect(list().$('th[aria-sort="ascending"]')).toHaveText("White");
+    await white.click();
+    await expect(list().$('th[aria-sort="descending"]')).toHaveText("White");
+    expect(await cellTexts()).toEqual([cleanRows[1], cleanRows[0]]);
+    await searchGames().setValue("EXAMPLE 2024");
+    await selectOption("Filter by result", "0-1");
+    await expect(count("1 match")).toBeDisplayed();
+    expect(await cellTexts()).toEqual([cleanRows[1]]);
+    await list().$("aria/Delete game 2").click();
+    await expect(browser.$("dialog:modal h2")).toHaveText(
+      `Delete game 2 (Gamma - Delta) from ${path}?`,
+    );
+    await browser.$("dialog:modal").$("button=Cancel").click();
+    await searchGames().click();
+    await browser.keys("Enter");
+    await expect(browser.$('header [aria-selected="true"]')).toHaveText(
+      "Gamma - Delta",
+    );
+    await documentTab(browser, path).click();
+    await expect(searchGames()).toHaveValue("EXAMPLE 2024");
+    expect(await cellTexts()).toEqual([cleanRows[1]]);
+    await searchGames().setValue("Alpha");
+    await expect(
+      selection().$("p=No games match these filters."),
+    ).toBeDisplayed();
+    await button("Clear filters").click();
+    expect(await cellTexts()).toEqual([cleanRows[1], cleanRows[0]]);
+    await list().$("aria/Number").click();
+    expect(await cellTexts()).toEqual(cleanRows);
+    await browser.$("header").$("aria/Close Gamma - Delta").click();
+    expect(readFileSync(path)).toEqual(readFileSync(clean));
+  });
+
+  it("finds new files after refresh and sorts the visible children by name", async () => {
+    const folder = `${work}/Autumn`;
+    mkdirSync(folder);
+    copyFileSync(clean, `${folder}/Round-10.pgn`);
+    await pick("Folder", folder);
+    await expect(documentTab(browser, folder)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(selection()).toBeDisplayed();
+    await expect(pathLine(folder)).toBeDisplayed();
+    const contents = selection().$('[aria-label="Folder contents"]');
+    await expect(contents.$$("button")).toBeElementsArrayOfSize(1);
+    copyFileSync(clean, `${folder}/Round-2.pgn`);
+    await button("Refresh").click();
+    await expect(contents.$$("button")).toBeElementsArrayOfSize(2);
+    await selectOption("Sort collection", "descending");
+    expect(await contents.$$("button").map((entry) => entry.getText())).toEqual(
+      ["Round-10.pgn", "Round-2.pgn"],
+    );
+    await main().$("aria/Search collection").setValue("ROUND-2");
+    expect(await contents.$$("button").map((entry) => entry.getText())).toEqual(
+      ["Round-2.pgn"],
+    );
+    await browser.$("nav").$("aria/Files").click();
+    await main().$('button[aria-label="Search files"]').click();
+    const search = main().$('input[aria-label="Search files"]');
+    await expect(search).toBeFocused();
+    await search.setValue("ROUND-2");
+    expect(
+      await collection()
+        .$$("ul button[title] > span:first-of-type")
+        .map((entry) => entry.getText()),
+    ).toEqual(["Autumn", "Round-2.pgn"]);
+    await search.clearValue();
+    await documentTab(browser, folder).click();
+    await expect(selection().$("aria/Search collection")).toHaveValue(
+      "ROUND-2",
+    );
+    await contents.$("button=Round-2.pgn").click();
+    await expect(pathLine(`${folder}/Round-2.pgn`)).toBeDisplayed();
+    expect(await cellTexts()).toEqual(cleanRows);
+  });
+
+  it("keeps a sorted PGN in front while opening two games in background tabs", async () => {
+    const path = `${work}/background.pgn`;
+    copyFileSync(clean, path);
+    await open(path);
+    await expect(rows()).toBeElementsArrayOfSize(2);
+    await list().$("aria/Number").click();
+    expect(await cellTexts()).toEqual([cleanRows[1], cleanRows[0]]);
+    await browser.execute(
+      'arguments[0].dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 1 }));',
+      await list().$("aria/Open game 2").getElement(),
+    );
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await expect(tabs()[0]).toHaveText("Gamma - Delta");
+    await expect(documentTab(browser, path)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await browser.execute(
+      'arguments[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));',
+      await list().$("aria/Open game 1").getElement(),
+    );
+    await browser
+      .$('[role="menu"][aria-label="Game actions"]')
+      .$("button=Open in background tab")
+      .click();
+    await expect(tabs()).toBeElementsArrayOfSize(2);
+    await expect(tabs()[1]).toHaveText("Alpha - Beta");
+    await expect(documentTab(browser, path)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await cellTexts()).toEqual([cleanRows[1], cleanRows[0]]);
+    await documentTab(browser, clean).click();
+    expect(await cellTexts()).toEqual(cleanRows);
+    await documentTab(browser, path).click();
+    expect(await cellTexts()).toEqual([cleanRows[1], cleanRows[0]]);
+    await browser.$("header").$("aria/Close Gamma - Delta").click();
+    await browser.$("header").$("aria/Close Alpha - Beta").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
+    expect(readFileSync(path)).toEqual(readFileSync(clean));
+  });
+
+  it("pages through a large PGN and searches beyond the current page", async () => {
+    const path = `${work}/season.pgn`;
+    writeFileSync(
+      path,
+      Array.from(
+        { length: 101 },
+        (_, index) => `[White "Player ${index + 1}"]\n\n1. e4 *\n\n`,
+      ).join(""),
+    );
+    await open(path);
+    await expect(pathLine(path)).toBeDisplayed();
+    await expect(count("1–100 of 101")).toBeDisplayed();
+    await expect(rows()).toBeElementsArrayOfSize(100);
+    await selection().$("aria/Next page").click();
+    await expect(count("101–101 of 101")).toBeDisplayed();
+    await documentTab(browser, clean).click();
+    await expect(rows()).toBeElementsArrayOfSize(2);
+    await documentTab(browser, path).click();
+    await expect(count("101–101 of 101")).toBeDisplayed();
+    expect(await cellTexts()).toEqual([
+      ["101", "Player 101", "?", "*", "?", "?"],
+    ]);
+    await searchGames().setValue("Player 49");
+    await expect(count("1 match")).toBeDisplayed();
+    expect(await cellTexts()).toEqual([
+      ["49", "Player 49", "?", "*", "?", "?"],
+    ]);
+    await button("Clear filters").click();
+    await expect(count("1–100 of 101")).toBeDisplayed();
   });
 
   it("lists the games of a file selected in a folder", async () => {
     await pick("Folder", fixtures);
-    await expect(button("fixtures")).toHaveAttribute("aria-expanded", "true");
+    await expect(documentTab(browser, fixtures)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await button("damaged.pgn").click();
 
     await expect(rows()).toBeElementsArrayOfSize(3);
@@ -345,14 +676,15 @@ describe("the page Files", () => {
       ["3", "Epsilon", "Zeta", "0-1", "?", "Example"],
     ]);
     await expect(line()).toHaveText("1 game has a problem.");
-    expect(await lineColor()).toBe("#6b6b6b");
+    expect(await lineColor()).toBe("#adbbc3");
     const path = pathLine(`${fixtures}/damaged.pgn`);
     const rowBottom =
       (await path.getLocation("y")) + (await path.getSize("height"));
     const lineTop = await line().getLocation("y");
     expect(lineTop - rowBottom).toBeCloseTo(8);
     const lineBottom = lineTop + (await line().getSize("height"));
-    expect((await list().getLocation("y")) - lineBottom).toBeCloseTo(16);
+    expect((await searchGames().getLocation("y")) - lineBottom).toBeCloseTo(16);
+    expect((await list().getLocation("y")) - lineBottom).toBeCloseTo(52);
   });
 
   it("says why a file cannot be opened and shows no list", async () => {
@@ -365,15 +697,20 @@ describe("the page Files", () => {
     await expect(line()).toHaveText(
       "This file cannot be opened. No such file or directory (os error 2)",
     );
-    expect(await lineColor()).toBe("#b3261e");
+    expect(await lineColor()).toBe("#ff9b90");
     await expect(list()).not.toExist();
   });
 
   it("creates an empty file and never replaces a file", async () => {
     const created = `${work}/new.pgn`;
     await pick("New", created);
+    await expect(documentTab(browser, created)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(selection()).toBeDisplayed();
 
-    await expect(selection().$("h2")).toHaveText("new.pgn");
+    await expect(selection().$("h1")).toHaveText("new.pgn");
     await expect(pathLine(created)).toBeDisplayed();
     await expect(count("0 games")).toBeDisplayed();
     await expect(list()).toBeDisplayed();
@@ -384,7 +721,7 @@ describe("the page Files", () => {
     await pick("New", created);
 
     await expect(line()).toHaveText("This file exists already.");
-    expect(await lineColor()).toBe("#b3261e");
+    expect(await lineColor()).toBe("#ff9b90");
     expect(readFileSync(created, "utf8")).toBe("1. e4 *\n");
   });
 
@@ -400,10 +737,10 @@ describe("the page Files", () => {
     const slow = `${work}/slow.pgn`;
     const letRustAnswer = await openHeldBack(slow);
     try {
-      await browser.$("nav").$("aria/Home").click();
-      await expect(heading()).toHaveText("Home");
-      await browser.$("nav").$("aria/Files").click();
-      await expect(heading()).toHaveText("Files");
+      await browser.$("nav").$("aria/Engines").click();
+      await expect(heading()).toHaveText("Engines");
+      await documentTab(browser, slow).click();
+      await expect(heading()).toHaveText("slow.pgn");
     } finally {
       letRustAnswer();
     }
@@ -423,8 +760,84 @@ describe("the page Files", () => {
       letRustAnswer();
     }
 
-    await browser.$("nav").$("aria/Files").click();
+    await documentTab(browser, `${work}/held.pgn`).click();
     await expect(rows()).toBeElementsArrayOfSize(1);
+    await browser.$("header").$("aria/Close New game").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
+  });
+
+  it("opens a late Lichess game behind the selected file and keeps the link", async () => {
+    await open(clean);
+    await showFiles(browser);
+    await replyWith(
+      200,
+      '[White "Aster"]\n[Black "Birch"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1\n',
+    );
+    const link = "https://lichess.org/Ab12Cd34";
+    await filesAction(browser, "Open", "Open Lichess link…");
+    await main().$("aria/Lichess game link").setValue(link);
+    await submitAndWait("OpenGameLink", "Open game link", async () => {
+      await documentTab(browser, clean).click();
+      await expect(pathLine(clean)).toBeDisplayed();
+    });
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await expect(documentTab(browser, clean)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await showFiles(browser);
+    await expect(main().$("aria/Lichess game link")).toHaveValue(link);
+    await main().$("aria/Close panel").click();
+    await browser.$("header").$("aria/Close Aster - Birch").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
+  });
+
+  it("keeps the ZIP choice and the submitted PGN draft when its board opens", async () => {
+    const path = `${work}/training.zip`;
+    writeFileSync(
+      path,
+      Buffer.concat([
+        ...createZipArchiveSync([
+          ZipEntry.createSync("One.pgn", Buffer.from("1. e4 *")),
+          ZipEntry.createSync("Two.pgn", Buffer.from("1. d4 *")),
+        ]),
+      ]),
+    );
+    await showFiles(browser);
+    await filesAction(browser, "Open", "Paste PGN…");
+    const text = "1. e4 c5 *";
+    await main().$("aria/PGN text").setValue(text);
+    const choice = () => main().$('input[value="Two.pgn"]');
+    await submitAndWait("OpenPgnText", "Open as new game", async () => {
+      await openFile(browser, { kind: "Zip", path });
+      await choice().click();
+    });
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await expect(choice()).toBeSelected();
+    await main().$("form:has(fieldset)").$("button=Cancel").click();
+    await expect(main().$("aria/PGN text")).toHaveValue(text);
+    await button("Cancel").click();
+    await browser.$("header").$("aria/Close New game").click();
+    await expect(tabs()).toBeElementsArrayOfSize(0);
+  });
+
+  it("keeps search focused after returning to Files before a pasted game opens", async () => {
+    await open(clean);
+    await showFiles(browser);
+    await filesAction(browser, "Open", "Paste PGN…");
+    await main().$("aria/PGN text").setValue("1. d4 d5 *");
+    const search = () => main().$('input[aria-label="Search files"]');
+    await submitAndWait("OpenPgnText", "Open as new game", async () => {
+      await documentTab(browser, clean).click();
+      await expect(pathLine(clean)).toBeDisplayed();
+      await showFiles(browser);
+      await main().$('button[aria-label="Search files"]').click();
+      await expect(search()).toBeFocused();
+    });
+    await expect(tabs()).toBeElementsArrayOfSize(1);
+    await expect(search()).toBeFocused();
+    await expect(main().$("aria/PGN text")).toHaveValue("1. d4 d5 *");
+    await button("Cancel").click();
     await browser.$("header").$("aria/Close New game").click();
     await expect(tabs()).toBeElementsArrayOfSize(0);
   });
@@ -433,30 +846,30 @@ describe("the page Files", () => {
     await open(clean);
     await expect(rows()).toBeElementsArrayOfSize(2);
 
-    await browser.$("nav").$("aria/Home").click();
-    await expect(heading()).toHaveText("Home");
+    await browser.$("nav").$("aria/Engines").click();
+    await expect(heading()).toHaveText("Engines");
     await browser.$("header").$("aria/New board").click();
-    await expect(browser.$('header [role="tab"]')).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(
+      browser.$('header [role="tab"][data-board-tab]'),
+    ).toHaveAttribute("aria-selected", "true");
     await expect(heading()).not.toExist();
-    await browser.$("nav").$("aria/Files").click();
+    await documentTab(browser, clean).click();
 
-    await expect(heading()).toHaveText("Files");
+    await expect(heading()).toHaveText("clean.pgn");
     await expect(pathLine(clean)).toBeDisplayed();
     expect(await cellTexts()).toEqual(cleanRows);
   });
 
-  it("clears the collection error after the list is restored and Files is reopened", async () => {
+  it("clears the collection error after restoring the list and reopening PGN files", async () => {
     const files = () => browser.$("nav").$("aria/Files").click();
-    const home = () => browser.$("nav").$("aria/Home").click();
+    const engines = () => browser.$("nav").$("aria/Engines").click();
     const { ZOBRIST_TEST_DATA: data } = process.env;
-    const collection = `${data}/io.github.echo8134.zobrist/files.json`;
+    const collection = `${data}/io.github.echo8134.zobrist.nightly/files.json`;
     await files();
     await open(clean);
     await expect(pathLine(clean)).toBeDisplayed();
-    await home();
+    await expect(rows()).toBeElementsArrayOfSize(2);
+    await engines();
     const original = readFileSync(collection);
     try {
       writeFileSync(collection, "[[");
@@ -468,7 +881,7 @@ describe("the page Files", () => {
       writeFileSync(collection, original);
     }
 
-    await home();
+    await engines();
     await files();
     await expect(heading()).toHaveText("Files");
     await expect(line()).not.toExist();

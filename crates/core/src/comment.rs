@@ -1,6 +1,24 @@
 //! Recorded evaluations and clocks in PGN move comments.
 
+use std::borrow::Cow;
+
 use crate::shapes::Shapes;
+
+pub(crate) const BEFORE: &str = "[%zobrist before] ";
+pub(crate) const LITERAL: &str = "[%zobrist literal] ";
+
+/// Comments between two uninterrupted moves otherwise all attach to the earlier move.
+/// PGN and the database use the same event order and leave clear placements unmarked.
+#[must_use]
+pub fn movetext(text: &str, needs_before_marker: bool) -> Cow<'_, str> {
+    if needs_before_marker && !text.is_empty() {
+        Cow::Owned(format!("{BEFORE}{text}"))
+    } else if text.starts_with(BEFORE) || text.starts_with(LITERAL) {
+        Cow::Owned(format!("{LITERAL}{text}"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
 
 /// The evaluation and clock collected from the comments after one move.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -12,26 +30,59 @@ pub struct MoveReadings {
 }
 
 impl MoveReadings {
+    /// The notation shows only nonempty text. Keep its PGN slot for individual edits.
+    pub fn visible_comments<'a>(
+        &'a mut self,
+        comments: &'a [String],
+    ) -> impl Iterator<Item = (usize, String)> + 'a {
+        comments.iter().enumerate().filter_map(|(slot, comment)| {
+            let text = self.read_comment(comment);
+            (!text.is_empty()).then_some((slot, text))
+        })
+    }
+
     /// Collects each first valid reading and returns the text to show in the notation.
     /// Unknown and malformed commands stay in the text.
     #[must_use]
     pub fn read_comment(&mut self, comment: &str) -> String {
         let mut shapes = Shapes::default();
-        without_commands(comment, |command| {
-            match command.split_once(' ') {
-                Some(("eval", value)) => {
-                    self.evaluation
-                        .get_or_insert(read_evaluation(value.trim())?);
-                }
-                Some(("clk", value)) => {
-                    let time = read_clock(value.trim())?;
-                    self.clock.get_or_insert_with(|| time.to_owned());
-                }
-                _ => return shapes.read_command(command),
-            }
-            Some(())
-        })
+        without_commands(comment, |command| self.read_command(command, &mut shapes))
     }
+
+    fn read_command(&mut self, command: &str, shapes: &mut Shapes) -> Option<()> {
+        match command.split_once(' ') {
+            Some(("eval", value)) => {
+                self.evaluation
+                    .get_or_insert(read_evaluation(value.trim())?);
+            }
+            Some(("clk", value)) => {
+                let time = read_clock(value.trim())?;
+                self.clock.get_or_insert_with(|| time.to_owned());
+            }
+            _ => return shapes.read_command(command),
+        }
+        Some(())
+    }
+}
+
+// Save the exact hidden commands, including evaluation depth and fractional clock time.
+pub(crate) fn with_recorded_commands(text: &str, comments: &[String]) -> String {
+    let mut result = text.to_owned();
+    for comment in comments {
+        let mut readings = MoveReadings::default();
+        let mut shapes = Shapes::default();
+        without_commands(comment, |command| {
+            readings.read_command(command, &mut shapes)?;
+            if !result.is_empty() {
+                result.push(' ');
+            }
+            result.push_str("[%");
+            result.push_str(command);
+            result.push(']');
+            Some(())
+        });
+    }
+    result
 }
 
 fn digits(text: &str) -> bool {

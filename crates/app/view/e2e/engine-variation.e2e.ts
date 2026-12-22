@@ -10,7 +10,7 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { showBoardPane } from "./board";
+import { showBoardTile } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
 
@@ -59,7 +59,13 @@ describe("an engine line in the notation", () => {
       chmodSync(program, 0o700);
       writeFileSync(file, original);
       await openEngines(work, async (session) => {
-        const tool = (name: string) => session.$("main").$(`aria/${name}`);
+        // An aria/ lookup under main walks every element of the page, and this test looks up dozens.
+        const tool = (name: string) =>
+          session.$(`main:not([hidden]) button[aria-label="${name}"]`);
+        const move = (text: string) =>
+          session
+            .$('main:not([hidden]) section[aria-label="Notation"] ol')
+            .$(`button=${text}`);
         const row = (rank = 2) =>
           session.$(
             `section[aria-label="Engine analysis"] li:nth-child(${rank})`,
@@ -85,26 +91,32 @@ describe("an engine line in the notation", () => {
         const release = () =>
           session.execute("return window.releaseAddition()");
         await pick("Engine", program, session);
-        await expect(session.$("main li").$("span=Default")).toBeDisplayed();
+        await expect(
+          session.$("main:not([hidden]) li").$("span=Default"),
+        ).toBeDisplayed();
         await session.$("nav").$("aria/Files").click();
         await pick("File", file, session);
-        await session.$("main table tbody tr").click();
-        await showBoardPane("Engines", session);
+        await session.$("main:not([hidden]) table tbody tr").click();
+        await showBoardTile("Engine", session);
         await expect(row().$("span")).toHaveText(sicilian);
         await holdClick(1);
         expect(await release()).toBe("Present");
+        await expect(row(1).$('[role="status"]')).toHaveText(
+          "Already in notation.",
+        );
         await expect(tool("Save")).not.toBeEnabled();
         await expect(tool("Undo")).not.toBeEnabled();
         expect(await exportGame()).toBe(original);
         await insert();
-        await expect(tool("c5")).toBeDisplayed();
+        await expect(move("c5")).toBeDisplayed();
         await expect(tool("Save")).toBeEnabled();
-        await expect(session.$("header [role=tab]")).toHaveAttribute(
-          "aria-label",
-          expect.stringContaining("not saved"),
-        );
         await expect(
-          session.$$("main aside button[aria-current=true]"),
+          session.$("header [role=tab][data-board-tab]"),
+        ).toHaveAttribute("aria-label", expect.stringContaining("not saved"));
+        await expect(
+          session.$$(
+            "main section[aria-label=Notation] button[aria-current=true]",
+          ),
         ).toBeElementsArrayOfSize(0);
         expect(await exportGame()).toBe(added);
         const image = await session.saveScreenshot(
@@ -115,6 +127,9 @@ describe("an engine line in the notation", () => {
         ]);
         await holdClick();
         expect(await release()).toBe("Present");
+        await expect(row().$('[role="status"]')).toHaveText(
+          "Already in notation.",
+        );
         expect(await exportGame()).toBe(added);
         await tool("Undo").click();
         await expect(tool("Save")).not.toBeEnabled();
@@ -143,9 +158,13 @@ describe("an engine line in the notation", () => {
         await tool("Start engine").click();
         await expect(row().$("span")).toHaveText(sicilian);
         expect(await release()).toBe("Refused");
+        await expect(
+          session.$('section[aria-label="Engine analysis"] > [role="status"]'),
+        ).toHaveText("Variation no longer available.");
+        await expect(row().$('[role="status"]')).not.toExist();
         await holdClick();
-        await tool("e4").click();
-        await expect(tool("e4")).toHaveAttribute("aria-current", "true");
+        await move("e4").click();
+        await expect(move("e4")).toHaveAttribute("aria-current", "true");
         await session.keys("ArrowLeft");
         await expect(row().$("span")).toHaveText(sicilian);
         expect(await release()).toBe("Refused");

@@ -42,20 +42,45 @@ const KEPT_BYTES: usize = 4 * SUPPORTED_TAG_LINE_LENGTH;
 /// has been handed out. Damage inside the PGN text never ends the reading. The reader buffers
 /// on its own, so pass a `File` directly.
 pub fn read_games<R: Read>(source: R, each: impl FnMut(Entry)) -> io::Result<()> {
-    read_entries(source, each, true)
+    read_entries(source, each, Input::File)
+}
+
+/// Reads entries like [`read_games`], but requires a final main-line result marker
+/// and stops on malformed tag or comment syntax. Check each entry for move errors.
+pub fn read_complete_games(source: impl Read, each: impl FnMut(Entry)) -> io::Result<()> {
+    read_entries(source, each, Input::Complete)
 }
 
 /// Reads a framed PGN export. A damaged tag or comment returns an error even when an
 /// earlier unsupported variant move already supplied the entry's first problem.
 pub fn read_export_record(source: &[u8], each: impl FnMut(Entry)) -> io::Result<()> {
-    read_entries(source, each, false)
+    read_entries(source, each, Input::Export)
 }
 
-fn read_entries(
-    source: impl Read,
-    each: impl FnMut(Entry),
-    recover_damage: bool,
-) -> io::Result<()> {
+/// Whether one analysis can be saved without joining two games or accepting a partial game.
+#[must_use]
+pub fn is_single_game(source: &[u8]) -> bool {
+    let mut entries = 0;
+    let mut clean = true;
+    let result = read_entries(
+        source,
+        |entry| {
+            entries += 1;
+            clean &= matches!(entry, Entry::Game { problem: None, .. });
+        },
+        Input::Complete,
+    );
+    result.is_ok() && entries == 1 && clean
+}
+
+#[derive(Clone, Copy)]
+enum Input {
+    File,
+    Export,
+    Complete,
+}
+
+fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io::Result<()> {
     let trail = RefCell::new(Trail::default());
     let mut reader = Reader::build(WithoutByteOrderMarks::new(source, &trail))
         .set_supported_tag_line_length(SUPPORTED_TAG_LINE_LENGTH)
@@ -78,12 +103,24 @@ fn read_entries(
         collector.begin(trail.borrow().start_at(start)?);
         let end = |reader| trail.borrow().end_before(place(reader));
         match reader.read_game(&mut collector) {
-            Ok(Some(())) => collector.finish(Some(end(&reader)?)),
+            Ok(Some(())) => {
+                if matches!(input, Input::Complete)
+                    && (collector.result.is_none() || collector.invalid_ending)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "expected one complete game with a final result on the main line",
+                    ));
+                }
+                collector.finish(Some(end(&reader)?));
+            }
             Ok(None) => {
                 collector.finish_game_left_open(end(&reader)?);
                 return Ok(());
             }
-            Err(error) if recover_damage && is_damage(&error) => collector.recover(end(&reader)?),
+            Err(error) if matches!(input, Input::File) && is_damage(&error) => {
+                collector.recover(end(&reader)?);
+            }
             Err(error) => return Err(error),
         }
     }
@@ -141,7 +178,7 @@ pub fn write_game(game: &Game, mut output: impl Write) -> io::Result<()> {
 
     match game.main_line() {
         MainLine::Empty { comments } => {
-            write_comments(comments, &mut output, "", " ")?;
+            write_comments(comments, &mut output, "", " ", false)?;
         }
         MainLine::Moves(_) => {
             write_line(game.steps(), &mut output)?;
@@ -177,29 +214,31 @@ pub(super) fn escaped_tag_value(name: &str, value: &str) -> io::Result<String> {
 
 fn write_line(steps: Steps<'_>, output: &mut impl Write) -> io::Result<()> {
     let mut number_black = true;
+    let mut uninterrupted = false;
     for (index, step) in steps.enumerate() {
         if index > 0 {
             output.write_all(b" ")?;
         }
         let node = step.node();
-        write_comments(node.comments_before(), output, "", " ")?;
+        write_comments(node.comments_before(), output, "", " ", uninterrupted)?;
         let position = step.position_before();
         if position.turn() == Color::White {
             write!(output, "{}. ", position.fullmoves())?;
-        } else if number_black {
+        } else if number_black || !node.comments_before().is_empty() {
             write!(output, "{}... ", position.fullmoves())?;
         }
         write!(output, "{}", step.notation())?;
         for AnnotationSymbol(number) in node.annotation_symbols() {
             write!(output, " ${number}")?;
         }
-        write_comments(node.comments_after(), output, " ", "")?;
+        write_comments(node.comments_after(), output, " ", "", false)?;
         for variation in step.variations() {
             output.write_all(b" (")?;
             write_line(variation, output)?;
             output.write_all(b")")?;
         }
-        number_black = !node.variations().is_empty()
+        uninterrupted = node.variations().is_empty();
+        number_black = !uninterrupted
             || !node.comments_after().is_empty()
             || !node.annotation_symbols().is_empty();
     }
@@ -211,9 +250,11 @@ fn write_comments(
     output: &mut impl Write,
     before: &str,
     after: &str,
+    needs_before_marker: bool,
 ) -> io::Result<()> {
     for comment in comments {
-        validate_comment(comment)
+        let comment = crate::comment::movetext(comment, needs_before_marker);
+        validate_comment(&comment)
             .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))?;
         write!(output, "{before}{{{comment}}}{after}")?;
     }
@@ -351,6 +392,7 @@ struct Collector<F> {
     phase: Phase,
     problem: Option<Problem>,
     result: Option<Outcome>,
+    invalid_ending: bool,
     comment: Vec<u8>,
     start: Start,
 }
@@ -383,6 +425,7 @@ impl<F: FnMut(Entry)> Collector<F> {
             phase: Phase::default(),
             problem: None,
             result: None,
+            invalid_ending: false,
             comment: Vec::new(),
             start: Start::Unset,
         }
@@ -527,6 +570,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn san(&mut self, _movetext: &mut (), san_plus: SanPlus) -> ControlFlow<()> {
+        self.invalid_ending |= self.result.is_some();
         let Some(builder) = self.unfrozen_builder() else {
             return ControlFlow::Continue(());
         };
@@ -565,12 +609,13 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
         let text = decode_utf8_or_latin1(&self.comment).trim().to_owned();
         self.comment.clear();
         if let Some(builder) = self.unfrozen_builder() {
-            builder.comment(text);
+            builder.movetext_comment(text);
         }
         ControlFlow::Continue(())
     }
 
     fn begin_variation(&mut self, _movetext: &mut ()) -> ControlFlow<(), Skip> {
+        self.invalid_ending |= self.result.is_some();
         let Some(builder) = self.unfrozen_builder() else {
             return ControlFlow::Continue(Skip(true));
         };
@@ -586,13 +631,18 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn end_variation(&mut self, _movetext: &mut ()) -> ControlFlow<()> {
-        if let Some(builder) = self.unfrozen_builder() {
-            builder.end_variation();
+        if let Phase::Moves(builder) = &mut self.phase {
+            self.invalid_ending |= !builder.in_variation();
+            if self.problem.is_none() {
+                builder.end_variation();
+            }
         }
         ControlFlow::Continue(())
     }
 
     fn outcome(&mut self, _movetext: &mut (), outcome: Outcome) -> ControlFlow<()> {
+        self.invalid_ending |= self.result.is_some()
+            || matches!(&self.phase, Phase::Moves(builder) if builder.in_variation());
         self.result = Some(outcome);
         ControlFlow::Continue(())
     }

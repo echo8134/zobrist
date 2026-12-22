@@ -1,0 +1,95 @@
+import type { NotationMove } from "../../generated/NotationMove";
+
+export type NotationView = {
+  training: boolean;
+  folded: boolean;
+  expanded?: { revision: number; places: ReadonlySet<string> };
+};
+
+// A tab switch unmounts the face. Keep the display choice with its tile.
+export const notationViews = new WeakMap<object, NotationView>();
+
+export function annotationShortcut(
+  event: Pick<
+    KeyboardEvent,
+    | "key"
+    | "shiftKey"
+    | "altKey"
+    | "ctrlKey"
+    | "metaKey"
+    | "isComposing"
+    | "repeat"
+  >,
+): "before" | "after" | "!" | "?" | undefined {
+  if (
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.isComposing ||
+    event.repeat
+  )
+    return;
+  if (event.key.toLowerCase() === "c")
+    return event.shiftKey ? "before" : "after";
+  if (event.key === "!" || event.key === "?") return event.key;
+  return undefined;
+}
+
+export function currentMove(
+  line: readonly NotationMove[],
+  place: string,
+): NotationMove | undefined {
+  for (const move of line) {
+    if (move.place.join() === place) return move;
+    for (const branch of move.variations) {
+      const current = currentMove(branch, place);
+      if (current) return current;
+    }
+  }
+  return undefined;
+}
+
+export function trainingLine(
+  moves: readonly NotationMove[],
+  place: readonly number[],
+  reveal: boolean,
+) {
+  const path = reveal ? [...place, 0] : place;
+  const visible: NotationMove[] = [];
+  function visit(line: readonly NotationMove[]) {
+    for (const move of line) {
+      if (move.place.length > path.length) return;
+      if (!move.place.every((choice, index) => choice === path[index])) {
+        // A variation replaces this move, including a variation on a first move.
+        for (const branch of move.variations) visit(branch);
+        return;
+      }
+      visible.push({
+        ...move,
+        commentsBefore: [],
+        commentsAfter: [],
+        symbols: [],
+        variations: [],
+      });
+    }
+  }
+  visit(moves);
+  return visible;
+}
+
+export function containsSelection(
+  line: readonly NotationMove[],
+  current: string,
+  editing: string | undefined,
+): boolean {
+  return line.some((move) => {
+    const place = move.place.join();
+    return (
+      place === current ||
+      place === editing ||
+      move.variations.some((branch) =>
+        containsSelection(branch, current, editing),
+      )
+    );
+  });
+}

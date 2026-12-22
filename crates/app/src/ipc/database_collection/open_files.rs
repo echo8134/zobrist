@@ -1,0 +1,270 @@
+//! Short-lived handles to verified, immutable native collections.
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+use zobrist_store::{Database, OpenError, PositionComparison};
+
+use super::database_error;
+
+// Compare usually needs a small number of active sources. Never keep a handle per
+// registered collection, and never hold the whole cache locked during file I/O.
+const CAPACITY: usize = 4;
+const REVERIFY: Duration = Duration::from_mins(15);
+
+#[derive(PartialEq, Eq)]
+struct Revision {
+    length: u64,
+    modified: SystemTime,
+    created: Option<SystemTime>,
+    tail: Vec<u8>,
+    #[cfg(windows)]
+    identity: same_file::Handle,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl Revision {
+    fn read(path: &Path) -> io::Result<(Self, File)> {
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            // Permit renaming and replacement, but never mix indexed data with in-place writes.
+            const READ_AND_DELETE: u32 = 1 | 4;
+            options.share_mode(READ_AND_DELETE);
+        }
+        let mut file = options.open(path)?;
+        #[cfg(windows)]
+        let identity = same_file::Handle::from_file(file.try_clone()?)?;
+        let metadata = file.metadata()?;
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt;
+            (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            )
+        };
+        // Include the end of the file, where native collections carry their checksums.
+        // This distinguishes replacements even on a volume with coarse timestamps.
+        let length = metadata.len();
+        let start = length.saturating_sub(256);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = vec![0; usize::try_from(length - start).map_err(io::Error::other)?];
+        file.read_exact(&mut tail)?;
+        Ok((
+            Self {
+                length,
+                modified: metadata.modified()?,
+                created: metadata.created().ok(),
+                tail,
+                #[cfg(any(unix, windows))]
+                identity,
+            },
+            file,
+        ))
+    }
+}
+
+struct Verified {
+    revision: Revision,
+    opened: Instant,
+    database: Database,
+}
+
+#[derive(Default)]
+struct Slot {
+    file: Mutex<Option<Verified>>,
+}
+
+static OPEN: Mutex<VecDeque<(PathBuf, Arc<Slot>)>> = Mutex::new(VecDeque::new());
+
+fn slot(path: &Path) -> Arc<Slot> {
+    let mut files = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let slot = files
+        .iter()
+        .position(|(key, _)| key == path)
+        .and_then(|index| files.remove(index))
+        .map_or_else(|| Arc::new(Slot::default()), |(_, slot)| slot);
+    files.push_front((path.to_owned(), Arc::clone(&slot)));
+    let expired = (files.len() > CAPACITY).then(|| files.pop_back());
+    drop(files);
+    drop(expired);
+    slot
+}
+
+pub(super) fn open(path: &Path, rank: usize) -> io::Result<Database> {
+    Ok(verified_source(path, rank)?.0)
+}
+
+fn verified_source(path: &Path, rank: usize) -> io::Result<(Database, Revision)> {
+    // Overflow sources must not evict the same four hot indexes on every comparison.
+    let slot = if rank < CAPACITY {
+        slot(path)
+    } else {
+        Arc::new(Slot::default())
+    };
+    let mut file = slot.file.lock().unwrap_or_else(PoisonError::into_inner);
+    let (revision, reader) =
+        Revision::read(path).map_err(|error| io::Error::new(error.kind(), "File unavailable"))?;
+    if let Some(verified) = &*file
+        && verified.opened.elapsed() < REVERIFY
+        && revision == verified.revision
+    {
+        return Ok((verified.database.clone(), revision));
+    }
+    *file = None;
+    let database = Database::from_file(reader).map_err(database_error)?;
+    let (current, _) = Revision::read(path)?;
+    if current != revision {
+        return Err(io::Error::other(
+            "The collection changed while it was being opened. Please retry.",
+        ));
+    }
+    *file = Some(Verified {
+        revision,
+        opened: Instant::now(),
+        database: database.clone(),
+    });
+    Ok((database, current))
+}
+
+pub(in crate::ipc) fn with_position_source(
+    path: &Path,
+    scan: impl FnOnce(Database) -> Result<PositionComparison, OpenError>,
+) -> io::Result<PositionComparison> {
+    super::file_name(path)?;
+    let (database, revision) = verified_source(path, 0)?;
+    let matches = scan(database).map_err(database_error)?;
+    if Revision::read(path).is_ok_and(|(current, _)| current == revision) {
+        Ok(matches)
+    } else {
+        Err(io::Error::other(
+            "The collection changed during the search. Please retry.",
+        ))
+    }
+}
+
+pub(super) fn forget(path: &Path) {
+    OPEN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|(key, _)| key != path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, fs, process};
+    use zobrist_store::DatabaseWriter;
+
+    #[cfg(windows)]
+    #[test]
+    fn cached_game_bytes_cannot_be_overwritten_while_in_use() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("zobrist-protect-{}", process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("games.zobrist");
+        DatabaseWriter::create(&path)?.finish()?;
+        let reader = open(&path, 0)?;
+        forget(&path);
+        assert!(File::options().write(true).open(&path).is_err());
+        drop(reader);
+        drop(File::options().write(true).open(&path)?);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn large_comparisons_reuse_the_full_cache_budget() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("zobrist-many-{}", process::id()));
+        fs::create_dir(&root)?;
+        let paths = (0..=CAPACITY)
+            .map(|index| root.join(format!("{index}.zobrist")))
+            .collect::<Vec<_>>();
+        for path in &paths {
+            DatabaseWriter::create(path)?.finish()?;
+        }
+        let cached = || {
+            OPEN.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|(key, _)| paths.contains(key))
+                .map(|(_, slot)| Arc::clone(slot))
+                .collect::<Vec<_>>()
+        };
+        let _first = super::super::open_comparison(&paths)?;
+        let before = cached();
+        let _second = super::super::open_comparison(&paths)?;
+        let shared = cached()
+            .iter()
+            .filter(|item| before.iter().any(|old| Arc::ptr_eq(item, old)))
+            .count();
+        assert_eq!(shared, CAPACITY);
+        for path in &paths {
+            forget(path);
+        }
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn refuses_matches_when_the_collection_is_replaced_during_search() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("zobrist-scan-{}", process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("games.zobrist");
+        let pgn = root.join("games.pgn");
+        fs::write(&pgn, "[Event \"Original\"]\n\n1. e4 *\n")?;
+        zobrist_store::import_pgn(&pgn, &path, |_| Ok(())).unwrap();
+        let other = root.join("other.zobrist");
+        DatabaseWriter::create(&other)?.finish()?;
+        let result = with_position_source(&path, |database| {
+            Database::compare_position_by_source(
+                &[database],
+                &shakmaty::Chess::new(),
+                None,
+                None,
+                std::num::NonZeroUsize::MIN,
+                |_| {
+                    fs::rename(&other, &path).unwrap();
+                    None
+                },
+            )
+        });
+        forget(&path);
+        fs::remove_dir_all(root)?;
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "The collection changed during the search. Please retry."
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn refreshes_after_replacement_and_refuses_a_missing_or_damaged_source() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("zobrist-open-cache-{}", process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("games.zobrist");
+        DatabaseWriter::create(&path)?.finish()?;
+        let prior = open(&path, 0)?;
+        assert_eq!(prior.game_count(), 0);
+        assert_eq!(open(&path, 0)?.game_count(), 0);
+        fs::rename(&path, root.join("old.zobrist"))?;
+        assert!(open(&path, 0).is_err());
+        fs::write(&path, b"not a collection")?;
+        assert!(open(&path, 0).is_err());
+        fs::remove_file(&path)?;
+        let pgn = root.join("sample.pgn");
+        fs::write(&pgn, "[Event \"New\"]\n\n1. e4 *\n")?;
+        zobrist_store::import_pgn(&pgn, &path, |_| Ok(()))
+            .map_err(|e| io::Error::other(format!("{e:?}")))?;
+        assert_eq!(open(&path, 0)?.game_count(), 1);
+        assert_eq!(prior.game_count(), 0);
+        forget(&path);
+        drop(prior);
+        fs::remove_dir_all(root)
+    }
+}
