@@ -300,3 +300,47 @@ fn analysis_applies_only_valid_overrides_before_ready_and_keeps_multipv_on_the_b
     );
     fs::remove_dir_all(directory)
 }
+
+#[cfg(unix)]
+#[test]
+fn dropping_the_engine_lets_a_briefly_busy_program_read_quit() -> io::Result<()> {
+    let starting = SCRIPT_START
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (directory, program) = fixture("busy")?;
+    let script = fs::read_to_string(&program)?;
+    let first_line = "echo 'info depth 1 score cp 10 pv e2e4'";
+    assert_eq!(script.matches(first_line).count(), 1);
+    let busy = script.replace(first_line, &format!("{first_line}; sleep 0.25"));
+    fs::write(&program, busy)?;
+    let engine = Engine::start(
+        &program,
+        1,
+        Position {
+            command: "position startpos".into(),
+            chess960: false,
+        },
+        LineCount::try_from(1).unwrap(),
+    )?;
+    drop(starting);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while engine.snapshot().unwrap().lines.is_empty() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(engine);
+    let commands = fs::read_to_string(directory.join("engine.commands"))?;
+    fs::remove_dir_all(directory)?;
+    assert_eq!(
+        commands.lines().collect::<Vec<_>>(),
+        [
+            "uci",
+            "setoption name MultiPV value 1",
+            "isready",
+            "position startpos",
+            "go infinite",
+            "quit",
+        ]
+    );
+    Ok(())
+}
