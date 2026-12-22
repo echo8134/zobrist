@@ -101,13 +101,38 @@ async function expectPanelTools() {
   expect(await notation().isDisplayed()).toBe(false);
 }
 
-async function copyFrom(name: string) {
+const copyStatus = "main:not([hidden]) output";
+
+async function focusEditEntry(name: string) {
   const button = await boardMenuEntry("Edit", name);
   await expect(button).toBeEnabled();
   await browser.execute("arguments[0].focus()", button);
   await expect(button).toBeFocused();
-  nativeKey("enter");
-  return browser.$("main output");
+}
+
+// The confirmation disappears by itself, so the page keeps it for a slow driver.
+async function copyFrom(name: "Copy FEN" | "Copy PGN") {
+  await focusEditEntry(name);
+  await browser.execute(`
+    const output = document.querySelector("${copyStatus}");
+    window.copyConfirmation = "";
+    window.copyObserver = new MutationObserver(() => {
+      if (!window.copyConfirmation && output.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+        window.copyConfirmation = output.innerText;
+    });
+    window.copyObserver.observe(output, { characterData: true, childList: true, subtree: true });
+  `);
+  try {
+    nativeKey("enter");
+    return await browser.waitUntil(
+      () => browser.execute<string, []>("return window.copyConfirmation"),
+      { timeoutMsg: `The window did not confirm ${name}` },
+    );
+  } finally {
+    await browser.execute(
+      "window.copyObserver.disconnect(); delete window.copyObserver; delete window.copyConfirmation;",
+    );
+  }
 }
 
 async function pasteInto(name: string) {
@@ -144,7 +169,7 @@ async function pasteText(name: string, text: string) {
   await expect(named(name)).toHaveValue(text);
 }
 
-describe("recorded evaluation and clock in a PGN file", () => {
+describe("recorded evaluation and move times in a PGN file", () => {
   let directory: string;
   const readings = () =>
     browser.$$(
@@ -160,7 +185,7 @@ describe("recorded evaluation and clock in a PGN file", () => {
     writeFileSync(
       file,
       [
-        '[White "Alex"]\n[Black "Robin"]\n\n1. e4 {Centre. [%eval 0.34,18] [%clk 0:04:59]} e5 {[%clk 0:04:56]} (1... c5 {[%eval -0.25]}) 2. Nf3 *',
+        '[White "Alex"]\n[Black "Robin"]\n\n1. e4 {Centre. [%eval 0.34,18] [%clk 0:04:59]} e5 {[%clk 0:04:56] [%emt 0:00:04]} (1... c5 {[%eval -0.25]}) 2. Nf3 *',
         '[White "Mate"]\n\n1. f3 e5 2. g4 {[%eval #-1]} Qh4# *',
         '[White "Plan"]\n\n1. d4 {Plan. [%clk later]} *\n',
       ].join("\n\n"),
@@ -173,12 +198,16 @@ describe("recorded evaluation and clock in a PGN file", () => {
   });
   after(() => rmSync(directory, { recursive: true, force: true }));
 
+  async function expectReadings(expected: string[]) {
+    await expect(readings()).toBeElementsArrayOfSize(expected.length);
+    expect(await readings().map((entry) => entry.getText())).toEqual(expected);
+  }
+
   async function selectMove(move: string, expected: string[]) {
     const button = notation().$(`button=${move}`);
     await button.click();
     await expect(button).toHaveAttribute("aria-current", "true");
-    await expect(readings()).toBeElementsArrayOfSize(expected.length);
-    expect(await readings().map((entry) => entry.getText())).toEqual(expected);
+    await expectReadings(expected);
     await expect(selectedTab().$("span:empty")).not.toExist();
   }
 
@@ -198,21 +227,66 @@ describe("recorded evaluation and clock in a PGN file", () => {
       1280, 800,
     ]);
 
-    await selectMove("e5", ["Black clock 0:04:56"]);
+    await selectMove("e5", ["Black clock 0:04:56", "Black spent 0:00:04"]);
     await selectMove("c5", ["Evaluation -0.25"]);
     await selectMove("Nf3", []);
     await browser.keys("Home");
     await expect(notation().$("button[aria-current]")).not.toExist();
     await expect(readings()).toBeElementsArrayOfSize(0);
+    await expect(named("Edit move times")).not.toExist();
 
-    const copy = await copyFrom("Copy PGN");
-    await expect(copy).toHaveText("Copied PGN");
+    expect(await copyFrom("Copy PGN")).toBe("Copied PGN");
     await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue(
       expect.stringContaining("1. e4 {Centre. [%eval 0.34,18] [%clk 0:04:59]}"),
     );
     await named("Cancel").click();
+  });
+
+  it("edits both times together on a variation and leaves the main line intact", async () => {
+    const dialog = () => browser.$('dialog[aria-label="Move times"]');
+    const clock = () => dialog().$("aria/Remaining time");
+    const elapsed = () => dialog().$("aria/Time spent");
+
+    await selectMove("c5", ["Evaluation -0.25"]);
+    await named("Edit move times").click();
+    await expect(clock()).toHaveValue("");
+    await expect(elapsed()).toHaveValue("");
+    await clock().setValue("0:04:55");
+    await elapsed().setValue("0:60:00");
+    await dialog().$("button=Save").click();
+    await expect(dialog().$("[role=alert]")).toBeDisplayed();
+    await expect(clock()).toHaveValue("0:04:55");
+    await elapsed().setValue("0:00:05.50");
+    await expect(elapsed()).toBeFocused();
+    nativeKey("enter");
+    await expect(dialog()).not.toExist();
+    await expectReadings([
+      "Evaluation -0.25",
+      "Black clock 0:04:55",
+      "Black spent 0:00:05.50",
+    ]);
+
+    await named("Edit move times").click();
+    await expect(elapsed()).toHaveValue("0:00:05.50");
+    await clock().clearValue();
+    await dialog().$("button=Save").click();
+    await expectReadings(["Evaluation -0.25", "Black spent 0:00:05.50"]);
+    await browser.keys(["Control", "z"]);
+    await expectReadings([
+      "Evaluation -0.25",
+      "Black clock 0:04:55",
+      "Black spent 0:00:05.50",
+    ]);
+    await browser.keys(["Control", "z"]);
+    await expectReadings(["Evaluation -0.25"]);
+    await selectMove("e5", ["Black clock 0:04:56", "Black spent 0:00:04"]);
+    await named("Edit move times").click();
+    await elapsed().clearValue();
+    nativeKey("escape");
+    await expect(dialog()).not.toExist();
+    await expectReadings(["Black clock 0:04:56", "Black spent 0:00:04"]);
   });
 
   it("shows a recorded mate and leaves an unreadable clock in the notation", async () => {
@@ -441,9 +515,8 @@ describe("setting up a position and exchanging game text", () => {
   it("pastes the exact FEN and PGN copied from the Edit menu", async () => {
     await play("e2", "e4");
     await play("e7", "e5");
-    const copyFen = await copyFrom("Copy FEN");
-    await expect(copyFen).toHaveText("Copied FEN");
-    await expect(copyFen).toHaveText("");
+    expect(await copyFrom("Copy FEN")).toBe("Copied FEN");
+    await expect(browser.$(copyStatus)).toHaveText("");
     await chooseBoardTool("Edit", "Paste PGN…");
     await expectPanelTools();
     await pasteInto("PGN text");
@@ -452,8 +525,7 @@ describe("setting up a position and exchanging game text", () => {
     );
     await named("Cancel").click();
 
-    const copyPgn = await copyFrom("Copy PGN");
-    await expect(copyPgn).toHaveText("Copied PGN");
+    expect(await copyFrom("Copy PGN")).toBe("Copied PGN");
     await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue("1. e4 e5 *\n", {
@@ -529,7 +601,8 @@ describe("setting up a position and exchanging game text", () => {
     await named("Open as new game").click();
     await expectSetupAvailable();
     await play("e2", "e4");
-    await copyFrom("Copy PGN");
+    await focusEditEntry("Copy PGN");
+    nativeKey("enter");
     const reason =
       "This game cannot be written as PGN. invalid FEN would discard the move text";
     // The opening problem stands alone until the writer answers.

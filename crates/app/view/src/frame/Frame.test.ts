@@ -112,7 +112,7 @@ test("the first Files view can split without another tab and keeps its sidebar w
   }
 });
 
-test("the application menus stand above the tab strip and share its commands", () => {
+test("the tab strip is the top row and takes the commands of the Application menu", () => {
   vi.mocked(useState).mockReturnValueOnce([
     { tabs: [], page: "Home" },
     vi.fn(),
@@ -121,22 +121,24 @@ test("the application menus stand above the tab strip and share its commands", (
     const children = Children.toArray(Frame().props.children);
     type Commands = {
       onOpenTab: () => void;
+      onOpenFiles: () => void;
       onToggleIconBar: () => void;
       iconBarOpen: boolean;
-      splitAction: object;
+      splitAction: { name: string };
     };
-    const place = children.findIndex(
-      (item) => isValidElement(item) && item.type === ApplicationMenus,
-    );
-    const menus = children[place];
-    const strip = children[place + 1];
-    if (!isValidElement<Commands>(menus) || !isValidElement<Commands>(strip))
-      throw new Error("Missing menu row or tab strip");
+    const strip = children[0];
+    if (!isValidElement<Commands>(strip)) throw new Error("Missing tab strip");
     expect(strip.type).toBe(TopBar);
-    expect(menus.props.onOpenTab).toBe(strip.props.onOpenTab);
-    expect(menus.props.onToggleIconBar).toBe(strip.props.onToggleIconBar);
-    expect(menus.props.iconBarOpen).toBe(strip.props.iconBarOpen);
-    expect(menus.props.splitAction).toBe(strip.props.splitAction);
+    expect(
+      children.some(
+        (item) => isValidElement(item) && item.type === ApplicationMenus,
+      ),
+    ).toBe(false);
+    expect(strip.props.onOpenTab).toEqual(expect.any(Function));
+    expect(strip.props.onOpenFiles).toEqual(expect.any(Function));
+    expect(strip.props.onToggleIconBar).toEqual(expect.any(Function));
+    expect(strip.props.iconBarOpen).toBe(true);
+    expect(strip.props.splitAction.name).toBe("Split view");
     return null;
   }
   try {
@@ -170,15 +172,15 @@ test("File > Open… goes on in the Files pane with the focus, or in a Files pag
     let openFiles = () => {};
     function Window() {
       const children = Children.toArray(Frame().props.children);
-      const menus = children.find(
-        (item) => isValidElement(item) && item.type === ApplicationMenus,
+      const strip = children.find(
+        (item) => isValidElement(item) && item.type === TopBar,
       );
       const area = children.at(-1);
       if (
-        !isValidElement<{ onOpenFiles: () => void }>(menus) ||
+        !isValidElement<{ onOpenFiles: () => void }>(strip) ||
         !isValidElement<{ ref: { current: unknown } }>(area)
       )
-        throw new Error("Missing menu row or workspace");
+        throw new Error("Missing tab strip or workspace");
       // Files pages in document order. Only a selector that names the focus passes an unfocused pane.
       area.props.ref.current = {
         querySelector: (selector: string) =>
@@ -191,7 +193,7 @@ test("File > Open… goes on in the Files pane with the focus, or in a Files pag
             )
           ],
       };
-      openFiles = menus.props.onOpenFiles;
+      openFiles = strip.props.onOpenFiles;
       return null;
     }
     try {

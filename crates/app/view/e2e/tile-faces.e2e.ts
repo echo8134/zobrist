@@ -57,28 +57,28 @@ const afterE5 = [
 ];
 
 // With the icon bar collapsed, the tile area of a window of 1280 by 800 pixels starts at
-// 48, 104 and is 1232 by 696 pixels.
-const board = { x: 54, y: 110, width: 558, height: 684 };
-const notation = { x: 618, y: 110, width: 656, height: 684 };
-const boardOverEngine = { x: 54, y: 110, width: 558, height: 554 };
-const engineUnderBoard = { x: 54, y: 670, width: 558, height: 124 };
-const notationOverComments = { x: 618, y: 110, width: 656, height: 529 };
-const commentsUnderNotation = { x: 618, y: 645, width: 656, height: 149 };
+// 48, 80 and is 1232 by 720 pixels.
+const board = { x: 54, y: 86, width: 558, height: 708 };
+const notation = { x: 618, y: 86, width: 656, height: 708 };
+const boardOverEngine = { x: 54, y: 86, width: 558, height: 576 };
+const engineUnderBoard = { x: 54, y: 668, width: 558, height: 126 };
+const notationOverComments = { x: 618, y: 86, width: 656, height: 548 };
+const commentsUnderNotation = { x: 618, y: 640, width: 656, height: 154 };
 // The comments keep their minimum height of 120 pixels, and the notation and the databases
 // share the rest of the column.
 const withDatabases = {
-  Notation: { x: 618, y: 110, width: 656, height: 242 },
-  Comments: { x: 618, y: 358, width: 656, height: 120 },
-  Database: { x: 618, y: 484, width: 325, height: 310 },
-  "Database 2": { x: 949, y: 484, width: 325, height: 310 },
+  Notation: { x: 618, y: 86, width: 656, height: 252 },
+  Comments: { x: 618, y: 344, width: 656, height: 120 },
+  Database: { x: 618, y: 470, width: 325, height: 324 },
+  "Database 2": { x: 949, y: 470, width: 325, height: 324 },
 };
 // After the drags that bring each tile to its minimum size.
 const arranged = {
-  Board: { x: 54, y: 110, width: 984, height: 554 },
+  Board: { x: 54, y: 86, width: 984, height: 578 },
   "Endgame tablebase": { x: 54, y: 670, width: 489, height: 124 },
   Engine: { x: 549, y: 670, width: 489, height: 124 },
-  Notation: { x: 1044, y: 110, width: 230, height: 170 },
-  Comments: { x: 1044, y: 286, width: 230, height: 508 },
+  Notation: { x: 1044, y: 86, width: 230, height: 170 },
+  Comments: { x: 1044, y: 262, width: 230, height: 532 },
 };
 
 describe("the faces in their tiles", () => {
@@ -329,7 +329,7 @@ describe("the faces in their tiles", () => {
         'main section[aria-label="Notation"] button[aria-label="Save"]',
         app,
       ),
-    ).toEqual({ x: 626, y: 115, width: 28, height: 28 });
+    ).toEqual({ x: 626, y: 91, width: 28, height: 28 });
     expect(await written()).toEqual([]);
 
     await playOnBoard("e2", "e4", "e4");
@@ -419,8 +419,8 @@ describe("the faces in their tiles", () => {
 
   it("cancels a drag and moves the running engine above and beside a database", async () => {
     const pid = enginePid();
-    const upper = { ...notation, height: 373 };
-    const reference = { x: 618, y: 489, width: 656, height: 305 };
+    const upper = { ...notation, height: 386 };
+    const reference = { x: 618, y: 478, width: 656, height: 316 };
     const initial = {
       Board: boardOverEngine,
       Engine: engineUnderBoard,
@@ -447,10 +447,10 @@ describe("the faces in their tiles", () => {
         ...to(x + 10, y + 10),
         "press",
         "1",
-        ...to((x + 10 + 946) / 2, (y + 10 + 501) / 2),
+        ...to((x + 10 + 946) / 2, (y + 10 + 490) / 2),
       );
       await expect(app.$('[data-moving="Engine"]')).toExist();
-      nativePointer(...to(946, 501));
+      nativePointer(...to(946, 490));
     };
     try {
       await drag();
@@ -473,8 +473,8 @@ describe("the faces in their tiles", () => {
       {
         Board: board,
         Notation: upper,
-        Engine: { ...reference, height: 149 },
-        Database: { ...reference, y: 644, height: 150 },
+        Engine: { ...reference, height: 155 },
+        Database: { ...reference, y: 639, height: 155 },
       },
       app,
     );
@@ -634,9 +634,9 @@ describe("the faces in their tiles", () => {
 
     await expectTiles(
       {
-        Board: { x: 54, y: 110, width: 558, height: 428 },
-        Engine: { x: 54, y: 544, width: 558, height: 124 },
-        "Endgame tablebase": { x: 54, y: 674, width: 558, height: 120 },
+        Board: { x: 54, y: 86, width: 558, height: 445 },
+        Engine: { x: 54, y: 537, width: 558, height: 126 },
+        "Endgame tablebase": { x: 54, y: 669, width: 558, height: 125 },
         ...withDatabases,
       },
       app,
@@ -657,9 +657,9 @@ describe("the faces in their tiles", () => {
     }
     await expectTiles(
       {
-        Board: { x: 54, y: 110, width: 558, height: 428 },
-        Engine: { x: 54, y: 544, width: 558, height: 124 },
-        "Endgame tablebase": { x: 54, y: 674, width: 558, height: 120 },
+        Board: { x: 54, y: 86, width: 558, height: 445 },
+        Engine: { x: 54, y: 537, width: 558, height: 126 },
+        "Endgame tablebase": { x: 54, y: 669, width: 558, height: 125 },
         Notation: notationOverComments,
         Comments: commentsUnderNotation,
       },
@@ -667,13 +667,13 @@ describe("the faces in their tiles", () => {
     );
     const leftEdge = 60;
     const rightEdge = 1270;
-    const top = 114;
+    const top = 90;
     const bottom = 790;
 
     await dragGapAt("Board", "right", leftEdge);
     await dragGapAt("Board", "bottom", bottom);
-    // The engine under the board has its minimum height, so the gap under the board stays.
-    await expectTile("Engine", { x: 54, y: 544, width: 270, height: 124 });
+    // The gap under the board stops where the engine under it reaches its minimum height.
+    await expectTile("Engine", { x: 54, y: 539, width: 270, height: 124 });
     // The line of analysis is what must fit, so the check waits for it.
     await app.waitUntil(async () => (await analysisLines()).length > 0, {
       timeoutMsg: "The smallest engine tile shows no line of analysis",

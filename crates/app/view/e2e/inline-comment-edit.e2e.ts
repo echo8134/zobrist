@@ -1,5 +1,6 @@
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool, expectBoard, expectMove, rightClick } from "./board";
+import { nativeClick } from "./native-pointer";
 import { tile } from "./tiles";
 
 describe("editing a note directly in the notation", () => {
@@ -170,7 +171,8 @@ describe("editing a note directly in the notation", () => {
         "{Chapter one} {[%csl Ge4]} {Plan} 1. e4 e5 (1... c5 {First} {[%eval -0.25]} {Second} {Third}) 2. Nf3 *",
       );
     await browser.$("aria/Open as new game").click();
-    await notation().$("button=Nf3").click();
+    await nativeClick(browser, notation().$("button=Nf3"));
+    await expectMove(browser, "Nf3");
     await edit("Plan");
     await expect(editor()).toHaveValue("Plan");
     await expect(editor()).toHaveAttribute(

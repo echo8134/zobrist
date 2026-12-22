@@ -4,6 +4,8 @@ mod chess_base;
 pub(super) mod library;
 mod open_files;
 
+pub(super) use open_files::with_position_source;
+
 pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
 
 use std::collections::BTreeSet;

@@ -17,7 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { answerNextPicker } from "./file-picker";
-import { exportOrigin, exportPaths, replyWith } from "./game-export";
+import { exportOrigin, exportPaths, replyWith, signInAs } from "./game-export";
 import { expectSelectedCollection, showFiles } from "./library";
 
 const pictures = fileURLToPath(
@@ -315,6 +315,131 @@ describe("connecting a Lichess account", () => {
       },
       env(),
     );
+  });
+
+  it("finds any of 200 studies by title and imports it without listing them again", async () => {
+    const destination = join(work, "Puzzles.zobrist");
+    const list = "/api/study/by/BishopExample";
+    await replyWith(
+      200,
+      `[Event "Practice"]
+[StudyName "Zwischenzug puzzles"]
+[ChapterName "First"]
+[White "Eve"]
+[Black "Finn"]
+[Result "*"]
+
+1. e4 e5 *`,
+    );
+    await signInAs("BishopExample");
+    try {
+      await visitPage(
+        work,
+        "User",
+        async (app) => {
+          await app.setWindowSize(1280, 800);
+          const url = await openBrowser(app, work);
+          await fetch(
+            `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
+          );
+          await expect(app.$("main summary")).toHaveText(
+            expect.stringContaining("Connected as BishopExample"),
+          );
+          await showFiles(app);
+          const main = app.$("main:not([hidden])");
+          const group = main.$('section[aria-label="My Lichess Studies"]');
+          const imports = () =>
+            group
+              .$$('button[aria-label^="Import "]')
+              .map((button) => button.getAttribute("aria-label"));
+          const count = group.$("h2 span");
+          const title = group.$('input[aria-label="Search Lichess studies"]');
+          const shortList = [
+            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(
+              (row) => `Import Training ${row}`,
+            ),
+            "Import Rook endings (Shelf010)",
+          ];
+          await group.$("h2 button").click();
+          await expect(count).toHaveText("200");
+          expect(await imports()).toEqual(shortList);
+          await expect(group).toHaveText(
+            expect.stringContaining(
+              "Showing 10 of 200 studies. Search titles to find the others.",
+            ),
+          );
+
+          await title.setValue("ROOK endings");
+          await expect(count).toHaveText("2");
+          expect(await imports()).toEqual([
+            "Import Rook endings (Shelf010)",
+            "Import Rook endings (Shelf011)",
+          ]);
+          await title.setValue("Najdorf");
+          await expect(count).toHaveText("0");
+          await expect(group).toHaveText(
+            expect.stringContaining("No matching studies."),
+          );
+          expect(await imports()).toEqual([]);
+
+          const files = main.$('button[aria-label="Search files"]');
+          await files.click();
+          await main
+            .$('input[aria-label="Search files"]')
+            .setValue("training 1");
+          await title.setValue("9");
+          await expect(count).toHaveText("20");
+          expect(await imports()).toEqual(
+            [
+              19, 109, 119, 129, 139, 149, 159, 169, 179, 189, 190, 191, 192,
+              193, 194, 195, 196, 197, 198, 199,
+            ].map((row) => `Import Training ${row}`),
+          );
+          await title.clearValue();
+          await files.click();
+          await expect(
+            main.$('input[aria-label="Search files"]'),
+          ).not.toExist();
+          await expect(count).toHaveText("200");
+          expect(await imports()).toEqual(shortList);
+
+          await app.setWindowSize(420, 720);
+          const refresh = group.$("aria/Refresh Lichess studies");
+          await expect(title).toBeDisplayed();
+          await expect(refresh).toBeDisplayed();
+          const titleLeft = await title.getLocation("x");
+          const titleRight = titleLeft + (await title.getSize("width"));
+          const refreshLeft = await refresh.getLocation("x");
+          expect(await title.getSize("width")).toBeGreaterThanOrEqual(60);
+          expect(titleRight).toBeLessThanOrEqual(refreshLeft);
+          expect(
+            refreshLeft + (await refresh.getSize("width")),
+          ).toBeLessThanOrEqual(
+            (await group.getLocation("x")) + (await group.getSize("width")),
+          );
+
+          await title.setValue("zWISCHENZUG");
+          const choose = group.$(
+            'button[aria-label="Import Zwischenzug puzzles"]',
+          );
+          await expect(count).toHaveText("1");
+          expect(await imports()).toEqual(["Import Zwischenzug puzzles"]);
+          expect(await exportPaths()).toEqual([list]);
+          await answerNextPicker("PickNewDatabasePath", destination, app);
+          await choose.click();
+          await expectSelectedCollection(app, destination);
+          const collection = app.$("main:not([hidden])");
+          await expect(collection.$("td=Eve")).toBeDisplayed();
+          expect(await exportPaths()).toEqual([
+            list,
+            "/api/study/Shelf200.pgn?orientation=true",
+          ]);
+        },
+        env(),
+      );
+    } finally {
+      await signInAs("RookExample");
+    }
   });
 
   it("shows a failed Disconnect beside the account that is still connected", async () => {

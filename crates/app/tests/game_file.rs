@@ -736,6 +736,245 @@ fn a_replaced_collection_cannot_open_an_unrelated_position_or_create_a_board() -
 }
 
 #[test]
+fn a_filtered_game_must_still_play_the_move_at_the_first_match() -> io::Result<()> {
+    let directory = folder("native-continuation")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    fs::write(&source, "1. e4 *\n\n1. g3 Nf6 2. Nf3 g6 3. d4 *\n")?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    let start = ask(&games, json!({"type":"NewGame"}))?;
+    let position = json!("rnbqkb1r/pppppp1p/5np1/8/8/5NP1/PPPPPP1P/RNBQKB1R w KQkq - 0 3");
+    let matches = ask(
+        &games,
+        json!({
+            "type":"SearchDatabasePosition", "game":1, "revision":0, "positionFen":position,
+            "path":path, "page":1, "san":"d4"
+        }),
+    )?;
+    assert_eq!(matches["answer"]["total"], 1);
+    assert_eq!(matches["answer"]["rows"][0]["number"], 2);
+    assert_eq!(matches["answer"]["rows"][0]["ply"], 4);
+    let open = |number, fen: &Value| {
+        ask(
+            &games,
+            json!({
+                "type":"OpenDatabaseGame", "path":path, "number":number, "ply":4, "expectedFen":fen,
+                "continuation":{"fen":fen, "ply":4, "san":"d4"}
+            }),
+        )
+    };
+    assert_eq!(open(2, &position)?["answer"]["game"], 2);
+    let preview = ask(
+        &games,
+        json!({
+            "type":"OpenDatabaseGame", "path":path, "number":2, "ply":5,
+            "expectedFen":"rnbqkb1r/pppppp1p/5np1/8/3P4/5NP1/PPP1PP1P/RNBQKB1R b KQkq - 0 3",
+            "continuation":{"fen":position, "ply":4, "san":"d4"}
+        }),
+    )?;
+    assert_eq!(
+        preview["answer"]["picture"]["place"],
+        json!([0, 0, 0, 0, 0])
+    );
+    fs::rename(&path, directory.join("Previous.zobrist"))?;
+    fs::write(
+        &source,
+        concat!(
+            "1. g3 Nf6 2. Nf3 g6 *\n\n",
+            "1. g3 Nf6 2. Nf3 g6 3. c4 *\n\n",
+            "1. Nf3 Nf6 2. Ng1 Ng8 3. d4 *\n"
+        ),
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let refused = json!({
+        "type":"Refusal", "reason":"fileChanged",
+        "system":"The game no longer matches the selected continuation."
+    });
+    assert_eq!(open(2, &position)?["answer"], refused);
+    assert_eq!(open(1, &position)?["answer"], refused);
+    assert_eq!(open(3, &start["picture"]["fen"])?["answer"], refused);
+    assert_eq!(ask(&games, json!({"type":"NewGame"}))?["game"], 4);
+    fs::remove_dir_all(directory)
+}
+
+const AFTER_G6: &str = "rnbqkb1r/pppppp1p/5np1/8/8/5NP1/PPPPPP1P/RNBQKB1R w KQkq - 0 3";
+
+/// Game 1 with 3. Bg2 in its notation and the board on 2... g6, at position revision 1.
+fn board_after_g6(games: &SharedGames) -> io::Result<Value> {
+    ask(
+        games,
+        json!({"type":"OpenPgnText","text":"1. Nf3 Nf6 2. g3 g6 3. Bg2 *"}),
+    )?;
+    ask(games, json!({"type":"GoTo","game":1,"place":[0, 0, 0, 0]}))
+}
+
+fn add_database_variation(
+    games: &SharedGames,
+    revision: usize,
+    path: &Path,
+    number: u64,
+    moves: &[&str],
+) -> io::Result<Value> {
+    ask(
+        games,
+        json!({
+            "type":"AddDatabaseVariation", "game":1, "revision":revision, "path":path,
+            "number":number, "continuation":{"fen":AFTER_G6, "ply":4, "san":"d4"},
+            "moves":moves
+        }),
+    )
+}
+
+#[test]
+fn previewed_moves_of_a_transposed_game_become_one_undoable_variation() -> io::Result<()> {
+    let directory = folder("native-variation")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    fs::write(
+        &source,
+        "1. e4 *\n\n1. g3 Nf6 2. Nf3 g6 3. d4 d5 4. Bg2 Bg7 *\n",
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let original = fs::read(&path)?;
+    let games = SharedGames::default();
+    let board = board_after_g6(&games)?;
+    assert_eq!(board["picture"]["fen"], AFTER_G6);
+    assert_eq!(board["picture"]["revision"], 1);
+    assert_eq!(board["picture"]["canUndo"], false);
+    let matches = ask(
+        &games,
+        json!({
+            "type":"SearchDatabasePosition", "game":1, "revision":1, "path":path, "page":1,
+            "san":"d4"
+        }),
+    )?;
+    assert_eq!(matches["answer"]["rows"][0]["number"], 2);
+    assert_eq!(matches["answer"]["rows"][0]["ply"], 4);
+    let pgn =
+        || Ok::<_, io::Error>(ask(&games, json!({"type":"GamePgn","game":1}))?["text"].take());
+    let refused = json!({"type":"AddDatabaseVariation","answer":{"type":"Refused"}});
+    // The preview has not passed the matching position, so there is no move to copy.
+    assert_eq!(add_database_variation(&games, 1, &path, 2, &[])?, refused);
+    assert_eq!(pgn()?, "1. Nf3 Nf6 2. g3 g6 3. Bg2 *\n");
+
+    let line = ["d4", "d5", "Bg2"];
+    let added = add_database_variation(&games, 1, &path, 2, &line)?;
+    assert_eq!(added["type"], "AddDatabaseVariation");
+    assert_eq!(added["answer"]["type"], "Added");
+    let picture = &added["answer"]["picture"];
+    assert_eq!(picture["fen"], AFTER_G6);
+    assert_eq!(picture["place"], json!([0, 0, 0, 0]));
+    assert_eq!(picture["revision"], 1);
+    assert_eq!(picture["canUndo"], true);
+    assert_eq!(picture["notation"][4]["text"], "Bg2");
+    let alternatives = picture["notation"][4]["variations"].as_array().unwrap();
+    assert_eq!(alternatives.len(), 1);
+    let copied: Vec<_> = alternatives[0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| (&step["text"], &step["place"]))
+        .collect();
+    assert_eq!(
+        copied,
+        [
+            (&json!("d4"), &json!([0, 0, 0, 0, 1])),
+            (&json!("d5"), &json!([0, 0, 0, 0, 1, 0])),
+            (&json!("Bg2"), &json!([0, 0, 0, 0, 1, 0, 0])),
+        ]
+    );
+    let with_alternative = "1. Nf3 Nf6 2. g3 g6 3. Bg2 (3. d4 d5 4. Bg2) *\n";
+    assert_eq!(pgn()?, with_alternative);
+
+    let present = json!({"type":"AddDatabaseVariation","answer":{"type":"Present"}});
+    for moves in [&line[..], &line[..1]] {
+        assert_eq!(add_database_variation(&games, 1, &path, 2, moves)?, present);
+    }
+    assert_eq!(pgn()?, with_alternative);
+
+    let study = directory.join("Study.pgn");
+    assert_eq!(save_as(&games, 1, &study)?["answer"]["type"], "Saved");
+    assert_eq!(fs::read_to_string(&study)?, with_alternative);
+    let reopened = open(&SharedGames::default(), &study, 1)?;
+    assert_eq!(
+        reopened["answer"]["picture"]["notation"],
+        picture["notation"]
+    );
+
+    let undone = ask(&games, json!({"type":"Undo","game":1}))?;
+    assert_eq!(undone["picture"]["canUndo"], false);
+    assert_eq!(undone["picture"]["place"], json!([0, 0, 0, 0]));
+    assert_eq!(pgn()?, "1. Nf3 Nf6 2. g3 g6 3. Bg2 *\n");
+    assert_eq!(fs::read(&path)?, original);
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+fn outdated_previewed_moves_leave_the_open_game_as_it_was() -> io::Result<()> {
+    let directory = folder("native-variation-outdated")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    fs::write(&source, "1. g3 Nf6 2. Nf3 g6 3. d4 d5 4. Bg2 *\n")?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    board_after_g6(&games)?;
+    let refused = json!({"type":"AddDatabaseVariation","answer":{"type":"Refused"}});
+    let line = ["d4", "d5", "Bg2"];
+    // The board showed another revision, the collection has one game, and its line ends at 4. Bg2.
+    for (revision, number, moves) in [
+        (0, 1, &line[..]),
+        (1, 2, &line[..]),
+        (1, 1, &["d4", "d5", "Bg2", "Bg7"][..]),
+    ] {
+        assert_eq!(
+            add_database_variation(&games, revision, &path, number, moves)?,
+            refused
+        );
+    }
+    let moved = ask(
+        &games,
+        json!({"type":"GoTo","game":1,"place":[0, 0, 0, 0, 0]}),
+    )?;
+    assert_eq!(moved["picture"]["revision"], 2);
+    assert_eq!(add_database_variation(&games, 2, &path, 1, &line)?, refused);
+    let back = ask(&games, json!({"type":"GoTo","game":1,"place":[0, 0, 0, 0]}))?;
+    assert_eq!(back["picture"]["revision"], 3);
+
+    fs::rename(&path, directory.join("Previous.zobrist"))?;
+    assert_eq!(add_database_variation(&games, 3, &path, 1, &line)?, refused);
+    fs::write(
+        &source,
+        concat!(
+            "1. g3 Nf6 2. Nf3 g6 3. c4 d5 4. Bg2 *\n\n",
+            "1. Nf3 Nf6 2. Ng1 Ng8 3. g3 Nf6 4. Nf3 g6 5. d4 d5 6. Bg2 *\n"
+        ),
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    // The first game no longer plays 3. d4, and the second first reaches the position later.
+    for number in [1, 2] {
+        assert_eq!(
+            add_database_variation(&games, 3, &path, number, &line)?,
+            refused
+        );
+    }
+
+    fs::rename(&path, directory.join("Changed.zobrist"))?;
+    fs::write(&source, "1. g3 Nf6 2. Nf3 g6 3. d4 d6 4. Bg2 *\n")?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    // The game still plays 3. d4 at the same ply, but the preview showed 3... d5 as the reply.
+    assert_eq!(add_database_variation(&games, 3, &path, 1, &line)?, refused);
+    let unchanged = ask(&games, json!({"type":"GoTo","game":1,"place":[0, 0, 0, 0]}))?;
+    assert_eq!(unchanged["picture"]["editRevision"], 0);
+    assert_eq!(unchanged["picture"]["canUndo"], false);
+    assert_eq!(
+        ask(&games, json!({"type":"GamePgn","game":1}))?["text"],
+        "1. Nf3 Nf6 2. g3 g6 3. Bg2 *\n"
+    );
+    fs::remove_dir_all(directory)
+}
+
+#[test]
 fn refuses_invalid_comparison_sources_and_out_of_range_opening_plies() -> io::Result<()> {
     let directory = folder("native-comparison-invalid")?;
     let path = directory.join("Study.zobrist");

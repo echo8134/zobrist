@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { openPositionGame } from "./DatabasesPage";
+import { addDatabaseVariation, openPositionGame } from "./DatabasesPage";
 import { databases } from "./index";
 import { positionSearch } from "./positionSearch";
 
@@ -48,6 +48,7 @@ test("next game follows matching games and the original position, even after pre
     number: 1,
     ply: 2,
     expectedFen: "after e5",
+    continuation: { fen: "after e4", ply: 1, san: "e5" },
   });
   await sequence.open(2);
   expect(ask).toHaveBeenLastCalledWith({
@@ -56,7 +57,66 @@ test("next game follows matching games and the original position, even after pre
     number: 3,
     ply: 5,
     expectedFen: "after e4",
+    continuation: { fen: "after e4", ply: 5, san: "e5" },
   });
+  await sequence.open(1);
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "OpenDatabaseGame",
+    path: query.path,
+    number: 1,
+    ply: 1,
+    expectedFen: "after e4",
+    continuation: { fen: "after e4", ply: 1, san: "e5" },
+  });
+  await openPositionGame(query, { rows, total: 2 }, "after e4", {
+    path: query.path,
+    number: 1,
+    ply: 1,
+    expectedFen: "after e4",
+  });
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "OpenDatabaseGame",
+    path: query.path,
+    number: 1,
+    ply: 1,
+    expectedFen: "after e4",
+  });
+});
+
+test("previewed moves name their match and line, and only an added line redraws the board", async () => {
+  const line = {
+    game: 1,
+    revision: 4,
+    path: "One.zobrist",
+    number: 2,
+    continuation: { fen: "after g6", ply: 4, san: "d4" },
+    moves: ["d4", "d5", "Bg2"],
+  };
+  const board = { revision: 4, place: [0, 0, 0, 0] };
+  const draw = vi.fn();
+  ask.mockResolvedValueOnce({ answer: { type: "Present" } });
+  expect(await addDatabaseVariation(line, board, draw)).toBe(
+    "Already in notation.",
+  );
+  ask.mockResolvedValueOnce({ answer: { type: "Refused" } });
+  expect(await addDatabaseVariation(line, board, draw)).toBe(
+    "Variation no longer available.",
+  );
+  expect(draw).not.toHaveBeenCalled();
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "AddDatabaseVariation",
+    game: 1,
+    revision: 4,
+    path: "One.zobrist",
+    number: 2,
+    continuation: { fen: "after g6", ply: 4, san: "d4" },
+    moves: ["d4", "d5", "Bg2"],
+  });
+  ask.mockResolvedValueOnce({
+    answer: { type: "Added", picture: { revision: 4 } },
+  });
+  expect(await addDatabaseVariation(line, board, draw)).toBeUndefined();
+  expect(draw).toHaveBeenCalledExactlyOnceWith({ revision: 4 }, board);
 });
 
 test("next game keeps the comparison query and switches origin across a page boundary", async () => {
@@ -75,6 +135,7 @@ test("next game keeps the comparison query and switches origin across a page bou
   };
   const search = {
     ...comparison,
+    san: "e5",
     page: 2,
     since: 2025,
     sourceYears: { "Two.zobrist": { since: 2021, until: 2025 } },
@@ -99,6 +160,13 @@ test("next game keeps the comparison query and switches origin across a page bou
     { path: "Two.zobrist", number: 55, ply: 1, expectedFen: "after e4" },
   );
   expect(sequence.position).toBe(101);
+  expect(ask).toHaveBeenCalledWith({
+    type: "OpenDatabaseGame",
+    path: "Two.zobrist",
+    number: 55,
+    ply: 1,
+    expectedFen: "after e4",
+  });
   await sequence.open(100);
   expect(ask).toHaveBeenNthCalledWith(2, {
     type: "CompareDatabasePosition",
@@ -345,4 +413,46 @@ test("a closed tile ignores its answer without holding up another tile", async (
   finish({ answer: matches });
   await Promise.resolve();
   expect(closed).not.toHaveBeenCalled();
+});
+
+test("reopening the same source at the same position drops the answer from before the close", async () => {
+  const { search } = positionSearch({});
+  const show = vi.fn();
+  let finish = (_answer: unknown) => {};
+  ask
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce({ answer: { ...matches, total: 2 } });
+  const leave = search(query, show);
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce());
+  leave();
+  search(query, show);
+  finish({ answer: { ...matches, total: 1 } });
+  await vi.waitFor(() =>
+    expect(show).toHaveBeenCalledWith({ ...matches, total: 2 }),
+  );
+  expect(show).toHaveBeenCalledOnce();
+  expect(ask).toHaveBeenCalledTimes(2);
+});
+
+test("a scan that fails lets the next board search in the same tile", async () => {
+  const { search } = positionSearch({});
+  const show = vi.fn();
+  ask
+    .mockRejectedValueOnce("The collection is gone.")
+    .mockResolvedValueOnce({ answer: matches });
+  search(query, show);
+  await vi.waitFor(() =>
+    expect(show).toHaveBeenCalledWith({
+      type: "Refused",
+      reason: "The collection is gone.",
+    }),
+  );
+  search({ ...query, revision: 1 }, show);
+  await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith(matches));
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(ask).toHaveBeenCalledTimes(2);
 });

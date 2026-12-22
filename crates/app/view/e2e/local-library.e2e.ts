@@ -124,7 +124,7 @@ describe("local library", () => {
         `,
             await page.getElement(),
           ),
-        ).toEqual([true, true, true, true, true, true]);
+        ).toEqual([true, true, true, true, true, true, true]);
         await page.$("button=Local library").click();
         await expect(source).toHaveValue(preview);
         await expect(panel).toHaveText(expect.stringContaining("Fixture"));

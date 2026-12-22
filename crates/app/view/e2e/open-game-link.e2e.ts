@@ -1,9 +1,12 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
 import { drawnBoard, startPositionWithWhiteAtBottom } from "./board";
-import { exportRequests, replyWith } from "./game-export";
+import { withDesktopApp } from "./desktop-session";
+import { exportOrigin, exportRequests, replyWith } from "./game-export";
 import { filesAction } from "./library";
 import { tile } from "./tiles";
 
@@ -17,17 +20,20 @@ const pgn = `[White "Aster"]
 
 1. f3 e5 2. g4 Qh4# 0-1
 `;
-async function showLibrary() {
-  await browser.$("nav").$("aria/Files").click();
-  await filesAction(browser, "Open", "Open Lichess link…");
+async function showLibrary(app: WebdriverIO.Browser = browser) {
+  await app.$("nav").$("aria/Files").click();
+  await filesAction(app, "Open", "Open Lichess link…");
 }
-const field = () => browser.$("main:not([hidden])").$("aria/Lichess game link");
-const open = () => browser.$("main:not([hidden])").$("button=Open game link");
-const tabs = () => browser.$$('header [role="tab"][data-board-tab]');
-const currentTab = () =>
-  browser.$('header [role="tab"][data-board-tab][aria-selected="true"]');
-const line = () =>
-  browser.$('main:not([hidden]) section[aria-label="Lichess"] [role="status"]');
+const field = (app: WebdriverIO.Browser = browser) =>
+  app.$("main:not([hidden])").$("aria/Lichess game link");
+const open = (app: WebdriverIO.Browser = browser) =>
+  app.$("main:not([hidden])").$("button=Open game link");
+const tabs = (app: WebdriverIO.Browser = browser) =>
+  app.$$('header [role="tab"][data-board-tab]');
+const currentTab = (app: WebdriverIO.Browser = browser) =>
+  app.$('header [role="tab"][data-board-tab][aria-selected="true"]');
+const line = (app: WebdriverIO.Browser = browser) =>
+  app.$('main:not([hidden]) section[aria-label="Lichess"] [role="status"]');
 
 describe("opening a game link in the Library", () => {
   it("opens a second board at the starting position and replays the game", async () => {
@@ -84,39 +90,57 @@ describe("opening a game link in the Library", () => {
   });
 
   it("keeps both tabs when a link or its export is refused", async () => {
-    await showLibrary();
-    for (const [url, status, body, message, requests] of [
-      [
-        "https://example.invalid/Ab12Cd34",
-        200,
-        pgn,
-        "Enter a public Lichess game link.",
-        0,
-      ],
-      [link, 404, "", "Game not found.", 1],
-      [
-        link,
-        200,
-        '[Result "*"]\n\n1. f3 *\n',
-        "This game has no final result.",
-        1,
-      ],
-      [link, 429, "", "Too many requests. Try again later.", 1],
-    ] as const) {
-      await replyWith(status, body);
-      await field().setValue(url);
-      await open().click();
-      await expect(line()).toHaveText(message);
-      expect(await tabs().map((tab) => tab.getText())).toEqual([
-        "New game",
-        "Aster - Birch",
-      ]);
-      expect(await exportRequests()).toBe(requests);
-    }
-    await open().click();
-    await expect(open()).toBeEnabled();
-    await expect(line()).toHaveText("Too many requests. Try again later.");
-    expect(await exportRequests()).toBe(1);
+    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
+    // A 429 makes the whole process refuse Lichess requests for at least a minute, so it must not
+    // reach the app that the spec files share.
+    await withDesktopApp(
+      join(work.path, "data"),
+      async (app) => {
+        await replyWith(200, pgn);
+        await app.$("header").$("aria/New board").click();
+        await expect(currentTab(app)).toHaveText("New game");
+        await showLibrary(app);
+        await field(app).setValue(link);
+        await open(app).click();
+        await expect(currentTab(app)).toHaveText("Aster - Birch");
+        await showLibrary(app);
+        for (const [url, status, body, message, requests] of [
+          [
+            "https://example.invalid/Ab12Cd34",
+            200,
+            pgn,
+            "Enter a public Lichess game link.",
+            0,
+          ],
+          [link, 404, "", "Game not found.", 1],
+          [
+            link,
+            200,
+            '[Result "*"]\n\n1. f3 *\n',
+            "This game has no final result.",
+            1,
+          ],
+          [link, 429, "", "Too many requests. Try again later.", 1],
+        ] as const) {
+          await replyWith(status, body);
+          await field(app).setValue(url);
+          await open(app).click();
+          await expect(line(app)).toHaveText(message);
+          expect(await tabs(app).map((tab) => tab.getText())).toEqual([
+            "New game",
+            "Aster - Birch",
+          ]);
+          expect(await exportRequests()).toBe(requests);
+        }
+        await open(app).click();
+        await expect(open(app)).toBeEnabled();
+        await expect(line(app)).toHaveText(
+          "Too many requests. Try again later.",
+        );
+        expect(await exportRequests()).toBe(1);
+      },
+      { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
+    );
   });
 
   it("closes the replayed link and the empty board without a question", async () => {

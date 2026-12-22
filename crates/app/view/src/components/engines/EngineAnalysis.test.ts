@@ -214,6 +214,35 @@ test("the public catalog shows build choices and only one action for each review
   expect(update).toContain("Update all");
 });
 
+test("Engines starts with the heading of its first section, with no toolbar above it, and keeps Add engine under Local engines", () => {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [],
+    offers: [
+      {
+        engine: "Stockfish",
+        name: "Stockfish",
+        version: "19",
+        platform: "Windows x64",
+        source: "https://example.test/19",
+        builds: [{ variant: "Universal", bytes: 81431614 }],
+        installed: null,
+      },
+    ],
+    error: "",
+  });
+  const page = renderToStaticMarkup(createElement(EnginesPage));
+  expect(page).toMatch(
+    /^<section[^>]* aria-label="Engines"><section aria-label="Public engines"><div[^>]*><h2>/,
+  );
+  expect(page).not.toContain('role="toolbar"');
+  const local = page.slice(
+    page.indexOf("Local engines"),
+    page.indexOf("Cloud engines"),
+  );
+  expect(local).toContain("Add engine…");
+  expect(ask).not.toHaveBeenCalled();
+});
+
 test("a card shows an Elo rating only for the exact release that a rating list tested", () => {
   const offer = (
     engine: EngineOffer["engine"],

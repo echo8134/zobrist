@@ -432,7 +432,7 @@ impl EngineVariation {
 }
 
 impl VariationAnswer {
-    fn insert(open: &mut super::OpenGame, moves: &[UciMove]) -> Self {
+    pub(super) fn insert(open: &mut super::OpenGame, moves: &[UciMove]) -> Self {
         match open.edit(|editor| editor.add_variation(moves)) {
             Ok(true) => VariationAnswer::Added {
                 picture: Box::new(open.picture()),

@@ -1,6 +1,6 @@
-//! Recorded evaluations and clocks in PGN move comments.
+//! Recorded evaluations and move times in PGN comments.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 use crate::shapes::Shapes;
 
@@ -20,13 +20,15 @@ pub fn movetext(text: &str, needs_before_marker: bool) -> Cow<'_, str> {
     }
 }
 
-/// The evaluation and clock collected from the comments after one move.
+/// The evaluation and times collected from the comments after one move.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MoveReadings {
     /// The first valid evaluation from White's perspective, without the search depth.
     pub evaluation: Option<String>,
     /// The first valid remaining time on the mover's clock.
     pub clock: Option<String>,
+    /// The first valid time spent on this move.
+    pub elapsed: Option<String>,
 }
 
 impl MoveReadings {
@@ -55,9 +57,14 @@ impl MoveReadings {
                 self.evaluation
                     .get_or_insert(read_evaluation(value.trim())?);
             }
-            Some(("clk", value)) => {
+            Some((name @ ("clk" | "emt"), value)) => {
                 let time = read_clock(value.trim())?;
-                self.clock.get_or_insert_with(|| time.to_owned());
+                let reading = if name == "clk" {
+                    &mut self.clock
+                } else {
+                    &mut self.elapsed
+                };
+                reading.get_or_insert_with(|| time.to_owned());
             }
             _ => return shapes.read_command(command),
         }
@@ -123,21 +130,59 @@ fn read_clock(time: &str) -> Option<&str> {
     (digits(hours) && under_sixty(minutes) && under_sixty(whole_part(seconds)?)).then_some(time)
 }
 
+fn commands(comment: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
+    comment.match_indices("[%").filter_map(|(start, prefix)| {
+        let body_start = start + prefix.len();
+        let body = &comment[body_start..];
+        let Some((length, "]")) = body.match_indices(['[', ']']).next() else {
+            return None;
+        };
+        Some((start..body_start + length + 1, &body[..length]))
+    })
+}
+
+fn command_time<'a>(command: &'a str, name: &str) -> Option<&'a str> {
+    read_clock(command.strip_prefix(name)?.strip_prefix(' ')?.trim())
+}
+
+pub(crate) fn set_time(comments: &mut Vec<String>, name: &str, time: &str) -> Option<()> {
+    if time.is_empty() {
+        // Clearing only the first reading would expose the next one.
+        comments.retain_mut(|comment| {
+            if comment.is_empty() {
+                return true;
+            }
+            *comment = without_commands(comment, |body| command_time(body, name).map(|_| ()));
+            !comment.is_empty()
+        });
+        return Some(());
+    }
+    let time = read_clock(time)?;
+    let replacement = format!("[%{name} {time}]");
+    for comment in &mut *comments {
+        let first =
+            commands(comment).find_map(|(range, body)| Some((range, command_time(body, name)?)));
+        if let Some((range, old)) = first {
+            if old != time {
+                comment.replace_range(range, &replacement);
+            }
+            return Some(());
+        }
+    }
+    comments.push(replacement);
+    Some(())
+}
+
 pub(crate) fn without_commands(
     comment: &str,
     mut read_command: impl FnMut(&str) -> Option<()>,
 ) -> String {
     let mut parts = Vec::new();
     let mut text_start = 0;
-    for (start, prefix) in comment.match_indices("[%") {
-        let body_start = start + prefix.len();
-        let body = &comment[body_start..];
-        let Some((length, "]")) = body.match_indices(['[', ']']).next() else {
-            continue;
-        };
-        if read_command(&body[..length]).is_some() {
-            parts.push(comment[text_start..start].trim());
-            text_start = body_start + length + 1;
+    for (range, body) in commands(comment) {
+        if read_command(body).is_some() {
+            parts.push(comment[text_start..range.start].trim());
+            text_start = range.end;
         }
     }
     parts.push(comment[text_start..].trim());

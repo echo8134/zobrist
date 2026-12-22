@@ -161,18 +161,25 @@ const closeControl = (name: string) => tile(name).$(`aria/Close ${name}`);
 const opacity = async (name: string) =>
   Number((await closeControl(name).getCSSProperty("opacity")).value);
 
-// The tile area of a window of 1280 by 800 pixels starts at 208, 104 and is 1072 by 696 pixels.
-const wholeArea = { x: 208, y: 104, width: 1072, height: 696 };
+// The tile area of a window of 1280 by 800 pixels starts at 208, 80 and is 1072 by 720 pixels.
+const wholeArea = { x: 208, y: 80, width: 1072, height: 720 };
 const boardAndNotation = {
-  Board: { x: 214, y: 110, width: 485, height: 684 },
-  Notation: { x: 705, y: 110, width: 569, height: 684 },
+  Board: { x: 214, y: 86, width: 485, height: 708 },
+  Notation: { x: 705, y: 86, width: 569, height: 708 },
 };
 
 /** A refresh keeps the tab and restores the default layout. */
-async function startAgain() {
+async function startAgain(expected = boardAndNotation) {
+  await browser.execute(
+    'document.documentElement.setAttribute("data-reloading", "")',
+  );
   await browser.refresh();
-  await tabFromRight(1).click();
-  await expectTiles(boardAndNotation);
+  const restored = browser.$(
+    'html:not([data-reloading]) header [role="tablist"] > :last-child [data-board-tab]',
+  );
+  await restored.waitForDisplayed();
+  await restored.click();
+  await expectTiles(expected);
 }
 
 describe("keyboard focus in a split", () => {
@@ -283,21 +290,21 @@ describe("the Compare layout", () => {
     await browser.$("header").$("aria/New board").click();
     await browser.$('main:not([hidden]) button[aria-label="Compare"]').click();
     const original = {
-      Board: { x: 54, y: 110, width: 385, height: 427 },
-      Notation: { x: 445, y: 110, width: 829, height: 427 },
-      Database: { x: 54, y: 543, width: 1220, height: 251 },
+      Board: { x: 54, y: 86, width: 400, height: 442 },
+      Notation: { x: 460, y: 86, width: 814, height: 442 },
+      Database: { x: 54, y: 534, width: 1220, height: 260 },
     };
     await expectTiles(original);
     const gap = browser.$('main hr[aria-label="Resize tile heights"]');
     await gap.click();
     await browser.keys("ArrowDown");
     const resized = {
-      Board: { ...original.Board, height: 437 },
-      Notation: { ...original.Notation, height: 437 },
-      Database: { ...original.Database, y: 553, height: 241 },
+      Board: { ...original.Board, height: 452 },
+      Notation: { ...original.Notation, height: 452 },
+      Database: { ...original.Database, y: 544, height: 250 },
     };
     await expectTiles(resized);
-    await expect(gap).toHaveAttribute("aria-valuenow", "437");
+    await expect(gap).toHaveAttribute("aria-valuenow", "452");
     await browser.$("header").$("aria/New board").click();
     await expectTiles(resized);
     await choose("Layout", "Compare below board");
@@ -332,7 +339,7 @@ describe("a board tab as tiles", () => {
     await expect(browser.$("main aside")).not.toExist();
     expect(await square()).toEqual({
       x: 244.5,
-      y: 240,
+      y: 228,
       width: 424,
       height: 424,
     });
@@ -386,8 +393,8 @@ describe("a board tab as tiles", () => {
 
     await expect(menu()).not.toExist();
     await expectTiles({
-      Board: { x: 214, y: 110, width: 485, height: 554 },
-      Engine: { x: 214, y: 670, width: 485, height: 124 },
+      Board: { x: 214, y: 86, width: 485, height: 576 },
+      Engine: { x: 214, y: 668, width: 485, height: 126 },
       Notation: boardAndNotation.Notation,
     });
   });
@@ -396,20 +403,20 @@ describe("a board tab as tiles", () => {
     await choose("View", "Add database");
 
     await expectTiles({
-      Board: { x: 214, y: 110, width: 485, height: 554 },
-      Engine: { x: 214, y: 670, width: 485, height: 124 },
-      Notation: { x: 705, y: 110, width: 569, height: 373 },
-      Database: { x: 705, y: 489, width: 569, height: 305 },
+      Board: { x: 214, y: 86, width: 485, height: 576 },
+      Engine: { x: 214, y: 668, width: 485, height: 126 },
+      Notation: { x: 705, y: 86, width: 569, height: 386 },
+      Database: { x: 705, y: 478, width: 569, height: 316 },
     });
 
     await choose("View", "Add database");
 
     await expectTiles({
-      Board: { x: 214, y: 110, width: 485, height: 554 },
-      Engine: { x: 214, y: 670, width: 485, height: 124 },
-      Notation: { x: 705, y: 110, width: 569, height: 339 },
-      Database: { x: 705, y: 455, width: 282, height: 339 },
-      "Database 2": { x: 993, y: 455, width: 281, height: 339 },
+      Board: { x: 214, y: 86, width: 485, height: 576 },
+      Engine: { x: 214, y: 668, width: 485, height: 126 },
+      Notation: { x: 705, y: 86, width: 569, height: 351 },
+      Database: { x: 705, y: 443, width: 282, height: 351 },
+      "Database 2": { x: 993, y: 443, width: 281, height: 351 },
     });
   });
 
@@ -485,7 +492,7 @@ describe("a board tab as tiles", () => {
       timeoutMsg: "The tiles do not take the width that they need",
     });
     await expectFilledBy(10);
-    expect(await layer()).toEqual({ x: 208, y: 104, width: 1070, height: 528 });
+    expect(await layer()).toEqual({ x: 208, y: 80, width: 1070, height: 528 });
     expect(
       await browser.execute(`
         const { clientWidth, clientHeight, scrollWidth, scrollHeight } =
@@ -494,7 +501,7 @@ describe("a board tab as tiles", () => {
       `),
     ).toEqual({
       clientWidth: 692,
-      clientHeight: 496,
+      clientHeight: 520,
       scrollWidth: 1070,
       scrollHeight: 528,
     });
@@ -512,7 +519,7 @@ describe("a board tab as tiles", () => {
     await choose("View", "Board");
 
     await expectTiles({
-      Notation: { x: 214, y: 110, width: 1060, height: 684 },
+      Notation: { x: 214, y: 86, width: 1060, height: 708 },
     });
     await expect(title("Add tile")).not.toExist();
     await title("View").click();
@@ -530,12 +537,12 @@ describe("a board tab as tiles", () => {
     await dragGap(100);
 
     await expectTiles({
-      Board: { x: 214, y: 110, width: 585, height: 684 },
-      Notation: { x: 805, y: 110, width: 469, height: 684 },
+      Board: { x: 214, y: 86, width: 585, height: 708 },
+      Notation: { x: 805, y: 86, width: 469, height: 708 },
     });
     expect(await square()).toEqual({
       x: 242.5,
-      y: 188,
+      y: 176,
       width: 528,
       height: 528,
     });
@@ -543,8 +550,8 @@ describe("a board tab as tiles", () => {
     await point(gapBesideBoard, 2);
 
     await expectTiles({
-      Board: { x: 214, y: 110, width: 527, height: 684 },
-      Notation: { x: 747, y: 110, width: 527, height: 684 },
+      Board: { x: 214, y: 86, width: 527, height: 708 },
+      Notation: { x: 747, y: 86, width: 527, height: 708 },
     });
   });
 
@@ -552,19 +559,19 @@ describe("a board tab as tiles", () => {
     await choose("View", "Engine");
 
     await expectTiles({
-      Board: { x: 214, y: 110, width: 527, height: 502 },
-      Engine: { x: 214, y: 618, width: 527, height: 176 },
-      Notation: { x: 747, y: 110, width: 527, height: 684 },
+      Board: { x: 214, y: 86, width: 527, height: 519 },
+      Engine: { x: 214, y: 611, width: 527, height: 183 },
+      Notation: { x: 747, y: 86, width: 527, height: 708 },
     });
 
     await choose("View", "Endgame tablebase");
 
     // The tablebase takes the right half of the engine, which keeps its minimum width of 270.
     const custom = {
-      Board: { x: 214, y: 110, width: 527, height: 502 },
-      Engine: { x: 214, y: 618, width: 270, height: 176 },
-      "Endgame tablebase": { x: 490, y: 618, width: 251, height: 176 },
-      Notation: { x: 747, y: 110, width: 527, height: 684 },
+      Board: { x: 214, y: 86, width: 527, height: 519 },
+      Engine: { x: 214, y: 611, width: 270, height: 183 },
+      "Endgame tablebase": { x: 490, y: 611, width: 251, height: 183 },
+      Notation: { x: 747, y: 86, width: 527, height: 708 },
     };
     await expectTiles(custom);
     await browser.saveScreenshot(`${screenshots}/tiles-custom.png`);
@@ -602,15 +609,15 @@ describe("a board tab as tiles", () => {
     await expect(menu()).not.toExist();
 
     await expectTiles({
-      Board: { x: 214, y: 110, width: 485, height: 428 },
-      Engine: { x: 214, y: 544, width: 485, height: 124 },
-      "Endgame tablebase": { x: 214, y: 674, width: 485, height: 120 },
-      Notation: { x: 705, y: 110, width: 569, height: 684 },
+      Board: { x: 214, y: 86, width: 485, height: 445 },
+      Engine: { x: 214, y: 537, width: 485, height: 126 },
+      "Endgame tablebase": { x: 214, y: 669, width: 485, height: 125 },
+      Notation: { x: 705, y: 86, width: 569, height: 708 },
     });
     await choose("View", "Endgame tablebase");
     await expectTiles({
-      Board: { x: 214, y: 110, width: 485, height: 554 },
-      Engine: { x: 214, y: 670, width: 485, height: 124 },
+      Board: { x: 214, y: 86, width: 485, height: 576 },
+      Engine: { x: 214, y: 668, width: 485, height: 126 },
       Notation: boardAndNotation.Notation,
     });
   });
@@ -621,8 +628,8 @@ describe("a board tab as tiles", () => {
     await dragGap(-600);
 
     await expectTiles({
-      Board: { x: 214, y: 110, width: 230, height: 684 },
-      Notation: { x: 450, y: 110, width: 824, height: 684 },
+      Board: { x: 214, y: 86, width: 230, height: 708 },
+      Notation: { x: 450, y: 86, width: 824, height: 708 },
     });
   });
 
@@ -649,8 +656,8 @@ describe("a board tab as tiles", () => {
 
   it("uses a saved divider for new boards and after a refresh until forgotten", async () => {
     const resized = {
-      Board: { x: 214, y: 110, width: 585, height: 684 },
-      Notation: { x: 805, y: 110, width: 469, height: 684 },
+      Board: { x: 214, y: 86, width: 585, height: 708 },
+      Notation: { x: 805, y: 86, width: 469, height: 708 },
     };
     await dragGap(100);
     await expectTiles(resized);
@@ -661,9 +668,7 @@ describe("a board tab as tiles", () => {
     await expectTiles(resized);
     await tabFromRight(2).click();
     await expectTiles(boardAndNotation);
-    await browser.refresh();
-    await tabFromRight(1).click();
-    await expectTiles(resized);
+    await startAgain(resized);
     await choose("Layout", "Forget default layout");
     await expectTiles(resized);
     await startAgain();
@@ -839,9 +844,9 @@ const afterPromotionWithBlackAtBottom = [
 ];
 // After a drag of the gap by 200 pixels to the left and an engine under the board.
 const withEngine = {
-  Board: { x: 54, y: 110, width: 358, height: 502 },
-  Engine: { x: 54, y: 618, width: 358, height: 176 },
-  Notation: { x: 418, y: 110, width: 856, height: 684 },
+  Board: { x: 54, y: 86, width: 358, height: 519 },
+  Engine: { x: 54, y: 611, width: 358, height: 183 },
+  Notation: { x: 418, y: 86, width: 856, height: 708 },
 };
 
 describe("the board in its tile", () => {
@@ -866,6 +871,7 @@ describe("the board in its tile", () => {
       "Opening repertoire",
       "My games",
       "Tactics",
+      "Assistant",
       "User",
       "Settings",
     ]);
@@ -893,8 +899,8 @@ describe("the board in its tile", () => {
 
   it("shows Board and Notation with the start position and no layout readout", async () => {
     await expectTiles({
-      Board: { x: 54, y: 110, width: 558, height: 684 },
-      Notation: { x: 618, y: 110, width: 656, height: 684 },
+      Board: { x: 54, y: 86, width: 558, height: 708 },
+      Notation: { x: 618, y: 86, width: 656, height: 708 },
     });
     expect(await titles()).toEqual(["Game", "Edit", "View", "Layout"]);
     await expect(
@@ -907,7 +913,7 @@ describe("the board in its tile", () => {
     await expectBoard(startPositionWithWhiteAtBottom);
     expect(await rectangleOf("main cg-board")).toEqual({
       x: 85,
-      y: 204,
+      y: 192,
       width: 496,
       height: 496,
     });
@@ -951,12 +957,12 @@ describe("the board in its tile", () => {
 
     // The button is still down.
     await expectTiles({
-      Board: { x: 54, y: 110, width: 458, height: 684 },
-      Notation: { x: 518, y: 110, width: 756, height: 684 },
+      Board: { x: 54, y: 86, width: 458, height: 708 },
+      Notation: { x: 518, y: 86, width: 756, height: 708 },
     });
     await expectRectangle("main cg-board", {
       x: 83,
-      y: 252,
+      y: 240,
       width: 400,
       height: 400,
     });
@@ -967,14 +973,14 @@ describe("the board in its tile", () => {
       .perform();
 
     await expectTiles({
-      Board: { x: 54, y: 110, width: 358, height: 684 },
-      Notation: { x: 418, y: 110, width: 856, height: 684 },
+      Board: { x: 54, y: 86, width: 358, height: 708 },
+      Notation: { x: 418, y: 86, width: 856, height: 708 },
     });
-    // The tile leaves 302 by 628 pixels inside its margins of 28. The board takes 296 of
-    // them, which is 8 times 37, and stands in the middle of the tile at 233, 452.
+    // The tile leaves 302 by 652 pixels inside its margins of 28. The board takes 296 of
+    // them, which is 8 times 37, and stands in the middle of the tile at 233, 440.
     await expectRectangle("main cg-board", {
       x: 85,
-      y: 304,
+      y: 292,
       width: 296,
       height: 296,
     });
@@ -996,10 +1002,10 @@ describe("the board in its tile", () => {
       frames.filter(({ width, height }) => width !== 296 || height !== 296),
     ).toEqual([]);
     // The board keeps its size and goes up with the middle of its tile, frame by frame.
-    expect(frames.at(0)?.y).toBe(304);
-    expect(glideStart).toEqual({ y: 304, width: 296, height: 296 });
-    expect(frames.at(-1)?.y).toBe(213);
-    expect(frames.some((frame) => frame.y < 304 && frame.y > 213)).toBe(true);
+    expect(frames.at(0)?.y).toBe(292);
+    expect(glideStart).toEqual({ y: 292, width: 296, height: 296 });
+    expect(frames.at(-1)?.y).toBe(197.5);
+    expect(frames.some((frame) => frame.y < 292 && frame.y > 197.5)).toBe(true);
 
     await select("g1", ["e2", "f3", "h3"]);
     await dragPiece("g1", "f3");
@@ -1044,7 +1050,7 @@ describe("the board in its tile", () => {
     expect(flip.x + flip.width).toBeLessThanOrEqual(bottom.x + bottom.width);
     expect(
       await rectangleOf(`${boardTile} button[aria-label="Close Board"]`),
-    ).toEqual({ x: 384, y: 118, width: 20, height: 20 });
+    ).toEqual({ x: 384, y: 94, width: 20, height: 20 });
     await browser.saveScreenshot(`${screenshots}/tiles-board.png`);
 
     await turn.click();
@@ -1102,7 +1108,7 @@ describe("the board in its tile", () => {
     // The choice starts on g8, the seventh of the files of 37 pixels.
     expect(await rectangleOf(`${boardTile} fieldset`)).toEqual({
       x: 85 + 6 * 37,
-      y: 213,
+      y: 197.5,
       width: 37,
       height: 4 * 37,
     });
@@ -1180,16 +1186,16 @@ describe("the board in its tile", () => {
 
     // The board is a column at the left edge again. The engine keeps its minimum width.
     await expectTiles({
-      Board: { x: 54, y: 110, width: 456, height: 684 },
-      Engine: { x: 516, y: 110, width: 270, height: 684 },
-      Notation: { x: 792, y: 110, width: 482, height: 684 },
+      Board: { x: 54, y: 86, width: 456, height: 708 },
+      Engine: { x: 516, y: 86, width: 270, height: 708 },
+      Notation: { x: 792, y: 86, width: 482, height: 708 },
     });
     await expect(tile("Board").$("cg-board")).toExist();
     await expectBoard(afterPromotion);
     // The board measures itself while its tile fades in, and it has the size of the tile.
     await expectRectangle("main cg-board", {
       x: 82,
-      y: 252,
+      y: 240,
       width: 400,
       height: 400,
     });
@@ -1201,16 +1207,16 @@ describe("the board in its tile", () => {
     await choose("Layout", "Arrange automatically");
 
     await expectTiles({
-      Board: { x: 54, y: 110, width: 558, height: 554 },
-      Engine: { x: 54, y: 670, width: 558, height: 124 },
-      Notation: { x: 618, y: 110, width: 656, height: 684 },
+      Board: { x: 54, y: 86, width: 558, height: 576 },
+      Engine: { x: 54, y: 668, width: 558, height: 126 },
+      Notation: { x: 618, y: 86, width: 656, height: 708 },
     });
     const { frames, glideStart } = await boardFrames();
     expect(
       frames.filter(({ width, height }) => width !== height || width % 8 !== 0),
     ).toEqual([]);
     expect(frames.at(0)?.width).toBe(400);
-    expect(glideStart).toEqual({ y: 252, width: 400, height: 400 });
+    expect(glideStart).toEqual({ y: 240, width: 400, height: 400 });
     expect(frames.at(-1)?.width).toBe(496);
     expect(frames.some((frame) => frame.width > 400 && frame.width < 496)).toBe(
       true,
@@ -1233,15 +1239,15 @@ describe("the board in its tile", () => {
     await menu().$("aria/Board").click();
     await expect(menu()).not.toExist();
     await expectTiles({
-      Board: { x: 54, y: 110, width: 558, height: 554 },
-      Engine: { x: 54, y: 670, width: 558, height: 124 },
-      Notation: { x: 618, y: 110, width: 656, height: 684 },
+      Board: { x: 54, y: 86, width: 558, height: 576 },
+      Engine: { x: 54, y: 668, width: 558, height: 126 },
+      Notation: { x: 618, y: 86, width: 656, height: 708 },
     });
     await expectBoard(afterPromotionWithBlackAtBottom);
     expect(await titles()).toEqual(["Game", "Edit", "View", "Layout"]);
     expect(await rectangleOf("main cg-board")).toEqual({
       x: 85,
-      y: 139,
+      y: 126,
       width: 496,
       height: 496,
     });

@@ -8,7 +8,8 @@ import { ask, errorText } from "../../ipc";
 import page from "./Library.module.css";
 
 const { button, line, refusal } = styles;
-const { library, groups, open } = page;
+const { library, groups, open, studySearch, studyTools } = page;
+const shortList = 10;
 
 type Props = {
   search: string;
@@ -79,6 +80,7 @@ function StudyGroup({
   onImport,
 }: Props & { name: string }) {
   const [listing, setListing] = useState<Listing>();
+  const [title, setTitle] = useState("");
   async function load() {
     setListing({ kind: "Loading" });
     try {
@@ -89,12 +91,15 @@ function StudyGroup({
     }
   }
   const term = search.trim().toLocaleLowerCase();
+  const titleTerm = title.trim().toLocaleLowerCase();
   const visible =
     listing?.kind === "Ready"
-      ? listing.studies.filter((study) =>
-          study.name.toLocaleLowerCase().includes(term),
-        )
+      ? listing.studies.filter((study) => {
+          const name = study.name.toLocaleLowerCase();
+          return name.includes(term) && name.includes(titleTerm);
+        })
       : null;
+  const limit = term || titleTerm ? undefined : shortList;
   return (
     <FileGroup
       label="My Lichess Studies"
@@ -104,16 +109,27 @@ function StudyGroup({
         if (!listing) void load();
       }}
       tools={
-        <button
-          type="button"
-          className={button}
-          aria-label="Refresh Lichess studies"
-          disabled={busy || listing?.kind === "Loading"}
-          onClick={() => void load()}
-        >
-          <RefreshCw aria-hidden="true" />
-          Refresh
-        </button>
+        <div className={studyTools}>
+          <input
+            type="search"
+            className={studySearch}
+            aria-label="Search Lichess studies"
+            placeholder="Search"
+            spellCheck={false}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+          <button
+            type="button"
+            className={button}
+            aria-label="Refresh Lichess studies"
+            disabled={busy || listing?.kind === "Loading"}
+            onClick={() => void load()}
+          >
+            <RefreshCw aria-hidden="true" />
+            Refresh
+          </button>
+        </div>
       }
     >
       {listing?.kind === "Loading" && (
@@ -131,12 +147,16 @@ function StudyGroup({
           <p className={line} role="status">
             {visible.length
               ? "Choose a study to import all chapters into a new database."
-              : term
+              : term || titleTerm
                 ? "No matching studies."
                 : "You have no studies on Lichess."}
+            {limit !== undefined &&
+              visible.length > limit &&
+              ` Showing ${limit} of ${visible.length} studies. Search titles to find the others.`}
           </p>
           <StudyList
             studies={visible}
+            limit={limit}
             busy={busy}
             onImport={(id) => onImport(name, id)}
           />
@@ -148,10 +168,12 @@ function StudyGroup({
 
 export function StudyList({
   studies,
+  limit,
   busy,
   onImport,
 }: {
   studies: LichessStudy[];
+  limit?: number | undefined;
   busy: boolean;
   onImport: (id: string) => void;
 }) {
@@ -159,7 +181,7 @@ export function StudyList({
   for (const { name } of studies) names.set(name, (names.get(name) ?? 0) + 1);
   return (
     <ul>
-      {studies.map(({ name, id }) => {
+      {studies.slice(0, limit).map(({ name, id }) => {
         const duplicate = (names.get(name) ?? 0) > 1;
         const label = duplicate ? `Import ${name} (${id})` : `Import ${name}`;
         return (

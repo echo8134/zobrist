@@ -1,15 +1,23 @@
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { FileOptions, Notices, PageApp } from "../../component";
+import type {
+  BoardPlace,
+  FileOptions,
+  Game,
+  Notices,
+  PageApp,
+} from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionTag } from "../../generated/CollectionTag";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
 import type { DatabaseComparisonQuery } from "../../generated/DatabaseComparisonQuery";
+import type { DatabaseContinuation } from "../../generated/DatabaseContinuation";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { DatabaseMember } from "../../generated/DatabaseMember";
 import type { DatabasePositionGame } from "../../generated/DatabasePositionGame";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
+import type { DatabaseVariation } from "../../generated/DatabaseVariation";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { GameOrigin } from "../../generated/GameOrigin";
 import type { TagEdit } from "../../generated/TagEdit";
@@ -216,7 +224,11 @@ export function useDatabases(load = true, aliases = true) {
   }, [state, aliases]);
 }
 
-type PositionMatch = { ply: number; expectedFen: string };
+type PositionMatch = {
+  ply: number;
+  expectedFen: string;
+  continuation?: DatabaseContinuation;
+};
 async function openCopy(path: string, number: number, match?: PositionMatch) {
   const { answer } = await ask({
     type: "OpenDatabaseGame",
@@ -248,8 +260,20 @@ export async function openPositionGame(
         )
       : row.number === number,
   );
-  if (index < 0) throw new Error("Select a game in the current results.");
-  const opened = await openCopy(path, number, { ply, expectedFen });
+  const selected = matches.rows[index];
+  if (!selected) throw new Error("Select a game in the current results.");
+  function match(
+    firstPly: number,
+    target: PositionMatch = { ply: firstPly, expectedFen: fen },
+  ): PositionMatch {
+    if (!("path" in query) || !query.san) return target;
+    return { ...target, continuation: { fen, ply: firstPly, san: query.san } };
+  }
+  const opened = await openCopy(
+    path,
+    number,
+    match(selected.ply, { ply, expectedFen }),
+  );
   let cached = { page: query.page, rows: matches.rows };
   return {
     ...opened,
@@ -284,13 +308,27 @@ export async function openPositionGame(
           ("origins" in row ? row.origins[0] : { path, number: row.number });
         if (!row || !origin)
           throw new Error("The game is no longer in these results.");
-        return openCopy(origin.path, origin.number, {
-          ply: row.ply,
-          expectedFen: fen,
-        });
+        return openCopy(origin.path, origin.number, match(row.ply));
       },
     },
   };
+}
+
+export async function addDatabaseVariation(
+  line: DatabaseVariation,
+  board: BoardPlace,
+  draw: Game["draw"],
+) {
+  const { answer } = await ask({ type: "AddDatabaseVariation", ...line });
+  switch (answer.type) {
+    case "Added":
+      draw(answer.picture, board);
+      return;
+    case "Present":
+      return "Already in notation.";
+    case "Refused":
+      return "Variation no longer available.";
+  }
 }
 
 export async function openDatabaseGame(

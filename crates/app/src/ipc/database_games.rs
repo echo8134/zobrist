@@ -7,16 +7,18 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, Color, Position, PositionError, Role, fen::Fen};
+use shakmaty::{CastlingMode, Chess, Color, Position, PositionError, Role, fen::Fen, uci::UciMove};
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_core::game::{MainLine, Move};
+use zobrist_core::game::{Game, MainLine, Move};
 use zobrist_store::{Database, GameColumn, GameQuery, pgn_year};
 
-use super::database_collection::{database_error, open_comparison, open_database, open_source};
+use super::database_collection::{
+    database_error, open_comparison, open_database, open_source, with_position_source,
+};
 use super::{
     FirstStep, GameFileRefusal, GamePicture, GameRow, GameSource, Games, MoveSquares, OpenGame,
-    OpenGameAnswer, Promotion, Response,
+    OpenGameAnswer, Promotion, Response, VariationAnswer,
 };
 
 /// A filtered and sorted page of a collection, numbered from one.
@@ -303,15 +305,16 @@ impl DatabasePositionQuery {
             self.position_fen.as_deref(),
             move |position| {
                 let years = year_range(self.since, self.until)?;
-                let matches = Database::compare_position_filtered(
-                    &[open_database(&self.path)?],
-                    position,
-                    None,
-                    self.san.as_deref(),
-                    self.page,
-                    years.as_ref(),
-                )
-                .map_err(database_error)?;
+                let matches = with_position_source(&self.path, |database| {
+                    Database::compare_position_filtered(
+                        &[database],
+                        position,
+                        None,
+                        self.san.as_deref(),
+                        self.page,
+                        years.as_ref(),
+                    )
+                })?;
                 Ok(Response::SearchDatabasePosition {
                     answer: DatabasePositionAnswer::Matches {
                         moves: matches
@@ -536,6 +539,16 @@ pub struct DatabaseGameTarget {
     ply: Option<usize>,
     #[ts(optional)]
     expected_fen: Option<String>,
+    #[ts(optional)]
+    continuation: Option<DatabaseContinuation>,
+}
+
+/// The first match stays fixed when a preview opens at a different ply.
+#[derive(Clone, Deserialize, TS)]
+struct DatabaseContinuation {
+    fen: String,
+    ply: usize,
+    san: String,
 }
 
 impl DatabaseGameTarget {
@@ -578,6 +591,17 @@ impl DatabaseGameTarget {
             },
             system: Some("The game no longer reaches that position.".to_owned()),
         };
+        if let Some(selected) = &self.continuation {
+            let position = parse_position(&selected.fen).ok_or_else(changed)?;
+            if !selected.holds(&stored, &position) {
+                return Err(OpenGameAnswer::Refusal {
+                    reason: GameFileRefusal::FileChanged,
+                    system: Some(
+                        "The game no longer matches the selected continuation.".to_owned(),
+                    ),
+                });
+            }
+        }
         let mut editor = GameEditor::new(stored);
         if let Some(ply) = self.ply.filter(|ply| *ply > 0) {
             // Bound the allocation by the stored line, even for an invalid IPC request.
@@ -615,5 +639,203 @@ impl DatabaseGameTarget {
                 },
             }
         })
+    }
+}
+
+impl DatabaseContinuation {
+    /// Whether the main line first reaches the position at this ply and plays this move there.
+    fn holds(&self, game: &Game, position: &Chess) -> bool {
+        game.steps()
+            .enumerate()
+            .find(|(_, step)| step.position_before() == position)
+            .is_some_and(|(ply, step)| ply == self.ply && step.notation().to_string() == self.san)
+    }
+}
+
+/// Main-line moves of a previewed game, to add to the open game as one variation.
+#[derive(Clone, Deserialize, TS)]
+pub struct DatabaseVariation {
+    /// The open board that receives the moves.
+    game: usize,
+    /// The position revision that the board displayed when the game was found.
+    revision: usize,
+    /// The collection that holds the previewed game.
+    path: PathBuf,
+    /// The original game number.
+    #[ts(type = "number")]
+    number: NonZeroU64,
+    /// The searched board position, the ply of its first match and the move selected there.
+    continuation: DatabaseContinuation,
+    /// The previewed moves in SAN, from the first match through the last move to copy.
+    moves: Vec<String>,
+}
+
+impl DatabaseVariation {
+    /// The previewed moves, unless the stored game no longer plays each of them.
+    fn read(&self, position: &Chess) -> Option<Vec<UciMove>> {
+        let stored = open_database(&self.path).ok()?.game(self.number).ok()??;
+        if !self.continuation.holds(&stored, position) {
+            return None;
+        }
+        let mode = stored.start_position().castles().mode();
+        let mut line = stored.steps().skip(self.continuation.ply);
+        self.moves
+            .iter()
+            .map(|san| {
+                let step = line.next()?;
+                match step.node().played() {
+                    Move::Legal(chess_move) if step.notation().to_string() == *san => {
+                        Some(UciMove::from_move(chess_move, mode))
+                    }
+                    Move::Legal(_) | Move::Null => None,
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn insert(self, games: &Games) -> FirstStep {
+        let game = self.game;
+        let revision = self.revision;
+        let current = move |open: &OpenGame, position: &Chess| {
+            open.position.revision == revision && open.editor.position() == position
+        };
+        let position = parse_position(&self.continuation.fen).filter(|position| {
+            !self.moves.is_empty()
+                && games
+                    .open_games
+                    .get(&game)
+                    .is_some_and(|open| current(open, position))
+        });
+        let Some(position) = position else {
+            return FirstStep::Answer(Box::new(Response::AddDatabaseVariation {
+                answer: VariationAnswer::Refused,
+            }));
+        };
+        FirstStep::blocking_work(move || {
+            let moves = self.read(&position);
+            move |games: &mut Games| {
+                // The board may have moved while the collection was read.
+                let open = games
+                    .open_games
+                    .get_mut(&game)
+                    .filter(|open| current(open, &position));
+                Response::AddDatabaseVariation {
+                    answer: moves
+                        .zip(open)
+                        .map_or(VariationAnswer::Refused, |(moves, open)| {
+                            VariationAnswer::insert(open, &moves)
+                        }),
+                }
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use serde_json::json;
+    use zobrist_store::import_pgn;
+
+    use super::*;
+    use crate::ipc::{Request, SaveHistory};
+
+    #[test]
+    fn searches_the_displayed_revision_and_refreshes_a_replaced_collection() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-moves-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let source = directory.join("line.pgn");
+        let path = directory.join("Club.zobrist");
+        let replacement = directory.join("Other.zobrist");
+        for (file, line) in [(&path, "1. e4 e5"), (&replacement, "1. d4 d5")] {
+            fs::write(&source, format!("[Result \"*\"]\n\n{line} *\n"))?;
+            import_pgn(&source, file, |_| Ok(())).unwrap();
+        }
+        let mut games = Games::default();
+        let game = games.open_pgn("[Result \"*\"]\n\n1. e4 *").unwrap().game;
+        let search = |revision| -> Request {
+            serde_json::from_value(json!({
+                "type": "SearchDatabasePosition", "game": game, "revision": revision, "path": path, "page": 1
+            }))
+            .unwrap()
+        };
+        let FirstStep::BlockingWork(work) = games.begin(search(0), &SaveHistory::Disabled) else {
+            return Err(io::Error::other("The search held the board lock"));
+        };
+        let finish = work();
+        assert_eq!(
+            json!(games.answer(Request::GoTo {
+                game,
+                place: vec![0]
+            }))["picture"]["revision"],
+            1
+        );
+        let changed = json!({"type": "SearchDatabasePosition", "answer": {
+            "type": "Refused", "reason": "The board position has changed."
+        }});
+        assert_eq!(json!(finish(&mut games)), changed);
+        assert_eq!(json!(games.answer(search(0))), changed);
+        assert_eq!(
+            json!(games.answer(search(1))),
+            json!({"type": "SearchDatabasePosition",
+            "answer": {"type": "Matches", "total": 1, "moves": [
+                {"san":"e5","games":1,"whiteScore":null,"draws":null,
+                 "play":{"from":"e7","to":"e5","promotion":null}}
+            ],"rows":[{"number":1,"white":"?","black":"?","result":"*","date":"?","event":"?","ply":1}]}})
+        );
+        fs::rename(&replacement, &path)?;
+        assert_eq!(
+            json!(games.answer(search(1))),
+            json!({"type": "SearchDatabasePosition",
+            "answer": {"type": "Matches", "total": 0, "moves": [], "rows": []}})
+        );
+        fs::remove_file(&path)?;
+        assert_eq!(
+            json!(games.answer(search(1))),
+            json!({"type": "SearchDatabasePosition",
+            "answer": {"type": "Refused", "reason": "File unavailable"}})
+        );
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn a_board_that_moves_while_the_collection_is_read_keeps_its_notation() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-variation-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let source = directory.join("line.pgn");
+        let path = directory.join("Club.zobrist");
+        fs::write(&source, "1. e4 e5 2. Nf3 *\n")?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        let mut games = Games::default();
+        let game = games.open_pgn("1. e4 *").unwrap().game;
+        let insert = |revision| -> Request {
+            serde_json::from_value(json!({
+                "type": "AddDatabaseVariation", "game": game, "revision": revision, "path": path,
+                "number": 1, "moves": ["e4", "e5", "Nf3"], "continuation": {
+                    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    "ply": 0, "san": "e4"
+                }
+            }))
+            .unwrap()
+        };
+        let FirstStep::BlockingWork(work) = games.begin(insert(0), &SaveHistory::Disabled) else {
+            return Err(io::Error::other("The insertion held the board lock"));
+        };
+        let finish = work();
+        let walk = |games: &mut Games, place| json!(games.answer(Request::GoTo { game, place }));
+        assert_eq!(walk(&mut games, vec![0])["picture"]["revision"], 1);
+        assert_eq!(
+            json!(finish(&mut games)),
+            json!({"type": "AddDatabaseVariation", "answer": {"type": "Refused"}})
+        );
+        assert_eq!(walk(&mut games, vec![])["picture"]["editRevision"], 0);
+        // The stored game starts with the move on the board, so only its continuation is new.
+        assert_eq!(json!(games.answer(insert(2)))["answer"]["type"], "Added");
+        assert_eq!(
+            json!(games.answer(Request::GamePgn { game }))["text"],
+            "1. e4 e5 2. Nf3 *\n"
+        );
+        fs::remove_dir_all(directory)
     }
 }

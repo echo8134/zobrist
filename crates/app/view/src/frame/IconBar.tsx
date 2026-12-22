@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Bot,
   Folder,
   type LucideIcon,
   Puzzle,
@@ -20,6 +21,7 @@ function label(page: PageName) {
 const home = { page: "Home", icon: Folder } as const;
 const pages: readonly { page: PageName; icon: LucideIcon }[] = [
   home,
+  { page: "Assistant", icon: Bot },
   ...components.flatMap((entry) =>
     "page" in entry &&
     entry.name !== "Databases" &&
@@ -42,7 +44,11 @@ export function pageEntry(shown: PageName) {
 }
 
 /** The pages whose entries stand at the bottom of the icon bar. */
-const lowerGroup: ReadonlySet<PageName> = new Set(["User", "Settings"]);
+const lowerGroup: ReadonlySet<PageName> = new Set([
+  "Assistant",
+  "User",
+  "Settings",
+]);
 
 type Props = {
   open: boolean;

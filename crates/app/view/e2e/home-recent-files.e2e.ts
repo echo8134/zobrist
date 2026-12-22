@@ -161,9 +161,14 @@ describe("recent PGN files in Files", () => {
       await expect(recent(app).$("h2")).toHaveText("Recent files");
       await expect(recent(app).$("p")).toHaveText("No recent files yet.");
       await app.$("nav").$("aria/Files").click();
-      for (const path of [club, league]) {
+      // The path appears before the file is open. The game row does not.
+      for (const [path, white] of [
+        [club, "Ada"],
+        [league, "Lea"],
+      ] as const) {
         await pick("File", path, app);
         await expect(selection(app).$(`p=${path}`)).toBeDisplayed();
+        await expect(selection(app).$(`td=${white}`)).toBeDisplayed();
       }
       await showRecentFiles(app);
       await expectRecent(app, [league, club]);
@@ -175,6 +180,7 @@ describe("recent PGN files in Files", () => {
       );
       await expect(selection(app).$("h1")).toHaveText("Final.pgn");
       await expect(selection(app).$(`p=${club}`)).toBeDisplayed();
+      await expect(selection(app).$("td=Ada")).toBeDisplayed();
       await expect(selection(app).$$("tbody tr")).toBeElementsArrayOfSize(1);
       expect(
         await selection(app)
@@ -200,6 +206,7 @@ describe("recent PGN files in Files", () => {
         .$(`section[aria-label="Collection"] button[title="${league}"]`)
         .click();
       await expect(selection(app).$(`p=${league}`)).toBeDisplayed();
+      await expect(selection(app).$("td=Lea")).toBeDisplayed();
       await showRecentFiles(app);
       await expectRecent(app, [league, club]);
     });

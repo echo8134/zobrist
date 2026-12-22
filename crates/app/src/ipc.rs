@@ -30,6 +30,7 @@ pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
     BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
 };
+pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
     PreviewFrame,
@@ -37,7 +38,8 @@ pub use database_collection::{
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
     DatabaseGameQuery, DatabaseGameTarget, DatabaseMove, DatabasePositionAnswer,
-    DatabasePositionGame, DatabasePositionQuery, RepertoireHints, RepertoireQuery,
+    DatabasePositionGame, DatabasePositionQuery, DatabaseVariation, RepertoireHints,
+    RepertoireQuery,
 };
 pub use database_line::{DatabaseLineAnswer, DatabaseLineQuery};
 pub use engine_catalog::{CatalogEngine, EngineOffer, EngineVariant, ReleaseCheck};
@@ -144,6 +146,8 @@ pub enum Request {
     },
     /// Open a copy of a stored game in a board tab.
     OpenDatabaseGame(DatabaseGameTarget),
+    /// Add the previewed moves of a stored game to the notation as one variation.
+    AddDatabaseVariation(DatabaseVariation),
     /// Find main-line moves and games at the displayed board position.
     SearchDatabasePosition(DatabasePositionQuery),
     /// Compare main-line continuations in several native collections.
@@ -345,6 +349,13 @@ pub enum MoveAction {
         #[ts(optional)]
         index: Option<usize>,
     },
+    /// Set the recorded times after a move in a single edit.
+    SetMoveTimes {
+        /// Remaining clock time, or blank to clear it.
+        clock: String,
+        /// Time spent on this move, or blank to clear it.
+        elapsed: String,
+    },
     /// Replace or clear the judgement of this move.
     SetMoveSymbol {
         /// The new judgement.
@@ -380,6 +391,9 @@ impl MoveEdit {
                 }
                 MoveAction::SetCommentBefore { text, index } => {
                     editor.edit_move_comment(&place, &text, true, index).ok()
+                }
+                MoveAction::SetMoveTimes { clock, elapsed } => {
+                    editor.set_move_times_at(&place, &clock, &elapsed).ok()
                 }
                 MoveAction::SetMoveSymbol { symbol } => editor
                     .set_move_symbol_at(&place, symbol.map(Into::into))
@@ -882,6 +896,11 @@ pub enum Response {
         /// Opening a native game never attaches a PGN save target.
         answer: OpenGameAnswer,
     },
+    /// The result of copying previewed moves from a stored game.
+    AddDatabaseVariation {
+        /// Whether the notation changed.
+        answer: VariationAnswer,
+    },
     /// Continuations and games at the requested position, or a refusal.
     SearchDatabasePosition {
         /// Matches in the selected collection.
@@ -1338,6 +1357,9 @@ struct CurrentPlace {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     clock: Option<RecordedClock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    elapsed: Option<RecordedClock>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -1470,10 +1492,12 @@ impl NotationMove {
             current.move_symbol = move_symbol;
             current.position_symbol = position_symbol;
             current.evaluation = readings.evaluation;
-            current.clock = readings.clock.map(|time| RecordedClock {
+            let recorded = |time| RecordedClock {
                 side: before.turn().into(),
                 time,
-            });
+            };
+            current.clock = readings.clock.map(recorded);
+            current.elapsed = readings.elapsed.map(recorded);
         }
         Self {
             place: place.0,
@@ -1691,6 +1715,7 @@ impl Games {
             },
             Request::OpenGameLink { link } => return open_game_link(link),
             Request::OpenDatabaseGame(target) => return target.open(),
+            Request::AddDatabaseVariation(line) => return line.insert(self),
             Request::SearchDatabasePosition(query) => return query.search(self),
             Request::CompareDatabasePosition(query) => return query.search(self),
             Request::RepertoireMoves(query) => return query.search(self),

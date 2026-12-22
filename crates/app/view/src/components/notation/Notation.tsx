@@ -1,4 +1,4 @@
-import { Eye, EyeOff, GitBranch } from "lucide-react";
+import { Clock, Eye, EyeOff, GitBranch } from "lucide-react";
 import {
   type ReactNode,
   use,
@@ -16,6 +16,7 @@ import {
   type Game,
   isSaveKey,
 } from "../../component";
+import controls from "../../controls/CollectionPage.module.css";
 import { Menu, type MenuAction, type MenuPoint } from "../../controls/Menu";
 import { symbols, variationTools } from "../../controls/moveTools";
 import type { MoveAction } from "../../generated/MoveAction";
@@ -51,6 +52,7 @@ const {
   problem,
   displayTools,
   branchCount,
+  timeFields,
 } = styles;
 
 type MoveMenu = {
@@ -131,7 +133,7 @@ function symbolEntries<Sign extends string>(
   }));
 }
 
-/** The recorded evaluation and clock of the current move, then the moves of the game. */
+/** The recorded evaluation and times of the current move, then the moves of the game. */
 export function NotationFace({
   newGameActions,
   game,
@@ -162,6 +164,14 @@ export function NotationFace({
     view.expanded?.revision === picture.editRevision
       ? view.expanded.places
       : undefined;
+  const keepExpanded = (answer: Game["picture"]) => {
+    if (expanded) {
+      changeView({
+        ...view,
+        expanded: { revision: answer.editRevision, places: expanded },
+      });
+    }
+  };
   const toggleBranch = (key: string) => {
     const places = new Set(expanded);
     if (!places.delete(key)) places.add(key);
@@ -293,12 +303,7 @@ export function NotationFace({
         },
       });
       if (answer) {
-        if (expanded) {
-          changeView({
-            ...view,
-            expanded: { revision: answer.editRevision, places: expanded },
-          });
-        }
+        keepExpanded(answer);
         cancelComment();
       } else
         changeEditor(board, {
@@ -344,6 +349,9 @@ export function NotationFace({
     />
   );
   const place = picture.place.join();
+  const [timePicture, setTimePicture] = useState<Game["picture"]>();
+  const timeMove =
+    timePicture === picture && currentMove(picture.notation, place);
   useLayoutEffect(() => {
     if (!focused || draft || training || !place) return;
     const annotate = (event: KeyboardEvent) => {
@@ -508,7 +516,9 @@ export function NotationFace({
       )}
       {!draft &&
         !training &&
-        (picture.evaluation !== undefined || picture.clock !== undefined) && (
+        (picture.evaluation !== undefined ||
+          picture.clock ||
+          picture.elapsed) && (
           <ul className={recordedValues} aria-label="Recorded move values">
             {picture.evaluation !== undefined && (
               <li>
@@ -519,6 +529,14 @@ export function NotationFace({
               <li>
                 {picture.clock.side === "white" ? "White clock" : "Black clock"}{" "}
                 <strong>{picture.clock.time}</strong>
+              </li>
+            )}
+            {picture.elapsed && (
+              <li>
+                {picture.elapsed.side === "white"
+                  ? "White spent"
+                  : "Black spent"}{" "}
+                <strong>{picture.elapsed.time}</strong>
               </li>
             )}
           </ul>
@@ -627,7 +645,29 @@ export function NotationFace({
               </button>
             )
           )}
+          {!training && place && (
+            <button
+              type="button"
+              aria-label="Edit move times"
+              aria-haspopup="dialog"
+              title="Edit move times"
+              onClick={() => setTimePicture(picture)}
+            >
+              <Clock aria-hidden="true" />
+              Times
+            </button>
+          )}
         </fieldset>
+      )}
+      {timeMove && (
+        <MoveTimeDialog
+          game={game}
+          move={timeMove}
+          close={(answer) => {
+            if (answer) keepExpanded(answer);
+            setTimePicture(undefined);
+          }}
+        />
       )}
       {menu && !staleMenu && (
         <Menu
@@ -704,6 +744,137 @@ export function NotationFace({
         />
       )}
     </>
+  );
+}
+
+function MoveTimeDialog({
+  game,
+  move,
+  close,
+}: {
+  game: Game;
+  move: NotationMove;
+  close: (answer?: Game["picture"]) => void;
+}) {
+  const { picture } = game;
+  const {
+    confirmation,
+    title,
+    line: hint,
+    refusal,
+    confirmationActions,
+    button,
+    confirmButton,
+  } = controls;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [status, setStatus] = useState<
+    "editing" | "saving" | "refused" | "failed"
+  >("editing");
+  const saving = status === "saving";
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  async function save(form: HTMLFormElement) {
+    if (saving) return;
+    const values = new FormData(form);
+    setStatus("saving");
+    try {
+      const answer = await game.edit({
+        type: "EditMove",
+        place: picture.place,
+        revision: picture.revision,
+        editRevision: picture.editRevision,
+        action: {
+          type: "SetMoveTimes",
+          clock: String(values.get("clock")),
+          elapsed: String(values.get("elapsed")),
+        },
+      });
+      if (answer) close(answer);
+      else setStatus("refused");
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className={confirmation}
+      data-block-file-drop
+      aria-label="Move times"
+      onContextMenu={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (isSaveKey(event.nativeEvent)) event.preventDefault();
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) close();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save(event.currentTarget);
+        }}
+        onChange={() => setStatus("editing")}
+      >
+        <h2 className={title}>
+          {move.side === "white" ? "White" : "Black"} · {moveLabel(move)}
+        </h2>
+        <p className={hint}>
+          Use H:MM:SS or H:MM:SS.ss. Leave a field blank to clear it.
+        </p>
+        <div className={timeFields}>
+          <label>
+            Remaining time
+            <input
+              name="clock"
+              defaultValue={picture.clock?.time}
+              placeholder="H:MM:SS"
+              readOnly={saving}
+            />
+          </label>
+          <label>
+            Time spent
+            <input
+              name="elapsed"
+              defaultValue={picture.elapsed?.time}
+              placeholder="H:MM:SS"
+              readOnly={saving}
+            />
+          </label>
+        </div>
+        {(status === "refused" || status === "failed") && (
+          <p role="alert" className={refusal}>
+            {status === "refused"
+              ? "Check both times. Minutes and seconds must be between 00 and 59."
+              : "Could not save the move times. Try again."}
+          </p>
+        )}
+        <div className={confirmationActions}>
+          <button
+            type="button"
+            className={button}
+            disabled={saving}
+            onClick={() => close()}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className={`${button} ${confirmButton}`}
+            disabled={saving}
+          >
+            Save
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 

@@ -1,7 +1,13 @@
+import { Children, isValidElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import type { Shown, Tab } from "../board/tabs";
 import { ApplicationMenus, applicationMenus, TopBar } from "./TopBar";
+
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return { ...react, useState: vi.fn(react.useState) };
+});
 
 const start: Shown = { page: "Home", tabs: [], shownTab: undefined };
 
@@ -78,46 +84,141 @@ test("View checks the icon bar while it is open and Help shows the version once 
   );
 });
 
-test("the menu row shows three closed menus and no shortcut reference before Help asks for it", () => {
-  const row = renderToStaticMarkup(<ApplicationMenus {...commands()} />);
-  expect(
-    row.match(/<button[^>]*aria-label="[^"]*"[^>]*aria-haspopup="menu"[^>]*>/g),
-  ).toEqual(
-    ["File", "View", "Help"].map((name) =>
-      expect.stringMatching(
-        new RegExp(`aria-label="${name}".*aria-expanded="false"`),
-      ),
-    ),
-  );
-  expect(row).not.toContain('role="menu"');
-  expect(row).not.toContain("<header");
-  expect(row).not.toContain("<dialog");
-});
+function stripCommands(shown: Shown) {
+  return {
+    shown,
+    iconBarOpen: true,
+    onToggleIconBar: vi.fn(),
+    splitAction: { name: "Open in split view", disabled: false, run: vi.fn() },
+    dropTarget: undefined,
+    change: vi.fn(),
+    onClose: vi.fn(),
+    onDragTab: vi.fn(),
+    onDropTab: vi.fn(),
+    onCancelDrag: vi.fn(),
+    onOpenTab: vi.fn(),
+    onOpenFiles: vi.fn(),
+    onBeforeTabPress: vi.fn(),
+    onCloseWithoutSaving: vi.fn(),
+    onKeepTab: vi.fn(),
+  };
+}
 
 function render(shown: Shown) {
-  return renderToStaticMarkup(
-    <TopBar
-      shown={shown}
-      iconBarOpen
-      onToggleIconBar={vi.fn()}
-      splitAction={{
-        name: "Open in split view",
-        disabled: false,
-        run: vi.fn(),
-      }}
-      dropTarget={undefined}
-      change={vi.fn()}
-      onClose={vi.fn()}
-      onDragTab={vi.fn()}
-      onDropTab={vi.fn()}
-      onCancelDrag={vi.fn()}
-      onOpenTab={vi.fn()}
-      onBeforeTabPress={vi.fn()}
-      onCloseWithoutSaving={vi.fn()}
-      onKeepTab={vi.fn()}
-    />,
-  );
+  return renderToStaticMarkup(<TopBar {...stripCommands(shown)} />);
 }
+
+test("one closed Application menu button stands between the plus button and the split control on Files, a board and a split", () => {
+  const board: Shown = {
+    ...start,
+    tabs: [
+      {
+        game: 7,
+        picture: {
+          tags: [{ name: "White", value: "Ada" }],
+          unsaved: false,
+        } as Tab["picture"],
+        bottomSide: "white",
+        gameData: "closed",
+      },
+    ],
+    shownTab: 7,
+  };
+  const split: Shown = {
+    ...start,
+    pages: [
+      { id: 1, page: "Home" },
+      { id: 2, page: "Events" },
+    ],
+    pairs: [{ left: { page: 1 }, right: { page: 2 }, share: 50 }],
+    shownPage: 2,
+  };
+  for (const [shown, splitControl] of [
+    [start, "Open in split view"],
+    [board, "Open in split view"],
+    [split, "Manage split view"],
+  ] as const) {
+    const bar = render(shown);
+    expect(
+      bar.match(/<button[^>]*aria-label="Application menu"[^>]*>/g),
+    ).toEqual([
+      expect.stringMatching(
+        /title="Application menu".*aria-haspopup="menu".*aria-expanded="false"/,
+      ),
+    ]);
+    expect(bar).toMatch(
+      new RegExp(
+        `aria-label="New board".*aria-label="Application menu"[^>]*>(?:(?!<button).)*<button[^>]*aria-label="${splitControl}"`,
+      ),
+    );
+    for (const former of ["File", "View", "Help"])
+      expect(bar).not.toContain(`aria-label="${former}"`);
+    expect(bar).not.toContain('role="menu"');
+    expect(bar).not.toContain('aria-label="Keyboard shortcuts"');
+  }
+});
+
+test("the open Application menu lists File, View and Help as labelled groups, and a heading is no command", () => {
+  vi.mocked(useState)
+    .mockReturnValueOnce([true, vi.fn()])
+    .mockReturnValueOnce([false, vi.fn()])
+    .mockReturnValueOnce(["1.2.3", vi.fn()]);
+  const menu = renderToStaticMarkup(<ApplicationMenus {...commands()} />);
+  expect(menu).toMatch(
+    /<button[^>]*aria-label="Application menu"[^>]*aria-expanded="true"/,
+  );
+  expect(menu.match(/role="menu"/g)).toHaveLength(1);
+  expect(menu).toContain('role="menu" aria-label="Application menu"');
+  // A fieldset is a group that its legend names. A legend is no button and takes no focus.
+  expect(
+    menu
+      .split("<fieldset>")
+      .slice(1)
+      .map((group) => ({
+        heading: /^<legend>([^<]*)<\/legend>/.exec(group)?.[1],
+        entries: Array.from(
+          group.matchAll(
+            /<hr|<button[^>]*role="\w+"[^>]*aria-label="([^"]*)"/g,
+          ),
+          (entry) => entry[1] ?? "---",
+        ),
+      })),
+  ).toEqual([
+    { heading: "File", entries: ["New board", "Open…"] },
+    { heading: "View", entries: ["Icon bar", "---", "Split view"] },
+    {
+      heading: "Help",
+      entries: ["Keyboard shortcuts", "---", "Version 1.2.3"],
+    },
+  ]);
+  // The trigger and the six entries.
+  expect(menu.match(/<button/g)).toHaveLength(7);
+  expect(menu).toMatch(
+    /<button[^>]*role="menuitemcheckbox" aria-checked="true" aria-label="Icon bar"/,
+  );
+  expect(menu.match(/<button[^>]*disabled=""[^>]*>/g)).toEqual([
+    expect.stringContaining('aria-label="Version 1.2.3"'),
+  ]);
+  expect(menu).not.toContain("<dialog");
+});
+
+test("the Application menu offers again the commands of the tab strip and of Files", () => {
+  const strip = stripCommands(start);
+  function Strip() {
+    const menus = Children.toArray(TopBar(strip).props.children).find(
+      (item) => isValidElement(item) && item.type === ApplicationMenus,
+    );
+    if (!isValidElement<ReturnType<typeof stripCommands>>(menus))
+      throw new Error("Missing Application menu");
+    expect(menus.props.onOpenTab).toBe(strip.onOpenTab);
+    expect(menus.props.onOpenFiles).toBe(strip.onOpenFiles);
+    expect(menus.props.onToggleIconBar).toBe(strip.onToggleIconBar);
+    expect(menus.props.iconBarOpen).toBe(true);
+    expect(menus.props.splitAction).toBe(strip.splitAction);
+    return null;
+  }
+  renderToStaticMarkup(<Strip />);
+});
 
 test("the Files start page offers a split before a second tab exists", () => {
   const bar = render(start);

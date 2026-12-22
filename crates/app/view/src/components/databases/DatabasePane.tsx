@@ -31,7 +31,12 @@ import { Comparison, MatchingGames } from "./Comparison";
 import { ReferenceSelect } from "./DatabaseChoices";
 import { pageSize } from "./DatabaseGames";
 import styles from "./DatabasePane.module.css";
-import { loadDatabases, openPositionGame, useDatabases } from "./DatabasesPage";
+import {
+  addDatabaseVariation,
+  loadDatabases,
+  openPositionGame,
+  useDatabases,
+} from "./DatabasesPage";
 import { ExplorerPane } from "./ExplorerPane";
 import { repertoireRoles } from "./Library";
 import { LineCheck } from "./LineCheck";
@@ -513,6 +518,23 @@ function Results({
         }))}
         busy={opening}
         open={open}
+        insert={
+          san
+            ? (path, number, ply, moves) =>
+                addDatabaseVariation(
+                  {
+                    game: query.game,
+                    revision: query.revision,
+                    path,
+                    number,
+                    continuation: { fen: game.picture.fen, ply, san },
+                    moves,
+                  },
+                  game.picture,
+                  game.draw,
+                )
+            : undefined
+        }
       />
     </>
   );
