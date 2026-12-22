@@ -34,7 +34,7 @@ jobs:
         with:
           node-version-file: crates/app/view/package.json
       - name: Install the libraries that Tauri links on Linux
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: |
           apt_options=(-o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1)
           sudo apt-get "${apt_options[@]}" update
