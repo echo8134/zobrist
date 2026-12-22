@@ -97,7 +97,7 @@
 }
 
 /* Reserve the clock column throughout a replay so Next stays under the pointer. */
-.playerRow[data-has-moves] {
+.playerRow[data-has-moves="true"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
 }

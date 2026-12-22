@@ -535,7 +535,7 @@ export function BoardPage({
       {squares}
       <div
         className={playerRow}
-        data-has-moves={picture.notation.length > 0 || undefined}
+        data-has-moves={picture.place.length > 0 || picture.hasNextMove}
       >
         {player(tab.bottomSide)}
         <nav className={navigation} aria-label="Move navigation">
