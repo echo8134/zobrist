@@ -240,7 +240,6 @@
   color: var(--file-line-color);
   font-size: var(--refused-save-size);
 }
-.panel dialog > .heading,
 .panel > :first-child > .heading,
 .panel > .heading:first-child {
   margin-top: 0;
@@ -268,6 +267,13 @@
 .panel .check:enabled:hover,
 .panel .browse:enabled:hover {
   color: var(--accent);
+}
+.browse:where([aria-expanded="true"]) svg {
+  transform: rotate(180deg);
+}
+.moreEngines {
+  margin-top: 10px;
+  border-bottom: 1px solid var(--list-line-color);
 }
 .size {
   padding-left: 10px;
