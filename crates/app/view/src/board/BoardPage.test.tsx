@@ -155,6 +155,16 @@ test("each player row names the player with title, federation and rating, and fo
   expect(playerRows({ tags: players }, "black")).toEqual([white, black]);
 });
 
+test.each([
+  ["BEN", "🇧🇯"],
+  ["CAR", "🇨🇫"],
+  ["TPE", "🇹🇼"],
+  ["TRI", "🇹🇹"],
+])("a player row shows the flag for federation %s", (code, flag) => {
+  const [black] = playerRows({ tags: [{ name: "BlackFed", value: code }] });
+  expect(black).toEqual(["Black player", "Black", `${code} | ${flag}`]);
+});
+
 test("a player row leaves out missing details and shows an unknown federation without a flag", () => {
   expect(
     playerRows({
