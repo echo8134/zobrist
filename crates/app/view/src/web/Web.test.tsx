@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { Analyses, afterConflict, hasChanges } from "./Analyses";
 import { client } from "./api";
 import { Login, loginMessage, openSession } from "./Login";
-import { Results } from "./References";
+import { Navigation, Results } from "./References";
 
 const current = { id: "cup", title: "Cup", version: 3, pgn: "1. e4 *" };
 
@@ -348,4 +348,51 @@ test("continuations keep the exact outcomes and share of all matches while openi
   expect(view).toContain("1.5M");
   expect(view).toContain("width:75%");
   expect(view).not.toContain("Games after");
+});
+
+function navigation(ply: number, last: number | undefined, flipped: boolean) {
+  const bar = renderToStaticMarkup(
+    <Navigation
+      ply={ply}
+      last={last}
+      busy={false}
+      shown
+      flipped={flipped}
+      flip={vi.fn()}
+      jump={vi.fn()}
+    >
+      <button type="button">Go to match</button>
+    </Navigation>,
+  );
+  return [...bar.matchAll(/<button[^>]*>/g)].map(([button]) =>
+    button.replace(/ (type|class)="[^"]*"/g, ""),
+  );
+}
+
+test("an open game offers the desktop steps with their keys and a pressed flip button", () => {
+  expect(navigation(0, 2, true)).toEqual([
+    '<button aria-label="Starting position" title="Starting position (Home)" disabled="">',
+    '<button aria-label="Previous move" title="Previous move (←)" disabled="">',
+    "<button>",
+    '<button aria-label="Next move" title="Next move (→)">',
+    '<button aria-label="End of line" title="End of line (End)">',
+    '<button aria-label="Flip board" title="Flip board" aria-pressed="true">',
+  ]);
+  expect(navigation(2, 2, false)).toEqual([
+    '<button aria-label="Starting position" title="Starting position (Home)">',
+    '<button aria-label="Previous move" title="Previous move (←)">',
+    "<button>",
+    '<button aria-label="Next move" title="Next move (→)" disabled="">',
+    '<button aria-label="End of line" title="End of line (End)" disabled="">',
+    '<button aria-label="Flip board" title="Flip board" aria-pressed="false">',
+  ]);
+});
+
+test("the explored line steps back and offers no move ahead", () => {
+  expect(navigation(2, undefined, false)).toEqual([
+    '<button aria-label="Starting position" title="Starting position (Home)">',
+    '<button aria-label="Previous move" title="Previous move (←)">',
+    "<button>",
+    '<button aria-label="Flip board" title="Flip board" aria-pressed="false">',
+  ]);
 });

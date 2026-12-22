@@ -1,4 +1,5 @@
 @import "../design.css";
+@import "../themes.css";
 
 :root {
   --bar: 48px;
@@ -11,7 +12,8 @@
   scrollbar-color: var(--tile-scrollbar-color) transparent;
 }
 
-/* Only the workspace is always dark. Until its header exists, the page follows the system theme. */
+/* The workspace takes the desktop Light theme from data-theme while the system asks for light.
+   Until its header exists, the sign-in page follows the system with these rules of its own. */
 :root:not(:has(.top)) {
   --tile-ground-color: var(--top-bar-background-color);
 }
@@ -132,7 +134,7 @@ nav button,
 }
 
 .primary:enabled:hover {
-  background: var(--player-stone-light);
+  background: color-mix(in srgb, var(--accent) 85%, var(--text-color));
 }
 .primary:disabled {
   opacity: 0.55;
@@ -194,9 +196,6 @@ nav button,
 .login input {
   color: var(--text-color);
   font-size: 16px;
-}
-.login .primary:enabled:hover {
-  background: color-mix(in srgb, var(--accent) 85%, var(--text-color));
 }
 .login button:focus-visible {
   outline: 3px solid var(--accent);

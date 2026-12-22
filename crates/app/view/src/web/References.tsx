@@ -1,14 +1,20 @@
 import {
   ArrowLeft,
-  ChevronFirst,
-  ChevronLast,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Database,
-  FlipVertical2,
   NotebookPen,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ReadOnlyBoard } from "../board/Board";
 import { ContinuationTable } from "../controls/ContinuationTable";
 import { IconButton } from "../controls/IconButton";
@@ -26,11 +32,13 @@ type Props = {
   api: Client;
   collections: User["collections"];
   analyze: (game: Game) => void;
+  /** Whether the player sees this view, so that keys never move a hidden board. */
+  shown: boolean;
 };
 
 type OpenGame = { game: Game; match: number; ply: number };
 
-export function References({ api, collections, analyze }: Props) {
+export function References({ api, collections, analyze, shown }: Props) {
   const [source, setSource] = useState(collections[0]?.id);
   const [line, setLine] = useState<Position[]>([]);
   const [page, setPage] = useState(1);
@@ -93,6 +101,7 @@ export function References({ api, collections, analyze }: Props) {
     : (target ?? start);
   const ply = opened?.ply ?? line.length;
   function jump(index: number) {
+    if (index === ply) return;
     if (opened) {
       window.scrollTo(0, 0);
       setOpened({ ...opened, ply: index });
@@ -146,42 +155,24 @@ export function References({ api, collections, analyze }: Props) {
             <ReadOnlyBoard fen={fen} bottomSide={flipped ? "black" : "white"} />
           )}
         </div>
-        <div className="bar navigation">
-          <IconButton
-            name="Starting position"
-            icon={ChevronFirst}
-            disabled={!ply || opening}
-            onClick={() => jump(0)}
-          />
-          <IconButton
-            name="Previous move"
-            icon={ChevronLeft}
-            disabled={!ply || opening}
-            onClick={() => jump(ply - 1)}
-          />
+        <Navigation
+          ply={ply}
+          last={opened && opened.game.positions.length - 1}
+          busy={opening}
+          shown={shown}
+          flipped={flipped}
+          flip={() => setFlipped(!flipped)}
+          jump={jump}
+        >
           {opened ? (
-            <>
-              <button
-                type="button"
-                className="match"
-                disabled={ply === opened.match}
-                onClick={() => jump(opened.match)}
-              >
-                {ply === opened.match ? "Match" : "Go to match"}
-              </button>
-              <IconButton
-                name="Next move"
-                icon={ChevronRight}
-                disabled={ply === opened.game.positions.length - 1}
-                onClick={() => jump(ply + 1)}
-              />
-              <IconButton
-                name="Last position"
-                icon={ChevronLast}
-                disabled={ply === opened.game.positions.length - 1}
-                onClick={() => jump(opened.game.positions.length - 1)}
-              />
-            </>
+            <button
+              type="button"
+              className="match"
+              disabled={ply === opened.match}
+              onClick={() => jump(opened.match)}
+            >
+              {ply === opened.match ? "Match" : "Go to match"}
+            </button>
           ) : line.length ? (
             <MoveList
               positions={line}
@@ -192,12 +183,7 @@ export function References({ api, collections, analyze }: Props) {
           ) : (
             <span className="start">Starting position</span>
           )}
-          <IconButton
-            name="Flip board"
-            icon={FlipVertical2}
-            onClick={() => setFlipped(!flipped)}
-          />
-        </div>
+        </Navigation>
       </section>
       {opened && (
         <section className="game panel" aria-label="Reference game">
@@ -262,6 +248,112 @@ export function References({ api, collections, analyze }: Props) {
   );
 }
 
+/** The steps of the board bar. Its buttons and the desktop keys share them. */
+export function Navigation({
+  ply,
+  last,
+  busy,
+  shown,
+  flipped,
+  flip,
+  jump,
+  children,
+}: {
+  ply: number;
+  /** The last ply of an open game. The explored line has no moves ahead. */
+  last: number | undefined;
+  busy: boolean;
+  shown: boolean;
+  flipped: boolean;
+  flip: () => void;
+  jump: (ply: number) => void;
+  children: ReactNode;
+}) {
+  const back = [
+    {
+      key: "Home",
+      hint: "Home",
+      name: "Starting position",
+      icon: ChevronsLeft,
+      target: 0,
+    },
+    {
+      key: "ArrowLeft",
+      hint: "←",
+      name: "Previous move",
+      icon: ChevronLeft,
+      target: ply - 1,
+    },
+  ].map((step) => ({ ...step, disabled: busy || !ply }));
+  const forward =
+    last === undefined
+      ? []
+      : [
+          {
+            key: "ArrowRight",
+            hint: "→",
+            name: "Next move",
+            icon: ChevronRight,
+            target: ply + 1,
+          },
+          {
+            key: "End",
+            hint: "End",
+            name: "End of line",
+            icon: ChevronsRight,
+            target: last,
+          },
+        ].map((step) => ({ ...step, disabled: busy || ply === last }));
+  // A layout effect without dependencies, so a held key always starts from the ply on screen.
+  useLayoutEffect(() => {
+    if (!shown) return;
+    function press(event: KeyboardEvent) {
+      const { target } = event;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        (target instanceof HTMLElement &&
+          (target.isContentEditable ||
+            target.closest("input, textarea, select")))
+      )
+        return;
+      const step = [...back, ...forward].find(({ key }) => key === event.key);
+      if (!step || step.disabled) return;
+      event.preventDefault();
+      jump(step.target);
+    }
+    document.addEventListener("keydown", press);
+    return () => document.removeEventListener("keydown", press);
+  });
+  const button = (step: (typeof back)[number]) => (
+    <IconButton
+      key={step.key}
+      name={step.name}
+      title={`${step.name} (${step.hint})`}
+      icon={step.icon}
+      disabled={step.disabled}
+      onClick={() => jump(step.target)}
+    />
+  );
+  return (
+    <div className="bar navigation">
+      {back.map(button)}
+      {children}
+      {forward.map(button)}
+      <IconButton
+        name="Flip board"
+        icon={ArrowUpDown}
+        pressed={flipped}
+        onClick={flip}
+      />
+    </div>
+  );
+}
+
 function MoveList({
   positions,
   ply,
@@ -292,7 +384,7 @@ function MoveList({
           key={fen}
           aria-current={index + 1 === ply}
           ref={index === Math.max(0, ply - 1) ? active : null}
-          disabled={disabled || index + 1 === ply}
+          disabled={disabled}
           onClick={() => jump(index + 1)}
         >
           {fen.split(" ")[1] === "b" && <span>{fen.split(" ")[5]}. </span>}
