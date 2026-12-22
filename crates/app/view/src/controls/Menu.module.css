@@ -6,7 +6,6 @@
   width: max-content;
   max-height: calc(
     100vh -
-    var(--menu-bar-height) -
     var(--top-bar-height) -
     var(--notation-tools-height)
   );
@@ -83,4 +82,25 @@
   margin: var(--tab-strip-gap) 0;
   border: 0;
   border-top: 1px solid var(--button-line-color);
+}
+
+.menu fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A legend stands in the top border of its group, so the line between two groups is a bottom border. */
+.menu fieldset:not(:last-child) {
+  margin-bottom: var(--tab-strip-gap);
+  padding-bottom: var(--tab-strip-gap);
+  border-bottom: 1px solid var(--button-line-color);
+}
+
+.menu legend {
+  padding: var(--entry-padding);
+  color: var(--analysis-muted);
+  font-size: var(--analysis-subtitle-size);
+  line-height: var(--list-row-height);
 }

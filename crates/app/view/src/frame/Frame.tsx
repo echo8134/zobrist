@@ -47,7 +47,7 @@ import { type Listed, PageArea } from "./PageArea";
 import { usePaneChanges } from "./PaneChanges";
 import { SplitPicker } from "./SplitPicker";
 import { copyTiles, useTiles } from "./TileLayer";
-import { ApplicationMenus, type DropTarget, TopBar } from "./TopBar";
+import { type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
 
 declare global {
@@ -719,22 +719,6 @@ export function Frame() {
           {[problem, checkpointProblem].filter(Boolean).join(" ")}
         </p>
       )}
-      <ApplicationMenus
-        onOpenTab={openBoard}
-        onOpenFiles={() => {
-          flushSync(() => showPage("Home"));
-          // The keyboard goes on from the control that opens files. Of two Files panes,
-          // the first in the document need not be the one with the focus.
-          surface.current
-            ?.querySelector<HTMLElement>(
-              'main[data-files]:not([hidden]):is([data-focused], :not([data-pane])) [role="toolbar"] [aria-haspopup="menu"]',
-            )
-            ?.focus();
-        }}
-        iconBarOpen={iconBarOpen}
-        onToggleIconBar={toggleIconBar}
-        splitAction={splitAction}
-      />
       <TopBar
         shown={shown}
         iconBarOpen={iconBarOpen}
@@ -747,6 +731,16 @@ export function Frame() {
         onDropTab={(key, event) => dropOn({ type: "placeTab", key }, event)}
         onCancelDrag={cancelDrag}
         onOpenTab={openBoard}
+        onOpenFiles={() => {
+          flushSync(() => showPage("Home"));
+          // The keyboard goes on from the control that opens files. Of two Files panes,
+          // the first in the document need not be the one with the focus.
+          surface.current
+            ?.querySelector<HTMLElement>(
+              'main[data-files]:not([hidden]):is([data-focused], :not([data-pane])) [role="toolbar"] [aria-haspopup="menu"]',
+            )
+            ?.focus();
+        }}
         onBeforeTabPress={rememberFocus}
         onCloseWithoutSaving={(game) => closeTab(game, change)}
         onKeepTab={() => {
