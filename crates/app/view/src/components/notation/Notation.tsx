@@ -133,7 +133,7 @@ function symbolEntries<Sign extends string>(
   }));
 }
 
-/** The recorded evaluation and times of the current move, then the moves of the game. */
+/** The recorded evaluation of the current move, then the moves of the game. */
 export function NotationFace({
   newGameActions,
   game,
@@ -514,33 +514,13 @@ export function NotationFace({
           {error}
         </p>
       )}
-      {!draft &&
-        !training &&
-        (picture.evaluation !== undefined ||
-          picture.clock ||
-          picture.elapsed) && (
-          <ul className={recordedValues} aria-label="Recorded move values">
-            {picture.evaluation !== undefined && (
-              <li>
-                Evaluation <strong>{picture.evaluation}</strong>
-              </li>
-            )}
-            {picture.clock !== undefined && (
-              <li>
-                {picture.clock.side === "white" ? "White clock" : "Black clock"}{" "}
-                <strong>{picture.clock.time}</strong>
-              </li>
-            )}
-            {picture.elapsed && (
-              <li>
-                {picture.elapsed.side === "white"
-                  ? "White spent"
-                  : "Black spent"}{" "}
-                <strong>{picture.elapsed.time}</strong>
-              </li>
-            )}
-          </ul>
-        )}
+      {!draft && !training && picture.evaluation !== undefined && (
+        <ul className={recordedValues} aria-label="Recorded move values">
+          <li>
+            Evaluation <strong>{picture.evaluation}</strong>
+          </li>
+        </ul>
+      )}
       <div className={notationScroller} ref={scroller}>
         {staleDraft && field}
         {staleDraft && (

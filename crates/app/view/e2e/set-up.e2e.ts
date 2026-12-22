@@ -146,7 +146,7 @@ async function pasteText(name: string, text: string) {
 
 describe("recorded evaluation and move times in a PGN file", () => {
   let directory: string;
-  const readings = () =>
+  const evaluations = () =>
     browser.$$(
       'main section[aria-label=Notation] [aria-label="Recorded move values"] li',
     );
@@ -160,7 +160,7 @@ describe("recorded evaluation and move times in a PGN file", () => {
     writeFileSync(
       file,
       [
-        '[White "Alex"]\n[Black "Robin"]\n\n1. e4 {Centre. [%eval 0.34,18] [%clk 0:04:59]} e5 {[%clk 0:04:56] [%emt 0:00:04]} (1... c5 {[%eval -0.25]}) 2. Nf3 *',
+        '[White "Alex"]\n[WhiteTitle "IM"]\n[WhiteFed "GER"]\n[WhiteElo "2446"]\n[Black "Sam"]\n[BlackTitle "GM"]\n[BlackFed "NED"]\n[BlackElo "2558"]\n\n1. e4 {Centre. [%eval 0.34,18] [%clk 0:04:59]} e5 {[%clk 0:04:56] [%emt 0:00:04]} (1... c5 {[%eval -0.25]}) 2. Nf3 *',
         '[White "Mate"]\n\n1. f3 e5 2. g4 {[%eval #-1]} Qh4# *',
         '[White "Plan"]\n\n1. d4 {Plan. [%clk later]} *\n',
       ].join("\n\n"),
@@ -173,23 +173,47 @@ describe("recorded evaluation and move times in a PGN file", () => {
   });
   after(() => rmSync(directory, { recursive: true, force: true }));
 
-  async function expectReadings(expected: string[]) {
-    await expect(readings()).toBeElementsArrayOfSize(expected.length);
-    expect(await readings().map((entry) => entry.getText())).toEqual(expected);
+  const board = () =>
+    browser.$('main:not([hidden]) section[aria-label="Board"]');
+  async function expectReadings(evaluation: string[], times: string[]) {
+    await expect(evaluations()).toBeElementsArrayOfSize(evaluation.length);
+    expect(await evaluations().map((entry) => entry.getText())).toEqual(
+      evaluation,
+    );
+    await expect(
+      board().$$('[aria-label*=" clock "], [aria-label*=" spent "]'),
+    ).toBeElementsArrayOfSize(times.length);
+    for (const label of times) {
+      const reading = board().$(`[aria-label="${label}"]`);
+      await expect(reading).toBeDisplayed();
+      await expect(reading).toHaveText(
+        expect.stringContaining(label.slice(label.lastIndexOf(" ") + 1)),
+      );
+    }
   }
 
-  async function selectMove(move: string, expected: string[]) {
+  async function selectMove(
+    move: string,
+    evaluation: string[],
+    times: string[] = [],
+  ) {
     const button = notation().$(`button=${move}`);
     await button.click();
     await expect(button).toHaveAttribute("aria-current", "true");
-    await expectReadings(expected);
+    await expectReadings(evaluation, times);
     await expect(selectedTab().$("span:empty")).not.toExist();
   }
 
   it("follows the selected move through a variation and copies its original comment", async () => {
     await browser.$("main:not([hidden]) table").$("td=Alex").click();
     await showBoardTile("Comments");
-    await selectMove("e4", ["Evaluation +0.34", "White clock 0:04:59"]);
+    await expect(board().$("span=IM")).toBeDisplayed();
+    await expect(board().$('[aria-label="GER"]')).toHaveText("🇩🇪");
+    await expect(board().$("span=2446")).toBeDisplayed();
+    await expect(board().$("span=GM")).toBeDisplayed();
+    await expect(board().$('[aria-label="NED"]')).toHaveText("🇳🇱");
+    await expect(board().$("span=2558")).toBeDisplayed();
+    await selectMove("e4", ["Evaluation +0.34"], ["White clock 0:04:59"]);
     await expect(notation().$$("span=Centre.")).toBeElementsArrayOfSize(1);
     await expect(notation()).not.toHaveText(expect.stringContaining("[%"));
     await expect(named("Comment")).toHaveValue(
@@ -202,12 +226,16 @@ describe("recorded evaluation and move times in a PGN file", () => {
       1280, 800,
     ]);
 
-    await selectMove("e5", ["Black clock 0:04:56", "Black spent 0:00:04"]);
-    await selectMove("c5", ["Evaluation -0.25"]);
-    await selectMove("Nf3", []);
+    await selectMove(
+      "e5",
+      [],
+      ["White clock 0:04:59", "Black clock 0:04:56", "Black spent 0:00:04"],
+    );
+    await selectMove("c5", ["Evaluation -0.25"], ["White clock 0:04:59"]);
+    await selectMove("Nf3", [], ["Black clock 0:04:56", "Black spent 0:00:04"]);
     await browser.keys("Home");
     await expect(notation().$("button[aria-current]")).not.toExist();
-    await expect(readings()).toBeElementsArrayOfSize(0);
+    await expectReadings([], []);
     await expect(named("Edit move times")).not.toExist();
 
     const copy = await copyFrom("Copy PGN");
@@ -225,7 +253,7 @@ describe("recorded evaluation and move times in a PGN file", () => {
     const clock = () => dialog().$("aria/Remaining time");
     const elapsed = () => dialog().$("aria/Time spent");
 
-    await selectMove("c5", ["Evaluation -0.25"]);
+    await selectMove("c5", ["Evaluation -0.25"], ["White clock 0:04:59"]);
     await named("Edit move times").click();
     await expect(clock()).toHaveValue("");
     await expect(elapsed()).toHaveValue("");
@@ -238,31 +266,39 @@ describe("recorded evaluation and move times in a PGN file", () => {
     await expect(elapsed()).toBeFocused();
     nativeKey("enter");
     await expect(dialog()).not.toExist();
-    await expectReadings([
-      "Evaluation -0.25",
-      "Black clock 0:04:55",
-      "Black spent 0:00:05.50",
-    ]);
+    await expectReadings(
+      ["Evaluation -0.25"],
+      ["White clock 0:04:59", "Black clock 0:04:55", "Black spent 0:00:05.50"],
+    );
 
     await named("Edit move times").click();
     await expect(elapsed()).toHaveValue("0:00:05.50");
     await clock().clearValue();
     await dialog().$("button=Save").click();
-    await expectReadings(["Evaluation -0.25", "Black spent 0:00:05.50"]);
+    await expectReadings(
+      ["Evaluation -0.25"],
+      ["White clock 0:04:59", "Black spent 0:00:05.50"],
+    );
     await browser.keys(["Control", "z"]);
-    await expectReadings([
-      "Evaluation -0.25",
-      "Black clock 0:04:55",
-      "Black spent 0:00:05.50",
-    ]);
+    await expectReadings(
+      ["Evaluation -0.25"],
+      ["White clock 0:04:59", "Black clock 0:04:55", "Black spent 0:00:05.50"],
+    );
     await browser.keys(["Control", "z"]);
-    await expectReadings(["Evaluation -0.25"]);
-    await selectMove("e5", ["Black clock 0:04:56", "Black spent 0:00:04"]);
+    await expectReadings(["Evaluation -0.25"], ["White clock 0:04:59"]);
+    await selectMove(
+      "e5",
+      [],
+      ["White clock 0:04:59", "Black clock 0:04:56", "Black spent 0:00:04"],
+    );
     await named("Edit move times").click();
     await elapsed().clearValue();
     nativeKey("escape");
     await expect(dialog()).not.toExist();
-    await expectReadings(["Black clock 0:04:56", "Black spent 0:00:04"]);
+    await expectReadings(
+      [],
+      ["White clock 0:04:59", "Black clock 0:04:56", "Black spent 0:00:04"],
+    );
   });
 
   it("shows a recorded mate and leaves an unreadable clock in the notation", async () => {

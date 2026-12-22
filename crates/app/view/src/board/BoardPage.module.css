@@ -71,15 +71,20 @@
 }
 
 .withPlayers {
-  width: round(
+  --control-height: 0px;
+  --board-size: round(
     down,
-    min(100cqw, 100cqh - 2 * var(--player-height)),
+    min(100cqw, 100cqh - 2 * (var(--player-height) + var(--control-height))),
     calc(var(--board-squares-per-side) * 1px)
   );
+  width: var(--board-size);
+  padding-top: var(--control-height);
 }
 
 .playerRow,
 .playerLabel,
+.playerHeading,
+.playerOrigin,
 .navigation {
   display: flex;
   align-items: center;
@@ -87,18 +92,61 @@
 
 .playerRow {
   height: var(--player-height);
-  justify-content: space-between;
-  gap: var(--tab-strip-gap);
+  gap: var(--analysis-label-gap);
   padding-inline: var(--board-label-padding);
 }
 
+.playerRow:has(> .navigation) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+}
+
+/* The tile controls only need space in the row when they reach the board column. */
 .tileBoard .playerRow:first-child {
-  padding-right: var(--board-top-room);
+  --above: calc((100cqh - var(--board-size)) / 2 - var(--player-height));
+  --beside: calc((100cqw - var(--board-size)) / 2);
+  --overlap: sign(
+    max(0px, var(--tile-close-inset) + var(--close-button-size) - var(--above))
+  );
+  padding-right: max(
+    var(--board-label-padding),
+    (var(--board-top-room) - var(--beside)) *
+    var(--overlap)
+  );
 }
 
 .playerLabel {
+  flex: 1;
   min-width: 0;
   gap: var(--analysis-label-gap);
+}
+
+.playerDetails {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.playerHeading {
+  gap: var(--tab-strip-gap);
+  line-height: 1.15;
+}
+
+.playerOrigin {
+  gap: var(--tab-strip-gap);
+  color: var(--analysis-muted);
+  font-size: var(--analysis-subtitle-size);
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.playerTitle {
+  max-width: 5ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+  color: var(--analysis-accent);
+  font-weight: var(--analysis-heading-weight);
 }
 
 .playerName,
@@ -115,9 +163,32 @@
 .rating {
   flex: none;
   max-width: 6ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.playerTimes {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.remaining {
+  font-size: var(--analysis-heading-size);
+  font-weight: var(--analysis-heading-weight);
+}
+
+.spent {
   color: var(--analysis-muted);
   font-size: var(--analysis-subtitle-size);
-  font-variant-numeric: tabular-nums;
+}
+
+.spent:only-child {
+  color: inherit;
+  font-size: var(--analysis-reading-size);
+  font-weight: var(--analysis-main-weight);
 }
 
 .stone,
@@ -144,6 +215,7 @@
 }
 
 .navigation {
+  grid-area: 1 / 2;
   position: relative;
   flex: none;
   border: none;
@@ -256,15 +328,34 @@
   }
 }
 
+/* Keep the board centred between the tile buttons above and move navigation below. */
 @container (max-width: 330px) or (max-height: 385px) {
-  .navigation {
-    --icon-button-width: var(--player-control-compact-width);
+  .withPlayers {
+    --control-height: var(--player-height);
   }
+  .playerRow,
   .playerLabel {
     gap: var(--tab-strip-gap);
   }
-  .rating {
-    display: none;
+  .playerRow:has(> .navigation) {
+    grid-template: var(--player-height) var(--control-height) / minmax(0, 1fr) auto;
+    row-gap: 0;
+    height: auto;
+  }
+  .navigation {
+    --icon-button-width: var(--player-control-compact-width);
+    grid-area: 2 / 1 / auto / -1;
+    justify-self: center;
+  }
+}
+
+@container (max-width: 185px) or (max-height: 290px) {
+  .playerLabel {
+    margin-inline-start: -20px;
+  }
+  .playerRow {
+    --player-stone-size: 8px;
+    --analysis-subtitle-size: 11px;
   }
 }
 
