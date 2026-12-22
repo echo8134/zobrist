@@ -29,5 +29,7 @@
 !crates/app/view/src/**/*.css
 !crates/app/view/src/**/*.ts
 !crates/app/view/src/**/*.tsx
+!crates/app/view/src/web/google-Dark.png
+!crates/app/view/src/web/google-Light.png
 !crates/app/view/public/pieces/*/*.svg
 !crates/app/view/public/pieces/*/LICENSE.txt

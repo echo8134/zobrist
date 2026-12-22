@@ -1,5 +1,4 @@
-import { ArrowRight, KeyRound } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Editor } from "./Analyses";
 import {
   type BrowserSession,
@@ -9,7 +8,8 @@ import {
   readSession,
   type User,
 } from "./api";
-import { Brand, MissedMate, PublicHeader } from "./Public";
+import googleDark from "./google-Dark.png";
+import googleLight from "./google-Light.png";
 
 export type Session = { api: Client; user: User; editor?: Editor | undefined };
 export type LockedDraft = { owner: string; editor: Editor };
@@ -61,7 +61,14 @@ type Props = {
 export function Login({ google, resume, recovery, error, signIn }: Props) {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState(error);
+  const [codeShown, setCodeShown] = useState(recovery === "code");
+  const codeField = useRef<HTMLInputElement>(null);
   const recoverGoogle = recovery === "google";
+
+  // The field loses focus while a submitted code is checked, so a retry needs it back too.
+  useEffect(() => {
+    if (codeShown && !pending) codeField.current?.focus();
+  }, [codeShown, pending]);
 
   async function submit(code?: string) {
     setNotice("");
@@ -88,7 +95,7 @@ export function Login({ google, resume, recovery, error, signIn }: Props) {
     return (
       <main className="login">
         <div>
-          <Brand />
+          <h1 className="brand">Zobrist</h1>
           <p>There is already a Google session in this browser.</p>
           <form action="/" method="get">
             <button type="submit" className="primary">
@@ -99,89 +106,90 @@ export function Login({ google, resume, recovery, error, signIn }: Props) {
       </main>
     );
   return (
-    <div className={recovery ? undefined : "public"}>
-      {!recovery && <PublicHeader />}
-      <main className="login">
-        <div>
-          {recovery ? (
-            <>
-              <Brand />
-              <p>
-                Keep this tab open to recover your edits.{" "}
-                {recoverGoogle
-                  ? "Sign in with the same Google account in the new tab, then return here."
-                  : "Enter the access code for the same account."}
-              </p>
-            </>
-          ) : (
-            <>
-              <h1 tabIndex={-1}>Sign in</h1>
-              <p>Search reference games and save your own analyses.</p>
-            </>
-          )}
-          {google && recovery !== "code" && (
-            <form
-              action="/auth/google"
-              method="post"
-              target={recoverGoogle ? "_blank" : undefined}
-              rel={recoverGoogle ? "noopener" : undefined}
-            >
-              <button type="submit" className="google" disabled={pending}>
-                Sign in with Google
-              </button>
-            </form>
-          )}
-          {notice && <p role="alert">{notice}</p>}
-          {recoverGoogle ? (
-            <button
-              type="button"
-              className="primary"
-              disabled={pending}
-              onClick={() => void submit()}
-            >
-              Continue in this tab
-            </button>
-          ) : (
-            <form
-              autoComplete="off"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const code = String(
-                  new FormData(event.currentTarget).get("code"),
-                ).trim();
-                if (!code) {
-                  setNotice("Enter your access code.");
-                  return;
-                }
-                void submit(code);
-              }}
-            >
-              <label>
-                <span>
-                  <KeyRound /> Personal access code
-                </span>
-                <input
-                  name="code"
-                  type="password"
-                  autoComplete="off"
-                  required
-                  disabled={pending}
+    <main className="login">
+      <div>
+        <h1 className="brand">Zobrist</h1>
+        {recovery && (
+          <p>
+            Keep this tab open to recover your edits.{" "}
+            {recoverGoogle
+              ? "Sign in with the same Google account in the new tab, then return here."
+              : "Enter the access code for the same account."}
+          </p>
+        )}
+        {google && recovery !== "code" && (
+          <form
+            action="/auth/google"
+            method="post"
+            target={recoverGoogle ? "_blank" : undefined}
+            rel={recoverGoogle ? "noopener" : undefined}
+          >
+            <button type="submit" className="google" disabled={pending}>
+              <picture>
+                <source
+                  srcSet={googleDark}
+                  media="(prefers-color-scheme: dark)"
                 />
-              </label>
-              <button className="primary" type="submit" disabled={pending}>
-                {pending ? "Signing in…" : "Sign in"} <ArrowRight />
-              </button>
-            </form>
-          )}
-          {!recovery && (
-            <p className="newcomer">
-              No code yet? Ask the person who runs this server. The guide and
-              the desktop app need no account.
-            </p>
-          )}
-        </div>
-        {!recovery && <MissedMate />}
-      </main>
-    </div>
+                <img
+                  src={googleLight}
+                  width="198"
+                  height="44"
+                  alt="Sign in with Google"
+                />
+              </picture>
+            </button>
+          </form>
+        )}
+        {notice && <p role="alert">{notice}</p>}
+        {recoverGoogle ? (
+          <button
+            type="button"
+            className="primary"
+            disabled={pending}
+            onClick={() => void submit()}
+          >
+            Continue in this tab
+          </button>
+        ) : codeShown ? (
+          <form
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const code = String(
+                new FormData(event.currentTarget).get("code"),
+              ).trim();
+              if (!code) {
+                setNotice("Enter your access code.");
+                return;
+              }
+              void submit(code);
+            }}
+          >
+            <label>
+              Personal access code
+              <input
+                ref={codeField}
+                name="code"
+                type="password"
+                autoComplete="off"
+                required
+                disabled={pending}
+              />
+            </label>
+            <button className="primary" type="submit" disabled={pending}>
+              {pending ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="code"
+            onClick={() => setCodeShown(true)}
+          >
+            Use an access code
+          </button>
+        )}
+      </div>
+    </main>
   );
 }

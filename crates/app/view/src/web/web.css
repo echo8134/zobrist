@@ -11,6 +11,25 @@
   scrollbar-color: var(--tile-scrollbar-color) transparent;
 }
 
+/* Only the workspace is always dark. Until its header exists, the page follows the system theme. */
+:root:not(:has(.top)) {
+  --tile-ground-color: var(--top-bar-background-color);
+}
+@media (prefers-color-scheme: light) {
+  :root:not(:has(.top)) {
+    color-scheme: light;
+    --text-color: #1b2226;
+    --analysis-muted: #55636b;
+    --analysis-accent: #0b7461;
+    --background-color: #fff;
+    --top-bar-background-color: #f6f8f9;
+    --top-bar-line-color: #dde3e6;
+    --field-line-color: #87949b;
+    --current-move-color: #fff;
+    --refusal-color: #b3261e;
+  }
+}
+
 body {
   background: var(--tile-ground-color);
   font-variant-numeric: tabular-nums;
@@ -87,7 +106,6 @@ select {
 }
 
 .primary,
-.brand,
 .top,
 nav,
 nav button,
@@ -97,7 +115,6 @@ nav button,
 .pager,
 .bar,
 .actions,
-.login span,
 .analysisRow {
   display: flex;
   align-items: center;
@@ -131,53 +148,121 @@ nav button,
 
 .login {
   display: grid;
-  min-height: 100dvh;
+  min-height: 100svh;
   place-items: center;
-  padding: var(--inset);
-}
-
-.login > div,
-.login form {
-  display: grid;
-  gap: var(--game-data-gap);
+  padding: 24px 18px;
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
 }
 
 .login > div {
-  width: min(100%, 340px);
-  padding: var(--board-part-padding);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--game-data-gap);
+  width: min(100%, 358px);
+  padding: 38px 31px 26px;
   background: var(--background-color);
-  border: var(--rule);
-  border-radius: var(--user-icon-radius);
+  border: 1px solid var(--top-bar-line-color);
+  border-radius: 14px;
 }
 
-.login .google {
-  min-height: var(--top-bar-height);
-  border: 1px solid var(--field-line-color);
-  border-radius: var(--button-corner-radius);
-  font-weight: var(--analysis-heading-weight);
-  background-color: var(--top-bar-background-color);
+.login p,
+.login label,
+.login .code {
+  font-size: 14px;
 }
-
-.login span {
+.login p {
+  text-align: center;
+}
+.login form {
+  display: grid;
+  gap: var(--inset);
+  width: 100%;
+}
+.login label {
+  display: grid;
+  gap: var(--position-button-gap);
   color: var(--muted);
-  margin-block: var(--inset) var(--gap);
 }
 .login input,
 .login .primary {
-  min-height: var(--top-bar-height);
+  width: 100%;
+  min-height: 44px;
 }
 .login input {
+  color: var(--text-color);
   font-size: 16px;
 }
+.login .primary:enabled:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--text-color));
+}
+.login button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.login .google {
+  display: grid;
+  justify-self: center;
+  max-width: 100%;
+  border-radius: 5px;
+}
+.login .google img {
+  display: block;
+  width: 198px;
+  max-width: 100%;
+  height: auto;
+}
+.login .google:enabled:hover {
+  background: none;
+  box-shadow:
+    0 1px 3px #1c272e2e,
+    0 0 0 3px #80868b14;
+}
+.login .google:enabled:active {
+  opacity: 0.86;
+}
+.login .google:disabled {
+  opacity: 0.55;
+}
+
+.login .code {
+  padding: 7px 10px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-weight: 480;
+}
+.login .code:hover {
+  background: none;
+  color: var(--accent);
+}
+
 .brand {
   font-size: var(--user-title-size);
 }
 .login .brand {
-  font-size: var(--heading-size);
+  margin: 0 0 22px;
+  font-size: 25px;
+  font-weight: 720;
+  line-height: 1.15;
+  letter-spacing: -0.05em;
 }
-.brand img {
-  width: var(--player-height);
+
+@media (prefers-color-scheme: light) {
+  .login > div {
+    box-shadow:
+      0 10px 34px rgb(28 39 46 / 4.5%),
+      0 2px 6px rgb(28 39 46 / 2.5%);
+  }
 }
+@media (max-width: 490px) {
+  .login > div {
+    padding: 32px 22px 22px;
+  }
+}
+
 .top {
   height: var(--bar);
   padding: 0 var(--inset);
@@ -608,8 +693,7 @@ pre {
 
 @media (max-width: 520px) {
   .top .brand {
-    font-size: 0;
-    gap: 0;
+    display: none;
   }
   .source svg,
   .history svg {
