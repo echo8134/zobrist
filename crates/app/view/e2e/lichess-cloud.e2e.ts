@@ -656,8 +656,15 @@ describe("stored ChessDB analysis", () => {
         cloudRow(app, "Lichess").$("button=Make default"),
       ).toBeDisplayed();
 
+      // A refresh can return while the old page still accepts clicks.
+      await app.execute(
+        'document.documentElement.setAttribute("data-reloading", "")',
+      );
       await app.refresh();
-      await app.$("header").$("aria/New board").click();
+      await app
+        .$("html:not([data-reloading]) header")
+        .$("aria/New board")
+        .click();
       await expect(local(app).$("aria/Add engine…")).toBeEnabled();
       await expect(chessdb(app)).not.toExist();
       await expect(cloud(app)).not.toExist();

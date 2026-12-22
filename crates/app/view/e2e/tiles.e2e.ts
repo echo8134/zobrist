@@ -871,6 +871,7 @@ describe("the board in its tile", () => {
       "Opening repertoire",
       "My games",
       "Tactics",
+      "Assistant",
       "User",
       "Settings",
     ]);

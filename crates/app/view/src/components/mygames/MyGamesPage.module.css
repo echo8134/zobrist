@@ -1,10 +1,14 @@
 /* The bar and the rows follow the Files toolbar and its collection rows. */
 .bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background-color);
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 34px;
-  margin-top: var(--list-gap-above);
+  min-height: var(--page-row-height);
+  padding: var(--page-row-padding) var(--page-row-inset);
   border-bottom: 1px solid var(--list-line-color);
   font-size: 12px;
   font-weight: 500;
@@ -17,7 +21,7 @@
   gap: 6px;
   align-items: center;
   height: 26px;
-  padding: 0 7px;
+  padding: 0 var(--page-row-control-inset);
   border: none;
   border-radius: var(--button-corner-radius);
   background: transparent;
@@ -41,7 +45,8 @@
 }
 .popup [role="menu"] {
   top: calc(100% + 3px);
-  min-width: 164px;
+  min-width: min(164px, 100cqi - 2 * var(--page-row-inset));
+  max-width: calc(100cqi - 2 * var(--page-row-inset));
   padding: 4px;
   box-shadow: 0 6px 16px #0003;
 }
@@ -54,6 +59,7 @@
 
 .content {
   max-width: calc(2 * var(--user-content-width) + 60px);
+  padding: var(--page-content-gap) var(--page-content-inset);
   font-size: 12.5px;
 }
 .rows {

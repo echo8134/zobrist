@@ -3,6 +3,14 @@
   container: page / inline-size;
   overflow: auto;
   padding: var(--area-padding);
+  /* The Files toolbar sets these. A page that starts with a row of its own takes them from
+     here, so the row and the content below it keep their place from page to page. */
+  --page-row-height: 34px;
+  --page-row-padding: 3px;
+  --page-row-inset: 10px;
+  --page-row-control-inset: 7px;
+  --page-content-gap: 14px;
+  --page-content-inset: 19px;
 }
 
 .heading {
@@ -16,21 +24,42 @@
   margin-right: var(--analysis-label-gap);
 }
 
-.area[data-files],
-.area[data-section="Events"] {
+.area:is(
+  [data-files],
+  [data-section="My games"],
+  [data-section="Opening repertoire"],
+  [data-section="Tactics"],
+  [data-section="Events"],
+  [data-section="Engines"]
+) {
   padding: 0;
 }
-.area[data-files] > .heading,
-.area[data-section="Events"] > .heading,
-.area[data-section="Engines"] > .heading {
+.area:is(
+    [data-files],
+    [data-section="My games"],
+    [data-section="Events"],
+    [data-section="Engines"]
+  )
+  > .heading {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
 }
+/* A page without commands has its title as the row. */
+.area:is([data-section="Opening repertoire"], [data-section="Tactics"])
+  > .heading {
+  display: flex;
+  align-items: center;
+  min-height: var(--page-row-height);
+  padding: var(--page-row-padding) var(--page-content-inset);
+  border-bottom: 1px solid var(--list-line-color);
+  font-size: var(--text-size);
+  font-weight: var(--top-bar-name-weight);
+}
 .overview {
-  padding: 14px 19px;
+  padding: var(--page-content-gap) var(--page-content-inset);
   max-width: calc(2 * var(--user-content-width) + 60px);
 }
 .groups {
@@ -65,17 +94,29 @@
   width: 15px;
   height: 15px;
 }
+/* A container query cannot restyle its own container, so the children carry the narrow values. */
 @container page (width < 576px) {
-  .overview {
-    padding: 8px 10px;
+  .area > * {
+    --page-content-gap: 8px;
+    --page-content-inset: 10px;
   }
   .groups {
     columns: 1;
   }
 }
+@container page (width < 435px) {
+  .area > * {
+    --page-row-inset: 4px;
+    --page-row-control-inset: 4px;
+  }
+}
 .versionLine {
   margin: var(--version-line-gap) 0 0;
   color: var(--version-line-color);
+}
+.area[data-section="Tactics"] > .versionLine {
+  margin: 0;
+  padding: var(--page-content-gap) var(--page-content-inset);
 }
 
 .settings {
@@ -299,7 +340,7 @@
 }
 .theme fieldset {
   min-width: 0;
-  margin: 0;
+  margin: 0 0 var(--list-gap-above);
   padding: 0;
   border: 0;
 }
@@ -392,6 +433,86 @@
     100% 30%;
   background-repeat: no-repeat;
   pointer-events: none;
+}
+.themeEditor {
+  width: calc(2 * var(--settings-choice-width) + var(--settings-gap));
+  max-width: 94vw;
+  padding: var(--position-panel-padding);
+  border: 1px solid var(--game-data-line-color);
+  border-radius: var(--field-corner-radius);
+  box-shadow: var(--popover-shadow);
+  background: var(--background-color);
+  color: var(--text-color);
+}
+/* WebKit otherwise paints a neighbouring pane's scrollbar over this modal. */
+body:has(.themeEditor:modal) .area {
+  scrollbar-width: none;
+}
+.themeEditor::backdrop {
+  background: color-mix(in srgb, var(--tile-ground-color) 60%, transparent);
+}
+.themeEditor > p {
+  margin: var(--user-caption-gap) 0 var(--collection-inset);
+  font-size: var(--analysis-subtitle-size);
+  color: var(--analysis-muted);
+}
+.themeEditor > .themeSample {
+  display: block;
+  border-radius: var(--icon-button-corner-radius);
+}
+.themeFields {
+  display: grid;
+  gap: var(--files-toolbar-gap);
+  margin: var(--collection-inset) 0;
+}
+.themeFields label {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+}
+.themeFields input {
+  height: var(--field-height);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+}
+.themeFields input[type="text"] {
+  width: 10ch;
+  margin-left: auto;
+  padding: var(--field-padding);
+  font-variant-numeric: tabular-nums;
+}
+.themeFields input[type="color"] {
+  flex: none;
+  width: var(--icon-button-width);
+  padding: 2px;
+  cursor: pointer;
+}
+.themeFields input[aria-invalid="true"] {
+  border-color: var(--refusal-color);
+}
+.themeEditor :is(input, button):focus-visible {
+  outline: 2px solid var(--text-color);
+  outline-offset: 1px;
+}
+.themeEditor [role="alert"] {
+  margin: 0 0 var(--collection-inset);
+  color: var(--refusal-color);
+  font-size: var(--analysis-subtitle-size);
+}
+.themeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--files-toolbar-gap);
+}
+.themeActions button:first-child {
+  margin-right: auto;
+}
+.theme button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 .library p {
   margin: 4px 0 8px;

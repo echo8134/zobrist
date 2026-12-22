@@ -85,18 +85,27 @@ describe("the default engine on the board", () => {
     }
   });
 
-  it("starts with the tile and follows the chosen number of lines", async function () {
-    this.timeout(60_000);
+  const linesTest =
+    "starts with the tile and follows the chosen number of lines";
+  let stage = "opening the app";
+  afterEach(function () {
+    if (this.currentTest?.title === linesTest && this.currentTest.isFailed())
+      console.error(`The engine lines test failed while ${stage}`);
+  });
+
+  it(linesTest, async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-engine-lines-"));
     const program = join(work, "five-lines");
     try {
       copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
       chmodSync(program, 0o700);
       await openEngines(work, async (session) => {
+        stage = "adding the engine";
         await pick("Engine", program, session);
         await expect(
           session.$("main:not([hidden]) li").$("span=Default"),
         ).toBeDisplayed();
+        stage = "starting the engine with its tile";
         const newBoard = session.$("header").$("aria/New board");
         await newBoard.click();
         writeFileSync(`${program}.hold`, "");
@@ -111,10 +120,12 @@ describe("the default engine on the board", () => {
         await expect(analysis.$("p")).toHaveText("Analysing…");
         await expect(analysis.$("header small")).not.toExist();
         await expect(analysis.$("aria/Stop engine")).toBeDisplayed();
+        stage = "waiting for the first lines";
         rmSync(`${program}.hold`);
         await expect(lines()).toBeElementsArrayOfSize(2);
         await expect(count).toHaveText("2");
         await expect(fewer).toBeEnabled();
+        stage = "changing the number of lines";
         await more.click();
         await expect(count).toHaveText("3");
         await expect(lines()).toBeElementsArrayOfSize(3);
@@ -132,6 +143,7 @@ describe("the default engine on the board", () => {
         await expect(lines()).toBeElementsArrayOfSize(1);
         await expect(fewer).not.toBeEnabled();
 
+        stage = "following a move";
         await play(session, "e2", "e4", "e4");
         await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
         await expect(analysis.$("header small")).toHaveText("depth 8");
@@ -140,11 +152,13 @@ describe("the default engine on the board", () => {
         expect(
           readFileSync(`${program}.commands`, "utf8").match(/^uci$/gm),
         ).toHaveLength(1);
+        stage = "closing and reopening the engine tile";
         await chooseBoardTool("View", "Engine", session);
         await expect(analysis).not.toExist();
         await showBoardTile("Engine", session);
         await expect(count).toHaveText("1");
         await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
+        stage = "stopping and restarting the engine";
         await analysis.$("aria/Stop engine").click();
         await expect(analysis.$("aria/Start engine")).toBeEnabled();
         await expect(analysis.$("h2")).toHaveText("Engine A");
@@ -153,6 +167,7 @@ describe("the default engine on the board", () => {
         await analysis.$("aria/Start engine").click();
         await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
         await expect(lines()).toBeElementsArrayOfSize(1);
+        stage = "starting the engine on a second board";
         await newBoard.click();
         await expect(analysis.$("aria/Start engine")).toBeEnabled();
         await expect(lines()).toBeElementsArrayOfSize(0);
@@ -164,6 +179,7 @@ describe("the default engine on the board", () => {
         await more.click();
         await more.click();
         await expect(lines()).toBeElementsArrayOfSize(3);
+        stage = "adding a second engine";
         const limited = join(work, "two-lines");
         copyFileSync(program, limited);
         const enginesPage = session.$("nav").$("aria/Engines");
@@ -185,15 +201,18 @@ describe("the default engine on the board", () => {
         }
         await enginesPage.click();
         await pick("Engine", limited, session);
+        stage = "switching to the engine with two lines";
         await useOtherEngine("two-lines");
         await expect(count).toHaveText("2");
         await expect(lines()).toBeElementsArrayOfSize(2);
         await expect(more).not.toBeEnabled();
+        stage = "switching back to the engine with five lines";
         await enginesPage.click();
         await useOtherEngine("five-lines");
         await expect(analysis.$("li span")).toHaveText("1. e4 e5");
         expect(await count.getText()).toBe("3");
         await expect(lines()).toBeElementsArrayOfSize(3);
+        stage = "changing the lines of the engine with two lines";
         await enginesPage.click();
         await useOtherEngine("two-lines");
         await expect(lines()).toBeElementsArrayOfSize(2);
@@ -204,6 +223,7 @@ describe("the default engine on the board", () => {
         await expect(lines()).toBeElementsArrayOfSize(2);
         await expect(more).not.toBeEnabled();
 
+        stage = "opening the engine settings";
         // Both programs report the same UCI name. The gear belongs to the running one.
         await session.$("main:not([hidden])").$("aria/Engine options").click();
         await session.$('[role="menu"]').$("aria/five-lines").click();
@@ -218,11 +238,12 @@ describe("the default engine on the board", () => {
         await analysis.$("aria/Settings for five-lines").click();
         await expect(dialog().$("header p")).toHaveAttribute("title", program);
         await dialog().$("aria/Close settings").click();
+        stage = "closing the app";
       });
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 
   it("follows the position until stopped and exits when its board closes", async function () {
     this.timeout(60_000);

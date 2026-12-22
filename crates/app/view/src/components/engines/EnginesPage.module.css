@@ -181,7 +181,8 @@
 }
 .panel {
   --accent: var(--analysis-accent);
-  max-width: 1240px;
+  max-width: calc(1240px + 2 * var(--page-content-inset));
+  padding: 0 var(--page-content-inset) var(--page-content-gap);
 }
 .panel .localChoice {
   width: 100%;
@@ -240,10 +241,18 @@
   color: var(--file-line-color);
   font-size: var(--refused-save-size);
 }
-.panel dialog > .heading,
+.panel dialog > .heading {
+  margin-top: 0;
+}
+/* The first heading is the row of the page. It follows the Files toolbar and reaches both
+   edges of the page, past the sides of the panel. */
 .panel > :first-child > .heading,
 .panel > .heading:first-child {
-  margin-top: 0;
+  width: 100cqi;
+  min-height: var(--page-row-height);
+  margin: 0 0 var(--page-content-gap) calc(-1 * var(--page-content-inset));
+  padding: var(--page-row-padding) var(--page-content-inset);
+  border-bottom: 1px solid var(--list-line-color);
 }
 .name h3 span {
   color: var(--file-line-color);

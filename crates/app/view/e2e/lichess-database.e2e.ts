@@ -1,13 +1,44 @@
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
+import { play, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
 import { exportOrigin, exportPaths, replyWith } from "./game-export";
 import { expectFilePickerReady, expectSelectedCollection } from "./library";
 import { nativeClick } from "./native-pointer";
+import { choose } from "./tiles";
+
+const opening = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const afterE4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+
+type Lookup = {
+  service: "Explorer" | "Cloud";
+  fen: string;
+  response: ServerResponse;
+};
+
+/** Answers a held lookup with one move that is legal in its position. */
+function answer({ service, fen, response }: Lookup) {
+  const move = fen === opening ? "e2e4" : "e7e5";
+  response.end(
+    JSON.stringify(
+      service === "Cloud"
+        ? { fen, depth: 25, knodes: 800, pvs: [{ cp: 12, moves: move }] }
+        : {
+            white: 10,
+            draws: 5,
+            black: 5,
+            moves: [{ uci: move, white: 8, draws: 2, black: 2 }],
+            topGames: [],
+          },
+    ),
+  );
+}
 
 describe("Lichess in a database tile", () => {
   let work: string;
@@ -269,4 +300,102 @@ describe("Lichess in a database tile", () => {
       { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
     );
   });
+
+  for (const held of ["Explorer", "Cloud"] as const) {
+    it(`shows both Lichess answers for the current position after a slow ${held} reply`, async function () {
+      this.timeout(60000);
+      const lookups: Lookup[] = [];
+      const server = createServer((request, response) => {
+        const url = new URL(request.url ?? "/", "http://127.0.0.1");
+        const fen = url.searchParams.get("fen") ?? "";
+        if (url.pathname === "/masters")
+          lookups.push({ service: "Explorer", fen, response });
+        else if (url.pathname === "/api/cloud-eval")
+          lookups.push({ service: "Cloud", fen, response });
+        else response.writeHead(400).end();
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      try {
+        const address = server.address();
+        if (!address || typeof address === "string")
+          throw Error("Missing test port");
+        await visitPage(
+          work,
+          "Files",
+          async (app) => {
+            async function received(count: number) {
+              await app.waitUntil(() => lookups.length >= count, {
+                timeoutMsg: `Expected ${count} lookups to reach Lichess`,
+              });
+              const lookup = lookups[count - 1];
+              if (!lookup) throw Error("Missing lookup");
+              return lookup;
+            }
+            const explorer = app.$(
+              'main:not([hidden]) section[aria-label="Lichess Masters"]',
+            );
+            const cloud = app.$(
+              'main:not([hidden]) section[aria-label="Lichess Engine"]',
+            );
+
+            await app.setWindowSize(1280, 800);
+            await app.$("header").$("aria/New board").click();
+            await showBoardTile("Engine", app);
+            await choose("Engine options", "Lichess Engine", app);
+            await choose("Database options", "Lichess Masters", app);
+            let slow = await received(1);
+            if (held === "Cloud") {
+              answer(slow);
+              await expect(
+                explorer.$('button[aria-label="Play e4"]'),
+              ).toBeDisplayed();
+              await cloud.$("aria/Start engine").click();
+              slow = await received(2);
+            }
+            expect([slow.service, slow.fen]).toEqual([held, opening]);
+            const before = lookups.length;
+
+            // Opening a tile moves the board underneath coordinate-based clicks.
+            await app.waitUntil(() =>
+              app.execute<boolean, []>(
+                'return !document.getAnimations().some(a => ["left", "top", "width", "height"].includes(a.transitionProperty));',
+              ),
+            );
+            await play(app, "e2", "e4", "e4");
+            if (held === "Explorer") await cloud.$("aria/Start engine").click();
+            // Both lookups become due while the slow reply keeps the site busy.
+            await app.pause(550);
+            expect(lookups).toHaveLength(before);
+            await expect(explorer.$('[role="alert"]')).not.toExist();
+            await expect(cloud.$('[role="alert"]')).not.toExist();
+
+            answer(slow);
+            const current: string[] = [];
+            for (const count of [before + 1, before + 2]) {
+              const lookup = await received(count);
+              current.push(`${lookup.service} ${lookup.fen}`);
+              answer(lookup);
+            }
+            expect(current.sort()).toEqual([
+              `Cloud ${afterE4}`,
+              `Explorer ${afterE4}`,
+            ]);
+            await expect(
+              explorer.$('button[aria-label="Play e5"]'),
+            ).toBeDisplayed();
+            await expect(cloud.$("header small")).toHaveText(
+              "Stored · depth 25",
+            );
+            await expect(cloud.$("li span")).toHaveText("1... e5");
+            expect(lookups).toHaveLength(before + 2);
+          },
+          { ZOBRIST_TEST_EXPORT_PORT: String(address.port) },
+        );
+      } finally {
+        server.close();
+        server.closeAllConnections();
+      }
+    });
+  }
 });

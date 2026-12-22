@@ -828,6 +828,32 @@ test("the icon bar keeps one preview however many pages the player visits", () =
   expect(stripOf(shown())).toEqual([{ page: 1 }, { board: 1 }]);
 });
 
+test("Assistant and User take turns in the one preview, and Assistant returns after a visit to the board", () => {
+  const { change, shown } = tabState({
+    tabs: [],
+    shownTab: undefined,
+    page: "Home",
+  });
+  change({ type: "openTab", game: 1, picture });
+  change({ type: "showPage", page: "Assistant" });
+  expect(shown().pages).toEqual([{ id: 1, page: "Assistant" }]);
+  expect(shown().page).toBe("Assistant");
+  change({ type: "showPage", page: "User" });
+  expect(shown().pages).toEqual([{ id: 1, page: "User" }]);
+  expect(shown().page).toBe("User");
+  change({ type: "showPage", page: "Assistant" });
+  expect(shown().pages).toEqual([{ id: 1, page: "Assistant" }]);
+  expect(shown().page).toBe("Assistant");
+  expect(shown().preview).toBe(1);
+  expect(focusOf(shown())).toEqual({ page: 1 });
+  change({ type: "showTab", game: 1 });
+  expect(focusOf(shown())).toEqual({ board: 1 });
+  change({ type: "showPage", page: "Assistant" });
+  expect(shown().pages).toEqual([{ id: 1, page: "Assistant" }]);
+  expect(focusOf(shown())).toEqual({ page: 1 });
+  expect(stripOf(shown())).toEqual([{ page: 1 }, { board: 1 }]);
+});
+
 test("a plain click focuses a page in view, then its own tab, and never a half of a hidden pair", () => {
   const { change, shown } = tabState({
     tabs: [],
