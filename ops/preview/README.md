@@ -63,8 +63,10 @@ Use a dedicated unprivileged `zobrist` account with no interactive login.
 | `references/` | Immutable native files, same owner and group, directories 0750 and files 0640 |
 | `preview.json.analyses/` | Pre-create even when empty. Owned by zobrist, directories 0700, files 0600 |
 
-Use the [local configuration example](../../README.md#local-web-preview) with
-`"path": "references/club.zobrist"` and no `workos` member. Use a simple filename
+Copy the [portable configuration example](../portable/preview.example.json) and
+add no `workos` member. Give each user a different access code. Generate 32 bytes
+with a cryptographic random number generator and write them as 64 hex characters.
+Put the hex SHA-256 digest of that text in `codeSha256`. Use a simple filename
 (letters, digits, underscores or hyphens plus `.zobrist`) directly under
 `references/`. Keep everything on one filesystem without links or nested mounts.
 Keep codes separately in protected storage. Never put them in command arguments

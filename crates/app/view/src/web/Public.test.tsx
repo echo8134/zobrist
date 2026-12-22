@@ -61,7 +61,7 @@ test("the download names its version and platform before the published AppImage"
     'href="https://github.com/echo8134/zobrist/releases/tag/v0.3.0"',
   );
   expect(page).toContain(
-    'href="https://github.com/echo8134/zobrist/blob/main/first-game.md"',
+    'href="https://docs.appimage.org/introduction/quickstart.html"',
   );
   expect(page.slice(link)).toContain(
     'href="https://github.com/echo8134/zobrist/releases/download/v0.3.0/zobrist-x86_64-unknown-linux-gnu.tar.gz"',
