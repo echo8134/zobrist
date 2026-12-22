@@ -9,6 +9,7 @@ import {
   readSession,
   type User,
 } from "./api";
+import { Brand, MissedMate, PublicHeader } from "./Public";
 
 export type Session = { api: Client; user: User; editor?: Editor | undefined };
 export type LockedDraft = { owner: string; editor: Editor };
@@ -47,15 +48,6 @@ export function loginMessage(result: string | null) {
   if (result === "cancelled") return "Google sign-in was cancelled.";
   if (result === "denied") return "Google sign-in was denied.";
   return "Google sign-in failed. Try again.";
-}
-
-export function Brand() {
-  return (
-    <strong className="brand">
-      <img src="/pieces/cburnett/wN.svg" alt="" />
-      zobrist
-    </strong>
-  );
 }
 
 type Props = {
@@ -107,72 +99,89 @@ export function Login({ google, resume, recovery, error, signIn }: Props) {
       </main>
     );
   return (
-    <main className="login">
-      <div>
-        <Brand />
-        {recovery && (
-          <p>
-            Keep this tab open to recover your edits.{" "}
-            {recoverGoogle
-              ? "Sign in with the same Google account in the new tab, then return here."
-              : "Enter the access code for the same account."}
-          </p>
-        )}
-        {google && recovery !== "code" && (
-          <form
-            action="/auth/google"
-            method="post"
-            target={recoverGoogle ? "_blank" : undefined}
-            rel={recoverGoogle ? "noopener" : undefined}
-          >
-            <button type="submit" className="google" disabled={pending}>
-              Sign in with Google
+    <div className={recovery ? undefined : "public"}>
+      {!recovery && <PublicHeader />}
+      <main className="login">
+        <div>
+          {recovery ? (
+            <>
+              <Brand />
+              <p>
+                Keep this tab open to recover your edits.{" "}
+                {recoverGoogle
+                  ? "Sign in with the same Google account in the new tab, then return here."
+                  : "Enter the access code for the same account."}
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 tabIndex={-1}>Sign in</h1>
+              <p>Search reference games and save your own analyses.</p>
+            </>
+          )}
+          {google && recovery !== "code" && (
+            <form
+              action="/auth/google"
+              method="post"
+              target={recoverGoogle ? "_blank" : undefined}
+              rel={recoverGoogle ? "noopener" : undefined}
+            >
+              <button type="submit" className="google" disabled={pending}>
+                Sign in with Google
+              </button>
+            </form>
+          )}
+          {notice && <p role="alert">{notice}</p>}
+          {recoverGoogle ? (
+            <button
+              type="button"
+              className="primary"
+              disabled={pending}
+              onClick={() => void submit()}
+            >
+              Continue in this tab
             </button>
-          </form>
-        )}
-        {notice && <p role="alert">{notice}</p>}
-        {recoverGoogle ? (
-          <button
-            type="button"
-            className="primary"
-            disabled={pending}
-            onClick={() => void submit()}
-          >
-            Continue in this tab
-          </button>
-        ) : (
-          <form
-            autoComplete="off"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const code = String(
-                new FormData(event.currentTarget).get("code"),
-              ).trim();
-              if (!code) {
-                setNotice("Enter your access code.");
-                return;
-              }
-              void submit(code);
-            }}
-          >
-            <label>
-              <span>
-                <KeyRound /> Personal access code
-              </span>
-              <input
-                name="code"
-                type="password"
-                autoComplete="off"
-                required
-                disabled={pending}
-              />
-            </label>
-            <button className="primary" type="submit" disabled={pending}>
-              {pending ? "Signing in…" : "Sign in"} <ArrowRight />
-            </button>
-          </form>
-        )}
-      </div>
-    </main>
+          ) : (
+            <form
+              autoComplete="off"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const code = String(
+                  new FormData(event.currentTarget).get("code"),
+                ).trim();
+                if (!code) {
+                  setNotice("Enter your access code.");
+                  return;
+                }
+                void submit(code);
+              }}
+            >
+              <label>
+                <span>
+                  <KeyRound /> Personal access code
+                </span>
+                <input
+                  name="code"
+                  type="password"
+                  autoComplete="off"
+                  required
+                  disabled={pending}
+                />
+              </label>
+              <button className="primary" type="submit" disabled={pending}>
+                {pending ? "Signing in…" : "Sign in"} <ArrowRight />
+              </button>
+            </form>
+          )}
+          {!recovery && (
+            <p className="newcomer">
+              No code yet? Ask the person who runs this server. The guide and
+              the desktop app need no account.
+            </p>
+          )}
+        </div>
+        {!recovery && <MissedMate />}
+      </main>
+    </div>
   );
 }
