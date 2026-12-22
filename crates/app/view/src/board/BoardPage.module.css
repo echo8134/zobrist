@@ -96,7 +96,8 @@
   padding-inline: var(--board-label-padding);
 }
 
-.playerRow:has(> .navigation) {
+/* Reserve the clock column throughout a replay so Next stays under the pointer. */
+.playerRow[data-has-moves] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
 }
@@ -338,6 +339,7 @@
     gap: var(--tab-strip-gap);
   }
   .playerRow:has(> .navigation) {
+    display: grid;
     grid-template: var(--player-height) var(--control-height) / minmax(0, 1fr) auto;
     row-gap: 0;
     height: auto;

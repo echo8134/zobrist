@@ -533,7 +533,10 @@ export function BoardPage({
         {player(tab.bottomSide === "white" ? "black" : "white")}
       </div>
       {squares}
-      <div className={playerRow}>
+      <div
+        className={playerRow}
+        data-has-moves={picture.notation.length > 0 || undefined}
+      >
         {player(tab.bottomSide)}
         <nav className={navigation} aria-label="Move navigation">
           {replies.length > 1 && (
