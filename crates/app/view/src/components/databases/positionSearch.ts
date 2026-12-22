@@ -1,3 +1,4 @@
+import { newTurns, takeLichessTurn } from "../../component";
 import type { CloudConnection } from "../../generated/CloudConnection";
 import type { CloudGameTarget } from "../../generated/CloudGameTarget";
 import type { CloudOpenAnswer } from "../../generated/CloudOpenAnswer";
@@ -50,15 +51,14 @@ export function positionSearch(face: object) {
   return search;
 }
 
-function requestQueue() {
-  let pending = Promise.resolve();
+function requestQueue(takeTurn = newTurns()) {
   return function enqueue<Answer>(
     request: () => Promise<{ answer: Answer }>,
     show: (answer: Answer | { type: "Refused"; reason: string }) => void,
     active: () => boolean = () => true,
   ) {
     let current = true;
-    pending = pending.then(async () => {
+    void takeTurn(async () => {
       if (!current || !active()) return;
       try {
         const { answer } = await request();
@@ -74,8 +74,8 @@ function requestQueue() {
   };
 }
 
-// All explorer tiles share the site's single connection slot.
-const enqueueExplorer = requestQueue();
+// All explorer tiles share the site's single connection slot with Lichess Engine.
+const enqueueExplorer = requestQueue(takeLichessTurn);
 
 export function explore(
   query: ExplorerQuery,

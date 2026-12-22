@@ -42,6 +42,18 @@ export const LibraryRevision = createContext(0);
 /** Each board keeps its own face identities across remounts and changes of focus. */
 export const FaceIdentity = createContext<object>({});
 
+/** Runs tasks one after another. A task that can go stale checks that itself when its turn comes. */
+export function newTurns() {
+  let last = Promise.resolve();
+  return (task: () => Promise<void>) => {
+    last = last.then(task, task);
+    return last;
+  };
+}
+
+/** Rust refuses overlapping Lichess lookups, so those of the databases and the engines take turns. */
+export const takeLichessTurn = newTurns();
+
 /** A position diagram with the player's board appearance and no editor session. */
 export const PreviewBoard = createContext<
   | ((props: {
