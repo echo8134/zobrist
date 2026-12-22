@@ -376,8 +376,8 @@ function DownloadDesktop() {
           </pre>
           <p>
             <a href="#docs">Play through your first game</a> or read the{" "}
-            <a href={`${repository}/blob/main/first-game.md`}>
-              installation instructions on GitHub
+            <a href="https://docs.appimage.org/introduction/quickstart.html">
+              AppImage quickstart guide
             </a>
             .
           </p>
