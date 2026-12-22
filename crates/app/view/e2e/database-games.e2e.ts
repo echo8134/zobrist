@@ -617,6 +617,27 @@ describe("games in a collection", () => {
       expect(await count()).toBe(before);
       await choose("View", "Add database", app);
       await expect(pane().$("aria/Games after g6")).toHaveText("2");
+
+      await app.keys("ArrowRight");
+      await pane().$("aria/Games after d4").click();
+      await expect(pane()).toHaveText(/d4 · 1 game/);
+      await expect(pane().$$("tbody tr")).toBeElementsArrayOfSize(1);
+      const match = pane().$('button[aria-label="Select Betty – Ben"]');
+      await expect(match).toBeDisplayed();
+      await expectMove(app, "g6");
+
+      const boards = () => app.$$("header [data-board-tab]");
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await nativeClick(app, match, "double");
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expect(
+        app.$('header [data-board-tab][aria-selected="true"]'),
+      ).toHaveText("Betty - Ben");
+      const current = () =>
+        app.$('main:not([hidden]) ol button[aria-current="true"]');
+      await expect(current()).toHaveText("g6");
+      await app.keys("ArrowRight");
+      await expect(current()).toHaveText("d4");
     });
   });
 

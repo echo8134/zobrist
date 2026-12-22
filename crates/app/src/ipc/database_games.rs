@@ -539,6 +539,16 @@ pub struct DatabaseGameTarget {
     ply: Option<usize>,
     #[ts(optional)]
     expected_fen: Option<String>,
+    #[ts(optional)]
+    continuation: Option<DatabaseContinuation>,
+}
+
+/// The first match stays fixed when a preview opens at a different ply.
+#[derive(Clone, Deserialize, TS)]
+struct DatabaseContinuation {
+    fen: String,
+    ply: usize,
+    san: String,
 }
 
 impl DatabaseGameTarget {
@@ -581,6 +591,23 @@ impl DatabaseGameTarget {
             },
             system: Some("The game no longer reaches that position.".to_owned()),
         };
+        if let Some(selected) = &self.continuation {
+            let position = parse_position(&selected.fen).ok_or_else(changed)?;
+            let first = stored
+                .steps()
+                .enumerate()
+                .find(|(_, step)| step.position_before() == &position);
+            if !first.is_some_and(|(ply, step)| {
+                ply == selected.ply && step.notation().to_string() == selected.san
+            }) {
+                return Err(OpenGameAnswer::Refusal {
+                    reason: GameFileRefusal::FileChanged,
+                    system: Some(
+                        "The game no longer matches the selected continuation.".to_owned(),
+                    ),
+                });
+            }
+        }
         let mut editor = GameEditor::new(stored);
         if let Some(ply) = self.ply.filter(|ply| *ply > 0) {
             // Bound the allocation by the stored line, even for an invalid IPC request.

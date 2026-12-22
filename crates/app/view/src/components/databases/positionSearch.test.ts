@@ -48,6 +48,7 @@ test("next game follows matching games and the original position, even after pre
     number: 1,
     ply: 2,
     expectedFen: "after e5",
+    continuation: { fen: "after e4", ply: 1, san: "e5" },
   });
   await sequence.open(2);
   expect(ask).toHaveBeenLastCalledWith({
@@ -55,6 +56,29 @@ test("next game follows matching games and the original position, even after pre
     path: query.path,
     number: 3,
     ply: 5,
+    expectedFen: "after e4",
+    continuation: { fen: "after e4", ply: 5, san: "e5" },
+  });
+  await sequence.open(1);
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "OpenDatabaseGame",
+    path: query.path,
+    number: 1,
+    ply: 1,
+    expectedFen: "after e4",
+    continuation: { fen: "after e4", ply: 1, san: "e5" },
+  });
+  await openPositionGame(query, { rows, total: 2 }, "after e4", {
+    path: query.path,
+    number: 1,
+    ply: 1,
+    expectedFen: "after e4",
+  });
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "OpenDatabaseGame",
+    path: query.path,
+    number: 1,
+    ply: 1,
     expectedFen: "after e4",
   });
 });
@@ -75,6 +99,7 @@ test("next game keeps the comparison query and switches origin across a page bou
   };
   const search = {
     ...comparison,
+    san: "e5",
     page: 2,
     since: 2025,
     sourceYears: { "Two.zobrist": { since: 2021, until: 2025 } },
@@ -99,6 +124,13 @@ test("next game keeps the comparison query and switches origin across a page bou
     { path: "Two.zobrist", number: 55, ply: 1, expectedFen: "after e4" },
   );
   expect(sequence.position).toBe(101);
+  expect(ask).toHaveBeenCalledWith({
+    type: "OpenDatabaseGame",
+    path: "Two.zobrist",
+    number: 55,
+    ply: 1,
+    expectedFen: "after e4",
+  });
   await sequence.open(100);
   expect(ask).toHaveBeenNthCalledWith(2, {
     type: "CompareDatabasePosition",
