@@ -1,10 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import type { PageApp } from "../../component";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import {
   importReport,
   LichessImport,
   MyGamesList,
+  MyGamesPage,
   myGamesRows,
 } from "./MyGamesPage";
 
@@ -138,6 +140,15 @@ test("a tag that is shown in My games lists its collections once and a hidden ta
       [{ ...blitz, showInMyGames: false }, drafts],
     ),
   ).toEqual([]);
+});
+
+test("the page starts with its toolbar, where Import waits closed, and has no title of its own", () => {
+  const page = renderToStaticMarkup(<MyGamesPage app={{} as PageApp} active />);
+  expect(page).toMatch(
+    /^<div role="toolbar" aria-label="My games"[^>]*><div[^>]*><button[^>]* aria-haspopup="menu" aria-expanded="false">.*?Import/,
+  );
+  expect(page).not.toContain('role="menu"');
+  expect(page).not.toMatch(/<h\d/);
 });
 
 test("an empty page says how to add a collection", () => {

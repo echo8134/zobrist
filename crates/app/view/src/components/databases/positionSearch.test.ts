@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { openPositionGame } from "./DatabasesPage";
+import { addDatabaseVariation, openPositionGame } from "./DatabasesPage";
 import { databases } from "./index";
 import { positionSearch } from "./positionSearch";
 
@@ -81,6 +81,42 @@ test("next game follows matching games and the original position, even after pre
     ply: 1,
     expectedFen: "after e4",
   });
+});
+
+test("previewed moves name their match and line, and only an added line redraws the board", async () => {
+  const line = {
+    game: 1,
+    revision: 4,
+    path: "One.zobrist",
+    number: 2,
+    continuation: { fen: "after g6", ply: 4, san: "d4" },
+    moves: ["d4", "d5", "Bg2"],
+  };
+  const board = { revision: 4, place: [0, 0, 0, 0] };
+  const draw = vi.fn();
+  ask.mockResolvedValueOnce({ answer: { type: "Present" } });
+  expect(await addDatabaseVariation(line, board, draw)).toBe(
+    "Already in notation.",
+  );
+  ask.mockResolvedValueOnce({ answer: { type: "Refused" } });
+  expect(await addDatabaseVariation(line, board, draw)).toBe(
+    "Variation no longer available.",
+  );
+  expect(draw).not.toHaveBeenCalled();
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "AddDatabaseVariation",
+    game: 1,
+    revision: 4,
+    path: "One.zobrist",
+    number: 2,
+    continuation: { fen: "after g6", ply: 4, san: "d4" },
+    moves: ["d4", "d5", "Bg2"],
+  });
+  ask.mockResolvedValueOnce({
+    answer: { type: "Added", picture: { revision: 4 } },
+  });
+  expect(await addDatabaseVariation(line, board, draw)).toBeUndefined();
+  expect(draw).toHaveBeenCalledExactlyOnceWith({ revision: 4 }, board);
 });
 
 test("next game keeps the comparison query and switches origin across a page boundary", async () => {

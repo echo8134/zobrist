@@ -6,8 +6,8 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 34px;
-  padding: 3px 10px;
+  min-height: var(--page-row-height);
+  padding: var(--page-row-padding) var(--page-row-inset);
   border-bottom: 1px solid var(--list-line-color);
   font-size: 12px;
   font-weight: 500;
@@ -20,7 +20,7 @@
   gap: 6px;
   align-items: center;
   height: 26px;
-  padding: 0 7px;
+  padding: 0 var(--page-row-control-inset);
   border: none;
   border-radius: var(--button-corner-radius);
   background: transparent;
@@ -120,11 +120,7 @@
   height: 14px;
 }
 @container page (width < 435px) {
-  .bar {
-    padding-inline: 4px;
-  }
   .trigger {
-    padding: 0 4px;
     gap: 3px;
   }
   /* Open stays, because File > Open… of the application menus lands on it. */

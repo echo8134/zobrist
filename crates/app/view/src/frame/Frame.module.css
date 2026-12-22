@@ -1,7 +1,6 @@
 .frame {
   display: grid;
   grid-template:
-    "menu-bar menu-bar" var(--menu-bar-height)
     "top-bar top-bar" var(--top-bar-height)
     "icon-bar area" minmax(0, 1fr)
     / auto minmax(0, 1fr);

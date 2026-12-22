@@ -283,25 +283,48 @@ done
     }
   });
 
-  it("keeps Escape available when an install action is replaced", async () => {
+  it("keeps Retry and Escape in the list of more engines when an install fails", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-more-engines-"));
     try {
       await visitPage(work, "Engines", async (session) => {
-        const browse = session
-          .$("main:not([hidden])")
-          .$("button=Browse more engines…");
+        const page = session.$("main:not([hidden])");
+        const browse = page.$("button=Browse more engines…");
+        const more = page.$('section[aria-label="More engines"]');
         await browse.click();
-        const dialog = session.$('dialog:modal[aria-label="More engines"]');
+        await expect(browse).toHaveAttribute("aria-expanded", "true");
         // Block the release directory so the real installer fails before reaching the network.
         writeFileSync(
           join(work, "data", "io.github.echo8134.zobrist.nightly", "engines"),
           "",
         );
-        await dialog.$("aria/Install PlentyChess").click();
-        await expect(dialog.$("aria/Retry PlentyChess")).toBeEnabled();
+        await more.$("aria/Install PlentyChess").click();
+        await expect(more.$("aria/Retry PlentyChess")).toBeEnabled();
+        await expect(session.$("dialog:modal")).not.toExist();
         await session.keys("Escape");
-        await expect(dialog).not.toExist();
+        await expect(browse).toHaveAttribute("aria-expanded", "false");
+        await expect(more).not.toBeDisplayed();
         await expect(browse).toBeFocused();
+        await browse.click();
+        await expect(more.$("aria/Retry PlentyChess")).toBeEnabled();
+
+        await page.$("aria/Add engine…").click();
+        const choices = session.$("dialog:modal");
+        await expect(choices.$("aria/Use in current folder…")).toBeEnabled();
+        await session.keys("Escape");
+        await expect(choices).not.toExist();
+        await expect(browse).toHaveAttribute("aria-expanded", "true");
+        await expect(more.$("aria/Retry PlentyChess")).toBeDisplayed();
+
+        const cloud = page.$('section[aria-label="Cloud engines"]');
+        await cloud.$("button=Make default").click();
+        await expect(cloud.$("span=Default")).toBeDisplayed();
+        expect(
+          await session.execute(
+            "return arguments[0].contains(document.activeElement)",
+            await more.getElement(),
+          ),
+        ).toBe(false);
+        await expect(more.$("aria/Retry PlentyChess")).toBeDisplayed();
       });
     } finally {
       rmSync(work, { recursive: true, force: true });
@@ -339,18 +362,56 @@ done
           "Leela Chess Zero",
         );
         const browse = catalog.$("button=Browse more engines…");
-        await browse.click();
-        const dialog = session.$('dialog:modal[aria-label="More engines"]');
-        await expect(dialog).toBeDisplayed();
-        if (process.arch === "arm64") {
-          await expect(dialog.$("aria/Install Reckless")).not.toExist();
-        } else {
-          await expect(dialog.$("aria/Install Reckless")).toBeEnabled();
+        const more = catalog.$('section[aria-label="More engines"]');
+        const local = session.$("main:not([hidden])").$("h2=Local engines");
+        const browseToLocalOffset = async () =>
+          (await local.getLocation("y")) - (await browse.getLocation("y"));
+        await expect(browse).toHaveAttribute("aria-expanded", "false");
+        await expect(more).not.toBeDisplayed();
+        const collapsed = await browseToLocalOffset();
+        await session.execute(
+          "arguments[0].focus()",
+          await browse.getElement(),
+        );
+        for (const input of ["Enter", "mouse"]) {
+          const activate = async () => {
+            if (input === "Enter") nativeKey("enter");
+            else await browse.click();
+          };
+          await activate();
+          await expect(browse).toHaveAttribute("aria-expanded", "true");
+          await expect(more).toBeDisplayed();
+          await expect(session.$("dialog:modal")).not.toExist();
+          await expect(
+            catalog.$$("article[data-engine]"),
+          ).toBeElementsArrayOfSize(2);
+          if (process.arch === "arm64") {
+            await expect(more.$("aria/Install Reckless")).not.toExist();
+          } else {
+            await expect(more.$("aria/Install Reckless")).toBeEnabled();
+          }
+          await expect(more.$("aria/Install PlentyChess")).toBeEnabled();
+          await expect(more.$("aria/Install pawnocchio")).toBeEnabled();
+          await expect(catalog.$("progress")).not.toExist();
+          const top = await more.getLocation("y");
+          const height = await more.getSize("height");
+          expect(top).toBeGreaterThan(await browse.getLocation("y"));
+          expect(await local.getLocation("y")).toBeGreaterThanOrEqual(
+            top + height,
+          );
+          expect(await browseToLocalOffset()).toBeGreaterThanOrEqual(
+            collapsed + height,
+          );
+          await activate();
+          await expect(browse).toHaveAttribute("aria-expanded", "false");
+          await expect(more).not.toBeDisplayed();
+          expect(await browseToLocalOffset()).toBe(collapsed);
         }
-        await expect(dialog.$("aria/Install PlentyChess")).toBeEnabled();
-        await expect(dialog.$("aria/Install pawnocchio")).toBeEnabled();
+        await browse.click();
+        await expect(more).toBeDisplayed();
         await session.keys("Escape");
-        await expect(dialog).not.toExist();
+        await expect(browse).toHaveAttribute("aria-expanded", "false");
+        await expect(more).not.toBeDisplayed();
         await expect(browse).toBeFocused();
         const cloud = session.$(
           'main:not([hidden]) section[aria-label="Cloud engines"]',

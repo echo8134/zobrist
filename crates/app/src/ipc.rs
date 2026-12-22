@@ -38,7 +38,8 @@ pub use database_collection::{
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
     DatabaseGameQuery, DatabaseGameTarget, DatabaseMove, DatabasePositionAnswer,
-    DatabasePositionGame, DatabasePositionQuery, RepertoireHints, RepertoireQuery,
+    DatabasePositionGame, DatabasePositionQuery, DatabaseVariation, RepertoireHints,
+    RepertoireQuery,
 };
 pub use database_line::{DatabaseLineAnswer, DatabaseLineQuery};
 pub use engine_catalog::{CatalogEngine, EngineOffer, EngineVariant, ReleaseCheck};
@@ -145,6 +146,8 @@ pub enum Request {
     },
     /// Open a copy of a stored game in a board tab.
     OpenDatabaseGame(DatabaseGameTarget),
+    /// Add the previewed moves of a stored game to the notation as one variation.
+    AddDatabaseVariation(DatabaseVariation),
     /// Find main-line moves and games at the displayed board position.
     SearchDatabasePosition(DatabasePositionQuery),
     /// Compare main-line continuations in several native collections.
@@ -892,6 +895,11 @@ pub enum Response {
     OpenDatabaseGame {
         /// Opening a native game never attaches a PGN save target.
         answer: OpenGameAnswer,
+    },
+    /// The result of copying previewed moves from a stored game.
+    AddDatabaseVariation {
+        /// Whether the notation changed.
+        answer: VariationAnswer,
     },
     /// Continuations and games at the requested position, or a refusal.
     SearchDatabasePosition {
@@ -1720,6 +1728,7 @@ impl Games {
             },
             Request::OpenGameLink { link } => return open_game_link(link),
             Request::OpenDatabaseGame(target) => return target.open(),
+            Request::AddDatabaseVariation(line) => return line.insert(self),
             Request::SearchDatabasePosition(query) => return query.search(self),
             Request::CompareDatabasePosition(query) => return query.search(self),
             Request::RepertoireMoves(query) => return query.search(self),

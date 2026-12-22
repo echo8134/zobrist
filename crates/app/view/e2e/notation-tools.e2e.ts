@@ -260,7 +260,7 @@ describe("the tools above the notation", () => {
     const notation = browser.$('main section[aria-label="Notation"]');
     expect(await notation.getSize("width")).toBe(569);
     expect(await row.getSize()).toEqual({ width: 541, height: 39 });
-    expect(await row.getLocation()).toEqual({ x: 705, y: 110 });
+    expect(await row.getLocation()).toEqual({ x: 705, y: 86 });
     const left = async (name: string) => tool(name).getLocation("x");
     expect({
       undo: await left("Undo"),

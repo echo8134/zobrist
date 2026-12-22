@@ -258,6 +258,7 @@ describe("the window", () => {
       "Opening repertoire",
       "My games",
       "Tactics",
+      "Assistant",
       "User",
       "Settings",
     ]);
@@ -270,7 +271,14 @@ describe("the window", () => {
       true,
       true,
       true,
+      true,
     ]);
+    expect(
+      await browser.execute(`
+        const [, lower] = document.querySelectorAll("nav > div");
+        return [...lower.querySelectorAll("button")].map((button) => button.textContent);
+      `),
+    ).toEqual(["Assistant", "User", "Settings"]);
     expect(await currentEntries()).toEqual(["Files"]);
     expect(await tabs().length).toBe(0);
     await expect(pageTab()).toHaveAttribute("aria-selected", "true");
@@ -338,6 +346,7 @@ describe("the window", () => {
     "Opening repertoire",
     "My games",
     "Tactics",
+    "Assistant",
     "User",
     "Settings",
     "Files",
@@ -366,6 +375,33 @@ describe("the window", () => {
       }
     });
   }
+
+  it("shows Coming soon on Assistant and returns to it from User", async () => {
+    const comingSoon = () => browser.$("main:not([hidden])").$("p=Coming soon");
+    await entry("Assistant").click();
+    await expect(heading()).toHaveText("Assistant");
+    await expect(comingSoon()).toBeDisplayed();
+    await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
+    await expect(pageTab()).toHaveText("Assistant");
+    await expect(pageTab()).toHaveAttribute("aria-selected", "true");
+    expect(await currentEntries()).toEqual(["Assistant"]);
+    await expect(entry("Assistant").$("svg.lucide-bot")).toBeDisplayed();
+    await expect(entry("User").$("svg.lucide-bot")).not.toExist();
+
+    await entry("User").click();
+    await expect(heading()).toHaveText("User");
+    await expect(pageTab()).toHaveAttribute("aria-label", "User");
+    expect(await currentEntries()).toEqual(["User"]);
+    await expect(comingSoon()).not.toExist();
+
+    await entry("Assistant").click();
+    await expect(heading()).toHaveText("Assistant");
+    await expect(comingSoon()).toBeDisplayed();
+    await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
+    await expect(pageTab()).toHaveText("Assistant");
+    expect(await currentEntries()).toEqual(["Assistant"]);
+    await expect(browser.$$('header [role="tab"]')).toBeElementsArrayOfSize(1);
+  });
 
   it("offers a Lichess connection and shows the planned Chess.com account", async () => {
     await entry("User").click();
@@ -464,6 +500,7 @@ describe("the window", () => {
       "Opening repertoire",
       "My games",
       "Tactics",
+      "Assistant",
       "User",
       "Settings",
     ]);
@@ -476,9 +513,29 @@ describe("the window", () => {
       false,
       false,
       false,
+      false,
     ]);
     expect(await browser.$("nav").getSize("width")).toBe(48);
     expect(await currentEntries()).toEqual(["Settings"]);
+  });
+
+  it("opens Assistant from its icon in the collapsed bar with the keyboard", async () => {
+    await expect(entry("Assistant")).toHaveAttribute("title", "Assistant");
+    expect(await entry("Assistant").getComputedLabel()).toBe("Assistant");
+    await expect(entry("Assistant").$("svg.lucide-bot")).toBeDisplayed();
+    await browser.execute(
+      `document.querySelector('nav [aria-label="Assistant"]').focus()`,
+    );
+    await expect(entry("Assistant")).toBeFocused();
+    nativeKey("enter");
+
+    await expect(heading()).toHaveText("Assistant");
+    await expect(
+      browser.$("main:not([hidden])").$("p=Coming soon"),
+    ).toBeDisplayed();
+    await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
+    await expect(pageTab()).toHaveText("Assistant");
+    expect(await currentEntries()).toEqual(["Assistant"]);
   });
 
   it("shows pages after clicks on their icons in the collapsed bar", async () => {
@@ -499,6 +556,7 @@ describe("the window", () => {
     await expect(pageTab()).toHaveAttribute("aria-label", "Events");
     await expect(pageTab()).toHaveText("Events");
     expect(await entryNamesAreDisplayed()).toEqual([
+      true,
       true,
       true,
       true,
@@ -565,12 +623,12 @@ describe("the window", () => {
 
     expect(await rectangleOf("main cg-board")).toEqual({
       x: 244.5,
-      y: 240,
+      y: 228,
       width: 424,
       height: 424,
     });
     expect(await turnButton().getSize()).toEqual({ width: 28, height: 28 });
-    expect(await turnButton().getLocation()).toEqual({ x: 526.5, y: 664 });
+    expect(await turnButton().getLocation()).toEqual({ x: 526.5, y: 652 });
 
     expect(await screenshot("board")).toEqual({ width: 1280, height: 800 });
   });
@@ -904,7 +962,7 @@ describe("the window", () => {
       await rectangleOf('main section[aria-label="Board"] fieldset'),
     ).toEqual({
       x: 244.5 + 6 * 53,
-      y: 240,
+      y: 228,
       width: 53,
       height: 4 * 53,
     });
@@ -933,7 +991,7 @@ describe("the window", () => {
       await rectangleOf('main section[aria-label="Board"] fieldset'),
     ).toEqual({
       x: 244.5 + 53,
-      y: 240 + 4 * 53,
+      y: 228 + 4 * 53,
       width: 53,
       height: 4 * 53,
     });
@@ -1053,7 +1111,7 @@ describe("the window", () => {
       ).toEqual({
         heightOfThePage: 40 + 268,
         notationScrolledDown: true,
-        topOfTheRowOfButtons: 24 + 40 + 40 + 6,
+        topOfTheRowOfButtons: 40 + 40 + 6,
         heightOfTheRowOfButtons: 28,
       });
     } finally {

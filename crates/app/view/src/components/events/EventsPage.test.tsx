@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { PreviewBoard } from "../../component";
+import { type PageApp, PreviewBoard } from "../../component";
 import type { BroadcastGame } from "../../generated/BroadcastGame";
 import {
   followBroadcast,
@@ -8,7 +8,7 @@ import {
   searchBroadcasts,
   selectBroadcast,
 } from "./broadcasts";
-import { RoundBoards } from "./EventsPage";
+import { EventsPage, RoundBoards } from "./EventsPage";
 
 const memorial = {
   id: "memorial",
@@ -138,6 +138,15 @@ test("boards show players above and below each position and offer a book link on
   expect(markup).toContain("15:26");
   expect(markup.match(/Your repertoire/g)).toHaveLength(1);
   expect(markup.match(/aria-label="Save game to database…"/g)).toHaveLength(2);
+});
+
+test("the first row holds Live, Past week and the search, and no title of its own", () => {
+  const page = renderToStaticMarkup(<EventsPage app={{} as PageApp} />);
+  const row = page.slice(0, page.indexOf("<section"));
+  expect(
+    [...row.matchAll(/aria-label="([^"]+)"/g)].map(([, name]) => name),
+  ).toEqual(["Live", "Past week", "Event, player or opening"]);
+  expect(row.replace(/<[^>]+>/g, "")).toBe("LivePast week");
 });
 
 test("search beyond the last ten rounds reaches new tournaments without fetching evicted games again", () => {

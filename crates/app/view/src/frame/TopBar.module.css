@@ -1,37 +1,3 @@
-.menuBar {
-  grid-area: menu-bar;
-  display: flex;
-  min-width: 0;
-  padding: 0 var(--top-bar-padding);
-  background-color: var(--top-bar-background-color);
-}
-
-.menuGroup {
-  position: relative;
-}
-
-.menuTitle {
-  height: var(--menu-bar-height);
-  padding: var(--position-button-padding);
-  border: none;
-  border-radius: var(--button-corner-radius);
-  background: transparent;
-  color: var(--tab-color);
-  font: inherit;
-}
-
-.menuTitle:hover,
-.menuTitle[aria-expanded="true"] {
-  background: var(--current-entry-background-color);
-  color: var(--current-tab-color);
-}
-
-/* An open menu hangs over the tabs and the tools of the page below. */
-.menuBar [role="menu"] {
-  z-index: 3;
-  box-shadow: var(--popover-shadow);
-}
-
 .topBar {
   grid-area: top-bar;
   min-width: 0;
@@ -273,6 +239,7 @@
 }
 
 .newTab,
+.applicationMenu,
 .splitControl {
   position: relative;
   flex: none;
@@ -291,10 +258,15 @@
   pointer-events: none;
 }
 
-.splitControl {
-  margin: 0 var(--top-bar-padding);
+.applicationMenu {
+  margin-left: var(--top-bar-padding);
 }
 
+.splitControl {
+  margin: 0 var(--top-bar-padding) 0 var(--tab-strip-gap);
+}
+
+.applicationMenu > button,
 .splitControl > button {
   display: grid;
   place-items: center;
@@ -307,6 +279,12 @@
   color: var(--icon-button-color);
 }
 
+.applicationMenu > button svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
 .splitControl > button svg {
   width: var(--close-button-size);
   height: var(--close-button-size);
@@ -314,17 +292,25 @@
 }
 
 .newTab:has(span) button,
+.applicationMenu > button:hover,
+.applicationMenu > button[aria-expanded="true"],
 .splitControl > button:enabled:hover,
 .splitControl > button[aria-expanded="true"] {
   background-color: var(--current-entry-background-color);
   color: var(--current-tab-color);
 }
 
+/* An open menu ends at the right edge of its button, so it stays in a narrow window. */
+.applicationMenu [role="menu"],
 .splitControl [role="menu"] {
   left: auto;
   right: 0;
   top: calc(100% + var(--tab-strip-gap));
   z-index: 3;
+}
+
+.applicationMenu [role="menu"] {
+  box-shadow: var(--popover-shadow);
 }
 
 [role="menu"][aria-label="Tab actions"] {
