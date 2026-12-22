@@ -2,7 +2,7 @@
 @import "../themes.css";
 
 :root {
-  --bar: 48px;
+  --bar: var(--top-bar-height);
   --gap: var(--tile-content-margin);
   --inset: var(--collection-inset);
   --muted: var(--analysis-muted);
@@ -109,9 +109,8 @@ select {
 
 .primary,
 .top,
-nav,
-nav button,
-.back,
+:where(.top) nav,
+:where(.top) nav button,
 .source,
 .history,
 .pager,
@@ -266,22 +265,23 @@ nav button,
   height: var(--bar);
   padding: 0 var(--inset);
   background: var(--top-bar-background-color);
-  border-bottom: var(--rule);
+  border-bottom: 1px solid var(--top-bar-line-color);
 }
 
-nav {
+/* Only the header's own navigation. The board brings the desktop's move and game controls. */
+:where(.top) nav {
   margin-left: var(--tile-text-margin);
   align-self: stretch;
   gap: 0;
 }
-nav button {
+:where(.top) nav button {
   height: 100%;
   padding: var(--button-padding);
   font-weight: var(--analysis-main-weight);
   color: var(--entry-color);
 }
 
-nav button[aria-pressed="true"] {
+:where(.top) nav button[aria-pressed="true"] {
   color: var(--accent);
   box-shadow: inset 0 -2px currentColor;
   background: var(--current-tab-background-color);
@@ -308,14 +308,15 @@ nav button[aria-pressed="true"] {
   max-width: 1600px;
   height: calc(100dvh - var(--bar));
   min-height: 490px;
-  padding: var(--gap);
+  padding: var(--tile-gap);
   margin: auto;
-  gap: var(--gap);
+  gap: var(--tile-gap);
   grid-template-rows: minmax(0, 1fr);
 }
 
+/* The board tile is as wide as the board that fits its height, with the desktop's margins. */
 .references {
-  grid-template-columns: min(50%, max(360px, calc(100dvh - 156px))) minmax(
+  grid-template-columns: min(50%, max(360px, calc(100dvh - 132px))) minmax(
       0,
       1fr
     );
@@ -332,15 +333,14 @@ nav button[aria-pressed="true"] {
 }
 
 .bar {
-  min-height: 46px;
+  min-height: var(--notation-tools-height);
   flex: none;
   padding: 0 var(--inset);
-  border-bottom: var(--rule);
+  border-bottom: 1px solid var(--list-line-color);
   justify-content: space-between;
 }
 
 .bar > span,
-.players span,
 .bar h2 span,
 .pager,
 .actions,
@@ -351,6 +351,15 @@ nav button[aria-pressed="true"] {
 }
 .bar h2 span {
   margin-left: var(--gap);
+}
+.game .bar {
+  justify-content: flex-start;
+}
+.game h2 {
+  min-width: 0;
+}
+.game .primary {
+  margin-left: auto;
 }
 .source {
   flex: 1;
@@ -363,26 +372,23 @@ nav button[aria-pressed="true"] {
   color: var(--text-color);
   font-weight: var(--analysis-main-weight);
 }
-.turn,
 .pager {
   white-space: nowrap;
 }
 
+/* The desktop board tile: the board takes its size from this area and stays square. */
 .diagram {
-  width: calc(100% - var(--inset) * 2);
-  margin: auto;
-  aspect-ratio: 1;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  /* No tile buttons stand over the top player row here, and no picker joins the move controls. */
+  --board-top-room: 0px;
+  --player-control-count: 0;
 }
 
 .board .bar {
   border: 0;
-}
-.board .navigation {
-  gap: var(--move-gap);
-  padding: 0 var(--gap);
-}
-.back {
-  min-height: var(--entry-height);
+  justify-content: flex-start;
 }
 .match {
   color: var(--accent);
@@ -399,9 +405,12 @@ nav button[aria-pressed="true"] {
 
 .match,
 .start,
-.navigation .moves {
+.line .moves {
   text-align: center;
   flex: 1;
+}
+.start {
+  color: var(--muted);
 }
 .moves button {
   flex: none;
@@ -414,11 +423,15 @@ nav button[aria-pressed="true"] {
   color: var(--move-number-color);
   font-weight: var(--heading-weight);
 }
-.moves button[aria-current="true"] {
-  background: var(--accent);
+.moves button:enabled:hover:not([aria-current]) {
+  color: var(--accent);
+  background-color: var(--analysis-tint);
+}
+.moves button[aria-current] {
+  background-color: var(--current-move-background-color);
   color: var(--current-move-color);
 }
-.moves button[aria-current="true"] span {
+.moves button[aria-current] span {
   color: inherit;
 }
 
@@ -426,7 +439,7 @@ nav button[aria-pressed="true"] {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: var(--gap);
+  gap: var(--tile-gap);
 }
 .continuations {
   max-height: 47%;
@@ -484,7 +497,6 @@ nav button[aria-pressed="true"] {
 }
 
 .notice,
-.players,
 .game .moves,
 details,
 .empty {
@@ -497,7 +509,6 @@ summary {
   color: var(--muted);
 }
 .notice,
-.players,
 pre,
 [role="alert"] {
   overflow-wrap: anywhere;
@@ -505,15 +516,19 @@ pre,
 [role="alert"] {
   color: var(--refusal-color);
 }
-.players {
-  display: grid;
-  gap: var(--tab-strip-gap);
-  font-size: var(--user-title-size);
+.game .notice {
+  padding-block: var(--analysis-label-gap) 0;
+}
+.event {
+  flex: none;
+  padding: var(--analysis-label-gap) var(--tile-text-margin) 0;
+  color: var(--muted);
+  font-size: var(--analysis-subtitle-size);
 }
 .game .moves {
   max-height: 48dvh;
   flex-wrap: wrap;
-  padding-top: 0;
+  padding-top: var(--analysis-label-gap);
   flex-shrink: 0;
 }
 .actions button {
@@ -616,6 +631,7 @@ pre {
 
 @media (max-width: 760px) {
   :root {
+    --bar: 48px;
     --icon-button-width: 40px;
     --icon-button-height: 40px;
     --gap: var(--tile-gap);
@@ -634,25 +650,33 @@ pre {
     top: 0;
     z-index: 1;
   }
-  nav {
+  :where(.top) nav {
     margin-left: 0;
     flex: 1;
   }
-  nav button {
+  :where(.top) nav button {
     padding: var(--field-padding);
     white-space: nowrap;
   }
   .user {
     display: none;
   }
+  /* The board as wide as the phone allows, between rows and controls a finger can press. */
   .diagram {
-    width: min(100%, 55svh);
+    --player-height: 36px;
+    --player-control-width: 40px;
+    --player-control-compact-width: 40px;
+    --tile-board-margin: 0 var(--tile-content-margin);
+    flex: none;
+    height: min(calc(100vw + 116px), calc(55svh + 144px));
   }
   .bar {
     min-height: 50px;
   }
-  .board .navigation {
-    padding-inline: var(--tab-strip-gap);
+  :where(.board .bar) nav button {
+    justify-content: center;
+    min-width: 40px;
+    min-height: 40px;
   }
   .moves button {
     min-height: var(--entry-height);

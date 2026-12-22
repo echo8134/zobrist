@@ -2,10 +2,6 @@ import {
   ArrowLeft,
   ArrowUpDown,
   BookOpen,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   GitFork,
   type LucideIcon,
 } from "lucide-react";
@@ -36,10 +32,10 @@ import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
 import { BoardAppearanceDialog } from "./BoardSettings";
-import { federationFlags } from "./federationFlags";
 import { GameDataForm } from "./GameDataForm";
 import { MiniSelection } from "./MiniSelection";
 import { NotationTools } from "./NotationTools";
+import { GameNavigation, MoveNavigation, PlayerBoard } from "./PlayerBoard";
 import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
 import {
@@ -63,37 +59,13 @@ const {
   area,
   tiled,
   boardPart,
-  tileBoard,
   boardColumn,
-  withPlayers,
-  playerRow,
-  playerLabel,
-  playerDetails,
-  playerHeading,
-  playerTitle,
-  playerName,
-  playerOrigin,
-  rating,
-  stone,
-  toMove,
-  playerTimes,
-  remaining,
-  spent,
-  navigation,
   choices,
-  gameNavigation: gameNavigationClass,
   notationArea,
   setupArea,
   refusedSave,
   openingProblem,
 } = styles;
-
-const navigationKeys = [
-  { key: "Home", name: "Starting position", icon: ChevronsLeft },
-  { key: "ArrowLeft", name: "Previous move", icon: ChevronLeft },
-  { key: "ArrowRight", name: "Next move", icon: ChevronRight },
-  { key: "End", name: "End of line", icon: ChevronsRight },
-] as const;
 
 function ContinuationPicker({
   moves,
@@ -302,34 +274,12 @@ export function BoardPage({
     }
   };
   const gameNavigation = sequence && (
-    <nav
-      className={gameNavigationClass}
-      aria-label="Game list"
-      aria-busy={browsing}
-    >
-      <button
-        type="button"
-        aria-label="Previous game"
-        title="Previous game"
-        disabled={browsing || sequence.position <= 1}
-        onClick={() => browse(-1)}
-      >
-        <ChevronLeft aria-hidden="true" />
-      </button>
-      <span aria-live="polite" aria-atomic="true">
-        Game {sequence.position.toLocaleString("en")} of{" "}
-        {sequence.total.toLocaleString("en")}
-      </span>
-      <button
-        type="button"
-        aria-label="Next game"
-        title="Next game"
-        disabled={browsing || sequence.position >= sequence.total}
-        onClick={() => browse(1)}
-      >
-        <ChevronRight aria-hidden="true" />
-      </button>
-    </nav>
+    <GameNavigation
+      position={sequence.position}
+      total={sequence.total}
+      busy={browsing}
+      browse={browse}
+    />
   );
   const saveGame = async (
     tool: SaveTool,
@@ -416,90 +366,20 @@ export function BoardPage({
   );
   function player(side: Tab["bottomSide"]) {
     const color = side === "white" ? "White" : "Black";
-    const recorded = (tagName: string) => {
-      const value = picture.tags
-        .find((tag) => tag.name === tagName)
-        ?.value.trim();
-      return value && value !== "?" && value !== "-" ? value : undefined;
+    const tag = (name: string) =>
+      picture.tags.find((item) => item.name === name)?.value;
+    return {
+      name: tag(color),
+      title: tag(`${color}Title`),
+      federation: tag(`${color}Fed`),
+      elo: tag(`${color}Elo`),
+      clock: [picture.clock, picture.previousClock].find(
+        (reading) => reading?.side === side,
+      )?.time,
+      elapsed: [picture.elapsed, picture.previousElapsed].find(
+        (reading) => reading?.side === side,
+      )?.time,
     };
-    const name = recorded(color);
-    const title = recorded(`${color}Title`);
-    const federation = recorded(`${color}Fed`);
-    const elo = recorded(`${color}Elo`);
-    const flag =
-      federation &&
-      !navigator.platform?.startsWith("Win") &&
-      Object.hasOwn(federationFlags, federation)
-        ? federationFlags[federation]
-        : undefined;
-    const clock = [picture.clock, picture.previousClock].find(
-      (reading) => reading?.side === side,
-    );
-    const elapsed = [picture.elapsed, picture.previousElapsed].find(
-      (reading) => reading?.side === side,
-    );
-    return (
-      <>
-        <div className={playerLabel}>
-          <span
-            className={stone}
-            data-side={side}
-            role="img"
-            aria-label={`${color} player`}
-          />
-          <div className={playerDetails}>
-            <div className={playerHeading}>
-              {title && <span className={playerTitle}>{title}</span>}
-              <span className={playerName} title={name}>
-                {name ?? color}
-              </span>
-              {picture.turn === side && (
-                <span
-                  className={toMove}
-                  role="img"
-                  title={`${color} to move`}
-                  aria-label={`${color} to move`}
-                />
-              )}
-            </div>
-            {(federation || elo) && (
-              <div className={playerOrigin}>
-                {flag ? (
-                  <span role="img" title={federation} aria-label={federation}>
-                    {flag}
-                  </span>
-                ) : (
-                  federation && <span>{federation}</span>
-                )}
-                {elo && <span className={rating}>{elo}</span>}
-              </div>
-            )}
-          </div>
-        </div>
-        {(clock || elapsed) && (
-          <div className={playerTimes}>
-            {clock && (
-              <span
-                className={remaining}
-                role="img"
-                aria-label={`${color} clock ${clock.time}`}
-              >
-                {clock.time}
-              </span>
-            )}
-            {elapsed && (
-              <span
-                className={spent}
-                role="img"
-                aria-label={`${color} spent ${elapsed.time}`}
-              >
-                {`spent ${elapsed.time}`}
-              </span>
-            )}
-          </div>
-        )}
-      </>
-    );
   }
   const squares = (
     <Board
@@ -527,62 +407,44 @@ export function BoardPage({
     />
   );
   const replies = picture.hasNextMove ? continuations(picture) : [];
-  const board = panel ? (
-    squares
-  ) : (
-    <>
-      <div className={playerRow}>
-        {player(tab.bottomSide === "white" ? "black" : "white")}
-      </div>
-      {squares}
-      <div
-        className={playerRow}
-        data-has-moves={picture.place.length > 0 || picture.hasNextMove}
-      >
-        {player(tab.bottomSide)}
-        <nav className={navigation} aria-label="Move navigation">
-          {replies.length > 1 && (
-            <ContinuationPicker
-              key={`${picture.revision}:${picture.place.join()}`}
-              moves={replies}
-              focused={focused}
-              onChoose={(place) => game.edit({ type: "GoTo", place })}
-            />
-          )}
-          <IconButton
-            name={tools.turn.name}
-            icon={ArrowUpDown}
-            onClick={tools.turn.run}
-          />
-          {navigationKeys.map(({ key, name, icon }) => (
-            <IconButton
-              key={key}
-              name={name}
-              icon={icon}
-              disabled={
-                key === "Home" || key === "ArrowLeft"
-                  ? picture.place.length === 0
-                  : !picture.hasNextMove
-              }
-              onClick={() => {
-                const place = placeToAskFor(key, picture);
-                if (place) void game.edit({ type: "GoTo", place });
-              }}
-            />
-          ))}
-        </nav>
-      </div>
-    </>
-  );
   // Setup and paste temporarily cover the tiles. Keep running tasks mounted underneath.
   const tileContents: TileContents = Object.fromEntries([
     [
       "Board",
       {
         content: panel === undefined && (
-          <div className={tileBoard}>
-            <div className={`${boardColumn} ${withPlayers}`}>{board}</div>
-          </div>
+          <PlayerBoard
+            bottomSide={tab.bottomSide}
+            turn={picture.turn}
+            players={{ white: player("white"), black: player("black") }}
+            hasMoves={picture.place.length > 0 || picture.hasNextMove}
+            navigation={
+              <MoveNavigation
+                flip={tools.turn}
+                step={({ key }) => ({
+                  disabled:
+                    key === "Home" || key === "ArrowLeft"
+                      ? picture.place.length === 0
+                      : !picture.hasNextMove,
+                  go: () => {
+                    const place = placeToAskFor(key, picture);
+                    if (place) void game.edit({ type: "GoTo", place });
+                  },
+                })}
+              >
+                {replies.length > 1 && (
+                  <ContinuationPicker
+                    key={`${picture.revision}:${picture.place.join()}`}
+                    moves={replies}
+                    focused={focused}
+                    onChoose={(place) => game.edit({ type: "GoTo", place })}
+                  />
+                )}
+              </MoveNavigation>
+            }
+          >
+            {squares}
+          </PlayerBoard>
         ),
         controls: [],
       },
@@ -788,7 +650,7 @@ export function BoardPage({
           <>
             <div className={boardPart}>
               <div className={boardColumn}>
-                {board}
+                {squares}
                 <IconButton
                   name={tools.turn.name}
                   icon={ArrowUpDown}
