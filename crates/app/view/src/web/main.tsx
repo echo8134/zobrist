@@ -1,20 +1,20 @@
 import "@fontsource-variable/inter";
 import "./web.css";
 import { BookOpen, Database, LogOut } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { IconButton } from "../controls/IconButton";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { type Client, message, readSession } from "./api";
 import {
-  Brand,
   type LockedDraft,
   Login,
   loginMessage,
   openSession,
   type Session,
 } from "./Login";
+import { Brand, PublicView, usePublicPage } from "./Public";
 import { References } from "./References";
 
 const initialError = loginMessage(
@@ -34,6 +34,8 @@ function App() {
   const [google, setGoogle] = useState(false);
   const api = session && "api" in session ? session.api : undefined;
   const draft = session && "draft" in session ? session.draft : undefined;
+  const page = usePublicPage(!!api || !!draft);
+  const resuming = useRef(false);
   const signOut = useCallback(() => setSession({ error: "" }), []);
   const expired = useCallback((api: Client, error: string) => {
     setSession((current) => {
@@ -64,6 +66,8 @@ function App() {
   useUnloadWarning(!!draft);
 
   useEffect(() => {
+    if (page || resuming.current) return;
+    resuming.current = true;
     async function resume() {
       try {
         const { google, nonce, expiresAt } = await readSession();
@@ -83,8 +87,9 @@ function App() {
       }
     }
     void resume();
-  }, [expired]);
+  }, [expired, page]);
 
+  if (page) return <PublicView page={page} />;
   if (!session)
     return (
       <main className="login">
