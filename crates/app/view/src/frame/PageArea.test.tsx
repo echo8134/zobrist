@@ -1,3 +1,4 @@
+import { Bot } from "lucide-react";
 import {
   Children,
   type EffectCallback,
@@ -10,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { BoardSettingsProvider } from "../board/BoardSettings";
 import { components } from "../components/list";
 import type { FileCollection } from "../generated/FileCollection";
+import { IconBar, pageEntry } from "./IconBar";
 import { PageArea } from "./PageArea";
 import { startTheme, ThemeSettings } from "./Theme";
 
@@ -220,6 +222,100 @@ test("Opening repertoire lists assigned databases by color and uses their saved 
   expect(page).toContain("Blitz");
   expect(page).not.toContain("Manage Queen pawn");
   expect(page).not.toContain("Coming soon");
+});
+
+function iconBarCommands() {
+  return {
+    onChoose: vi.fn(),
+    onOpen: vi.fn(),
+    onDrag: vi.fn(),
+    onDrop: vi.fn(),
+    onCancelDrag: vi.fn(),
+  };
+}
+
+test("Assistant stands directly above User in both sidebar sizes", () => {
+  for (const open of [true, false]) {
+    const bar = renderToStaticMarkup(
+      <IconBar open={open} currentPage="Assistant" {...iconBarCommands()} />,
+    );
+    const labels = [...bar.matchAll(/<button[^>]* aria-label="([^"]+)"/g)];
+    expect(labels.map((match) => match[1])).toEqual([
+      "Files",
+      "Events",
+      "Engines",
+      "Opening repertoire",
+      "My games",
+      "Tactics",
+      "Assistant",
+      "User",
+      "Settings",
+    ]);
+    expect(bar).toContain(
+      open
+        ? 'aria-label="Assistant" aria-current="page"'
+        : 'aria-label="Assistant" title="Assistant" aria-current="page"',
+    );
+  }
+});
+
+test("the Assistant entry opens its page from a click or a key at either width, and Ctrl asks for a tab of its own", () => {
+  for (const open of [true, false]) {
+    const commands = iconBarCommands();
+    type Entry = {
+      "aria-label": string;
+      type: string;
+      onClick: (event: { ctrlKey: boolean; metaKey: boolean }) => void;
+    };
+    function Bar() {
+      const bar = IconBar({ open, currentPage: "User", ...commands });
+      const assistant = Children.toArray(bar.props.children)
+        .flatMap((group) =>
+          isValidElement<{ children: ReactNode }>(group)
+            ? Children.toArray(group.props.children)
+            : [],
+        )
+        .find(
+          (item) =>
+            isValidElement<Entry>(item) &&
+            item.props["aria-label"] === "Assistant",
+        );
+      if (!isValidElement<Entry>(assistant))
+        throw new Error("Missing Assistant entry");
+      // Enter and Space reach a button as a click, so the entry needs no key handler.
+      expect(assistant.type).toBe("button");
+      expect(assistant.props.type).toBe("button");
+      assistant.props.onClick({ ctrlKey: false, metaKey: false });
+      expect(commands.onChoose.mock.calls).toEqual([["Assistant"]]);
+      expect(commands.onOpen).not.toHaveBeenCalled();
+      assistant.props.onClick({ ctrlKey: true, metaKey: false });
+      expect(commands.onOpen.mock.calls).toEqual([["Assistant"]]);
+      expect(commands.onChoose.mock.calls).toEqual([["Assistant"]]);
+      return null;
+    }
+    renderToStaticMarkup(<Bar />);
+  }
+});
+
+test("the Assistant page says Coming soon under its own heading, and its tab and its entry name it", () => {
+  expect(pageEntry("Assistant")).toEqual({
+    page: "Assistant",
+    icon: Bot,
+    name: "Assistant",
+  });
+  expect(
+    renderToStaticMarkup(
+      <PageArea
+        page="Assistant"
+        active
+        tabs={[]}
+        change={vi.fn()}
+        pages={libraryPages()}
+      />,
+    ),
+  ).toMatch(
+    /^<main[^>]*data-section="Assistant"[^>]*><h1[^>]*>Assistant<\/h1><p[^>]*>Coming soon<\/p><\/main>$/,
+  );
 });
 
 async function settingsPanes(columns: readonly (1 | 3 | undefined)[]) {
