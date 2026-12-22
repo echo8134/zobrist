@@ -122,3 +122,60 @@ span[data-theme="dark"] {
   --tile-scrollbar-color: #c9b89c;
   --tile-gap-knob-color: #b9a685;
 }
+
+/* A custom theme keeps its built-in theme on data-theme and sets its own background, text and
+   accent on the style of the document. Every other window colour follows from those three, and a
+   Custom preview sets the three on itself. Theme.tsx refuses colours that these shares would leave
+   hard to read, so change the shares in both files together. */
+:root[data-custom-theme],
+span[data-custom-theme] {
+  --analysis-tint: color-mix(
+    in srgb,
+    var(--analysis-accent) 12%,
+    var(--background-color)
+  );
+  --analysis-muted: color-mix(
+    in srgb,
+    var(--text-color) 72%,
+    var(--background-color)
+  );
+  --analysis-line: color-mix(
+    in srgb,
+    var(--text-color) 20%,
+    var(--background-color)
+  );
+  --top-bar-background-color: color-mix(
+    in srgb,
+    var(--text-color) 5%,
+    var(--background-color)
+  );
+  --top-bar-line-color: var(--analysis-line);
+  --icon-button-color: var(--analysis-muted);
+  --dim-icon-button-color: color-mix(
+    in srgb,
+    var(--text-color) 45%,
+    var(--background-color)
+  );
+  --tab-color: var(--analysis-muted);
+  --current-tab-background-color: var(--background-color);
+  --current-tab-line-color: var(--analysis-line);
+  --tab-pair-background-color: var(--top-bar-background-color);
+  --current-tab-pair-background-color: var(--background-color);
+  --current-tab-half-background-color: var(--analysis-tint);
+  --close-button-color: var(--analysis-muted);
+  --entry-color: var(--analysis-muted);
+  --current-entry-background-color: var(--analysis-tint);
+  --move-number-color: var(--analysis-muted);
+  --current-move-color: var(--background-color);
+  --variation-color: var(--analysis-muted);
+  --comment-color: var(--analysis-accent);
+  --field-line-color: var(--analysis-line);
+  --button-line-color: var(--analysis-line);
+  --button-background-color: var(--top-bar-background-color);
+  --refusal-color: color-mix(in srgb, #d92d20 60%, var(--text-color));
+  --list-line-color: var(--analysis-line);
+  --tile-ground-color: var(--top-bar-background-color);
+  --tile-close-color: var(--analysis-muted);
+  --tile-scrollbar-color: var(--analysis-line);
+  --tile-gap-knob-color: var(--analysis-line);
+}

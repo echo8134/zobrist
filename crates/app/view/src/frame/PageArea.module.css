@@ -340,7 +340,7 @@
 }
 .theme fieldset {
   min-width: 0;
-  margin: 0;
+  margin: 0 0 var(--list-gap-above);
   padding: 0;
   border: 0;
 }
@@ -433,6 +433,86 @@
     100% 30%;
   background-repeat: no-repeat;
   pointer-events: none;
+}
+.themeEditor {
+  width: calc(2 * var(--settings-choice-width) + var(--settings-gap));
+  max-width: 94vw;
+  padding: var(--position-panel-padding);
+  border: 1px solid var(--game-data-line-color);
+  border-radius: var(--field-corner-radius);
+  box-shadow: var(--popover-shadow);
+  background: var(--background-color);
+  color: var(--text-color);
+}
+/* WebKit otherwise paints a neighbouring pane's scrollbar over this modal. */
+body:has(.themeEditor:modal) .area {
+  scrollbar-width: none;
+}
+.themeEditor::backdrop {
+  background: color-mix(in srgb, var(--tile-ground-color) 60%, transparent);
+}
+.themeEditor > p {
+  margin: var(--user-caption-gap) 0 var(--collection-inset);
+  font-size: var(--analysis-subtitle-size);
+  color: var(--analysis-muted);
+}
+.themeEditor > .themeSample {
+  display: block;
+  border-radius: var(--icon-button-corner-radius);
+}
+.themeFields {
+  display: grid;
+  gap: var(--files-toolbar-gap);
+  margin: var(--collection-inset) 0;
+}
+.themeFields label {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+}
+.themeFields input {
+  height: var(--field-height);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+}
+.themeFields input[type="text"] {
+  width: 10ch;
+  margin-left: auto;
+  padding: var(--field-padding);
+  font-variant-numeric: tabular-nums;
+}
+.themeFields input[type="color"] {
+  flex: none;
+  width: var(--icon-button-width);
+  padding: 2px;
+  cursor: pointer;
+}
+.themeFields input[aria-invalid="true"] {
+  border-color: var(--refusal-color);
+}
+.themeEditor :is(input, button):focus-visible {
+  outline: 2px solid var(--text-color);
+  outline-offset: 1px;
+}
+.themeEditor [role="alert"] {
+  margin: 0 0 var(--collection-inset);
+  color: var(--refusal-color);
+  font-size: var(--analysis-subtitle-size);
+}
+.themeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--files-toolbar-gap);
+}
+.themeActions button:first-child {
+  margin-right: auto;
+}
+.theme button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 .library p {
   margin: 4px 0 8px;

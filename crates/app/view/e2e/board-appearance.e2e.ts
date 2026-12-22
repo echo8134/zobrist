@@ -13,6 +13,7 @@ import {
 
 import { withDesktopApp } from "./desktop-session";
 import { nativeKey } from "./native-key";
+import { nativeClick } from "./native-pointer";
 import { tile } from "./tiles";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
@@ -41,6 +42,16 @@ type ThemeName = keyof typeof themeColours;
 
 async function expectTheme(app: WebdriverIO.Browser, name: ThemeName) {
   const { id, background, text } = themeColours[name];
+  await expectColours(app, id, background, text);
+}
+
+/** The window shows the theme `id`, or a custom theme on it, in these colours. */
+async function expectColours(
+  app: WebdriverIO.Browser,
+  id: string,
+  background: string,
+  text: string,
+) {
   const body = app.$("body");
   await app.waitUntil(
     async () =>
@@ -52,12 +63,15 @@ async function expectTheme(app: WebdriverIO.Browser, name: ThemeName) {
         background &&
       (await body.getCSSProperty("color")).parsed.hex === text,
     {
-      timeoutMsg: `Expected the ${name} theme with ${text} text on ${background}`,
+      timeoutMsg: `Expected the ${id} theme with ${text} text on ${background}`,
     },
   );
 }
 
-async function expectChosenTheme(app: WebdriverIO.Browser, name: ThemeName) {
+async function expectChosenTheme(
+  app: WebdriverIO.Browser,
+  name: ThemeName | "Custom",
+) {
   const picker = app.$('main:not([hidden]) section[aria-label="Theme"]');
   await expect(control(app, name)).toBeChecked();
   await expect(picker.$$("input:checked")).toBeElementsArrayOfSize(1);
@@ -198,6 +212,79 @@ function contrast(foreground: string, background: string) {
   return ((lighter ?? 0) + 0.05) / ((darker ?? 0) + 0.05);
 }
 
+const windowColours = [...designValues]
+  .filter(
+    ([name, value]) =>
+      /#[0-9a-f]{3,8}\b|rgb\(|^dark$/i.test(value) &&
+      !/^--(board|player|promotion-chooser)-/.test(name),
+  )
+  .map(([name]) => name)
+  .sort();
+
+const readable = [
+  ["--text-color", "--background-color", 7],
+  ["--text-color", "--top-bar-background-color", 7],
+  ["--analysis-muted", "--background-color", 4.5],
+  ["--analysis-muted", "--top-bar-background-color", 4.5],
+  ["--analysis-accent", "--background-color", 4.5],
+  ["--analysis-accent", "--analysis-tint", 4.5],
+  ["--current-entry-color", "--current-entry-background-color", 4.5],
+  ["--entry-color", "--background-color", 4.5],
+  ["--entry-color", "--top-bar-background-color", 4.5],
+  ["--tab-color", "--top-bar-background-color", 4.5],
+  ["--current-tab-color", "--current-tab-background-color", 4.5],
+  ["--close-button-color", "--current-tab-background-color", 4.5],
+  ["--icon-button-color", "--top-bar-background-color", 4.5],
+  ["--button-color", "--button-background-color", 4.5],
+  ["--current-move-color", "--current-move-background-color", 4.5],
+  ["--move-number-color", "--background-color", 4.5],
+  ["--variation-color", "--background-color", 4.5],
+  ["--comment-color", "--background-color", 4.5],
+  ["--refusal-color", "--background-color", 4.5],
+  ["--tile-close-color", "--background-color", 4.5],
+  ["--dim-icon-button-color", "--background-color", 2],
+] as const;
+
+/** The pairs of `readable` that the window shows with too little contrast. */
+async function unreadablePairs(app: WebdriverIO.Browser) {
+  const names = readable.map(([text, ground]) => `${text} ${ground}`).join(" ");
+  const script = `
+    const probe = document.body.appendChild(document.createElement("i"));
+    const colours = arguments[0].split(" ").map((name) => {
+      probe.style.color = "var(" + name + ")";
+      return getComputedStyle(probe).color;
+    });
+    probe.remove();
+    return JSON.stringify(colours);
+  `;
+  const result = await app.execute<string, [string]>(script, names);
+  // The driver types the result as an element, though the script returns text.
+  const values: string[] = JSON.parse(String(result));
+  const shown = new Map(
+    names.split(" ").map((name, index) => [name, values[index]]),
+  );
+  // A mixed colour reads as color(srgb 0.1 0.2 0.3), any other as rgb(26, 51, 77).
+  const hex = (name: string) => {
+    const value = shown.get(name) ?? "";
+    const scale = value.startsWith("color(srgb") ? 255 : 1;
+    const channels = (value.match(/[\d.]+/g) ?? []).slice(0, 3);
+    const bytes = channels.map((part) => Math.round(Number(part) * scale));
+    return bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  };
+  return readable
+    .filter(([text, ground, low]) => contrast(hex(text), hex(ground)) < low)
+    .map(([text, ground]) => `${text} on ${ground}`);
+}
+
+const themeSection = (app: WebdriverIO.Browser) =>
+  app.$('main:not([hidden]) section[aria-label="Theme"]');
+const editor = (app: WebdriverIO.Browser) =>
+  themeSection(app).$("dialog[open]");
+const customise = (app: WebdriverIO.Browser) =>
+  themeSection(app).$("button=Customise…");
+const storedCustomTheme = (app: WebdriverIO.Browser) =>
+  app.execute('return localStorage.getItem("zobrist.custom-theme")');
+
 describe("board appearance", () => {
   it("every theme recolours the whole window but the board and keeps text, selection and focus readable", () => {
     expect([...themeValues.keys()]).toEqual([
@@ -217,14 +304,6 @@ describe("board appearance", () => {
         ].map((name) => [name, designValues.get(name)]),
       ),
     );
-    const windowColours = [...designValues]
-      .filter(
-        ([name, value]) =>
-          /#[0-9a-f]{3,8}\b|rgb\(|^dark$/i.test(value) &&
-          !/^--(board|player|promotion-chooser)-/.test(name),
-      )
-      .map(([name]) => name)
-      .sort();
     expect(windowColours).toContain("--tile-ground-color");
     expect(windowColours).not.toContain("--board-azure-dark");
     for (const theme of ["light", "midnight", "sepia"])
@@ -232,29 +311,6 @@ describe("board appearance", () => {
         windowColours,
       );
 
-    const readable = [
-      ["--text-color", "--background-color", 7],
-      ["--text-color", "--top-bar-background-color", 7],
-      ["--analysis-muted", "--background-color", 4.5],
-      ["--analysis-muted", "--top-bar-background-color", 4.5],
-      ["--analysis-accent", "--background-color", 4.5],
-      ["--analysis-accent", "--analysis-tint", 4.5],
-      ["--current-entry-color", "--current-entry-background-color", 4.5],
-      ["--entry-color", "--background-color", 4.5],
-      ["--entry-color", "--top-bar-background-color", 4.5],
-      ["--tab-color", "--top-bar-background-color", 4.5],
-      ["--current-tab-color", "--current-tab-background-color", 4.5],
-      ["--close-button-color", "--current-tab-background-color", 4.5],
-      ["--icon-button-color", "--top-bar-background-color", 4.5],
-      ["--button-color", "--button-background-color", 4.5],
-      ["--current-move-color", "--current-move-background-color", 4.5],
-      ["--move-number-color", "--background-color", 4.5],
-      ["--variation-color", "--background-color", 4.5],
-      ["--comment-color", "--background-color", 4.5],
-      ["--refusal-color", "--background-color", 4.5],
-      ["--tile-close-color", "--background-color", 4.5],
-      ["--dim-icon-button-color", "--background-color", 2],
-    ] as const;
     expect(
       ["dark", "light", "midnight", "sepia"].flatMap((theme) =>
         readable
@@ -269,6 +325,26 @@ describe("board appearance", () => {
           ),
       ),
     ).toEqual([]);
+  });
+
+  it("derives every other window colour of a custom theme from its background, text and accent", () => {
+    const custom = declarations(
+      palettes.match(/\[data-custom-theme\] \{([^}]*)\}/)?.[1] ?? "",
+    );
+    const own = [
+      "color-scheme",
+      "--popover-shadow",
+      "--background-color",
+      "--text-color",
+      "--analysis-accent",
+    ];
+    expect([...custom.keys()].sort()).toEqual(
+      windowColours.filter((name) => !own.includes(name)),
+    );
+    for (const value of custom.values())
+      expect(value).toMatch(
+        /^(var\(--[\w-]+\)|color-mix\(\s*in srgb,\s*(var\(--[\w-]+\)|#[0-9a-f]{6}) \d+%,\s*var\(--[\w-]+\)\s*\))$/,
+      );
   });
 
   const { ZOBRIST_TEST_DATA: runDirectory } = process.env;
@@ -750,6 +826,117 @@ describe("board appearance", () => {
       await settingsCategory(app, "Board appearance").click();
       await expect(control(app, "Green")).toBeChecked();
       await expect(control(app, "Chessnut")).toBeChecked();
+    });
+  });
+
+  it("previews a custom theme from a preset and puts the preset back on Cancel and Escape", async () => {
+    const data = `${runDirectory}/custom-theme-preview`;
+    await withDesktopApp(data, async (app) => {
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      await control(app, "Light").click();
+      for (const close of ["Cancel", "Escape"]) {
+        await customise(app).click();
+        await expect(editor(app)).toBeDisplayed();
+        await expect(control(app, "Background")).toBeFocused();
+        for (const [name, value] of [
+          ["Background", themeColours.Light.background],
+          ["Text", themeColours.Light.text],
+          ["Accent", colour("light", "--analysis-accent")],
+        ] as const)
+          await expect(control(app, name)).toHaveValue(value);
+        await control(app, "Background").setValue("#fff9f3");
+        await expectColours(app, "light", "#fff9f3", themeColours.Light.text);
+        expect(await storedCustomTheme(app)).toBe(null);
+        if (close === "Cancel") await editor(app).$("button=Cancel").click();
+        else nativeKey("escape");
+        await expect(editor(app)).not.toExist();
+        await expectTheme(app, "Light");
+        await expect(customise(app)).toBeFocused();
+      }
+      expect(await storedCustomTheme(app)).toBe(null);
+    });
+  });
+
+  it("saves a custom theme that comes back after another theme and survives a cancelled edit", async () => {
+    const data = `${runDirectory}/custom-theme-save`;
+    await withDesktopApp(data, async (app) => {
+      await openBoard(app, 1);
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      await customise(app).click();
+      await control(app, "Background").setValue("#2b2233");
+      await editor(app).$("button=Save").click();
+      await expectColours(app, "dark", "#2b2233", themeColours.Dark.text);
+      await expectChosenTheme(app, "Custom");
+      expect(await unreadablePairs(app)).toEqual([]);
+      const saved =
+        '{"base":"dark","background":"#2b2233","text":"#edf1f4","accent":"#79d7c1"}';
+      expect(await storedCustomTheme(app)).toBe(saved);
+      await control(app, "Midnight").click();
+      await expectTheme(app, "Midnight");
+      await control(app, "Custom").click();
+      await expectColours(app, "dark", "#2b2233", themeColours.Dark.text);
+      await customise(app).click();
+      await expect(control(app, "Background")).toHaveValue("#2b2233");
+      await control(app, "Accent").setValue("#ffc861");
+      await editor(app).$("button=Cancel").click();
+      await expectChosenTheme(app, "Custom");
+      expect(await storedCustomTheme(app)).toBe(saved);
+      await shownTab(app).click();
+      await expectDefaultBoard(app);
+    });
+  });
+
+  it("keeps a saved custom theme after quitting the app", async () => {
+    const data = `${runDirectory}/custom-theme-restart`;
+    const { background } = themeColours.Dark;
+    await withDesktopApp(data, async (app) => {
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      await customise(app).click();
+      await control(app, "Text").setValue("#fff4d6");
+      await editor(app).$("button=Save").click();
+      await expectColours(app, "dark", background, "#fff4d6");
+    });
+    await withDesktopApp(data, async (app) => {
+      await expectColours(app, "dark", background, "#fff4d6");
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      await expectChosenTheme(app, "Custom");
+    });
+  });
+
+  it("explains an unusable colour and keeps the editor usable by keyboard in a narrow window", async () => {
+    const data = `${runDirectory}/custom-theme-keyboard`;
+    const { background, text } = themeColours.Dark;
+    await withDesktopApp(data, async (app) => {
+      await app.setWindowSize(480, 720);
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      await nativeClick(app, control(app, "Dark"));
+      await expect(control(app, "Dark")).toBeFocused();
+      nativeKey("tab");
+      await expect(customise(app)).toBeFocused();
+      nativeKey("enter");
+      await expect(editor(app)).toBeDisplayed();
+      await expect(control(app, "Background")).toBeFocused();
+      await control(app, "Text").setValue("#2a2f33");
+      await expect(editor(app).$("[role=alert]")).toHaveText(
+        "Text is too close to the background to read. Make one of them lighter or darker.",
+      );
+      await expect(editor(app).$("button=Save")).toBeDisabled();
+      await expectColours(app, "dark", background, text);
+      const { x } = await editor(app).getLocation();
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x + (await editor(app).getSize("width"))).toBeLessThanOrEqual(
+        Number(await app.execute("return innerWidth;")),
+      );
+      nativeKey("escape");
+      await expect(editor(app)).not.toExist();
+      await expect(customise(app)).toBeFocused();
+      await expectTheme(app, "Dark");
+      expect(await storedCustomTheme(app)).toBe(null);
     });
   });
 

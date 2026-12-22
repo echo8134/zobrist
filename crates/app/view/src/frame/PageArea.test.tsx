@@ -406,7 +406,8 @@ function savedProfile(saved: Record<string, string>) {
   };
 }
 
-/** Starts the desktop window on this storage and returns the attributes of its document. */
+/** Starts the desktop window on this storage and returns the attributes of its document.
+    The custom properties on the style of the document share the map, under their own names. */
 function startDesktop(storage: Pick<Storage, "getItem" | "setItem">) {
   const attributes = new Map<string, string>();
   vi.stubGlobal("window", { localStorage: storage });
@@ -414,6 +415,12 @@ function startDesktop(storage: Pick<Storage, "getItem" | "setItem">) {
     documentElement: {
       setAttribute: (name: string, value: string) =>
         attributes.set(name, value),
+      removeAttribute: (name: string) => attributes.delete(name),
+      style: {
+        setProperty: (name: string, value: string) =>
+          attributes.set(name, value),
+        removeProperty: (name: string) => attributes.delete(name),
+      },
     },
   });
   startTheme();
@@ -511,5 +518,311 @@ test("a theme that cannot be saved still applies until Zobrist closes", async ()
   expect(document.get("data-theme")).toBe("midnight");
   expect(themeSections(await settingsPanes([undefined]))).toEqual([
     themeRows("Midnight"),
+  ]);
+});
+
+type ThemeControl = {
+  value?: string;
+  disabled?: boolean;
+  onClick?: () => void;
+  onChange?: (event: { currentTarget: { value: string } }) => void;
+  onClose?: () => void;
+};
+
+/** The Theme controls of each open Settings pane by the name a player reads, and their markup.
+    A radio button goes by its value, a field by its label and the editor itself by "dialog". */
+function themePanes(count = 1) {
+  type Node = ThemeControl & {
+    children?: ReactNode;
+    type?: string;
+    "aria-label"?: string;
+  };
+  const text = (node: ReactNode): string =>
+    typeof node === "string"
+      ? node
+      : isValidElement<Node>(node)
+        ? Children.toArray(node.props.children).map(text).join("")
+        : "";
+  const collect = (
+    node: ReactNode,
+    controls: Map<string, ThemeControl>,
+    label = "",
+  ) => {
+    if (!isValidElement<Node>(node)) return;
+    const { props } = node;
+    if (node.type === "input")
+      controls.set(
+        props["aria-label"] ??
+          (props.type === "radio" ? (props.value ?? "") : label),
+        props,
+      );
+    if (node.type === "button") controls.set(text(node), props);
+    if (node.type === "dialog") controls.set("dialog", props);
+    for (const child of Children.toArray(props.children))
+      collect(child, controls, node.type === "label" ? text(node) : label);
+  };
+  const panes: Map<string, ThemeControl>[] = [];
+  function Pane() {
+    const pane = ThemeSettings();
+    const controls = new Map<string, ThemeControl>();
+    collect(pane, controls);
+    panes.push(controls);
+    return pane;
+  }
+  const markup = renderToStaticMarkup(
+    Array.from({ length: count }, (_, index) => <Pane key={index} />),
+  );
+  return { panes, markup };
+}
+
+const type = (value: string) => ({ currentTarget: { value } });
+const fields = (pane?: Map<string, ThemeControl>) =>
+  ["Background", "Text", "Accent"].map((name) => pane?.get(name)?.value);
+const customised = (
+  base: string,
+  background: string,
+  text: string,
+  accent: string,
+) => ({
+  "data-theme": base,
+  "data-custom-theme": "",
+  "--background-color": background,
+  "--text-color": text,
+  "--analysis-accent": accent,
+});
+
+/** The Custom choice of each Theme section as its preview colours and whether it is checked. */
+const customRows = (page: string) =>
+  [
+    ...page.matchAll(
+      /<label[^>]*><input type="radio"([^>]*)\/><span[^>]*style="([^"]*)"[^>]*><\/span>Custom</g,
+    ),
+  ].map(([, input = "", style]) => [style, input.includes('checked=""')]);
+
+test("customising a theme previews its colours on the whole window but the board and saves nothing yet", async () => {
+  const storage = savedProfile({ "zobrist.theme": "light" });
+  const document = startDesktop(storage);
+  themePanes().panes[0]?.get("Customise…")?.onClick?.();
+  const { panes, markup } = themePanes();
+  expect(markup).toMatch(
+    /<dialog [^>]*><h2 id="[^"]+">Custom theme<\/h2><p>Starts from Light\. Boards keep their colours\.<\/p>/,
+  );
+  expect(fields(panes[0])).toEqual(["#ffffff", "#1b2226", "#0b7461"]);
+  panes[0]?.get("Background")?.onChange?.(type("#F4F8FB"));
+  expect(Object.fromEntries(document)).toEqual(
+    customised("light", "#f4f8fb", "#1b2226", "#0b7461"),
+  );
+  expect(storage.values).toEqual(new Map([["zobrist.theme", "light"]]));
+  const page = await settingsPanes([undefined]);
+  expect(themeSections(page)).toEqual([themeRows("Light")]);
+  expect(page).toContain('checked="" value="ocean"');
+  expect(page).toContain('checked="" value="merida"');
+  expect(ask).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: "SetBoardAppearance" }),
+  );
+});
+
+test("Reset returns the editor to its starting theme, and Cancel or closing it puts the chosen theme back", () => {
+  const storage = savedProfile({ "zobrist.theme": "light" });
+  const document = startDesktop(storage);
+  for (const close of ["Cancel", "dialog"]) {
+    themePanes().panes[0]?.get("Customise…")?.onClick?.();
+    themePanes().panes[0]?.get("Text")?.onChange?.(type("#3a0d2e"));
+    expect(fields(themePanes().panes[0])).toEqual([
+      "#ffffff",
+      "#3a0d2e",
+      "#0b7461",
+    ]);
+    themePanes().panes[0]?.get("Reset to Light")?.onClick?.();
+    expect(fields(themePanes().panes[0])).toEqual([
+      "#ffffff",
+      "#1b2226",
+      "#0b7461",
+    ]);
+    expect(Object.fromEntries(document)).toEqual(
+      customised("light", "#ffffff", "#1b2226", "#0b7461"),
+    );
+    themePanes().panes[0]?.get("Background")?.onChange?.(type("#f4f8fb"));
+    const editor = themePanes().panes[0]?.get(close);
+    if (close === "Cancel") editor?.onClick?.();
+    else editor?.onClose?.();
+    expect(Object.fromEntries(document)).toEqual({ "data-theme": "light" });
+    expect(themePanes().markup).not.toContain("Custom theme");
+    expect(storage.values).toEqual(new Map([["zobrist.theme", "light"]]));
+  }
+});
+
+test("a saved custom theme survives a restart, another theme in between and a cancelled edit", async () => {
+  const storage = savedProfile({});
+  startDesktop(storage);
+  themePanes().panes[0]?.get("Customise…")?.onClick?.();
+  themePanes().panes[0]?.get("Background")?.onChange?.(type("#2b2233"));
+  themePanes().panes[0]?.get("Save")?.onClick?.();
+  const saved = new Map([
+    [
+      "zobrist.custom-theme",
+      '{"base":"dark","background":"#2b2233","text":"#edf1f4","accent":"#79d7c1"}',
+    ],
+    ["zobrist.theme", "custom"],
+  ]);
+  expect(storage.values).toEqual(saved);
+
+  const document = startDesktop(storage);
+  const custom = customised("dark", "#2b2233", "#edf1f4", "#79d7c1");
+  const preview =
+    "--background-color:#2b2233;--text-color:#edf1f4;--analysis-accent:#79d7c1";
+  expect(Object.fromEntries(document)).toEqual(custom);
+  let page = await settingsPanes([1, 3]);
+  expect(themeSections(page)).toEqual([themeRows(""), themeRows("")]);
+  expect(customRows(page)).toEqual([
+    [preview, true],
+    [preview, true],
+  ]);
+
+  themeRadios().get("midnight")?.();
+  expect(Object.fromEntries(document)).toEqual({ "data-theme": "midnight" });
+  page = await settingsPanes([undefined]);
+  expect(themeSections(page)).toEqual([themeRows("Midnight")]);
+  expect(customRows(page)).toEqual([[preview, false]]);
+  themeRadios().get("custom")?.();
+  expect(Object.fromEntries(document)).toEqual(custom);
+  expect(storage.values).toEqual(saved);
+
+  themePanes().panes[0]?.get("Customise…")?.onClick?.();
+  expect(fields(themePanes().panes[0])).toEqual([
+    "#2b2233",
+    "#edf1f4",
+    "#79d7c1",
+  ]);
+  themePanes().panes[0]?.get("Accent")?.onChange?.(type("#ffc861"));
+  themePanes().panes[0]?.get("Reset to Dark")?.onClick?.();
+  themePanes().panes[0]?.get("Cancel")?.onClick?.();
+  expect(Object.fromEntries(document)).toEqual(custom);
+  expect(customRows(await settingsPanes([undefined]))).toEqual([
+    [preview, true],
+  ]);
+  expect(storage.values).toEqual(saved);
+});
+
+test("every built-in theme opens the editor on its own readable colours", () => {
+  for (const [theme, colours] of [
+    ["dark", ["#1e2225", "#edf1f4", "#79d7c1"]],
+    ["light", ["#ffffff", "#1b2226", "#0b7461"]],
+    ["midnight", ["#121a2b", "#e6ebf5", "#8cb4ff"]],
+    ["sepia", ["#f7f1e6", "#2d241b", "#8a4b14"]],
+  ] as const) {
+    startDesktop(savedProfile({ "zobrist.theme": theme }));
+    themePanes().panes[0]?.get("Customise…")?.onClick?.();
+    const { panes, markup } = themePanes();
+    expect(fields(panes[0])).toEqual(colours);
+    expect(markup).not.toContain('role="alert"');
+    expect(panes[0]?.get("Save")?.disabled).toBe(false);
+  }
+});
+
+test("the editor explains a colour it cannot use and keeps showing the last readable one", () => {
+  const storage = savedProfile({});
+  const document = startDesktop(storage);
+  themePanes().panes[0]?.get("Customise…")?.onClick?.();
+  const dark = customised("dark", "#1e2225", "#edf1f4", "#79d7c1");
+  const hex =
+    "Background needs a # and six digits or letters from a to f, such as #1e2225.";
+  for (const [name, value, problem] of [
+    ["Background", "#12", hex],
+    ["Background", "red", hex],
+    ["Background", "#1e2225; --board-azure-dark: red", hex],
+    [
+      "Text",
+      "#2a2f33",
+      "Text is too close to the background to read. Make one of them lighter or darker.",
+    ],
+    [
+      "Accent",
+      "#1e2225",
+      "The accent is too close to the background to see. Make it lighter or darker.",
+    ],
+    [
+      "Background",
+      "#8a0000",
+      "Warnings would be hard to read on this background. Make it lighter or darker.",
+    ],
+  ] as const) {
+    themePanes().panes[0]?.get(name)?.onChange?.(type(value));
+    const { panes, markup } = themePanes();
+    expect(markup).toContain(`<p role="alert" id="`);
+    expect(markup).toContain(`>${problem}</p>`);
+    expect(panes[0]?.get(name)?.value).toBe(value);
+    expect(panes[0]?.get("Save")?.disabled).toBe(true);
+    expect(Object.fromEntries(document)).toEqual(dark);
+    themePanes().panes[0]?.get("Reset to Dark")?.onClick?.();
+    expect(themePanes().markup).not.toContain('role="alert"');
+    expect(themePanes().panes[0]?.get("Save")?.disabled).toBe(false);
+  }
+  expect(storage.values).toEqual(new Map());
+});
+
+test("a damaged or unreadable custom theme in storage starts on Dark without a Custom choice", async () => {
+  for (const stored of [
+    "{",
+    "null",
+    '{"base":"dark","background":"#2b2233","text":"#edf1f4"}',
+    '{"base":"neon","background":"#2b2233","text":"#edf1f4","accent":"#79d7c1"}',
+    '{"base":"dark","background":"red;--board-azure-dark:#000","text":"#edf1f4","accent":"#79d7c1"}',
+    '{"base":"dark","background":"#edf1f4","text":"#edf1f4","accent":"#79d7c1"}',
+  ]) {
+    const document = startDesktop(
+      savedProfile({
+        "zobrist.theme": "custom",
+        "zobrist.custom-theme": stored,
+      }),
+    );
+    expect(Object.fromEntries(document)).toEqual({ "data-theme": "dark" });
+    const page = await settingsPanes([undefined]);
+    expect(themeSections(page)).toEqual([themeRows("Dark")]);
+    expect(customRows(page)).toEqual([]);
+  }
+});
+
+test("a custom theme that cannot be saved still applies until Zobrist closes", async () => {
+  const document = startDesktop({
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("The quota has been exceeded.");
+    },
+  });
+  themePanes().panes[0]?.get("Customise…")?.onClick?.();
+  themePanes().panes[0]?.get("Background")?.onChange?.(type("#2b2233"));
+  themePanes().panes[0]?.get("Save")?.onClick?.();
+  expect(Object.fromEntries(document)).toEqual(
+    customised("dark", "#2b2233", "#edf1f4", "#79d7c1"),
+  );
+  expect(customRows(await settingsPanes([undefined]))).toEqual([
+    [
+      "--background-color:#2b2233;--text-color:#edf1f4;--analysis-accent:#79d7c1",
+      true,
+    ],
+  ]);
+});
+
+test("only the Settings pane that opened the editor shows it, and closing that pane puts the theme back", () => {
+  const document = startDesktop(savedProfile({ "zobrist.theme": "sepia" }));
+  themePanes(2).panes[1]?.get("Customise…")?.onClick?.();
+  effects.length = 0;
+  const { panes, markup } = themePanes(2);
+  expect(markup.match(/>Custom theme<\/h2>/g)).toHaveLength(1);
+  expect(
+    panes.map((pane) => [pane.has("Background"), pane.get("Customise…")]),
+  ).toEqual([
+    [false, expect.objectContaining({ disabled: true })],
+    [true, expect.objectContaining({ disabled: false })],
+  ]);
+  const [other, editing] = effects.map((effect) => effect());
+  if (typeof other === "function") other();
+  expect(document.get("data-custom-theme")).toBe("");
+  if (typeof editing === "function") editing();
+  expect(Object.fromEntries(document)).toEqual({ "data-theme": "sepia" });
+  expect(themePanes(2).panes.map((pane) => pane.has("Background"))).toEqual([
+    false,
+    false,
   ]);
 });
