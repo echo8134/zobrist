@@ -83,6 +83,23 @@ const players: Record<string, ReturnType<typeof exported>[]> = {
   ],
 };
 
+const studiesByAccount: Record<string, [id: string, title: string][]> = {
+  RookExample: [
+    ["Study001", "Endgames"],
+    ["Study002", "My blitz games"],
+  ],
+  BishopExample: Array.from({ length: 200 }, (_, index) => {
+    const row = index + 1;
+    const name =
+      row === 10 || row === 11
+        ? "Rook endings"
+        : row === 200
+          ? "Zwischenzug puzzles"
+          : `Training ${row}`;
+    return [`Shelf${String(row).padStart(3, "0")}`, name];
+  }),
+};
+
 /** The launcher serves exports to the app. The spec chooses the next reply over loopback. */
 export async function startGameExports() {
   let status = 503;
@@ -192,18 +209,22 @@ export async function startGameExports() {
         response.writeHead(401).end();
         return;
       }
-      if (path === "/api/study/by/RookExample") {
+      const owner = path.slice("/api/study/by/".length);
+      if (
+        path.startsWith("/api/study/by/") &&
+        Object.hasOwn(studiesByAccount, owner)
+      ) {
         response.writeHead(200, { "Content-Type": "application/x-ndjson" });
-        for (const [id, name] of [
-          ["Study001", "Endgames"],
-          ["Study002", "My blitz games"],
-        ]) {
+        for (const [id, name] of studiesByAccount[owner] ?? []) {
           response.write(
             `${JSON.stringify({ id, name, createdAt: 1, updatedAt: 2 })}\n`,
           );
         }
         response.end();
-      } else if (path === "/api/study/Study002.pgn?orientation=true") {
+      } else if (
+        path === "/api/study/Study002.pgn?orientation=true" ||
+        path === "/api/study/Shelf200.pgn?orientation=true"
+      ) {
         response
           .writeHead(status, { "Content-Type": "application/x-chess-pgn" })
           .end(pgn);
@@ -380,7 +401,9 @@ export function replyWithPlayerGames(reply: PlayerReply) {
 }
 
 /** The account that the next sign-in finds. A spec that changes it sets it back. */
-export function signInAs(username: "RookExample" | "KnightSample") {
+export function signInAs(
+  username: "RookExample" | "KnightSample" | "BishopExample",
+) {
   return setReply("/account", username);
 }
 
