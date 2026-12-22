@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool, play, showBoardPane } from "./board";
+import { chooseBoardTool, clickSquare, play, showBoardTile } from "./board";
 import { withDesktopApp } from "./desktop-session";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
@@ -44,7 +44,48 @@ async function expectExit(pid: number) {
 }
 
 describe("the default engine on the board", () => {
-  it("starts with the pane and follows the chosen number of lines", async function () {
+  it("starts the selected program after a restart with an existing engine list", async function () {
+    this.timeout(60_000);
+    const work = mkdtempSync(join(tmpdir(), "zobrist-engine-default-"));
+    const first = join(work, "two-lines");
+    const second = join(work, "single-line");
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    try {
+      for (const program of [first, second]) {
+        copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
+        chmodSync(program, 0o700);
+      }
+      mkdirSync(profile, { recursive: true });
+      writeFileSync(
+        join(profile, "engines.json"),
+        JSON.stringify([first, second]),
+      );
+      await openEngines(work, async (session) => {
+        const rows = session.$("main:not([hidden]) ul");
+        await expect(
+          rows.$("li:first-child").$("span=Default"),
+        ).toBeDisplayed();
+        await rows.$("button=Make default").click();
+        await expect(rows.$("li:last-child").$("span=Default")).toBeDisplayed();
+        await expect(rows.$("li:first-child strong")).toHaveText("two-lines");
+      });
+      await openEngines(work, async (session) => {
+        await session.$("header").$("aria/New board").click();
+        await showBoardTile("Engine", session);
+        const panel = session.$('section[aria-label="Engine analysis"]');
+        await expect(panel.$("h2")).toHaveText("single-line");
+        await expect(panel.$$("ol li")).toBeElementsArrayOfSize(1);
+        expect(existsSync(`${first}.commands`)).toBe(false);
+        expect(readFileSync(`${second}.commands`, "utf8")).toContain(
+          "go infinite",
+        );
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("starts with the tile and follows the chosen number of lines", async function () {
     this.timeout(60_000);
     const work = mkdtempSync(join(tmpdir(), "zobrist-engine-lines-"));
     const program = join(work, "five-lines");
@@ -53,11 +94,13 @@ describe("the default engine on the board", () => {
       chmodSync(program, 0o700);
       await openEngines(work, async (session) => {
         await pick("Engine", program, session);
-        await expect(session.$("main li").$("span=Default")).toBeDisplayed();
+        await expect(
+          session.$("main:not([hidden]) li").$("span=Default"),
+        ).toBeDisplayed();
         const newBoard = session.$("header").$("aria/New board");
         await newBoard.click();
         writeFileSync(`${program}.hold`, "");
-        await showBoardPane("Engines", session);
+        await showBoardTile("Engine", session);
         const analysis = session.$('section[aria-label="Engine analysis"]');
         const count = analysis.$(
           'header [aria-label="Fewer lines"] + output:has(+ [aria-label="More lines"])',
@@ -66,6 +109,7 @@ describe("the default engine on the board", () => {
         const fewer = analysis.$("aria/Fewer lines");
         const lines = () => analysis.$$("ol li");
         await expect(analysis.$("p")).toHaveText("Analysing…");
+        await expect(analysis.$("header small")).not.toExist();
         await expect(analysis.$("aria/Stop engine")).toBeDisplayed();
         rmSync(`${program}.hold`);
         await expect(lines()).toBeElementsArrayOfSize(2);
@@ -74,6 +118,10 @@ describe("the default engine on the board", () => {
         await more.click();
         await expect(count).toHaveText("3");
         await expect(lines()).toBeElementsArrayOfSize(3);
+        await expect(analysis.$("h2")).toHaveText("Engine A");
+        await expect(analysis.$("header small")).toHaveText(
+          "depth 30 · 7,555 kN/s",
+        );
         await more.click();
         await more.click();
         await expect(count).toHaveText("5");
@@ -86,23 +134,29 @@ describe("the default engine on the board", () => {
 
         await play(session, "e2", "e4", "e4");
         await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
+        await expect(analysis.$("header small")).toHaveText("depth 8");
         await expect(count).toHaveText("1");
         await expect(lines()).toBeElementsArrayOfSize(1);
         expect(
           readFileSync(`${program}.commands`, "utf8").match(/^uci$/gm),
         ).toHaveLength(1);
-        await chooseBoardTool("View", "Engines", session);
+        await chooseBoardTool("View", "Engine", session);
         await expect(analysis).not.toExist();
-        await showBoardPane("Engines", session);
+        await showBoardTile("Engine", session);
         await expect(count).toHaveText("1");
         await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
         await analysis.$("aria/Stop engine").click();
         await expect(analysis.$("aria/Start engine")).toBeEnabled();
+        await expect(analysis.$("h2")).toHaveText("Engine A");
+        await expect(analysis.$("aria/Settings for Engine A")).toBeEnabled();
         await expect(lines()).toBeElementsArrayOfSize(0);
         await analysis.$("aria/Start engine").click();
         await expect(analysis.$("li span")).toHaveText("1... c5 2. Nf3");
         await expect(lines()).toBeElementsArrayOfSize(1);
         await newBoard.click();
+        await expect(analysis.$("aria/Start engine")).toBeEnabled();
+        await expect(lines()).toBeElementsArrayOfSize(0);
+        await analysis.$("aria/Start engine").click();
         await expect(analysis.$("li span")).toHaveText("1. e4 e5");
         await expect(count).toHaveText("1");
         await expect(lines()).toBeElementsArrayOfSize(1);
@@ -114,13 +168,20 @@ describe("the default engine on the board", () => {
         copyFileSync(program, limited);
         const enginesPage = session.$("nav").$("aria/Engines");
         async function useOtherEngine(name: string) {
-          await session.$("main").$("button=Make default").click();
+          await session
+            .$("main:not([hidden]) li[data-default=false]")
+            .$("button=Make default")
+            .click();
           await session.waitUntil(
-            async () => (await session.$("main li strong").getText()) === name,
+            async () =>
+              (await session
+                .$("main:not([hidden]) li[data-default=true] strong")
+                .getText()) === name,
           );
           await session
             .$("header [role=tablist] > :last-child [role=tab]")
             .click();
+          await analysis.$("aria/Start engine").click();
         }
         await enginesPage.click();
         await pick("Engine", limited, session);
@@ -142,6 +203,21 @@ describe("the default engine on the board", () => {
         await expect(count).toHaveText("2");
         await expect(lines()).toBeElementsArrayOfSize(2);
         await expect(more).not.toBeEnabled();
+
+        // Both programs report the same UCI name. The gear belongs to the running one.
+        await session.$("main:not([hidden])").$("aria/Engine options").click();
+        await session.$('[role="menu"]').$("aria/five-lines").click();
+        await expect(analysis.$("aria/Settings for Engine A")).toBeEnabled();
+        await analysis.$("aria/Settings for Engine A").click();
+        const dialog = () => session.$("dialog:modal");
+        await expect(dialog().$("header p")).toHaveAttribute("title", limited);
+        await dialog().$("aria/Close settings").click();
+        await expect(lines()).toBeElementsArrayOfSize(2);
+        await analysis.$("aria/Stop engine").click();
+        await expect(analysis.$("h2")).toHaveText("five-lines");
+        await analysis.$("aria/Settings for five-lines").click();
+        await expect(dialog().$("header p")).toHaveAttribute("title", program);
+        await dialog().$("aria/Close settings").click();
       });
     } finally {
       rmSync(work, { recursive: true, force: true });
@@ -165,7 +241,8 @@ describe("the default engine on the board", () => {
       await withDesktopApp(join(work, "data"), async (session) => {
         const panel = () => session.$('section[aria-label="Engine analysis"]');
         const control = (name: string) => panel().$(`aria/${name}`);
-        const named = (name: string) => session.$("main").$(`aria/${name}`);
+        const named = (name: string) =>
+          session.$("main:not([hidden])").$(`aria/${name}`);
         const rows = () => panel().$$("ol li");
 
         async function expectLines(expected: [string, string][]) {
@@ -177,26 +254,22 @@ describe("the default engine on the board", () => {
           }
         }
 
-        async function clickSquare(square: string) {
-          const board = session.$("main cg-board");
-          const side = (await board.getSize("width")) / 8;
-          await board.click({
-            x: ("abcdefgh".indexOf(square.charAt(0)) - 3.5) * side,
-            y: (4.5 - Number(square.charAt(1))) * side,
-          });
-        }
-
         await session.$("header").$("aria/New board").click();
-        await showBoardPane("Engines", session);
-        await expect(panel().$('[role="alert"]')).toHaveText(
-          "Choose a default engine on the Engines page.",
-        );
-        await expect(control("Start engine")).toBeEnabled();
-        await session.$("nav").$("aria/Engines").click();
+        await showBoardTile("Engine", session);
+        await expect(control("Add engine…")).toBeEnabled();
+        await expect(control("Install engine…")).toBeEnabled();
+        await expect(panel().$('[role="alert"]')).not.toExist();
+        await expect(control("Start engine")).not.toExist();
         await pick("Engine", two, session);
-        await expect(session.$("main li").$("span=Default")).toBeDisplayed();
+        await expect(panel().$("h2")).toHaveText("two-lines");
+        await expect(control("Start engine")).toBeEnabled();
+        await named("Engine options").click();
+        await expect(
+          session.$('[role="menu"]').$("aria/two-lines"),
+        ).toHaveAttribute("aria-checked", "true");
+        await session.keys("Escape");
         expect(existsSync(`${two}.pid`)).toBe(false);
-        await session.$("header [role=tab]").click();
+        await control("Start engine").click();
         await expect(control("Stop engine")).toBeEnabled();
         const opening: [string, string][] = [
           ["+0.34", "1. e4 e5"],
@@ -205,7 +278,7 @@ describe("the default engine on the board", () => {
         await expectLines(opening);
         await expect(named("Save")).not.toBeEnabled();
         await expect(
-          session.$$("main aside ol li span > button"),
+          session.$$("main section[aria-label=Notation] ol li span > button"),
         ).toBeElementsArrayOfSize(0);
         const picture = await session.saveScreenshot(
           join(screenshots, "engine-analysis.png"),
@@ -215,8 +288,8 @@ describe("the default engine on the board", () => {
         ]);
 
         writeFileSync(`${two}.hold`, "");
-        await clickSquare("e2");
-        await clickSquare("e4");
+        await clickSquare("e2", session);
+        await clickSquare("e4", session);
         await expect(named("e4")).toHaveAttribute("aria-current", "true");
         await session.waitUntil(() =>
           readFileSync(`${two}.commands`, "utf8").includes(
@@ -224,6 +297,7 @@ describe("the default engine on the board", () => {
           ),
         );
         await expectLines([]);
+        await expect(panel().$("header small")).not.toExist();
         rmSync(`${two}.hold`);
         await expectLines([["−0.27", "1... c5 2. Nf3"]]);
         await session.keys("ArrowLeft");
@@ -234,11 +308,12 @@ describe("the default engine on the board", () => {
         await control("Stop engine").click();
         await expect(control("Start engine")).toBeEnabled();
         await expectLines([]);
+        await expect(panel().$("header small")).not.toExist();
         await expectExit(twoPid);
         await expect(named("e4")).toHaveAttribute("aria-current", "true");
         await expect(named("Save")).toBeEnabled();
-        await clickSquare("e7");
-        await clickSquare("e5");
+        await clickSquare("e7", session);
+        await clickSquare("e5", session);
         await expect(named("e5")).toHaveAttribute("aria-current", "true");
         await expect(control("Start engine")).toBeEnabled();
         await expectLines([]);
@@ -249,14 +324,24 @@ describe("the default engine on the board", () => {
         ).toHaveLength(1);
 
         await session.$("nav").$("aria/Engines").click();
+        await expect(
+          session.$("main:not([hidden]) li").$("span=Default"),
+        ).toBeDisplayed();
         await pick("Engine", one, session);
-        await session.$("main").$("button=Make default").click();
+        await session
+          .$("main:not([hidden]) li[data-default=false]")
+          .$("button=Make default")
+          .click();
         await session.waitUntil(
           async () =>
-            (await session.$("main li strong").getText()) === "single-line",
+            (await session
+              .$("main:not([hidden]) li[data-default=true] strong")
+              .getText()) === "single-line",
         );
         await session.$("header").$("aria/New board").click();
+        await showBoardTile("Engine", session);
         await expectLines([["+0.34", "1. e4 e5"]]);
+        await expect(panel().$("h2")).toHaveText("single-line");
         await chooseBoardTool("Edit", "Set up position…", session);
         await named("FEN").setValue(matePosition);
         await expect(named("Black")).toBeSelected();
@@ -264,10 +349,11 @@ describe("the default engine on the board", () => {
         await expectLines([["Black mates in 1", "1... Qg2#"]]);
         const onePid = Number(readFileSync(`${one}.pid`, "utf8"));
         await session
-          .$("header [role=tab][aria-selected=true] + button")
+          .$("header [role=tab][data-board-tab][aria-selected=true] + button")
           .click();
         await session.$("header").$("button=Close").click();
         await expectExit(onePid);
+        await control("Start engine").click();
         await session.waitUntil(() =>
           readFileSync(`${one}.commands`, "utf8").includes(
             "position startpos moves e2e4 e7e5\n",
@@ -285,9 +371,9 @@ describe("the default engine on the board", () => {
     (session: WebdriverIO.Browser) => Promise<unknown>,
   ][] = [
     [
-      "switches off the engine pane",
+      "closes the engine tile",
       async (session) => {
-        await chooseBoardTool("View", "Engines", session);
+        await chooseBoardTool("View", "Engine", session);
         await expect(
           session.$('section[aria-label="Engine analysis"]'),
         ).not.toExist();
@@ -295,11 +381,14 @@ describe("the default engine on the board", () => {
     ],
     [
       "opens another page",
-      (session) => session.$("nav").$("aria/Home").click(),
+      (session) => session.$("nav").$("aria/Files").click(),
     ],
     [
       "switches board tabs",
-      (session) => session.$("header [role=tab][aria-selected=false]").click(),
+      (session) =>
+        session
+          .$("header [role=tab][data-board-tab][aria-selected=false]")
+          .click(),
     ],
     [
       "quits the app",
@@ -321,14 +410,16 @@ describe("the default engine on the board", () => {
         chmodSync(program, 0o700);
         await openEngines(work, async (session) => {
           await pick("Engine", program, session);
-          await expect(session.$("main li").$("span=Default")).toBeDisplayed();
+          await expect(
+            session.$("main:not([hidden]) li").$("span=Default"),
+          ).toBeDisplayed();
           const newBoard = session.$("header").$("aria/New board");
           await newBoard.click();
           await newBoard.click();
-          await expect(session.$$("header [role=tab]")).toBeElementsArrayOfSize(
-            2,
-          );
-          await showBoardPane("Engines", session);
+          await expect(
+            session.$$("header [role=tab][data-board-tab]"),
+          ).toBeElementsArrayOfSize(2);
+          await showBoardTile("Engine", session);
           const analysis = session.$('section[aria-label="Engine analysis"]');
           await expect(analysis.$("li span")).toHaveText("1. e4 e5");
 

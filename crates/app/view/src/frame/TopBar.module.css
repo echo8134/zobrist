@@ -1,5 +1,40 @@
+.menuBar {
+  grid-area: menu-bar;
+  display: flex;
+  min-width: 0;
+  padding: 0 var(--top-bar-padding);
+  background-color: var(--top-bar-background-color);
+}
+
+.menuGroup {
+  position: relative;
+}
+
+.menuTitle {
+  height: var(--menu-bar-height);
+  padding: var(--position-button-padding);
+  border: none;
+  border-radius: var(--button-corner-radius);
+  background: transparent;
+  color: var(--tab-color);
+  font: inherit;
+}
+
+.menuTitle:hover,
+.menuTitle[aria-expanded="true"] {
+  background: var(--current-entry-background-color);
+  color: var(--current-tab-color);
+}
+
+/* An open menu hangs over the tabs and the tools of the page below. */
+.menuBar [role="menu"] {
+  z-index: 3;
+  box-shadow: var(--popover-shadow);
+}
+
 .topBar {
   grid-area: top-bar;
+  min-width: 0;
   display: flex;
   align-items: center;
   border-bottom: 1px solid var(--top-bar-line-color);
@@ -25,6 +60,9 @@
 
 .tabStrip {
   display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
   align-items: center;
   gap: var(--tab-strip-gap);
   padding-left: var(--tab-strip-padding);
@@ -32,22 +70,31 @@
 
 .tabList {
   display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tile-scrollbar-color) transparent;
   gap: var(--tab-strip-gap);
 }
 
 .closableTab {
   position: relative;
+  flex: none;
+  border-radius: var(--tab-corner-radius);
 }
 
 .tabButton {
-  display: block;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+  user-select: none;
   width: var(--tab-width);
   height: var(--tab-height);
   padding: 0 calc(var(--tab-padding-right) + var(--close-button-size)) 0
     var(--tab-padding-left);
   overflow: hidden;
   border: none;
-  border-radius: var(--tab-corner-radius);
+  border-radius: inherit;
   background: none;
   color: var(--tab-color);
   font: inherit;
@@ -56,14 +103,72 @@
   white-space: nowrap;
 }
 
-/* The line is a shadow, so it takes no room and the name does not move when the tab is selected. */
+.tabLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tabButton:hover,
+.closeButton:hover {
+  background-color: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+
 .tabButton[aria-selected="true"] {
   background-color: var(--current-tab-background-color);
-  box-shadow: inset 0 0 0 1px var(--current-tab-line-color);
   color: var(--current-tab-color);
+  font-weight: var(--analysis-main-weight);
+}
+
+/* The two tabs of a pair are one surface: no gap, round corners only outside, one line between. */
+.leftHalf,
+.rightHalf {
+  background-color: var(--tab-pair-background-color);
+}
+
+.leftHalf {
+  border-radius: var(--tab-corner-radius) 0 0 var(--tab-corner-radius);
+}
+
+.rightHalf {
+  margin-left: calc(-1 * var(--tab-strip-gap));
+  border-left: 1px solid var(--tab-pair-line-color);
+  border-radius: 0 var(--tab-corner-radius) var(--tab-corner-radius) 0;
+}
+
+.inView {
+  background-color: var(--current-tab-pair-background-color);
+}
+
+.inView .tabButton[aria-selected="true"] {
+  background-color: transparent;
+}
+
+/* The tab that the next page from the icon bar takes over. */
+.tabButton[data-preview] .tabLabel {
+  font-style: italic;
+}
+
+/* A dragged tab takes this side of the tab under the pointer. */
+.closableTab[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: var(--tab-drop-line-width);
+  background-color: var(--analysis-accent);
+  pointer-events: none;
+}
+
+.closableTab[data-drop="left"]::after {
+  left: 0;
+}
+
+.closableTab[data-drop="right"]::after {
+  right: 0;
 }
 
 .dot {
+  flex: none;
   display: inline-block;
   width: var(--tab-dot-size);
   height: var(--tab-dot-size);
@@ -129,4 +234,114 @@
   width: var(--close-button-icon-size);
   height: var(--close-button-icon-size);
   stroke-width: var(--close-button-icon-stroke);
+}
+
+.feedbackDialog,
+.shortcutsDialog {
+  width: min(var(--dialog-width), 90vw);
+  padding: var(--collection-gap);
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--entry-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+}
+
+/* Wide enough for two columns of shortcut groups. */
+.shortcutsDialog {
+  width: min(var(--board-settings-width), 90vw);
+}
+
+.feedbackDialog form,
+.shortcutsDialog form {
+  display: grid;
+  gap: var(--collection-inset);
+}
+
+.feedbackDialog textarea {
+  padding: var(--collection-inset);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--top-bar-background-color);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.feedbackDialog button,
+.shortcutsDialog button {
+  justify-self: end;
+}
+
+.newTab,
+.splitControl {
+  position: relative;
+  flex: none;
+}
+
+.newTab span {
+  position: absolute;
+  top: calc(100% + var(--top-bar-gap));
+  right: 0;
+  z-index: 3;
+  padding: var(--tab-strip-gap) var(--top-bar-padding);
+  border-radius: var(--tab-corner-radius);
+  background-color: var(--current-entry-background-color);
+  color: var(--analysis-accent);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.splitControl {
+  margin: 0 var(--top-bar-padding);
+}
+
+.splitControl > button {
+  display: grid;
+  place-items: center;
+  width: var(--icon-button-width);
+  height: var(--icon-button-height);
+  padding: 0;
+  border: none;
+  border-radius: var(--icon-button-corner-radius);
+  background: transparent;
+  color: var(--icon-button-color);
+}
+
+.splitControl > button svg {
+  width: var(--close-button-size);
+  height: var(--close-button-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.newTab:has(span) button,
+.splitControl > button:enabled:hover,
+.splitControl > button[aria-expanded="true"] {
+  background-color: var(--current-entry-background-color);
+  color: var(--current-tab-color);
+}
+
+.splitControl [role="menu"] {
+  left: auto;
+  right: 0;
+  top: calc(100% + var(--tab-strip-gap));
+  z-index: 3;
+}
+
+[role="menu"][aria-label="Tab actions"] {
+  min-width: var(--icon-bar-width);
+  box-shadow: var(--popover-shadow);
+}
+
+[role="menu"][aria-label="Tab actions"] button {
+  justify-content: start;
+  min-height: var(--icon-button-width);
+  gap: var(--entry-gap);
+}
+
+[role="menu"][aria-label="Tab actions"] button span {
+  margin-left: auto;
+}
+
+[role="menu"][aria-label="Tab actions"] button svg {
+  color: var(--analysis-muted);
 }

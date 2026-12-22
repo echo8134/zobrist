@@ -6,8 +6,13 @@ export const user = {
   name: "User",
   page: {
     icon: User,
-    view: ({ app }) => (
-      <UserPage onGamesWritten={(path) => app.tell("gamesWritten", { path })} />
+    view: ({ app, active }) => (
+      <UserPage
+        active={active ?? true}
+        onAccountChange={() => app.tell("accountsChanged", undefined)}
+        onGamesWritten={(path) => app.tell("gamesWritten", { path })}
+      />
     ),
   },
+  hears: { connectAccount: (_, app) => app.showPage() },
 } as const satisfies Component;

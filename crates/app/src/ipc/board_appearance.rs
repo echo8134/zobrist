@@ -16,14 +16,29 @@ pub struct BoardAppearance {
     piece_set: PieceSet,
     board_palette: BoardPalette,
     show_coordinates: bool,
+    /// Scale of the artwork relative to a square, in percent.
+    #[serde(default = "original_piece_size")]
+    piece_size: u8,
+}
+
+fn original_piece_size() -> u8 {
+    100
+}
+
+impl BoardAppearance {
+    fn with_valid_size(mut self) -> Self {
+        self.piece_size = self.piece_size.clamp(75, 105);
+        self
+    }
 }
 
 impl Default for BoardAppearance {
     fn default() -> Self {
         Self {
             piece_set: PieceSet::Cburnett,
-            board_palette: BoardPalette::Brown,
+            board_palette: BoardPalette::Azure,
             show_coordinates: true,
+            piece_size: original_piece_size(),
         }
     }
 }
@@ -31,15 +46,28 @@ impl Default for BoardAppearance {
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 enum PieceSet {
+    #[serde(alias = "zobrist")]
     Cburnett,
+    Merida,
+    MpChess,
     Chessnut,
+    Studio,
+    Firi,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 enum BoardPalette {
+    Azure,
+    Fjord,
     Brown,
     Green,
+    Ocean,
+    Slate,
+    Jade,
+    Walnut,
+    Rose,
+    Lavender,
 }
 
 /// Requests for the appearance of every board in the app.
@@ -48,7 +76,7 @@ enum BoardPalette {
 pub enum AppearanceRequest {
     /// Read the saved preferences or the defaults for a new installation.
     GetBoardAppearance,
-    /// Save all three preferences together.
+    /// Save all board preferences together.
     SetBoardAppearance {
         /// The player's choice on the Settings page.
         appearance: BoardAppearance,
@@ -61,15 +89,18 @@ impl AppearanceRequest {
         let name = "settings.json";
         match self {
             Self::GetBoardAppearance => {
-                let appearance = read_list(
+                let appearance: BoardAppearance = read_list(
                     &directory.join(name),
                     "the board settings",
                     "Restore the file from a backup or move it aside, then restart zobrist.",
                     |bytes| Ok(serde_json::from_slice(bytes)?),
                 )?;
-                Ok(Response::GetBoardAppearance { appearance })
+                Ok(Response::GetBoardAppearance {
+                    appearance: appearance.with_valid_size(),
+                })
             }
             Self::SetBoardAppearance { appearance } => {
+                let appearance = appearance.with_valid_size();
                 let _lock = lock_collection(directory, "settings.lock")?;
                 publish_collection(&directory.join(name), &appearance)?;
                 Ok(Response::SetBoardAppearance { appearance })
@@ -113,11 +144,119 @@ mod tests {
     }
 
     #[test]
-    fn returns_the_defaults_then_saves_and_reopens_all_three_choices() -> io::Result<()> {
+    fn reopens_new_palettes_and_studio_pieces() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-board-designs-{}", process::id()));
+        for palette in [
+            "azure", "ocean", "slate", "jade", "walnut", "rose", "lavender",
+        ] {
+            let choice = json!({
+                "pieceSet":"studio","boardPalette":palette,"showCoordinates":true,"pieceSize":105
+            });
+            assert_eq!(
+                ask(
+                    json!({"type":"SetBoardAppearance","appearance":choice}),
+                    &directory,
+                )?,
+                json!({"type":"SetBoardAppearance","appearance":choice})
+            );
+            assert_eq!(
+                ask(json!({"type":"GetBoardAppearance"}), &directory)?,
+                json!({"type":"GetBoardAppearance","appearance":choice})
+            );
+        }
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn reopens_the_additional_piece_sets_on_fjord() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-piece-sets-{}", process::id()));
+        for set in ["merida", "mpchess", "firi"] {
+            let choice = json!({
+                "pieceSet":set,"boardPalette":"fjord","showCoordinates":false,"pieceSize":75
+            });
+            assert_eq!(
+                ask(
+                    json!({"type":"SetBoardAppearance","appearance":choice}),
+                    &directory,
+                )?,
+                json!({"type":"SetBoardAppearance","appearance":choice})
+            );
+            assert_eq!(
+                ask(json!({"type":"GetBoardAppearance"}), &directory)?,
+                json!({"type":"GetBoardAppearance","appearance":choice})
+            );
+        }
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn keeps_the_board_preferences_from_the_fjord_preview() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-fjord-preview-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let mut saved = json!({"pieceSet":"zobrist","boardPalette":"jade","showCoordinates":false});
+        fs::write(directory.join("settings.json"), saved.to_string())?;
+        saved["pieceSet"] = json!("cburnett");
+        saved["pieceSize"] = json!(100);
+        assert_eq!(
+            ask(json!({"type":"GetBoardAppearance"}), &directory)?,
+            json!({"type":"GetBoardAppearance","appearance":saved})
+        );
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn keeps_an_explicit_choice_of_the_original_board() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-classic-board-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let mut saved =
+            json!({"pieceSet":"cburnett","boardPalette":"brown","showCoordinates":false});
+        fs::write(directory.join("settings.json"), saved.to_string())?;
+        saved["pieceSize"] = json!(100);
+        assert_eq!(
+            ask(json!({"type":"GetBoardAppearance"}), &directory)?,
+            json!({"type":"GetBoardAppearance","appearance":saved})
+        );
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn limits_piece_size_without_losing_other_board_preferences() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-piece-size-{}", process::id()));
+        fs::create_dir(&directory)?;
+        for (requested, expected) in [(0, 75), (94, 94), (255, 105)] {
+            let mut choice = json!({
+                "pieceSet":"merida","boardPalette":"ocean","showCoordinates":false,
+                "pieceSize":requested
+            });
+            fs::write(directory.join("settings.json"), choice.to_string())?;
+            let request = json!({"type":"SetBoardAppearance","appearance":choice});
+            choice["pieceSize"] = json!(expected);
+            assert_eq!(
+                ask(json!({"type":"GetBoardAppearance"}), &directory)?,
+                json!({"type":"GetBoardAppearance","appearance":choice})
+            );
+            assert_eq!(
+                ask(request, &directory)?,
+                json!({"type":"SetBoardAppearance","appearance":choice})
+            );
+            assert_eq!(
+                ask(json!({"type":"GetBoardAppearance"}), &directory)?,
+                json!({"type":"GetBoardAppearance","appearance":choice})
+            );
+        }
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn returns_the_defaults_then_saves_and_reopens_all_choices() -> io::Result<()> {
         let directory = env::temp_dir().join(format!("zobrist-board-appearance-{}", process::id()));
         let get = json!({"type":"GetBoardAppearance"});
-        let defaults = json!({"pieceSet":"cburnett","boardPalette":"brown","showCoordinates":true});
-        let chosen = json!({"pieceSet":"chessnut","boardPalette":"green","showCoordinates":false});
+        let defaults = json!({
+            "pieceSet":"cburnett","boardPalette":"azure","showCoordinates":true,"pieceSize":100
+        });
+        let chosen = json!({
+            "pieceSet":"chessnut","boardPalette":"green","showCoordinates":false,"pieceSize":92
+        });
         assert_eq!(
             ask(get.clone(), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":defaults})

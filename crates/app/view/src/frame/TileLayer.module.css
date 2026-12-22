@@ -3,6 +3,7 @@
 .area {
   flex: 1;
   display: grid;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   /* A close control and a gap must not lie over an open menu of the row above. */
@@ -20,6 +21,18 @@
   position: relative;
 }
 
+.layer[data-comparison] {
+  --tile-board-margin: var(--tile-compare-board-margin);
+  --notation-actions-room: calc(
+    var(--tile-corner-room) +
+    var(--player-control-width)
+  );
+  --tile-text-margin: var(--analysis-subtitle-size);
+  --tile-notation-padding: var(--tile-content-margin) var(--tile-text-margin);
+  --analysis-heading-size: var(--analysis-reading-size);
+  --analysis-heading-gap: var(--analysis-label-gap);
+}
+
 .empty {
   position: absolute;
   inset: 0;
@@ -27,6 +40,24 @@
   place-items: center;
   margin: 0;
   color: var(--tile-name-color);
+}
+
+.layoutNotice {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 var(--tile-text-margin);
+  width: fit-content;
+  margin: auto;
+  padding: var(--analysis-branch-padding);
+  border-radius: var(--tile-corner-radius);
+  background: var(--background-color);
+  color: var(--analysis-accent);
+  box-shadow: var(--popover-shadow);
+  pointer-events: none;
+}
+
+.layoutNotice[role="alert"] {
+  color: var(--refusal-color);
 }
 
 /* A face asks the container `tile` for the rules of a tile and for the size of its box. */
@@ -38,6 +69,31 @@
   overflow: hidden;
   border-radius: var(--tile-corner-radius);
   background: var(--background-color);
+}
+
+/* Stack the actions in one column. The board keeps its square size and uses
+   the player row above the squares instead. */
+.tile:not([data-board-tile]) {
+  padding-right: calc(var(--tile-close-inset) + var(--close-button-size));
+}
+
+@media (hover: hover) {
+  .tile[data-board-tile]:not(:hover, :focus-within, [data-maximized]) {
+    --board-top-room: var(--board-label-padding);
+  }
+}
+
+.tile[hidden] {
+  display: none;
+}
+
+.tile[data-maximized] {
+  inset: var(--tile-gap);
+}
+
+.tile[data-maximized] .controls button:first-child {
+  pointer-events: auto;
+  opacity: 1;
 }
 
 .leaving {
@@ -55,13 +111,17 @@
   text-align: center;
 }
 
-/* The corner of a tile holds the controls of its content and, at the right, its close control. */
 .controls {
+  pointer-events: none;
   position: absolute;
   top: var(--tile-close-inset);
   right: var(--tile-close-inset);
   display: flex;
   gap: var(--tile-control-gap);
+}
+
+.tile:not([data-board-tile]) .controls {
+  flex-direction: column;
 }
 
 .controls button {
@@ -74,17 +134,99 @@
   border-radius: var(--close-button-corner-radius);
   background: transparent;
   color: var(--tile-close-color);
+  cursor: pointer;
   opacity: 0;
 }
 
 .tile:hover .controls button,
-.tile:focus-within .controls button {
+.tile:focus-within .controls button,
+.controls button:focus-visible {
+  pointer-events: auto;
   opacity: 1;
 }
 
 .controls button:hover {
   background: var(--current-entry-background-color);
   color: var(--icon-button-color);
+}
+
+.controls button.grip {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.layer[data-moving] .controls button.grip {
+  cursor: grabbing;
+}
+
+.targets {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.targets > div {
+  position: absolute;
+  border-radius: var(--tile-corner-radius);
+}
+
+.preview {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--analysis-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 var(--analysis-hairline) var(--analysis-accent);
+}
+
+.preview span {
+  padding: var(--analysis-branch-padding);
+  border-radius: var(--tile-corner-radius);
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+  box-shadow: var(--popover-shadow);
+}
+
+.targets [data-side]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: var(--tile-gap-knob-width);
+  background: var(--analysis-accent);
+  box-shadow: 0 0 0 var(--analysis-hairline) var(--analysis-tint);
+}
+
+.targets [data-side="above"]::after,
+.targets [data-side="below"]::after {
+  width: var(--tile-gap-knob-length);
+  height: var(--tile-gap-knob-width);
+}
+
+.targets [data-side="left"]::after,
+.targets [data-side="right"]::after {
+  height: var(--tile-gap-knob-length);
+  width: var(--tile-gap-knob-width);
+}
+
+.targets [data-side="above"]::after {
+  margin-top: var(--tile-control-gap);
+}
+
+.targets [data-side="below"]::after {
+  margin-bottom: var(--tile-control-gap);
+}
+
+.targets [data-side="left"]::after {
+  margin-left: var(--tile-control-gap);
+}
+
+.targets [data-side="right"]::after {
+  margin-right: var(--tile-control-gap);
+}
+
+.targets [data-active]::after {
+  box-shadow: 0 0 0 var(--tile-gap-knob-width) var(--analysis-accent);
 }
 
 .controls svg {
@@ -137,12 +279,26 @@
 }
 
 .gap:hover::after,
+.gap:focus-visible::after,
 .gap:active::after {
   opacity: 1;
 }
 
+.gap:focus-visible::after,
 .gap:active::after {
   background: var(--tile-gap-pressed-knob-color);
+}
+
+.gap:focus-visible {
+  outline: 1px solid var(--analysis-accent);
+  outline-offset: -1px;
+}
+
+@media (hover: none) {
+  .controls button {
+    pointer-events: auto;
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -163,7 +319,7 @@
     animation: leave var(--tile-leave-time) ease-out forwards;
   }
 
-  .controls button {
+  .tile:not([data-board-tile]) .controls button {
     transition: opacity var(--tile-control-fade-time);
   }
 

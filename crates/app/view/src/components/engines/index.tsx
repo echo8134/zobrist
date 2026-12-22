@@ -1,21 +1,22 @@
 import { Cpu } from "lucide-react";
 import type { Component } from "../../component";
 import { EngineAnalysis } from "./EngineAnalysis";
-import { EnginesPage } from "./EnginesPage";
+import { EnginesPage, EngineTools } from "./EnginesPage";
 
 export const engines = {
   name: "Engines",
   beside: {
     keepAlive: true,
+    analysisTools: EngineTools,
     view: ({ game }) => (
       <EngineAnalysis game={game.id} origin={game.picture} draw={game.draw} />
     ),
     tile: {
       name: "Engine",
-      limit: 1,
+      limit: Number.POSITIVE_INFINITY,
       minimum: { width: 270, height: 124 },
       zone: "Board",
     },
   },
-  page: { icon: Cpu, view: () => <EnginesPage /> },
+  page: { icon: Cpu, view: ({ active }) => <EnginesPage active={active} /> },
 } as const satisfies Component;

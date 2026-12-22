@@ -52,10 +52,10 @@ impl From<PgnWriteConflict> for io::Error {
 
 /// Complete raw PGN games staged on disk until their destination can be published.
 pub struct PgnBatch {
-    file: File,
+    pub(crate) file: File,
     _directory: Arc<StagingDirectory>,
-    write: Arc<PendingWrite>,
-    games: Option<u64>,
+    pub(crate) write: Arc<PendingWrite>,
+    pub(crate) games: Option<u64>,
     first_start: u64,
 }
 
@@ -76,6 +76,20 @@ impl PgnBatch {
                 first_start: 0,
             })
         })
+    }
+
+    /// Stages a parsed game, including the current position of a game still in progress.
+    pub fn push_game(&mut self, game: &Game) -> io::Result<()> {
+        self.write.check()?;
+        let games = self.games.take().ok_or_else(failed_write)?;
+        if games > 0 {
+            self.file.write_all(b"\n")?;
+        }
+        let mut output = BufWriter::new(&self.file);
+        pgn::write_game(game, &mut output)?;
+        output.flush()?;
+        self.games = Some(games + 1);
+        Ok(())
     }
 
     /// Stages one finished PGN, retaining its tags, annotations and variant moves verbatim.
@@ -488,13 +502,14 @@ pub(super) fn list_changed() -> io::Error {
 // The PGN payload of the captured state begins at the current file position.
 pub(super) fn stage_without_game(
     path: &Path,
+    resolved: &Path,
     number: NonZeroU64,
     expected: &str,
     mut snapshot: File,
     output: &File,
 ) -> io::Result<()> {
     let payload = snapshot.stream_position()?;
-    let mut reader = VersionReader::new(path, &mut snapshot);
+    let mut reader = VersionReader::new(resolved, &mut snapshot);
     let mut games = 0;
     let (mut previous, mut selected, mut following) = (None, None, None);
     pgn::read_games(&mut reader, |entry| {
@@ -667,6 +682,12 @@ pub struct PgnGameRow {
     pub date: String,
     /// The `Event` tag.
     pub event: String,
+    /// The opening code from the `ECO` tag, when supplied.
+    pub eco: Option<String>,
+    /// White's rating from the `WhiteElo` tag, when supplied.
+    pub white_elo: Option<String>,
+    /// Black's rating from the `BlackElo` tag, when supplied.
+    pub black_elo: Option<String>,
 }
 
 impl PgnGameRow {
@@ -678,13 +699,14 @@ impl PgnGameRow {
     }
 
     pub(super) fn from_tags(number: u64, tags: &[Tag], result: Outcome) -> Self {
-        let tag = |name| {
-            tags.iter()
-                .find(|tag| tag.name == name)
-                .map_or("?", |tag| tag.value.as_str())
-                .replace("\r\n", " ")
-                .replace(['\r', '\n', '\t'], " ")
+        let optional = |name| {
+            tags.iter().find(|tag| tag.name == name).map(|tag| {
+                tag.value
+                    .replace("\r\n", " ")
+                    .replace(['\r', '\n', '\t'], " ")
+            })
         };
+        let tag = |name| optional(name).unwrap_or_else(|| "?".to_owned());
         Self {
             number,
             white: tag("White"),
@@ -692,6 +714,9 @@ impl PgnGameRow {
             result: result.to_string(),
             date: tag("Date"),
             event: tag("Event"),
+            eco: optional("ECO"),
+            white_elo: optional("WhiteElo"),
+            black_elo: optional("BlackElo"),
         }
     }
 }
@@ -797,7 +822,7 @@ impl Staged {
     }
 }
 
-fn failed_write() -> io::Error {
+pub(crate) fn failed_write() -> io::Error {
     io::Error::other("a previous write to this PGN file failed")
 }
 

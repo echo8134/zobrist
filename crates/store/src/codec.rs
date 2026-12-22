@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::ops::RangeInclusive;
 
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
@@ -9,7 +10,7 @@ use shakmaty::{
 };
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
 
-use crate::{PgnGameRow, read_bytes};
+use crate::{Database, PartReader, PgnGameRow, pgn_year, read_bytes};
 
 pub(super) const GAME_WIDTH: u64 = 18;
 
@@ -51,7 +52,7 @@ impl Encoder {
         let first = self.move_index;
         let annotated = match game.main_line() {
             MainLine::Empty { comments } => {
-                write_comments(annotations, comments)?;
+                write_comments(annotations, comments, false)?;
                 !comments.is_empty()
             }
             MainLine::Moves(line) => {
@@ -104,8 +105,10 @@ fn intern(
 }
 
 fn write_line(output: &mut impl Write, line: &Line, main: bool) -> io::Result<()> {
+    let mut uninterrupted = false;
     for node in line.nodes() {
-        write_comments(output, node.comments_before())?;
+        write_comments(output, node.comments_before(), uninterrupted)?;
+        uninterrupted = node.variations().is_empty();
         if main {
             output.write_all(&[MAIN_MOVE])?;
         } else {
@@ -115,7 +118,7 @@ fn write_line(output: &mut impl Write, line: &Line, main: bool) -> io::Result<()
         for symbol in node.annotation_symbols() {
             output.write_all(&[SYMBOL, symbol.0])?;
         }
-        write_comments(output, node.comments_after())?;
+        write_comments(output, node.comments_after(), false)?;
         for variation in node.variations() {
             output.write_all(&[BEGIN_VARIATION])?;
             write_line(output, variation, false)?;
@@ -125,10 +128,17 @@ fn write_line(output: &mut impl Write, line: &Line, main: bool) -> io::Result<()
     Ok(())
 }
 
-fn write_comments(output: &mut impl Write, comments: &[String]) -> io::Result<()> {
+fn write_comments(
+    output: &mut impl Write,
+    comments: &[String],
+    needs_before_marker: bool,
+) -> io::Result<()> {
     for comment in comments {
         output.write_all(&[COMMENT])?;
-        write_string(output, comment)?;
+        write_string(
+            output,
+            &zobrist_core::comment::movetext(comment, needs_before_marker),
+        )?;
     }
     Ok(())
 }
@@ -150,56 +160,360 @@ fn write_move(output: &mut impl Write, played: Move) -> io::Result<()> {
     output.write_all(&word.to_le_bytes())
 }
 
-pub(super) struct Decoder<R> {
-    games: R,
-    moves: R,
-    starts: R,
-    tags: R,
-    annotations: R,
+#[derive(Debug)]
+pub(super) struct Dictionary {
     names: Vec<Box<str>>,
     values: Vec<Box<str>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Location {
+    move_index: u64,
+    starts: u64,
+    tags: u64,
+    annotations: u64,
+}
+
+type Reader<'file> = BufReader<PartReader<'file>>;
+
+pub(super) struct Decoder<'file> {
+    games: Reader<'file>,
+    moves: Reader<'file>,
+    starts: Reader<'file>,
+    tags: Reader<'file>,
+    annotations: Reader<'file>,
+    dictionary: &'file Dictionary,
+    pending_tags: Vec<(&'file str, &'file str)>,
+    saw_annotations: bool,
     remaining: u64,
     move_index: u64,
 }
 
-impl<R: BufRead> Decoder<R> {
-    pub(super) fn new(parts: [R; 7], game_count: u64) -> io::Result<Self> {
-        let [games, moves, starts, names, values, tags, annotations] = parts;
+pub(super) struct PositionRecord {
+    pub start: Chess,
+    pub result: Outcome,
+    pub tags: Vec<Tag>,
+    pub found: Option<Occurrence>,
+}
+
+pub(super) struct Occurrence {
+    pub ply: usize,
+    pub next: Option<Move>,
+}
+
+impl<'file> Decoder<'file> {
+    pub(super) fn new(
+        database: &'file Database,
+        index: u64,
+        location: Location,
+    ) -> io::Result<Self> {
+        let dictionary = &database.indexes.dictionary;
+        let dictionary = if let Some(loaded) = dictionary.get() {
+            loaded
+        } else {
+            let loaded = Dictionary {
+                names: read_dictionary(database.reader(3, 0)?)?,
+                values: read_dictionary(database.reader(4, 0)?)?,
+            };
+            dictionary.get_or_init(|| loaded)
+        };
+        let remaining = database
+            .game_count()
+            .checked_sub(index)
+            .ok_or_else(damaged)?;
         Ok(Self {
-            games,
-            moves,
-            starts,
-            tags,
-            annotations,
-            names: read_dictionary(names)?,
-            values: read_dictionary(values)?,
-            remaining: game_count,
-            move_index: 0,
+            games: database.reader(0, index * GAME_WIDTH)?,
+            moves: database.reader(1, location.move_index.checked_mul(2).ok_or_else(damaged)?)?,
+            starts: database.reader(2, location.starts)?,
+            tags: database.reader(5, location.tags)?,
+            annotations: database.reader(6, location.annotations)?,
+            dictionary,
+            pending_tags: Vec::new(),
+            saw_annotations: false,
+            remaining,
+            move_index: location.move_index,
         })
+    }
+
+    pub(super) fn location(&self) -> Location {
+        let offset = |reader: &Reader<'_>| {
+            let part = reader.get_ref();
+            part.next - part.start - reader.buffer().len() as u64
+        };
+        Location {
+            move_index: self.move_index,
+            starts: offset(&self.starts),
+            tags: offset(&self.tags),
+            annotations: offset(&self.annotations),
+        }
+    }
+
+    pub(super) fn saw_annotations(&self) -> bool {
+        self.saw_annotations
+    }
+
+    pub(super) fn skip_row(&mut self) -> io::Result<()> {
+        self.header()?;
+        self.skip_tags()?;
+        self.remaining -= 1;
+        Ok(())
     }
 
     pub(super) fn next_row(&mut self, number: u64) -> io::Result<Option<PgnGameRow>> {
         if self.remaining == 0 {
-            if !self.games.fill_buf()?.is_empty() || !self.tags.fill_buf()?.is_empty() {
-                return Err(damaged());
-            }
+            self.check_row_end()?;
             return Ok(None);
         }
-        let (_, result, _) = read_header(&mut self.games, &mut self.move_index)?;
+        let (_, result, _) = self.header()?;
         let tags = self.read_tags()?;
         self.remaining -= 1;
         Ok(Some(PgnGameRow::from_tags(number, &tags, result)))
     }
 
+    pub(super) fn check_row_end(&mut self) -> io::Result<()> {
+        if !self.games.fill_buf()?.is_empty() || !self.tags.fill_buf()?.is_empty() {
+            return Err(damaged());
+        }
+        Ok(())
+    }
+
+    fn header(&mut self) -> io::Result<(u64, Outcome, u8)> {
+        if u64::from_le_bytes(read_bytes(&mut self.games)?) != self.move_index {
+            return Err(damaged());
+        }
+        let count = u64::from_le_bytes(read_bytes(&mut self.games)?);
+        self.move_index = self.move_index.checked_add(count).ok_or_else(damaged)?;
+        let [result, flags] = read_bytes(&mut self.games)?;
+        let result = match result {
+            0 => Outcome::Unknown,
+            1 => KnownOutcome::Decisive {
+                winner: Color::White,
+            }
+            .into(),
+            2 => KnownOutcome::Decisive {
+                winner: Color::Black,
+            }
+            .into(),
+            3 => KnownOutcome::Draw.into(),
+            _ => return Err(damaged()),
+        };
+        if flags > 3 {
+            return Err(damaged());
+        }
+        self.saw_annotations |= flags & 2 != 0;
+        Ok((count, result, flags))
+    }
+
     fn read_tags(&mut self) -> io::Result<Vec<Tag>> {
         let mut tags = Vec::new();
-        for _ in 0..u64::from_le_bytes(read_bytes(&mut self.tags)?) {
-            tags.push(Tag {
-                name: read_reference(&mut self.tags, &self.names)?,
-                value: read_reference(&mut self.tags, &self.values)?,
+        self.collect_tags(Some(&mut tags), None)?;
+        Ok(tags)
+    }
+
+    fn skip_tags(&mut self) -> io::Result<()> {
+        self.collect_tags(None, None)?;
+        Ok(())
+    }
+
+    fn read_tag(&mut self) -> io::Result<(&'file str, &'file str)> {
+        let name = read_reference(&mut self.tags, &self.dictionary.names)?;
+        let value = read_reference(&mut self.tags, &self.dictionary.values)?;
+        Ok((name, value))
+    }
+
+    fn collect_tags(
+        &mut self,
+        mut tags: Option<&mut Vec<Tag>>,
+        years: Option<&RangeInclusive<u16>>,
+    ) -> io::Result<bool> {
+        let owned = |(name, value): (&str, &str)| Tag {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        };
+        let count = u64::from_le_bytes(read_bytes(&mut self.tags)?);
+        let Some(years) = years else {
+            for _ in 0..count {
+                let tag = self.read_tag()?;
+                if let Some(output) = &mut tags {
+                    output.push(owned(tag));
+                }
+            }
+            return Ok(true);
+        };
+
+        // Date can appear last. Borrow dictionary entries until the year is known,
+        // validating every reference even when the game cannot match.
+        self.pending_tags.clear();
+        let mut in_range = None;
+        for _ in 0..count {
+            let (name, value) = self.read_tag()?;
+            if in_range.is_none() && name == "Date" {
+                in_range = Some(pgn_year(value).is_some_and(|year| years.contains(&year)));
+            }
+            if tags.is_some() && in_range != Some(false) {
+                self.pending_tags.push((name, value));
+            }
+        }
+        if in_range != Some(true) {
+            return Ok(false);
+        }
+        if let Some(output) = tags {
+            output.extend(self.pending_tags.iter().copied().map(owned));
+        }
+        Ok(true)
+    }
+
+    fn start(&mut self, flags: u8) -> io::Result<Chess> {
+        if flags & 1 == 0 {
+            Ok(Chess::new())
+        } else {
+            let mode = match read_bytes(&mut self.starts)? {
+                [0] => CastlingMode::Standard,
+                [1] => CastlingMode::Chess960,
+                _ => return Err(damaged()),
+            };
+            let fen: Fen = read_string(&mut self.starts)?
+                .parse()
+                .map_err(|_| damaged())?;
+            // These two conditions can be present in a Chess that a caller supplies.
+            fen.into_position(mode)
+                .or_else(PositionError::ignore_too_much_material)
+                .or_else(PositionError::ignore_impossible_check)
+                .map_err(|_| damaged())
+        }
+    }
+
+    pub(super) fn check_main_lines_end(&mut self) -> io::Result<()> {
+        for part in [
+            &mut self.games,
+            &mut self.moves,
+            &mut self.starts,
+            &mut self.tags,
+        ] {
+            if !part.fill_buf()?.is_empty() {
+                return Err(damaged());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn inspect_main_line(
+        &mut self,
+        mut inspect: impl FnMut(&Chess, Option<shakmaty::Move>),
+    ) -> io::Result<()> {
+        let (count, _, flags) = self.header()?;
+        let mut position = self.start(flags)?;
+        self.skip_tags()?;
+        for _ in 0..count {
+            let played = read_main_move(&mut self.moves, &position)?;
+            inspect(&position, played);
+            advance(&mut position, played)?;
+        }
+        inspect(&position, None);
+        self.remaining -= 1;
+        Ok(())
+    }
+
+    pub(super) fn next_position(
+        &mut self,
+        target: &Chess,
+        line: &mut Vec<u8>,
+        mut collect: Option<&mut crate::positions::Signature<'_>>,
+        keep_tags: bool,
+        years: Option<&RangeInclusive<u16>>,
+    ) -> io::Result<Option<PositionRecord>> {
+        if self.remaining == 0 {
+            self.check_main_lines_end()?;
+            return Ok(None);
+        }
+        let (count, result, flags) = self.header()?;
+        let mut record = PositionRecord {
+            start: self.start(flags)?,
+            result,
+            tags: Vec::new(),
+            found: None,
+        };
+        self.remaining -= 1;
+        // Keep the compact main line for identifying copies across sources.
+        let bytes = count.checked_mul(2).ok_or_else(damaged)?;
+        line.clear();
+        if self.moves.by_ref().take(bytes).read_to_end(line)? as u64 != bytes {
+            return Err(damaged());
+        }
+        let mut position = record.start.clone();
+        let mut moves = line.as_slice();
+        for ply in 0..line.len() / 2 {
+            let legal = read_main_move(&mut moves, &position)?;
+            let played = legal.map_or(Move::Null, Move::Legal);
+            if let Some(signature) = &mut collect {
+                signature.add(&position, Some(played));
+            }
+            if record.found.is_none() && position == *target {
+                record.found = Some(Occurrence {
+                    ply,
+                    next: Some(played),
+                });
+                if collect.is_none() {
+                    break;
+                }
+            }
+            advance(&mut position, legal)?;
+        }
+        if let Some(signature) = &mut collect {
+            signature.add(&position, None);
+        }
+        if record.found.is_none() && position == *target {
+            record.found = Some(Occurrence {
+                ply: line.len() / 2,
+                next: None,
             });
         }
-        Ok(tags)
+        if record.found.is_some() {
+            if !self.collect_tags(keep_tags.then_some(&mut record.tags), years)? {
+                record.found = None;
+            }
+        } else {
+            self.skip_tags()?;
+        }
+        Ok(Some(record))
+    }
+
+    pub(super) fn skip_position(&mut self) -> io::Result<()> {
+        let (count, _, flags) = self.header()?;
+        self.start(flags)?;
+        self.skip_tags()?;
+        self.skip_moves(count)?;
+        self.remaining -= 1;
+        Ok(())
+    }
+
+    fn skip_moves(&mut self, count: u64) -> io::Result<()> {
+        let bytes = count.checked_mul(2).ok_or_else(damaged)?;
+        if io::copy(&mut self.moves.by_ref().take(bytes), &mut io::sink())? != bytes {
+            return Err(damaged());
+        }
+        Ok(())
+    }
+
+    pub(super) fn skip_game(&mut self, validated_line: bool) -> io::Result<()> {
+        let (count, _, flags) = self.header()?;
+        let mut position = self.start(flags)?;
+        self.skip_tags()?;
+        if flags & 2 != 0 {
+            let mut builder = GameBuilder::new(Vec::new(), position);
+            read_annotations(&mut self.annotations, &mut self.moves, &mut builder, count)?;
+        } else if validated_line {
+            self.skip_moves(count)?;
+        } else {
+            // A valid checksum does not guarantee legal moves. Verify the prefix once
+            // without allocating a tree of nodes and comments for every game.
+            for _ in 0..count {
+                let played = read_main_move(&mut self.moves, &position)?;
+                advance(&mut position, played)?;
+            }
+        }
+        self.remaining -= 1;
+        Ok(())
     }
 
     pub(super) fn next_game(&mut self) -> io::Result<Option<Game>> {
@@ -207,8 +521,9 @@ impl<R: BufRead> Decoder<R> {
             self.check_end()?;
             return Ok(None);
         }
-        let (count, result, flags) = read_header(&mut self.games, &mut self.move_index)?;
-        let start = read_start(&mut self.starts, flags)?;
+        let (count, result, flags) = self.header()?;
+        let start = self.start(flags)?;
+
         let tags = self.read_tags()?;
         let mut builder = GameBuilder::new(tags, start);
         if flags & 2 == 0 {
@@ -241,53 +556,6 @@ impl<R: BufRead> Decoder<R> {
     }
 }
 
-pub(super) fn read_header(
-    games: &mut impl Read,
-    move_index: &mut u64,
-) -> io::Result<(u64, Outcome, u8)> {
-    if u64::from_le_bytes(read_bytes(games)?) != *move_index {
-        return Err(damaged());
-    }
-    let count = u64::from_le_bytes(read_bytes(games)?);
-    *move_index = move_index.checked_add(count).ok_or_else(damaged)?;
-    let [result, flags] = read_bytes(games)?;
-    let result = match result {
-        0 => Outcome::Unknown,
-        1 => KnownOutcome::Decisive {
-            winner: Color::White,
-        }
-        .into(),
-        2 => KnownOutcome::Decisive {
-            winner: Color::Black,
-        }
-        .into(),
-        3 => KnownOutcome::Draw.into(),
-        _ => return Err(damaged()),
-    };
-    if flags > 3 {
-        return Err(damaged());
-    }
-    Ok((count, result, flags))
-}
-
-pub(super) fn read_start(starts: &mut impl BufRead, flags: u8) -> io::Result<Chess> {
-    if flags & 1 == 0 {
-        Ok(Chess::new())
-    } else {
-        let mode = match read_bytes(starts)? {
-            [0] => CastlingMode::Standard,
-            [1] => CastlingMode::Chess960,
-            _ => return Err(damaged()),
-        };
-        let fen: Fen = read_string(starts)?.parse().map_err(|_| damaged())?;
-        // These two conditions can be present in a Chess that a caller supplies.
-        fen.into_position(mode)
-            .or_else(PositionError::ignore_too_much_material)
-            .or_else(PositionError::ignore_impossible_check)
-            .map_err(|_| damaged())
-    }
-}
-
 fn read_annotations(
     annotations: &mut impl BufRead,
     moves: &mut impl Read,
@@ -317,7 +585,7 @@ fn read_annotations(
                 builder.end_variation();
                 depth -= 1;
             }
-            [COMMENT] => builder.comment(read_string(annotations)?),
+            [COMMENT] => builder.movetext_comment(read_string(annotations)?),
             [SYMBOL] => builder
                 .annotate(AnnotationSymbol(read_bytes::<1>(annotations)?[0]))
                 .map_err(|_| damaged())?,
@@ -332,7 +600,27 @@ fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()>
         .map_err(|_| damaged())
 }
 
-pub(super) fn read_coordinates(input: &mut impl Read) -> io::Result<UciMove> {
+fn read_main_move(input: &mut impl Read, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
+    let coordinates = read_coordinates(input)?;
+    if coordinates == UciMove::Null {
+        Ok(None)
+    } else {
+        coordinates
+            .to_move(position)
+            .map(Some)
+            .map_err(|_| damaged())
+    }
+}
+
+fn advance(position: &mut Chess, played: Option<shakmaty::Move>) -> io::Result<()> {
+    match played {
+        Some(legal) => position.play_unchecked(legal),
+        None => *position = position.clone().swap_turn().map_err(|_| damaged())?,
+    }
+    Ok(())
+}
+
+fn read_coordinates(input: &mut impl Read) -> io::Result<UciMove> {
     let word = u16::from_le_bytes(read_bytes(input)?);
     Ok(if word == u16::MAX {
         UciMove::Null
@@ -361,12 +649,9 @@ fn read_dictionary(mut part: impl BufRead) -> io::Result<Vec<Box<str>>> {
     Ok(entries)
 }
 
-fn read_reference(part: &mut impl Read, dictionary: &[Box<str>]) -> io::Result<String> {
+fn read_reference<'a>(part: &mut impl Read, dictionary: &'a [Box<str>]) -> io::Result<&'a str> {
     let index = usize::try_from(u64::from_le_bytes(read_bytes(part)?)).map_err(|_| damaged())?;
-    dictionary
-        .get(index)
-        .map(ToString::to_string)
-        .ok_or_else(damaged)
+    dictionary.get(index).map(AsRef::as_ref).ok_or_else(damaged)
 }
 
 fn read_string(input: &mut impl BufRead) -> io::Result<String> {
@@ -388,4 +673,34 @@ fn read_string(input: &mut impl BufRead) -> io::Result<String> {
 
 fn damaged() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "damaged game data")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use shakmaty::Chess;
+
+    use crate::Database;
+
+    #[test]
+    fn a_rejected_year_leaves_the_row_unallocated_for_the_next_match() {
+        let database = Database::open(Path::new("tests/fixtures/clean.zobrist")).unwrap();
+        let mut decoder = database.decoder().unwrap();
+        let mut line = Vec::new();
+        let first = decoder
+            .next_position(&Chess::new(), &mut line, None, true, Some(&(2025..=2025)))
+            .unwrap()
+            .unwrap();
+        assert!(first.found.is_none());
+        assert_eq!(first.tags.capacity(), 0);
+        let second = decoder
+            .next_position(&Chess::new(), &mut line, None, true, Some(&(2024..=2024)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.found.unwrap().ply, 0);
+        assert_eq!(second.tags.len(), 7);
+        assert_eq!(second.tags[4].name, "White");
+        assert_eq!(second.tags[4].value, "Gamma");
+    }
 }

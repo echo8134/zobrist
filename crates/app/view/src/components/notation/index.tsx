@@ -1,10 +1,11 @@
 import type { Component } from "../../component";
-import { NotationFace } from "./Notation";
+import { hasDraft, NotationFace } from "./Notation";
 
 export const notation = {
   name: "Notation",
   beside: {
     view: NotationFace,
+    hasDraft,
     tile: {
       name: "Notation",
       limit: 1,

@@ -1,3 +1,40 @@
+.compact:has(+ [data-comment-tools]),
+.notationTools:has(+ [data-comment-tools]) {
+  display: none;
+}
+
+.compact {
+  position: absolute;
+  z-index: 1;
+  top: var(--tile-head-padding);
+  right: var(--tile-corner-room);
+}
+.compact > button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  width: var(--player-control-width);
+  height: var(--player-control-compact-width);
+  color: var(--icon-button-color);
+  background: var(--background-color);
+  border-radius: var(--button-corner-radius);
+  cursor: pointer;
+}
+.compact > button:hover {
+  background: var(--current-entry-background-color);
+}
+.compact > button svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+}
+.compact > div {
+  left: auto;
+  right: 0;
+  max-width: calc(100cqw - var(--tile-corner-room));
+  max-height: calc(100cqh - var(--tile-corner-room));
+  box-shadow: var(--popover-shadow);
+}
 .notationTools {
   display: flex;
   flex: none;
@@ -17,12 +54,36 @@
    narrow tile it wraps group by group. */
 @container tile (min-width: 0) {
   .notationTools {
+    --icon-button-width: var(--player-control-width);
+    --icon-button-height: var(--player-control-width);
+    gap: var(--analysis-label-gap);
     flex-wrap: wrap;
     align-content: center;
     row-gap: var(--notation-tools-gap);
     height: auto;
-    min-height: var(--notation-tools-height);
+    min-height: var(--entry-height);
     padding: var(--tile-head-padding) var(--tile-corner-room)
       var(--tile-head-padding) var(--tile-content-margin);
+  }
+}
+
+@container tile (max-width: 320px) {
+  .notationTools {
+    --icon-button-width: min(
+      var(--player-control-compact-width),
+      (
+        100cqw -
+        var(--tile-corner-room) -
+        var(--tile-content-margin) -
+        2 *
+        var(--tab-strip-gap)
+      ) /
+      7
+    );
+    --notation-tools-gap: 0px;
+    --icon-button-height: var(--player-control-compact-width);
+    gap: var(--tab-strip-gap);
+    padding-block: 0;
+    min-height: var(--player-control-width);
   }
 }

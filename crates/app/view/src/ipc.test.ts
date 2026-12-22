@@ -118,36 +118,55 @@ test("quitting waits for a new board and a save that was waiting for a field", a
   );
 });
 
-test("a close waits for an import even if Rust receives the close request first", async () => {
-  let finishImport = () => {};
-  invoke
-    .mockReturnValueOnce(
-      new Promise<void>((resolve) => {
-        finishImport = resolve;
-      }),
-    )
-    .mockResolvedValueOnce({ type: "PrepareToClose", message: null })
-    .mockResolvedValueOnce({
-      type: "PrepareToClose",
-      message: "Still importing.",
-    })
-    .mockResolvedValueOnce({ type: "PrepareToClose", message: null });
-  void ask({
-    type: "ImportDatabase",
-    source: "a.pgn",
+const study = {
+  type: "ImportLichessStudy",
+  name: "Player",
+  id: "Study123",
+  destination: "new.zobrist",
+} as const;
+
+test.each([
+  {
+    type: "EngineInventory",
+    action: { type: "Download", engine: "Stockfish", variant: "Universal" },
+  },
+  { type: "ImportDatabase", source: "a.pgn", destination: "a.zobrist" },
+  study,
+  {
+    type: "ImportChessBase",
+    source: "a.2cbh",
     destination: "a.zobrist",
-  });
-  const showWaiting = vi.fn();
-  const closing = prepareToClose(new AbortController().signal, showWaiting);
-  try {
-    await vi.waitFor(() =>
-      expect(showWaiting).toHaveBeenCalledWith("Still importing."),
-    );
-  } finally {
-    finishImport();
-    await closing;
-  }
-});
+    sample: false,
+  },
+] as const)(
+  "a close waits for $type even if Rust receives the close request first",
+  async (request) => {
+    let finishImport = () => {};
+    invoke
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishImport = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ type: "PrepareToClose", message: null })
+      .mockResolvedValueOnce({
+        type: "PrepareToClose",
+        message: "Still importing.",
+      })
+      .mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+    void ask(request);
+    const showWaiting = vi.fn();
+    const closing = prepareToClose(new AbortController().signal, showWaiting);
+    try {
+      await vi.waitFor(() =>
+        expect(showWaiting).toHaveBeenCalledWith("Still importing."),
+      );
+    } finally {
+      finishImport();
+      await closing;
+    }
+  },
+);
 
 test("closing twice abandons the task immediately and still waits for the pending board edit", async () => {
   let finishEdit = () => {};
@@ -192,20 +211,199 @@ test("closing twice abandons the task immediately and still waits for the pendin
   }
 });
 
-test("a game can be saved while the tablebase is still answering", async () => {
-  let refuse = (_reason: unknown) => {};
+test("a second close lets Rust abandon a blocked engine transfer before quitting", async () => {
+  let finish = () => {};
+  invoke
+    .mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+  const operation = ask({
+    type: "EngineInventory",
+    action: { type: "Download", engine: "Stockfish", variant: "Universal" },
+  });
+  try {
+    expect(answersOnTheirWay("quit")).toBeUndefined();
+    await prepareToClose(AbortSignal.abort(), vi.fn());
+    expect(invoke).toHaveBeenCalledWith("answer", {
+      request: { type: "PrepareToClose", abandon: true },
+    });
+  } finally {
+    finish();
+    await operation;
+  }
+});
+
+test.each(["Test", "Install", "Settings", "SaveSettings"] as const)(
+  "closing twice waits for engine %s without holding up a board checkpoint",
+  async (type) => {
+    vi.useFakeTimers();
+    let finish = () => {};
+    invoke
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+    const operation = ask({
+      type: "EngineInventory",
+      action:
+        type === "SaveSettings"
+          ? { type, path: "engine", values: { Threads: "2" } }
+          : { type, path: "engine" },
+    });
+    const second = new AbortController();
+    const closed = vi.fn();
+    const closing = prepareToClose(second.signal, vi.fn()).then(closed);
+    second.abort();
+    try {
+      await vi.runAllTimersAsync();
+      expect(answersOnTheirWay("boards")).toBeUndefined();
+      expect(closed).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      await operation;
+      await vi.runAllTimersAsync();
+      await closing;
+      vi.useRealTimers();
+    }
+    expect(closed).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([
+  { type: "LookupTablebase", game: 4, revision: 2 },
+  {
+    type: "RepertoireMoves",
+    game: 4,
+    revision: 2,
+    paths: ["/openings.zobrist"] as string[],
+  },
+  { type: "LookupExplorer", game: 4, revision: 2, source: "Online" },
+  { type: "LichessStudyAccount" },
+  { type: "ListLichessStudies", name: "Player" },
+] as const)(
+  "a game can be saved while $type is still answering",
+  async (request) => {
+    let refuse = (_reason: unknown) => {};
+    invoke.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    const lookup = ask(request);
+    expect(answersOnTheirWay(4)).toBeUndefined();
+    await finishRequests();
+    invoke.mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+    await prepareToClose(new AbortController().signal, vi.fn());
+    refuse(new Error("offline"));
+    await expect(lookup).rejects.toThrow("offline");
+  },
+);
+
+test.each(["SearchDatabasePosition", "CompareDatabasePosition"] as const)(
+  "%s does not delay a save, checkpoint or quit",
+  async (type) => {
+    let finishSearch = () => {};
+    invoke.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishSearch = resolve;
+      }),
+    );
+    const position = {
+      game: 4,
+      revision: 2,
+      page: 1,
+      san: null,
+    };
+    const answer = ask(
+      type === "SearchDatabasePosition"
+        ? { type, ...position, path: "Study.zobrist" }
+        : {
+            type,
+            ...position,
+            paths: ["Study.zobrist", "Games.zobrist"],
+            source: null,
+          },
+    );
+    expect(answersOnTheirWay(4)).toBeUndefined();
+    await finishRequests();
+    invoke.mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+    await prepareToClose(new AbortController().signal, vi.fn());
+    finishSearch();
+    await answer;
+  },
+);
+
+const importing = {
+  type: "ImportDatabase",
+  source: "held.pgn",
+  destination: "new.zobrist",
+} as const;
+const cancel = {
+  type: "CancelDatabaseImport",
+  destination: importing.destination,
+} as const;
+
+function heldImport(request: typeof importing | typeof study = importing) {
+  let finish = () => {};
   invoke.mockReturnValueOnce(
-    new Promise((_resolve, reject) => {
-      refuse = reject;
+    new Promise<void>((resolve) => {
+      finish = resolve;
     }),
   );
-  const lookup = ask({ type: "LookupTablebase", game: 4, revision: 2 });
-  expect(answersOnTheirWay(4)).toBeUndefined();
-  await finishRequests();
-  invoke.mockResolvedValueOnce({ type: "PrepareToClose", message: null });
-  await prepareToClose(new AbortController().signal, vi.fn());
-  refuse(new Error("offline"));
-  await expect(lookup).rejects.toThrow("offline");
+  const settled = vi.fn();
+  const answer = ask(request).then(
+    () => settled("published"),
+    (error: Error) => settled(error.message),
+  );
+  return { finish, settled, answer };
+}
+
+test.each([importing, study])(
+  "a confirmed cancellation of $type releases the library and quit even while input is blocked",
+  async (request) => {
+    const first = heldImport(request);
+    let next: ReturnType<typeof heldImport> | undefined;
+    try {
+      invoke.mockResolvedValueOnce({ type: cancel.type, abandoned: true });
+      await ask(cancel);
+      await vi.waitFor(() =>
+        expect(first.settled).toHaveBeenCalledWith("Import cancelled."),
+      );
+      next = heldImport();
+      first.finish();
+      await first.answer;
+      expect(next.settled).not.toHaveBeenCalled();
+      invoke.mockResolvedValueOnce({ type: cancel.type, abandoned: true });
+      await ask(cancel);
+      await vi.waitFor(() =>
+        expect(next?.settled).toHaveBeenCalledWith("Import cancelled."),
+      );
+      expect(first.settled).toHaveBeenCalledOnce();
+      invoke.mockResolvedValueOnce({ type: "PrepareToClose", message: null });
+      const closed = vi.fn();
+      void prepareToClose(new AbortController().signal, vi.fn()).then(closed);
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+    } finally {
+      first.finish();
+      next?.finish();
+      await Promise.all([first.answer, next?.answer]);
+    }
+  },
+);
+
+test("an import already publishing keeps its real answer after Cancel", async () => {
+  const importJob = heldImport();
+  invoke.mockResolvedValueOnce({ type: cancel.type, abandoned: false });
+  await ask(cancel);
+  expect(importJob.settled).not.toHaveBeenCalled();
+  importJob.finish();
+  await importJob.answer;
+  expect(importJob.settled).toHaveBeenCalledExactlyOnceWith("published");
 });
 
 test("a checkpoint waits for a game opening from a collection", async () => {
@@ -233,4 +431,66 @@ test("a checkpoint waits for a game opening from a collection", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("opening a Lichess example holds a checkpoint but never a save of its source", async () => {
+  let finish = () => {};
+  invoke.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const pending = ask({
+    type: "OpenExplorerGame",
+    game: 7,
+    revision: 0,
+    source: "Masters",
+    id: "Master01",
+  });
+  try {
+    expect(answersOnTheirWay(7)).toBeUndefined();
+    expect(answersOnTheirWay("boards")).toBeInstanceOf(Promise);
+    expect(answersOnTheirWay("quit")).toBeInstanceOf(Promise);
+  } finally {
+    finish();
+    await pending;
+    await finishRequests();
+  }
+  expect(answersOnTheirWay("boards")).toBeUndefined();
+});
+
+test("quitting waits for broadcast saves while a board checkpoint waits only for the open game", async () => {
+  let saved = () => {};
+  let opened = () => {};
+  invoke.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      saved = resolve;
+    }),
+  );
+  invoke.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      opened = resolve;
+    }),
+  );
+  void ask({
+    type: "SaveBroadcastGames",
+    snapshot: "round",
+    index: null,
+    path: "tournament.zobrist",
+  });
+  expect(answersOnTheirWay("boards")).toBeUndefined();
+  expect(answersOnTheirWay("quit")).toBeInstanceOf(Promise);
+  void ask({
+    type: "OpenBroadcastGame",
+    snapshot: "round",
+    index: 0,
+    repertoire: false,
+  });
+  expect(answersOnTheirWay("boards")).toBeInstanceOf(Promise);
+  opened();
+  await answersOnTheirWay("boards");
+  expect(answersOnTheirWay("quit")).toBeInstanceOf(Promise);
+  saved();
+  await answersOnTheirWay("quit");
+  expect(answersOnTheirWay("quit")).toBeUndefined();
 });

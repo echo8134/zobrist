@@ -1,4 +1,4 @@
-//! The linked Lichess account and its public game downloads.
+//! Zobrist sign-in, the linked Lichess account and its games and studies.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,10 +14,13 @@ use zobrist_online::{
     LichessSignIn, SignInControl, SignInOutcome, WITHDRAW_MANUALLY, revoke_grant,
 };
 
+use super::database_collection::{ImportSource, import_database};
 use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
 };
-use super::{Response, RunningWrite};
+use super::local_library::{LibraryResult, plain};
+use super::workos::{ZobristAccount, ZobristAction};
+use super::{ExplorerQuery, Response, RunningWrite, SharedGames, explorer::ExplorerTarget};
 
 /// Actions on this device's link to Lichess.
 #[derive(Deserialize, TS)]
@@ -52,15 +55,47 @@ pub enum LichessRow {
     },
 }
 
-/// Operations on the linked Lichess account and its public games.
+/// One study the connected player can copy into Files.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+pub struct LichessStudy {
+    id: String,
+    name: String,
+}
+
+/// Operations on the Zobrist session and the independent Lichess connection.
 #[derive(Deserialize, TS)]
 #[serde(tag = "type")]
 pub enum AccountRequest {
+    /// Inspect or change the Zobrist session.
+    ZobristAccount {
+        /// The player's action.
+        action: ZobristAction,
+    },
     /// Inspect or change the connection.
     LichessAccount {
         /// The player's action.
         action: LichessAction,
     },
+    /// Read the local connection for Files without affecting sign-in on User.
+    LichessStudyAccount,
+    /// Fetch the connected player's studies.
+    ListLichessStudies {
+        /// The name displayed when the player opened the list.
+        name: String,
+    },
+    /// Save a copy of every chapter in one local collection.
+    ImportLichessStudy {
+        /// The name displayed when the player selected the study.
+        name: String,
+        /// The study identifier returned in the list.
+        id: String,
+        /// A new local .zobrist path.
+        destination: PathBuf,
+    },
+    /// Look up the current position using the saved grant.
+    LookupExplorer(#[ts(as = "super::explorer::ExplorerFields")] ExplorerQuery),
+    /// Download a single example and open it at this position.
+    OpenExplorerGame(ExplorerTarget),
     /// Append public games for the saved name and keep the previous PGN.
     DownloadLichessGames {
         /// The saved name shown when the player chose Download.
@@ -72,6 +107,15 @@ pub enum AccountRequest {
         /// The local destination from the PGN picker.
         path: PathBuf,
     },
+    /// Add the new public games of the saved account to its own collection in Files.
+    ImportLichessGames {
+        /// The saved name shown when the player chose Import.
+        name: String,
+        /// First UTC date, inclusive.
+        from: String,
+        /// Last UTC date, inclusive.
+        to: String,
+    },
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -80,7 +124,7 @@ struct Accounts {
     lichess: Option<StoredGrant>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 struct StoredGrant {
     #[serde(deserialize_with = "required_text")]
     id: String,
@@ -88,6 +132,54 @@ struct StoredGrant {
     username: String,
     #[serde(deserialize_with = "required_text")]
     token: String,
+    #[serde(
+        default,
+        rename = "studyRead",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    study_read: bool,
+}
+
+const ACCOUNT_CHANGED: &str =
+    "The connected Lichess account changed. Reopen Files to see your studies.";
+
+impl StoredGrant {
+    fn for_name(directory: &Path, name: &str, changed: &'static str) -> io::Result<Self> {
+        read(&directory.join("accounts.json"))?
+            .lichess
+            .filter(|account| account.username == name)
+            .ok_or_else(|| io::Error::other(changed))
+    }
+
+    fn for_studies(directory: &Path, name: &str) -> io::Result<Self> {
+        let account = Self::for_name(directory, name, ACCOUNT_CHANGED)?;
+        if !account.study_read {
+            return Err(io::Error::other(zobrist_online::RECONNECT_STUDIES));
+        }
+        Ok(account)
+    }
+
+    fn list_studies(&self, directory: &Path) -> io::Result<Response> {
+        let studies = zobrist_online::list_studies(&self.username, &self.token)?;
+        let _lock = self.lock_if_current(directory)?;
+        Ok(Response::ListLichessStudies {
+            studies: studies
+                .into_iter()
+                .map(|study| LichessStudy {
+                    id: study.id,
+                    name: study.name,
+                })
+                .collect(),
+        })
+    }
+
+    fn lock_if_current(&self, directory: &Path) -> io::Result<std::fs::File> {
+        let lock = lock_collection(directory, "accounts.lock")?;
+        if read(&directory.join("accounts.json"))?.lichess.as_ref() != Some(self) {
+            return Err(io::Error::other(ACCOUNT_CHANGED));
+        }
+        Ok(lock)
+    }
 }
 
 fn required_text<'de, D: serde::Deserializer<'de>>(field: D) -> Result<String, D::Error> {
@@ -102,7 +194,7 @@ const DID_NOT_CONNECT: &str = "Lichess did not connect the account.";
 
 /// The single sign-in shared by all requests in this app instance.
 #[derive(Default)]
-pub struct AccountConnection(Mutex<Activity>);
+pub struct AccountConnection(Mutex<Activity>, Mutex<Option<(PathBuf, [u8; 32])>>);
 
 #[derive(Default)]
 enum Activity {
@@ -123,27 +215,65 @@ impl AccountRequest {
             .app_local_data_dir()
             .map_err(io::Error::other)?;
         match self {
+            Self::ZobristAccount { action } => {
+                let account = window.state::<ZobristAccount>();
+                let window = window.clone();
+                let row = account.apply(action, open_browser, move || {
+                    drop(window.unminimize());
+                    drop(window.set_focus());
+                })?;
+                Ok(Response::ZobristAccount { row })
+            }
             Self::LichessAccount { action } => {
                 let connection = window.state::<AccountConnection>();
                 let row = connection.apply(action, &directory, &window.config().identifier)?;
                 Ok(Response::LichessAccount { row })
             }
+            Self::LichessStudyAccount => window
+                .state::<AccountConnection>()
+                .study_account(&directory),
+            Self::ListLichessStudies { name } => {
+                StoredGrant::for_studies(&directory, &name)?.list_studies(&directory)
+            }
+            Self::ImportLichessStudy {
+                name,
+                id,
+                destination,
+            } => {
+                let account = StoredGrant::for_studies(&directory, &name)?;
+                if let Some(write) = write {
+                    write.permission().check()?;
+                }
+                let bytes = zobrist_online::download_study(&id, &account.token)?;
+                let _lock = account.lock_if_current(&directory)?;
+                import_database(&directory, ImportSource::Study(&bytes), destination, write)
+                    .map(Response::ImportLichessStudy)
+            }
+            Self::OpenExplorerGame(target) => Ok(Response::OpenExplorerGame {
+                answer: target.open(
+                    &window.state::<SharedGames>(),
+                    &directory,
+                    zobrist_online::fetch_explorer_game,
+                ),
+            }),
+            Self::LookupExplorer(query) => Ok(Response::LookupExplorer {
+                answer: query.lookup(
+                    &window.state::<SharedGames>(),
+                    &directory,
+                    zobrist_online::lookup_explorer,
+                ),
+            }),
             Self::DownloadLichessGames {
                 name,
                 from,
                 to,
                 path,
             } => {
-                if read(&directory.join("accounts.json"))?
-                    .lichess
-                    .as_ref()
-                    .map(|account| account.username.as_str())
-                    != Some(&name)
-                {
-                    return Err(io::Error::other(
-                        "The connected Lichess account changed. Reopen User to download games.",
-                    ));
-                }
+                StoredGrant::for_name(
+                    &directory,
+                    &name,
+                    "The connected Lichess account changed. Reopen User to download games.",
+                )?;
                 let file_name = path
                     .file_name()
                     .ok_or_else(|| io::Error::other("Choose a PGN file."))?;
@@ -163,11 +293,110 @@ impl AccountRequest {
                     warning,
                 })
             }
+            Self::ImportLichessGames { name, from, to } => {
+                let account = StoredGrant::for_name(
+                    &directory,
+                    &name,
+                    "The connected Lichess account changed. Open the import again.",
+                )?;
+                let standalone = RunningWrite::default();
+                super::database_collection::library::import_lichess_games(
+                    &directory,
+                    &account.id,
+                    &account.username,
+                    (&from, &to),
+                    write.unwrap_or(&standalone).permission(),
+                )
+            }
         }
     }
 }
 
 impl AccountConnection {
+    fn study_account(&self, directory: &Path) -> io::Result<Response> {
+        let activity = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other(DID_NOT_CONNECT))?;
+        let pending =
+            matches!(&*activity, Activity::Running { worker, .. } if !worker.is_finished());
+        let name = read(&directory.join("accounts.json"))?
+            .lichess
+            .map(|account| account.username);
+        Ok(Response::LichessStudyAccount { name, pending })
+    }
+
+    pub(super) fn import(
+        &self,
+        source: &Path,
+        directory: &Path,
+        confirm: bool,
+    ) -> io::Result<LibraryResult> {
+        use sha2::{Digest as _, Sha256};
+        use std::fs;
+
+        let activity = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other(DID_NOT_CONNECT))?;
+        if matches!(*activity, Activity::Running { .. }) {
+            return Err(io::Error::other(
+                "Finish or cancel the sign-in on User first.",
+            ));
+        }
+        let mut selection = self
+            .1
+            .lock()
+            .map_err(|_| io::Error::other(DID_NOT_CONNECT))?;
+        let previous = selection.take();
+        let _lock = lock_collection(directory, "accounts.lock")?;
+        let target = directory.join("accounts.json");
+        let mut record: serde_json::Map<String, serde_json::Value> = if plain(&target, false)? {
+            serde_json::from_slice(&fs::read(&target)?)
+                .map_err(|_| io::Error::other("Recover your account file first."))?
+        } else {
+            serde_json::Map::new()
+        };
+        if record.get("lichess").is_some_and(|value| !value.is_null()) {
+            return Err(io::Error::other(
+                "Your account file already contains data. Check User before importing.",
+            ));
+        }
+        let path = source.join("accounts.json");
+        let unavailable = || io::Error::other("No readable Lichess connection in this profile.");
+        if !plain(&path, false)? {
+            return Err(unavailable());
+        }
+        let bytes = fs::read(&path).map_err(|_| unavailable())?;
+        let accounts: Accounts = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+        let grant = accounts.lichess.ok_or_else(unavailable)?;
+        let version = (path, Sha256::digest(&bytes).into());
+        if !confirm {
+            *selection = Some(version);
+            return Ok(LibraryResult::Confirm {
+                name: grant.username,
+            });
+        }
+        if previous != Some(version) {
+            return Err(io::Error::other(
+                "The selection changed. Review the connection again.",
+            ));
+        }
+        // A pre-OAuth file may still carry the player's old display name.
+        if record.is_empty() {
+            publish_collection(
+                &target,
+                &Accounts {
+                    lichess: Some(grant),
+                },
+            )?;
+        } else {
+            record.insert("lichess".to_owned(), serde_json::to_value(grant)?);
+            publish_collection(&target, &record)?;
+        }
+        Ok(LibraryResult::Message { text: "Connection imported. Open User to check it. Disconnecting also revokes access for the original grant.".to_owned() })
+    }
+
     fn apply(
         &self,
         action: LichessAction,
@@ -229,6 +458,7 @@ impl AccountConnection {
                                 id: grant.id.clone(),
                                 username: grant.username.clone(),
                                 token: grant.token.clone(),
+                                study_read: grant.study_read,
                             }),
                         )
                     })
@@ -270,6 +500,12 @@ fn read(path: &Path) -> io::Result<Accounts> {
     )
 }
 
+pub(super) fn explorer_token(directory: &Path) -> io::Result<Option<String>> {
+    Ok(read(&directory.join("accounts.json"))?
+        .lichess
+        .map(|account| account.token))
+}
+
 fn save(directory: &Path, lichess: Option<StoredGrant>) -> io::Result<()> {
     let _lock = lock_collection(directory, "accounts.lock")?;
     let path = directory.join("accounts.json");
@@ -282,6 +518,58 @@ fn save(directory: &Path, lichess: Option<StoredGrant>) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn study_account_preserves_sign_in_notices_and_checks_the_same_grant() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let directory = directory.path();
+        let connection = AccountConnection::default();
+        *connection.0.lock().unwrap() = Activity::Notice("Check Lichess.".to_owned());
+        assert_eq!(
+            connection.study_account(directory)?,
+            Response::LichessStudyAccount {
+                name: None,
+                pending: false
+            }
+        );
+        assert_eq!(
+            connection.apply(LichessAction::State, directory, "fixture")?,
+            LichessRow::Refused {
+                message: "Check Lichess.".to_owned()
+            }
+        );
+        let path = directory.join("accounts.json");
+        fs::write(
+            &path,
+            br#"{"lichess":{"id":"rook","username":"Rook","token":"old"}}"#,
+        )?;
+        assert_eq!(
+            connection.study_account(directory)?,
+            Response::LichessStudyAccount {
+                name: Some("Rook".to_owned()),
+                pending: false
+            }
+        );
+        assert_eq!(
+            StoredGrant::for_studies(directory, "Rook")
+                .err()
+                .unwrap()
+                .to_string(),
+            "Open User, disconnect Lichess and reconnect to read your studies."
+        );
+        fs::write(
+            &path,
+            br#"{"lichess":{"id":"rook","username":"Rook","token":"new","studyRead":true}}"#,
+        )?;
+        assert!(StoredGrant::for_studies(directory, "Bishop").is_err());
+        let account = StoredGrant::for_studies(directory, "Rook")?;
+        fs::write(
+            &path,
+            br#"{"lichess":{"id":"rook","username":"Rook","token":"changed","studyRead":true}}"#,
+        )?;
+        assert!(account.lock_if_current(directory).is_err());
+        Ok(())
+    }
 
     #[test]
     fn an_incomplete_grant_is_damaged_and_a_failed_write_preserves_the_link() -> io::Result<()> {

@@ -9,12 +9,12 @@ const screenshots = fileURLToPath(
 );
 const { ZOBRIST_TEST_DATA: data } = process.env;
 if (!data) throw new Error("The window test needs its own data directory.");
-const directory = join(data, "io.github.echo8134.zobrist");
+const directory = join(data, "io.github.echo8134.zobrist.nightly");
 const engines = join(directory, "engines.json");
 const accounts = join(directory, "accounts.json");
 const broken = Buffer.from("{broken");
 const accountMessage = `Could not read the account list at ${accounts}. Your PGN files and online accounts are untouched. Restore the list from a backup or move it aside, then reopen User.`;
-const alert = () => browser.$('main [role="alert"]');
+const alert = () => browser.$('main:not([hidden]) [role="alert"]');
 
 async function screenshot(name: string) {
   const picture = await browser.saveScreenshot(join(screenshots, name));
@@ -25,7 +25,7 @@ async function screenshot(name: string) {
 
 describe("damaged local lists", () => {
   beforeEach(async () => {
-    await browser.$("nav").$("aria/Home").click();
+    await browser.$("nav").$("aria/Files").click();
     mkdirSync(directory, { recursive: true });
   });
 
@@ -61,12 +61,14 @@ describe("damaged local lists", () => {
     await browser.$("nav").$("aria/User").click();
     const connect = browser.$("button=Connect");
     await expect(connect).toBeEnabled();
-    await expect(browser.$("main")).not.toHaveText(
+    await expect(browser.$("main:not([hidden])")).not.toHaveText(
       expect.stringContaining("OldName"),
     );
     writeFileSync(accounts, broken);
     await connect.click();
-    await expect(browser.$("button=Cancel")).not.toExist();
+    await expect(
+      browser.$("main:not([hidden])").$("button=Cancel"),
+    ).not.toExist();
     expect(readFileSync(accounts)).toEqual(broken);
     await expect(alert()).toHaveText(accountMessage);
   });

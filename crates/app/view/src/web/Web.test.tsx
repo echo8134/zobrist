@@ -1,0 +1,309 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test, vi } from "vitest";
+import { Analyses, afterConflict, hasChanges } from "./Analyses";
+import { client } from "./api";
+import { Login, loginMessage, openSession } from "./Login";
+import { Results } from "./References";
+
+const current = { id: "cup", title: "Cup", version: 3, pgn: "1. e4 *" };
+
+test("Google sign-in is optional and its form never submits a personal code", () => {
+  const codeOnly = renderToStaticMarkup(
+    <Login google={false} error="" signIn={vi.fn()} />,
+  );
+  expect(codeOnly).toContain("Personal access code");
+  expect(codeOnly).not.toContain("/auth/google");
+  const both = renderToStaticMarkup(<Login google error="" signIn={vi.fn()} />);
+  expect(both).toMatch(
+    /<form action="\/auth\/google" method="post"><button[^>]*>Sign in with Google<\/button><\/form>/,
+  );
+  expect(both).toContain("Personal access code");
+});
+
+test("after expiry, signing in again keeps the tab with unsaved edits open", () => {
+  const page = renderToStaticMarkup(
+    <Login google recovery="google" error="Session ended." signIn={vi.fn()} />,
+  );
+  expect(page).toContain(
+    '<form rel="noopener" action="/auth/google" method="post" target="_blank">',
+  );
+  expect(page).toContain("Continue in this tab");
+  expect(page).not.toContain("Personal access code");
+});
+
+test("only the same verified account can return to a draft, even after a failed retry", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({ error: "Invalid access code" }, { status: 401 }),
+    )
+    .mockResolvedValueOnce(Response.json({ id: "other", name: "Ada" }))
+    .mockResolvedValueOnce(Response.json({ id: "owner", name: "Renamed" }));
+  const expired = vi.fn();
+  const draft = {
+    owner: "owner",
+    editor: { current, title: "Private", pgn: "1. d4 *" },
+  };
+  try {
+    await expect(openSession("invalid", expired, draft)).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(
+      openSession("different", expired, draft),
+    ).resolves.toBeUndefined();
+    const session = await openSession("same", expired, draft);
+    expect(session?.editor).toEqual({
+      current,
+      title: "Private",
+      pgn: "1. d4 *",
+    });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      "/api/me",
+      "/api/me",
+      "/api/me",
+    ]);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test("a sign-out while verifying the account blocks the pending draft recovery", async () => {
+  const request = vi.spyOn(globalThis, "fetch");
+  let reply!: (response: Response) => void;
+  request.mockReturnValueOnce(
+    new Promise((resolve) => {
+      reply = resolve;
+    }),
+  );
+  const credentials = {
+    nonce: "recovering",
+    expiresAt: Math.floor(Date.now() / 1000) + 60,
+  };
+  const tab = client(credentials, vi.fn());
+  const stop = tab.watchSession(vi.fn());
+  const expired = vi.fn();
+  const draft = {
+    owner: "owner",
+    editor: { title: "Private", pgn: "1. d4 *" },
+  };
+  try {
+    const recovery = openSession(credentials, expired, draft);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    tab.notifySignOut();
+    await vi.waitFor(() => expect(expired).toHaveBeenCalledOnce());
+    reply(Response.json({ id: "owner", name: "Ada" }));
+    await expect(recovery).rejects.toMatchObject({ status: 401 });
+  } finally {
+    stop();
+    request.mockRestore();
+  }
+});
+
+test("a late account check cannot reopen a draft after the new session expires", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1900000000000);
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ id: "owner", name: "Ada" }));
+  try {
+    const recovery = openSession(
+      { nonce: "short", expiresAt: 1900000001 },
+      vi.fn(),
+      {
+        owner: "owner",
+        editor: { title: "Private", pgn: "1. d4 *" },
+      },
+    );
+    vi.setSystemTime(1900000001000);
+    await expect(recovery).rejects.toMatchObject({ status: 401 });
+  } finally {
+    request.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test("a new analysis saved during expiry reopens as the saved version", async () => {
+  const request = vi.spyOn(globalThis, "fetch");
+  let finish!: (response: Response) => void;
+  request
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ id: "owner", name: "Ada" }))
+    .mockResolvedValueOnce(
+      Response.json({
+        id: "created",
+        version: 2,
+        title: "Edited",
+        pgn: "1. d4 *",
+      }),
+    );
+  const game = { title: "Private", pgn: "1. d4 *" };
+  const saving = client("old", vi.fn()).save(game);
+  try {
+    const recovery = openSession("fresh", vi.fn(), {
+      owner: "owner",
+      editor: { ...game, saving },
+    });
+    finish(Response.json({ ...game, id: "created", version: 1 }));
+    const session = await recovery;
+    expect(session?.editor?.current).toEqual({
+      id: "created",
+      version: 1,
+      title: "Private",
+      pgn: "1. d4 *",
+    });
+    expect(hasChanges(session?.editor)).toBe(false);
+    await session?.api.save(
+      { ...game, title: "Edited" },
+      session.editor?.current,
+    );
+    expect(
+      request.mock.calls.map(([url, options]) => [url, options?.method]),
+    ).toEqual([
+      ["/api/analyses", "POST"],
+      ["/api/me", undefined],
+      ["/api/analyses/created", "PUT"],
+    ]);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test("an active session offers a deliberate return instead of another sign-in", () => {
+  const page = renderToStaticMarkup(
+    <Login google resume error="" signIn={vi.fn()} />,
+  );
+  expect(page).toContain("Continue existing session");
+  expect(page).not.toContain("/auth/google");
+  expect(page).not.toContain("Personal access code");
+});
+
+test.each([
+  ["cancelled", "Google sign-in was cancelled."],
+  ["denied", "Google sign-in was denied."],
+  ["failed", "Google sign-in failed. Try again."],
+  ["untrusted text", "Google sign-in failed. Try again."],
+])("the login page shows only a fixed message for %s", (result, expected) => {
+  const page = renderToStaticMarkup(
+    <Login google error={loginMessage(result)} signIn={vi.fn()} />,
+  );
+  expect(page).toContain(`role="alert">${expected}</p>`);
+  expect(page).not.toContain("untrusted text");
+});
+
+test("a game copy or a change to either field needs protection until saved", () => {
+  expect(hasChanges()).toBe(false);
+  expect(hasChanges({ title: "Cup", pgn: "1. e4 *" })).toBe(true);
+  expect(hasChanges({ current, title: "Cup", pgn: "1. e4 *" })).toBe(false);
+  expect(hasChanges({ current, title: "Open", pgn: "1. e4 *" })).toBe(true);
+  expect(hasChanges({ current, title: "Cup", pgn: "1. d4 *" })).toBe(true);
+});
+
+test("a conflict keeps the draft on screen without offering another stale update", () => {
+  const view = renderToStaticMarkup(
+    <Analyses
+      api={client("test-code", vi.fn())}
+      editor={afterConflict({ current, title: "New title", pgn: "1. d4 *" })}
+      edit={vi.fn()}
+    />,
+  );
+  expect(view).toContain('value="New title"');
+  expect(view).toContain("1. d4 *");
+  expect(view).not.toContain("1. e4 *");
+  expect(view).toContain("Save a copy");
+  expect(view).toContain("Reload latest");
+  expect(view).not.toContain("Save analysis");
+});
+
+test("a short last page shows its original game and only pages back", () => {
+  const view = renderToStaticMarkup(
+    <Results
+      matches={{
+        fen: "8/8/8/4k3/8/6K1/8/8 w - - 0 42",
+        moves: [],
+        games: [
+          {
+            number: 537,
+            white: "Ada",
+            black: "Ben",
+            result: "1/2-1/2",
+            event: "Cup",
+            year: null,
+            ply: 82,
+          },
+        ],
+        total: 101,
+      }}
+      page={2}
+      goTo={vi.fn()}
+      opening={false}
+      open={vi.fn()}
+      play={vi.fn()}
+    />,
+  );
+  expect(view).toContain("All matching games end here.");
+  expect(view).toContain("2 / 2");
+  expect(view).toContain("#537 · Ada vs Ben · Cup");
+  expect(view).toMatch(/aria-label="Next page"[^>]*disabled/);
+  expect(view).not.toMatch(/aria-label="Previous page"[^>]*disabled/);
+});
+
+test("when a restore conflicts, Save a copy keeps the requested version unless it would lose unsaved edits", () => {
+  const base = { id: "cup", version: 2, title: "Latest", pgn: "1. d4 *" };
+  const previous = { id: "cup", version: 1, title: "Original", pgn: "1. e4 *" };
+  const clean = afterConflict(
+    { current: base, title: "Latest", pgn: "1. d4 *" },
+    previous,
+  );
+  expect(clean.title).toBe("Original");
+  expect(clean.pgn).toBe("1. e4 *");
+  expect(clean.conflict).toContain("Version 1");
+  expect(hasChanges(clean)).toBe(true);
+  const dirty = afterConflict(
+    { current: base, title: "My edits", pgn: "1. Nf3 *" },
+    previous,
+  );
+  expect(dirty.title).toBe("My edits");
+  expect(dirty.pgn).toBe("1. Nf3 *");
+  expect(dirty.conflict).toContain("unsaved edits");
+  expect(hasChanges(dirty)).toBe(true);
+});
+
+test("continuations keep the exact outcomes and share of all matches while opening a game", () => {
+  const view = renderToStaticMarkup(
+    <Results
+      matches={{
+        fen: "8/8/8/4k3/8/6K1/5P2/8 w - - 0 42",
+        moves: [
+          {
+            san: "Kf3",
+            fen: "8/8/8/4k3/8/5K2/5P2/8 b - - 1 42",
+            games: 1_500_000,
+            white: 0,
+            draws: 1_499_999,
+            black: 0,
+          },
+        ],
+        games: [],
+        total: 2_000_000,
+      }}
+      page={1}
+      goTo={vi.fn()}
+      opening
+      open={vi.fn()}
+      play={vi.fn()}
+    />,
+  );
+  expect(view).toContain("1 move");
+  expect(view).toMatch(/aria-label="Play Kf3"[^>]*disabled/);
+  expect(view).toContain(
+    "1500000 games, 0 white wins, 1499999 draws, 0 black wins",
+  );
+  expect(view).toContain('title="1,499,999"');
+  expect(view).toContain("1.5M");
+  expect(view).toContain("width:75%");
+  expect(view).not.toContain("Games after");
+});

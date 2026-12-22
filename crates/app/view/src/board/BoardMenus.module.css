@@ -2,8 +2,11 @@
   grid-column: 1 / -1;
   z-index: 1;
   display: flex;
+  flex: none;
+  min-width: 0;
   align-items: center;
-  height: var(--notation-tools-height);
+  min-height: var(--notation-tools-height);
+  flex-wrap: wrap;
   padding: 0 var(--notation-tools-padding);
   border-bottom: 1px solid var(--notation-tools-line-color);
 }
@@ -28,12 +31,22 @@
 }
 
 .copied {
-  margin-left: auto;
+  flex: 1 0 auto;
+  text-align: right;
   color: var(--file-line-color);
 }
 
-.layout {
-  margin: 0 var(--tile-status-gap);
-  color: var(--tile-name-color);
-  white-space: nowrap;
+@container workspace (max-width: 720px) {
+  .title {
+    padding-inline: var(--position-button-gap);
+  }
+}
+
+@container workspace (max-width: 570px) {
+  .row {
+    padding-inline: var(--tab-strip-gap);
+  }
+  .title {
+    padding-inline: var(--tab-strip-gap);
+  }
 }

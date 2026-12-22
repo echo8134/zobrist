@@ -62,6 +62,12 @@ impl From<LineCount> for u8 {
 pub struct Snapshot {
     /// The position that owns these lines.
     pub revision: usize,
+    /// The UCI name, or the executable name until the engine identifies itself.
+    pub name: String,
+    /// Most recent search depth in plies for this search.
+    pub depth: Option<u32>,
+    /// Most recent speed reported for this search.
+    pub nodes_per_second: Option<u64>,
     /// Line count after applying the program's limit.
     pub line_count: LineCount,
     /// Largest line count available for this engine.
@@ -79,9 +85,17 @@ struct Search {
 struct Analysis {
     // Two changes can return to the same position and count before the worker wakes.
     search_number: usize,
+    name: String,
     desired: Option<Search>,
     maximum_lines: LineCount,
-    lines: Result<BTreeMap<usize, Line>, String>,
+    report: Result<Report, String>,
+}
+
+#[derive(Default)]
+struct Report {
+    depth: Option<u32>,
+    nodes_per_second: Option<u64>,
+    lines: BTreeMap<usize, Line>,
 }
 
 impl Analysis {
@@ -91,16 +105,21 @@ impl Analysis {
             .map(|search| (search.revision, search.line_count.min(self.maximum_lines)))
     }
 
-    fn new(revision: usize, position: Position, line_count: LineCount) -> Self {
+    fn new(path: &Path, revision: usize, position: Position, line_count: LineCount) -> Self {
         Self {
             search_number: 0,
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             desired: Some(Search {
                 revision,
                 position,
                 line_count,
             }),
             maximum_lines: LineCount(5),
-            lines: Ok(BTreeMap::new()),
+            report: Ok(Report::default()),
         }
     }
 }
@@ -111,23 +130,24 @@ enum Event {
     Disconnected,
 }
 
-/// One child process, from its UCI handshake until it is reaped.
-pub struct Engine {
-    analysis: Arc<Mutex<Analysis>>,
+struct Program {
+    child: Child,
     events: SyncSender<Event>,
-    worker: Option<JoinHandle<()>>,
+    receive: Receiver<Event>,
+    write: Sender<String>,
 }
 
-impl Engine {
-    /// Start an executable directly and begin the handshake in the background.
-    /// `position` is a complete UCI position command from the editor.
-    pub fn start(
-        path: &Path,
-        revision: usize,
-        position: Position,
-        line_count: LineCount,
-    ) -> io::Result<Self> {
-        let mut child = Command::new(path)
+impl Program {
+    fn launch(path: &Path) -> io::Result<Self> {
+        let mut command = Command::new(path);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -136,7 +156,6 @@ impl Engine {
             reap(&mut child);
             return Err(io::Error::other("Could not open the engine pipes."));
         };
-        let analysis = Arc::new(Mutex::new(Analysis::new(revision, position, line_count)));
         let (events, receive) = mpsc::sync_channel(16);
         let reader = events.clone();
         thread::spawn(move || {
@@ -166,13 +185,162 @@ impl Engine {
                 }
             }
         });
+        Ok(Self {
+            child,
+            events,
+            receive,
+            write,
+        })
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        drop(self.write.send("quit".to_owned()));
+        reap(&mut self.child);
+    }
+}
+
+/// The identity fields a program supplied during the UCI handshake.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Identity {
+    /// The program name and version, when reported.
+    pub name: Option<String>,
+    /// The author or team, when reported.
+    pub author: Option<String>,
+}
+
+/// One setting declared by a UCI program during identification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineOption {
+    /// The program's spelling of the option name.
+    pub name: String,
+    /// The UCI control type.
+    pub kind: String,
+    /// The declared default, with an empty string for a button or an empty field.
+    pub initial: String,
+    /// Smallest permitted integer, for a spin control.
+    pub min: Option<i32>,
+    /// Largest permitted integer, for a spin control.
+    pub max: Option<i32>,
+    /// Permitted values of a combo control.
+    pub choices: Vec<String>,
+    /// Why the option cannot be set in the settings editor.
+    pub managed: Option<String>,
+}
+
+/// Check a local program's UCI handshake and readiness, then exit without a search.
+pub fn test_engine(path: &Path) -> io::Result<Identity> {
+    handshake(path, |_| {})
+}
+
+/// Read a program's advertised controls without setting any options or starting a search.
+pub fn engine_options(path: &Path) -> io::Result<Vec<EngineOption>> {
+    let mut options = Options::default();
+    handshake(path, |line| options.observe(line))?;
+    Ok(options.into_list())
+}
+
+fn handshake(path: &Path, mut observe: impl FnMut(&str)) -> io::Result<Identity> {
+    let program = Program::launch(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "Could not start the engine. Check that the build works on this computer. {error}"
+            ),
+        )
+    })?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let timeout = || {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "The program did not answer the UCI check in time.",
+        )
+    };
+    let disconnected = || io::Error::other("The program closed before it completed the UCI check.");
+    let send = |command: &str| {
+        program
+            .write
+            .send(command.to_owned())
+            .map_err(|_| disconnected())
+    };
+    let mut identity = Identity::default();
+    let mut identified = false;
+    send("uci")?;
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(timeout)?;
+        let Event::Output(line) = program
+            .receive
+            .recv_timeout(remaining)
+            .map_err(|_| timeout())?
+        else {
+            return Err(disconnected());
+        };
+        match (identified, line.trim()) {
+            (false, "uciok") => {
+                identified = true;
+                send("isready")?;
+            }
+            (true, "readyok") => return Ok(identity),
+            (false, _) => match identification(&line) {
+                Some(("name", value)) => identity.name = Some(value),
+                Some(("author", value)) => identity.author = Some(value),
+                _ => observe(&line),
+            },
+            (true, _) => {}
+        }
+    }
+}
+
+fn identification(line: &str) -> Option<(&str, String)> {
+    let mut words = line.split_ascii_whitespace();
+    if words.next()? != "id" {
+        return None;
+    }
+    let key = words.next()?;
+    let text = words.collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some((key, text))
+}
+
+/// One child process, from its UCI handshake until it is reaped.
+pub struct Engine {
+    analysis: Arc<Mutex<Analysis>>,
+    events: SyncSender<Event>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    /// Start an executable directly and begin the handshake in the background.
+    /// `position` is a complete UCI position command from the editor.
+    pub fn start(
+        path: &Path,
+        revision: usize,
+        position: Position,
+        line_count: LineCount,
+    ) -> io::Result<Self> {
+        Self::start_with_options(path, revision, position, line_count, BTreeMap::new())
+    }
+
+    /// Start analysis with overrides that still match this program's current UCI options.
+    pub fn start_with_options(
+        path: &Path,
+        revision: usize,
+        position: Position,
+        line_count: LineCount,
+        values: BTreeMap<String, String>,
+    ) -> io::Result<Self> {
+        let program = Program::launch(path)?;
+        let events = program.events.clone();
+        let analysis = Arc::new(Mutex::new(Analysis::new(
+            path, revision, position, line_count,
+        )));
         let shared = Arc::clone(&analysis);
         let worker = thread::spawn(move || {
-            if let Err(message) = run(&shared, &receive, &write) {
-                lock(&shared).lines = Err(message.to_owned());
+            if let Err(message) = run(&shared, &program.receive, &program.write, &values) {
+                lock(&shared).report = Err(message.to_owned());
             }
-            drop(write.send("quit".to_owned()));
-            reap(&mut child);
         });
         Ok(Self {
             analysis,
@@ -196,8 +364,8 @@ impl Engine {
             position,
             line_count,
         });
-        if let Ok(lines) = &mut analysis.lines {
-            lines.clear();
+        if let Ok(report) = &mut analysis.report {
+            *report = Report::default();
         }
         drop(self.events.try_send(Event::SearchChanged));
     }
@@ -206,17 +374,15 @@ impl Engine {
     pub fn snapshot(&self) -> Result<Snapshot, String> {
         let analysis = lock(&self.analysis);
         let (revision, line_count) = analysis.target().ok_or("Engine stopped.")?;
+        let report = analysis.report.as_ref().map_err(Clone::clone)?;
         Ok(Snapshot {
             revision,
+            name: analysis.name.clone(),
+            depth: report.depth,
+            nodes_per_second: report.nodes_per_second,
             line_count,
             maximum_lines: analysis.maximum_lines,
-            lines: analysis
-                .lines
-                .as_ref()
-                .map_err(Clone::clone)?
-                .values()
-                .cloned()
-                .collect(),
+            lines: report.lines.values().cloned().collect(),
         })
     }
 }
@@ -263,6 +429,7 @@ fn run(
     analysis: &Mutex<Analysis>,
     receive: &Receiver<Event>,
     write: &Sender<String>,
+    values: &BTreeMap<String, String>,
 ) -> Result<(), &'static str> {
     const DISCONNECTED: &str = "The engine disconnected.";
     const TIMED_OUT: &str = "The engine did not answer in time.";
@@ -273,6 +440,7 @@ fn run(
     let mut maximum_lines = LineCount(1);
     let mut line_count = LineCount(1);
     let mut supports_chess960 = false;
+    let mut options = Options::default();
     let mut chess960 = false;
     send("uci")?;
     loop {
@@ -331,31 +499,32 @@ fn run(
             Event::SearchChanged => continue,
             Event::Disconnected => return Err(DISCONNECTED),
         };
-        let line = line.trim();
-        match (phase, line.split_ascii_whitespace().next()) {
+        let mut words = line.split_ascii_whitespace().peekable();
+        match (phase, words.next()) {
+            (Phase::Identify, Some("id")) => {
+                if let Some(("name", name)) = identification(&line) {
+                    lock(analysis).name = name;
+                }
+            }
             (Phase::Identify, Some("uciok")) => {
+                (maximum_lines, supports_chess960) = options.board_controls();
+                for command in options.commands(values) {
+                    send(&command)?;
+                }
                 lock(analysis).maximum_lines = maximum_lines;
                 phase = Phase::Configure;
             }
-            (Phase::Identify, Some("option")) => {
-                if let Some(maximum) = multipv_maximum(line) {
-                    maximum_lines = maximum;
-                } else if option_values(line, "UCI_Chess960", "check").is_some() {
-                    supports_chess960 = true;
-                }
-            }
+            (Phase::Identify, _) => options.observe(&line),
             (Phase::Ready, Some("readyok")) | (Phase::Stop, Some("bestmove")) => {
                 phase = Phase::Start;
             }
             (Phase::Search(number), Some("bestmove")) => phase = Phase::Finished(number),
             (Phase::Search(number), Some("info")) => {
-                if let Some((rank, line)) = principal_variation(line, usize::from(line_count.0)) {
-                    let mut analysis = lock(analysis);
-                    if analysis.search_number == number
-                        && let Ok(lines) = &mut analysis.lines
-                    {
-                        lines.insert(rank, line);
-                    }
+                let mut analysis = lock(analysis);
+                if analysis.search_number == number
+                    && let Ok(report) = &mut analysis.report
+                {
+                    report.update(words, usize::from(line_count.0));
                 }
             }
             _ => {}
@@ -363,71 +532,322 @@ fn run(
     }
 }
 
-fn option_values<'line>(
-    line: &'line str,
-    name: &str,
-    kind: &str,
-) -> Option<std::str::SplitAsciiWhitespace<'line>> {
-    let mut words = line.split_ascii_whitespace();
-    for field in ["option", "name", name, "type", kind] {
-        if !words.next()?.eq_ignore_ascii_case(field) {
+#[derive(Default)]
+struct Options(BTreeMap<String, EngineOption>);
+
+impl Options {
+    fn observe(&mut self, line: &str) {
+        if let Some(option) = EngineOption::parse(line) {
+            self.0
+                .entry(option.name.to_ascii_lowercase())
+                .and_modify(|previous| {
+                    previous.managed = Some("The engine declared this name more than once.".into());
+                })
+                .or_insert(option);
+        }
+    }
+
+    fn into_list(self) -> Vec<EngineOption> {
+        let mut options = self.0.into_values().collect::<Vec<_>>();
+        options.sort_by_key(|option| match option.name.to_ascii_lowercase().as_str() {
+            "threads" => 0,
+            "hash" => 1,
+            _ => 2,
+        });
+        options
+    }
+
+    fn board_controls(&self) -> (LineCount, bool) {
+        let maximum = self
+            .0
+            .get("multipv")
+            .filter(|option| option.min.is_some_and(|minimum| minimum <= 1))
+            .and_then(|option| option.max)
+            .unwrap_or(1)
+            .clamp(1, 5);
+        let supports_chess960 = self
+            .0
+            .get("uci_chess960")
+            .is_some_and(|option| option.kind == "check");
+        (
+            LineCount(u8::try_from(maximum).unwrap_or(1)),
+            supports_chess960,
+        )
+    }
+
+    fn commands(&self, values: &BTreeMap<String, String>) -> Vec<String> {
+        // An upgrade can drop a setting or narrow its range. Keep independent valid overrides.
+        let mut commands = Vec::new();
+        for (name, value) in values {
+            if let Some(option) = self.0.get(&name.to_ascii_lowercase())
+                && option.accepts(value)
+                && value != &option.initial
+                && unique_name(values, name)
+            {
+                let value = if value.is_empty() { "<empty>" } else { value };
+                commands.push(format!("setoption name {} value {value}", option.name));
+            }
+        }
+        commands
+    }
+}
+
+fn unique_name(values: &BTreeMap<String, String>, name: &str) -> bool {
+    values
+        .keys()
+        .filter(|key| key.eq_ignore_ascii_case(name))
+        .nth(1)
+        .is_none()
+}
+
+/// Reject a settings edit if any name is ambiguous, unsupported, managed or out of range.
+pub fn validate_options(
+    options: &[EngineOption],
+    values: &BTreeMap<String, String>,
+) -> io::Result<()> {
+    for (name, value) in values {
+        let mut matching = options
+            .iter()
+            .filter(|option| option.name.eq_ignore_ascii_case(name));
+        let Some(option) = matching.next() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The engine does not offer this setting.",
+            ));
+        };
+        if !unique_name(values, name) || matching.next().is_some() || !option.accepts(value) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Invalid setting for {}.", option.name),
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl EngineOption {
+    /// Whether this value can be sent in a single UCI command for this control.
+    #[must_use]
+    pub fn accepts(&self, value: &str) -> bool {
+        if self.managed.is_some()
+            || value.chars().any(char::is_control)
+            || value.trim() != value
+            || self.name.len() + value.len() + "setoption name  value \n".len() > 64 * 1024
+        {
+            return false;
+        }
+        match self.kind.as_str() {
+            "spin" => matches!((self.min, self.max, value.parse::<i32>()),
+                (Some(min), Some(max), Ok(number)) if (min..=max).contains(&number)),
+            "check" => matches!(value, "true" | "false"),
+            "combo" => self.choices.iter().any(|choice| choice == value),
+            "string" => {
+                !value.contains("://") && !value.starts_with("//") && !value.starts_with("\\\\")
+            }
+            _ => false,
+        }
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line
+            .chars()
+            .any(|character| character.is_control() && character != '\t')
+        {
             return None;
         }
+        let words = line.split_ascii_whitespace().collect::<Vec<_>>();
+        let [option, name, rest @ ..] = words.as_slice() else {
+            return None;
+        };
+        if !option.eq_ignore_ascii_case("option") || !name.eq_ignore_ascii_case("name") {
+            return None;
+        }
+        let marker = rest.windows(2).position(|pair| {
+            pair[0].eq_ignore_ascii_case("type")
+                && ["spin", "check", "string", "combo", "button"]
+                    .iter()
+                    .any(|kind| pair[1].eq_ignore_ascii_case(kind))
+        })?;
+        let (name, fields) = rest.split_at(marker);
+        if name.is_empty() || name.iter().any(|word| word.eq_ignore_ascii_case("value")) {
+            return None;
+        }
+        let [_, kind, fields @ ..] = fields else {
+            return None;
+        };
+        let mut option = Self {
+            name: name.join(" "),
+            kind: kind.to_ascii_lowercase(),
+            initial: String::new(),
+            min: None,
+            max: None,
+            choices: Vec::new(),
+            managed: None,
+        };
+        match option.kind.as_str() {
+            "spin" => {
+                let mut initial = None;
+                for pair in fields.chunks(2) {
+                    let [key, number] = pair else { return None };
+                    let field = match key.to_ascii_lowercase().as_str() {
+                        "default" => &mut initial,
+                        "min" => &mut option.min,
+                        "max" => &mut option.max,
+                        _ => return None,
+                    };
+                    if field.replace(number.parse::<i32>().ok()?).is_some() {
+                        return None;
+                    }
+                }
+                let initial = initial?;
+                if !(option.min?..=option.max?).contains(&initial) {
+                    return None;
+                }
+                option.initial = initial.to_string();
+            }
+            "check" | "string" | "combo" => {
+                let [default, rest @ ..] = fields else {
+                    return None;
+                };
+                if !default.eq_ignore_ascii_case("default") {
+                    return None;
+                }
+                let mut groups =
+                    rest.split(|word| option.kind == "combo" && word.eq_ignore_ascii_case("var"));
+                option.initial = groups.next()?.join(" ");
+                if option.kind == "check" {
+                    option.initial.make_ascii_lowercase();
+                }
+                if option.kind == "combo" {
+                    option.choices = groups.map(|group| group.join(" ")).collect();
+                    if option.choices.iter().any(String::is_empty) {
+                        return None;
+                    }
+                }
+                if option.kind == "string" && option.initial == "<empty>" {
+                    option.initial.clear();
+                }
+                if option.kind != "string" && !option.accepts(&option.initial) {
+                    return None;
+                }
+            }
+            "button" if fields.is_empty() => {}
+            _ => return None,
+        }
+        option.managed = option.managed_reason().map(str::to_owned);
+        Some(option)
     }
-    Some(words)
+
+    fn managed_reason(&self) -> Option<&'static str> {
+        let normalize = |text: &str| text.to_ascii_lowercase().replace([' ', '_', '-'], "");
+        let name = normalize(&self.name);
+        let mentions = |terms: &[&str]| {
+            let matches = |label: &str| terms.iter().any(|term| label.contains(term));
+            matches(&name)
+                || self
+                    .choices
+                    .iter()
+                    .any(|choice| matches(&normalize(choice)))
+        };
+        if self.kind == "button" {
+            return Some("One-time actions cannot be saved.");
+        }
+        if name == "multipv" {
+            return Some("Choose the number of lines in the analysis pane.");
+        }
+        if name == "ponder" {
+            return Some("Pondering is disabled during board analysis.");
+        }
+        if self.kind == "string" && name == "numapolicy" {
+            return Some("Uses the engine's default NUMA policy.");
+        }
+        if mentions(&["variant", "chess960", "fischerandom", "fischerrandom"]) {
+            return Some("The board determines the game rules.");
+        }
+        if name.starts_with("uci")
+            && !matches!(name.as_str(), "ucilimitstrength" | "ucielo" | "ucishowwdl")
+        {
+            return Some("The app manages this UCI setting.");
+        }
+        if mentions(&[
+            "online",
+            "remote",
+            "cloud",
+            "server",
+            "network",
+            "http",
+            "internet",
+            "proxy",
+            "url",
+            "download",
+            "endpoint",
+            "webservice",
+        ]) {
+            return Some("Network services are unavailable during local analysis.");
+        }
+        None
+    }
 }
 
-fn multipv_maximum(option: &str) -> Option<LineCount> {
-    let mut words = option_values(option, "MultiPV", "spin")?;
-    let mut minimum = 1;
-    let mut maximum = 1;
-    while let (Some(field), Some(value)) = (words.next(), words.next()) {
-        match field {
-            "min" => minimum = value.parse().unwrap_or(usize::MAX),
-            "max" => maximum = value.parse().unwrap_or(0),
-            _ => {}
+impl Report {
+    fn update<'a>(
+        &mut self,
+        mut words: std::iter::Peekable<impl Iterator<Item = &'a str>>,
+        line_count: usize,
+    ) {
+        let mut score = None;
+        let mut rank = 1;
+        let mut bound = false;
+        while let Some(field) = words.next() {
+            match field {
+                "depth" => {
+                    if let Some(depth) = words.peek().and_then(|value| value.parse().ok()) {
+                        self.depth = Some(depth);
+                    }
+                }
+                "nps" => {
+                    if let Some(speed) = words.peek().and_then(|value| value.parse().ok()) {
+                        self.nodes_per_second = Some(speed);
+                    }
+                }
+                "score" => {
+                    let kind = words.next();
+                    let value = words.next().and_then(|value| value.parse().ok());
+                    score = match kind {
+                        Some("cp") => value.map(Score::Centipawns),
+                        Some("mate") => value.map(Score::Mate),
+                        _ => None,
+                    };
+                }
+                "multipv" => {
+                    rank = words
+                        .next()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0);
+                }
+                "lowerbound" | "upperbound" => bound = true,
+                "string" => break,
+                "pv" => {
+                    if let Some(score) = score
+                        && !bound
+                        && (1..=line_count).contains(&rank)
+                        && words.peek().is_some()
+                    {
+                        self.lines.insert(
+                            rank,
+                            Line {
+                                score,
+                                moves: words.map(str::to_owned).collect(),
+                            },
+                        );
+                    }
+                    break;
+                }
+                _ => {}
+            }
         }
     }
-    if minimum > 1 {
-        return None;
-    }
-    Some(LineCount(u8::try_from(maximum.clamp(1, 5)).ok()?))
-}
-
-fn principal_variation(info: &str, line_count: usize) -> Option<(usize, Line)> {
-    let mut words = info.split_ascii_whitespace();
-    if words.next()? != "info" {
-        return None;
-    }
-    let mut score = None;
-    let mut rank = 1;
-    while let Some(field) = words.next() {
-        match field {
-            "score" => {
-                let kind = words.next()?;
-                let value = words.next()?.parse().ok()?;
-                score = Some(match kind {
-                    "cp" => Score::Centipawns(value),
-                    "mate" => Score::Mate(value),
-                    _ => return None,
-                });
-            }
-            "multipv" => rank = words.next()?.parse().ok()?,
-            "pv" if (1..=line_count).contains(&rank) => {
-                let moves: Vec<_> = words.map(str::to_owned).collect();
-                return (!moves.is_empty()).then_some((
-                    rank,
-                    Line {
-                        score: score?,
-                        moves,
-                    },
-                ));
-            }
-            "lowerbound" | "upperbound" | "string" | "pv" => return None,
-            _ => {}
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -437,6 +857,7 @@ mod tests {
     #[test]
     fn searches_for_three_lines_and_collects_them_in_rank_order() {
         let analysis = Mutex::new(Analysis::new(
+            Path::new("five-lines"),
             1,
             Position {
                 command: "position startpos".into(),
@@ -447,18 +868,21 @@ mod tests {
         let (events, receive) = mpsc::channel();
         let (write, commands) = mpsc::channel();
         for answer in [
+            "id name Engine A",
             "option name MultiPV type spin default 1 min 1 max 12",
             "uciok",
             "readyok",
-            "info multipv 3 score cp 10 pv g1f3",
-            "info multipv 1 score cp 30 pv e2e4",
+            "info depth 30 seldepth 49 multipv 3 score cp 10 pv g1f3",
+            "info multipv 1 score cp 30 nodes 100000000 nps 7555000 time 13236 pv e2e4",
             "info multipv 2 score cp 20 pv d2d4",
+            "info string ignore depth 1 nps 1",
+            "info depth -1 nps NaN",
         ] {
             events.send(Event::Output(answer.into())).unwrap();
         }
         events.send(Event::Disconnected).unwrap();
         assert_eq!(
-            run(&analysis, &receive, &write),
+            run(&analysis, &receive, &write, &BTreeMap::new()),
             Err("The engine disconnected.")
         );
         assert_eq!(
@@ -472,13 +896,11 @@ mod tests {
             ]
         );
         let analysis = lock(&analysis);
-        let moves: Vec<_> = analysis
-            .lines
-            .as_ref()
-            .unwrap()
-            .values()
-            .flat_map(|line| &line.moves)
-            .collect();
+        assert_eq!(analysis.name, "Engine A");
+        let report = analysis.report.as_ref().unwrap();
+        assert_eq!(report.depth, Some(30));
+        assert_eq!(report.nodes_per_second, Some(7_555_000));
+        let moves: Vec<_> = report.lines.values().flat_map(|line| &line.moves).collect();
         assert_eq!(moves, ["e2e4", "d2d4", "g1f3"]);
     }
 
@@ -488,11 +910,17 @@ mod tests {
             command: "position startpos".into(),
             chess960: false,
         };
-        let analysis = Arc::new(Mutex::new(Analysis::new(1, position.clone(), LineCount(2))));
+        let analysis = Arc::new(Mutex::new(Analysis::new(
+            Path::new("local"),
+            1,
+            position.clone(),
+            LineCount(2),
+        )));
         let (events, receive) = mpsc::sync_channel(16);
         let (write, commands) = mpsc::channel();
         let shared = Arc::clone(&analysis);
-        let worker = thread::spawn(move || run(&shared, &receive, &write).unwrap());
+        let worker =
+            thread::spawn(move || run(&shared, &receive, &write, &BTreeMap::new()).unwrap());
         let mut engine = Engine {
             analysis,
             events: events.clone(),
@@ -508,16 +936,49 @@ mod tests {
         }
         while next() != "go infinite" {}
 
+        let snapshot = engine.snapshot().unwrap();
+        assert_eq!(snapshot.name, "local");
+        assert_eq!(snapshot.depth, None);
+        assert_eq!(snapshot.nodes_per_second, None);
+        events
+            .send(Event::Output("info depth 30 nps 7555000".into()))
+            .unwrap();
+        events
+            .send(Event::Output("info score cp 17 pv e2e4".into()))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.snapshot().unwrap().lines.is_empty() {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let snapshot = engine.snapshot().unwrap();
+        assert_eq!(snapshot.depth, Some(30));
+        assert_eq!(snapshot.nodes_per_second, Some(7_555_000));
+
         engine.set_search(1, position.clone(), LineCount(3));
         engine.set_search(1, position, LineCount(2));
         assert_eq!(next(), "stop");
+        events
+            .send(Event::Output(
+                "info depth 31 nps 9000000 score cp 50 pv d2d4".into(),
+            ))
+            .unwrap();
         events.send(Event::Output("bestmove e2e4".into())).unwrap();
         assert_eq!(next(), "position startpos");
         assert_eq!(next(), "go infinite");
+        let snapshot = engine.snapshot().unwrap();
+        assert_eq!(snapshot.lines, []);
+        assert_eq!(snapshot.depth, None);
+        assert_eq!(snapshot.nodes_per_second, None);
     }
 
     #[test]
     fn reads_scored_lines_and_discards_bounds_and_unrequested_ranks() {
+        let principal_variation = |info: &str, count| {
+            let mut report = Report::default();
+            report.update(info.split_ascii_whitespace().skip(1).peekable(), count);
+            report.lines.pop_first()
+        };
         assert_eq!(
             principal_variation("info score cp 34 pv e2e4 e7e5", 1),
             Some((
@@ -556,6 +1017,7 @@ mod tests {
     fn enables_nonstandard_castling_before_sending_an_imported_position() {
         let fen = "position fen rbbqnknr/pppppppp/8/8/8/8/PPPPPPPP/RBBQNKNR w KQkq - 0 1";
         let analysis = Mutex::new(Analysis::new(
+            Path::new("chess960"),
             1,
             Position {
                 command: fen.into(),
@@ -575,7 +1037,7 @@ mod tests {
         }
         events.send(Event::Disconnected).unwrap();
         assert_eq!(
-            run(&analysis, &receive, &write),
+            run(&analysis, &receive, &write, &BTreeMap::new()),
             Err("The engine disconnected.")
         );
         assert_eq!(
@@ -622,6 +1084,9 @@ mod tests {
             engine.snapshot(),
             Ok(Snapshot {
                 revision: 2,
+                name: "unresponsive".into(),
+                depth: None,
+                nodes_per_second: None,
                 line_count: LineCount(2),
                 maximum_lines: LineCount(5),
                 lines: vec![]
@@ -643,6 +1108,77 @@ mod tests {
             .stderr(Stdio::null())
             .status()?;
         assert!(!alive.success());
+        fs::remove_dir_all(directory)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn launches_the_engine_without_a_console_window() -> io::Result<()> {
+        use std::{env, fs, process};
+
+        let directory = env::temp_dir().join(format!("zobrist-console-{}", process::id()));
+        fs::create_dir_all(&directory)?;
+        let program = directory.join("engine.cmd");
+        // Even a headless test runner can pass its console to the engine. Only the
+        // batch file and its PowerShell child should share the windowless console.
+        let probe = r#"
+$ErrorActionPreference = 'Stop';
+$console = Add-Type -PassThru -Name ConsoleProbe -MemberDefinition '
+    [DllImport(\"kernel32.dll\")] public static extern IntPtr GetConsoleWindow();
+    [DllImport(\"kernel32.dll\")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);';
+$count = $console::GetConsoleProcessList([uint32[]]::new(1), 1);
+if ($console::GetConsoleWindow() -ne [IntPtr]::Zero) { 'id name window' }
+elseif ($count -gt 2) { 'id name inherited' } else { 'id name windowless' }
+"#
+        .replace('\n', " ");
+        fs::write(
+            &program,
+            format!(
+                r#"@echo off
+set /p command=
+powershell.exe -NoProfile -NonInteractive -Command "{probe}"
+echo uciok
+set /p command=
+echo readyok
+set /p command=
+"#
+            ),
+        )?;
+        let identity = test_engine(&program)?;
+        fs::remove_dir_all(directory)?;
+        assert_eq!(identity.name.as_deref(), Some("windowless"));
+        Ok(())
+    }
+
+    #[test]
+    fn testing_a_program_that_never_answers_ends_with_a_uci_timeout() -> io::Result<()> {
+        use std::{env, fs, process};
+
+        let directory = env::temp_dir().join(format!("zobrist-test-timeout-{}", process::id()));
+        fs::create_dir_all(&directory)?;
+        #[cfg(unix)]
+        let program = {
+            use std::os::unix::fs::PermissionsExt as _;
+            let path = directory.join("silent");
+            fs::write(&path, "#!/bin/sh\nwhile read -r command; do :; done\n")?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+            path
+        };
+        #[cfg(windows)]
+        let program = {
+            let path = directory.join("silent.cmd");
+            fs::write(
+                &path,
+                "@echo off\r\n:read\r\nset /p command=\r\ngoto read\r\n",
+            )?;
+            path
+        };
+        let failure = test_engine(&program).unwrap_err();
+        assert_eq!(failure.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            failure.to_string(),
+            "The program did not answer the UCI check in time."
+        );
         fs::remove_dir_all(directory)
     }
 }

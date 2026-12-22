@@ -1,0 +1,401 @@
+.page {
+  --inset: clamp(16px, 3.8cqw, 56px);
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  color: var(--analysis-muted);
+}
+.page strong,
+.page h2,
+.dialog h2 {
+  color: var(--text-color);
+  font-weight: var(--top-bar-name-weight);
+}
+.page button:enabled {
+  cursor: pointer;
+}
+.toolbar,
+.brand,
+.scope,
+.searchField,
+.tournaments,
+.eventHeader,
+.controls,
+.player,
+.tools,
+.pager,
+.footer,
+.summary,
+.eventLink,
+.results [data-game-line],
+.actions,
+.feedError {
+  display: flex;
+  align-items: center;
+  gap: var(--analysis-label-gap);
+}
+.toolbar,
+.footer,
+.tournaments {
+  border-bottom: 1px solid var(--analysis-line);
+  background: var(--top-bar-background-color);
+}
+.toolbar {
+  padding: 14px 20px;
+  gap: 4px;
+}
+.brand {
+  margin-right: 12px;
+  padding-right: 16px;
+  border-right: 1px solid var(--analysis-line);
+  line-height: 1;
+  font-size: 16px;
+  letter-spacing: -0.03em;
+}
+.brand svg,
+.book,
+.tools button:hover,
+.controls button:hover,
+.footer button:hover,
+.pager button:enabled:hover {
+  color: var(--analysis-accent);
+}
+.brand svg,
+.searchField svg,
+.eventLink svg,
+.book svg {
+  flex: none;
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+.scope,
+.tournaments button,
+.boards [data-game-line],
+.book,
+.eventLink,
+.results [data-game-line] {
+  border: none;
+  padding: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+}
+.scope {
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--button-corner-radius);
+  font-weight: var(--analysis-main-weight);
+  padding: 0 12px;
+  gap: 6px;
+}
+.scope[aria-label="Live"]::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--refusal-color);
+}
+.scope[aria-pressed="true"],
+.scope:hover {
+  border-color: var(--analysis-line);
+  background: var(--button-background-color);
+  color: var(--text-color);
+}
+.searchField {
+  width: min(38%, 290px);
+  height: 36px;
+  margin-left: auto;
+  padding: var(--field-padding);
+  border: 1px solid var(--analysis-line);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+}
+.searchField:focus-within {
+  outline: 2px solid var(--analysis-accent);
+}
+.searchField input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: var(--text-color);
+  outline: none;
+}
+.searchField input::placeholder {
+  color: var(--analysis-muted);
+}
+.tournaments {
+  margin: 0;
+  min-width: 0;
+  padding: 0 var(--inset);
+  border: 0;
+  border-bottom: 1px solid var(--analysis-line);
+  background: var(--tab-pair-background-color);
+  gap: var(--collection-gap);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.tournaments button {
+  max-width: min(42cqw, 320px);
+  flex: none;
+  padding: 0 2px;
+  height: 48px;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.tournaments button[aria-pressed="true"] {
+  font-weight: var(--top-bar-name-weight);
+  color: var(--text-color);
+  border-color: var(--analysis-accent);
+}
+.tournaments button:hover,
+.eventLink:hover,
+.book:hover {
+  color: var(--analysis-accent);
+}
+.tournaments button:focus-visible {
+  outline-offset: -3px;
+}
+.compact {
+  display: none;
+}
+.body {
+  flex: 1;
+  width: 100%;
+  max-width: 1300px;
+  margin: 0 auto;
+  padding: var(--collection-gap) var(--inset);
+}
+.feedError,
+.notice {
+  margin-bottom: var(--collection-inset);
+  overflow-wrap: anywhere;
+}
+.feedError,
+.dialog [role="alert"] {
+  color: var(--refusal-color);
+}
+.notice {
+  color: var(--analysis-accent);
+}
+.body p button {
+  margin-left: var(--analysis-label-gap);
+}
+.eventHeader {
+  flex-wrap: wrap;
+  margin-bottom: var(--collection-gap);
+  font-size: var(--analysis-subtitle-size);
+}
+.eventHeader > div:first-child {
+  flex: 1 1 270px;
+  overflow-wrap: anywhere;
+}
+.eventHeader h2,
+.dialog h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  line-height: 1.3;
+  letter-spacing: -0.035em;
+}
+.controls {
+  margin-left: auto;
+  max-width: 100%;
+  font-size: var(--text-size);
+}
+.controls select,
+.compact,
+.dialog select {
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  border: 1px solid var(--analysis-line);
+  border-radius: var(--button-corner-radius);
+  padding: var(--field-padding);
+  background: var(--button-background-color);
+  color: var(--text-color);
+  font: inherit;
+}
+.controls select {
+  width: fit-content;
+  max-width: min(60cqw, 280px);
+}
+.boards {
+  display: grid;
+  gap: clamp(24px, 5cqw, 60px);
+}
+.boards article {
+  min-width: 0;
+  width: round(down, min(100%, 400px), 8px);
+  justify-self: center;
+}
+.boards [data-game-line] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  gap: 5px;
+}
+.boards [data-game-line] > div {
+  border-radius: var(--tab-corner-radius);
+  overflow: hidden;
+}
+.boards article:is(:hover, :focus-within) [data-game-line] > div {
+  outline: 2px solid var(--analysis-accent);
+}
+.player {
+  gap: 6px;
+  line-height: 22px;
+  font-size: var(--analysis-subtitle-size);
+}
+.player strong {
+  font-size: var(--text-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.player::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--player-stone-edge);
+  border-radius: 50%;
+  background: var(--player-stone-light);
+}
+.player[data-side="black"]::before {
+  background: var(--player-stone-dark);
+}
+.clock {
+  margin-left: auto;
+  padding: 0 6px;
+  background: var(--top-bar-background-color);
+  border-radius: var(--move-corner-radius);
+  color: var(--text-color);
+  font-weight: var(--top-bar-name-weight);
+  font-variant-numeric: tabular-nums;
+}
+.clock[data-running="true"] {
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+.tools {
+  margin-top: 4px;
+  justify-content: flex-end;
+  font-size: var(--analysis-subtitle-size);
+}
+@media (hover: hover) {
+  .boards article:not(:hover, :focus-within) .tools {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.book {
+  display: inline-flex;
+  align-items: center;
+  color: var(--analysis-accent);
+  gap: 5px;
+  margin-inline: auto;
+  min-height: var(--button-height);
+}
+.book:hover {
+  text-decoration: underline;
+}
+.pager {
+  justify-content: center;
+  margin-top: var(--collection-inset);
+  font-size: var(--analysis-subtitle-size);
+}
+.footer {
+  border-top: 1px solid var(--analysis-line);
+  border-bottom: 0;
+  padding: 4px var(--inset);
+  font-size: 11px;
+  justify-content: space-between;
+}
+.summary {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-bottom: var(--collection-inset);
+  font-size: var(--analysis-subtitle-size);
+}
+.eventLink {
+  padding: 14px 0;
+  color: var(--text-color);
+  font-weight: var(--analysis-heading-weight);
+}
+.results [data-game-line] {
+  width: 100%;
+  justify-content: space-between;
+  padding: var(--collection-inset) 6px;
+  border-bottom: 1px solid var(--analysis-line);
+  overflow-wrap: anywhere;
+}
+.results [data-game-line]:hover {
+  background: var(--current-tab-pair-background-color);
+}
+.results small {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--analysis-subtitle-size);
+}
+.score {
+  flex: none;
+  font-weight: var(--top-bar-name-weight);
+  color: var(--text-color);
+}
+.dialog {
+  max-width: min(90vw, var(--dialog-width));
+  border: 1px solid var(--analysis-line);
+  border-radius: var(--user-icon-radius);
+  padding: var(--collection-gap);
+  background: var(--top-bar-background-color);
+  box-shadow: var(--popover-shadow);
+  color: var(--analysis-muted);
+  overflow-wrap: anywhere;
+}
+.dialog select {
+  display: block;
+  width: 100%;
+}
+.dialog button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.actions {
+  justify-content: flex-end;
+  margin-top: var(--collection-gap);
+}
+@container page (width < 660px) {
+  .toolbar {
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    row-gap: 12px;
+  }
+  .brand {
+    margin-right: auto;
+    border: 0;
+    padding: 0;
+  }
+  .scope {
+    padding: 0 8px;
+  }
+  .searchField {
+    width: 100%;
+  }
+  .tournaments,
+  .eventHeader h2 {
+    display: none;
+  }
+  .compact {
+    display: block;
+    margin: var(--collection-inset) var(--inset) 0;
+  }
+  .body {
+    padding-top: var(--collection-inset);
+  }
+}

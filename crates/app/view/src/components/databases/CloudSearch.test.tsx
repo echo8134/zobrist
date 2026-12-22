@@ -1,0 +1,533 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { App, Game } from "../../component";
+import type { MenuEntries } from "../../controls/Menu";
+
+const ask = vi.hoisted(() => vi.fn());
+const toolbar = vi.hoisted(() =>
+  vi.fn<(_: { entries: MenuEntries }) => null>(() => null),
+);
+// Static rendering runs no effects, so an earlier answer can only arrive as initial state.
+const remembered = vi.hoisted(() => ({
+  answers: undefined as Map<string, unknown> | undefined,
+}));
+vi.mock("../../ipc", () => ({ ask, errorText: String }));
+vi.mock("../../controls/ToolbarButton", () => ({ ToolbarButton: toolbar }));
+vi.mock("./DatabasesPage", () => ({
+  loadDatabases: vi.fn(),
+  useDatabases: () => ({ entries: [] }),
+}));
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return {
+    ...react,
+    useState: (initial: unknown) =>
+      react.useState(
+        initial instanceof Map && remembered.answers
+          ? remembered.answers
+          : initial,
+      ),
+    useSyncExternalStore: (_: unknown, current: () => unknown) => current(),
+  };
+});
+
+type Asked = { type: string; [field: string]: unknown };
+type Held = {
+  request: Asked;
+  answered: boolean;
+  resolve: (answer: unknown) => void;
+  reject: (reason: unknown) => void;
+};
+
+const connected = {
+  type: "Connected",
+  collections: [
+    { id: "alpha", name: "Alpha Games" },
+    { id: "beta_2", name: "Beta Games" },
+  ],
+};
+const found = {
+  type: "Found",
+  total: 0,
+  page: 1,
+  pages: 1,
+  moves: [],
+  games: [],
+};
+const expired = { type: "Refused", refusal: "Expired" };
+const failed = { type: "Refused", refusal: "Failed" };
+const opened = { type: "Opened", game: 9, picture: { revision: 0 } };
+const target = {
+  game: 1,
+  revision: 4,
+  collection: "alpha",
+  number: 7,
+  ply: 12,
+};
+
+let held: Held[] = [];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.resetModules();
+  toolbar.mockClear();
+  remembered.answers = undefined;
+  held = [];
+  ask.mockReset();
+  ask.mockImplementation(
+    (request: Asked) =>
+      new Promise((resolve, reject) => {
+        held.push({
+          request,
+          answered: false,
+          resolve: (answer) => resolve({ answer }),
+          reject,
+        });
+      }),
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function asked(type: string) {
+  return held
+    .map(({ request }) => request)
+    .filter((request) => request.type === type);
+}
+
+function next(type: string) {
+  const entry = held.find(
+    ({ request, answered }) => request.type === type && !answered,
+  );
+  if (!entry) throw new Error(`No pending ${type}`);
+  entry.answered = true;
+  return entry;
+}
+
+async function wait(milliseconds = 0) {
+  await vi.advanceTimersByTimeAsync(milliseconds);
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+}
+
+async function answer(type: string, value: unknown) {
+  next(type).resolve(value);
+  await wait();
+}
+
+async function connectedSearch() {
+  const search = await import("./positionSearch");
+  search.cloudSession.connect();
+  await answer("ConnectCloud", connected);
+  return search;
+}
+
+test("refusals have fixed messages and cloud keys stay apart from other sources", async () => {
+  const search = await import("./positionSearch");
+  expect(search.cloudMessages).toEqual({
+    Unavailable: "Zobrist Cloud is not set up on this device.",
+    Offline:
+      "Zobrist Cloud could not be reached. Check your connection and try again.",
+    Expired: "The Zobrist Cloud session has expired. Reconnect to continue.",
+    CollectionMissing: "This collection is no longer available.",
+    GameMissing: "This game is no longer in the collection.",
+    PageMissing: "This page is no longer available.",
+    Mismatch: "This game does not reach the board position at the listed move.",
+    Changed: "The board position has changed.",
+    Failed: "Zobrist Cloud returned an unexpected answer. Try again later.",
+  });
+  expect(search.cloudKey("alpha")).toBe("cloud:alpha");
+  expect(search.cloudAt("cloud:alpha")).toBe("alpha");
+  expect(search.cloudAt("lichess:Masters")).toBeUndefined();
+  expect(search.cloudAt("/games/local.pgn")).toBeUndefined();
+  expect(search.explorerAt(search.cloudKey("alpha"))).toBeUndefined();
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("the toolbar adds a cloud tile without contacting anything", async () => {
+  const search = await import("./positionSearch");
+  const { DatabaseTools } = await import("./DatabasePane");
+  const face = {};
+  renderToStaticMarkup(
+    <DatabaseTools
+      comparisonTarget={undefined}
+      showComparison={undefined}
+      closeComparison={undefined}
+      addReference={vi.fn().mockReturnValue(face)}
+    />,
+  );
+  const entries = toolbar.mock.calls[0]?.[0].entries ?? [];
+  const action = entries.find(
+    (entry) => "name" in entry && entry.name === "Zobrist Cloud",
+  );
+  if (!action || !("run" in action)) throw new Error("Zobrist Cloud");
+  expect(action.disabled).toBe(false);
+  action.run();
+  expect(search.positionSearch(face).cloud()).toEqual({
+    collection: undefined,
+    page: 1,
+  });
+  expect(search.cloudSession.current()).toEqual({ type: "Idle" });
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("cloud scope is explicit, per tile and never copied to another board", async () => {
+  const search = await import("./positionSearch");
+  const { databases } = await import("./index");
+  const tile = {};
+  const view = search.positionSearch(tile);
+  const notified = vi.fn();
+  view.subscribe(notified);
+  expect(view.cloud()).toBeUndefined();
+
+  view.setExplorer("Masters");
+  view.setCloud();
+  expect(view.explorer()).toBeUndefined();
+  expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
+  view.chooseCloud("alpha");
+  view.turnCloudPage(3);
+  expect(view.cloud()).toEqual({ collection: "alpha", page: 3 });
+  view.chooseCloud("beta_2");
+  expect(view.cloud()).toEqual({ collection: "beta_2", page: 1 });
+  expect(notified).toHaveBeenCalled();
+  expect(search.positionSearch({}).cloud()).toBeUndefined();
+
+  const duplicate = {};
+  databases.beside.copySelection(tile, duplicate);
+  expect(search.positionSearch(duplicate).cloud()).toBeUndefined();
+  expect(search.positionSearch(duplicate).comparing()).toBeUndefined();
+
+  view.dropCloud("alpha");
+  expect(view.cloud()).toEqual({ collection: "beta_2", page: 1 });
+  view.dropCloud("beta_2");
+  expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
+
+  view.compare(["/games/local.pgn", "cloud:alpha", "lichess:Masters"]);
+  expect(view.cloud()).toBeUndefined();
+  const mixed = {};
+  databases.beside.copySelection(tile, mixed);
+  expect(search.positionSearch(mixed).comparing()).toEqual([
+    "/games/local.pgn",
+  ]);
+  view.dropCloud("alpha");
+  expect(view.comparing()).toEqual(["/games/local.pgn", "lichess:Masters"]);
+
+  view.setCloud();
+  view.select("/games/local.pgn");
+  expect(view.cloud()).toBeUndefined();
+  view.setCloud();
+  view.setExplorer("Online");
+  expect(view.cloud()).toBeUndefined();
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("concurrent tiles share one connection request", async () => {
+  const search = await import("./positionSearch");
+  const notified = vi.fn();
+  search.cloudSession.subscribe(notified);
+  expect(search.cloudSession.current()).toEqual({ type: "Idle" });
+  expect(ask).not.toHaveBeenCalled();
+
+  search.cloudSession.connect();
+  search.cloudSession.connect();
+  await wait();
+  expect(asked("ConnectCloud")).toEqual([{ type: "ConnectCloud" }]);
+  expect(search.cloudSession.current()).toEqual({ type: "Connecting" });
+  await answer("ConnectCloud", connected);
+  expect(search.cloudSession.current()).toEqual(connected);
+  expect(search.cloudSession.current()).toBe(search.cloudSession.current());
+  expect(notified).toHaveBeenCalled();
+
+  search.cloudSession.connect();
+  await wait();
+  expect(asked("ConnectCloud")).toHaveLength(2);
+  next("ConnectCloud").reject(new Error("https://private-host.invalid"));
+  await wait();
+  expect(search.cloudSession.current()).toEqual(failed);
+});
+
+test("cloud searches are debounced, serialized across tiles and latest wins", async () => {
+  const search = await connectedSearch();
+  const [first, second, third] = [vi.fn(), vi.fn(), vi.fn()];
+  const alpha = { game: 1, collection: "alpha", page: 1 };
+  const beta = { game: 2, collection: "beta_2", page: 2 };
+
+  const leave = search.searchCloud({ ...alpha, revision: 0 }, vi.fn());
+  await wait(349);
+  leave();
+  search.searchCloud({ ...alpha, revision: 1 }, first);
+  await wait(349);
+  expect(asked("SearchCloudPosition")).toEqual([]);
+  await wait(1);
+  expect(asked("SearchCloudPosition")).toEqual([
+    { type: "SearchCloudPosition", ...alpha, revision: 1 },
+  ]);
+
+  const skip = search.searchCloud({ ...beta, revision: 0 }, second);
+  await wait(350);
+  skip();
+  search.searchCloud({ ...beta, revision: 1 }, third);
+  await wait(350);
+  expect(asked("SearchCloudPosition")).toHaveLength(1);
+
+  await answer("SearchCloudPosition", found);
+  expect(first.mock.calls).toEqual([[found]]);
+  expect(asked("SearchCloudPosition")).toEqual([
+    { type: "SearchCloudPosition", ...alpha, revision: 1 },
+    { type: "SearchCloudPosition", ...beta, revision: 1 },
+  ]);
+  await answer("SearchCloudPosition", found);
+  expect(second).not.toHaveBeenCalled();
+  expect(third.mock.calls).toEqual([[found]]);
+});
+
+test("a cancelled or inactive cloud search never shows its late answer", async () => {
+  const search = await connectedSearch();
+  const query = { game: 1, revision: 0, collection: "alpha", page: 1 };
+  const [cancelled, inactive, rejected] = [vi.fn(), vi.fn(), vi.fn()];
+
+  const leave = search.searchCloud(query, cancelled);
+  await wait(350);
+  leave();
+  await answer("SearchCloudPosition", found);
+  expect(cancelled).not.toHaveBeenCalled();
+
+  let active = true;
+  search.searchCloud(query, inactive, () => active);
+  await wait(350);
+  active = false;
+  await answer("SearchCloudPosition", found);
+  expect(inactive).not.toHaveBeenCalled();
+
+  search.searchCloud(query, vi.fn(), () => false);
+  await wait(350);
+  expect(asked("SearchCloudPosition")).toHaveLength(2);
+
+  search.searchCloud(query, rejected);
+  await wait(350);
+  next("SearchCloudPosition").reject(
+    new Error("https://private-host.invalid refused"),
+  );
+  await wait();
+  expect(rejected.mock.calls).toEqual([[failed]]);
+  expect(search.cloudSession.current()).toEqual(connected);
+});
+
+test("an expired session stops queued searches until an explicit reconnect", async () => {
+  const search = await connectedSearch();
+  const [first, second, third] = [vi.fn(), vi.fn(), vi.fn()];
+  const beta = { game: 2, revision: 0, collection: "beta_2", page: 1 };
+  search.searchCloud(
+    { game: 1, revision: 0, collection: "alpha", page: 1 },
+    first,
+  );
+  search.searchCloud(beta, second);
+  await wait(350);
+  expect(asked("SearchCloudPosition")).toHaveLength(1);
+
+  await answer("SearchCloudPosition", expired);
+  expect(first.mock.calls).toEqual([[expired]]);
+  expect(search.cloudSession.current()).toEqual(expired);
+  search.searchCloud(beta, third);
+  await wait(350);
+  expect(asked("SearchCloudPosition")).toHaveLength(1);
+  expect(second).not.toHaveBeenCalled();
+  expect(third).not.toHaveBeenCalled();
+  expect(asked("ConnectCloud")).toHaveLength(1);
+
+  search.cloudSession.connect();
+  await answer("ConnectCloud", connected);
+  search.searchCloud(beta, third);
+  await wait(350);
+  await answer("SearchCloudPosition", found);
+  expect(third.mock.calls).toEqual([[found]]);
+});
+
+test("a prepare answered after a reconnect is never accepted", async () => {
+  const search = await connectedSearch();
+  const show = vi.fn();
+  search.openCloudGame(target, show, () => true);
+  await wait(350);
+  expect(asked("PrepareCloudGame")).toHaveLength(1);
+
+  search.cloudSession.connect();
+  await answer("ConnectCloud", connected);
+  await answer("PrepareCloudGame", { type: "Ready", ticket: 6 });
+  expect(asked("AcceptCloudGame")).toEqual([]);
+  expect(show).not.toHaveBeenCalledWith(opened);
+});
+
+test("a game accepted before a reconnect is closed instead of shown", async () => {
+  const search = await connectedSearch();
+  const show = vi.fn();
+  search.openCloudGame(target, show, () => true);
+  await wait(350);
+  await answer("PrepareCloudGame", { type: "Ready", ticket: 7 });
+  expect(asked("AcceptCloudGame")).toEqual([
+    { type: "AcceptCloudGame", ticket: 7 },
+  ]);
+
+  search.cloudSession.connect();
+  await answer("ConnectCloud", connected);
+  await answer("AcceptCloudGame", opened);
+  expect(show).not.toHaveBeenCalled();
+  expect(asked("CloseGame")).toEqual([{ type: "CloseGame", game: 9 }]);
+});
+
+test("a cloud game opens once through prepare and accept", async () => {
+  const search = await import("./positionSearch");
+  const show = vi.fn();
+  search.openCloudGame(target, show);
+  search.openCloudGame(target, show);
+  await wait(350);
+  expect(asked("PrepareCloudGame")).toEqual([
+    { type: "PrepareCloudGame", ...target },
+  ]);
+  expect(asked("AcceptCloudGame")).toEqual([]);
+
+  await answer("PrepareCloudGame", { type: "Ready", ticket: 5 });
+  expect(asked("AcceptCloudGame")).toEqual([
+    { type: "AcceptCloudGame", ticket: 5 },
+  ]);
+  search.openCloudGame(target, show);
+  await wait();
+  expect(asked("PrepareCloudGame")).toHaveLength(1);
+  await answer("AcceptCloudGame", opened);
+  expect(show.mock.calls).toEqual([[opened]]);
+
+  search.openCloudGame(target, show);
+  await wait();
+  expect(asked("PrepareCloudGame")).toHaveLength(2);
+});
+
+test("a superseded, cancelled, inactive or refused open never accepts", async () => {
+  const search = await import("./positionSearch");
+  const [older, newer, cancelled, inactive, rejected] = [
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+  ];
+  const mismatch = { type: "Refused", refusal: "Mismatch" };
+
+  search.openCloudGame(target, older);
+  search.openCloudGame({ ...target, number: 8 }, newer);
+  await wait();
+  expect(asked("PrepareCloudGame")).toHaveLength(2);
+  await answer("PrepareCloudGame", { type: "Ready", ticket: 1 });
+  await answer("PrepareCloudGame", mismatch);
+  expect(older).not.toHaveBeenCalled();
+  expect(newer.mock.calls).toEqual([[mismatch]]);
+
+  const leave = search.openCloudGame(target, cancelled);
+  await wait();
+  leave();
+  await answer("PrepareCloudGame", { type: "Ready", ticket: 2 });
+  expect(cancelled).not.toHaveBeenCalled();
+
+  let active = true;
+  search.openCloudGame(target, inactive, () => active);
+  await wait();
+  active = false;
+  await answer("PrepareCloudGame", { type: "Ready", ticket: 3 });
+  expect(inactive).not.toHaveBeenCalled();
+
+  search.openCloudGame(target, rejected);
+  await wait();
+  next("PrepareCloudGame").reject(new Error("https://private-host.invalid"));
+  await wait();
+  expect(rejected.mock.calls).toEqual([[failed]]);
+  expect(asked("AcceptCloudGame")).toEqual([]);
+
+  search.openCloudGame(target, rejected);
+  await wait();
+  await answer("PrepareCloudGame", expired);
+  expect(search.cloudSession.current()).toEqual(expired);
+  expect(asked("AcceptCloudGame")).toEqual([]);
+});
+
+test("an expired session leaves no cloud move or share in a comparison beside local counts", async () => {
+  const search = await connectedSearch();
+  const { FaceIdentity } = await import("../../component");
+  const { ExplorerComparison } = await import("./ExplorerComparison");
+  const board = { game: 1, revision: 4 };
+  const [cloud, local] = [search.cloudKey("alpha"), "/games/local.pgn"];
+  const names = new Map([
+    [cloud, "Alpha Games"],
+    [local, "Local Games"],
+  ]);
+  const key = (path: string) =>
+    JSON.stringify([
+      board,
+      path,
+      {},
+      undefined,
+      ...(path === cloud ? [search.cloudSession.epoch()] : []),
+    ]);
+  remembered.answers = new Map<string, unknown>([
+    [
+      cloud,
+      {
+        key: key(cloud),
+        value: {
+          ...found,
+          total: 4,
+          moves: [
+            {
+              san: "Nf3",
+              play: { from: "g1", to: "f3", promotion: null },
+              counts: { games: 3, white: 2, draws: 1, black: 0 },
+            },
+            {
+              san: "e4",
+              play: { from: "e2", to: "e4", promotion: null },
+              counts: { games: 1, white: 0, draws: 0, black: 1 },
+            },
+          ],
+        },
+      },
+    ],
+    [
+      local,
+      {
+        key: key(local),
+        value: {
+          type: "Matches",
+          total: 4,
+          moves: [{ san: "e4", play: null, games: 4 }],
+        },
+      },
+    ],
+  ]);
+
+  const comparison = (
+    <FaceIdentity value={{}}>
+      <ExplorerComparison
+        game={{ id: 1, picture: { revision: 4 } } as Game}
+        app={{} as App}
+        names={names}
+        selected={[cloud, local]}
+        options={null}
+        versions={new Map()}
+      />
+    </FaceIdentity>
+  );
+  const connected = renderToStaticMarkup(comparison);
+  expect(connected).toContain("Play Nf3");
+  expect(connected).toContain("<span>25%</span>");
+
+  search.searchCloud({ ...board, collection: "beta_2", page: 1 }, vi.fn());
+  await wait(350);
+  await answer("SearchCloudPosition", expired);
+  expect(search.cloudSession.current()).toEqual(expired);
+
+  const markup = renderToStaticMarkup(comparison);
+  expect(markup).toContain('aria-label="Local Games, e4, 4 games"');
+  expect(markup).toContain("<span>100%</span>");
+  expect(markup).not.toContain("Play Nf3");
+  expect(markup).not.toContain("Alpha Games, Nf3");
+  expect(markup).not.toContain("Alpha Games, e4, 1 game");
+  expect(markup).not.toContain("<span>25%</span>");
+});

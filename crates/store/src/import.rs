@@ -1,8 +1,15 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, Read};
-use std::path::Path;
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
 
+use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
+use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
+use sha2::{Digest, Sha256};
+use shakmaty::Outcome;
+use zip::ZipArchive;
+use zobrist_core::game::Move;
 use zobrist_core::pgn::{self, Entry};
 
 use crate::{DatabaseWriter, PendingWrite};
@@ -31,7 +38,95 @@ pub enum ImportError {
     Create(io::Error),
 }
 
+/// Builds a fresh collection from ordered, curated plain PGNs. Every source must
+/// contain finished games with unique, nonempty `GameURL`, `Source`, `SourceURL`,
+/// `License` and `LicenseURL` tags per game. The curator supplies stable game URLs
+/// and verifies the source, license and event before import.
+///
+/// Returns (games, duplicates). Only identical PGN exports with the same `GameURL`
+/// may repeat. A changed record, even a correction, requires resolving the
+/// disagreement in the inputs. Memory holds one URL and digest per distinct game.
+pub fn build_reference(sources: &[PathBuf], destination: &Path) -> io::Result<(usize, usize)> {
+    let mut writer = DatabaseWriter::create(destination)?;
+    let mut seen = HashMap::new();
+    let mut duplicates = 0;
+    let mut encoded = Vec::new();
+    for source in sources {
+        let mut number = 0;
+        let mut collect = |entry| {
+            number += 1;
+            if let Some(reason) = problem_line(&entry) {
+                return Err(io::Error::other(reason));
+            }
+            let Entry::Game { game, .. } = entry else {
+                return Err(io::Error::other("expected a game"));
+            };
+            let required = |name: &str| {
+                let mut tags = game.tags().iter().filter(|tag| tag.name == name);
+                match (tags.next(), tags.next()) {
+                    (Some(tag), None) if !matches!(tag.value.trim(), "" | "?") => {
+                        Ok(tag.value.as_str())
+                    }
+                    _ => Err(io::Error::other(format!(
+                        "expected one nonempty {name} tag"
+                    ))),
+                }
+            };
+            let url = required("GameURL")?.trim();
+            for name in ["Source", "SourceURL", "License", "LicenseURL"] {
+                required(name)?;
+            }
+            if game.result() == Outcome::Unknown || required("Result")? != game.result().to_string()
+            {
+                return Err(io::Error::other(
+                    "expected a finished game with matching Result",
+                ));
+            }
+            if game.steps().next().is_none() {
+                return Err(io::Error::other("game has no moves"));
+            }
+            if game.steps().any(|step| step.node().played() == Move::Null) {
+                return Err(io::Error::other("null move in main line"));
+            }
+            encoded.clear();
+            pgn::write_game(&game, &mut encoded)?;
+            let digest = Sha256::digest(&encoded);
+            if let Some(previous) = seen.get(url) {
+                if previous != &digest {
+                    return Err(io::Error::other(format!("conflict for GameURL {url}")));
+                }
+                duplicates += 1;
+            } else {
+                seen.insert(url.to_owned(), digest);
+                writer.push(&game)?;
+            }
+            Ok(())
+        };
+        let mut result = Ok(());
+        let read = File::open(source).and_then(|file| {
+            pgn::read_complete_games(file, |entry| {
+                if result.is_ok() {
+                    result = collect(entry);
+                }
+            })
+        });
+        let location = if result.is_err() { number } else { number + 1 };
+        result.and(read).map_err(|error| {
+            io::Error::other(format!("{} at game {location}: {error}", source.display()))
+        })?;
+        if number == 0 {
+            return Err(io::Error::other(format!("{} is empty", source.display())));
+        }
+    }
+    if seen.is_empty() {
+        return Err(io::Error::other("expected at least one source"));
+    }
+    writer.finish()?;
+    Ok((seen.len(), duplicates))
+}
+
 /// Reads the PGN once and publishes a new database after all games and diagnostics are written.
+/// A ZIP must contain a single PGN. A `.pgn.zst` file may contain several Zstandard frames.
 /// An existing destination is refused. `diagnostics` receives each problem as `Some` in source
 /// order, then `None` to finish writing the report before the destination is published.
 pub fn import_pgn(
@@ -41,6 +136,7 @@ pub fn import_pgn(
 ) -> Result<PgnReport, ImportError> {
     import_pgn_for_task(
         source,
+        None,
         destination,
         &PendingWrite::default(),
         diagnostics,
@@ -51,69 +147,333 @@ pub fn import_pgn(
 
 /// Imports a PGN with an owner's permission to publish the new database. After the file
 /// is staged, `before_publication` can acquire what its caller needs to register it.
+/// For a multi-PGN ZIP, pass the full member name and checksum returned by [`zip_pgns`].
 pub fn import_pgn_for_task<T>(
     source: &Path,
+    member: Option<(&str, u32)>,
     destination: &Path,
     task: &PendingWrite,
-    mut diagnostics: impl FnMut(Option<String>) -> io::Result<()>,
+    diagnostics: impl FnMut(Option<String>) -> io::Result<()>,
     before_publication: impl FnOnce() -> T,
 ) -> Result<(PgnReport, T), ImportError> {
     let file = File::open(source).map_err(ImportError::Read)?;
-    let mut writer =
-        DatabaseWriter::create_for_task(destination, task).map_err(ImportError::Create)?;
-    let mut report = PgnReport::default();
-    read_pgn_entries(file, ImportError::Read, |entry| {
-        task.check().map_err(ImportError::Create)?;
-        if let Some(line) = report.count(&entry) {
-            diagnostics(Some(line)).map_err(ImportError::Create)?;
+    let mut import = StagedPgn::new(destination, task, diagnostics)?;
+    let collect = |entry| import.push(&entry);
+    let extension = source.extension().unwrap_or_default();
+    if extension.eq_ignore_ascii_case("zip") {
+        let mut archive = ZipArchive::new(BufReader::new(file))
+            .map_err(|error| ImportError::Read(zip_error(error)))?;
+        let members = zip_members(&mut archive).map_err(ImportError::Read)?;
+        let index = match member {
+            Some(choice) => {
+                members
+                    .iter()
+                    .find(|(_, name, crc)| (name.as_str(), *crc) == choice)
+                    .ok_or_else(|| {
+                        ImportError::Read(zip_error("The selected PGN changed. Choose it again."))
+                    })?
+                    .0
+            }
+            None if members.len() == 1 => members[0].0,
+            None => {
+                return Err(ImportError::Read(zip_error(
+                    "Multiple PGNs found. Choose one to import.",
+                )));
+            }
+        };
+        let game_file = archive
+            .by_index_with_options(
+                index,
+                zip::read::ZipReadOptions::new().enforce_header_consistency(true),
+            )
+            .map_err(|error| ImportError::Read(zip_error(error)))?;
+        read_pgn_entries(
+            game_file,
+            |error| ImportError::Read(zip_error(error)),
+            collect,
+        )?;
+    } else if member.is_some() {
+        return Err(ImportError::Read(zip_error("Choose a ZIP archive.")));
+    } else if extension.eq_ignore_ascii_case("zst") {
+        if !source
+            .file_stem()
+            .and_then(|stem| Path::new(stem).extension())
+            .is_some_and(|inner| inner.eq_ignore_ascii_case("pgn"))
+        {
+            return Err(ImportError::Read(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Choose a .pgn.zst file.",
+            )));
+        }
+        let stream = Zstandard {
+            source: BufReader::new(file),
+            frame: FrameDecoder::new(),
+            written: 0,
+        };
+        read_pgn_entries(
+            stream,
+            |error| {
+                ImportError::Read(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Could not decode the Zstandard PGN. {error}"),
+                ))
+            },
+            collect,
+        )?;
+    } else {
+        read_pgn_entries(file, ImportError::Read, collect)?;
+    }
+    import.finish(before_publication)
+}
+
+/// Import an in-memory PGN export. Require at least one complete, tagged game and
+/// reject the whole export if a game is damaged or uses unsupported rules.
+pub fn import_pgn_export_for_task<T>(
+    bytes: &[u8],
+    destination: &Path,
+    task: &PendingWrite,
+    before_publication: impl FnOnce() -> T,
+) -> Result<(PgnReport, T), ImportError> {
+    let invalid = |number: u64| {
+        ImportError::Read(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Game {number} is missing, incomplete or unsupported."),
+        ))
+    };
+    let mut import = StagedPgn::new(destination, task, |_| Ok(()))?;
+    let mut result = Ok(());
+    let read = pgn::read_complete_games(bytes, |entry| {
+        if result.is_ok() {
+            result = match &entry {
+                Entry::Game {
+                    game,
+                    problem: None,
+                    range: Some(_),
+                } if !game.tags().is_empty()
+                    && matches!(
+                        game.tag("Variant"),
+                        None | Some("Standard" | "From Position" | "Chess960")
+                    ) =>
+                {
+                    import.push(&entry)
+                }
+                Entry::Game { .. } | Entry::StrayText { .. } => {
+                    Err(invalid(import.report.games + 1))
+                }
+            };
+        }
+    });
+    result?;
+    if read.is_err() || import.report.games == 0 {
+        return Err(invalid(import.report.games + 1));
+    }
+    import.finish(before_publication)
+}
+
+struct StagedPgn<'a, F> {
+    writer: DatabaseWriter,
+    report: PgnReport,
+    task: &'a PendingWrite,
+    diagnostics: F,
+}
+
+impl<'a, F: FnMut(Option<String>) -> io::Result<()>> StagedPgn<'a, F> {
+    fn new(
+        destination: &Path,
+        task: &'a PendingWrite,
+        diagnostics: F,
+    ) -> Result<Self, ImportError> {
+        Ok(Self {
+            writer: DatabaseWriter::create_for_task(destination, task)
+                .map_err(ImportError::Create)?,
+            report: PgnReport::default(),
+            task,
+            diagnostics,
+        })
+    }
+
+    fn push(&mut self, entry: &Entry) -> Result<(), ImportError> {
+        self.task.check().map_err(ImportError::Create)?;
+        let diagnostic = self.report.count(entry);
+        if diagnostic.is_some() || self.report.games == 1 || self.report.games.is_multiple_of(256) {
+            self.task
+                .record_pgn_progress(&self.report, diagnostic.as_deref());
+        }
+        if diagnostic.is_some() {
+            (self.diagnostics)(diagnostic).map_err(ImportError::Create)?;
         }
         if let Entry::Game { game, .. } = entry {
-            writer.push(&game).map_err(ImportError::Create)?;
+            self.writer.push(game).map_err(ImportError::Create)?;
         }
         Ok(())
-    })?;
-    diagnostics(None).map_err(ImportError::Create)?;
-    let prepared = writer
-        .finish_for_task(task, before_publication)
-        .map_err(ImportError::Create)?;
-    Ok((report, prepared))
+    }
+
+    fn finish<T>(
+        mut self,
+        before_publication: impl FnOnce() -> T,
+    ) -> Result<(PgnReport, T), ImportError> {
+        self.task.record_pgn_progress(&self.report, None);
+        (self.diagnostics)(None).map_err(ImportError::Create)?;
+        let prepared = self
+            .writer
+            .finish_for_task(self.task, before_publication)
+            .map_err(ImportError::Create)?;
+        Ok((self.report, prepared))
+    }
+}
+
+/// Full names and checksums of the PGNs available for import, in archive order.
+pub fn zip_pgns(source: &Path) -> io::Result<Vec<(String, u32)>> {
+    let mut archive = ZipArchive::new(BufReader::new(File::open(source)?)).map_err(zip_error)?;
+    Ok(zip_members(&mut archive)?
+        .into_iter()
+        .map(|(_, name, crc)| (name, crc))
+        .collect())
+}
+
+fn zip_members(archive: &mut ZipArchive<BufReader<File>>) -> io::Result<Vec<(usize, String, u32)>> {
+    if archive.has_duplicate_names() {
+        return Err(zip_error(
+            "Duplicate entries. Choose a ZIP with unique file names.",
+        ));
+    }
+    // Bound the choices and their display names before sending them to the view.
+    let indices = archive
+        .file_names_raw()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            name.last_chunk::<4>()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".pgn"))
+                .then_some(index)
+        })
+        .take(257)
+        .collect::<Vec<_>>();
+    if indices.is_empty() {
+        return Err(zip_error("No PGN file found in this ZIP."));
+    }
+    if indices.len() > 256 {
+        return Err(zip_error("Choose an archive containing at most 256 PGNs."));
+    }
+    let mut members = Vec::new();
+    for index in indices {
+        let file = archive.by_index_raw(index).map_err(zip_error)?;
+        if !file.is_file() {
+            return Err(zip_error("The PGN must be a regular file."));
+        }
+        let name = file.name().map_err(zip_error)?.into_owned();
+        if name.len() > 1024 || name.chars().any(char::is_control) {
+            return Err(zip_error(
+                "A PGN file name is too long or contains control characters.",
+            ));
+        }
+        if members.iter().any(|(_, existing, _)| existing == &name) {
+            return Err(zip_error("Duplicate PGN file names."));
+        }
+        members.push((index, name, file.crc32()));
+    }
+    Ok(members)
+}
+
+fn zip_error(error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("Could not read the ZIP archive. {error}"),
+    )
+}
+
+// A frame boundary can fall in the middle of a game. Only the end of the last frame
+// is EOF for the PGN reader.
+struct Zstandard {
+    source: BufReader<File>,
+    frame: FrameDecoder,
+    written: u64,
+}
+
+impl Read for Zstandard {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let count = self.frame.read(buffer)?;
+            if count > 0 || buffer.is_empty() {
+                self.written += count as u64;
+                return Ok(count);
+            }
+            if !self.frame.is_finished() {
+                self.frame
+                    .decode_blocks(&mut self.source, BlockDecodingStrategy::UptoBlocks(1))
+                    .map_err(io::Error::other)?;
+                continue;
+            }
+            if self.frame.content_size() != 0 && self.frame.content_size() != self.written {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Incorrect frame size.",
+                ));
+            }
+            if let Some(checksum) = self.frame.get_checksum_from_data()
+                && self.frame.get_calculated_checksum() != Some(checksum)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Frame checksum mismatch.",
+                ));
+            }
+            if self.frame.bytes_read_from_source() != 0 && self.source.fill_buf()?.is_empty() {
+                return Ok(0);
+            }
+            match self.frame.reset(&mut self.source) {
+                Ok(()) => self.written = 0,
+                Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame {
+                    length,
+                    ..
+                })) => {
+                    let length = u64::from(length);
+                    if io::copy(&mut self.source.by_ref().take(length), &mut io::sink())? != length
+                    {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                }
+                Err(error) => return Err(io::Error::other(error)),
+            }
+        }
+    }
 }
 
 /// Stops reading the PGN when its consumer fails, including when the input is a pipe.
 /// `read_error` distinguishes an unreadable source from a failure in the consumer.
 pub fn read_pgn_entries<E>(
-    file: File,
+    file: impl Read,
     read_error: impl FnOnce(io::Error) -> E,
     mut each: impl FnMut(Entry) -> Result<(), E>,
 ) -> Result<(), E> {
+    let failure = RefCell::new(None);
     let input = PgnInput {
         file,
-        failure: RefCell::new(None),
+        failure: &failure,
     };
-    let read = pgn::read_games(&input, |entry| {
-        if input.failure.borrow().is_none()
+    let read = pgn::read_games(input, |entry| {
+        if failure.borrow().is_none()
             && let Err(error) = each(entry)
         {
-            input.failure.replace(Some(error));
+            failure.replace(Some(error));
         }
     });
-    match input.failure.into_inner() {
+    match failure.into_inner() {
         Some(error) => Err(error),
         None => read.map_err(read_error),
     }
 }
 
-struct PgnInput<E> {
-    file: File,
-    failure: RefCell<Option<E>>,
+struct PgnInput<'a, R, E> {
+    file: R,
+    failure: &'a RefCell<Option<E>>,
 }
 
-impl<E> Read for &PgnInput<E> {
+impl<R: Read, E> Read for PgnInput<'_, R, E> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if self.failure.borrow().is_some() {
             Ok(0)
         } else {
-            (&self.file).read(buffer)
+            self.file.read(buffer)
         }
     }
 }

@@ -60,6 +60,7 @@ fn legal_moves(coordinates: &str) -> Vec<Value> {
 }
 
 fn main_line(notation: &str) -> Vec<Value> {
+    let length = notation.split_whitespace().count();
     notation
         .split_whitespace()
         .enumerate()
@@ -71,6 +72,8 @@ fn main_line(notation: &str) -> Vec<Value> {
                 "black"
             };
             json!({"place": place, "number": ply / 2 + 1, "side": side, "text": text,
+                   "inVariation": false, "hasNextMove": ply + 1 < length,
+                   "moveSymbol": null, "positionSymbol": null,
                    "commentsBefore": [], "commentsAfter": [], "symbols": [], "variations": []})
         })
         .collect()
@@ -78,7 +81,7 @@ fn main_line(notation: &str) -> Vec<Value> {
 
 fn start_picture() -> Value {
     json!({
-        "revision": 0, "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "revision": 0, "editRevision": 0, "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (32 on the board).",
         "turn": "white", "inCheck": false,
         "legalMoves": legal_moves("a2a3 a2a4 b1a3 b1c3 b2b3 b2b4 c2c3 c2c4 d2d3 d2d4
@@ -93,7 +96,7 @@ fn start_picture() -> Value {
 
 fn after_e4() -> Value {
     json!({
-        "revision": 1, "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+        "revision": 1, "editRevision": 1, "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
         "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (32 on the board).",
         "turn": "black", "inCheck": false,
         "legalMoves": legal_moves("a7a5 a7a6 b7b5 b7b6 b8a6 b8c6 c7c5 c7c6 d7d5 d7d6
@@ -104,6 +107,7 @@ fn after_e4() -> Value {
         "comment": "", "startComments": [], "moveSymbol": null, "positionSymbol": null,
         "lastMove": {"from": "e2", "to": "e4"}, "place": [0],
         "notation": [{"place": [0], "number": 1, "side": "white", "text": "e4",
+                      "inVariation": false, "hasNextMove": false, "moveSymbol": null, "positionSymbol": null,
                       "commentsBefore": [], "commentsAfter": [], "symbols": [], "variations": []}]
     })
 }
@@ -111,15 +115,18 @@ fn after_e4() -> Value {
 fn after_c5_in_variation() -> Value {
     let notation = json!([
         {"place": [0], "number": 1, "side": "white", "text": "e4",
+         "inVariation": false, "hasNextMove": true, "moveSymbol": null, "positionSymbol": null,
          "commentsBefore": [], "commentsAfter": [], "symbols": [], "variations": []},
         {"place": [0, 0], "number": 1, "side": "black", "text": "e5",
+         "inVariation": false, "hasNextMove": false, "moveSymbol": null, "positionSymbol": null,
          "commentsBefore": [], "commentsAfter": [], "symbols": [], "variations": [
             [{"place": [0, 1], "number": 1, "side": "black", "text": "c5",
+              "inVariation": true, "hasNextMove": false, "moveSymbol": null, "positionSymbol": null,
               "commentsBefore": [], "commentsAfter": [], "symbols": [], "variations": []}]
         ]}
     ]);
     json!({
-        "revision": 4, "fen": "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+        "revision": 4, "editRevision": 3, "fen": "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
         "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (32 on the board).",
         "turn": "white", "inCheck": false,
         "legalMoves": legal_moves("a2a3 a2a4 b1a3 b1c3 b2b3 b2b4 c2c3 c2c4 d1e2 d1f3 d1g4 d1h5 d2d3 d2d4
@@ -254,18 +261,20 @@ fn setting_game_data_returns_the_ordered_tags_and_result() -> serde_json::Result
     let mut expected = start_picture();
     expected["canUndo"] = json!(true);
     expected["tags"] = json!([{"name": "White", "value": "Alpha"}]);
+    expected["editRevision"] = json!(1);
     expected["unsaved"] = json!(true);
     assert_picture(
         &mut games,
         json!({"type": "SetTag", "game": 1, "tag": "White", "text": "Alpha"}),
         &expected,
     )?;
-    for (result, marker) in [
-        ("draw", "1/2-1/2"),
-        ("whiteWin", "1-0"),
-        ("blackWin", "0-1"),
-        ("unknown", "*"),
+    for (result, marker, revision) in [
+        ("draw", "1/2-1/2", 2),
+        ("whiteWin", "1-0", 3),
+        ("blackWin", "0-1", 4),
+        ("unknown", "*", 5),
     ] {
+        expected["editRevision"] = json!(revision);
         expected["tags"] = json!([
             {"name": "White", "value": "Alpha"},
             {"name": "Result", "value": marker}
@@ -281,12 +290,14 @@ fn setting_game_data_returns_the_ordered_tags_and_result() -> serde_json::Result
     before["tags"][1]["value"] = json!("0-1");
     before["result"] = json!("blackWin");
     before["canRedo"] = json!(true);
+    before["editRevision"] = json!(6);
     assert_picture(&mut games, json!({"type": "Undo", "game": 1}), &before)?;
     assert_picture(
         &mut games,
         json!({"type": "SetTag", "game": 1, "tag": "Date", "text": "2026.13.01"}),
         &before,
     )?;
+    expected["editRevision"] = json!(7);
     assert_picture(&mut games, json!({"type": "Redo", "game": 1}), &expected)
 }
 
@@ -307,6 +318,7 @@ fn each_editable_tag_sets_its_own_field() -> serde_json::Result<()> {
         ("Black", "Beta"),
     ] {
         tags.push(json!({"name": name, "value": text}));
+        expected["editRevision"] = json!(tags.len());
         expected["tags"] = json!(tags);
         assert_picture(
             &mut games,
@@ -323,6 +335,7 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
     play_line(&mut games, "e2e4")?;
     let mut expected = after_e4();
     expected["comment"] = json!("Best by test");
+    expected["editRevision"] = json!(2);
     expected["notation"][0]["commentsAfter"] = json!(["Best by test"]);
     for text in ["Best by test", "invalid }"] {
         assert_picture(
@@ -333,6 +346,8 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
     }
 
     expected["moveSymbol"] = json!("!");
+    expected["notation"][0]["moveSymbol"] = json!("!");
+    expected["editRevision"] = json!(3);
     expected["notation"][0]["symbols"] = json!(["!"]);
     assert_picture(
         &mut games,
@@ -340,6 +355,8 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
         &expected,
     )?;
     expected["positionSymbol"] = json!("+-");
+    expected["notation"][0]["positionSymbol"] = json!("+-");
+    expected["editRevision"] = json!(4);
     expected["notation"][0]["symbols"] = json!(["!", "+-"]);
     assert_picture(
         &mut games,
@@ -349,6 +366,7 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
 
     let mut start = start_picture();
     start["revision"] = json!(2);
+    start["editRevision"] = json!(4);
     start["canUndo"] = json!(true);
     start["hasNextMove"] = json!(true);
     start["notation"] = expected["notation"].clone();
@@ -359,6 +377,7 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
         &start,
     )?;
     start["comment"] = json!("Start");
+    start["editRevision"] = json!(5);
     start["notation"][0]["commentsBefore"] = json!(["Start"]);
     assert_picture(
         &mut games,
@@ -366,6 +385,7 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
         &start,
     )?;
     expected["notation"] = start["notation"].clone();
+    expected["editRevision"] = json!(5);
     expected["revision"] = json!(3);
     assert_picture(
         &mut games,
@@ -374,6 +394,8 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
     )?;
 
     expected["moveSymbol"] = Value::Null;
+    expected["notation"][0]["moveSymbol"] = Value::Null;
+    expected["editRevision"] = json!(6);
     expected["notation"][0]["symbols"] = json!(["+-"]);
     assert_picture(
         &mut games,
@@ -381,6 +403,8 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
         &expected,
     )?;
     expected["positionSymbol"] = Value::Null;
+    expected["notation"][0]["positionSymbol"] = Value::Null;
+    expected["editRevision"] = json!(7);
     expected["notation"][0]["symbols"] = json!([]);
     assert_picture(
         &mut games,
@@ -388,6 +412,7 @@ fn comments_and_symbols_follow_the_current_move() -> serde_json::Result<()> {
         &expected,
     )?;
     expected["comment"] = json!("");
+    expected["editRevision"] = json!(8);
     expected["notation"][0]["commentsAfter"] = json!([]);
     assert_picture(
         &mut games,
@@ -403,6 +428,7 @@ fn shapes_follow_the_current_place_and_leave_the_move_comment_readable() -> serd
     play_line(&mut games, "e2e4")?;
     let mut expected = after_e4();
     expected["squares"] = json!([{"color": "green", "square": "d4"}]);
+    expected["editRevision"] = json!(2);
     expected["arrows"] = json!([{"color": "blue", "from": "g1", "to": "f3"}]);
     assert_picture(
         &mut games,
@@ -411,6 +437,7 @@ fn shapes_follow_the_current_place_and_leave_the_move_comment_readable() -> serd
         &expected,
     )?;
     expected["comment"] = json!("Center");
+    expected["editRevision"] = json!(3);
     expected["notation"][0]["commentsAfter"] = json!(["Center"]);
     assert_picture(
         &mut games,
@@ -420,6 +447,7 @@ fn shapes_follow_the_current_place_and_leave_the_move_comment_readable() -> serd
 
     let mut start = start_picture();
     start["revision"] = json!(2);
+    start["editRevision"] = json!(3);
     start["canUndo"] = json!(true);
     start["hasNextMove"] = json!(true);
     start["notation"] = expected["notation"].clone();
@@ -437,6 +465,7 @@ fn shapes_follow_the_current_place_and_leave_the_move_comment_readable() -> serd
     )?;
 
     expected["squares"] = json!([{"color": "red", "square": "a1"}]);
+    expected["editRevision"] = json!(4);
     expected["arrows"] = json!([{"color": "yellow", "from": "b1", "to": "c3"}]);
     assert_picture(
         &mut games,
@@ -445,6 +474,7 @@ fn shapes_follow_the_current_place_and_leave_the_move_comment_readable() -> serd
         &expected,
     )?;
     expected["squares"] = json!([]);
+    expected["editRevision"] = json!(5);
     expected["arrows"] = json!([]);
     assert_picture(
         &mut games,
@@ -461,6 +491,7 @@ fn the_start_of_an_empty_game_has_a_comment_and_refuses_symbols() -> serde_json:
     start["canUndo"] = json!(true);
     start["comment"] = json!("Start");
     start["startComments"] = json!(["Start"]);
+    start["editRevision"] = json!(1);
     start["unsaved"] = json!(true);
     assert_picture(
         &mut games,
@@ -476,6 +507,7 @@ fn the_start_of_an_empty_game_has_a_comment_and_refuses_symbols() -> serde_json:
     }
     let mut expected = after_e4();
     expected["notation"][0]["commentsBefore"] = json!(["Start"]);
+    expected["editRevision"] = json!(2);
     assert_eq!(
         play(&mut games, "e2e4", None)?,
         json!({"type": "PlayMove", "picture": expected})
@@ -487,7 +519,7 @@ fn the_start_of_an_empty_game_has_a_comment_and_refuses_symbols() -> serde_json:
 fn the_board_offers_one_promotion_and_the_player_chooses_the_piece() -> serde_json::Result<()> {
     let mut games = Games::default();
     let ready = json!({"type": "PlayMove", "picture": {
-        "revision": 8, "fen": "rnbqkbnr/1ppppp1P/8/p7/8/8/PPPPPPP1/RNBQKBNR w KQkq - 0 5",
+        "revision": 8, "editRevision": 8, "fen": "rnbqkbnr/1ppppp1P/8/p7/8/8/PPPPPPP1/RNBQKBNR w KQkq - 0 5",
         "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (30 on the board).",
         "turn": "white", "inCheck": false,
         "legalMoves": legal_moves("a2a3 a2a4 b1a3 b1c3 b2b3 b2b4 c2c3 c2c4 d2d3 d2d4 e2e3 e2e4
@@ -507,7 +539,7 @@ fn the_board_offers_one_promotion_and_the_player_chooses_the_piece() -> serde_js
     assert_eq!(
         play(&mut games, "h7g8", Some("knight"))?,
         json!({"type": "PlayMove", "picture": {
-            "revision": 9, "fen": "rnbqkbNr/1ppppp2/8/p7/8/8/PPPPPPP1/RNBQKBNR b KQkq - 0 5",
+            "revision": 9, "editRevision": 9, "fen": "rnbqkbNr/1ppppp2/8/p7/8/8/PPPPPPP1/RNBQKBNR b KQkq - 0 5",
             "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (29 on the board).",
             "turn": "black", "inCheck": false,
             "legalMoves": legal_moves("a5a4 a8a6 a8a7 b7b5 b7b6 b8a6 b8c6 c7c5 c7c6 d7d5 d7d6 e7e5 e7e6
@@ -531,7 +563,7 @@ fn both_castling_gestures_give_the_same_picture_and_the_board_offers_one() -> se
         assert_eq!(
             play_line(&mut games, "e2e4 e7e5 g1f3 b8c6 f1c4 f8c5")?,
             json!({"type": "PlayMove", "picture": {
-                "revision": 6, "fen": "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+                "revision": 6, "editRevision": 6, "fen": "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
                 "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (32 on the board).",
                 "turn": "white", "inCheck": false,
                 "legalMoves": legal_moves("a2a3 a2a4 b1a3 b1c3 b2b3 b2b4 c2c3 c4a6 c4b3 c4b5 c4d3 c4d5 c4e2
@@ -548,7 +580,7 @@ fn both_castling_gestures_give_the_same_picture_and_the_board_offers_one() -> se
         assert_eq!(
             play(&mut games, gesture, None)?,
             json!({"type": "PlayMove", "picture": {
-                "revision": 7, "fen": "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 b kq - 5 4",
+                "revision": 7, "editRevision": 7, "fen": "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 b kq - 5 4",
                 "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (32 on the board).",
                 "turn": "black", "inCheck": false,
                 "legalMoves": legal_moves("a7a5 a7a6 a8b8 b7b5 b7b6 c5a3 c5b4 c5b6 c5d4 c5d6 c5e3 c5e7 c5f2
@@ -572,7 +604,7 @@ fn a_mated_side_is_in_check_and_has_no_legal_move() -> serde_json::Result<()> {
     assert_eq!(
         play_line(&mut games, "e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7")?,
         json!({"type": "PlayMove", "picture": {
-            "revision": 7, "fen": "r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4",
+            "revision": 7, "editRevision": 7, "fen": "r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4",
             "tablebaseUnavailableReason": "This lookup supports at most 7 pieces (31 on the board).",
             "turn": "black", "inCheck": true, "legalMoves": [],
             "canUndo": true, "canRedo": false, "inVariation": false, "hasNextMove": false,
@@ -593,6 +625,7 @@ fn going_back_keeps_the_notation_and_a_different_reply_adds_a_variation() -> ser
     play_line(&mut games, "e2e4 e7e5")?;
     let mut earlier = after_e4();
     earlier["revision"] = json!(3);
+    earlier["editRevision"] = json!(2);
     earlier["hasNextMove"] = json!(true);
     earlier["notation"] = json!(main_line("e4 e5"));
     assert_eq!(
@@ -626,9 +659,11 @@ fn undo_and_redo_restore_the_board_and_report_the_available_history() -> serde_j
 
     let mut undone = start_picture();
     undone["revision"] = json!(2);
+    undone["editRevision"] = json!(2);
     undone["canRedo"] = json!(true);
     let mut redone = played;
     redone["revision"] = json!(3);
+    redone["editRevision"] = json!(3);
     for (kind, expected) in [
         ("Undo", &undone),
         ("Undo", &undone),
@@ -640,6 +675,7 @@ fn undo_and_redo_restore_the_board_and_report_the_available_history() -> serde_j
 
     let mut start = start_picture();
     start["revision"] = json!(4);
+    start["editRevision"] = json!(3);
     start["notation"] = json!(main_line("e4"));
     start["unsaved"] = json!(true);
     start["canUndo"] = json!(true);
@@ -652,6 +688,337 @@ fn undo_and_redo_restore_the_board_and_report_the_available_history() -> serde_j
 }
 
 #[test]
+fn inline_comment_edits_keep_siblings_and_their_hidden_commands() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"{Chapter} {[%csl Ge4]} {Plan [%cal Ge2e4]} 1. e4 e5 (1... c5 {First} {[%eval +0.21,17]} {Second [%clk 0:12:34]} {Third} 2. Nc3) 2. Nf3 *"}),
+    )?;
+    let selected = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0,0,0]}))?;
+    let edit = |revision: usize, place: &[usize], kind: &str, index: usize, text: &str| {
+        json!({"type":"EditMove","game":1,"revision":1,"editRevision":revision,
+               "place":place,"action":{"type":kind,"index":index,"text":text}})
+    };
+    let intro = ask(&mut games, edit(0, &[0], "SetCommentBefore", 1, "Idea"))?;
+    assert_eq!(
+        intro["picture"]["notation"][0]["commentsBefore"],
+        json!(["Chapter", "Idea"])
+    );
+    for invalid in [
+        edit(1, &[0], "SetCommentBefore", 2, "Outside"),
+        edit(1, &[], "SetCommentBefore", 0, "Outside"),
+        edit(1, &[0, 1], "SetComment", 1, "[%eval -4.00]"),
+        edit(0, &[0, 1], "SetComment", 1, "Stale"),
+    ] {
+        assert_picture(&mut games, invalid, &Value::Null)?;
+    }
+
+    let after = ask(&mut games, edit(1, &[0, 1], "SetComment", 1, "Revised"))?;
+    let cleared = ask(&mut games, edit(2, &[0, 1], "SetComment", 0, ""))?;
+    let undo = ask(&mut games, json!({"type":"Undo","game":1}))?;
+    let redo = ask(&mut games, json!({"type":"Redo","game":1}))?;
+    for response in [&intro, &after, &cleared, &undo, &redo] {
+        assert_eq!(response["picture"]["place"], json!([0, 0, 0]));
+        assert_eq!(response["picture"]["fen"], selected["picture"]["fen"]);
+        assert_eq!(response["picture"]["revision"], 1);
+    }
+    for response in [&after, &undo] {
+        assert_eq!(
+            response["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
+            json!(["First", "Revised", "Third"])
+        );
+    }
+    for response in [&cleared, &redo] {
+        assert_eq!(
+            response["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
+            json!(["Revised", "Third"])
+        );
+    }
+    let saved = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        saved["text"],
+        "{Chapter} {[%csl Ge4]} {Idea [%cal Ge2e4]} 1. e4 e5 (1... c5 {[%eval +0.21,17]} {Revised [%clk 0:12:34]} {Third} 2. Nc3) 2. Nf3 *\n"
+    );
+    let reopened = ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":saved["text"]}),
+    )?;
+    assert_eq!(
+        reopened["opened"]["picture"]["notation"],
+        redo["picture"]["notation"]
+    );
+    Ok(())
+}
+
+#[test]
+fn inline_comment_edits_can_target_a_starting_position_without_moves() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"{Chapter} {[%csl Ge4]} {Plan [%cal Ge2e4]} *"}),
+    )?;
+    let answer = ask(
+        &mut games,
+        json!({"type":"EditMove","game":1,"revision":0,"editRevision":0,"place":[],
+               "action":{"type":"SetCommentBefore","index":1,"text":"Idea"}}),
+    )?;
+    assert_eq!(
+        answer["picture"]["startComments"],
+        json!(["Chapter", "Idea"])
+    );
+    let saved = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        saved["text"],
+        "{Chapter} {[%csl Ge4]} {Idea [%cal Ge2e4]} *\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn comments_on_both_sides_of_an_inactive_move_survive_undo_redo_and_pgn() -> serde_json::Result<()>
+{
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"1. e4 e5 ({Intro [%cal Ga1a2]} 1... c5 {Sicilian} 2. Nc3) 2. Nf3 *"}),
+    )?;
+    let selected = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0,0,0]}))?;
+    let edit = |revision: usize, place: &[usize], kind: &str, text: &str| {
+        json!({"type":"EditMove","game":1,"revision":1,"editRevision":revision,
+               "place":place,"action":{"type":kind,"text":text}})
+    };
+    let intro = ask(&mut games, edit(0, &[0, 1], "SetCommentBefore", "Consider"))?;
+    assert_eq!(
+        intro["picture"]["notation"][1]["variations"][0][0]["commentsBefore"],
+        json!(["Consider"])
+    );
+    for bad in ["}", "[%clk 0:00:10]", "[%cal Ga1a2]"] {
+        assert_picture(
+            &mut games,
+            edit(1, &[0, 1, 0], "SetCommentBefore", bad),
+            &Value::Null,
+        )?;
+    }
+    let before = ask(
+        &mut games,
+        edit(1, &[0, 1, 0], "SetCommentBefore", "Closed or open?"),
+    )?;
+    let after = ask(&mut games, edit(2, &[0, 1, 0], "SetComment", "Closed."))?;
+    let undo = ask(&mut games, json!({"type":"Undo","game":1}))?;
+    assert_eq!(undo["picture"]["notation"], before["picture"]["notation"]);
+    let redo = ask(&mut games, json!({"type":"Redo","game":1}))?;
+    assert_eq!(redo["picture"]["notation"], after["picture"]["notation"]);
+    for response in [&intro, &before, &after, &undo, &redo] {
+        assert_eq!(response["picture"]["place"], json!([0, 0, 0]));
+        assert_eq!(response["picture"]["fen"], selected["picture"]["fen"]);
+        assert_eq!(response["picture"]["revision"], 1);
+    }
+    let saved = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        saved["text"],
+        "1. e4 e5 ({Consider [%cal Ga1a2]} 1... c5 {Sicilian} {[%zobrist before] Closed or open?} 2. Nc3 {Closed.}) 2. Nf3 *\n"
+    );
+    let reopened = ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":saved["text"]}),
+    )?;
+    let line = &reopened["opened"]["picture"]["notation"][1]["variations"][0];
+    assert_eq!(line[0]["commentsAfter"], json!(["Sicilian"]));
+    assert_eq!(line[1]["commentsBefore"], json!(["Closed or open?"]));
+    assert_eq!(line[1]["commentsAfter"], json!(["Closed."]));
+    assert_eq!(
+        reopened["opened"]["picture"]["notation"],
+        after["picture"]["notation"]
+    );
+    Ok(())
+}
+
+#[test]
+fn commenting_on_a_variation_preserves_the_board_and_recorded_values() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"1. e4 e5 (1... c5 {Old [%clk 0:12:34]} {[%eval +0.21,17] [%cal Gc7c5]} 2. Nc3) 2. Nf3 *"}),
+    )?;
+    let selected = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0,0,0]}))?;
+    let comment = |revision: usize, text: &str| json!({"type":"EditMove","game":1,"revision":1,"editRevision":revision,"place":[0,1],"action":{"type":"SetComment","text":text}});
+    let answer = ask(&mut games, comment(0, " Keep options open. "))?;
+    let picture = &answer["picture"];
+    assert_eq!(picture["place"], json!([0, 0, 0]));
+    assert_eq!(picture["fen"], selected["picture"]["fen"]);
+    assert_eq!(picture["revision"], 1);
+    assert_eq!(picture["editRevision"], 1);
+    assert_eq!(
+        picture["notation"][1]["variations"][0][0]["commentsAfter"],
+        json!(["Keep options open."])
+    );
+    assert_eq!(picture["comment"], "");
+    assert_picture(&mut games, comment(0, "stale"), &Value::Null)?;
+    for invalid in [
+        "invalid }",
+        "Note [%clk 0:00:01]",
+        "[%eval -5.00]",
+        "[%cal Ge2e4]",
+        "[%csl Rd3]",
+    ] {
+        assert_picture(&mut games, comment(1, invalid), &Value::Null)?;
+    }
+    let saved = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        saved["text"],
+        "1. e4 e5 (1... c5 {Keep options open. [%clk 0:12:34] [%eval +0.21,17] [%cal Gc7c5]} 2. Nc3) 2. Nf3 *\n"
+    );
+    let cleared = ask(&mut games, comment(1, ""))?;
+    assert_eq!(
+        cleared["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
+        json!([])
+    );
+    let undo = ask(&mut games, json!({"type":"Undo","game":1}))?;
+    assert_eq!(undo["picture"]["place"], json!([0, 0, 0]));
+    assert_eq!(
+        undo["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
+        json!(["Keep options open."])
+    );
+    let redo = ask(&mut games, json!({"type":"Redo","game":1}))?;
+    assert_eq!(
+        redo["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
+        json!([])
+    );
+    let move_picture = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0,1]}))?;
+    assert_eq!(move_picture["picture"]["clock"]["time"], "0:12:34");
+    assert_eq!(move_picture["picture"]["evaluation"], "+0.21");
+    assert_eq!(
+        move_picture["picture"]["arrows"].as_array().unwrap().len(),
+        1
+    );
+    let note = "Try [%idea e4] and [%clk unclear]";
+    let mut request = comment(4, note);
+    request["revision"] = json!(2);
+    let answer = ask(&mut games, request)?;
+    assert_eq!(
+        answer["picture"]["notation"][1]["variations"][0][0]["commentsAfter"],
+        json!([note])
+    );
+    Ok(())
+}
+
+#[test]
+fn promoting_another_line_keeps_the_selected_move_and_its_history() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText", "text":"1. e4 e5 (1... c5 $1 $14 2. Nc3) 2. Nf3 *"}),
+    )?;
+    let selected = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0,0,0]}))?;
+    let promoted = ask(
+        &mut games,
+        json!({"type":"EditMove","game":1,"revision":1,"editRevision":0,
+               "place":[0,1,0],"action":{"type":"PromoteVariation"}}),
+    )?;
+    let sicilian = &selected["picture"]["notation"][1]["variations"][0];
+    assert_eq!(sicilian[0]["inVariation"], true);
+    assert_eq!(sicilian[0]["hasNextMove"], true);
+    assert_eq!(sicilian[0]["moveSymbol"], "!");
+    assert_eq!(sicilian[0]["positionSymbol"], "⩲");
+    assert_eq!(sicilian[1]["hasNextMove"], false);
+    assert_eq!(promoted["picture"]["place"], json!([0, 1, 0]));
+    assert_eq!(promoted["picture"]["fen"], selected["picture"]["fen"]);
+    assert_eq!(promoted["picture"]["notation"][1]["text"], "c5");
+    assert_eq!(promoted["picture"]["editRevision"], 1);
+    let undone = ask(&mut games, json!({"type":"Undo","game":1}))?;
+    assert_eq!(undone["picture"]["place"], json!([0, 0, 0]));
+    assert_eq!(undone["picture"]["notation"][1]["text"], "e5");
+    assert_eq!(undone["picture"]["editRevision"], 2);
+    let redone = ask(&mut games, json!({"type":"Redo","game":1}))?;
+    assert_eq!(redone["picture"]["place"], json!([0, 1, 0]));
+    assert_eq!(redone["picture"]["editRevision"], 3);
+    Ok(())
+}
+
+#[test]
+fn move_menu_edits_only_its_target_and_rejects_an_old_picture() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText", "text":"1. e4 e5 (1... c5 2. Nc3) 2. Nf3 *"}),
+    )?;
+    let selected = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0,0]}))?;
+    for (revision, action, symbols) in [
+        (
+            0,
+            json!({"type":"SetMoveSymbol","symbol":"!"}),
+            json!(["!"]),
+        ),
+        (
+            1,
+            json!({"type":"SetPositionSymbol","symbol":"±"}),
+            json!(["!", "±"]),
+        ),
+        (
+            2,
+            json!({"type":"SetMoveSymbol","symbol":null}),
+            json!(["±"]),
+        ),
+    ] {
+        let answer = ask(
+            &mut games,
+            json!({"type":"EditMove","game":1,"revision":1,
+            "editRevision":revision,"place":[0,1],"action":action}),
+        )?;
+        let picture = &answer["picture"];
+        assert_eq!(picture["revision"], 1);
+        assert_eq!(picture["place"], json!([0, 0]));
+        assert_eq!(picture["fen"], selected["picture"]["fen"]);
+        assert_eq!(
+            picture["notation"][1]["variations"][0][0]["symbols"],
+            symbols
+        );
+        assert_eq!(picture["notation"][1]["symbols"], json!([]));
+    }
+    for (revision, edit_revision, place) in [
+        (0, 3, json!([0, 1])),
+        (1, 2, json!([0, 1])),
+        (1, 3, json!([0, 1, 0, 0])),
+        (1, 3, json!([])),
+    ] {
+        assert_picture(
+            &mut games,
+            json!({"type":"EditMove","game":1,"revision":revision,"editRevision":edit_revision,
+                "place":place,"action":{"type":"DeleteVariation"}}),
+            &Value::Null,
+        )?;
+    }
+    assert_picture(
+        &mut games,
+        json!({"type":"EditMove","game":1,"revision":1,"editRevision":3,
+            "place":[0,1,0,0],"action":{"type":"DeleteRest"}}),
+        &Value::Null,
+    )?;
+    let shortened = ask(
+        &mut games,
+        json!({"type":"EditMove","game":1,"revision":1,
+        "editRevision":3,"place":[0,1],"action":{"type":"DeleteRest"}}),
+    )?;
+    assert_eq!(shortened["picture"]["place"], json!([0, 0]));
+    assert_eq!(
+        shortened["picture"]["notation"][1]["variations"][0][0]["hasNextMove"],
+        false
+    );
+    assert_eq!(
+        ask(&mut games, json!({"type":"GamePgn","game":1}))?["text"],
+        "1. e4 e5 (1... c5 $16) 2. Nf3 *\n"
+    );
+    let deleted = ask(
+        &mut games,
+        json!({"type":"EditMove","game":1,"revision":1,
+        "editRevision":4,"place":[0,1],"action":{"type":"DeleteVariation"}}),
+    )?;
+    assert_eq!(deleted["picture"]["place"], json!([0, 0]));
+    assert_eq!(deleted["picture"]["notation"][1]["variations"], json!([]));
+    Ok(())
+}
+
+#[test]
 fn variation_edits_return_the_new_notation_and_place() -> serde_json::Result<()> {
     let mut games = Games::default();
     play_line(&mut games, "e2e4 e7e5")?;
@@ -660,6 +1027,7 @@ fn variation_edits_return_the_new_notation_and_place() -> serde_json::Result<()>
 
     let mut after_first_move = after_e4();
     after_first_move["revision"] = json!(5);
+    after_first_move["editRevision"] = json!(4);
     after_first_move["hasNextMove"] = json!(true);
     after_first_move["notation"] = json!(main_line("e4 e5"));
     assert_picture(
@@ -669,16 +1037,19 @@ fn variation_edits_return_the_new_notation_and_place() -> serde_json::Result<()>
     )?;
     let mut variation = after_c5_in_variation();
     variation["revision"] = json!(6);
+    variation["editRevision"] = json!(5);
     variation["canRedo"] = json!(true);
     assert_picture(&mut games, json!({"type": "Undo", "game": 1}), &variation)?;
 
     let mut promoted = after_c5_in_variation();
     promoted["revision"] = json!(7);
+    promoted["editRevision"] = json!(6);
     promoted["inVariation"] = json!(false);
     promoted["place"] = json!([0, 0]);
     promoted["notation"] = json!(main_line("e4 c5"));
     promoted["notation"][1]["variations"] = json!([[{
         "place": [0, 1], "number": 1, "side": "black", "text": "e5",
+        "inVariation": true, "hasNextMove": false, "moveSymbol": null, "positionSymbol": null,
         "commentsBefore": [], "commentsAfter": [], "symbols": [], "variations": []
     }]]);
     assert_picture(
@@ -688,6 +1059,7 @@ fn variation_edits_return_the_new_notation_and_place() -> serde_json::Result<()>
     )?;
 
     after_first_move["revision"] = json!(8);
+    after_first_move["editRevision"] = json!(6);
     after_first_move["notation"] = promoted["notation"].clone();
     assert_picture(
         &mut games,
@@ -696,6 +1068,7 @@ fn variation_edits_return_the_new_notation_and_place() -> serde_json::Result<()>
     )?;
     let mut shortened = after_e4();
     shortened["revision"] = json!(8);
+    shortened["editRevision"] = json!(7);
     for kind in ["DeleteRest", "DeleteVariation"] {
         assert_picture(&mut games, json!({"type": kind, "game": 1}), &shortened)?;
     }
@@ -709,6 +1082,7 @@ fn setting_a_start_position_reports_the_board_or_the_refusal() -> serde_json::Re
     let fen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1";
     let mut setup = start_picture();
     setup["revision"] = json!(2);
+    setup["editRevision"] = json!(2);
     setup["fen"] = json!(fen);
     setup["tablebaseUnavailableReason"] = Value::Null;
     setup["legalMoves"] = json!(legal_moves("e1d1 e1d2 e1f1 e1f2 e2e3 e2e4"));
@@ -742,6 +1116,7 @@ fn setting_a_start_position_reports_the_board_or_the_refusal() -> serde_json::Re
     }
     let mut restored = after_e4();
     restored["revision"] = json!(3);
+    restored["editRevision"] = json!(3);
     restored["canRedo"] = json!(true);
     assert_picture(&mut games, json!({"type": "Undo", "game": 1}), &restored)
 }
@@ -760,10 +1135,11 @@ fn opening_pgn_text_gives_the_first_game_and_export_keeps_its_variation() -> ser
     let mut imported = start_picture();
     imported["hasNextMove"] = json!(true);
     imported["tags"] = json!([{"name": "White", "value": "Alpha"}]);
-    imported["unsaved"] = json!(true);
+    imported["canSaveCopy"] = json!(true);
     imported["notation"] = json!(main_line("e4 e5 Nf3"));
     imported["notation"][1]["variations"] = json!([[{
         "place": [0, 1], "number": 1, "side": "black", "text": "c5",
+        "inVariation": true, "hasNextMove": false, "moveSymbol": null, "positionSymbol": null,
         "commentsBefore": [], "commentsAfter": [], "symbols": [], "variations": []
     }]]);
     assert_eq!(
@@ -812,7 +1188,7 @@ fn opening_pgn_text_reports_the_first_problem_and_keeps_the_moves_before_it()
         let mut picture = start_picture();
         picture["hasNextMove"] = json!(true);
         picture["notation"] = json!(main_line(moves));
-        picture["unsaved"] = json!(true);
+        picture["canSaveCopy"] = json!(true);
         assert_eq!(
             ask(
                 &mut Games::default(),
@@ -830,7 +1206,7 @@ fn exporting_an_open_game_reports_a_writer_error() -> serde_json::Result<()> {
     let tags = json!([{"name": "FEN", "value": "broken"}]);
     let mut picture = start_picture();
     picture["tags"] = tags.clone();
-    picture["unsaved"] = json!(true);
+    picture["canSaveCopy"] = json!(true);
     assert_eq!(
         ask(
             &mut games,
@@ -842,6 +1218,7 @@ fn exporting_an_open_game_reports_a_writer_error() -> serde_json::Result<()> {
     );
     let mut played = after_e4();
     played["tags"] = tags;
+    played["canSaveCopy"] = json!(true);
     assert_eq!(
         play(&mut games, "e2e4", None)?,
         json!({"type": "PlayMove", "picture": played})

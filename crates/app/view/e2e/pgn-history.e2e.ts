@@ -18,6 +18,7 @@ import { expect } from "@wdio/globals";
 import { chooseBoardTool } from "./board";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
+import { documentTab } from "./library";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -26,7 +27,7 @@ const capturedAt = "2026-01-02 09:30:00 UTC";
 const game = (white: string) => `[White "${white}"]\n\n*\n`;
 const contents = (path: string) => readFileSync(path, "utf8");
 const history = (session: WebdriverIO.Browser) =>
-  session.$('section[aria-label="Earlier states"]');
+  session.$('main:not([hidden]) section[aria-label="Earlier states"]');
 const state = (session: WebdriverIO.Browser, number: number) =>
   history(session).$(`aria/State ${number}`);
 const dialog = (session: WebdriverIO.Browser) => session.$("dialog[open]");
@@ -38,13 +39,15 @@ async function selectFile(
 ) {
   await pick(choice, path, session);
   await expect(
-    session.$('section[aria-label="Selection"]').$(`p=${path}`),
+    session
+      .$('main:not([hidden]) section[aria-label="Selection"]')
+      .$(`p=${path}`),
   ).toBeDisplayed();
 }
 
-async function showHistory(session: WebdriverIO.Browser) {
-  await session.$("nav").$("aria/Files").click();
-  const toggle = session.$("main").$("button=Earlier states");
+async function showHistory(session: WebdriverIO.Browser, path: string) {
+  await documentTab(session, path).click();
+  const toggle = session.$("main:not([hidden])").$("button=Earlier states");
   if ((await toggle.getAttribute("aria-expanded")) !== "true")
     await toggle.click();
   await expect(history(session)).toBeDisplayed();
@@ -67,7 +70,12 @@ async function checkStateNumbers(
 }
 
 function firstHistoryFolder(work: string) {
-  const root = join(work, "data", "io.github.echo8134.zobrist", "pgn-history");
+  const root = join(
+    work,
+    "data",
+    "io.github.echo8134.zobrist.nightly",
+    "pgn-history",
+  );
   const folders = readdirSync(root, { withFileTypes: true }).filter((entry) =>
     entry.isDirectory(),
   );
@@ -129,12 +137,12 @@ describe("earlier PGN states", function () {
       "Files",
       async (session) => {
         await selectFile(session, path);
-        await showHistory(session);
+        await showHistory(session, path);
         await expect(
           history(session).$("p=No earlier states."),
         ).toBeDisplayed();
         await appendGame(session, "Second");
-        await showHistory(session);
+        await showHistory(session, path);
         await checkStateNumbers(session, [1]);
         await expect(history(session).$(`span=${capturedAt}`)).toBeDisplayed();
         await expect(history(session).$("span=34 bytes")).toBeDisplayed();
@@ -144,8 +152,10 @@ describe("earlier PGN states", function () {
 
     writeFileSync(path, damaged);
     await visitPage(work, "Files", async (session) => {
-      await session.$("main").$("button=Club.pgn").click();
-      await showHistory(session);
+      await session
+        .$(`section[aria-label="Collection"] button[title="${path}"]`)
+        .click();
+      await showHistory(session, path);
       await checkStateNumbers(session, [1]);
       await expect(history(session).$(`span=${capturedAt}`)).toBeDisplayed();
       await expect(history(session).$("span=34 bytes")).toBeDisplayed();
@@ -177,7 +187,7 @@ describe("earlier PGN states", function () {
       writeFileSync(path, damaged);
       await restore(session, 1);
       await expect(
-        session.$("main table tbody tr").$("td=Club"),
+        session.$("main:not([hidden]) table tbody tr").$("td=Club"),
       ).toBeDisplayed();
       expect(contents(path)).toBe(original);
       await checkStateNumbers(session, [2, 1]);
@@ -204,19 +214,19 @@ describe("earlier PGN states", function () {
     await visitPage(work, "Files", async (session) => {
       await selectFile(session, path, "New");
       await appendGame(session, "01");
-      await showHistory(session);
+      await showHistory(session, path);
       await checkStateNumbers(session, [1]);
       await expect(history(session).$("span=0 bytes")).toBeDisplayed();
-      const tab = session.$('header [role="tab"]');
+      const tab = session.$('header [role="tab"][data-board-tab]');
       await tab.click();
       for (let number = 2; number <= 21; number++) {
         await replaceGame(session, String(number).padStart(2, "0"));
       }
-      await showHistory(session);
+      await showHistory(session, path);
       await checkStateNumbers(session, twenty);
       await tab.click();
       await session.keys(["Control", "s"]);
-      await showHistory(session);
+      await showHistory(session, path);
       await checkStateNumbers(session, twenty);
       await restore(session, 2);
       await checkStateNumbers(session, afterRestore);
@@ -229,7 +239,7 @@ describe("earlier PGN states", function () {
       );
       expect(contents(path)).toBe(game("01"));
       await dialog(session).$("button=Close").click();
-      await showHistory(session);
+      await showHistory(session, path);
       await checkStateNumbers(session, afterRestore);
       await restore(session, 22);
       await session.waitUntil(() => contents(path) === game("21"));
@@ -278,7 +288,7 @@ describe("earlier PGN states", function () {
         await owner.close();
       }
 
-      await session.$('header [role="tab"]').click();
+      await session.$('header [role="tab"][data-board-tab]').click();
       await session.keys(["Control", "s"]);
       await expect(
         session.$('header [aria-selected="true"] span:empty'),
@@ -286,7 +296,7 @@ describe("earlier PGN states", function () {
       expect(contents(path)).toBe(game("Bea"));
       await session.$("nav").$("aria/Files").click();
       await selectFile(session, path);
-      await showHistory(session);
+      await showHistory(session, path);
       await checkStateNumbers(session, [2, 1]);
       await restore(session, 2);
       await session.waitUntil(() => contents(path) === game("Ada"));
@@ -305,10 +315,12 @@ describe("earlier PGN states", function () {
       try {
         await replaceGame(session, "Bea");
         expect(contents(path)).toBe(game("Bea"));
-        await expect(session.$('main aside [role="alert"]')).toHaveText(
+        await expect(
+          session.$('main:not([hidden]) > [role="alert"]'),
+        ).toHaveText(
           `Game saved. Could not keep the earlier state in ${folder}. The history folder is read-only.`,
         );
-        await showHistory(session);
+        await showHistory(session, path);
         await checkStateNumbers(session, [1]);
         await expect(history(session).$("span=0 bytes")).toBeDisplayed();
         await restore(session, 1);
@@ -339,24 +351,24 @@ describe("earlier PGN states", function () {
       writeFileSync(damaged, "[[");
       await session.$("nav").$("aria/Files").click();
       await selectFile(session, club);
-      await showHistory(session);
+      await showHistory(session, club);
       await state(session, 2).click();
       await expect(history(session).$('[role="alert"]')).toHaveText(
         `Could not read ${damaged}. Your PGN files are untouched. Restore this state file from a backup or choose another state.`,
       );
       expect(contents(club)).toBe(game("Bea"));
       expect(contents(damaged)).toBe("[[");
-      await session.$('header [role="tab"]').click();
+      await session.$('header [role="tab"][data-board-tab]').click();
       await replaceGame(session, "Cara");
       expect(contents(club)).toBe(game("Cara"));
-      await showHistory(session);
+      await showHistory(session, club);
       await checkStateNumbers(session, [3, 2, 1]);
       await restore(session, 3);
       await session.waitUntil(() => contents(club) === game("Bea"));
       await restore(session, 1);
       await session.waitUntil(() => contents(club) === "");
       await selectFile(session, league);
-      await showHistory(session);
+      await showHistory(session, league);
       await checkStateNumbers(session, [1]);
       await restore(session, 1);
       await session.waitUntil(() => contents(league) === "");
@@ -381,24 +393,27 @@ describe("earlier PGN states", function () {
       renameSync(club, league);
       await session.$("nav").$("aria/Files").click();
       await selectFile(session, league);
-      await showHistory(session);
+      await showHistory(session, league);
       await expect(history(session).$("p=No earlier states.")).toBeDisplayed();
+      await session.$("nav").$("aria/Files").click();
       await session
         .$('section[aria-label="Collection"]')
         .$(`button[title="${club}"]`)
         .click();
       await expect(
-        session.$('section[aria-label="Selection"] [role="status"]'),
+        session.$(
+          'main:not([hidden]) section[aria-label="Selection"] [role="status"]',
+        ),
       ).toHaveText(
         "This file cannot be opened. No such file or directory (os error 2)",
       );
       expect(existsSync(club)).toBe(false);
       renameSync(league, club);
       await selectFile(session, club);
-      await showHistory(session);
+      await showHistory(session, club);
       await checkStateNumbers(session, [1]);
       rmSync(club);
-      await session.$("nav").$("aria/Home").click();
+      await session.$("nav").$("aria/Engines").click();
       await session.$("nav").$("aria/Files").click();
       expect(existsSync(club)).toBe(false);
       expect(readFileSync(first)).toEqual(retained);

@@ -3,8 +3,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
-import { drawnBoard, startPositionWithWhiteAtBottom } from "./board";
+import {
+  drawnBoard,
+  fromMiddleOfBoard,
+  startPositionWithWhiteAtBottom,
+} from "./board";
 import { nativeKey } from "./native-key";
+import { rectangleOf, tile } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -33,20 +38,26 @@ const currentEntries = () =>
   browser
     .$$('nav button[aria-current="page"]')
     .map((button) => button.getComputedLabel());
-const heading = () => browser.$("main").$("h1");
+const heading = () => browser.$("main:not([hidden])").$("h1");
 
-const tabs = () => browser.$$('header [role="tablist"] [role="tab"]');
+const pageTab = () =>
+  browser.$('header [role="tablist"] > :first-child [role="tab"]');
+const tabs = () =>
+  browser.$$('header [role="tablist"] [role="tab"][data-board-tab]');
 const tab = (positionFromLeft: number) =>
   browser.$(
-    `header [role="tablist"] > :nth-child(${positionFromLeft}) [role="tab"]`,
+    `header [role="tablist"] > :nth-child(${positionFromLeft} of :has(> [data-board-tab])) [role="tab"]`,
   );
 const closeButton = (positionFromLeft: number) =>
   browser
-    .$(`header [role="tablist"] > :nth-child(${positionFromLeft})`)
+    .$(
+      `header [role="tablist"] > :nth-child(${positionFromLeft} of :has(> [data-board-tab]))`,
+    )
     .$("aria/Close New game");
 const plusButton = () => browser.$("header").$("aria/New board");
 
-const turnButton = () => browser.$("main").$("aria/Turn the board");
+const turnButton = () =>
+  browser.$("main:not([hidden])").$("aria/Turn the board");
 
 async function openTabAndWait() {
   const tabsBefore = await tabs().length;
@@ -55,7 +66,9 @@ async function openTabAndWait() {
 }
 
 const shown = async () => ({
-  headings: await browser.$$("main h1").map((heading) => heading.getText()),
+  headings: await browser
+    .$$("main:not([hidden]) h1")
+    .map((heading) => heading.getText()),
   boards: await browser.$$("main cg-board").length,
   currentEntries: await currentEntries(),
   tabsAreSelected: await tabs().map(
@@ -86,14 +99,8 @@ const drawnCoordinates = () =>
 
 type BottomSide = "white" | "black";
 
-async function offsetFromMiddleOfBoard(square: string, bottomSide: BottomSide) {
-  const squareSide = (await browser.$("main cg-board").getSize("width")) / 8;
-  const fromFileA = "abcdefgh".indexOf(square.charAt(0));
-  const fromRank1 = Number(square.charAt(1)) - 1;
-  const fromLeft = bottomSide === "white" ? fromFileA : 7 - fromFileA;
-  const fromTop = bottomSide === "white" ? 7 - fromRank1 : fromRank1;
-  return { x: (fromLeft - 3.5) * squareSide, y: (fromTop - 3.5) * squareSide };
-}
+const offsetFromMiddleOfBoard = (square: string, bottomSide: BottomSide) =>
+  fromMiddleOfBoard(square, browser, bottomSide);
 
 async function clickSquare(square: string, bottomSide: BottomSide = "white") {
   await browser
@@ -124,7 +131,8 @@ async function dragPiece(
 }
 
 async function playMoves(moves: string, bottomSide: BottomSide = "white") {
-  const writtenMoves = () => browser.$$("main aside li").length;
+  const writtenMoves = () =>
+    browser.$$("main section[aria-label=Notation] ol li").length;
   let expectedMoves = await writtenMoves();
   for (const move of moves.split(" ")) {
     await clickSquare(move.slice(0, 2), bottomSide);
@@ -140,7 +148,7 @@ async function playMoves(moves: string, bottomSide: BottomSide = "white") {
 
 const readNotation = `
   const notationText = (currentInBrackets) => {
-    const texts = document.createTreeWalker(document.querySelector("main aside ol"), NodeFilter.SHOW_TEXT);
+    const texts = document.createTreeWalker(document.querySelector("main section[aria-label=Notation] ol"), NodeFilter.SHOW_TEXT);
     const parts = [];
     while (texts.nextNode()) {
       const text = texts.currentNode.textContent;
@@ -153,7 +161,7 @@ const readNotation = `
 const markedNotation = () =>
   browser.execute(`${readNotation} return notationText(true);`);
 const moveInNotation = (name: string) =>
-  browser.$("main aside").$(`aria/${name}`);
+  browser.$("main section[aria-label=Notation]").$(`aria/${name}`);
 
 // A mark of the board counts only while it is drawn, because the board component keeps the
 // element of a mark that is gone.
@@ -191,7 +199,7 @@ const game = (squares: string, bottomSide: BottomSide = "white") =>
       selected: marked("selected"),
       check: marked("check"),
       notation: notationText(false),
-      currentMoves: [...document.querySelectorAll("main aside [aria-current]")].map(
+      currentMoves: [...document.querySelectorAll("main section[aria-label=Notation] [aria-current]")].map(
         (move) => move.textContent,
       ),
     };
@@ -220,17 +228,36 @@ describe("the window", () => {
     mkdirSync(screenshots, { recursive: true });
   });
 
-  it("opens with the top bar, the icon bar, and the Home page", async () => {
-    await expect(browser.$("header")).toHaveText("zobrist");
-    await expect(heading()).toHaveText("Home");
+  it("opens with the top bar, the icon bar, and the Files page", async () => {
+    await expect(browser.$("header > div:first-child")).toHaveText("zobrist");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Files");
+    await expect(pageTab()).toHaveText("Files");
+    await expect(pageTab()).not.toHaveAttribute("data-preview");
+    await expect(heading()).toHaveText("Files");
+    const actions = browser.$(
+      'main:not([hidden]) [role="toolbar"][aria-label="Files"]',
+    );
+    await expect(actions.$("button=Open")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(actions.$("button=New")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(actions.$('[role="menu"]')).not.toExist();
+    await expect(
+      browser.$('nav [aria-label="Home"], nav [aria-label="Databases"]'),
+    ).not.toExist();
     expect(
       await browser.$$("nav button").map((button) => button.getText()),
     ).toEqual([
-      "Home",
       "Files",
-      "Databases",
       "Events",
       "Engines",
+      "Opening repertoire",
+      "My games",
+      "Tactics",
       "User",
       "Settings",
     ]);
@@ -242,10 +269,15 @@ describe("the window", () => {
       true,
       true,
       true,
+      true,
     ]);
-    expect(await currentEntries()).toEqual(["Home"]);
+    expect(await currentEntries()).toEqual(["Files"]);
     expect(await tabs().length).toBe(0);
-    expect(await plusButton().getLocation("x")).toBe(208 + 8);
+    await expect(pageTab()).toHaveAttribute("aria-selected", "true");
+    expect(await pageTab().getLocation("x")).toBe(208 + 8);
+    expect(await plusButton().getLocation("x")).toBe(
+      208 + 8 + (await pageTab().getSize("width")) + 4,
+    );
 
     expect(await screenshot("home")).toEqual({ width: 1280, height: 800 });
   });
@@ -272,14 +304,43 @@ describe("the window", () => {
     });
   });
 
+  it("returns from Events to Files and opens and dismisses the Files menu with the keyboard", async () => {
+    await entry("Events").click();
+    await expect(heading()).toHaveText("Events");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Events");
+    await entry("Files").click();
+    await expect(heading()).toHaveText("Files");
+    expect(await currentEntries()).toEqual(["Files"]);
+    const actions = browser.$('main:not([hidden]) [role="toolbar"]');
+    const open = actions.$("button=Open");
+    await browser.execute(
+      'document.querySelector("main:not([hidden]) [role=toolbar] button").focus()',
+    );
+    await expect(open).toBeFocused();
+    nativeKey("enter");
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect(actions.$("button=Recent files & boards")).toBeDisplayed();
+    await expect(actions.$("button=Paste PGN…")).toBeDisplayed();
+    nativeKey("escape");
+    await expect(open).toHaveAttribute("aria-expanded", "false");
+    await expect(open).toBeFocused();
+    await expect(actions.$('[role="menu"]')).not.toExist();
+    nativeKey("enter");
+    await expect(actions.$('[role="menu"]')).toBeFocused();
+    nativeKey("tab");
+    await expect(actions.$("button=New")).toBeFocused();
+    await expect(actions.$('[role="menu"]')).not.toExist();
+  });
+
   for (const name of [
-    "Files",
-    "Databases",
     "Events",
     "Engines",
+    "Opening repertoire",
+    "My games",
+    "Tactics",
     "User",
     "Settings",
-    "Home",
+    "Files",
   ]) {
     it(`shows the page ${name} after a click on its entry`, async () => {
       await entry(name).click();
@@ -287,20 +348,34 @@ describe("the window", () => {
       await expect(heading()).toHaveText(name);
       expect(await currentEntries()).toEqual([name]);
 
+      await expect(pageTab()).toHaveAttribute("aria-label", name);
+      await expect(pageTab()).toHaveText(name);
+      await expect(pageTab()).toHaveAttribute("title", `${name} · Preview`);
+      await expect(pageTab()).toHaveAttribute("aria-selected", "true");
+      await expect(browser.$$('header [role="tab"]')).toBeElementsArrayOfSize(
+        1,
+      );
       if (name === "Events") {
-        await expect(browser.$("main")).toHaveText(name);
-        expect(await browser.$$("main > *").length).toBe(1);
+        const events = browser.$('main[data-section="Events"]:not([hidden])');
+        for (const control of [
+          'button[aria-label="Live"]',
+          'button[aria-label="Past week"]',
+          'input[aria-label="Event, player or opening"]',
+        ])
+          await expect(events.$(control)).toBeDisplayed();
       }
     });
   }
 
   it("offers a Lichess connection and shows the planned Chess.com account", async () => {
     await entry("User").click();
-    expect(await browser.$$("main h2").map((title) => title.getText())).toEqual(
-      ["Local profile", "Connected accounts"],
-    );
     expect(
-      await browser.$$("main h2 + p").map((line) => line.getText()),
+      await browser.$$("main:not([hidden]) h2").map((title) => title.getText()),
+    ).toEqual(["Local profile", "Connected accounts"]);
+    expect(
+      await browser
+        .$$("main:not([hidden]) h2 + p")
+        .map((line) => line.getText()),
     ).toEqual(["On this device"]);
     const accounts = browser.$('section[aria-labelledby="chess-accounts"]');
     await expect(accounts.$("span=Lichess")).toBeDisplayed();
@@ -318,8 +393,12 @@ describe("the window", () => {
   it("opens and closes the connected Lichess description with the keyboard", async () => {
     const { ZOBRIST_TEST_DATA: data } = process.env;
     if (!data) throw new Error("The window test needs its own data directory.");
-    const accounts = join(data, "io.github.echo8134.zobrist", "accounts.json");
-    await entry("Home").click();
+    const accounts = join(
+      data,
+      "io.github.echo8134.zobrist.nightly",
+      "accounts.json",
+    );
+    await entry("Files").click();
     writeFileSync(
       accounts,
       JSON.stringify({
@@ -333,7 +412,7 @@ describe("the window", () => {
     );
     try {
       await entry("User").click();
-      const lichess = browser.$("main details");
+      const lichess = browser.$("main:not([hidden]) details");
       const summary = lichess.$("summary");
       const description = lichess.$("p");
       await expect(summary).toHaveText(
@@ -349,7 +428,7 @@ describe("the window", () => {
       await expect(lichess).toHaveAttribute("open");
       await expect(description).toBeDisplayed();
       await expect(description).toHaveText(
-        "Download public games. Dates are in UTC. Overlapping downloads can add the same game twice.",
+        "Download public games. Dates are in UTC. Overlapping downloads can add the same game twice. In Files, open My Lichess Studies to import a study.",
       );
       nativeKey("enter");
       await expect(lichess).not.toHaveAttribute("open");
@@ -361,8 +440,11 @@ describe("the window", () => {
 
   it("shows on Settings the version that Rust answered", async () => {
     await entry("Settings").click();
+    await browser.$("main:not([hidden])").$("button=About").click();
 
-    await expect(browser.$("main").$("p")).toHaveText(`zobrist ${version}`);
+    await expect(
+      browser.$("main:not([hidden])").$('section[aria-label="About"]').$("p"),
+    ).toHaveText(`zobrist ${version}`);
 
     expect(await screenshot("settings")).toEqual({ width: 1280, height: 800 });
   });
@@ -370,19 +452,23 @@ describe("the window", () => {
   it("collapses the icon bar to a strip of icons", async () => {
     await toggle("Collapse the icon bar").click();
 
-    await expect(browser.$("header")).toHaveText("");
+    await expect(browser.$("header > div:first-child")).toHaveText("");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Settings");
+    await expect(pageTab()).toHaveText("Settings");
     expect(
       await browser.$$("nav button").map((button) => button.getComputedLabel()),
     ).toEqual([
-      "Home",
       "Files",
-      "Databases",
       "Events",
       "Engines",
+      "Opening repertoire",
+      "My games",
+      "Tactics",
       "User",
       "Settings",
     ]);
     expect(await entryNamesAreDisplayed()).toEqual([
+      false,
       false,
       false,
       false,
@@ -396,7 +482,7 @@ describe("the window", () => {
   });
 
   it("shows pages after clicks on their icons in the collapsed bar", async () => {
-    for (const name of ["Databases", "User", "Events"]) {
+    for (const name of ["Files", "User", "Events"]) {
       await entry(name).click();
 
       await expect(heading()).toHaveText(name);
@@ -409,8 +495,11 @@ describe("the window", () => {
   it("opens the icon bar again and keeps the current page", async () => {
     await toggle("Open the icon bar").click();
 
-    await expect(browser.$("header")).toHaveText("zobrist");
+    await expect(browser.$("header > div:first-child")).toHaveText("zobrist");
+    await expect(pageTab()).toHaveAttribute("aria-label", "Events");
+    await expect(pageTab()).toHaveText("Events");
     expect(await entryNamesAreDisplayed()).toEqual([
+      true,
       true,
       true,
       true,
@@ -446,9 +535,15 @@ describe("the window", () => {
       "New game",
     ]);
     expect(await tab(1).getSize()).toEqual({ width: 160, height: 28 });
-    expect(await tab(1).getLocation("x")).toBe(208 + 8);
-    expect(await tab(2).getLocation("x")).toBe(208 + 8 + 160 + 4);
-    expect(await plusButton().getLocation("x")).toBe(208 + 8 + 2 * (160 + 4));
+    expect(await tab(1).getLocation("x")).toBe(
+      208 + 8 + (await pageTab().getSize("width")) + 4,
+    );
+    expect(await tab(2).getLocation("x")).toBe(
+      208 + 8 + (await pageTab().getSize("width")) + 4 + 160 + 4,
+    );
+    expect(await plusButton().getLocation("x")).toBe(
+      208 + 8 + (await pageTab().getSize("width")) + 4 + 2 * (160 + 4),
+    );
 
     expect(await screenshot("tabs")).toEqual({ width: 1280, height: 800 });
   });
@@ -462,23 +557,20 @@ describe("the window", () => {
     });
   });
 
-  it("lays out the board, the button at its upper right, and the empty notation area", async () => {
-    const notationArea = browser.$("main aside");
-    expect(await notationArea.getSize("width")).toBe(320);
-    expect(await notationArea.getLocation("x")).toBe(1280 - 320);
-    expect(await notationArea.$("ol").getText()).toBe("");
+  it("lays out the board, the turn button below it, and the empty notation area", async () => {
+    const notation = tile("Notation");
+    expect(await notation.getSize("width")).toBe(569);
+    expect(await notation.getLocation("x")).toBe(705);
+    expect(await notation.$("ol").getText()).toBe("");
 
-    const board = browser.$("main cg-board");
-    expect(await board.getSize()).toEqual({ width: 672, height: 672 });
-    expect(await board.getLocation()).toEqual({
-      x: 248,
-      y: 104,
+    expect(await rectangleOf("main cg-board")).toEqual({
+      x: 244.5,
+      y: 240,
+      width: 424,
+      height: 424,
     });
-    expect(await turnButton().getSize()).toEqual({ width: 32, height: 28 });
-    expect(await turnButton().getLocation()).toEqual({
-      x: 248 + 672 + 6,
-      y: 104,
-    });
+    expect(await turnButton().getSize()).toEqual({ width: 28, height: 28 });
+    expect(await turnButton().getLocation()).toEqual({ x: 526.5, y: 664 });
 
     expect(await screenshot("board")).toEqual({ width: 1280, height: 800 });
   });
@@ -512,23 +604,25 @@ describe("the window", () => {
   it("leaves a dragged piece on its square", async () => {
     await browser
       .$("main cg-board piece.white.king")
-      .dragAndDrop({ x: 0, y: -2 * (672 / 8) });
+      .dragAndDrop({ x: 0, y: -2 * (424 / 8) });
 
     await expectSoon(drawnBoard, startPositionWithWhiteAtBottom);
   });
 
   it("fits the board to the size of the window", async () => {
-    await browser.setWindowSize(900, 600);
-
     const board = browser.$("main cg-board");
-    await expect(board).toHaveSize({ width: 296, height: 296 });
-    expect(await browser.$("main aside").getSize("width")).toBe(320);
-    expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
+    try {
+      await browser.setWindowSize(900, 600);
 
-    await browser.setWindowSize(1280, 800);
+      await expect(board).toHaveSize({ width: 248, height: 248 });
+      expect(await tile("Notation").getSize("width")).toBe(364);
+      expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
+    } finally {
+      await browser.setWindowSize(1280, 800);
+    }
 
-    await expect(board).toHaveSize({ width: 672, height: 672 });
-    expect(await browser.$("main aside").getSize("width")).toBe(320);
+    await expect(board).toHaveSize({ width: 424, height: 424 });
+    expect(await tile("Notation").getSize("width")).toBe(569);
   });
 
   it("shows a page again after a click on its entry and keeps the tabs", async () => {
@@ -575,13 +669,13 @@ describe("the window", () => {
 
   it("keeps the page shown when a tab closes", async () => {
     await openTabAndWait();
-    await entry("Home").click();
+    await entry("Files").click();
     await closeButton(1).click();
 
     expect(await shown()).toEqual({
-      headings: ["Home"],
+      headings: ["Files"],
       boards: 0,
-      currentEntries: ["Home"],
+      currentEntries: ["Files"],
       tabsAreSelected: [],
     });
   });
@@ -617,7 +711,9 @@ describe("the window", () => {
   it("keeps the tabs over the area when the icon bar collapses", async () => {
     await toggle("Collapse the icon bar").click();
 
-    expect(await tab(1).getLocation("x")).toBe(48 + 8);
+    expect(await tab(1).getLocation("x")).toBe(
+      48 + 8 + (await pageTab().getSize("width")) + 4,
+    );
     expect(await shown()).toEqual({
       headings: [],
       boards: 1,
@@ -656,7 +752,9 @@ describe("the window", () => {
       currentEntries: ["Files"],
       tabsAreSelected: [],
     });
-    expect(await plusButton().getLocation("x")).toBe(48 + 8);
+    expect(await plusButton().getLocation("x")).toBe(
+      48 + 8 + (await pageTab().getSize("width")) + 4,
+    );
   });
 
   it("moves a piece by dragging and by two clicks, and writes the moves", async () => {
@@ -789,7 +887,8 @@ describe("the window", () => {
       notation: "1. h4 g5 2. hxg5 h6 3. gxh6 a6 4. h7 a5",
       currentMoves: ["a5"],
     };
-    const chooser = () => browser.$("main fieldset");
+    const chooser = () =>
+      browser.$('main section[aria-label="Board"] fieldset');
     const choices = () =>
       chooser()
         .$$("button")
@@ -800,10 +899,14 @@ describe("the window", () => {
     await expect(chooser()).toBeDisplayed();
     expect(await chooser().getComputedRole()).toBe("group");
     expect(await choices()).toEqual(["Queen", "Knight", "Rook", "Bishop"]);
-    expect(await chooser().getSize()).toEqual({ width: 84, height: 4 * 84 });
-    expect(await chooser().getLocation()).toEqual({
-      x: 248 + 6 * 84,
-      y: 104,
+    expect(await chooser().getSize()).toEqual({ width: 53, height: 4 * 53 });
+    expect(
+      await rectangleOf('main section[aria-label="Board"] fieldset'),
+    ).toEqual({
+      x: 244.5 + 6 * 53,
+      y: 240,
+      width: 53,
+      height: 4 * 53,
     });
     expect(await chooser().$("aria/Queen").getLocation("y")).toBeLessThan(
       await chooser().$("aria/Bishop").getLocation("y"),
@@ -826,9 +929,13 @@ describe("the window", () => {
     await dragPiece("h7", "g8", "black");
 
     await expect(chooser()).toBeDisplayed();
-    expect(await chooser().getLocation()).toEqual({
-      x: 248 + 84,
-      y: 104 + 4 * 84,
+    expect(
+      await rectangleOf('main section[aria-label="Board"] fieldset'),
+    ).toEqual({
+      x: 244.5 + 53,
+      y: 240 + 4 * 53,
+      width: 53,
+      height: 4 * 53,
     });
     expect(await chooser().$("aria/Queen").getLocation("y")).toBeGreaterThan(
       await chooser().$("aria/Bishop").getLocation("y"),
@@ -919,42 +1026,43 @@ describe("the window", () => {
     });
   });
 
-  // The icon bar needs 268 px, so the window is no lower than that and the top bar. Sixty moves
-  // fill ten lines, which is more than the notation area holds in that window.
+  // Narrow the notation to fit fewer moves on a line and force its own scrollbar.
   it("lets a notation that is longer than its area scroll, and keeps the window as it is", async () => {
     await openTabAndWait();
     await playMoves(Array(15).fill("g1f3 g8f6 f3g1 f6g8").join(" "));
 
-    await browser.setWindowSize(1280, 40 + 268);
+    try {
+      await browser.setWindowSize(800, 40 + 268);
 
-    await expect(browser.$("main aside")).toHaveSize({
-      width: 320,
-      height: 268 - 40,
-    });
-    expect(
-      await browser.execute(`
-        const scrolled = document.querySelector("main aside ol").parentElement;
-        const row = document.querySelector("main aside > div");
-        scrolled.scrollTop = scrolled.scrollHeight;
-        return {
-          heightOfThePage: document.documentElement.scrollHeight,
-          notationScrolledDown: scrolled.scrollTop > 0,
-          topOfTheRowOfButtons: row.getBoundingClientRect().y,
-          heightOfTheRowOfButtons: row.getBoundingClientRect().height,
-        };
-      `),
-    ).toEqual({
-      heightOfThePage: 40 + 268,
-      notationScrolledDown: true,
-      topOfTheRowOfButtons: 40 + 40,
-      heightOfTheRowOfButtons: 40,
-    });
-
-    await browser.setWindowSize(1280, 800);
+      await expect(tile("Notation")).toHaveSize({
+        width: 310,
+        height: 270,
+      });
+      expect(
+        await browser.execute(`
+          const scrolled = document.querySelector("main section[aria-label=Notation] ol").parentElement;
+          const row = document.querySelector("main section[aria-label=Notation] > div");
+          scrolled.scrollTop = scrolled.scrollHeight;
+          return {
+            heightOfThePage: document.documentElement.scrollHeight,
+            notationScrolledDown: scrolled.scrollTop > 0,
+            topOfTheRowOfButtons: row.getBoundingClientRect().y,
+            heightOfTheRowOfButtons: row.getBoundingClientRect().height,
+          };
+        `),
+      ).toEqual({
+        heightOfThePage: 40 + 268,
+        notationScrolledDown: true,
+        topOfTheRowOfButtons: 24 + 40 + 40 + 6,
+        heightOfTheRowOfButtons: 28,
+      });
+    } finally {
+      await browser.setWindowSize(1280, 800);
+    }
 
     await expect(browser.$("main cg-board")).toHaveSize({
-      width: 672,
-      height: 672,
+      width: 424,
+      height: 424,
     });
   }).timeout(60_000);
 
@@ -1069,28 +1177,23 @@ describe("the window", () => {
     );
   });
 
-  it("writes a variation of the main line on a line of its own", async () => {
+  it("indents the first two levels of variations below their moves", async () => {
     expect(
       await browser.execute(`
-        const notation = document.querySelector("main aside ol").getBoundingClientRect();
-        const variation = document.querySelector("main aside ol > li > span + span");
-        const innerVariation = variation.querySelector("span + span");
-        const isOnTheLineOfItsMove = (written) => {
-          const { y } = written.getBoundingClientRect();
+        const notation = document.querySelector("main section[aria-label=Notation] ol").getBoundingClientRect();
+        const variation = document.querySelector("main section[aria-label=Notation] ol > li > span + span");
+        const innerVariation = variation.querySelector("ol > li > span + span");
+        const position = (written) => {
+          const { x, y } = written.getBoundingClientRect();
           const move = written.previousElementSibling.getBoundingClientRect();
-          return y >= move.y && y < move.y + move.height;
+          return { fromLeft: x - notation.x, belowMove: y - move.bottom };
         };
-        return {
-          fromLeft: variation.getBoundingClientRect().x - notation.x,
-          isOnTheLineOfItsMove: isOnTheLineOfItsMove(variation),
-          innerVariationIsOnTheLineOfItsMove: isOnTheLineOfItsMove(innerVariation),
-        };
+        return [position(variation), position(innerVariation)];
       `),
-    ).toEqual({
-      fromLeft: 16,
-      isOnTheLineOfItsMove: false,
-      innerVariationIsOnTheLineOfItsMove: true,
-    });
+    ).toEqual([
+      { fromLeft: 16, belowMove: 5 },
+      { fromLeft: 28, belowMove: 5 },
+    ]);
   });
 
   it("goes to a move that the game has when that move is played again", async () => {
@@ -1173,11 +1276,15 @@ describe("the window", () => {
       "1. h4 g5 2. hxg5 h6 3. gxh6 a6 4. h7 [a5] 5. hxg8=N",
     );
     await dragPiece("h7", "g8", "black");
-    await expect(browser.$("main fieldset")).toBeDisplayed();
+    await expect(
+      browser.$('main section[aria-label="Board"] fieldset'),
+    ).toBeDisplayed();
 
     await browser.keys("ArrowLeft");
 
-    await expect(browser.$("main fieldset")).not.toBeExisting();
+    await expect(
+      browser.$('main section[aria-label="Board"] fieldset'),
+    ).not.toBeExisting();
     await expectSoon(
       markedNotation,
       "1. h4 g5 2. hxg5 h6 3. gxh6 a6 4. [h7] a5 5. hxg8=N",
@@ -1192,7 +1299,7 @@ describe("the window", () => {
       new MutationObserver((changes, observer) => {
         observer.disconnect();
         pressLeftArrow();
-      }).observe(document.querySelector("main aside"), {
+      }).observe(document.querySelector("main section[aria-label=Notation]"), {
         attributes: true,
         subtree: true,
         attributeFilter: ["aria-current"],

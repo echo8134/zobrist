@@ -340,6 +340,14 @@ impl<'game> Step<'game> {
         &self.before
     }
 
+    /// The resulting position, including the correct counters after a null move.
+    #[must_use]
+    pub fn position_after(&self) -> Chess {
+        let mut position = self.before.clone();
+        self.node.replay(&mut position);
+        position
+    }
+
     /// The move in standard notation with its check or mate suffix, like `Qxf7#` or `--`.
     #[must_use]
     pub fn notation(&self) -> SanPlus {
@@ -424,6 +432,17 @@ impl GameBuilder {
         }
     }
 
+    /// Reads a comment encoded by [`crate::comment::movetext`].
+    pub fn movetext_comment(&mut self, text: String) {
+        if let Some(before) = text.strip_prefix(crate::comment::BEFORE) {
+            self.innermost().waiting_comments.push(before.to_owned());
+        } else if let Some(literal) = text.strip_prefix(crate::comment::LITERAL) {
+            self.comment(literal.to_owned());
+        } else {
+            self.comment(text);
+        }
+    }
+
     /// Opens a variation that replaces the last move of the innermost open line. Its first move
     /// is played on the position before that move.
     pub fn begin_variation(&mut self) -> Result<(), VariationError> {
@@ -438,6 +457,10 @@ impl GameBuilder {
             .ok_or(VariationError::NoMove)?;
         self.variations.push(OpenLine::new(start));
         Ok(())
+    }
+
+    pub(crate) fn in_variation(&self) -> bool {
+        !self.variations.is_empty()
     }
 
     /// Closes the innermost open variation. Does nothing when no variation is open.

@@ -3,16 +3,35 @@ import type { AddedPgnPath } from "./AddedPgnPath";
 import type { AnalysisSnapshot } from "./AnalysisSnapshot";
 import type { BoardAppearance } from "./BoardAppearance";
 import type { BoardPicture } from "./BoardPicture";
+import type { BroadcastEvent } from "./BroadcastEvent";
+import type { BroadcastGame } from "./BroadcastGame";
+import type { BroadcastRound } from "./BroadcastRound";
+import type { CloudAnswer } from "./CloudAnswer";
+import type { CloudConnection } from "./CloudConnection";
+import type { CloudOpenAnswer } from "./CloudOpenAnswer";
+import type { CloudPrepareAnswer } from "./CloudPrepareAnswer";
+import type { CloudSearchAnswer } from "./CloudSearchAnswer";
+import type { CollectionCard } from "./CollectionCard";
 import type { CollectionEntry } from "./CollectionEntry";
+import type { CollectionFile } from "./CollectionFile";
+import type { CollectionTag } from "./CollectionTag";
+import type { DatabaseComparisonAnswer } from "./DatabaseComparisonAnswer";
 import type { DatabaseEntry } from "./DatabaseEntry";
+import type { DatabaseImport } from "./DatabaseImport";
+import type { DatabaseLineAnswer } from "./DatabaseLineAnswer";
+import type { DatabaseMember } from "./DatabaseMember";
 import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
 import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
 import type { EngineEntry } from "./EngineEntry";
+import type { EngineOffer } from "./EngineOffer";
+import type { ExplorerAnswer } from "./ExplorerAnswer";
 import type { FileCollection } from "./FileCollection";
 import type { GamePicture } from "./GamePicture";
 import type { GameRow } from "./GameRow";
+import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
+import type { LichessStudy } from "./LichessStudy";
 import type { OpenGameAnswer } from "./OpenGameAnswer";
 import type { OpenGameLinkAnswer } from "./OpenGameLinkAnswer";
 import type { OpenedGame } from "./OpenedGame";
@@ -20,14 +39,102 @@ import type { PgnExport } from "./PgnExport";
 import type { PgnFileAnswer } from "./PgnFileAnswer";
 import type { PositionChange } from "./PositionChange";
 import type { PositionDraft } from "./PositionDraft";
+import type { PreviewFrame } from "./PreviewFrame";
+import type { ReleaseCheck } from "./ReleaseCheck";
+import type { RepertoireHints } from "./RepertoireHints";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
 import type { TablebaseAnswer } from "./TablebaseAnswer";
 import type { VariationAnswer } from "./VariationAnswer";
+import type { ZobristRow } from "./ZobristRow";
 
 /**
  * What Rust answers. Each case has the name of its request.
  */
-export type Response = { "type": "PrepareToClose", 
+export type Response = { "type": "ListBroadcasts", 
+/**
+ * Live or recent tournaments.
+ */
+events: Array<BroadcastEvent>, 
+/**
+ * Why the list could not be loaded.
+ */
+error: string | null, } | { "type": "ListBroadcastRounds", 
+/**
+ * Rounds available for viewing.
+ */
+rounds: Array<BroadcastRound>, 
+/**
+ * Why the rounds could not be loaded.
+ */
+error: string | null, } | { "type": "LoadBroadcastRound", 
+/**
+ * Identifies the edition shown to the player.
+ */
+snapshot: string, 
+/**
+ * Boards in broadcast order.
+ */
+games: Array<BroadcastGame>, 
+/**
+ * Why the games could not be loaded.
+ */
+error: string | null, } | { "type": "OpenBroadcastGame", 
+/**
+ * The game at the requested position.
+ */
+opened: OpenedGame | null, 
+/**
+ * Why the game could not be opened.
+ */
+error: string | null, } | { "type": "SaveBroadcastGames", 
+/**
+ * New games written.
+ */
+saved: number, 
+/**
+ * Games already saved.
+ */
+skipped: number, 
+/**
+ * Why the games could not be saved.
+ */
+error: string | null, } | { "type": "LibraryCards", 
+/**
+ * Personal collection settings.
+ */
+cards: { [key in string]: CollectionCard }, 
+/**
+ * The player's tags, by name.
+ */
+tags: Array<CollectionTag>, } | { "type": "EditCollectionTags", 
+/**
+ * Every tag that a collection has, by name.
+ */
+tags: Array<CollectionTag>, } | { "type": "SaveCollectionCard", 
+/**
+ * Personal collection settings after the edit.
+ */
+cards: { [key in string]: CollectionCard }, } | { "type": "PreviewDatabaseGame", 
+/**
+ * Start position followed by up to 1024 half-moves.
+ */
+frames: Array<PreviewFrame>, 
+/**
+ * Open the full board to see further moves.
+ */
+truncated: boolean, } | { "type": "ComposeDatabase", 
+/**
+ * File created.
+ */
+path: string, 
+/**
+ * Number of games written.
+ */
+games: number, 
+/**
+ * The list after registration. Backups have no registration.
+ */
+entries: Array<DatabaseEntry> | null, } | { "type": "PrepareToClose", 
 /**
  * The sentence to show while waiting.
  */
@@ -43,7 +150,15 @@ selected: number | null,
 /**
  * Where to find the original session if any part could not be restored.
  */
-warning?: string, } | { "type": "CheckpointBoards" } | { "type": "QuitWithBoards" } | { "type": "AddEngineVariation", 
+warning?: string, } | { "type": "CheckpointBoards" } | { "type": "QuitWithBoards" } | { "type": "LookupCloud", 
+/**
+ * Stored lines or the reason they are unavailable.
+ */
+answer: CloudAnswer, } | { "type": "AddCloudVariation", 
+/**
+ * Whether the notation changed.
+ */
+answer: VariationAnswer, } | { "type": "AddEngineVariation", 
 /**
  * Whether anything changed in the game.
  */
@@ -51,11 +166,51 @@ answer: VariationAnswer, } | { "type": "Analysis",
 /**
  * Tagged with the game, revision and search generation.
  */
-snapshot: AnalysisSnapshot, } | { "type": "LichessAccount", 
+snapshot: AnalysisSnapshot, } | { "type": "ZobristAccount", 
 /**
  * The row shown on User.
  */
-row: LichessRow, } | { "type": "DownloadLichessGames", 
+row: ZobristRow, } | { "type": "LichessAccount", 
+/**
+ * The row shown on User.
+ */
+row: LichessRow, } | { "type": "LichessStudyAccount", 
+/**
+ * Display name of the linked player.
+ */
+name: string | null, 
+/**
+ * The browser sign-in is still in progress.
+ */
+pending: boolean, } | { "type": "ListLichessStudies", 
+/**
+ * Available studies in the order returned by Lichess.
+ */
+studies: Array<LichessStudy>, } | { "type": "ImportLichessStudy" } & DatabaseImport | { "type": "LookupExplorer", 
+/**
+ * The continuations at this position or a reason for refusal.
+ */
+answer: ExplorerAnswer, } | { "type": "OpenExplorerGame", 
+/**
+ * The opened board or a reason for refusal.
+ */
+answer: OpenGameLinkAnswer, } | { "type": "ConnectCloud", 
+/**
+ * The collections or a refusal.
+ */
+answer: CloudConnection, } | { "type": "SearchCloudPosition", 
+/**
+ * One page of matches or a refusal.
+ */
+answer: CloudSearchAnswer, } | { "type": "PrepareCloudGame", 
+/**
+ * The ticket to accept or a refusal.
+ */
+answer: CloudPrepareAnswer, } | { "type": "AcceptCloudGame", 
+/**
+ * The opened board or a refusal.
+ */
+answer: CloudOpenAnswer, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.
  */
@@ -67,7 +222,23 @@ file: string,
 /**
  * A history warning after a successful append.
  */
-warning: string | null, } | { "type": "Version", 
+warning: string | null, } | { "type": "ImportLichessGames", 
+/**
+ * Games added after the games the collection already had.
+ */
+added: number, 
+/**
+ * Games the collection already had, known by their Lichess ID.
+ */
+skipped: number, 
+/**
+ * Games that zobrist could not read completely, such as a chess variant.
+ */
+leftOut: number, 
+/**
+ * The collection of the account. It exists once a game was added.
+ */
+path: string, } | { "type": "Version", 
 /**
  * The version of this crate.
  */
@@ -101,9 +272,17 @@ answer: OpenGameLinkAnswer, } | { "type": "OpenDatabaseGame",
  */
 answer: OpenGameAnswer, } | { "type": "SearchDatabasePosition", 
 /**
- * The result for the requested board revision.
+ * Matches in the selected collection.
  */
-answer: DatabasePositionAnswer, } | { "type": "LookupTablebase", 
+answer: DatabasePositionAnswer, } | { "type": "CompareDatabasePosition", 
+/**
+ * Matches for this board position or a refusal.
+ */
+answer: DatabaseComparisonAnswer, } | { "type": "CheckDatabaseLine", 
+/**
+ * Evidence from the selected collection or a refusal.
+ */
+answer: DatabaseLineAnswer, } | { "type": "LookupTablebase", 
 /**
  * The answer to this board's lookup.
  */
@@ -134,6 +313,10 @@ picture: GamePicture | null, } | { "type": "SetShapes",
 picture: GamePicture | null, } | { "type": "SetMoveSymbol", 
 /**
  * Absent when the game is no longer open.
+ */
+picture: GamePicture | null, } | { "type": "EditMove", 
+/**
+ * Absent if the game closed, the menu was stale or the edit was refused.
  */
 picture: GamePicture | null, } | { "type": "SetPositionSymbol", 
 /**
@@ -175,15 +358,71 @@ path: string | null, } | { "type": "EngineInventory",
 /**
  * The default comes first.
  */
-entries: Array<EngineEntry>, } | { "type": "PickPgnPath", 
+entries: Array<EngineEntry>, 
+/**
+ * Official builds for this computer.
+ */
+offers: Array<EngineOffer>, } | { "type": "CheckEngineUpdates", 
+/**
+ * Metadata only. Installation still requires a package from the catalog.
+ */
+releases: Array<ReleaseCheck>, } | { "type": "CancelEngineDownload", 
+/**
+ * True while the download could still be abandoned.
+ */
+abandoned: boolean, } | { "type": "PollEngineDownload", 
+/**
+ * Bytes received, up to the pinned file size.
+ */
+received: number, } | { "type": "PickPgnPath", 
 /**
  * The absolute path returned by the system.
  */
-path: string | null, } | { "type": "PickDatabasePath", 
+path: string | null, } | { "type": "PickCollectionFile", 
+/**
+ * Absent after cancellation.
+ */
+file: CollectionFile | null, } | { "type": "PickDatabasePath", 
 /**
  * The absolute path returned by the system.
  */
-path: string | null, } | { "type": "PickNewDatabasePath", 
+path: string | null, } | { "type": "PickDatabaseSource", 
+/**
+ * The absolute path returned by the system.
+ */
+path: string | null, } | { "type": "PollDatabaseImport", 
+/**
+ * True while the worker is preparing or publishing the collection.
+ */
+running: boolean, 
+/**
+ * Number of games read so far, including recoverable games.
+ */
+games: number, 
+/**
+ * Number of damaged games and runs of stray text so far.
+ */
+problems: number, 
+/**
+ * First diagnostic, in source order.
+ */
+firstProblem: string | null, } | { "type": "CancelDatabaseImport", 
+/**
+ * When true, the import can no longer create the destination.
+ */
+abandoned: boolean, } | { "type": "PickChessBaseSource", 
+/**
+ * The absolute path returned by the system.
+ */
+path: string | null, } | { "type": "CancelChessBaseImport", 
+/**
+ * False if the request arrived before startup or after completion.
+ */
+running: boolean, } | { "type": "LocalLibrary", 
+/**
+ * Only display information crosses this boundary.
+ */
+result: LibraryResult, } | { "type": "PickNewDatabasePath", 
 /**
  * The absolute path returned by the system.
  */
@@ -191,7 +430,11 @@ path: string | null, } | { "type": "ListDatabases",
 /**
  * Names and locations of the registered collections.
  */
-entries: Array<DatabaseEntry>, } | { "type": "ListDatabaseGames", 
+entries: Array<DatabaseEntry>, } | { "type": "ListDatabaseMembers", 
+/**
+ * Full member names and checksums to preserve the player's choice.
+ */
+members: Array<DatabaseMember>, } | { "type": "ListDatabaseGames", 
 /**
  * Rows in the requested order, with their original game numbers.
  */
@@ -207,31 +450,39 @@ entries: Array<DatabaseEntry>,
 /**
  * The verified number of games in the database.
  */
-games: number, } | { "type": "ImportDatabase", 
+games: number, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
 /**
  * The registered collections after the import.
  */
 entries: Array<DatabaseEntry>, 
 /**
- * Where the new collection was saved.
+ * The newly saved native database.
  */
 path: string, 
 /**
- * Number of games written, including games with recoverable problems.
+ * The adjacent record-by-record JSON Lines report.
+ */
+audit: string, 
+/**
+ * Number of playable games in the new collection.
  */
 games: number, 
 /**
- * Total number of problems in the source.
+ * Source records skipped because they were not games.
  */
-problems: number, 
+skipped: number, 
 /**
- * The first diagnostic in source order, when present.
+ * Number of records with at least one conversion warning.
  */
-firstProblem: string | null, } | { "type": "InspectDatabase", 
+warnings: number, 
+/**
+ * Any problem cleaning up the staging folder.
+ */
+cleanup: string | null, } | { "type": "InspectDatabase", 
 /**
  * The verified number of games in the database.
  */
-games: number, } | { "type": "RemoveDatabase", 
+games: number, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
 /**
  * Names and locations after removal.
  */
@@ -295,4 +546,8 @@ answer: SaveGameAnswer | null, } | { "type": "SaveGameAs",
 /**
  * Absent when the game is no longer open.
  */
-answer: SaveGameAnswer | null, };
+answer: SaveGameAnswer | null, } | { "type": "AppendDatabaseGame", 
+/**
+ * Absent when the game is no longer open.
+ */
+answer: SaveGameAnswer | null, } | { "type": "RepertoireMoves" } & RepertoireHints;

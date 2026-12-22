@@ -35,6 +35,7 @@
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--position-button-gap);
 }
 

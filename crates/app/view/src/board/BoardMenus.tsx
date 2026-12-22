@@ -1,25 +1,21 @@
 import { Redo, Save, SavePlus, Undo } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { variationTools } from "../controls/moveTools";
-import { answersOnTheirWay, ask } from "../ipc";
+import { answersOnTheirWay, ask, errorText } from "../ipc";
 import styles from "./BoardMenus.module.css";
-import type { Faces, Tiles } from "./BoardPage";
+import type { Tiles } from "./BoardPage";
+import { openSetup } from "./positionSetup";
 import {
   type Change,
+  canSave,
   type NotationTool,
   openTab,
   type SaveTool,
   type Tab,
 } from "./tabs";
 
-const {
-  row: menuRow,
-  title,
-  group,
-  copied: status,
-  layout: layoutLine,
-} = styles;
+const { row: menuRow, title, group, copied: status } = styles;
 
 type BoardMenu = {
   name: "Game" | "Edit" | "View" | "Layout";
@@ -31,88 +27,77 @@ export function useBoardMenus(
   change: (change: Change) => void,
   useTool: (tool: NotationTool) => void,
   save: (tool: SaveTool) => void,
-  faces: Faces,
+  openAppearance: () => void,
   tiles: Tiles,
 ) {
-  const [copied, setCopied] = useState<{ format: "FEN" | "PGN" }>();
-  const [exportError, setExportError] = useState<{
-    picture: Tab["picture"];
-    reason: string;
-  }>();
+  const [result, setResult] = useState<
+    { picture: Tab["picture"] } & (
+      | { copied: "FEN" | "PGN" }
+      | { error: string }
+    )
+  >();
+  const latestCopy = useRef(0);
+  const current = result?.picture === picture ? result : undefined;
 
   useEffect(() => {
-    if (copied === undefined) return;
-    const timer = window.setTimeout(() => setCopied(undefined), 1500);
+    if (!result || !("copied" in result)) return;
+    const timer = window.setTimeout(() => setResult(undefined), 1500);
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [result]);
 
   async function pgnText() {
     await answersOnTheirWay(game);
     const answer = await ask({ type: "GamePgn", game });
-    if ("error" in answer) {
-      setExportError({ picture, reason: answer.error });
-      return null;
-    }
-    setExportError(undefined);
+    if ("error" in answer) throw new Error(answer.error);
+    if (answer.text === null) throw new Error("There is no PGN to copy.");
     return answer.text;
   }
 
   async function copy(format: "FEN" | "PGN") {
+    const request = ++latestCopy.current;
+    setResult(undefined);
     const text = format === "FEN" ? picture.fen : pgnText();
-    const contents = Promise.resolve(text).then((value) => {
-      if (value === null) throw new Error("There is no PGN to copy.");
-      return new Blob([value], { type: "text/plain" });
-    });
-    // Start the write during the click. Its contents can arrive after the gesture expires.
-    try {
+    const contents = Promise.resolve(text).then(
+      (value) => new Blob([value], { type: "text/plain" }),
+    );
+    // Start the write during the click, even when the PGN is still pending.
+    async function write() {
       await navigator.clipboard.write([
         new ClipboardItem({ "text/plain": contents }),
       ]);
-    } catch (error) {
-      if ((await text) !== null) throw error;
-      return;
     }
-    setCopied({ format });
+    // A denied write may never read the contents. Observe both failures.
+    const [data, clipboard] = await Promise.allSettled([contents, write()]);
+    if (request !== latestCopy.current) return;
+    if (format === "PGN" && data.status === "rejected") {
+      setResult({
+        picture,
+        error: `This game cannot be written as PGN. ${errorText(data.reason)}`,
+      });
+    } else if (data.status === "rejected" || clipboard.status === "rejected") {
+      setResult({
+        picture,
+        error: `Could not copy ${format} to the clipboard.`,
+      });
+    } else {
+      setResult({ picture, copied: format });
+    }
   }
 
-  async function openSetup() {
-    change({
-      type: "setPanel",
-      game,
-      panel: { type: "openingSetup", status: "pending" },
-    });
-    const { draft } = await ask({
-      type: "DescribePosition",
-      input: { type: "Fen", fen: picture.fen },
-    });
-    change({
-      type: "setPanel",
-      game,
-      panel:
-        draft === null
-          ? undefined
-          : {
-              type: "setup",
-              draft: { position: draft, raw: null, tool: null },
-            },
-    });
-  }
+  const setup = () => openSetup(game, picture.fen, change);
   const inMode = panel !== undefined;
-  // Scaffolding for one step. A mode shows the board page of today, because its panel has no
-  // place among the tiles yet.
-  const asTiles = tiles.shown && !inMode;
   const saves = [
     {
       name: "Save",
       shortcut: "Ctrl+S",
       icon: Save,
-      disabled: inMode || !picture.unsaved,
+      disabled: inMode || !canSave(picture, "Save"),
       run: () => save("Save"),
     },
     {
       name: "Save as new game",
       icon: SavePlus,
-      disabled: inMode || (picture.file === null && !picture.unsaved),
+      disabled: inMode || !canSave(picture, "SaveAsNewGame"),
       run: (clickCount = 1) => {
         if (clickCount <= 1) save("SaveAsNewGame");
       },
@@ -150,6 +135,7 @@ export function useBoardMenus(
         { separator: "game data" },
         {
           name: "Edit game data…",
+          shortcut: "F2",
           disabled: inMode,
           run: () => change({ type: "setGameData", game, gameData: "open" }),
         },
@@ -173,7 +159,11 @@ export function useBoardMenus(
             }),
         },
         { separator: "position" },
-        { name: "Set up position…", disabled: inMode, run: openSetup },
+        {
+          name: "Set up position…",
+          disabled: inMode,
+          run: setup,
+        },
         { separator: "variations" },
         ...variations,
       ],
@@ -182,50 +172,35 @@ export function useBoardMenus(
       name: "View",
       entries: [
         turn,
-        { separator: "panes" },
-        ...(asTiles
-          ? tiles.view
-          : faces.flatMap(({ name, pane }) =>
-              pane
-                ? [
-                    {
-                      name,
-                      checked: pane.checked,
-                      run: pane.toggle,
-                      disabled: inMode,
-                    },
-                  ]
-                : [],
-            )),
+        { name: "Board appearance…", run: openAppearance, disabled: inMode },
         { separator: "tiles" },
-        {
-          name: "Show as tiles",
-          checked: tiles.shown,
-          disabled: inMode,
-          run: tiles.toggle,
-        },
+        ...tiles.view.map((entry) =>
+          inMode && "run" in entry ? { ...entry, disabled: true } : entry,
+        ),
       ],
     },
-    ...(asTiles ? [{ name: "Layout" as const, entries: tiles.layout }] : []),
   ];
+  if (!inMode) menus.push({ name: "Layout", entries: tiles.layout });
   return {
     menus,
-    asTiles,
+    setup,
     turn,
     notation: [saves, history, variations],
-    copied: copied?.format,
-    exportError:
-      exportError?.picture === picture ? exportError.reason : undefined,
+    copied: current && "copied" in current ? current.copied : undefined,
+    copyError: current && "error" in current ? current.error : undefined,
   };
 }
 
 export function BoardMenus({
   menus,
   copied,
-  layout,
+  navigation,
+  engine,
+  databases,
 }: Pick<ReturnType<typeof useBoardMenus>, "menus" | "copied"> & {
-  /** The layout of the tiles and their number, for the right end of the row. */
-  layout: string | undefined;
+  navigation: ReactNode;
+  engine: ReactNode;
+  databases: ReactNode;
 }) {
   const [open, setOpen] = useState<BoardMenu["name"]>();
   const row = useRef<HTMLDivElement>(null);
@@ -236,6 +211,7 @@ export function BoardMenus({
           <button
             type="button"
             className={title}
+            aria-label={name}
             aria-haspopup="menu"
             aria-expanded={open === name}
             onClick={() => setOpen(open === name ? undefined : name)}
@@ -261,8 +237,10 @@ export function BoardMenus({
           )}
         </div>
       ))}
+      {engine}
+      {databases}
+      {navigation}
       <output className={status}>{copied && `Copied ${copied}`}</output>
-      {layout && <output className={layoutLine}>{layout}</output>}
     </div>
   );
 }

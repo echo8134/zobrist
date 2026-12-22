@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
-use crate::StagingDirectory;
+use crate::{PgnReport, StagingDirectory};
 
 enum Phase {
     Preparing(Vec<Weak<StagingDirectory>>),
@@ -17,6 +17,14 @@ enum Phase {
 pub struct PendingWrite {
     phase: Mutex<Phase>,
     finished: Condvar,
+    progress: Mutex<Progress>,
+}
+
+#[derive(Default)]
+struct Progress {
+    games: u64,
+    problems: usize,
+    first_problem: Option<String>,
 }
 
 impl Default for PendingWrite {
@@ -24,11 +32,33 @@ impl Default for PendingWrite {
         Self {
             phase: Mutex::new(Phase::Preparing(Vec::new())),
             finished: Condvar::new(),
+            progress: Mutex::default(),
         }
     }
 }
 
 impl PendingWrite {
+    pub(super) fn record_pgn_progress(&self, report: &PgnReport, diagnostic: Option<&str>) {
+        let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        progress.games = report.games;
+        progress.problems = report.problems;
+        if progress.first_problem.is_none() {
+            progress.first_problem = diagnostic.map(str::to_owned);
+        }
+    }
+
+    /// Games read, problems and first diagnostic in the latest PGN import update.
+    /// During conversion counts may lag by up to 255 games.
+    #[must_use]
+    pub fn pgn_progress(&self) -> (u64, usize, Option<String>) {
+        let progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        (
+            progress.games,
+            progress.problems,
+            progress.first_problem.clone(),
+        )
+    }
+
     pub(super) fn stage<T>(
         &self,
         target: &Path,
@@ -52,11 +82,14 @@ impl PendingWrite {
         work(directories)
     }
 
-    pub(super) fn check(&self) -> io::Result<()> {
+    /// Returns an interruption if the owner may no longer prepare a write.
+    pub fn check(&self) -> io::Result<()> {
         self.prepare(|_| Ok(()))
     }
 
-    pub(super) fn begin_publication(&self) -> io::Result<()> {
+    /// Claims the right to publish unless the owner has already abandoned this write.
+    /// After success the owner must call `finish` even if publication fails.
+    pub fn begin_publication(&self) -> io::Result<()> {
         let mut phase = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*phase, Phase::Abandoned(_) | Phase::Finished) {
             return Err(io::ErrorKind::Interrupted.into());
@@ -67,10 +100,17 @@ impl PendingWrite {
 
     /// Prevents the operation from publishing if it is still staging.
     pub fn abandon(&self) {
+        self.try_abandon();
+    }
+
+    /// Returns true only if this call revoked permission before publication.
+    pub fn try_abandon(&self) -> bool {
         let mut phase = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
         if let Phase::Preparing(directories) = &mut *phase {
             *phase = Phase::Abandoned(std::mem::take(directories));
+            return true;
         }
+        false
     }
 
     /// Removes abandoned stages even if input is blocked. Waits for the owner when
@@ -92,5 +132,20 @@ impl PendingWrite {
     pub fn finish(&self) {
         *self.phase.lock().unwrap_or_else(PoisonError::into_inner) = Phase::Finished;
         self.finished.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_cannot_hide_a_publication_already_in_progress() -> io::Result<()> {
+        let task = PendingWrite::default();
+        task.begin_publication()?;
+        assert!(!task.try_abandon());
+        task.finish();
+        assert!(!task.try_abandon());
+        Ok(())
     }
 }

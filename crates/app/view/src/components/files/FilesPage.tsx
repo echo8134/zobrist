@@ -1,89 +1,82 @@
 import {
   ChevronDown,
   ChevronRight,
+  Database,
+  FilePlus2,
   FileText,
   Folder,
   FolderOpen,
   History,
-  Trash2,
+  RefreshCw,
+  Search,
 } from "lucide-react";
 import {
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import type { App } from "../../component";
+import type { App, FileOptions, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
-import { GameRows } from "../../controls/GameRows";
-import type { ChangedGameFile } from "../../generated/ChangedGameFile";
+import { FileGroup } from "../../controls/FileGroup";
 import type { CollectionEntry } from "../../generated/CollectionEntry";
 import type { CollectionRequest } from "../../generated/CollectionRequest";
 import type { FileCollection } from "../../generated/FileCollection";
 import type { GameRow } from "../../generated/GameRow";
 import type { PgnFile } from "../../generated/PgnFile";
 import type { PgnFileAnswer } from "../../generated/PgnFileAnswer";
-import type { PickerChoice } from "../../generated/PickerChoice";
 import type { RefusalReason } from "../../generated/RefusalReason";
 import { ask, errorText } from "../../ipc";
 import { EarlierStates, FileConfirmation } from "./EarlierStates";
+import view from "./FilesPage.module.css";
+import { firstView, GameList } from "./GameList";
 import { fileWasOpened } from "./RecentFiles";
 
+const { button, recovery, tree, entryButton, count, pathText, line, refusal } =
+  styles;
 const {
-  toolbar,
-  button,
-  disclosure,
-  options,
-  workspace,
+  actions,
+  browser,
+  row,
+  collapse,
+  location,
   collection,
-  recovery,
-  caption,
-  tree,
-  entryButton,
-  details,
-  titleRow,
-  title,
-  count,
-  pathText,
-  line,
-  refusal,
-  list,
-  numberColumn,
-  resultColumn,
-  dateColumn,
-  gameActions,
-  deleteGame,
-} = styles;
+  heading,
+  collectionTools,
+  search: searchField,
+  contents,
+} = view;
 
 type Selection =
-  | { kind: "Opening"; path: string }
-  | {
-      kind: "Unreadable";
-      path: string;
-      listed: { entry: CollectionEntry; root: string } | null;
-    }
-  | { kind: "Folder"; entry: CollectionEntry; root: string }
-  | { kind: "File"; entry: CollectionEntry; root: string; file: PgnFile };
+  | { kind: "Opening" }
+  | { kind: "Unreadable"; message: string }
+  | { kind: "Folder"; children: CollectionEntry[] }
+  | { kind: "File"; file: PgnFile };
+
+type Document = {
+  views: number;
+  entry: CollectionEntry;
+  selection: Selection;
+  request: number;
+  register: boolean;
+};
 
 type Kept = {
-  fileCollection: FileCollection;
-  expanded: Map<string, CollectionEntry[]>;
-  selected: Selection | null;
+  fileCollection: FileCollection | null;
+  folderEntries: Map<string, CollectionEntry[]>;
   selectionError: string | null;
 };
 
-// A board can be shown while a file is still being read. Its answer belongs to the
-// same Files page when the player comes back.
 let kept: Kept = {
-  fileCollection: { type: "Ready", entries: [] },
-  expanded: new Map(),
-  selected: null,
+  fileCollection: null,
+  folderEntries: new Map(),
   selectionError: null,
 };
+const documents = new Map<string, Document>();
+let lastDocument: Document | undefined;
 const pagesInTheWindow = new Set<() => void>();
-let selectionRequest = 0;
-let refreshRequest = 0;
 let collectionRequest = 0;
 
 function keep(change: Partial<Kept>) {
@@ -105,7 +98,7 @@ const refusals: Record<RefusalReason, string> = {
   existsAlready: "This file exists already.",
   cannotCreate: "This file cannot be created.",
   oneFileAtATime: "Drop one PGN file at a time.",
-  droppedFolder: "To open a folder, use the Folder… option under Open.",
+  droppedFolder: "Choose Open folder… in Files to open a folder.",
   notPgn: "Drop a file with the .pgn extension.",
 };
 
@@ -141,142 +134,129 @@ async function loadCollection(
   }
 }
 
-/** The PGN that the next save from a new tab can use. */
+/** A background open must never redirect Save on a board without a file. */
 export function fileOfThePage() {
-  return kept.selected?.kind === "File" ? kept.selected.file.path : undefined;
+  const selected = lastDocument?.selection;
+  return selected?.kind === "File" ? selected.file.path : undefined;
 }
 
-/** A tab saved a game or tried to open a row that is no longer in the file. */
-export async function readFileAgain() {
-  const { selected } = kept;
-  if (selected?.kind !== "File") {
-    return;
-  }
-  const request = ++refreshRequest;
-  try {
-    const { answer } = await ask({
-      type: "OpenPgnFile",
-      path: selected.file.path,
-    });
-    if (kept.selected === selected && request === refreshRequest) {
-      if (answer.type === "File") {
-        keep({ selected: { ...selected, file: answer }, selectionError: null });
-      } else {
-        keep({
-          selected: {
-            kind: "Unreadable",
-            path: selected.file.path,
-            listed: { entry: selected.entry, root: selected.root },
-          },
-          selectionError: refusalText(answer),
-        });
-      }
-    }
-  } catch (error) {
-    if (kept.selected === selected && request === refreshRequest) {
-      keep({ selectionError: errorText(error) });
-    }
-  }
-}
-
-type SelectionRequest = number | Extract<Selection, { kind: "Opening" }>;
-
-function isCurrentSelection(request: SelectionRequest) {
-  // A refused drop leaves an in-flight open in control of its selection.
-  return typeof request === "number"
-    ? request === selectionRequest
-    : request === kept.selected;
-}
-
-function beginSelection(path: string) {
-  ++selectionRequest;
-  const opening = { kind: "Opening", path } as const;
-  keep({ selected: opening, selectionError: null });
-  return opening;
-}
-
-function failedSelection(
-  request: SelectionRequest,
-  error: unknown,
-  previous?: Selection | null,
+function openDocument(
+  entry: CollectionEntry,
+  app: PageApp,
+  background = false,
 ) {
-  if (isCurrentSelection(request)) {
-    const fallback = previous?.kind === "Opening" ? null : previous;
-    keep({
-      selected: fallback === undefined ? kept.selected : fallback,
-      selectionError:
-        (typeof request !== "number" && kept.selectionError) ||
-        errorText(error),
-    });
+  let tab = documents.get(entry.path);
+  if (!tab) {
+    tab = {
+      entry,
+      selection: { kind: "Opening" },
+      request: 0,
+      register: false,
+      views: 0,
+    };
+    documents.set(entry.path, tab);
+  }
+  keep({ selectionError: null });
+  app.openDocument(entry.path, entry.name, background);
+  return tab;
+}
+
+function showFolder(tab: Document, children: CollectionEntry[]) {
+  tab.selection = { kind: "Folder", children };
+  keep({
+    folderEntries: new Map(kept.folderEntries).set(tab.entry.path, children),
+  });
+}
+
+async function readDocument(tab: Document, listed = false) {
+  const { entry, register } = tab;
+  const { path } = entry;
+  const request = ++tab.request;
+  const current = () => documents.get(path) === tab && request === tab.request;
+  try {
+    if (entry.kind === "Folder") {
+      const { entries } = await ask({ type: "ReadPgnFolder", path });
+      if (current()) showFolder(tab, entries);
+      return;
+    }
+    const { answer } = register
+      ? await ask({ type: "AddPgnPath", choice: "File", path, folder: null })
+      : await ask({ type: listed ? "OpenListedPgnFile" : "OpenPgnFile", path });
+    if (answer.type === "File" && (register || listed)) fileWasOpened();
+    if (!current()) return;
+    if (answer.type === "Refusal") {
+      tab.selection = { kind: "Unreadable", message: refusalText(answer) };
+    } else if (answer.type === "File") {
+      tab.register = false;
+      tab.selection = {
+        kind: "File",
+        file: "file" in answer ? answer.file : answer,
+      };
+    }
+    keep({});
+  } catch (error) {
+    if (current()) {
+      tab.selection = { kind: "Unreadable", message: errorText(error) };
+      keep({});
+    }
+  } finally {
+    if (register) await loadCollection();
   }
 }
 
-function branchContaining(
-  path: string,
-  entries = kept.fileCollection.type === "Ready"
-    ? kept.fileCollection.entries
-    : [],
-): CollectionEntry | undefined {
-  return entries.find((entry) => {
-    if (entry.path === path) return true;
-    const children = kept.expanded.get(entry.path);
-    return children && branchContaining(path, children);
-  });
+export async function readFileAgain(path: string) {
+  const tab = documents.get(path);
+  if (tab) await readDocument(tab);
+}
+
+/** A canonical save path can differ from a picker's spelling or a symbolic link. */
+export async function gamesWritten({
+  path,
+  picked,
+}: {
+  path: string;
+  picked?: string;
+}) {
+  if (picked) {
+    try {
+      const { answer } = await ask({
+        type: "AddPgnPath",
+        choice: "File",
+        path: picked,
+        folder: null,
+      });
+      if (answer.type === "Refusal") throw new Error(refusalText(answer));
+      fileWasOpened();
+      await loadCollection();
+    } catch (error) {
+      keep({
+        selectionError: `Game saved. Could not add it to Files. ${errorText(error)}`,
+      });
+    }
+  }
+  const saved = documents.get(path);
+  if (saved && (!picked || picked === path)) return readDocument(saved);
+  const openFiles = [...documents.values()].filter(
+    (tab) => tab.selection.kind === "File",
+  );
+  await Promise.all(openFiles.map((tab) => readDocument(tab)));
 }
 
 export async function openListed(
   entry: CollectionEntry,
-  root = branchContaining(entry.path)?.path ?? entry.path,
+  app: PageApp,
+  background = false,
 ) {
-  const previous = kept.selected;
-  if (
-    entry.kind === "Folder" &&
-    previous?.kind === "Folder" &&
-    previous.entry.path === entry.path &&
-    previous.root === root &&
-    kept.expanded.has(entry.path)
-  ) {
-    ++selectionRequest;
-    const expanded = new Map(kept.expanded);
-    expanded.delete(entry.path);
-    keep({ expanded, selectionError: null });
-    return;
-  }
+  const tab = openDocument(entry, app, background);
+  await readDocument(tab, true);
+}
 
-  const request = beginSelection(entry.path);
-  try {
-    if (entry.kind === "Folder") {
-      const { entries } = await ask({
-        type: "ReadPgnFolder",
-        path: entry.path,
-      });
-      if (isCurrentSelection(request)) {
-        keep({
-          expanded: new Map(kept.expanded).set(entry.path, entries),
-          selected: { kind: "Folder", entry, root },
-        });
-      }
-    } else {
-      const { answer } = await ask({
-        type: "OpenListedPgnFile",
-        path: entry.path,
-      });
-      if (answer.type === "Refusal") {
-        failedSelection(request, refusalText(answer), {
-          kind: "Unreadable",
-          path: entry.path,
-          listed: { entry, root },
-        });
-        return;
-      }
-      fileWasOpened();
-      if (isCurrentSelection(request)) {
-        keep({ selected: { kind: "File", entry, root, file: answer } });
-      }
-    }
-  } catch (error) {
-    failedSelection(request, error, entry.kind === "File" ? null : previous);
-  }
+export async function openPgn(path: string, app: PageApp) {
+  // Show the tab before the read so a slow answer cannot take focus back from a board.
+  const name = path.split(/[\\/]/).at(-1) || path;
+  const tab = openDocument({ kind: "File", name, path }, app);
+  tab.register = true;
+  await readDocument(tab);
 }
 
 type DroppedPaths = Pick<
@@ -285,422 +265,551 @@ type DroppedPaths = Pick<
 >;
 
 export async function openPgnPath(
-  input: PickerChoice | DroppedPaths,
-  chosenPath?: string,
+  input: "Folder" | "New" | DroppedPaths,
+  app: PageApp,
+  folder: string | null = null,
+  onFolder?: (path: string) => void,
 ) {
-  const previous = kept.selected;
-  let fallback: Selection | null | undefined;
-  let request: SelectionRequest = selectionRequest;
+  const stillHere = app.followSelection();
   try {
     let operation: Extract<
       CollectionRequest,
       { type: "AddPgnPath" | "DropPgnPaths" }
     >;
     if (typeof input === "string") {
-      fallback = input === "File" ? null : previous;
-      const folder = previous?.kind === "Folder" ? previous.entry.path : null;
-      const choice = input;
-      const path =
-        chosenPath ?? (await ask({ type: "PickPgnPath", choice, folder })).path;
+      const { path } = await ask({
+        type: "PickPgnPath",
+        choice: input,
+        folder,
+      });
       if (path === null) return;
-      if (request === selectionRequest) request = beginSelection(path);
-      operation = { type: "AddPgnPath", choice, path, folder };
+      operation = { type: "AddPgnPath", choice: input, path, folder };
     } else {
-      request = ++selectionRequest;
-      ++refreshRequest;
-      keep({ selectionError: null });
       operation = { type: "DropPgnPaths", paths: input.paths };
     }
     const { answer } = await ask(operation);
-    if (input !== "New" && answer.type === "File") fileWasOpened();
-    if (answer.type === "Refusal") {
-      if (operation.type === "AddPgnPath" && operation.choice === "File") {
-        fallback = { kind: "Unreadable", path: operation.path, listed: null };
+    if (answer.type === "Refusal") throw new Error(refusalText(answer));
+    const tab = openDocument(answer.entry, app, !stillHere());
+    ++tab.request;
+    tab.register = false;
+    if (answer.type === "Folder") {
+      showFolder(tab, answer.children);
+      onFolder?.(answer.entry.path);
+    } else {
+      if (input !== "New") fileWasOpened();
+      tab.selection = { kind: "File", file: answer.file };
+      if (answer.parent) {
+        const parent = documents.get(answer.parent.path);
+        if (parent) {
+          ++parent.request;
+          showFolder(parent, answer.parent.entries);
+        }
       }
-      failedSelection(request, refusalText(answer), fallback);
-    } else if (isCurrentSelection(request)) {
-      const { entry } = answer;
-      const fileCollection: FileCollection = {
-        type: "Ready",
-        entries: answer.entries,
-      };
-      const expanded = new Map(kept.expanded);
-      let selected: Selection;
-      if (answer.type === "Folder") {
-        expanded.set(entry.path, answer.children);
-        selected = { kind: "Folder", entry, root: entry.path };
-      } else {
-        if (answer.parent !== null)
-          expanded.set(answer.parent.path, answer.parent.entries);
-        const root =
-          answer.parent !== null && previous?.kind === "Folder"
-            ? previous.root
-            : entry.path;
-        selected = { kind: "File", entry, root, file: answer.file };
-      }
-      keep({
-        fileCollection,
-        expanded,
-        selected,
-        selectionError:
-          typeof request === "number" ? null : kept.selectionError,
-      });
+      keep({});
     }
   } catch (error) {
-    failedSelection(request, error, fallback);
+    keep({ selectionError: errorText(error) });
+    if (stillHere()) app.showPage();
   }
-  // A failed open can be the first sign that the collection on disk needs recovery.
   await loadCollection();
 }
 
-async function rereadAfterRestore(path: string) {
-  const { selected } = kept;
-  if (selected?.kind === "File" && selected.file.path === path) {
-    await readFileAgain();
-  } else if (selected?.kind === "Unreadable" && selected.path === path) {
-    if (selected.listed) {
-      await openListed(selected.listed.entry, selected.listed.root);
-    } else {
-      await openPgnPath("File", path);
-    }
-  }
-}
-
-/**
- * Opens a game of a PGN file on a board, or shows the board that holds it already. Tells whether
- * Rust opened the game.
- */
 export async function openGame(
   path: string,
   number: number,
   openOnBoard: App["openOnBoard"],
+  background?: boolean,
 ) {
   const { answer } = await ask({ type: "OpenGame", path, number });
   if (answer.type === "Refusal") {
     return false;
   }
-  openOnBoard({ game: answer.game, picture: answer.picture });
+  openOnBoard({
+    game: answer.game,
+    picture: answer.picture,
+    ...(background && { background }),
+  });
   return true;
 }
 
-type Props = {
-  onOpenGame: (path: string, number: number) => Promise<boolean>;
-  onGameFileChanged: (tab: ChangedGameFile) => void;
+const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+export function collectionEntries(
+  entries: CollectionEntry[],
+  expanded: Map<string, CollectionEntry[]>,
+  search: string,
+  order: string,
+) {
+  const term = search.trim().toLowerCase();
+  const matches = (entry: CollectionEntry): boolean =>
+    entry.path.toLowerCase().includes(term) ||
+    (expanded.get(entry.path)?.some(matches) ?? false);
+  const visible = term ? entries.filter(matches) : entries;
+  return order
+    ? visible.toSorted((left, right) =>
+        order === "ascending"
+          ? byName.compare(left.name, right.name)
+          : byName.compare(right.name, left.name),
+      )
+    : visible;
+}
+
+type CollectionProps = {
+  app: PageApp;
+  items: CollectionEntry[];
+  search: string;
+  order: string;
+  folder?: boolean;
+  expanded?: Map<string, CollectionEntry[]>;
+  onExpand?: (path: string, open: boolean) => void;
 };
+
+function Collection({
+  app,
+  items,
+  search,
+  order,
+  folder = false,
+  expanded = new Map<string, CollectionEntry[]>(),
+  onExpand,
+}: CollectionProps) {
+  function open(entry: CollectionEntry, background = false) {
+    if (entry.kind === "Folder") onExpand?.(entry.path, true);
+    void openListed(entry, app, background);
+  }
+  const entries = (items: CollectionEntry[], nested = false): ReactNode => {
+    const visible =
+      folder || nested
+        ? collectionEntries(items, expanded, search, order)
+        : items;
+    if (!visible.length)
+      return nested ? null : (
+        <p className={line}>No matching files or folders.</p>
+      );
+    const names = new Map<string, number>();
+    for (const { name } of visible) names.set(name, (names.get(name) ?? 0) + 1);
+    return (
+      <ul
+        className={folder ? contents : tree}
+        aria-label={folder ? "Folder contents" : undefined}
+      >
+        {visible.map((entry) => {
+          const children = !folder && expanded.get(entry.path);
+          const Icon =
+            entry.kind === "File" ? FileText : children ? FolderOpen : Folder;
+          return (
+            <li key={entry.path}>
+              <div className={row}>
+                {children && (
+                  <button
+                    className={collapse}
+                    type="button"
+                    aria-label={`Collapse ${entry.name}`}
+                    onClick={() => onExpand?.(entry.path, false)}
+                  >
+                    <ChevronDown aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  className={entryButton}
+                  type="button"
+                  title={entry.path}
+                  onClick={() => open(entry)}
+                  onMouseDown={(event) => {
+                    if (event.button === 1) event.preventDefault();
+                  }}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) open(entry, true);
+                  }}
+                >
+                  <Icon aria-hidden="true" />
+                  <span>{entry.name}</span>
+                  {folder && <ChevronRight aria-hidden="true" />}
+                  {(names.get(entry.name) ?? 0) > 1 && (
+                    <span className={location}>{entry.path}</span>
+                  )}
+                </button>
+              </div>
+              {children && children.length > 0 && entries(children, true)}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
+  return entries(items);
+}
+
+function SortCollection({
+  order,
+  onChange,
+}: {
+  order: string;
+  onChange: (order: string) => void;
+}) {
+  return (
+    <select
+      aria-label="Sort collection"
+      value={order}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="">Collection order</option>
+      <option value="ascending">Name A–Z</option>
+      <option value="descending">Name Z–A</option>
+    </select>
+  );
+}
+
+type PageProps = { app: PageApp; active?: boolean };
+
+export function FilesPage({
+  app,
+  active = true,
+  fileFilter = "",
+  fileKind = "All files",
+  renderFiles,
+}: PageProps & FileOptions) {
+  const [order, setOrder] = useState("");
+  const snapshot = () => kept;
+  const { fileCollection, selectionError, folderEntries } =
+    useSyncExternalStore(subscribe, snapshot, snapshot);
+  const [opened, setOpened] = useState(() => new Set<string>());
+  function expand(path: string, open: boolean) {
+    setOpened((before) => {
+      const next = new Set(before);
+      if (open) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }
+  const expanded = new Map<string, CollectionEntry[]>();
+  for (const path of opened) {
+    const children = folderEntries.get(path);
+    if (children) expanded.set(path, children);
+  }
+  const [recovering, setRecovering] = useState(false);
+  useEffect(() => {
+    if (active) void loadCollection();
+  }, [active]);
+  const visible =
+    fileCollection?.type === "Ready"
+      ? collectionEntries(fileCollection.entries, expanded, fileFilter, order)
+      : [];
+  const files =
+    fileKind === "All files" || fileKind === "PGN files"
+      ? visible.filter((entry) => entry.kind === "File")
+      : [];
+  const folders =
+    fileKind === "All files" || fileKind === "Folders"
+      ? visible.filter((entry) => entry.kind === "Folder")
+      : [];
+  const status = (
+    <>
+      {selectionError && (
+        <p className={`${line} ${refusal}`} role="status">
+          {selectionError}
+        </p>
+      )}
+      {fileCollection?.type === "Unavailable" && (
+        <div className={recovery}>
+          <p className={`${line} ${refusal}`} role="status">
+            {fileCollection.message}
+          </p>
+          {fileCollection.recoverable && (
+            <button
+              className={button}
+              type="button"
+              disabled={recovering}
+              onClick={async () => {
+                setRecovering(true);
+                await loadCollection("RecoverFileCollection");
+                setRecovering(false);
+              }}
+            >
+              Recover file list
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+  const sort = visible.length > 1 && (
+    <SortCollection order={order} onChange={setOrder} />
+  );
+  const content = (
+    <section className={`${browser} ${collection}`} aria-label="Collection">
+      {status}
+      <FileGroup
+        label="PGN files"
+        count={files.length}
+        searching={!!fileFilter.trim()}
+        tools={sort}
+      >
+        <Collection items={files} app={app} search={fileFilter} order={order} />
+      </FileGroup>
+      <FileGroup
+        label="Folders"
+        count={folders.length}
+        searching={!!fileFilter.trim()}
+        tools={!files.length && sort}
+      >
+        <Collection
+          items={folders}
+          expanded={expanded}
+          onExpand={expand}
+          app={app}
+          search={fileFilter}
+          order={order}
+        />
+      </FileGroup>
+    </section>
+  );
+  return renderFiles
+    ? renderFiles({
+        open: () =>
+          void openPgnPath("Folder", app, null, (path) => expand(path, true)),
+        create: () => void openPgnPath("New", app),
+        busy: recovering || fileCollection === null,
+        ready: fileCollection?.type === "Ready" && !selectionError,
+        count: files.length + folders.length,
+        content,
+      })
+    : content;
+}
 
 type DeleteChoice = {
-  path: string;
   version: string;
   row: GameRow;
-  selectionRequest: number;
 };
 
-export function FilesPage({ onOpenGame, onGameFileChanged }: Props) {
-  const { fileCollection, expanded, selected, selectionError } =
-    useSyncExternalStore(subscribe, () => kept);
-  const [choosing, setChoosing] = useState(false);
-  const [historyPath, setHistoryPath] = useState<string | null>(null);
-  const [recovering, setRecovering] = useState(false);
+export function PgnDocument({
+  app,
+  active = true,
+  documentPath: path,
+  selectBeforeOpen = false,
+}: PageProps & { documentPath: string; selectBeforeOpen?: boolean }) {
+  const tab = documents.get(path);
+  const snapshot = () => tab?.selection;
+  const foreground = useRef(0);
+  const selected = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const [gameView, setGameView] = useState(firstView);
+  const [search, setSearch] = useState("");
+  const [order, setOrder] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [deletion, setDeletion] = useState<DeleteChoice | "pending" | null>(
     null,
   );
-  const openButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    void loadCollection();
-  }, []);
-
-  const selectedEntry = selected && "entry" in selected ? selected.entry : null;
-  const open = async (path: string, number: number) => {
-    if (!(await onOpenGame(path, number))) {
-      await readFileAgain();
+  const [message, setMessage] = useState<string>();
+  useLayoutEffect(() => {
+    if (!tab) return;
+    documents.set(path, tab);
+    tab.views++;
+    return () => {
+      if (--tab.views > 0) return;
+      documents.delete(path);
+      if (lastDocument === tab) lastDocument = undefined;
+    };
+  }, [path, tab]);
+  useLayoutEffect(() => {
+    if (active) lastDocument = tab;
+  }, [active, tab]);
+  if (!tab || !selected) return null;
+  const file = selected.kind === "File" ? selected.file : undefined;
+  const folder = selected.kind === "Folder" ? selected.children : undefined;
+  const version = file?.version;
+  const historyFile =
+    file ??
+    (tab.entry.kind === "File" && selected.kind === "Unreadable"
+      ? tab.entry
+      : null);
+  const open = async (number: number, background?: boolean) => {
+    setMessage(undefined);
+    const request = background ? undefined : ++foreground.current;
+    try {
+      if (
+        !(await openGame(
+          path,
+          number,
+          (opened) => {
+            app.openOnBoard(
+              request !== undefined && request !== foreground.current
+                ? { ...opened, background: true }
+                : opened,
+            );
+          },
+          background,
+        ))
+      )
+        await readFileAgain(path);
+    } catch (error) {
+      setMessage(errorText(error));
     }
   };
   const confirmDelete = async (choice: DeleteChoice) => {
     setDeletion("pending");
+    setMessage(undefined);
     try {
       const { answer } = await ask({
         type: "DeletePgnGame",
-        path: choice.path,
+        path,
         number: choice.row.number,
         version: choice.version,
       });
       if (answer.type === "Refusal") throw new Error(answer.message);
-      for (const tab of answer.tabs) onGameFileChanged(tab);
-      if (fileOfThePage() === choice.path) await readFileAgain();
+      app.tell("deletedGame", { path, number: choice.row.number });
+      for (const changed of answer.tabs) app.tell("gameFileChanged", changed);
+      await readFileAgain(path);
     } catch (error) {
-      if (
-        choice.selectionRequest === selectionRequest &&
-        fileOfThePage() === choice.path
-      ) {
-        keep({ selectionError: errorText(error) });
-      }
+      setMessage(errorText(error));
     } finally {
       setDeletion(null);
     }
   };
-  const entries = (
-    items: CollectionEntry[],
-    parentRoot?: string,
-  ): ReactNode => (
-    <ul className={tree}>
-      {items.map((entry) => {
-        const root = parentRoot ?? entry.path;
-        const children = expanded.get(entry.path);
-        const isFolder = entry.kind === "Folder";
-        const Icon = isFolder ? (children ? FolderOpen : Folder) : FileText;
-        return (
-          <li key={entry.path}>
-            <button
-              className={entryButton}
-              type="button"
-              title={entry.path}
-              aria-current={
-                selected &&
-                "entry" in selected &&
-                selected.entry.path === entry.path &&
-                selected.root === root
-                  ? "true"
-                  : undefined
-              }
-              aria-expanded={isFolder ? children !== undefined : undefined}
-              onClick={() => void openListed(entry, root)}
-            >
-              {isFolder &&
-                (children ? (
-                  <ChevronDown aria-hidden="true" />
-                ) : (
-                  <ChevronRight aria-hidden="true" />
-                ))}
-              <Icon aria-hidden="true" />
-              <span>{entry.name}</span>
-            </button>
-            {children !== undefined &&
-              children.length > 0 &&
-              entries(children, root)}
-          </li>
-        );
-      })}
-    </ul>
-  );
-  const file = selected?.kind === "File" ? selected.file : undefined;
-  const version = file?.version;
-  const historyFile =
-    file ?? (selected?.kind === "Unreadable" ? selected : null);
-  const historyOpen = historyFile !== null && historyPath === historyFile.path;
   return (
-    <>
-      <div className={toolbar}>
-        <fieldset
-          className={disclosure}
-          aria-label="Open options"
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget))
-              setChoosing(false);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && choosing) {
-              setChoosing(false);
-              openButton.current?.focus();
-            }
-          }}
-        >
+    <section className={browser} aria-label="Selection">
+      <div className={actions}>
+        <h1 className={heading}>{tab.entry.name}</h1>
+        {file && (
+          <span className={count}>
+            {file.rows.length} {file.rows.length === 1 ? "game" : "games"}
+          </span>
+        )}
+        {folder && (
+          <span className={count}>
+            {folder.length} {folder.length === 1 ? "item" : "items"}
+          </span>
+        )}
+        {folder && (
           <button
             className={button}
             type="button"
-            ref={openButton}
-            aria-expanded={choosing}
-            onClick={() => setChoosing(!choosing)}
+            title="Create a PGN in this folder"
+            onClick={() => void openPgnPath("New", app, path)}
           >
-            Open
-            <ChevronDown aria-hidden="true" />
+            <FilePlus2 aria-hidden="true" />
+            New PGN…
           </button>
-          {choosing && (
-            <div className={options}>
-              <button
-                type="button"
-                onClick={() => {
-                  setChoosing(false);
-                  void openPgnPath("File");
-                }}
-              >
-                <FileText aria-hidden="true" />
-                PGN file…
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setChoosing(false);
-                  void openPgnPath("Folder");
-                }}
-              >
-                <Folder aria-hidden="true" />
-                Folder…
-              </button>
-            </div>
-          )}
-        </fieldset>
-        <button
-          className={button}
-          type="button"
-          onClick={() => void openPgnPath("New")}
-        >
-          New PGN…
-        </button>
+        )}
+        {selected.kind !== "Opening" && (
+          <button
+            type="button"
+            className={button}
+            title={folder ? "Refresh folder" : "Reload games from disk"}
+            onClick={() => {
+              setMessage(undefined);
+              void readFileAgain(path);
+            }}
+          >
+            <RefreshCw aria-hidden="true" />
+            Refresh
+          </button>
+        )}
         {historyFile && (
           <button
             type="button"
             className={button}
             aria-expanded={historyOpen}
-            onClick={() =>
-              setHistoryPath(historyOpen ? null : historyFile.path)
-            }
+            onClick={() => setHistoryOpen(!historyOpen)}
           >
             <History aria-hidden="true" />
             Earlier states
           </button>
         )}
+        {file && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => app.tell("convertPgn", { path })}
+          >
+            <Database aria-hidden="true" />
+            Convert to database…
+          </button>
+        )}
       </div>
-      <div className={workspace}>
-        <section className={collection} aria-label="Collection">
-          <h2 className={caption}>Collection</h2>
-          {fileCollection.type === "Unavailable" ? (
-            <div className={recovery}>
-              <p className={`${line} ${refusal}`} role="status">
-                {fileCollection.message}
-              </p>
-              {fileCollection.recoverable && (
-                <button
-                  className={button}
-                  type="button"
-                  disabled={recovering}
-                  onClick={async () => {
-                    setRecovering(true);
-                    await loadCollection("RecoverFileCollection");
-                    setRecovering(false);
-                  }}
-                >
-                  Recover file list
-                </button>
-              )}
-            </div>
-          ) : fileCollection.entries.length > 0 ? (
-            entries(fileCollection.entries)
-          ) : (
-            <p className={line}>No files or folders yet.</p>
-          )}
-        </section>
-        <section className={details} aria-label="Selection">
-          {selectedEntry && (
-            <>
-              <div className={titleRow}>
-                <h2 className={title}>{selectedEntry.name}</h2>
-                {file && (
-                  <span className={count}>
-                    {file.rows.length}{" "}
-                    {file.rows.length === 1 ? "game" : "games"}
-                  </span>
-                )}
-              </div>
-              <p className={pathText}>{selectedEntry.path}</p>
-            </>
-          )}
-          {selectionError && (
-            <p className={`${line} ${refusal}`} role="status">
-              {selectionError}
-            </p>
-          )}
-          {selected?.kind === "Opening" && (
-            <p className={pathText} role="status">
-              Opening {selected.path}…
-            </p>
-          )}
-          {selected?.kind === "Unreadable" && (
-            <p className={pathText}>{selected.path}</p>
-          )}
-          {historyOpen && (
-            <EarlierStates
-              key={historyFile.path}
-              file={historyFile}
-              onRestored={rereadAfterRestore}
-            />
-          )}
-          {!selected && !selectionError && fileCollection.type === "Ready" && (
-            <p className={line}>Select a file to see its games.</p>
-          )}
-          {selected?.kind === "Folder" &&
-            expanded.get(selected.entry.path)?.length === 0 && (
-              <p className={line}>No PGN files or folders here.</p>
-            )}
-          {file && (
-            <>
-              {file.problems > 0 && (
-                <p className={line} role="status">
-                  {file.problems === 1
-                    ? "1 game has a problem."
-                    : `${file.problems} games have a problem.`}
-                </p>
-              )}
-              <table className={list}>
-                <thead>
-                  <tr>
-                    <th className={numberColumn} scope="col">
-                      #
-                    </th>
-                    <th scope="col">White</th>
-                    <th scope="col">Black</th>
-                    <th className={resultColumn} scope="col">
-                      Result
-                    </th>
-                    <th className={dateColumn} scope="col">
-                      Date
-                    </th>
-                    <th scope="col">Event</th>
-                  </tr>
-                </thead>
-                <GameRows
-                  rows={file.rows}
-                  open={(number) => void open(file.path, number)}
-                  renderEvent={(row) => (
-                    <div className={gameActions}>
-                      <span>{row.event}</span>
-                      {version !== undefined && (
-                        <button
-                          type="button"
-                          className={deleteGame}
-                          aria-label={`Delete game ${row.number}`}
-                          title={`Delete game ${row.number}`}
-                          disabled={deletion === "pending"}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setDeletion({
-                              path: file.path,
-                              version,
-                              row,
-                              selectionRequest,
-                            });
-                          }}
-                        >
-                          <Trash2 aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  )}
+      <p className={pathText}>{path}</p>
+      {selected.kind === "Opening" && (
+        <p className={line} role="status">
+          Opening…
+        </p>
+      )}
+      {selected.kind === "Unreadable" && (
+        <p className={`${line} ${refusal}`} role="status">
+          {selected.message}
+        </p>
+      )}
+      {message && (
+        <p className={`${line} ${refusal}`} role="status">
+          {message}
+        </p>
+      )}
+      {historyOpen && historyFile && (
+        <EarlierStates
+          active={active}
+          file={historyFile}
+          onRestored={readFileAgain}
+        />
+      )}
+      {folder &&
+        (folder.length === 0 ? (
+          <p className={line}>No PGN files or folders here.</p>
+        ) : (
+          <>
+            <div className={collectionTools}>
+              <div className={searchField}>
+                <Search aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search collection"
+                  placeholder="Search files and folders"
+                  spellCheck={false}
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
                 />
-              </table>
-              {deletion &&
-                deletion !== "pending" &&
-                deletion.selectionRequest === selectionRequest && (
-                  <FileConfirmation
-                    question={`Delete game ${deletion.row.number} (${deletion.row.white} - ${deletion.row.black}) from ${deletion.path}?`}
-                    action="Delete"
-                    onCancel={() => setDeletion(null)}
-                    onConfirm={() => void confirmDelete(deletion)}
-                  />
-                )}
-            </>
+              </div>
+              <SortCollection order={order} onChange={setOrder} />
+            </div>
+            <Collection
+              items={folder}
+              app={app}
+              folder
+              search={search}
+              order={order}
+            />
+          </>
+        ))}
+      {file && (
+        <>
+          {file.problems > 0 && (
+            <p className={line} role="status">
+              {file.problems === 1
+                ? "1 game has a problem."
+                : `${file.problems} games have a problem.`}
+            </p>
           )}
-        </section>
-      </div>
-    </>
+          <GameList
+            selectBeforeOpen={selectBeforeOpen}
+            rows={file.rows}
+            query={gameView}
+            onChange={setGameView}
+            onOpen={(number, background) => void open(number, background)}
+            deleting={deletion === "pending"}
+            onDelete={
+              version === undefined
+                ? undefined
+                : (row) => setDeletion({ version, row })
+            }
+          />
+        </>
+      )}
+      {deletion && deletion !== "pending" && (
+        <FileConfirmation
+          active={active}
+          question={`Delete game ${deletion.row.number} (${deletion.row.white} - ${deletion.row.black}) from ${path}?`}
+          action="Delete"
+          onCancel={() => setDeletion(null)}
+          onConfirm={() => void confirmDelete(deletion)}
+        />
+      )}
+    </section>
   );
 }

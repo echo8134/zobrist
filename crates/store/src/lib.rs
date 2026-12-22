@@ -1,5 +1,4 @@
-//! Reads and creates game databases, reads one game of a PGN file, adds games to PGN files, and
-//! replaces one game of a PGN file.
+//! Reads, creates and extends game databases. Reads, adds and replaces games in PGN files.
 //!
 //! # File format, version 1
 //!
@@ -48,15 +47,18 @@
 //! | 6 | Add the following `u8` annotation symbol to the preceding move. |
 
 mod codec;
+mod compose;
 mod import;
 mod pending_write;
 mod pgn_file;
 mod pgn_history;
 mod positions;
 mod query;
+mod reference;
 
 pub use import::{
-    ImportError, PgnReport, import_pgn, import_pgn_for_task, problem_line, read_pgn_entries,
+    ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
+    import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
 };
 pub use pending_write::PendingWrite;
 pub use pgn_file::{
@@ -69,8 +71,15 @@ pub use pgn_history::{
     restore_pgn_state,
 };
 
-pub use positions::{DatabaseMove, PositionMatches};
-pub use query::{GameColumn, GameList, GameQuery};
+pub use compose::{
+    AddedGames, AppendedGame, append_database_game, append_database_game_excluding,
+    compose_collection,
+};
+pub use query::{
+    ComparisonGame, ComparisonMove, DatabaseMove, GameColumn, GameList, GameQuery,
+    PositionComparison, PositionMatches, pgn_year,
+};
+pub use reference::ReferenceCount;
 
 use std::error::Error;
 use std::fmt;
@@ -80,7 +89,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 
 use crc32fast::Hasher;
 use zobrist_core::game::Game;
@@ -91,6 +100,7 @@ const FILE_HEADER: u64 = 12;
 const FIRST_PART: u64 = FILE_HEADER + 8;
 const PARTS: usize = 7;
 const TABLE_BYTES: usize = PARTS * 24;
+const POSITION_STRIDE: u64 = 8;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 /// Why a database could not be opened or a stored game could not be read.
@@ -152,12 +162,28 @@ struct Part {
     length: u64,
 }
 
-/// An open database whose header, part table and part checksums have been verified.
+#[derive(Debug, Default)]
+struct Indexes {
+    dictionary: OnceLock<codec::Dictionary>,
+    pages: OnceLock<Vec<codec::Location>>,
+    games: Mutex<Vec<codec::Location>>,
+    main_lines: OnceLock<MainLines>,
+}
+
 #[derive(Debug)]
+struct MainLines {
+    blocks: Vec<codec::Location>,
+    saw_annotations: bool,
+}
+
+/// An open database whose header, part table and part checksums have been verified.
+/// Clones share the open file and its in-memory indexes, with independent read cursors.
+#[derive(Clone, Debug)]
 pub struct Database {
-    file: File,
+    file: Arc<Mutex<File>>,
     parts: [Part; PARTS],
-    positions: Option<Vec<u8>>,
+    indexes: Arc<Indexes>,
+    positions: Arc<positions::PositionIndex>,
 }
 
 impl Database {
@@ -166,9 +192,10 @@ impl Database {
         Self::from_file(File::open(path).map_err(OpenError::Read)?)
     }
 
-    /// Verifies and reads the open file from the beginning, independent of its cursor.
+    /// Verify and read the same handle for which the caller obtained a file identity.
     pub fn from_file(mut file: File) -> Result<Self, OpenError> {
         file.rewind()?;
+
         match read_bytes(&mut file) {
             Ok(bytes) if &bytes == MAGIC => {}
             Ok(_) => return Err(OpenError::NotDatabase),
@@ -222,9 +249,10 @@ impl Database {
             return Err(OpenError::Damaged);
         }
         Ok(Self {
-            file,
+            file: Arc::new(Mutex::new(file)),
             parts,
-            positions: None,
+            indexes: Arc::default(),
+            positions: Arc::default(),
         })
     }
 
@@ -251,23 +279,46 @@ impl Database {
         }))
     }
 
-    fn decoder(&self) -> Result<codec::Decoder<BufReader<PartReader<'_>>>, OpenError> {
-        Ok(codec::Decoder::new(self.readers(), self.game_count())?)
+    fn decoder(&self) -> Result<codec::Decoder<'_>, OpenError> {
+        Ok(codec::Decoder::new(self, 0, codec::Location::default())?)
     }
 
-    fn readers(&self) -> [BufReader<PartReader<'_>>; PARTS] {
-        self.parts.map(|part| {
-            BufReader::new(PartReader {
-                file: &self.file,
-                next: part.offset,
-                end: part.offset + part.length,
-            })
-        })
+    fn finish_move_validation(&self, blocks: Vec<codec::Location>, saw_annotations: bool) {
+        self.indexes.main_lines.get_or_init(|| MainLines {
+            blocks,
+            saw_annotations,
+        });
+    }
+
+    fn decoder_at(&self, index: u64) -> Result<codec::Decoder<'_>, OpenError> {
+        debug_assert!(index.is_multiple_of(POSITION_STRIDE));
+        let block = usize::try_from(index / POSITION_STRIDE).map_err(|_| OpenError::Damaged)?;
+        let location = self
+            .indexes
+            .main_lines
+            .get()
+            .and_then(|lines| lines.blocks.get(block))
+            .ok_or(OpenError::Damaged)?;
+        Ok(codec::Decoder::new(self, index, *location)?)
+    }
+
+    fn reader(&self, part: usize, skip: u64) -> io::Result<BufReader<PartReader<'_>>> {
+        let part = self.parts[part];
+        if skip > part.length {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(BufReader::new(PartReader {
+            file: &self.file,
+            start: part.offset,
+            next: part.offset + skip,
+            end: part.offset + part.length,
+        }))
     }
 }
 
 struct PartReader<'file> {
-    file: &'file File,
+    file: &'file Mutex<File>,
+    start: u64,
     next: u64,
     end: u64,
 }
@@ -280,8 +331,9 @@ impl Read for PartReader<'_> {
             return Ok(0);
         }
         // Buffered readers share a file handle, so each refill sets its own position.
-        self.file.seek(SeekFrom::Start(self.next))?;
-        let count = self.file.read(&mut buffer[..limit])?;
+        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        file.seek(SeekFrom::Start(self.next))?;
+        let count = file.read(&mut buffer[..limit])?;
         self.next += count as u64;
         Ok(count)
     }
@@ -374,7 +426,11 @@ impl DatabaseWriter {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        task.stage(&target, |staging| {
+        Self::stage(&target, task)
+    }
+
+    fn stage(target: &Path, task: &PendingWrite) -> io::Result<Self> {
+        task.stage(target, |staging| {
             let create = |name: &str| File::create_new(staging.0.join(name)).map(BufWriter::new);
             let parts = [
                 create("games")?,
@@ -386,7 +442,7 @@ impl DatabaseWriter {
                 create("annotations")?,
             ];
             Ok(Self {
-                target: target.clone(),
+                target: target.to_owned(),
                 parts,
                 staging,
                 encoder: Some(codec::Encoder::default()),
@@ -409,11 +465,7 @@ impl DatabaseWriter {
         self.finish_for_task(&PendingWrite::default(), || ())
     }
 
-    fn finish_for_task<T>(
-        mut self,
-        task: &PendingWrite,
-        before_publication: impl FnOnce() -> T,
-    ) -> io::Result<T> {
+    fn prepare_segment(&mut self, task: &PendingWrite) -> io::Result<PathBuf> {
         self.encoder.take().ok_or_else(failed_push)?;
         let path = self.staging.0.join("database");
         let mut file = BufWriter::new(task.prepare(|_| File::create_new(&path))?);
@@ -440,26 +492,37 @@ impl DatabaseWriter {
         file.write_all(&segment_length.to_le_bytes())?;
         file.flush()?;
         file.get_ref().sync_all()?;
+        Ok(path)
+    }
 
+    fn finish_for_task<T>(
+        mut self,
+        task: &PendingWrite,
+        before_publication: impl FnOnce() -> T,
+    ) -> io::Result<T> {
+        let path = self.prepare_segment(task)?;
         let parent = self.staging.0.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut options = File::options();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt as _;
-            // Opening a directory requires FILE_FLAG_BACKUP_SEMANTICS.
-            options.write(true).custom_flags(0x0200_0000);
-        }
-        let directory = options.open(parent)?;
+        let directory = open_directory(parent)?;
         task.check()?;
         let prepared = before_publication();
         task.begin_publication()?;
         fs::hard_link(path, &self.target)?;
-        drop(file);
         drop(self);
         directory.sync_all()?;
         Ok(prepared)
     }
+}
+
+fn open_directory(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Opening a directory requires FILE_FLAG_BACKUP_SEMANTICS.
+        options.write(true).custom_flags(0x0200_0000);
+    }
+    options.open(path)
 }
 
 fn failed_push() -> io::Error {

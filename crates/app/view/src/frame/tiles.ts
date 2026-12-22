@@ -5,9 +5,8 @@ export type Rectangle = Size & { readonly x: number; readonly y: number };
 
 type Kind = { limit: number; zone: "Board" | "Notation"; minimum: Size };
 
-const ofComponents = components.flatMap((component) =>
-  "beside" in component ? [component.beside.tile] : [],
-);
+export const faces = components.filter((component) => "beside" in component);
+const ofComponents = faces.map((component) => component.beside.tile);
 export type TileKind = "Board" | (typeof ofComponents)[number]["name"];
 
 /**
@@ -20,11 +19,18 @@ export const kinds = Object.fromEntries<Kind>([
   ...ofComponents.map(({ name, ...kind }) => [name, kind] as const),
   // Object.fromEntries forgets which keys it got.
 ]) as Readonly<Record<TileKind, Kind>>;
-const kindOrder = Object.keys(kinds);
+const kindOrder = Object.keys(kinds) as TileKind[];
 const pageLimit = 10;
 
 /** The name is the identity of a tile: no two open tiles share one. */
-export type Tile = { readonly name: string; readonly kind: TileKind };
+export type Tile = {
+  readonly name: string;
+  readonly kind: TileKind;
+  /** The reference face that Compare reuses, even after a manual resize. */
+  readonly comparison?: true;
+  /** Extra engine tiles stay independent of the board toolbar. */
+  readonly manual?: true;
+};
 
 type Direction = "row" | "column";
 type Split<Along extends Direction> = {
@@ -45,7 +51,7 @@ export type Tiling = {
   /** In the order in which they were added. */
   readonly tiles: readonly Tile[];
   readonly tree: Tree | undefined;
-  readonly layout: "Automatic" | "Custom";
+  readonly layout: "Automatic" | "Compare" | "Custom";
 };
 
 /** The gap between two parts of one split, as it is drawn. */
@@ -60,6 +66,8 @@ export type Gap = Rectangle & {
   /** How far the gap moves to the start and to the end before a tile is at its minimum. */
   readonly back: number;
   readonly forward: number;
+  /** Preserve the other split's responsive shares when the first drag makes Compare custom. */
+  readonly comparisonTree?: Tree;
 };
 
 export type Arrangement = {
@@ -268,6 +276,126 @@ export const startTiling = automatic([
   { name: "Notation", kind: "Notation" },
 ]);
 
+const tileName = (kind: TileKind, number: number) =>
+  number === 1 ? kind : `${kind} ${number}`;
+
+function newTile(tiles: readonly Tile[], kind: TileKind): Tile {
+  let name = tileName(kind, 1);
+  for (let number = 2; tiles.some((tile) => tile.name === name); number += 1)
+    name = tileName(kind, number);
+  return { name, kind };
+}
+
+const tileKinds = new Map(
+  kindOrder.flatMap((kind) =>
+    Array.from(
+      { length: Math.min(pageLimit, kinds[kind].limit) },
+      (_, index) => [tileName(kind, index + 1), kind] as const,
+    ),
+  ),
+);
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Rebuild the saved tree with fresh face identities. Tile numbers may have gaps after a close. */
+export function readTiling(value: unknown): Tiling | undefined {
+  if (!record(value)) return;
+  const { layout, tiles: stored, tree: root } = value;
+  if (layout !== "Automatic" && layout !== "Compare" && layout !== "Custom")
+    return;
+  if (!Array.isArray(stored) || !stored.length || stored.length > pageLimit)
+    return;
+  const tiles: Tile[] = [];
+  const names = new Set<string>();
+  let comparing = false;
+  for (const tile of stored) {
+    if (!record(tile)) return;
+    const { name, comparison, manual, kind: storedKind } = tile;
+    if (typeof name !== "string" || names.has(name)) return;
+    const kind = tileKinds.get(name);
+    if (!kind || kind !== storedKind) return;
+    if (manual !== undefined) {
+      if (manual !== true || kind !== "Engine" || comparison !== undefined)
+        return;
+      tiles.push({ name, kind, manual });
+    } else if (comparison !== undefined) {
+      if (comparison !== true || kind !== "Database" || comparing) return;
+      comparing = true;
+      tiles.push({ name, kind, comparison });
+    } else tiles.push({ name, kind });
+    names.add(name);
+  }
+  if (
+    layout === "Compare" &&
+    (!comparing || !names.has("Board") || !names.has("Notation"))
+  )
+    return;
+
+  function branch(
+    node: unknown,
+    depth: number,
+    parent?: Direction,
+  ): Tree | undefined {
+    if (typeof node === "string") return names.delete(node) ? node : undefined;
+    if (!record(node) || depth >= tiles.length) return;
+    const { direction, parts } = node;
+    if ((direction !== "row" && direction !== "column") || direction === parent)
+      return;
+    if (!Array.isArray(parts) || parts.length < 2 || parts.length > names.size)
+      return;
+    const children: LoosePart[] = [];
+    let total = 0;
+    for (const part of parts) {
+      if (!record(part)) return;
+      const { share, tree: child } = part;
+      if (typeof share !== "number" || !(share > 0 && share < 1)) return;
+      const tree = branch(child, depth + 1, direction);
+      if (!tree) return;
+      total += share;
+      children.push({ share, tree });
+    }
+    return Math.abs(total - 1) < 1e-9 ? split(direction, children) : undefined;
+  }
+  const tree = branch(root, 1);
+  if (!tree || names.size) return;
+  return { tiles, tree, layout };
+}
+
+function comparisonTree(tiles: readonly Tile[], page?: Size, gap = 0) {
+  const upper = tiles.filter((tile) => !tile.comparison);
+  const database = tiles.find((tile) => tile.comparison);
+  const top = page && page.width < page.height ? 0.67 : 0.63;
+  let work = automatic(upper).tree;
+  if (page && upper.length === 2) {
+    // Leave room for both player rows. On a narrow half of a split keep notation readable.
+    const side = Math.round((page.height - 3 * gap) * top) - 42;
+    const share = Math.max(
+      0.3,
+      Math.min(0.56, side / Math.max(1, page.width - 3 * gap)),
+    );
+    work = split("row", [
+      { share, tree: "Board" },
+      { share: 1 - share, tree: "Notation" },
+    ]);
+  }
+  return split("column", [
+    { share: top, tree: work },
+    { share: 1 - top, tree: database?.name },
+  ]);
+}
+
+/** Reapplying Compare restores its proportions, keeping other open references and tasks. */
+export function compareTiles(tiling: Tiling): Tiling | undefined {
+  const tiles = [...tiling.tiles];
+  for (const kind of ["Board", "Notation"] as const)
+    if (!tiles.some((tile) => tile.kind === kind))
+      tiles.push(newTile(tiles, kind));
+  if (!tiles.some((tile) => tile.comparison))
+    tiles.push({ ...newTile(tiles, "Database"), comparison: true });
+  if (tiles.length > pageLimit) return undefined;
+  return { tiles, tree: comparisonTree(tiles), layout: "Compare" };
+}
+
 export function layOutAutomatically({ tiles }: Tiling): Tiling {
   return automatic(tiles);
 }
@@ -284,22 +412,29 @@ const namesIn = (tree: Tree): string[] =>
     ? [tree]
     : tree.parts.flatMap((part) => namesIn(part.tree));
 
+export const sides = ["left", "right", "above", "below"] as const;
+type Side = (typeof sides)[number];
+const alongSide = (side: Side) =>
+  side === "right" || side === "left" ? "row" : "column";
+const beforeTarget = (side: Side) => side === "left" || side === "above";
+
 /** The tree with `name` at one side of the tile `target`, where it takes `share` of the space of both. */
 function placedBeside(
   tree: Tree,
   name: string,
   target: string,
-  side: "right" | "below",
+  side: Side,
   share: number,
   touched: Touched,
 ): Tree | undefined {
-  if (typeof tree === "string")
-    return tree === target
-      ? split(side === "right" ? "row" : "column", [
-          { share: 1 - share, tree },
-          { share, tree: name },
-        ])
-      : tree;
+  if (typeof tree === "string") {
+    if (tree !== target) return tree;
+    const pair = [
+      { share: 1 - share, tree },
+      { share, tree: name },
+    ];
+    return split(alongSide(side), beforeTarget(side) ? pair.reverse() : pair);
+  }
   return split(
     tree.direction,
     tree.parts.map((part) => ({
@@ -392,15 +527,12 @@ export function addTile(
   tiling: Tiling,
   kind: TileKind,
   drawn: Arrangement,
+  manual = false,
 ): Tiling {
-  let name: string = kind;
-  for (
-    let number = 2;
-    tiling.tiles.some((tile) => tile.name === name);
-    number += 1
-  )
-    name = `${kind} ${number}`;
-  const tile = { name, kind };
+  const tile = {
+    ...newTile(tiling.tiles, kind),
+    ...(kind === "Engine" && manual && { manual: true as const }),
+  };
   const tiles = [...tiling.tiles, tile];
   return tiling.layout === "Automatic"
     ? automatic(tiles)
@@ -415,7 +547,12 @@ export function addTile(
  * The space of a closed tile and of the gap beside it goes to the part before it, or to the
  * part after it when it was the first.
  */
-function without(tree: Tree, name: string, touched: Touched): Tree | undefined {
+function without(
+  tree: Tree,
+  name: string,
+  touched: Touched,
+  target?: string,
+): Tree | undefined {
   if (typeof tree === "string") return tree === name ? undefined : tree;
   const closed = tree.parts.findIndex((part) => part.tree === name);
   const freed = stretched(
@@ -423,7 +560,9 @@ function without(tree: Tree, name: string, touched: Touched): Tree | undefined {
     touched.size[lengthAlong(tree.direction)],
     touched.gap,
   );
-  const heir = closed === 0 ? 1 : closed - 1;
+  // When moving next to a sibling, give that sibling the room we will split again.
+  const sibling = tree.parts.findIndex((part) => part.tree === target);
+  const heir = sibling >= 0 ? sibling : closed === 0 ? 1 : closed - 1;
   return split(
     tree.direction,
     tree.parts.map((part, place) =>
@@ -431,7 +570,7 @@ function without(tree: Tree, name: string, touched: Touched): Tree | undefined {
         ? { share: 0, tree: undefined }
         : {
             share: part.share + (place === heir ? freed : 0),
-            tree: without(part.tree, name, touched),
+            tree: without(part.tree, name, touched, target),
           },
     ),
     touched,
@@ -452,6 +591,104 @@ export function closeTile(
         tree: drawn.tree && without(drawn.tree, name, touchedOn(drawn, name)),
         layout: "Custom",
       };
+}
+
+export type TileMove = {
+  readonly target: string;
+  readonly side: Side;
+  readonly result: Tiling;
+  readonly preview: Rectangle;
+};
+
+/** Reordering siblings in the same row or column keeps even unequal sizes. */
+function reordered(
+  tree: Tree,
+  name: string,
+  target: string,
+  side: Side,
+): Tree | undefined {
+  if (typeof tree === "string") return undefined;
+  const source = tree.parts.find((part) => part.tree === name);
+  if (source) {
+    if (tree.direction !== alongSide(side)) return undefined;
+    const parts = tree.parts.filter((part) => part !== source);
+    const anchor = parts.findIndex((part) => part.tree === target);
+    if (anchor < 0) return undefined;
+    const place = beforeTarget(side) ? anchor : anchor + 1;
+    if (tree.parts[place] === source) return tree;
+    parts.splice(place, 0, source);
+    return split(tree.direction, parts);
+  }
+  for (const part of tree.parts) {
+    const next = reordered(part.tree, name, target, side);
+    if (!next) continue;
+    if (next === part.tree) return tree;
+    return split(
+      tree.direction,
+      tree.parts.map((each) =>
+        each === part ? { ...each, tree: next } : each,
+      ),
+    );
+  }
+  return undefined;
+}
+
+/** Only offer drops that change the layout and fit on the current page. */
+export function tileMoves(
+  tiling: Tiling,
+  name: string,
+  page: Size & { gap: number },
+): TileMove[] {
+  const drawn = arrange(tiling, page, page.gap);
+  if (!drawn.tree || !drawn.rectangles[name]) return [];
+  const moves: TileMove[] = [];
+  for (const { name: target } of tiling.tiles) {
+    if (target === name) continue;
+    const tree = without(drawn.tree, name, touchedOn(drawn, name), target);
+    if (!tree) continue;
+    const rest = arrange({ ...tiling, tree, layout: "Custom" }, page, page.gap);
+    for (const side of sides) {
+      const next: Tree | undefined =
+        reordered(drawn.tree, name, target, side) ??
+        placedBeside(tree, name, target, side, 0.5, touchedOn(rest, target));
+      if (next === drawn.tree) continue;
+      const result: Tiling = {
+        tiles: tiling.tiles,
+        tree: next,
+        layout: "Custom",
+      };
+      const { rectangles, needs } = arrange(result, page, page.gap);
+      const preview = rectangles[name];
+      if (preview && needs.width <= page.width && needs.height <= page.height)
+        moves.push({ target, side, result, preview });
+    }
+  }
+  return moves;
+}
+
+/** Each edge takes the nearest third of its tile. Leave the middle free to cancel. */
+export function tileMoveAt(
+  moves: readonly TileMove[],
+  drawn: Arrangement,
+  x: number,
+  y: number,
+) {
+  for (const [target, rectangle] of Object.entries(drawn.rectangles)) {
+    const across = (x - rectangle.x) / rectangle.width;
+    const down = (y - rectangle.y) / rectangle.height;
+    const distance = Math.min(across, 1 - across, down, 1 - down);
+    if (distance < 0 || distance > 1 / 3) continue;
+    const side =
+      distance === across
+        ? "left"
+        : distance === 1 - across
+          ? "right"
+          : distance === down
+            ? "above"
+            : "below";
+    return moves.find((move) => move.target === target && move.side === side);
+  }
+  return undefined;
 }
 
 function withShares(
@@ -491,19 +728,20 @@ export function resizeAtGap(
     (place === gap.after ? moved : place === gap.after + 1 ? -moved : 0);
   return {
     tiles: tiling.tiles,
-    tree: withShares(tiling.tree, gap.split, size),
+    tree: withShares(gap.comparisonTree ?? tiling.tree, gap.split, size),
     layout: "Custom",
   };
 }
 
 /** Gives every part of the split of a gap the same share. */
 export function evenOut(tiling: Tiling, gap: Gap): Tiling {
-  const tree = withShares(tiling.tree, gap.split, () => 1);
+  const original = gap.comparisonTree ?? tiling.tree;
+  const tree = withShares(original, gap.split, () => 1);
   const shares = (of: Tree | undefined): number[] =>
     of === undefined || typeof of === "string"
       ? []
       : of.parts.flatMap((part) => [part.share, ...shares(part.tree)]);
-  const before = shares(tiling.tree);
+  const before = shares(original);
   return shares(tree).every(
     (share, place) => Math.abs(share - (before[place] ?? 0)) < 1e-6,
   )
@@ -548,10 +786,11 @@ function distribute<Part extends { share: number; minimum: number }>(
  * of the page that the tiles need.
  */
 export function arrange(
-  { tiles, tree }: Tiling,
+  { tiles, tree: stored, layout }: Tiling,
   page: Size,
   gap: number,
 ): Arrangement {
+  const tree = layout === "Compare" ? comparisonTree(tiles, page, gap) : stored;
   const rectangles: Record<string, Rectangle> = {};
   const gaps: Gap[] = [];
   const minimums = new Map(
@@ -600,6 +839,7 @@ export function arrange(
             sizes,
             back: previous.room,
             forward: size - minimum,
+            ...(layout === "Compare" && tree ? { comparisonTree: tree } : {}),
           });
         previous = { place: index, room: size - minimum };
         const drawn = place(part, { ...box, [from]: start, [along]: size }, [

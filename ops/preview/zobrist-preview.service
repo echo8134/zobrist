@@ -1,0 +1,26 @@
+[Unit]
+Description=Zobrist private web preview
+RequiresMountsFor=/var/lib/zobrist /opt/zobrist
+
+[Service]
+Type=exec
+User=zobrist
+Group=zobrist
+ExecStart=/opt/zobrist/zobrist-server --config /var/lib/zobrist/preview.json --port 18134 --web /opt/zobrist/web
+UnsetEnvironment=ZOBRIST_SENTRY_WEB_DSN ZOBRIST_SENTRY_SERVER_DSN
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/zobrist/preview.json.analyses
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

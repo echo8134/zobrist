@@ -1,14 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "zobrist",
-  "identifier": "io.github.echo8134.zobrist",
+  "productName": "Zobrist Nightly",
+  "identifier": "io.github.echo8134.zobrist.nightly",
   "build": {
     "frontendDist": "view/dist"
   },
   "app": {
     "windows": [
       {
-        "title": "zobrist",
+        "title": "Zobrist Nightly",
         "width": 1280,
         "height": 800
       }

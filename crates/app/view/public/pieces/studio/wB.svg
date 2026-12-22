@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>White bishop</title>
+  <g fill="#fffdf5" stroke="#161c25" stroke-width="2.8" stroke-linejoin="round">
+    <circle cx="32" cy="10" r="5"/>
+    <path d="M32 13c-5 4-14 11-14 18 0 5 4 8 8 9h12c4-1 8-4 8-9 0-7-9-14-14-18Z"/>
+    <path d="M24 39h16l3 6 6 6H15l6-6Z"/>
+    <path d="M16 49h32l4 6v2H12v-2Z"/>
+  </g>
+  <g fill="none" stroke="#161c25" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="m39 20-9 11M24 39h16M19 50h26"/>
+  </g>
+</svg>

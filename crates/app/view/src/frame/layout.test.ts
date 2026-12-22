@@ -1,29 +1,23 @@
 import { expect, test } from "vitest";
-import { placed, startLayout } from "./layout";
+import { faces, kinds } from "./tiles";
 
-const names = (faces: readonly { name: string }[]) =>
-  faces.map(({ name }) => name);
-
-test("the start layout puts Databases at the end of the column after the tablebase", () => {
-  const column = placed(startLayout);
-
-  expect(names(column)).toEqual([
-    "Notation",
-    "Engines",
-    "Comments",
-    "Endgame tablebase",
-    "Databases",
+test("the board gets every component face from the same list as the tiles", () => {
+  expect(faces.map(({ name, beside }) => [name, beside.tile.name])).toEqual([
+    ["Databases", "Database"],
+    ["Notation", "Notation"],
+    ["Engines", "Engine"],
+    ["Comments", "Comments"],
+    ["Endgame tablebase", "Endgame tablebase"],
   ]);
 });
 
-test("a face that the layout does not name goes to the end of the column", () => {
-  const column = placed(["Comments"]);
-
-  expect(names(column)).toEqual([
-    "Comments",
-    "Databases",
+test("each face has a distinct tile kind alongside the board", () => {
+  expect(Object.keys(kinds)).toEqual([
+    "Board",
+    "Database",
     "Notation",
-    "Engines",
+    "Engine",
+    "Comments",
     "Endgame tablebase",
   ]);
 });

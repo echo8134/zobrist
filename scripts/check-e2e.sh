@@ -20,8 +20,8 @@ if [ "${#specs[@]}" -eq 0 ]; then
   echo "check-e2e: no desktop specs found in $view/e2e" >&2
   exit 1
 fi
-# In #202, one runner hit the gate timeout and three made move-menu tests unreliable.
-runners=2
+# With the full desktop suite in #265, two displays hit the gate timeout.
+runners=3
 [ "${#specs[@]}" -lt "$runners" ] && runners=${#specs[@]}
 
 containers=()

@@ -2,7 +2,7 @@
 import type { GamePicture } from "./GamePicture";
 
 /**
- * The result of opening a public game link.
+ * The result of opening a public game link or explorer example.
  */
 export type OpenGameLinkAnswer = { "type": "Opened", 
 /**
@@ -10,7 +10,7 @@ export type OpenGameLinkAnswer = { "type": "Opened",
  */
 game: number, 
 /**
- * The picture at the starting position.
+ * The picture at the requested position.
  */
 picture: GamePicture, } | { "type": "Refused", 
 /**

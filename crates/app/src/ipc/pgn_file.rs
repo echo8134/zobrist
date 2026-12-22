@@ -71,8 +71,9 @@ pub enum RefusalReason {
     NotPgn,
 }
 
-/// One game in the list of a file. A missing tag is the text `?`.
+/// One game in the list of a file. Missing roster tags are shown as `?`.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct GameRow {
     // JSON carries the number as a number, and no file of the maintainer has 2^53 games.
     #[ts(type = "number")]
@@ -82,6 +83,15 @@ pub struct GameRow {
     result: String,
     date: String,
     event: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    eco: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    white_elo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    black_elo: Option<String>,
 }
 
 impl From<PgnGameRow> for GameRow {
@@ -93,6 +103,9 @@ impl From<PgnGameRow> for GameRow {
             result: row.result,
             date: row.date,
             event: row.event,
+            eco: row.eco,
+            white_elo: row.white_elo,
+            black_elo: row.black_elo,
         }
     }
 }

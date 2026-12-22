@@ -1,170 +1,519 @@
-import { use, useEffect, useLayoutEffect, useState } from "react";
-import { FaceShown, type Game } from "../../component";
-import type { DatabaseEntry } from "../../generated/DatabaseEntry";
+import {
+  BookOpen,
+  ChevronLeft,
+  Columns2,
+  Database,
+  List,
+  TriangleAlert,
+} from "lucide-react";
+import {
+  use,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  type App,
+  BoardIdentity,
+  type DatabaseControls,
+  FaceIdentity,
+  type Game,
+} from "../../component";
+import { ContinuationTable } from "../../controls/ContinuationTable";
+import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
-import { ask, errorText } from "../../ipc";
+import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
+import type { MoveSquares } from "../../generated/MoveSquares";
+import { errorText } from "../../ipc";
+import { CloudPane } from "./CloudPane";
+import { Comparison, MatchingGames } from "./Comparison";
+import { ReferenceSelect } from "./DatabaseChoices";
+import { pageSize } from "./DatabaseGames";
 import styles from "./DatabasePane.module.css";
+import { loadDatabases, openPositionGame, useDatabases } from "./DatabasesPage";
+import { ExplorerPane } from "./ExplorerPane";
+import { repertoireRoles } from "./Library";
+import { LineCheck } from "./LineCheck";
+import {
+  cloudAt,
+  explorerAt,
+  explorerSources,
+  positionSearch,
+  type Years,
+} from "./positionSearch";
+import { YearFilter } from "./YearFilter";
 
-const { panel, head, line, refusal, moves: movesClass } = styles;
+const { panel, heading, tabs, content, message, refusal, paging } = styles;
+type Tab = "Moves" | "Games";
 
-type Source = { revision: number; path: string };
-type Found = Source & {
-  result: DatabasePositionAnswer | { type: "Failed"; message: string };
-};
-
-const count = new Intl.NumberFormat("en-US");
-
-export function followPosition(game: number, show: (found: Found) => void) {
-  let wanted: Source | undefined;
-  let busy = false;
-
-  async function read() {
-    busy = true;
-    for (let asked = wanted; asked; asked = wanted) {
-      let result: Found["result"];
-      try {
-        ({ answer: result } = await ask({
-          type: "SearchDatabasePosition",
-          game,
-          ...asked,
-        }));
-      } catch (cause) {
-        result = { type: "Failed", message: errorText(cause) };
+export function DatabaseTools({
+  comparisonTarget,
+  showComparison,
+  closeComparison: closeTile,
+  addReference,
+}: DatabaseControls) {
+  const { entries, error } = useDatabases(false);
+  const target = comparisonTarget && positionSearch(comparisonTarget);
+  const comparing = useSyncExternalStore(
+    target?.subscribe ?? idle,
+    target?.comparing ?? inactive,
+  );
+  const closeComparison = comparing ? closeTile : undefined;
+  return (
+    <ToolbarButton
+      icon={Database}
+      label={closeComparison ? "Close comparison" : "Compare"}
+      title={
+        closeComparison
+          ? "Close database comparison"
+          : "Compare databases at this position"
       }
-      if (wanted === asked) {
-        wanted = undefined;
-        show({ ...asked, result });
-      }
-    }
-    busy = false;
-  }
-
-  return {
-    follow(next: Source | undefined) {
-      wanted = next;
-      if (next && !busy) void read();
-    },
-  };
+      active={Boolean(closeComparison)}
+      run={closeComparison ?? showComparison}
+      optionsLabel="Database options"
+      onOpen={loadDatabases}
+      entries={[
+        {
+          name: "Choose comparison sources…",
+          disabled: !showComparison,
+          run: () => {
+            const target = showComparison?.();
+            if (target) positionSearch(target).requestSources(true);
+          },
+        },
+        { separator: "explorer" },
+        ...explorerSources.map((source) => ({
+          name: `Lichess ${source}`,
+          disabled: !addReference,
+          run: () => {
+            const target = addReference?.();
+            if (target) positionSearch(target).setExplorer(source);
+          },
+        })),
+        {
+          name: "Zobrist Cloud",
+          disabled: !addReference,
+          run: () => {
+            const target = addReference?.();
+            if (target) positionSearch(target).setCloud();
+          },
+        },
+        { separator: "references" },
+        ...(entries?.length
+          ? entries.map(({ name, path }) => ({
+              name:
+                entries.some(
+                  (other) => other.name === name && other.path !== path,
+                ) ||
+                explorerSources.some(
+                  (source) =>
+                    `Lichess ${source}` === name.replace(/\.zobrist$/i, ""),
+                )
+                  ? path
+                  : name.replace(/\.zobrist$/i, ""),
+              disabled: !addReference,
+              run: () => {
+                const target = addReference?.();
+                if (!target) return;
+                const view = positionSearch(target);
+                view.compare(undefined);
+                view.select(path);
+              },
+            }))
+          : [
+              {
+                name:
+                  error?.message ??
+                  (entries
+                    ? "Add a collection in Files"
+                    : "Loading databases…"),
+                disabled: true,
+                run: () => {},
+              },
+            ]),
+      ]}
+    />
+  );
 }
 
-export function DatabasePane({ game }: { game: Game }) {
-  const shown = use(FaceShown);
-  const { revision } = game.picture;
-  const [catalog, setCatalog] = useState<
-    DatabaseEntry[] | { failure: string }
-  >();
-  const [chosen, setChosen] = useState<string>();
-  const [found, setFound] = useState<Found>();
-  const [search] = useState(() => followPosition(game.id, setFound));
+const idle = () => () => {};
+const inactive = () => undefined;
 
-  useEffect(() => {
-    if (!shown) return;
-    let current = true;
-    ask({ type: "ListDatabases" }).then(
-      ({ entries }) => current && setCatalog(entries),
-      (cause: unknown) => current && setCatalog({ failure: errorText(cause) }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [shown]);
-
-  const entries = Array.isArray(catalog) ? catalog : [];
-  const path =
-    entries.length === 1
-      ? entries[0]?.path
-      : entries.find((entry) => entry.path === chosen)?.path;
-
+export function RepertoireHints({
+  game,
+  onMoves,
+}: {
+  game: Game;
+  onMoves: (moves: MoveSquares[]) => void;
+}) {
+  const { entries, cards, versions, error } = useDatabases(true, false);
+  const search = positionSearch(use(BoardIdentity));
+  const { revision, turn } = game.picture;
+  const paths = (entries ?? [])
+    .filter(({ path }) => cards[path]?.role === repertoireRoles[turn])
+    .map(({ path }) => path);
+  const query = { game: game.id, revision, paths };
+  const key = JSON.stringify([query, paths.map((path) => versions.get(path))]);
+  const [unavailable, setUnavailable] = useState(false);
   useLayoutEffect(() => {
-    if (!shown || path === undefined) return;
-    setFound(undefined);
-    search.follow({ revision, path });
-    return () => search.follow(undefined);
-  }, [search, shown, revision, path]);
+    setUnavailable(false);
+    if (!paths.length) return;
+    const cancel = search.repertoire(query, ({ moves, unavailable }) => {
+      onMoves(moves);
+      setUnavailable(unavailable);
+    });
+    return () => {
+      cancel();
+      onMoves([]);
+    };
+  }, [search, key, onMoves]);
+  if (!unavailable && error?.source !== "Page") return null;
+  const message = "Some repertoire databases are unavailable.";
+  return (
+    <span role="status" title={message} aria-label={message}>
+      <TriangleAlert size={14} aria-hidden="true" />
+    </span>
+  );
+}
 
-  const result =
-    found?.revision === revision && found.path === path
-      ? found.result
-      : undefined;
+export function DatabasePane({ game, app }: { game: Game; app: App }) {
+  const view = positionSearch(use(FaceIdentity));
+  const source = useSyncExternalStore(view.subscribe, view.remote);
+  if (source === "Cloud") return <CloudPane game={game} app={app} />;
+  if (source)
+    return <ExplorerPane key={source} game={game} app={app} source={source} />;
+  return <LocalPane game={game} app={app} />;
+}
 
+function LocalPane({ game, app }: { game: Game; app: App }) {
+  const { entries, error, versions } = useDatabases();
+  const face = use(FaceIdentity);
+  const {
+    search,
+    checkLine,
+    select,
+    selected,
+    subscribe,
+    compare,
+    comparing,
+    previousComparison,
+    moveAt,
+    years,
+    filterYears,
+  } = positionSearch(face);
+  const range = useSyncExternalStore(subscribe, years);
+  const paths = useSyncExternalStore(subscribe, comparing);
+  const path = useSyncExternalStore(subscribe, selected);
+  const previous = useSyncExternalStore(subscribe, previousComparison);
+  const move = useSyncExternalStore(subscribe, () =>
+    moveAt(game.id, game.picture.revision),
+  );
+  const [chosenTab, setTab] = useState<Tab>();
+  const source = entries?.find((entry) => entry.path === path) ?? entries?.[0];
+  useEffect(() => {
+    if (entries) select(source?.path);
+  }, [entries, select, source]);
+  if (paths) {
+    if (chosenTab) setTab(undefined);
+    return (
+      <Comparison
+        game={game}
+        app={app}
+        entries={entries ?? []}
+        paths={paths}
+        reference={source?.path ?? ""}
+        selection={move}
+      />
+    );
+  }
+  if (!entries || !source) {
+    return (
+      <section className={panel} aria-label="Databases">
+        <div className={heading}>
+          <ReferenceSelect entries={[]} view={positionSearch(face)} value="" />
+        </div>
+        <p className={error ? refusal : message} role="status">
+          {error?.message ??
+            (entries
+              ? "Add a collection or import a PGN in Files."
+              : "Loading collections…")}
+        </p>
+      </section>
+    );
+  }
+  const {
+    id,
+    picture: { revision },
+  } = game;
+  const san = move?.path === source.path ? move.san : null;
+  const tab = chosenTab ?? (san ? "Games" : "Moves");
   return (
     <section className={panel} aria-label="Databases">
-      {catalog && !Array.isArray(catalog) && (
-        <p className={refusal} role="alert">
-          The collections could not be listed. {catalog.failure}
-        </p>
-      )}
-      {Array.isArray(catalog) && catalog.length === 0 && (
-        <>
-          <h2>Databases</h2>
-          <p className={line}>
-            No collections yet. Add one on the Databases page.
-          </p>
-        </>
-      )}
-      {entries.length > 0 && (
-        <div className={head}>
-          <select
-            aria-label="Collection"
-            title={path}
-            value={path ?? ""}
-            onChange={(event) => setChosen(event.target.value)}
-          >
-            {path === undefined && (
-              <option value="">Choose a collection</option>
+      <div className={heading}>
+        <ReferenceSelect
+          entries={entries}
+          view={positionSearch(face)}
+          value={source.path}
+        />
+        <div className={tabs}>
+          {(["Moves", "Games"] as const).map((name) => (
+            <button
+              type="button"
+              key={name}
+              title={name}
+              aria-label={name}
+              aria-pressed={tab === name}
+              onClick={() => setTab(name)}
+            >
+              {name === "Moves" ? (
+                <List size={15} aria-hidden="true" />
+              ) : (
+                <BookOpen size={15} aria-hidden="true" />
+              )}
+              <span>{name}</span>
+            </button>
+          ))}
+          <YearFilter
+            range={range}
+            apply={(next) => filterYears(next, [source.path])}
+          />
+          {previous &&
+            (previous.some((key) => explorerAt(key) || cloudAt(key)) ||
+              entries.some(({ path }) => previous.includes(path))) && (
+              <button
+                type="button"
+                onClick={() => compare(previous)}
+                aria-label="Back to comparison"
+                title="Back to comparison"
+              >
+                <ChevronLeft size={15} aria-hidden="true" />
+                <span>Back to Compare</span>
+              </button>
             )}
-            {entries.map((entry) => (
-              <option key={entry.path} value={entry.path} title={entry.path}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
-          {path !== undefined && result === undefined && (
-            <p className={line} role="status">
-              Searching…
-            </p>
-          )}
-          {result?.type === "Matches" && (
-            <p className={line} role="status">
-              {result.total === 0
-                ? "No games with this position."
-                : `${count.format(result.total)} ${result.total === 1 ? "game" : "games"}`}
-            </p>
+          {!previous?.includes(source.path) && (
+            <button
+              type="button"
+              onClick={() => compare([])}
+              aria-label="Compare databases in this tile"
+              title="Compare collections at this position"
+            >
+              <Columns2 size={15} aria-hidden="true" />
+              <span>Compare</span>
+            </button>
           )}
         </div>
-      )}
-      {result?.type === "Refused" && (
-        <p className={refusal} role="alert">
-          {result.reason}
-        </p>
-      )}
-      {result?.type === "Failed" && (
-        <p className={refusal} role="alert">
-          The collection could not be searched. {result.message}
-        </p>
-      )}
-      {result?.type === "Matches" && result.moves.length > 0 && (
-        <div className={movesClass}>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Move</th>
-                <th scope="col">Games</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.moves.map(({ san, games }) => (
-                <tr key={san}>
-                  <td>{san}</td>
-                  <td aria-label={`Games after ${san}`}>
-                    {count.format(games)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      </div>
+      <div className={content} data-list={tab === "Games"}>
+        {range.since === undefined && range.until === undefined && (
+          <LineCheck
+            key={JSON.stringify([
+              id,
+              revision,
+              game.picture.editRevision,
+              source.path,
+              versions.get(source.path),
+            ])}
+            query={{
+              game: id,
+              revision,
+              editRevision: game.picture.editRevision,
+              path: source.path,
+            }}
+            source={
+              entries.some(
+                (other) =>
+                  other.name === source.name && other.path !== source.path,
+              )
+                ? source.path
+                : source.name
+            }
+            hasMove={game.picture.place.length > 0}
+            check={checkLine}
+          />
+        )}
+        <Results
+          key={JSON.stringify([id, revision, source.path, range])}
+          refresh={versions.get(source.path) ?? 0}
+          position={{ game: id, revision, path: source.path, san, ...range }}
+          game={game}
+          search={search}
+          tab={tab}
+          showGames={() => setTab("Games")}
+          onOpened={app.openOnBoard}
+        />
+      </div>
     </section>
+  );
+}
+
+type Props = {
+  refresh: number;
+  position: Pick<DatabasePositionQuery, "game" | "revision" | "path" | "san"> &
+    Years;
+  game: Game;
+  search: ReturnType<typeof positionSearch>["search"];
+  tab: Tab;
+  showGames: () => void;
+  onOpened: App["openOnBoard"];
+};
+
+function Results({
+  position,
+  refresh,
+  game,
+  search,
+  tab,
+  showGames,
+  onOpened,
+}: Props) {
+  const face = use(FaceIdentity);
+  const [query, setQuery] = useState<DatabasePositionQuery>({
+    ...position,
+    page: 1,
+  });
+  const [answer, setAnswer] = useState<
+    DatabasePositionAnswer | { type: "Pending" }
+  >({ type: "Pending" });
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState("");
+
+  useEffect(() => search(query, setAnswer), [query, search, refresh]);
+
+  function select(san: string | null, page = 1) {
+    setOpenError("");
+    setAnswer({ type: "Pending" });
+    setQuery({ ...position, san, page });
+  }
+
+  async function open(
+    path: string,
+    number: number,
+    ply: number,
+    background: boolean,
+    expectedFen = game.picture.fen,
+  ) {
+    if (opening || answer.type !== "Matches") return;
+    setOpening(true);
+    setOpenError("");
+    try {
+      const opened = await openPositionGame(query, answer, game.picture.fen, {
+        path,
+        number,
+        ply,
+        expectedFen,
+      });
+      onOpened({ ...opened, source: face, background });
+    } catch (error) {
+      setOpenError(errorText(error));
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  if (answer.type === "Pending")
+    return (
+      <p className={message} role="status">
+        Searching…
+      </p>
+    );
+  if (answer.type === "Refused")
+    return (
+      <p className={refusal} role="alert">
+        {answer.reason}{" "}
+        <button type="button" onClick={() => select(query.san, query.page)}>
+          Retry
+        </button>
+      </p>
+    );
+  if (answer.total === 0 && query.san === null) {
+    return (
+      <p className={message} role="status">
+        No games match this position.
+      </p>
+    );
+  }
+  if (tab === "Moves") {
+    if (!answer.moves.length)
+      return <p className={message}>All matching games end here.</p>;
+    return (
+      <>
+        {openError && (
+          <p className={refusal} role="alert">
+            {openError}
+          </p>
+        )}
+        <ContinuationTable
+          moves={answer.moves.map(({ play, ...move }) => ({
+            ...move,
+            play:
+              play &&
+              (() => {
+                void game
+                  .edit({ type: "PlayMove", ...play })
+                  .catch((error) => setOpenError(errorText(error)));
+              }),
+          }))}
+          showGames={(san) => {
+            if (query.san !== san) select(san);
+            showGames();
+          }}
+        />
+      </>
+    );
+  }
+
+  const { page, san } = query;
+  const first = (page - 1) * pageSize + 1;
+  return (
+    <>
+      <div className={paging}>
+        {san && (
+          <button type="button" onClick={() => select(null)}>
+            All games
+          </button>
+        )}
+        <span>
+          {san && `${san} · `}
+          {answer.total > pageSize &&
+            `${first}–${first + answer.rows.length - 1} of `}
+          {answer.total.toLocaleString("en")}{" "}
+          {answer.total === 1 ? "game" : "games"}
+        </span>
+        {(page > 1 || answer.total > pageSize) && (
+          <>
+            <button
+              type="button"
+              disabled={page === 1}
+              onClick={() => select(san, page - 1)}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page * pageSize >= answer.total}
+              onClick={() => select(san, page + 1)}
+            >
+              Next
+            </button>
+          </>
+        )}
+      </div>
+      {openError && (
+        <p className={refusal} role="alert">
+          {openError}
+        </p>
+      )}
+      <MatchingGames
+        rows={answer.rows.map((row) => ({
+          row,
+          origins: [{ path: query.path, number: row.number }],
+          san: null,
+          ply: row.ply,
+        }))}
+        busy={opening}
+        open={open}
+      />
+    </>
   );
 }

@@ -20,22 +20,27 @@ import {
   drawnBoard,
   expectMove,
   play,
+  showBoardTile,
   startPositionWithWhiteAtBottom,
   waitForSession,
 } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
+import { nativeKey } from "./native-key";
+import { nativeClick, nativePointer } from "./native-pointer";
+import { tile, tiles } from "./tiles";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
 const fixture = fileURLToPath(
   new URL("../../../cli/tests/fixtures/clean.pgn", import.meta.url),
 );
 
-const tabs = (app: WebdriverIO.Browser) => app.$$('header [role="tab"]');
+const tabs = (app: WebdriverIO.Browser) =>
+  app.$$('header [role="tab"][data-board-tab]');
 const selected = (app: WebdriverIO.Browser) =>
-  app.$('header [role="tab"][aria-selected="true"]');
+  app.$('header [role="tab"][data-board-tab][aria-selected="true"]');
 const comment = (app: WebdriverIO.Browser) =>
-  app.$("main aside").$("aria/Comment");
+  app.$("main section[aria-label=Comments]").$("aria/Comment");
 async function newBoard(app: WebdriverIO.Browser) {
   const before = await tabs(app).length;
   await app.$("header").$("aria/New board").click();
@@ -43,8 +48,8 @@ async function newBoard(app: WebdriverIO.Browser) {
   await expect(tabs(app)[before]).toHaveAttribute("aria-selected", "true");
 }
 
-async function expectHome(app: WebdriverIO.Browser) {
-  await expect(app.$("main h1")).toHaveText("Home");
+async function expectLibrary(app: WebdriverIO.Browser) {
+  await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
   await expect(tabs(app)).toBeElementsArrayOfSize(0);
 }
 
@@ -57,18 +62,19 @@ async function openGameTwo(
   await files();
   await pick("File", file, app);
   if (openGameOne) {
-    await app.$("main table").$("td=Alpha").click();
+    await app.$("main:not([hidden]) table").$("td=Alpha").click();
     await expect(selected(app)).toHaveText("Alpha - Beta");
-    await files();
+    await app.$("header").$("button=clean.pgn").click();
   }
-  await app.$("main table").$("td=Gamma").click();
-  await app.$("main aside").$("button=Qh4#").click();
+  await app.$("main:not([hidden]) table").$("td=Gamma").click();
+  await showBoardTile("Comments", app);
+  await app.$("main section[aria-label=Notation]").$("button=Qh4#").click();
   await expectMove(app, "Qh4#");
 }
 
 async function addComment(app: WebdriverIO.Browser) {
   await comment(app).setValue("Final move");
-  await app.$("main aside").$("button=Qh4#").click();
+  await app.$("main section[aria-label=Notation]").$("button=Qh4#").click();
   await expect(selected(app)).toHaveAttribute(
     "aria-label",
     "Gamma - Delta, not saved",
@@ -87,11 +93,13 @@ async function openBoardWithVariation(app: WebdriverIO.Browser) {
 async function expectSelectedVariation(app: WebdriverIO.Browser) {
   await expect(selected(app)).toHaveText("New game");
   await expect(
-    app.$('main aside ol ol button[aria-current="true"]'),
+    app.$(
+      'main section[aria-label=Notation] ol ol button[aria-current="true"]',
+    ),
   ).toHaveText("Nf6");
   expect(
     await app
-      .$$("main aside div > ol > li > span > button")
+      .$$("main section[aria-label=Notation] div > ol > li > span > button")
       .map((button) => button.getText()),
   ).toEqual(["d4", "d5"]);
 }
@@ -115,10 +123,107 @@ describe("boards after quitting and starting zobrist", function () {
   });
   afterEach(() => rmSync(work, { recursive: true, force: true }));
 
-  it("keeps one running copy per data directory and restores its board after quitting", async () => {
-    const directory = `${work}/io.github.echo8134.zobrist`;
+  it("places a page on either side of a restored board without losing a move", async () => {
     await withDesktopApp(work, async (app) => {
-      await expectHome(app);
+      await newBoard(app);
+      await play(app, "e2", "e4", "e4");
+    });
+    await withDesktopApp(work, async (app) => {
+      await expectMove(app, "e4");
+      const open = () => app.$$('header [role="tab"]');
+      await expect(open()).toBeElementsArrayOfSize(1);
+      const divider = () => app.$('[aria-label="Pane divider"]');
+      const board = app.$("header [data-board-tab]");
+      await app.$("main[data-game]").$("button=Layout").click();
+      await expect(
+        app.$('main [role="menu"]').$("aria/Split view"),
+      ).toBeEnabled();
+      await app.keys("Escape");
+      for (const [name, side] of [
+        ["Files", "left"],
+        ["Engines", "right"],
+      ] as const) {
+        await app.$("nav").$(`aria/${name}`).click();
+        const section = app.$(`header [role="tab"][aria-label="${name}"]`);
+        await expect(section).toHaveAttribute("aria-selected", "true");
+        // Files became a half of a pair, so it stays when Engines takes the preview.
+        const count = side === "left" ? 2 : 3;
+        await expect(open()).toBeElementsArrayOfSize(count);
+        await board.click();
+        const points = String(
+          await app.execute(
+            `
+          const {x,y,width,height} = arguments[0].getBoundingClientRect();
+          return [screenX+x+width/2,screenY+y+height/2,
+            screenX+innerWidth*arguments[1],screenY+innerHeight/2].map(Math.floor).join(" ");
+        `,
+            await section.getElement(),
+            side === "left" ? 0.3 : 0.8,
+          ),
+        ).split(" ");
+        for (const cancel of [true, false]) {
+          const preview = app.$(`div=Place on ${side}`);
+          try {
+            nativePointer(
+              "move",
+              ...points.slice(0, 2),
+              "press",
+              "1",
+              "move",
+              ...points.slice(2),
+            );
+            await expect(preview).toBeDisplayed();
+            if (cancel) {
+              nativeKey("escape");
+              await expect(preview).not.toExist();
+            }
+          } finally {
+            nativePointer("release", "1");
+          }
+          if (cancel) {
+            await expect(divider()).not.toExist();
+            await expect(section).toHaveAttribute("aria-selected", "false");
+          }
+        }
+        await expect(
+          app.$$('[aria-label="Pane divider"]'),
+        ).toBeElementsArrayOfSize(1);
+        await expect(
+          app.$(
+            side === "left"
+              ? 'main[data-game][aria-label="Right pane"]'
+              : 'main[data-game][aria-label="Left pane"]',
+          ),
+        ).toBeDisplayed();
+        await expect(app.$("main[data-section]:not([hidden]) h1")).toHaveText(
+          name,
+        );
+        await expect(open()).toBeElementsArrayOfSize(count);
+        await expect(tabs(app)).toBeElementsArrayOfSize(1);
+        await expectMove(app, "e4");
+        const actions = app.$('[role="menu"][aria-label="Tab actions"]');
+        await expect(section).toHaveAttribute("aria-selected", "true");
+        await nativeClick(app, section, "right");
+        await actions.$("aria/Separate views").click();
+        await expect(divider()).not.toExist();
+        await expect(section).toHaveAttribute("aria-selected", "true");
+        await nativeClick(app, board, "right");
+        await actions.$("aria/New split view with current tab").click();
+        await expect(divider()).toBeDisplayed();
+        await board.click();
+        await nativeClick(app, board, "right");
+        await actions.$("aria/Separate views").click();
+        await expect(divider()).not.toExist();
+        await expect(open()).toBeElementsArrayOfSize(count);
+        await expectMove(app, "e4");
+      }
+    });
+  });
+
+  it("keeps one running copy per data directory and restores its board after quitting", async () => {
+    const directory = `${work}/io.github.echo8134.zobrist.nightly`;
+    await withDesktopApp(work, async (app) => {
+      await expectLibrary(app);
       await newBoard(app);
       await play(app, "e2", "e4", "e4");
 
@@ -136,6 +241,7 @@ describe("boards after quitting and starting zobrist", function () {
         const second = spawnSync(`${target}/debug/zobrist-app`, {
           env: {
             ...process.env,
+            ZOBRIST_TEST_PROFILE_ROOT: work,
             XDG_DATA_HOME: work,
             XDG_CACHE_HOME: `${work}/cache`,
             ...display,
@@ -158,7 +264,7 @@ describe("boards after quitting and starting zobrist", function () {
       writeFileSync(session, settled);
       expect(readFileSync(`${directory}/files.json`, "utf8")).toBe("[]");
       expect(readFileSync(`${directory}/app.lock`)).toHaveLength(0);
-      await withDesktopApp(`${work}/other`, expectHome);
+      await withDesktopApp(`${work}/other`, expectLibrary);
       await expectMove(app, "e4");
       await captureWindow(app, "one-running-copy.png");
     });
@@ -168,6 +274,14 @@ describe("boards after quitting and starting zobrist", function () {
         await expect(tabs(app)).toBeElementsArrayOfSize(1);
         await expect(selected(app)).toHaveText("New game");
         await expectMove(app, "e4");
+        await expect(
+          app.$('main hr[aria-label="Resize tile widths"]'),
+        ).toHaveAttribute("aria-valuenow", "485");
+        expect(Object.keys(await tiles(app))).toEqual(["Board", "Notation"]);
+        await expect(tile("Board", app).$("cg-board")).toBeDisplayed();
+        await expect(tile("Notation", app).$("ol [aria-current]")).toHaveText(
+          "e4",
+        );
       },
       {},
       "terminate process",
@@ -177,15 +291,15 @@ describe("boards after quitting and starting zobrist", function () {
     });
   });
 
-  it("opens Home or the readable board and tells the player where the original session is kept", async () => {
-    const directory = `${work}/io.github.echo8134.zobrist`;
+  it("opens the Library or the readable board and tells the player where the original session is kept", async () => {
+    const directory = `${work}/io.github.echo8134.zobrist.nightly`;
     mkdirSync(directory);
     const session = `${directory}/boards.json`;
     const truncated = '{"boards":[';
     writeFileSync(session, truncated);
     const firstBackup = `${directory}/boards-recovery-1.json`;
     await withDesktopApp(work, async (app) => {
-      await expectHome(app);
+      await expectLibrary(app);
       await expect(app.$('[role="alert"]')).toHaveText(
         `Could not read the board session. The original file was kept at ${firstBackup}. Your PGN files are untouched. You can open a board and keep playing.`,
       );
@@ -216,7 +330,7 @@ describe("boards after quitting and starting zobrist", function () {
   });
 
   it("restores settled games, the selected tab and a closed session after termination", async () => {
-    const session = `${work}/io.github.echo8134.zobrist/boards.json`;
+    const session = `${work}/io.github.echo8134.zobrist.nightly/boards.json`;
     const original = readFileSync(fixture);
     const held = original.subarray(original.lastIndexOf("[Event ")).toString();
     const boards = [
@@ -247,7 +361,10 @@ describe("boards after quitting and starting zobrist", function () {
         await app.pause(1000);
         expect(statSync(session).mtimeMs).toBe(1_000_000);
         await expect(selected(app).$("span:empty")).not.toExist();
-        await app.$("main aside").$("button=Qh4#").click();
+        await app
+          .$("main section[aria-label=Notation]")
+          .$("button=Qh4#")
+          .click();
         await expect(selected(app)).toHaveAttribute(
           "aria-label",
           "Gamma - Delta, not saved",
@@ -270,9 +387,11 @@ describe("boards after quitting and starting zobrist", function () {
           await tabs(app).map((tab) => tab.getAttribute("aria-label")),
         ).toEqual(["Gamma - Delta, not saved", "New game, not saved"]);
         await expectSelectedVariation(app);
+        await showBoardTile("Comments", app);
         await expect(comment(app)).toHaveValue("");
         await captureWindow(app, "boards-after-crash.png");
         await app.$("header").$("button=Gamma - Delta").click();
+        await showBoardTile("Comments", app);
         await expectMove(app, "Qh4#");
         await expect(comment(app)).toHaveValue("Final move");
         expect(readFileSync(file)).toEqual(original);
@@ -291,18 +410,18 @@ describe("boards after quitting and starting zobrist", function () {
           await header.$(`aria/Close ${name}`).click();
           await header.$("button=Close").click();
         }
-        await expectHome(app);
+        await expectLibrary(app);
         await waitForSession(app, session, { boards: [], selected: null });
       },
       {},
       "terminate process",
     );
 
-    await withDesktopApp(work, expectHome);
+    await withDesktopApp(work, expectLibrary);
   });
 
   it("publishes one session for an applied comment and two moves on a controlled clock", async () => {
-    const directory = `${work}/io.github.echo8134.zobrist`;
+    const directory = `${work}/io.github.echo8134.zobrist.nightly`;
     mkdirSync(directory);
     const path = `${directory}/boards.json`;
     const held = "1. e4 e5 2. Nf3 *\n";
@@ -325,6 +444,7 @@ describe("boards after quitting and starting zobrist", function () {
         work,
         async (app) => {
           await expectMove(app, "e4");
+          await showBoardTile("Comments", app);
           // The embedded driver has no BiDi clock command. Install WebdriverIO's bundled clock in this window.
           const webdriver = createRequire(
             import.meta.resolve("@wdio/globals"),
@@ -357,7 +477,10 @@ describe("boards after quitting and starting zobrist", function () {
             "New game, not saved",
           );
           for (const move of ["e5", "Nf3"]) {
-            await app.$("main aside ol").$(`button=${move}`).click();
+            await app
+              .$("main section[aria-label=Notation] ol")
+              .$(`button=${move}`)
+              .click();
             await expectMove(app, move);
           }
           expect(writes).toEqual([]);
@@ -375,7 +498,10 @@ describe("boards after quitting and starting zobrist", function () {
           };
           expect(writes).toEqual([saved]);
           await advance(1000);
-          await app.$("main aside ol").$("button=Nf3").click();
+          await app
+            .$("main section[aria-label=Notation] ol")
+            .$("button=Nf3")
+            .click();
           await advance(1000);
           expect(writes).toEqual([saved]);
         },
@@ -388,7 +514,7 @@ describe("boards after quitting and starting zobrist", function () {
   });
 
   it("reopens the recovered board after an immediate termination", async () => {
-    const directory = `${work}/io.github.echo8134.zobrist`;
+    const directory = `${work}/io.github.echo8134.zobrist.nightly`;
     mkdirSync(directory);
     const original = JSON.stringify({
       boards: [
@@ -427,7 +553,7 @@ describe("boards after quitting and starting zobrist", function () {
 
   it("restores all three boards, saves game two in place and remembers the last closed tab", async () => {
     await withDesktopApp(work, async (app) => {
-      await expectHome(app);
+      await expectLibrary(app);
       await openGameTwo(app, file, true);
       await addComment(app);
       await openBoardWithVariation(app);
@@ -449,9 +575,10 @@ describe("boards after quitting and starting zobrist", function () {
       await captureWindow(app, "restored-boards.png");
 
       await app.$("header").$("button=Gamma - Delta").click();
+      await showBoardTile("Comments", app);
       await expectMove(app, "Qh4#");
       await expect(comment(app)).toHaveValue("Final move");
-      await app.$("main aside").$("aria/Save").click();
+      await app.$("main section[aria-label=Notation]").$("aria/Save").click();
       await expect(selected(app).$("span:empty")).not.toExist();
       expect(readFileSync(file)).toEqual(
         Buffer.from(
@@ -459,8 +586,8 @@ describe("boards after quitting and starting zobrist", function () {
         ),
       );
       await app.$("nav").$("aria/Files").click();
-      await app.$("main").$("button=clean.pgn").click();
-      await app.$("main table").$("td=Gamma").click();
+      await app.$("main:not([hidden])").$("button=clean.pgn").click();
+      await app.$("main:not([hidden]) table").$("td=Gamma").click();
       await expect(selected(app)).toHaveText("Gamma - Delta");
       await expect(tabs(app)).toBeElementsArrayOfSize(3);
 
@@ -472,9 +599,9 @@ describe("boards after quitting and starting zobrist", function () {
       await expect(tabs(app)).toBeElementsArrayOfSize(0);
     });
 
-    await withDesktopApp(work, expectHome);
+    await withDesktopApp(work, expectLibrary);
     await withDesktopApp(work, async (app) => {
-      await expectHome(app);
+      await expectLibrary(app);
       await newBoard(app);
       await expect(selected(app)).toHaveText("New game");
     });
@@ -488,8 +615,8 @@ describe("boards after quitting and starting zobrist", function () {
 
   it("keeps the unsaved comment and an outside edit to game two", async () => {
     await withDesktopApp(work, async (app) => {
-      await expectHome(app);
-      const blocked = `${work}/io.github.echo8134.zobrist/boards.json`;
+      await expectLibrary(app);
+      const blocked = `${work}/io.github.echo8134.zobrist.nightly/boards.json`;
       mkdirSync(blocked);
       await openGameTwo(app, file, false);
       await expect(app.$('[role="alert"]')).toHaveText(
@@ -511,12 +638,13 @@ describe("boards after quitting and starting zobrist", function () {
     writeFileSync(file, outside);
     await withDesktopApp(work, async (app) => {
       await expect(selected(app)).toHaveText("Gamma - Delta");
-      await app.$("main aside").$("aria/Save").click();
-      await expect(app.$('main aside [role="alert"]')).toHaveText(
+      await app.$("main section[aria-label=Notation]").$("aria/Save").click();
+      await expect(app.$('main:not([hidden]) > [role="alert"]')).toHaveText(
         "The file changed since this game was opened. Save it as a new game.",
       );
       expect(readFileSync(file, "utf8")).toBe(outside);
       await expectMove(app, "Qh4#");
+      await showBoardTile("Comments", app);
       await expect(comment(app)).toHaveValue("Final move");
       await expect(selected(app).$("span:empty")).toExist();
     });

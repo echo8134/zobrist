@@ -11,6 +11,7 @@ import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { answerNextPicker, pick } from "./file-picker";
 import { exportOrigin, exportPaths, replyWithPlayerGames } from "./game-export";
+import { filesAction } from "./library";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -27,7 +28,12 @@ async function connectForDownload(app: WebdriverIO.Browser, work: string) {
   await expect(app.$("button=Cancel")).toBeDisplayed();
   const address = new URL(
     readFileSync(
-      join(work, "data", "io.github.echo8134.zobrist", "browser-addresses"),
+      join(
+        work,
+        "data",
+        "io.github.echo8134.zobrist.nightly",
+        "browser-addresses",
+      ),
       "utf8",
     ).trim(),
   );
@@ -132,7 +138,7 @@ describe("downloading public games from User", () => {
             );
             await app.waitUntil(async () => (await exportPaths()).length > 0);
             await expect(app.$("button=Disconnect")).toBeDisabled();
-            await app.$("nav").$("aria/Home").click();
+            await app.$("nav").$("aria/Files").click();
             await app.$("nav").$("aria/User").click();
             await app.$("main summary").click();
             await expect(app.$("button=Disconnect")).toBeDisabled();
@@ -147,7 +153,7 @@ describe("downloading public games from User", () => {
           const completed = bytes();
           await app.$("button=Disconnect").click();
           await expect(app.$("button=Connect")).toBeDisplayed();
-          await expect(app.$("main")).not.toHaveText(
+          await expect(app.$("main:not([hidden])")).not.toHaveText(
             expect.stringContaining("Added 2 games"),
           );
           expect(bytes()).toEqual(completed);
@@ -166,7 +172,7 @@ describe("downloading public games from User", () => {
           await expect(
             app.$('section[aria-label="Selection"]').$(`p=${study}`),
           ).toBeDisplayed();
-          await app.$("main").$("button=Earlier states").click();
+          await app.$("main:not([hidden])").$("button=Earlier states").click();
           const history = app.$('section[aria-label="Earlier states"]');
           await expect(history.$$("li")).toBeElementsArrayOfSize(2);
           await expect(history.$("aria/State 1")).toHaveText(
@@ -202,7 +208,9 @@ describe("downloading public games from User", () => {
         async (app, window) => {
           try {
             await app.$("header").$("aria/New board").click();
-            await expect(app.$('header [role="tab"]')).toHaveText("New game");
+            await expect(
+              app.$('header [role="tab"][data-board-tab]'),
+            ).toHaveText("New game");
             await app.$("nav").$("aria/User").click();
             await connectForDownload(app, work);
             await app.$("main summary").click();
@@ -218,14 +226,17 @@ describe("downloading public games from User", () => {
             );
 
             if (openGameLink) {
-              await app.$("nav").$("aria/Home").click();
+              await app.$("nav").$("aria/Files").click();
+              await filesAction(app, "Open", "Open Lichess link…");
               await app
                 .$("aria/Lichess game link")
                 .setValue("https://lichess.org/Ab12Cd34");
               await app.$("button=Open game link").click();
-              await expect(app.$('main [role="status"]')).toHaveText(
-                "Opening game…",
-              );
+              await expect(
+                app.$(
+                  'main:not([hidden]) section[aria-label="Lichess"] [role="status"]',
+                ),
+              ).toHaveText("Opening game…");
               expect(await exportPaths()).toEqual([january]);
             }
 
@@ -247,7 +258,9 @@ describe("downloading public games from User", () => {
       );
       expect(readFileSync(study)).toEqual(Buffer.from(original));
       await visitPage(work, "Files", async (app) => {
-        await expect(app.$('header [role="tab"]')).toHaveText("New game");
+        await expect(app.$('header [role="tab"][data-board-tab]')).toHaveText(
+          "New game",
+        );
         await pick("File", study, app);
         await expect(
           app.$('section[aria-label="Selection"]').$(`p=${study}`),

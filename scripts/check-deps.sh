@@ -12,6 +12,7 @@ zobrist-online
 zobrist-engine
 zobrist-cli
 zobrist-app
+zobrist-server
 "
 # Allowed edges, one per line: a crate, then a workspace crate that it may depend on.
 internal_edges="
@@ -27,6 +28,8 @@ zobrist-app zobrist-core
 zobrist-app zobrist-store
 zobrist-app zobrist-online
 zobrist-app zobrist-engine
+zobrist-server zobrist-core
+zobrist-server zobrist-store
 "
 # External crates that zobrist-core may depend on, one per line. Empty means none.
 core_allowed="

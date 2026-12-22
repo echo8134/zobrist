@@ -3,10 +3,11 @@ import type { Component } from "../../component";
 import {
   FilesPage,
   fileOfThePage,
-  openGame,
+  gamesWritten,
   openListed,
+  openPgn,
   openPgnPath,
-  readFileAgain,
+  PgnDocument,
 } from "./FilesPage";
 import { RecentFiles } from "./RecentFiles";
 
@@ -14,27 +15,22 @@ export const files = {
   name: "Files",
   page: {
     icon: Folder,
-    view: ({ app }) => (
-      <FilesPage
-        onOpenGame={(path, number) => openGame(path, number, app.openOnBoard)}
-        onGameFileChanged={(changed) => app.tell("gameFileChanged", changed)}
-      />
-    ),
+    openPgn,
+    view: (props) =>
+      props.documentPath === undefined ? (
+        <FilesPage {...props} />
+      ) : (
+        <PgnDocument {...props} documentPath={props.documentPath} />
+      ),
   },
   home: ({ app }) => (
     <RecentFiles
-      onOpen={(entry) => {
-        app.showPage();
-        void openListed(entry);
-      }}
+      onOpen={(entry, background) => void openListed(entry, app, background)}
     />
   ),
   hears: {
-    gamesWritten: () => void readFileAgain(),
-    pathsDropped: (dropped, app) => {
-      app.showPage();
-      void openPgnPath(dropped);
-    },
+    gamesWritten,
+    pathsDropped: (dropped, app) => void openPgnPath(dropped, app),
   },
   saveTarget: fileOfThePage,
 } as const satisfies Component;

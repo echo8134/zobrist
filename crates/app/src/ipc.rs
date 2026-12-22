@@ -6,37 +6,57 @@
 mod accounts;
 mod analysis;
 mod board_appearance;
+mod broadcasts;
 mod database_collection;
 mod database_games;
-mod database_search;
+mod database_line;
+mod engine_catalog;
 mod engines;
+mod explorer;
 mod file_collection;
 mod game_file;
+mod local_library;
 mod long_tasks;
 mod pgn_file;
 mod session;
 mod tablebase;
+mod workos;
 
-pub use accounts::{AccountConnection, AccountRequest, LichessRow};
-pub use analysis::{AnalysisRequest, AnalysisSnapshot, VariationAnswer};
+pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
+pub use analysis::{
+    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, VariationAnswer,
+};
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
-pub use database_collection::{DatabaseEntry, DatabaseRequest};
-pub use database_games::DatabaseGameQuery;
-use database_games::open_database_game;
-pub use database_search::{DatabaseMove, DatabasePositionAnswer};
+pub use broadcasts::{
+    BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
+};
+pub use database_collection::{
+    CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
+    PreviewFrame,
+};
+pub use database_games::{
+    ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
+    DatabaseGameQuery, DatabaseGameTarget, DatabaseMove, DatabasePositionAnswer,
+    DatabasePositionGame, DatabasePositionQuery, RepertoireHints, RepertoireQuery,
+};
+pub use database_line::{DatabaseLineAnswer, DatabaseLineQuery};
+pub use engine_catalog::{CatalogEngine, EngineOffer, EngineVariant, ReleaseCheck};
 pub use engines::{EngineAction, EngineEntry};
+pub use explorer::{ExplorerAnswer, ExplorerQuery};
 pub use file_collection::{
-    AddedPgnPath, CollectionEntry, CollectionRequest, EarlierState, EntryKind, FileCollection,
-    PickerChoice,
+    AddedPgnPath, CollectionEntry, CollectionFile, CollectionFileKind, CollectionRequest,
+    EarlierState, EntryKind, FileCollection, PickerChoice,
 };
 pub use game_file::{
     DeletePgnGameAnswer, GameFile, GameFileRefusal, ListedPgnGame, OpenGameAnswer, SaveGameAnswer,
 };
-use game_file::{GameSource, OpenGame, SaveHistory, SavedState};
+use game_file::{GameSource, OpenGame, SaveHistory, SavedState, save_as};
+pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
 pub use session::{BoardPicture, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove};
+pub use workos::{ZobristAccount, ZobristRow};
 
 use std::collections::BTreeMap;
 use std::io;
@@ -53,11 +73,16 @@ use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
 use zobrist_core::game::{Game, GameBuilder, MainLine, Move};
 use zobrist_core::pgn::{self, Entry};
-use zobrist_core::shapes;
 
 mod drawing;
 use drawing::BoardShapes;
 pub use drawing::ShapeEdit;
+
+mod cloud;
+pub use cloud::{
+    CloudAccess, CloudConnection, CloudOpenAnswer, CloudPrepareAnswer, CloudRequest,
+    CloudSearchAnswer, CloudState,
+};
 
 /// The request sent to the desktop command.
 #[derive(Deserialize, TS)]
@@ -76,8 +101,12 @@ pub enum DesktopRequest {
     Account(AccountRequest),
     /// Read or save the board preferences for this device.
     Appearance(AppearanceRequest),
+    /// Public tournament broadcasts.
+    Broadcast(BroadcastRequest),
     /// Requests about native databases registered on this device.
     Databases(DatabaseRequest),
+    /// Requests about the player's Zobrist Cloud collections.
+    Cloud(CloudRequest),
 }
 
 /// What the view can ask for.
@@ -114,22 +143,17 @@ pub enum Request {
         link: String,
     },
     /// Open a copy of a stored game in a board tab.
-    OpenDatabaseGame {
-        /// The native collection selected on this device.
-        path: std::path::PathBuf,
-        /// The game's original one-based number in the collection.
-        #[ts(type = "number")]
-        number: std::num::NonZeroU64,
-    },
-    /// Count games and continuations at the displayed board position.
-    SearchDatabasePosition {
-        /// The open board.
-        game: usize,
-        /// The position currently shown.
-        revision: usize,
-        /// The selected native collection.
-        path: PathBuf,
-    },
+    OpenDatabaseGame(DatabaseGameTarget),
+    /// Find main-line moves and games at the displayed board position.
+    SearchDatabasePosition(DatabasePositionQuery),
+    /// Compare main-line continuations in several native collections.
+    CompareDatabasePosition(DatabaseComparisonQuery),
+    /// Check the selected moves against one reference collection.
+    CheckDatabaseLine(DatabaseLineQuery),
+    /// Ask one provider for stored analysis of the displayed position.
+    LookupCloud(CloudLookup),
+    /// Add one of this board's stored lines to the notation.
+    AddCloudVariation(CloudVariation),
     /// Look up the board position the player selected.
     LookupTablebase {
         /// The open game on the board.
@@ -162,6 +186,9 @@ pub enum Request {
     PlayMove {
         /// The number from the new-game answer.
         game: usize,
+        /// The position that supplied a suggested move, when applicable.
+        #[ts(optional)]
+        revision: Option<usize>,
         /// The square the piece moves from.
         #[serde(with = "square")]
         #[ts(as = "String")]
@@ -180,6 +207,8 @@ pub enum Request {
         /// One choice per ply, starting from the initial position.
         place: Vec<usize>,
     },
+    /// Apply a notation menu action without navigating to its target.
+    EditMove(MoveEdit),
     /// Replace the comment at the current place.
     SetComment {
         /// The number from the new-game answer.
@@ -265,6 +294,104 @@ pub enum Request {
         /// The path of the file. Rust creates the file when nothing is there.
         path: String,
     },
+    /// Append the confirmed version of an open game to a registered collection.
+    AppendDatabaseGame {
+        /// The open game's number.
+        game: usize,
+        /// The database explicitly selected in the save dialog.
+        path: PathBuf,
+        /// The editor revision shown when the player confirmed the copy.
+        #[serde(rename = "editRevision")]
+        edit_revision: usize,
+    },
+    /// Find moves in the repertoire for the side to move.
+    RepertoireMoves(RepertoireQuery),
+}
+
+/// A move targeted in one picture of an open game.
+#[derive(Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveEdit {
+    game: usize,
+    revision: usize,
+    edit_revision: usize,
+    place: Vec<usize>,
+    action: MoveAction,
+}
+
+/// What the player chose in the move menu.
+#[derive(Clone, Deserialize, TS)]
+#[serde(tag = "type")]
+pub enum MoveAction {
+    /// Promote the line containing the move one level.
+    PromoteVariation,
+    /// Remove the line containing the move.
+    DeleteVariation,
+    /// Remove all continuations after the move.
+    DeleteRest,
+    /// Replace the visible comment without selecting the move.
+    SetComment {
+        /// Plain text after this move.
+        text: String,
+        /// Zero-based index among visible comments. Omit to replace the entire side.
+        #[ts(optional)]
+        index: Option<usize>,
+    },
+    /// Replace the visible text before this move without selecting it.
+    SetCommentBefore {
+        /// Plain text before this move.
+        text: String,
+        /// Zero-based index among visible comments. Omit to replace the entire side.
+        #[ts(optional)]
+        index: Option<usize>,
+    },
+    /// Replace or clear the judgement of this move.
+    SetMoveSymbol {
+        /// The new judgement.
+        symbol: Option<MoveSymbol>,
+    },
+    /// Replace or clear the assessment after this move.
+    SetPositionSymbol {
+        /// The new assessment.
+        symbol: Option<PositionSymbol>,
+    },
+}
+
+impl MoveEdit {
+    fn apply(self, games: &mut Games) -> Response {
+        let picture = games.open_games.get_mut(&self.game).and_then(|open| {
+            if self.revision != open.position.revision
+                || self.edit_revision != open.editor.edit_revision()
+                || (self.place.is_empty()
+                    && !matches!(
+                        self.action,
+                        MoveAction::SetCommentBefore { index: Some(_), .. }
+                    ))
+            {
+                return None;
+            }
+            let place = Place(self.place);
+            open.edit(|editor| match self.action {
+                MoveAction::PromoteVariation => editor.promote_at(&place).ok(),
+                MoveAction::DeleteVariation => editor.delete_variation_at(&place).ok(),
+                MoveAction::DeleteRest => editor.delete_rest_at(&place).ok(),
+                MoveAction::SetComment { text, index } => {
+                    editor.edit_move_comment(&place, &text, false, index).ok()
+                }
+                MoveAction::SetCommentBefore { text, index } => {
+                    editor.edit_move_comment(&place, &text, true, index).ok()
+                }
+                MoveAction::SetMoveSymbol { symbol } => editor
+                    .set_move_symbol_at(&place, symbol.map(Into::into))
+                    .ok(),
+                MoveAction::SetPositionSymbol { symbol } => editor
+                    .set_position_symbol_at(&place, symbol.map(Into::into))
+                    .ok(),
+            })?;
+            Some(open.picture())
+        });
+        Response::EditMove { picture }
+    }
 }
 
 /// Text or board controls supplied by the player setting up a position.
@@ -372,7 +499,7 @@ mod square {
 }
 
 /// The piece a pawn becomes on promotion.
-#[derive(Clone, Copy, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Promotion {
     /// Promote to a queen.
@@ -524,6 +651,81 @@ wire_symbols! {
 #[serde(tag = "type")]
 #[ts(export)]
 pub enum Response {
+    /// Available events in broadcast order.
+    ListBroadcasts {
+        /// Live or recent tournaments.
+        events: Vec<BroadcastEvent>,
+        /// Why the list could not be loaded.
+        error: Option<String>,
+    },
+    /// Started rounds of one tournament.
+    ListBroadcastRounds {
+        /// Rounds available for viewing.
+        rounds: Vec<BroadcastRound>,
+        /// Why the rounds could not be loaded.
+        error: Option<String>,
+    },
+    /// A snapshot of one round.
+    LoadBroadcastRound {
+        /// Identifies the edition shown to the player.
+        snapshot: String,
+        /// Boards in broadcast order.
+        games: Vec<BroadcastGame>,
+        /// Why the games could not be loaded.
+        error: Option<String>,
+    },
+    /// A board copy independent of future refreshes.
+    OpenBroadcastGame {
+        /// The game at the requested position.
+        opened: Option<OpenedGame>,
+        /// Why the game could not be opened.
+        error: Option<String>,
+    },
+    /// The result of saving a game or round.
+    SaveBroadcastGames {
+        /// New games written.
+        #[ts(type = "number")]
+        saved: u64,
+        /// Games already saved.
+        #[ts(type = "number")]
+        skipped: u64,
+        /// Why the games could not be saved.
+        error: Option<String>,
+    },
+    /// Current profile metadata by path.
+    LibraryCards {
+        /// Personal collection settings.
+        cards: BTreeMap<PathBuf, CollectionCard>,
+        /// The player's tags, by name.
+        tags: Vec<CollectionTag>,
+    },
+    /// The player's tags after a change.
+    EditCollectionTags {
+        /// Every tag that a collection has, by name.
+        tags: Vec<CollectionTag>,
+    },
+    /// Updated profile metadata by path.
+    SaveCollectionCard {
+        /// Personal collection settings after the edit.
+        cards: BTreeMap<PathBuf, CollectionCard>,
+    },
+    /// A read-only main-line preview.
+    PreviewDatabaseGame {
+        /// Start position followed by up to 1024 half-moves.
+        frames: Vec<PreviewFrame>,
+        /// Open the full board to see further moves.
+        truncated: bool,
+    },
+    /// A new collection or independent backup.
+    ComposeDatabase {
+        /// File created.
+        path: PathBuf,
+        /// Number of games written.
+        #[ts(type = "number")]
+        games: u64,
+        /// The list after registration. Backups have no registration.
+        entries: Option<Vec<DatabaseEntry>>,
+    },
     /// Whether the player needs to wait for a background task before quitting.
     PrepareToClose {
         /// The sentence to show while waiting.
@@ -544,6 +746,16 @@ pub enum Response {
     CheckpointBoards,
     /// The session was written and the window can close.
     QuitWithBoards,
+    /// The result of one explicit lookup at a cloud engine.
+    LookupCloud {
+        /// Stored lines or the reason they are unavailable.
+        answer: CloudAnswer,
+    },
+    /// The result of selecting a stored line.
+    AddCloudVariation {
+        /// Whether the notation changed.
+        answer: VariationAnswer,
+    },
     /// The result of adding the engine row selected on the board.
     AddEngineVariation {
         /// Whether anything changed in the game.
@@ -554,10 +766,59 @@ pub enum Response {
         /// Tagged with the game, revision and search generation.
         snapshot: AnalysisSnapshot,
     },
+    /// The optional Zobrist session for this process.
+    ZobristAccount {
+        /// The row shown on User.
+        row: ZobristRow,
+    },
     /// The state of the linked Lichess account.
     LichessAccount {
         /// The row shown on User.
         row: LichessRow,
+    },
+    /// Local snapshot for Files, without consuming a sign-in notice.
+    LichessStudyAccount {
+        /// Display name of the linked player.
+        name: Option<String>,
+        /// The browser sign-in is still in progress.
+        pending: bool,
+    },
+    /// Studies owned by the connected player.
+    ListLichessStudies {
+        /// Available studies in the order returned by Lichess.
+        studies: Vec<LichessStudy>,
+    },
+    /// A local copy of all chapters.
+    ImportLichessStudy(DatabaseImport),
+    /// Opening statistics from the selected Lichess database.
+    LookupExplorer {
+        /// The continuations at this position or a reason for refusal.
+        answer: ExplorerAnswer,
+    },
+    /// One Lichess example, opened at the matching position.
+    OpenExplorerGame {
+        /// The opened board or a reason for refusal.
+        answer: OpenGameLinkAnswer,
+    },
+    /// The collections Zobrist Cloud lists for the preview access of this run.
+    ConnectCloud {
+        /// The collections or a refusal.
+        answer: CloudConnection,
+    },
+    /// The moves and games at a board position in one Zobrist Cloud collection.
+    SearchCloudPosition {
+        /// One page of matches or a refusal.
+        answer: CloudSearchAnswer,
+    },
+    /// One Zobrist Cloud game, checked against the board and held for opening.
+    PrepareCloudGame {
+        /// The ticket to accept or a refusal.
+        answer: CloudPrepareAnswer,
+    },
+    /// The prepared Zobrist Cloud game, opened at the matching position.
+    AcceptCloudGame {
+        /// The opened board or a refusal.
+        answer: CloudOpenAnswer,
     },
     /// Public games added to the chosen PGN.
     DownloadLichessGames {
@@ -568,6 +829,21 @@ pub enum Response {
         file: String,
         /// A history warning after a successful append.
         warning: Option<String>,
+    },
+    /// New public games added to the collection of the linked Lichess account.
+    ImportLichessGames {
+        /// Games added after the games the collection already had.
+        #[ts(type = "number")]
+        added: u64,
+        /// Games the collection already had, known by their Lichess ID.
+        #[ts(type = "number")]
+        skipped: u64,
+        /// Games that zobrist could not read completely, such as a chess variant.
+        #[ts(type = "number")]
+        #[serde(rename = "leftOut")]
+        left_out: u64,
+        /// The collection of the account. It exists once a game was added.
+        path: PathBuf,
     },
     /// The version of zobrist.
     Version {
@@ -606,10 +882,20 @@ pub enum Response {
         /// Opening a native game never attaches a PGN save target.
         answer: OpenGameAnswer,
     },
-    /// How often each continuation was played in the collection.
+    /// Continuations and games at the requested position, or a refusal.
     SearchDatabasePosition {
-        /// The result for the requested board revision.
+        /// Matches in the selected collection.
         answer: DatabasePositionAnswer,
+    },
+    /// Continuations and a page of games across the selected collections.
+    CompareDatabasePosition {
+        /// Matches for this board position or a refusal.
+        answer: DatabaseComparisonAnswer,
+    },
+    /// The selected move and the first gap in this reference.
+    CheckDatabaseLine {
+        /// Evidence from the selected collection or a refusal.
+        answer: DatabaseLineAnswer,
     },
     /// The outcomes for the position and its moves, or a refusal.
     LookupTablebase {
@@ -651,6 +937,11 @@ pub enum Response {
     /// The game after setting or refusing a move symbol.
     SetMoveSymbol {
         /// Absent when the game is no longer open.
+        picture: Option<GamePicture>,
+    },
+    /// The game after a move menu edit.
+    EditMove {
+        /// Absent if the game closed, the menu was stale or the edit was refused.
         picture: Option<GamePicture>,
     },
     /// The game after setting or refusing a position symbol.
@@ -704,16 +995,76 @@ pub enum Response {
     EngineInventory {
         /// The default comes first.
         entries: Vec<EngineEntry>,
+        /// Official builds for this computer.
+        offers: Vec<EngineOffer>,
+    },
+    /// Latest stable upstream tags for supported projects.
+    CheckEngineUpdates {
+        /// Metadata only. Installation still requires a package from the catalog.
+        releases: Vec<ReleaseCheck>,
+    },
+    /// Whether cancellation won the race with publication.
+    CancelEngineDownload {
+        /// True while the download could still be abandoned.
+        abandoned: bool,
+    },
+    /// Progress of the single active engine installation.
+    PollEngineDownload {
+        /// Bytes received, up to the pinned file size.
+        received: u32,
     },
     /// The path the player chose, or nothing after cancellation.
     PickPgnPath {
         /// The absolute path returned by the system.
         path: Option<std::path::PathBuf>,
     },
+    /// The selected file and how to open or import it.
+    PickCollectionFile {
+        /// Absent after cancellation.
+        file: Option<CollectionFile>,
+    },
     /// The chosen native database, or nothing after cancellation.
     PickDatabasePath {
         /// The absolute path returned by the system.
         path: Option<std::path::PathBuf>,
+    },
+    /// The chosen PGN, ZIP or Zstandard PGN, or nothing after cancellation.
+    PickDatabaseSource {
+        /// The absolute path returned by the system.
+        path: Option<std::path::PathBuf>,
+    },
+    /// Latest counts from one PGN import, identified by its destination.
+    PollDatabaseImport {
+        /// True while the worker is preparing or publishing the collection.
+        running: bool,
+        /// Number of games read so far, including recoverable games.
+        #[ts(type = "number")]
+        games: u64,
+        /// Number of damaged games and runs of stray text so far.
+        problems: usize,
+        /// First diagnostic, in source order.
+        #[serde(rename = "firstProblem")]
+        first_problem: Option<String>,
+    },
+    /// Whether the PGN import stopped before publication.
+    CancelDatabaseImport {
+        /// When true, the import can no longer create the destination.
+        abandoned: bool,
+    },
+    /// The chosen CBH or 2CBH header, or nothing after cancellation.
+    PickChessBaseSource {
+        /// The absolute path returned by the system.
+        path: Option<std::path::PathBuf>,
+    },
+    /// Whether this import was still running when cancellation was requested.
+    CancelChessBaseImport {
+        /// False if the request arrived before startup or after completion.
+        running: bool,
+    },
+    /// The library location or the result of a deliberate profile import.
+    LocalLibrary {
+        /// Only display information crosses this boundary.
+        result: LibraryResult,
     },
     /// The chosen destination for a new database, or nothing after cancellation.
     PickNewDatabasePath {
@@ -724,6 +1075,11 @@ pub enum Response {
     ListDatabases {
         /// Names and locations of the registered collections.
         entries: Vec<DatabaseEntry>,
+    },
+    /// The PGNs in the chosen ZIP, in archive order.
+    ListDatabaseMembers {
+        /// Full member names and checksums to preserve the player's choice.
+        members: Vec<DatabaseMember>,
     },
     /// One page of the selected collection's matching games.
     ListDatabaseGames {
@@ -741,19 +1097,23 @@ pub enum Response {
         games: u64,
     },
     /// The published and registered PGN import.
-    ImportDatabase {
+    ImportDatabase(DatabaseImport),
+    /// A verified CBH or 2CBH import and its audit report.
+    ImportChessBase {
         /// The registered collections after the import.
         entries: Vec<DatabaseEntry>,
-        /// Where the new collection was saved.
+        /// The newly saved native database.
         path: std::path::PathBuf,
-        /// Number of games written, including games with recoverable problems.
-        #[ts(type = "number")]
-        games: u64,
-        /// Total number of problems in the source.
-        problems: usize,
-        /// The first diagnostic in source order, when present.
-        #[serde(rename = "firstProblem")]
-        first_problem: Option<String>,
+        /// The adjacent record-by-record JSON Lines report.
+        audit: std::path::PathBuf,
+        /// Number of playable games in the new collection.
+        games: u32,
+        /// Source records skipped because they were not games.
+        skipped: u32,
+        /// Number of records with at least one conversion warning.
+        warnings: u32,
+        /// Any problem cleaning up the staging folder.
+        cleanup: Option<String>,
     },
     /// The result of opening the selected native database.
     InspectDatabase {
@@ -761,6 +1121,8 @@ pub enum Response {
         #[ts(type = "number")]
         games: u64,
     },
+    /// The file manager received the selected location.
+    RevealDatabase,
     /// The remaining databases after forgetting an entry.
     RemoveDatabase {
         /// Names and locations after removal.
@@ -843,6 +1205,13 @@ pub enum Response {
         /// Absent when the game is no longer open.
         answer: Option<SaveGameAnswer>,
     },
+    /// A native copy has no in-place PGN save target.
+    AppendDatabaseGame {
+        /// Absent when the game is no longer open.
+        answer: Option<SaveGameAnswer>,
+    },
+    /// The squares a player can try before committing to a move.
+    RepertoireMoves(RepertoireHints),
 }
 
 /// The complete picture after a request to set the start position.
@@ -860,7 +1229,7 @@ pub struct OpenedGame {
     problem: Option<String>,
 }
 
-/// The result of opening a public game link.
+/// The result of opening a public game link or explorer example.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "type")]
 pub enum OpenGameLinkAnswer {
@@ -868,7 +1237,7 @@ pub enum OpenGameLinkAnswer {
     Opened {
         /// The game's number for this run of the app.
         game: usize,
-        /// The picture at the starting position.
+        /// The picture at the requested position.
         picture: Box<GamePicture>,
     },
     /// The link did not produce a finished game.
@@ -919,6 +1288,7 @@ impl From<Option<&OpenGame>> for PgnExport {
 #[serde(rename_all = "camelCase")]
 pub struct GamePicture {
     revision: usize,
+    edit_revision: usize,
     tablebase_unavailable_reason: Option<String>,
     tags: Vec<Tag>,
     result: GameResult,
@@ -933,6 +1303,14 @@ pub struct GamePicture {
     comment: String,
     can_undo: bool,
     can_redo: bool,
+    /// A loaded copy can be saved to a PGN even before the first edit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    can_save_copy: Option<bool>,
+    /// The native source, kept separate from writable PGN bindings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    database: Option<PathBuf>,
     start_comments: Vec<String>,
     place: Vec<usize>,
     notation: Vec<NotationMove>,
@@ -1010,6 +1388,10 @@ struct LegalMove {
 #[serde(rename_all = "camelCase")]
 struct NotationMove {
     place: Vec<usize>,
+    in_variation: bool,
+    has_next_move: bool,
+    move_symbol: Option<MoveSymbol>,
+    position_symbol: Option<PositionSymbol>,
     number: u32,
     side: Side,
     text: String,
@@ -1019,17 +1401,38 @@ struct NotationMove {
     variations: Vec<Vec<Self>>,
 }
 
-fn comment_texts(comments: &[String]) -> Vec<String> {
-    comments
-        .iter()
-        .map(|comment| shapes::split(comment).0)
-        .filter(|text| !text.is_empty())
+fn comment_texts(comments: &[String], readings: &mut MoveReadings) -> Vec<String> {
+    readings
+        .visible_comments(comments)
+        .map(|(_, text)| text)
         .collect()
 }
 
 impl NotationMove {
+    fn line<'game>(
+        steps: impl Iterator<Item = PlacedStep<'game>>,
+        in_variation: bool,
+        current_place: &Place,
+        current: &mut CurrentPlace,
+    ) -> Vec<Self> {
+        let mut steps = steps.peekable();
+        let mut moves = Vec::new();
+        while let Some(step) = steps.next() {
+            moves.push(Self::from_step(
+                &step,
+                in_variation,
+                steps.peek().is_some(),
+                current_place,
+                current,
+            ));
+        }
+        moves
+    }
+
     fn from_step(
         placed: &PlacedStep<'_>,
+        in_variation: bool,
+        has_next_move: bool,
         current_place: &Place,
         current: &mut CurrentPlace,
     ) -> Self {
@@ -1041,41 +1444,31 @@ impl NotationMove {
             current.last_move = MoveSquares::from_move(chess_move, before.turn());
         }
         let mut symbols = Vec::new();
+        let mut move_symbol = None;
+        let mut position_symbol = None;
         let mut position_symbols = Vec::new();
         let mut other_symbols = Vec::new();
         for &glyph in node.annotation_symbols() {
             if let Some(symbol) = editor::MoveSymbol::from_glyph(glyph).map(MoveSymbol::from) {
                 symbols.push(symbol.text().to_owned());
-                if is_current {
-                    current.move_symbol.get_or_insert(symbol);
-                }
+                move_symbol.get_or_insert(symbol);
             } else if let Some(symbol) =
                 editor::PositionSymbol::from_glyph(glyph).map(PositionSymbol::from)
             {
                 position_symbols.push(symbol.text().to_owned());
-                if is_current {
-                    current.position_symbol.get_or_insert(symbol);
-                }
+                position_symbol.get_or_insert(symbol);
             } else {
                 other_symbols.push(format!("${}", glyph.0));
             }
         }
         symbols.extend(position_symbols);
         symbols.extend(other_symbols);
-        // The first main-line move holds the comment for the starting position.
-        let comments_before = if place.0 == [0] {
-            comment_texts(node.comments_before())
-        } else {
-            node.comments_before().to_vec()
-        };
+        let comments_before = comment_texts(node.comments_before(), &mut MoveReadings::default());
         let mut readings = MoveReadings::default();
-        let comments_after = node
-            .comments_after()
-            .iter()
-            .map(|comment| readings.read_comment(comment))
-            .filter(|text| !text.is_empty())
-            .collect();
+        let comments_after = comment_texts(node.comments_after(), &mut readings);
         if is_current {
+            current.move_symbol = move_symbol;
+            current.position_symbol = position_symbol;
             current.evaluation = readings.evaluation;
             current.clock = readings.clock.map(|time| RecordedClock {
                 side: before.turn().into(),
@@ -1084,6 +1477,10 @@ impl NotationMove {
         }
         Self {
             place: place.0,
+            in_variation,
+            has_next_move,
+            move_symbol,
+            position_symbol,
             number: before.fullmoves().get(),
             side: before.turn().into(),
             text: placed.step().notation().to_string(),
@@ -1092,10 +1489,7 @@ impl NotationMove {
             symbols,
             variations: placed
                 .variations()
-                .map(|line| {
-                    line.map(|step| Self::from_step(&step, current_place, current))
-                        .collect()
-                })
+                .map(|line| Self::line(line, true, current_place, current))
                 .collect(),
         }
     }
@@ -1110,10 +1504,7 @@ impl GamePicture {
             has_next_move: editor.has_next_move(),
             ..CurrentPlace::default()
         };
-        let notation = editor
-            .walk()
-            .map(|step| NotationMove::from_step(&step, editor.place(), &mut current))
-            .collect();
+        let notation = NotationMove::line(editor.walk(), false, editor.place(), &mut current);
         let legal_moves = position
             .legal_moves()
             .into_iter()
@@ -1132,6 +1523,7 @@ impl GamePicture {
             .collect();
         Self {
             revision,
+            edit_revision: editor.edit_revision(),
             tags: editor
                 .game()
                 .tags()
@@ -1152,8 +1544,12 @@ impl GamePicture {
             comment,
             can_undo: editor.can_undo(),
             can_redo: editor.can_redo(),
+            can_save_copy: matches!(file, GameSource::Copy(..)).then_some(true),
+            database: file.database().map(|source| source.path.clone()),
             start_comments: match editor.game().main_line() {
-                MainLine::Empty { comments } => comment_texts(comments),
+                MainLine::Empty { comments } => {
+                    comment_texts(comments, &mut MoveReadings::default())
+                }
                 MainLine::Moves(_) => Vec::new(),
             },
             place: editor.place().0.clone(),
@@ -1208,7 +1604,8 @@ impl Games {
             let noun = if moves == 1 { "move" } else { "moves" };
             format!("{}, {moves} {noun} kept", problem.reason)
         });
-        let (game, picture) = self.open(*game, GameSource::New);
+        let source = GameSource::copy_of(&game);
+        let (game, picture) = self.open(*game, source);
         Some(OpenedGame {
             game,
             picture,
@@ -1221,9 +1618,20 @@ impl Games {
         game: usize,
         change: impl FnOnce(&mut GameEditor) -> T,
     ) -> Option<GamePicture> {
+        self.edit_at(game, None, change)
+    }
+
+    fn edit_at<T>(
+        &mut self,
+        game: usize,
+        revision: Option<usize>,
+        change: impl FnOnce(&mut GameEditor) -> T,
+    ) -> Option<GamePicture> {
         let open = self.open_games.get_mut(&game)?;
+        if revision.is_none_or(|expected| expected == open.position.revision) {
+            let _result = open.edit(change);
+        }
         // A refused edit leaves the editor at the position the view should draw.
-        let _result = open.edit(change);
         Some(open.picture())
     }
 
@@ -1242,8 +1650,7 @@ impl Games {
         Response::SetStartPosition {
             change: self.open_games.get_mut(&game).map(|open| {
                 let refused = fen.is_none_or(|position| {
-                    open.edit(|editor| editor.set_start_position(position))
-                        .is_err()
+                    open.edit(|editor| editor.set_start_position(position).is_err())
                 });
                 PositionChange {
                     picture: open.picture(),
@@ -1253,10 +1660,20 @@ impl Games {
         }
     }
 
+    fn close(&mut self, game: usize) -> FirstStep {
+        let Some(open) = self.open_games.remove(&game) else {
+            return FirstStep::Answer(Box::new(Response::CloseGame));
+        };
+        FirstStep::blocking_work(move || {
+            analysis::close(&open.analysis);
+            |_| Response::CloseGame
+        })
+    }
+
     /// Applies the view's request and builds its answer before another request can edit the
     /// game. A request that waits for I/O only starts here.
     fn begin(&mut self, request: Request, history: &SaveHistory) -> FirstStep {
-        let response = match request {
+        FirstStep::Answer(Box::new(match request {
             Request::Version => Response::Version {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             },
@@ -1273,12 +1690,15 @@ impl Games {
                 opened: self.open_pgn(&text),
             },
             Request::OpenGameLink { link } => return open_game_link(link),
-            Request::OpenDatabaseGame { path, number } => return open_database_game(path, number),
-            Request::SearchDatabasePosition {
-                game,
-                revision,
-                path,
-            } => return self.search_database(game, revision, path),
+            Request::OpenDatabaseGame(target) => return target.open(),
+            Request::SearchDatabasePosition(query) => return query.search(self),
+            Request::CompareDatabasePosition(query) => return query.search(self),
+            Request::RepertoireMoves(query) => return query.search(self),
+            Request::CheckDatabaseLine(query) => return query.check(self),
+            Request::LookupCloud(lookup) => return self.cloud(lookup),
+            Request::AddCloudVariation(row) => Response::AddCloudVariation {
+                answer: self.add_cloud_variation(&row),
+            },
             Request::LookupTablebase { game, revision } => return self.tablebase(game, revision),
             Request::GamePgn { game } => Response::GamePgn(self.open_games.get(&game).into()),
             Request::SetTag { game, tag, text } => Response::SetTag {
@@ -1289,17 +1709,19 @@ impl Games {
             },
             Request::PlayMove {
                 game,
+                revision,
                 from,
                 to,
                 promotion,
             } => Response::PlayMove {
-                picture: self.edit(game, |editor| {
+                picture: self.edit_at(game, revision, |editor| {
                     editor.play(from, to, promotion.map(Into::into))
                 }),
             },
             Request::GoTo { game, place } => Response::GoTo {
                 picture: self.edit(game, |editor| editor.go_to(Place(place))),
             },
+            Request::EditMove(edit) => edit.apply(self),
             Request::SetComment { game, text } => Response::SetComment {
                 picture: self.edit(game, |editor| editor.set_comment(&text)),
             },
@@ -1331,25 +1753,21 @@ impl Games {
             Request::DeleteRest { game } => Response::DeleteRest {
                 picture: self.edit(game, GameEditor::delete_rest),
             },
-            Request::CloseGame { game } => {
-                if let Some(open) = self.open_games.remove(&game) {
-                    return FirstStep::blocking_work(move || {
-                        analysis::close(&open.analysis);
-                        |_| Response::CloseGame
-                    });
-                }
-                Response::CloseGame
-            }
+            Request::CloseGame { game } => return self.close(game),
             Request::OpenPgnFile { path } => return pgn_file::open(path),
             Request::CreatePgnFile { path } => return pgn_file::create(path),
             Request::DeletePgnGame(listed) => return game_file::delete(listed, history),
             Request::OpenGame { path, number } => return game_file::open(path, number),
             Request::SaveGame { game } => return game_file::save(self, game, history),
-            Request::SaveGameAs { game, path } => {
-                return game_file::save_as(self, game, path, history);
+            Request::SaveGameAs { game, path } => return save_as(self, game, path, history),
+            Request::AppendDatabaseGame {
+                game,
+                path,
+                edit_revision,
+            } => {
+                return game_file::append_database(self, game, path, edit_revision, history);
             }
-        };
-        FirstStep::Answer(Box::new(response))
+        }))
     }
 }
 
@@ -1359,7 +1777,8 @@ fn open_game_link(link: String) -> FirstStep {
         move |games: &mut Games| Response::OpenGameLink {
             answer: match fetched {
                 Ok(fetched) => {
-                    let (game, picture) = games.open(fetched, GameSource::New);
+                    let source = GameSource::copy_of(&fetched);
+                    let (game, picture) = games.open(fetched, source);
                     OpenGameLinkAnswer::Opened {
                         game,
                         picture: Box::new(picture),
@@ -1394,6 +1813,7 @@ impl FirstStep {
 /// The open games behind their lock, as the requests of the view share them.
 #[derive(Default)]
 pub struct SharedGames {
+    broadcasts: std::sync::Mutex<broadcasts::Broadcasts>,
     long_tasks: std::sync::Mutex<long_tasks::LongTasks>,
     games: std::sync::Arc<Mutex<Games>>,
     one_save: Mutex<session::SessionFile>,
@@ -1434,7 +1854,10 @@ impl SharedGames {
         // publish it without the game of the other, so a save waits for the save before it.
         let saves = matches!(
             request,
-            Request::SaveGame { .. } | Request::SaveGameAs { .. } | Request::DeletePgnGame(_)
+            Request::SaveGame { .. }
+                | Request::SaveGameAs { .. }
+                | Request::AppendDatabaseGame { .. }
+                | Request::DeletePgnGame(_)
         );
         let _one_save = if saves {
             Some(self.one_save.lock().await)
@@ -1540,7 +1963,32 @@ mod tests {
         assert_eq!(notation[0]["commentsBefore"], json!(["Start"]));
         assert_eq!(notation[0]["commentsAfter"], json!(["Plan", "more"]));
         assert_eq!(notation[0]["variations"][0][0]["commentsAfter"], json!([]));
-        assert_eq!(notation[1]["commentsBefore"], json!(["Before [%csl Yb2]"]));
+        assert_eq!(notation[1]["commentsBefore"], json!(["Before"]));
+        let reopened = import(pgn_text(editor.game())?.as_bytes())?;
+        assert_eq!(
+            reopened
+                .game()
+                .steps()
+                .nth(1)
+                .unwrap()
+                .node()
+                .comments_before(),
+            ["Before [%csl Yb2]"]
+        );
+        editor
+            .set_comment_before_at(&Place(vec![0, 0]), "Reply")
+            .unwrap();
+        let edited = import(pgn_text(editor.game())?.as_bytes())?;
+        assert_eq!(
+            edited
+                .game()
+                .steps()
+                .nth(1)
+                .unwrap()
+                .node()
+                .comments_before(),
+            ["Reply [%csl Yb2]"]
+        );
 
         editor.go_to(Place(vec![1])).unwrap();
         let picture = serde_json::to_value(GamePicture::from_editor(&editor, &GameSource::New, 0))?;
@@ -1615,6 +2063,7 @@ mod tests {
             picture["notation"],
             json!([{
                 "place": [0], "number": 1, "side": "white", "text": "e4",
+                "inVariation": false, "hasNextMove": false, "moveSymbol": "!", "positionSymbol": "=",
                 "commentsBefore": ["Start"], "commentsAfter": ["one", "two"],
                 "symbols": ["!", "!!", "?", "??", "!?", "?!", "=", "±", "∞", "⩲", "⩱", "∓", "+-", "-+", "$7", "$36"],
                 "variations": []
