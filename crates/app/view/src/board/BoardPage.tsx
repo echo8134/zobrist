@@ -36,6 +36,7 @@ import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
 import { BoardAppearanceDialog } from "./BoardSettings";
+import { federationFlags } from "./federationFlags";
 import { GameDataForm } from "./GameDataForm";
 import { MiniSelection } from "./MiniSelection";
 import { NotationTools } from "./NotationTools";
@@ -67,10 +68,17 @@ const {
   withPlayers,
   playerRow,
   playerLabel,
+  playerDetails,
+  playerHeading,
+  playerTitle,
   playerName,
+  playerOrigin,
   rating,
   stone,
   toMove,
+  playerTimes,
+  remaining,
+  spent,
   navigation,
   choices,
   gameNavigation: gameNavigationClass,
@@ -408,29 +416,89 @@ export function BoardPage({
   );
   function player(side: Tab["bottomSide"]) {
     const color = side === "white" ? "White" : "Black";
-    const name = picture.tags.find((tag) => tag.name === color)?.value;
-    const elo = picture.tags.find((tag) => tag.name === `${color}Elo`)?.value;
+    const recorded = (tagName: string) => {
+      const value = picture.tags
+        .find((tag) => tag.name === tagName)
+        ?.value.trim();
+      return value && value !== "?" && value !== "-" ? value : undefined;
+    };
+    const name = recorded(color);
+    const title = recorded(`${color}Title`);
+    const federation = recorded(`${color}Fed`);
+    const elo = recorded(`${color}Elo`);
+    const flag =
+      federation &&
+      !navigator.platform?.startsWith("Win") &&
+      Object.hasOwn(federationFlags, federation)
+        ? federationFlags[federation]
+        : undefined;
+    const clock = [picture.clock, picture.previousClock].find(
+      (reading) => reading?.side === side,
+    );
+    const elapsed = [picture.elapsed, picture.previousElapsed].find(
+      (reading) => reading?.side === side,
+    );
     return (
-      <div className={playerLabel}>
-        <span
-          className={stone}
-          data-side={side}
-          role="img"
-          aria-label={`${color} player`}
-        />
-        <span className={playerName} title={name}>
-          {name && name !== "?" ? name : color}
-        </span>
-        {elo && elo !== "?" && <span className={rating}>{elo}</span>}
-        {picture.turn === side && (
+      <>
+        <div className={playerLabel}>
           <span
-            className={toMove}
+            className={stone}
+            data-side={side}
             role="img"
-            title={`${color} to move`}
-            aria-label={`${color} to move`}
+            aria-label={`${color} player`}
           />
+          <div className={playerDetails}>
+            <div className={playerHeading}>
+              {title && <span className={playerTitle}>{title}</span>}
+              <span className={playerName} title={name}>
+                {name ?? color}
+              </span>
+              {picture.turn === side && (
+                <span
+                  className={toMove}
+                  role="img"
+                  title={`${color} to move`}
+                  aria-label={`${color} to move`}
+                />
+              )}
+            </div>
+            {(federation || elo) && (
+              <div className={playerOrigin}>
+                {flag ? (
+                  <span role="img" title={federation} aria-label={federation}>
+                    {flag}
+                  </span>
+                ) : (
+                  federation && <span>{federation}</span>
+                )}
+                {elo && <span className={rating}>{elo}</span>}
+              </div>
+            )}
+          </div>
+        </div>
+        {(clock || elapsed) && (
+          <div className={playerTimes}>
+            {clock && (
+              <span
+                className={remaining}
+                role="img"
+                aria-label={`${color} clock ${clock.time}`}
+              >
+                {clock.time}
+              </span>
+            )}
+            {elapsed && (
+              <span
+                className={spent}
+                role="img"
+                aria-label={`${color} spent ${elapsed.time}`}
+              >
+                {`spent ${elapsed.time}`}
+              </span>
+            )}
+          </div>
         )}
-      </div>
+      </>
     );
   }
   const squares = (
@@ -467,7 +535,10 @@ export function BoardPage({
         {player(tab.bottomSide === "white" ? "black" : "white")}
       </div>
       {squares}
-      <div className={playerRow}>
+      <div
+        className={playerRow}
+        data-has-moves={picture.place.length > 0 || picture.hasNextMove}
+      >
         {player(tab.bottomSide)}
         <nav className={navigation} aria-label="Move navigation">
           {replies.length > 1 && (

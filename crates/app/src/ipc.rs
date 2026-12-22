@@ -1360,6 +1360,12 @@ struct CurrentPlace {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     elapsed: Option<RecordedClock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    previous_clock: Option<RecordedClock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    previous_elapsed: Option<RecordedClock>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -1488,16 +1494,23 @@ impl NotationMove {
         let comments_before = comment_texts(node.comments_before(), &mut MoveReadings::default());
         let mut readings = MoveReadings::default();
         let comments_after = comment_texts(node.comments_after(), &mut readings);
+        let recorded = |time| RecordedClock {
+            side: before.turn().into(),
+            time,
+        };
+        let is_previous = current_place
+            .0
+            .split_last()
+            .is_some_and(|(_, previous)| place.0 == previous);
         if is_current {
             current.move_symbol = move_symbol;
             current.position_symbol = position_symbol;
             current.evaluation = readings.evaluation;
-            let recorded = |time| RecordedClock {
-                side: before.turn().into(),
-                time,
-            };
             current.clock = readings.clock.map(recorded);
             current.elapsed = readings.elapsed.map(recorded);
+        } else if is_previous {
+            current.previous_clock = readings.clock.map(recorded);
+            current.previous_elapsed = readings.elapsed.map(recorded);
         }
         Self {
             place: place.0,

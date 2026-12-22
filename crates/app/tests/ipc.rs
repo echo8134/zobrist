@@ -711,6 +711,137 @@ fn time_spent_follows_the_mover_and_stays_out_of_the_notation_text() -> serde_js
     Ok(())
 }
 
+/// Only the time readings present in the answer, so a null reading differs from a missing one.
+fn recorded_times(answer: &Value) -> Value {
+    ["clock", "elapsed", "previousClock", "previousElapsed"]
+        .into_iter()
+        .filter_map(|name| Some((name, answer["picture"].get(name)?.clone())))
+        .collect()
+}
+
+#[test]
+fn previous_times_come_from_the_move_before_on_the_selected_line() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"1. e4 {[%clk 0:04:59]} (1. d4 {[%emt 0:00:07]} 1... d5) 1... e5 {[%clk 0:04:56] [%emt 0:00:04]} (1... c5 {[%eval -0.25]} 2. Nf3 {[%clk 0:04:40]} (2. Nc3 {[%clk 0:04:30] [%emt 0:00:29]} 2... Nc6 {[%clk 0:04:20]}) 2... d6) 2. Nf3 *"}),
+    )?;
+    for (place, target, times) in [
+        (
+            json!([0]),
+            "e4",
+            json!({"clock":{"side":"white","time":"0:04:59"}}),
+        ),
+        (
+            json!([1]),
+            "d4",
+            json!({"elapsed":{"side":"white","time":"0:00:07"}}),
+        ),
+        (
+            json!([1, 0]),
+            "d5",
+            json!({"previousElapsed":{"side":"white","time":"0:00:07"}}),
+        ),
+        (
+            json!([0, 0]),
+            "e5",
+            json!({"clock":{"side":"black","time":"0:04:56"},
+                   "elapsed":{"side":"black","time":"0:00:04"},
+                   "previousClock":{"side":"white","time":"0:04:59"}}),
+        ),
+        (
+            json!([0, 0, 0]),
+            "f3",
+            json!({"previousClock":{"side":"black","time":"0:04:56"},
+                   "previousElapsed":{"side":"black","time":"0:00:04"}}),
+        ),
+        (
+            json!([0, 1]),
+            "c5",
+            json!({"previousClock":{"side":"white","time":"0:04:59"}}),
+        ),
+        (
+            json!([0, 1, 0]),
+            "f3",
+            json!({"clock":{"side":"white","time":"0:04:40"}}),
+        ),
+        (
+            json!([0, 1, 0, 0]),
+            "d6",
+            json!({"previousClock":{"side":"white","time":"0:04:40"}}),
+        ),
+        (
+            json!([0, 1, 1]),
+            "c3",
+            json!({"clock":{"side":"white","time":"0:04:30"},
+                   "elapsed":{"side":"white","time":"0:00:29"}}),
+        ),
+        (
+            json!([0, 1, 1, 0]),
+            "c6",
+            json!({"clock":{"side":"black","time":"0:04:20"},
+                   "previousClock":{"side":"white","time":"0:04:30"},
+                   "previousElapsed":{"side":"white","time":"0:00:29"}}),
+        ),
+    ] {
+        let selected = ask(&mut games, json!({"type":"GoTo","game":1,"place":place}))?;
+        assert_eq!(selected["picture"]["place"], place);
+        assert_eq!(selected["picture"]["lastMove"]["to"], target);
+        assert_eq!(recorded_times(&selected), times, "at {place}");
+    }
+    let home = ask(&mut games, json!({"type":"GoTo","game":1,"place":[]}))?;
+    assert_eq!(recorded_times(&home), json!({}));
+    Ok(())
+}
+
+#[test]
+fn previous_times_follow_new_moves_edits_and_undo_when_black_starts() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"[SetUp \"1\"]\n[FEN \"4k3/8/8/7p/6P1/8/8/2K5 b - - 0 12\"]\n\n12... hxg4 {[%clk 0:10:00] [%emt 0:00:30]} *"}),
+    )?;
+    let first = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0]}))?;
+    assert_eq!(
+        recorded_times(&first),
+        json!({"clock":{"side":"black","time":"0:10:00"},
+               "elapsed":{"side":"black","time":"0:00:30"}})
+    );
+
+    let played = play(&mut games, "c1d2", None)?;
+    let untimed = json!({"previousClock":{"side":"black","time":"0:10:00"},
+                         "previousElapsed":{"side":"black","time":"0:00:30"}});
+    assert_eq!(played["picture"]["place"], json!([0, 0]));
+    assert_eq!(recorded_times(&played), untimed);
+
+    let set_clock = |answer: &Value, place: Value, clock: &str| {
+        let picture = &answer["picture"];
+        json!({"type":"EditMove","game":1,"revision":picture["revision"],
+               "editRevision":picture["editRevision"],"place":place,
+               "action":{"type":"SetMoveTimes","clock":clock,"elapsed":""}})
+    };
+    let selected = ask(&mut games, set_clock(&played, json!([0, 0]), "0:09:00"))?;
+    let timed = json!({"clock":{"side":"white","time":"0:09:00"},
+                       "previousClock":{"side":"black","time":"0:10:00"},
+                       "previousElapsed":{"side":"black","time":"0:00:30"}});
+    assert_eq!(recorded_times(&selected), timed);
+
+    let parent = ask(&mut games, set_clock(&selected, json!([0]), "0:08:00"))?;
+    assert_eq!(parent["picture"]["place"], json!([0, 0]));
+    assert_eq!(
+        recorded_times(&parent),
+        json!({"clock":{"side":"white","time":"0:09:00"},
+               "previousClock":{"side":"black","time":"0:08:00"}})
+    );
+
+    for times in [timed, untimed] {
+        let undone = ask(&mut games, json!({"type":"Undo","game":1}))?;
+        assert_eq!(undone["picture"]["place"], json!([0, 0]));
+        assert_eq!(recorded_times(&undone), times);
+    }
+    Ok(())
+}
+
 #[test]
 fn move_times_change_together_and_survive_export_on_the_selected_variation()
 -> serde_json::Result<()> {
