@@ -826,6 +826,7 @@ export function MatchingGames({
   drill,
   busy,
   open,
+  insert,
   visible = ["Result", "Date", "Event"],
   full,
 }: {
@@ -840,6 +841,14 @@ export function MatchingGames({
     background: boolean,
     expectedFen?: string,
   ) => void;
+  insert?:
+    | ((
+        path: string,
+        number: number,
+        ply: number,
+        moves: string[],
+      ) => Promise<string | undefined>)
+    | undefined;
   visible?: Column[];
   full?: boolean;
 }) {
@@ -882,6 +891,11 @@ export function MatchingGames({
         if (origin && !busy)
           open(origin.path, origin.number, ply, false, expectedFen);
       }}
+      onInsert={
+        insert && selected && origin
+          ? (moves) => insert(origin.path, origin.number, selected.ply, moves)
+          : undefined
+      }
     >
       <div className={scroll}>
         <table className={games} aria-label="Matching games">

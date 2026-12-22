@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import { expect } from "@wdio/globals";
 import { expectMove, play } from "./board";
 import { visitPage } from "./desktop-session";
-import { importPgn } from "./file-picker";
+import { answerNextPicker, importPgn, pick } from "./file-picker";
 import {
   allCollections,
   documentTab,
@@ -638,6 +638,179 @@ describe("games in a collection", () => {
       await expect(current()).toHaveText("g6");
       await app.keys("ArrowRight");
       await expect(current()).toHaveText("d4");
+    });
+  });
+
+  it("inserts the previewed moves of a transposed game as one line and leaves the collection as it was", async function () {
+    this.timeout(60_000);
+    const source = join(directory, "Lines.pgn");
+    const study = join(directory, "Study.pgn");
+    writeFileSync(
+      source,
+      `[Event "Line A"]
+[White "Alice"]
+[Black "Alex"]
+[Result "*"]
+
+1. e4 e5 *
+
+[Event "Line B"]
+[White "Betty"]
+[Black "Ben"]
+[Result "*"]
+
+1. g3 Nf6 2. Nf3 g6 3. d4 d5 4. Bg2 Bg7 *
+`,
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, browse);
+      await expectSelectedCollection(app, browse);
+      const original = readFileSync(browse);
+      await app.$("header").$("aria/New board").click();
+      await play(app, "g1", "f3", "Nf3");
+      await play(app, "g8", "f6", "Nf6");
+      await play(app, "g2", "g3", "g3");
+      await play(app, "g7", "g6", "g6");
+      await play(app, "f1", "g2", "Bg2");
+      await app.keys("ArrowLeft");
+      await expectMove(app, "g6");
+      await choose("View", "Add database", app);
+
+      const pane = () => tile("Database", app);
+      const preview = () => pane().$('aside[aria-label="Game preview"]');
+      const step = () => preview().$('button[aria-current="step"]');
+      const shown = (label: string) =>
+        preview().$('nav[aria-label="Main line"]').$(`button=${label}`);
+      const insert = () => preview().$("button=Insert");
+      const notation = () => tile("Notation", app);
+      const tool = (name: string) =>
+        notation().$(`button[aria-label="${name}"]`);
+      const current = () => notation().$('ol button[aria-current="true"]');
+      const mainLine = "ol:not(ol ol) > li > span > button";
+      const sideLine = "ol ol > li > span > button";
+      const moves = (line: string) =>
+        notation()
+          .$$(line)
+          .map((move) => move.getText());
+      const boards = () => app.$$('header [role="tab"][data-board-tab]');
+      async function previewTransposition() {
+        // The tile keeps the Games tab after the board has walked.
+        await pane().$('button[aria-label="Moves"]').click();
+        await pane().$("aria/Games after d4").click();
+        await expect(pane()).toHaveText(/d4 · 1 game/);
+        await pane().$('button[aria-label="Preview Betty – Ben"]').click();
+        await expect(step()).toHaveText("2... g6");
+      }
+
+      await previewTransposition();
+      await expect(insert()).toBeDisabled();
+      await shown("2. Nf3").click();
+      await expect(step()).toHaveText("2. Nf3");
+      await expect(insert()).toBeDisabled();
+      await shown("4. Bg2").click();
+      await expect(step()).toHaveText("4. Bg2");
+      await expect(insert()).toBeEnabled();
+
+      // Deliver the click only after the board has walked away from the searched position.
+      await app.execute(`
+        const original = window.fetch;
+        const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+        window.fetch = function(input, options) {
+          if (String(input) === endpoint && typeof options?.body === "string" &&
+              JSON.parse(options.body).request?.type === "AddDatabaseVariation") {
+            window.fetch = original;
+            return new Promise((resolve, reject) => {
+              window.releaseInsertion = async () => {
+                try {
+                  const response = await original.call(window, input, options);
+                  const answer = await response.clone().json();
+                  resolve(response);
+                  return answer.answer.type;
+                } catch (error) { reject(error); throw error; }
+              };
+            });
+          }
+          return original.call(window, input, options);
+        };`);
+      await insert().click();
+      await app.waitUntil(async () =>
+        Boolean(
+          await app.execute("return window.releaseInsertion !== undefined"),
+        ),
+      );
+      await notation().$("ol").$("button=g3").click();
+      await expect(current()).toHaveText("g3");
+      expect(await app.execute("return window.releaseInsertion()")).toBe(
+        "Refused",
+      );
+      await expect(notation().$("ol ol")).not.toExist();
+      await notation().$("ol").$("button=g6").click();
+      await expect(current()).toHaveText("g6");
+
+      await previewTransposition();
+      await shown("4. Bg2").click();
+      await expect(step()).toHaveText("4. Bg2");
+      await insert().click();
+      await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
+      expect(await moves(sideLine)).toEqual(["d4", "d5", "Bg2"]);
+      expect(await moves(mainLine)).toEqual(["Nf3", "Nf6", "g3", "g6", "Bg2"]);
+      await expect(current()).toHaveText("g6");
+      await insert().click();
+      await expect(preview().$('[role="status"]')).toHaveText(
+        "Already in notation.",
+      );
+      expect(await moves(sideLine)).toEqual(["d4", "d5", "Bg2"]);
+      expect(readFileSync(browse)).toEqual(original);
+
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await preview().$("button=Open here").click();
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expect(
+        app.$('header [role="tab"][data-board-tab][aria-selected="true"]'),
+      ).toHaveText("Betty - Ben");
+      await expect(current()).toHaveText("Bg2");
+      await app
+        .$('header [role="tab"][data-board-tab][aria-selected="false"]')
+        .click();
+      await expect(current()).toHaveText("g6");
+
+      await tool("Undo").click();
+      await expect(notation().$("ol ol")).not.toExist();
+      expect(await moves(mainLine)).toEqual(["Nf3", "Nf6", "g3", "g6", "Bg2"]);
+      await expect(current()).toHaveText("g6");
+      await tool("Redo").click();
+      await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
+
+      await tool("Save").click();
+      const dialog = app.$("dialog:modal");
+      await expect(dialog.$("h2")).toHaveText("Save game");
+      await answerNextPicker("PickPgnPath", study, app);
+      await dialog.$("button=New PGN…").click();
+      await expect(dialog.$("aria/Save")).toBeEnabled();
+      await dialog.$("aria/Save").click();
+      await expect(dialog).not.toExist();
+      expect(readFileSync(study, "utf8")).toContain(
+        "1. Nf3 Nf6 2. g3 g6 3. Bg2 (3. d4 d5 4. Bg2) *",
+      );
+
+      await app
+        .$(
+          'header [role="tablist"] > :nth-child(1 of :has(> [data-board-tab])) > [aria-label^="Close "]',
+        )
+        .click();
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await pick("File", study, app);
+      await expect(documentTab(app, study)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await app.$("main:not([hidden]) table tbody tr").click();
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
+      expect(await moves(sideLine)).toEqual(["d4", "d5", "Bg2"]);
+      expect(await moves(mainLine)).toEqual(["Nf3", "Nf6", "g3", "g6", "Bg2"]);
+      expect(readFileSync(browse)).toEqual(original);
     });
   });
 
