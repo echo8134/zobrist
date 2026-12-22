@@ -289,10 +289,12 @@ test("training hides the solution, other branches, result and annotations only o
   notationViews.set(face, { training: true, folded: false });
   const hidden = render(face, [0, 2]);
   expect(hidden).toContain("Reveal next");
+  expect(hidden).not.toContain("Edit move times");
   expect(hidden).toContain('aria-current="true">e6</button>');
   expect(hidden).toContain(">e4</button>");
   expect(hidden).not.toMatch(/spoiler|!!|1–0|4\.23|>e5|>c5|>c6|>d4|>Nf3|>Nc3/);
   const other = render({}, [0, 2]);
+  expect(other).toContain("Edit move times");
   expect(other).toContain("Solution spoiler");
   expect(other).toContain("Opening spoiler");
   expect(other).toContain("d4!!");
