@@ -30,6 +30,7 @@ pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
     BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
 };
+pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
     PreviewFrame,

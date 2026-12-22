@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shakmaty::{Color, EnPassantMode, Position, fen::Fen};
 use ts_rs::TS;
-use zobrist_store::{Database, PendingWrite, compose_collection};
+use zobrist_store::{
+    Database, ImportError, PendingWrite, compose_collection, import_pgn_export_for_task,
+};
 
-use crate::ipc::local_library::LibraryFolder;
+use crate::ipc::local_library::{self, LibraryFolder, plain};
 
 use super::{
     CatalogEdit, DatabaseGameQuery, Response, RunningWrite, database_error, file_name,
@@ -60,6 +62,79 @@ impl CollectionCard {
 }
 
 type Cards = BTreeMap<PathBuf, CollectionCard>;
+
+/// Populate the dedicated demo profile while its startup lock is held.
+pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
+    if directory.file_name() != Some("io.github.echo8134.zobrist-demo".as_ref())
+        || plain(&directory.join(local_library::FOLDER), false)?
+    {
+        return Ok(());
+    }
+    let root = directory.join("Library");
+    let databases = root.join("Databases");
+    for folder in [&root, &databases] {
+        if !plain(folder, true)? {
+            fs::create_dir(folder)?;
+        }
+    }
+
+    let _lock = lock_collection(directory, "databases.lock")?;
+    let catalog = directory.join("databases.json");
+    let mut registered = paths(&catalog)?;
+    let mut cards = read(directory)?;
+    for (stem, title, role) in [
+        ("my-games", "My games", CollectionRole::MyGames),
+        (
+            "repertoire-white",
+            "Caro-Kann Advance",
+            CollectionRole::WhiteRepertoire,
+        ),
+        (
+            "repertoire-black",
+            "Alapin",
+            CollectionRole::BlackRepertoire,
+        ),
+        ("reference", "Reference", CollectionRole::Reference),
+        (
+            "correspondence",
+            "Correspondence",
+            CollectionRole::Correspondence,
+        ),
+        ("training", "Training", CollectionRole::Training),
+    ] {
+        let path = databases.join(format!("{stem}.zobrist"));
+        if plain(&path, false)? {
+            Database::open(&path).map_err(database_error)?;
+        } else {
+            let source = samples.join(format!("{stem}.pgn"));
+            let bytes = fs::read(&source).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Could not read {}: {error}", source.display()),
+                )
+            })?;
+            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), || ()).map_err(
+                |error| {
+                    let (ImportError::Read(error) | ImportError::Create(error)) = error;
+                    io::Error::new(
+                        error.kind(),
+                        format!("Could not import {}: {error}", source.display()),
+                    )
+                },
+            )?;
+        }
+        registered.insert(path.clone());
+        cards.entry(path).or_insert(CollectionCard {
+            title: title.to_owned(),
+            role,
+            favorite: false,
+            searches: Vec::new(),
+        });
+    }
+    publish_collection(&catalog, &registered)?;
+    publish_collection(&directory.join("library.json"), &cards)?;
+    local_library::choose(directory, Some(&root))
+}
 
 /// A label of the player's own. One definition decides for all of its collections
 /// whether they appear in My games.
@@ -513,6 +588,98 @@ mod tests {
     use crate::ipc::DatabaseRequest;
     use serde_json::json;
     use std::{env, fs, process};
+
+    #[test]
+    fn demo_collections_have_their_roles_and_keep_edits_after_restart() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let directory = parent.path().join("io.github.echo8134.zobrist-demo");
+        let _lock = crate::ipc::lock_profile(&directory)?;
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+        prepare_demo(&directory, &samples)?;
+        let databases = directory.join("Library").join("Databases");
+        assert_eq!(
+            LibraryFolder::Databases.destination(&directory).as_ref(),
+            Some(&databases)
+        );
+        let files = json!(DatabaseRequest::ListDatabases.apply(&directory, None)?);
+        let cards = json!(DatabaseRequest::LibraryCards.apply(&directory, None)?);
+        assert_eq!(files["entries"].as_array().map(Vec::len), Some(6));
+        for (index, (stem, role, games)) in [
+            ("correspondence", "Correspondence", 41),
+            ("my-games", "MyGames", 1),
+            ("reference", "Reference", 41),
+            ("repertoire-black", "BlackRepertoire", 1),
+            ("repertoire-white", "WhiteRepertoire", 1),
+            ("training", "Training", 101),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = databases.join(format!("{stem}.zobrist"));
+            assert_eq!(files["entries"][index]["path"], json!(path));
+            assert_eq!(
+                cards["cards"][path.to_string_lossy().as_ref()]["role"],
+                role
+            );
+            assert_eq!(
+                Database::open(&path).map_err(database_error)?.game_count(),
+                games
+            );
+        }
+
+        let path = databases.join("my-games.zobrist");
+        let edit: DatabaseRequest = serde_json::from_value(json!({
+            "type":"SaveCollectionCard", "path":path,
+            "card":{"title":"Club nights","role":"MyGames","favorite":true,"searches":[]}
+        }))?;
+        edit.apply(&directory, None)?;
+        prepare_demo(&directory, &parent.path().join("missing"))?;
+        assert_eq!(
+            json!(DatabaseRequest::ListDatabases.apply(&directory, None)?),
+            files
+        );
+        let reopened = json!(DatabaseRequest::LibraryCards.apply(&directory, None)?);
+        assert_eq!(
+            reopened["cards"][path.to_string_lossy().as_ref()]["title"],
+            "Club nights"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn demo_setup_never_seeds_personal_or_named_test_profiles() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        for identifier in [
+            "io.github.echo8134.zobrist.nightly",
+            "io.github.echo8134.zobrist-test.demo.nightly",
+        ] {
+            let directory = parent.path().join(identifier);
+            fs::create_dir(&directory)?;
+            prepare_demo(&directory, parent.path())?;
+            assert_eq!(fs::read_dir(&directory)?.count(), 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn demo_setup_can_resume_after_a_rejected_pgn() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let directory = parent.path().join("io.github.echo8134.zobrist-demo");
+        let _lock = crate::ipc::lock_profile(&directory)?;
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+        fs::copy(
+            samples.join("my-games.pgn"),
+            parent.path().join("my-games.pgn"),
+        )?;
+        fs::write(parent.path().join("repertoire-white.pgn"), b"broken")?;
+        assert!(prepare_demo(&directory, parent.path()).is_err());
+        let databases = directory.join("Library").join("Databases");
+        assert!(databases.join("my-games.zobrist").is_file());
+        assert!(!databases.join("repertoire-white.zobrist").try_exists()?);
+        prepare_demo(&directory, &samples)?;
+        assert_eq!(paths(&directory.join("databases.json"))?.len(), 6);
+        Ok(())
+    }
 
     #[test]
     fn library_actions_leave_originals_and_preview_separate_from_boards() -> io::Result<()> {
