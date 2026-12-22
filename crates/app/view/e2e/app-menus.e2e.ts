@@ -19,17 +19,18 @@ if (version === undefined) {
   throw new Error("[workspace.package] of the root manifest sets no version");
 }
 
-// The menu row is no part of the header, so the tabs keep the header to themselves.
-const row = "div:has(+ header)";
-const title = (app: WebdriverIO.Browser, name: string) =>
-  app.$(`${row} button[aria-haspopup="menu"][aria-label="${name}"]`);
-const menu = (app: WebdriverIO.Browser, name: string) =>
-  app.$(`${row} [role="menu"][aria-label="${name}"]`);
+// The one button of the Application menu stands in the header, beside the split control.
+const trigger =
+  'header button[aria-haspopup="menu"][aria-label="Application menu"]';
+const menu = (app: WebdriverIO.Browser) =>
+  app.$('header [role="menu"][aria-label="Application menu"]');
+const group = (app: WebdriverIO.Browser, name: string) =>
+  menu(app).$(`.//fieldset[legend="${name}"]`);
 const entry = (app: WebdriverIO.Browser, name: string, entryName: string) =>
-  menu(app, name).$(`[role^="menuitem"][aria-label="${entryName}"]`);
-/** The entries of an open application menu, with `---` for a separator. */
+  group(app, name).$(`[role^="menuitem"][aria-label="${entryName}"]`);
+/** The entries of a group of the open Application menu, with `---` for a separator. */
 const listed = (app: WebdriverIO.Browser, name: string) =>
-  menu(app, name)
+  group(app, name)
     .$$('[role="menuitem"], [role="menuitemcheckbox"], hr')
     .map(async (each) =>
       (await each.getTagName()) === "hr" ? "---" : each.getText(),
@@ -58,10 +59,10 @@ const filesPane = (app: WebdriverIO.Browser, side: "Left" | "Right") =>
 
 /** Files on both sides: View splits the first Files view, and File turns the choice beside it into Files. */
 async function splitFiles(app: WebdriverIO.Browser) {
-  await title(app, "View").click();
+  await app.$(trigger).click();
   await entry(app, "View", "Split view").click();
   await expect(app.$('main[aria-label="Choose a view"]')).toBeDisplayed();
-  await title(app, "File").click();
+  await app.$(trigger).click();
   await entry(app, "File", "Open…").click();
   await expect(filesPane(app, "Left")).toBeDisplayed();
   await expect(filesPane(app, "Right")).toBeDisplayed();
@@ -86,23 +87,41 @@ function onFiles(
   });
 }
 
-describe("the application menus", () => {
+describe("the Application menu", () => {
   onFiles(
     "starts a board from File as the plus button does, and File leads to the control that opens files",
     async (app) => {
+      // Files alone has no split to manage, so the header has this one menu button.
       expect(
         await app
-          .$$(`${row} button[aria-haspopup="menu"]`)
+          .$$('header button[aria-haspopup="menu"]')
+          .map((each) => each.getAttribute("aria-label")),
+      ).toEqual(["Application menu"]);
+      await expect(app.$('header [role="menu"]')).not.toExist();
+      // The tab strip is the top row, and the page starts right under it.
+      expect(
+        await inWindow<number[]>(
+          app,
+          `return ["header", "main:not([hidden])"].map((selector) => document.querySelector(selector).getBoundingClientRect().top);`,
+        ),
+      ).toEqual([0, 40]);
+
+      await app.$(trigger).click();
+      await expect(app.$(trigger)).toHaveAttribute("aria-expanded", "true");
+      expect(
+        await menu(app)
+          .$$("legend")
           .map((each) => each.getText()),
       ).toEqual(["File", "View", "Help"]);
-      await expect(app.$(`${row} [role="menu"]`)).not.toExist();
+      await heading(app).click();
+      await expect(menu(app)).not.toExist();
+      await expect(app.$(trigger)).toHaveAttribute("aria-expanded", "false");
 
-      await title(app, "File").click();
-      await expect(title(app, "File")).toHaveAttribute("aria-expanded", "true");
+      await app.$(trigger).click();
       expect(await listed(app, "File")).toEqual(["New board", "Open…"]);
       await entry(app, "File", "New board").click();
 
-      await expect(menu(app, "File")).not.toExist();
+      await expect(menu(app)).not.toExist();
       await expect(app.$("main cg-board")).toBeDisplayed();
       await expect(boardTabs(app)).toBeElementsArrayOfSize(1);
       await plusButton(app).click();
@@ -115,10 +134,10 @@ describe("the application menus", () => {
         await boardTabs(app).map((tab) => tab.getAttribute("aria-selected")),
       ).toEqual(["false", "true"]);
 
-      await title(app, "File").click();
+      await app.$(trigger).click();
       await entry(app, "File", "Open…").click();
 
-      await expect(menu(app, "File")).not.toExist();
+      await expect(menu(app)).not.toExist();
       await expect(heading(app)).toHaveText("Files");
       await expect(boardTabs(app)).toBeElementsArrayOfSize(2);
       const actions = app.$(
@@ -151,7 +170,7 @@ describe("the application menus", () => {
           "data-focused",
           "true",
         );
-        await title(app, "File").click();
+        await app.$(trigger).click();
         await entry(app, "File", "Open…").click();
 
         await expect(filesPane(app, side).$("button=Open")).toBeFocused();
@@ -183,7 +202,7 @@ describe("the application menus", () => {
           { timeoutMsg: `The window does not get ${width}px wide` },
         );
         await search.click();
-        await title(app, "File").click();
+        await app.$(trigger).click();
         await entry(app, "File", "Open…").click();
 
         await expect(open).toBeFocused();
@@ -211,7 +230,7 @@ describe("the application menus", () => {
       const right = app.$('main[aria-label="Right pane"]');
       expect(await app.$("nav").getSize("width")).toBe(208);
 
-      await title(app, "View").click();
+      await app.$(trigger).click();
       expect(await listed(app, "View")).toEqual([
         "Icon bar",
         "---",
@@ -222,7 +241,7 @@ describe("the application menus", () => {
       await expect(iconBar).toHaveAttribute("aria-checked", "true");
       await iconBar.click();
 
-      await expect(menu(app, "View")).not.toExist();
+      await expect(menu(app)).not.toExist();
       await expect(app.$("header").$("aria/Open the icon bar")).toBeDisplayed();
       expect(await app.$("nav").getSize("width")).toBe(48);
       await expect(app.$('[aria-label="Pane divider"]')).toBeDisplayed();
@@ -236,7 +255,7 @@ describe("the application menus", () => {
       await expect(left.$('section[aria-label="Database"]')).toBeDisplayed();
       await expect(right.$('section[aria-label="Database"]')).not.toExist();
 
-      await title(app, "View").click();
+      await app.$(trigger).click();
       await expect(iconBar).toHaveAttribute("aria-checked", "false");
       await iconBar.click();
 
@@ -251,9 +270,9 @@ describe("the application menus", () => {
   );
 
   onFiles(
-    "opens Help with the keyboard, shows the shortcuts and the version, and Escape returns the focus to Help",
+    "opens the menu with the keyboard, shows the shortcuts and the version from Help, and Escape returns the focus to the button",
     async (app) => {
-      const help = title(app, "Help");
+      const help = app.$(trigger);
       await app.execute("arguments[0].focus()", await help.getElement());
       nativeKey("enter");
 
@@ -268,18 +287,27 @@ describe("the application menus", () => {
       ]);
       nativeKey("escape");
       await expect(help).toHaveAttribute("aria-expanded", "false");
-      await expect(menu(app, "Help")).not.toExist();
+      await expect(menu(app)).not.toExist();
       await expect(help).toBeFocused();
 
       nativeKey("enter");
-      await expect(menu(app, "Help")).toBeFocused();
-      nativeKey("down");
-      await expect(entry(app, "Help", "Keyboard shortcuts")).toBeFocused();
+      await expect(menu(app)).toBeFocused();
+      // The arrow steps over the three headings: every stop is an entry.
+      for (const [name, stop] of [
+        ["File", "New board"],
+        ["File", "Open…"],
+        ["View", "Icon bar"],
+        ["View", "Split view"],
+        ["Help", "Keyboard shortcuts"],
+      ] as const) {
+        nativeKey("down");
+        await expect(entry(app, name, stop)).toBeFocused();
+      }
       nativeKey("enter");
 
       const reference = app.$('dialog:modal[aria-label="Keyboard shortcuts"]');
       await expect(reference).toBeDisplayed();
-      await expect(menu(app, "Help")).not.toExist();
+      await expect(menu(app)).not.toExist();
       await expect(reference.$("h2=Focused board")).toBeDisplayed();
       await expect(reference.$("dt=Open game data")).toBeDisplayed();
       await expect(reference.$("kbd=F2")).toBeDisplayed();
@@ -290,7 +318,7 @@ describe("the application menus", () => {
   );
 
   onFiles(
-    "keeps the menu row above the tabs and the tools of a board in a narrow window with many tabs",
+    "keeps the Application menu and the split control in a narrow window while many tabs scroll",
     async (app) => {
       mkdirSync(screenshots, { recursive: true });
       for (let board = 1; board <= 4; board += 1) await plusButton(app).click();
@@ -303,55 +331,57 @@ describe("the application menus", () => {
       );
 
       expect(
-        await inWindow<Record<string, number>>(
+        await inWindow<Record<string, number | boolean>>(
           app,
           `const box = (selector) => document.querySelector(selector).getBoundingClientRect();
-          const row = box(arguments[0]);
           const header = box("header");
+          const trigger = box(arguments[0]);
+          const split = box('header button[aria-label="Manage split view"]');
+          const tabs = document.querySelector("header [role=tablist]");
           return {
-            rowTop: row.top,
-            rowBottom: row.bottom,
-            rowWidth: row.width,
             headerTop: header.top,
             headerBottom: header.bottom,
+            headerWidth: header.width,
             boardToolsTop: box("main:not([hidden]) > div:has(> output)").top,
-            helpBeyondWindow: Math.max(0, box(arguments[0] + ' button[aria-label="Help"]').right - innerWidth),
+            triggerToSplit: split.left - trigger.right,
+            splitBeyondWindow: Math.max(0, split.right - innerWidth),
+            tabsScroll: tabs.scrollWidth > tabs.clientWidth,
           };`,
-          row,
+          trigger,
         ),
       ).toEqual({
-        rowTop: 0,
-        rowBottom: 24,
-        rowWidth: 720,
-        headerTop: 24,
-        headerBottom: 64,
-        boardToolsTop: 64,
-        helpBeyondWindow: 0,
+        headerTop: 0,
+        headerBottom: 40,
+        headerWidth: 720,
+        boardToolsTop: 40,
+        triggerToSplit: 4,
+        splitBeyondWindow: 0,
+        tabsScroll: true,
       });
       await expect(app.$('[aria-label="Pane divider"]')).toBeDisplayed();
       await expect(plusButton(app)).toBeDisplayed();
 
-      await title(app, "View").click();
+      await app.$(trigger).click();
       expect(await listed(app, "View")).toEqual([
         "Icon bar",
         "---",
         "Single view",
       ]);
-      // The open menu hangs over the tabs, and nothing of the header covers its entries.
+      await expect(entry(app, "Help", `Version ${version}`)).toBeDisplayed();
+      // The open menu hangs over the page inside the window, and nothing covers its six entries.
       expect(
         await inWindow<boolean[]>(
           app,
-          `return [...document.querySelectorAll(arguments[0] + ' [role="menu"] button')].map((entry) => {
+          `return [...document.querySelectorAll('header [role="menu"] button')].map((entry) => {
             const { x, y, width, height } = entry.getBoundingClientRect();
             return entry.contains(document.elementFromPoint(x + width / 2, y + height / 2));
           });`,
-          row,
         ),
-      ).toEqual([true, true]);
+      ).toEqual([true, true, true, true, true, true]);
       await app.saveScreenshot(`${screenshots}/app-menus-narrow.png`);
       await app.keys("Escape");
-      await expect(menu(app, "View")).not.toExist();
-      await expect(title(app, "View")).toBeFocused();
+      await expect(menu(app)).not.toExist();
+      await expect(app.$(trigger)).toBeFocused();
     },
   );
 });

@@ -3,6 +3,7 @@ import {
   ArrowUpDown,
   Columns2,
   type LucideIcon,
+  Menu as MenuIcon,
   MessageSquareWarning,
   MoveDiagonal,
   PanelBottomClose,
@@ -44,6 +45,7 @@ import {
   Menu,
   type MenuAction,
   type MenuEntries,
+  type MenuGroup,
   type MenuPoint,
 } from "../controls/Menu";
 import { ask } from "../ipc";
@@ -53,9 +55,7 @@ import styles from "./TopBar.module.css";
 import { useTabDrag } from "./tabDrag";
 
 const {
-  menuBar,
-  menuGroup,
-  menuTitle,
+  applicationMenu,
   shortcutsDialog,
   topBar,
   leftPart,
@@ -95,7 +95,7 @@ export type DropTarget = { beside?: TabKey; side: 0 | 1; newTab?: boolean };
 
 type ApplicationMenu = "File" | "View" | "Help";
 
-/** The commands of other controls of the frame that the application menus offer again. */
+/** The commands of other controls of the frame that the Application menu offers again. */
 type ApplicationCommands = {
   onOpenTab: () => void;
   /** Shows Files, where the player opens a file. */
@@ -105,7 +105,7 @@ type ApplicationCommands = {
   splitAction: MenuAction;
 };
 
-/** The menus above the tabs. No entry has a command of its own. */
+/** The groups of the Application menu. No entry has a command of its own. */
 export function applicationMenus({
   onOpenTab,
   onOpenFiles,
@@ -117,7 +117,7 @@ export function applicationMenus({
 }: ApplicationCommands & {
   onShowShortcuts: () => void;
   version: string | undefined;
-}): readonly { name: ApplicationMenu; entries: MenuEntries }[] {
+}): readonly { name: ApplicationMenu; entries: MenuGroup["entries"] }[] {
   return [
     {
       name: "File",
@@ -156,10 +156,8 @@ export function applicationMenus({
 
 export function ApplicationMenus(commands: ApplicationCommands) {
   const titles = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState<{
-    name: ApplicationMenu;
-    trigger: HTMLButtonElement;
-  }>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const [shortcutsShown, setShortcutsShown] = useState(false);
   const [version, setVersion] = useState<string>();
   useEffect(() => {
@@ -171,40 +169,29 @@ export function ApplicationMenus(commands: ApplicationCommands) {
     version,
   });
   return (
-    <div className={menuBar} ref={titles}>
-      {menus.map(({ name, entries }) => {
-        const open = shown?.name === name;
-        return (
-          <div className={menuGroup} key={name}>
-            <button
-              type="button"
-              className={menuTitle}
-              aria-label={name}
-              aria-haspopup="menu"
-              aria-expanded={open}
-              onClick={({ currentTarget }) =>
-                setShown(open ? undefined : { name, trigger: currentTarget })
-              }
-              onPointerMove={({ currentTarget }) => {
-                if (shown && !open) setShown({ name, trigger: currentTarget });
-              }}
-            >
-              {name}
-            </button>
-            {open && (
-              <Menu
-                name={name}
-                entries={entries}
-                placement={{ titles }}
-                onClose={(reason) => {
-                  if (reason === "dismiss") shown?.trigger.focus();
-                  setShown(undefined);
-                }}
-              />
-            )}
-          </div>
-        );
-      })}
+    <div className={applicationMenu} ref={titles}>
+      <button
+        type="button"
+        ref={trigger}
+        title="Application menu"
+        aria-label="Application menu"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <MenuIcon />
+      </button>
+      {open && (
+        <Menu
+          name="Application menu"
+          entries={menus.map(({ name, entries }) => ({ group: name, entries }))}
+          placement={{ titles }}
+          onClose={(reason) => {
+            if (reason === "dismiss") trigger.current?.focus();
+            setOpen(false);
+          }}
+        />
+      )}
       {shortcutsShown && (
         <dialog
           className={shortcutsDialog}
@@ -241,6 +228,7 @@ type Props = {
   onDropTab: (key: TabKey, event: PointerEvent) => void;
   onCancelDrag: () => void;
   onOpenTab: () => void;
+  onOpenFiles: () => void;
   onBeforeTabPress: () => void;
   onCloseWithoutSaving: (tab: number) => void;
   onKeepTab: () => void;
@@ -258,6 +246,7 @@ export function TopBar({
   onDropTab,
   onCancelDrag,
   onOpenTab,
+  onOpenFiles,
   onBeforeTabPress,
   onCloseWithoutSaving,
   onKeepTab,
@@ -586,6 +575,13 @@ export function TopBar({
           {dropTarget?.newTab && <span>Open in new tab</span>}
         </div>
       </div>
+      <ApplicationMenus
+        onOpenTab={onOpenTab}
+        onOpenFiles={onOpenFiles}
+        iconBarOpen={iconBarOpen}
+        onToggleIconBar={onToggleIconBar}
+        splitAction={splitAction}
+      />
       <div className={splitControl} ref={splitButton}>
         <button
           type="button"
