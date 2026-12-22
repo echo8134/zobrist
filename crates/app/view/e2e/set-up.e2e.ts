@@ -197,10 +197,13 @@ describe("recorded evaluation and move times in a PGN file", () => {
     evaluation: string[],
     times: string[] = [],
   ) {
+    const next = () => board().$("aria/Next move").getLocation();
+    const before = await next();
     const button = notation().$(`button=${move}`);
     await button.click();
     await expect(button).toHaveAttribute("aria-current", "true");
     await expectReadings(evaluation, times);
+    expect(await next()).toEqual(before);
     await expect(selectedTab().$("span:empty")).not.toExist();
   }
 

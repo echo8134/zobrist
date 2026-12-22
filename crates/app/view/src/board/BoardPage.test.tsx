@@ -165,6 +165,21 @@ test.each([
   expect(black).toEqual(["Black player", "Black", `${code} | ${flag}`]);
 });
 
+test("Windows shows the recorded federation codes for unsupported flag emoji", () => {
+  vi.stubGlobal("navigator", { platform: "Win32" });
+  expect(
+    playerRows({
+      tags: [
+        { name: "WhiteFed", value: "SUI" },
+        { name: "BlackFed", value: "ENG" },
+      ],
+    }),
+  ).toEqual([
+    ["Black player", "Black", "ENG"],
+    ["White player", "White", "SUI"],
+  ]);
+});
+
 test("a player row leaves out missing details and shows an unknown federation without a flag", () => {
   expect(
     playerRows({

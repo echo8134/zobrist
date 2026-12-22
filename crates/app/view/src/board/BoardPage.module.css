@@ -96,10 +96,10 @@
   padding-inline: var(--board-label-padding);
 }
 
-/* Reserve the clock column throughout a replay so Next stays under the pointer. */
+/* Leave room for the clock and the optional continuation picker throughout a replay. */
 .playerRow[data-has-moves="true"] {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 110px);
 }
 
 /* The tile controls only need space in the row when they reach the board column. */
@@ -162,7 +162,6 @@
 }
 
 .rating {
-  flex: none;
   max-width: 6ch;
   font-variant-numeric: tabular-nums;
 }
@@ -224,6 +223,11 @@
   margin: 0;
   --icon-button-width: var(--player-control-width);
   --icon-button-height: var(--player-height);
+}
+
+.playerRow[data-has-moves="true"] .navigation {
+  min-width: calc(6 * var(--icon-button-width));
+  justify-content: flex-end;
 }
 
 .choices > button {
@@ -329,8 +333,14 @@
   }
 }
 
+@container (max-width: 447px) or (max-height: 503px) {
+  .playerRow[data-has-moves="true"] .navigation {
+    --icon-button-width: var(--player-control-compact-width);
+  }
+}
+
 /* Keep the board centred between the tile buttons above and move navigation below. */
-@container (max-width: 330px) or (max-height: 385px) {
+@container (max-width: 415px) or (max-height: 471px) {
   .withPlayers {
     --control-height: var(--player-height);
   }
@@ -345,7 +355,6 @@
     height: auto;
   }
   .navigation {
-    --icon-button-width: var(--player-control-compact-width);
     grid-area: 2 / 1 / auto / -1;
     justify-self: center;
   }

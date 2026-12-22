@@ -427,7 +427,9 @@ export function BoardPage({
     const federation = recorded(`${color}Fed`);
     const elo = recorded(`${color}Elo`);
     const flag =
-      federation && Object.hasOwn(federationFlags, federation)
+      federation &&
+      !navigator.platform?.startsWith("Win") &&
+      Object.hasOwn(federationFlags, federation)
         ? federationFlags[federation]
         : undefined;
     const clock = [picture.clock, picture.previousClock].find(
