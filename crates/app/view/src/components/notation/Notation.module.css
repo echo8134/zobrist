@@ -387,17 +387,23 @@
   }
 }
 
+@container tile (max-height: 250px) {
+  .recordedValues {
+    padding-block: var(--move-gap);
+    gap: 0 var(--analysis-label-gap);
+    font-size: var(--analysis-subtitle-size);
+  }
+  .recordedValues + .notationScroller {
+    padding-block: var(--move-gap);
+  }
+}
+
 @container tile (max-height: 210px) {
   .heading {
     padding-block: var(--tab-strip-gap);
   }
   .context {
     display: none;
-  }
-  .recordedValues {
-    padding-block: var(--move-gap);
-    gap: 0 var(--analysis-label-gap);
-    font-size: var(--analysis-subtitle-size);
   }
   .notationScroller {
     padding-block: var(--move-gap);
