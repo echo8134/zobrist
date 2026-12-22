@@ -8,6 +8,12 @@ A chess database for my own games, written in Rust. A personal, for-fun project.
 
 After [Zobrist hashing](https://chessprogramming.org/Zobrist_Hashing), the trick chess programs use to give every position a number.
 
+## Try the desktop demo
+
+Run `pnpm dev:demo` from the repository root with the desktop toolchain below. The command builds and starts **Zobrist Demo** in a separate profile. On first launch it imports the six PGNs in `demo/` into its own library.
+
+Open **My games** for the annotated club game or **Opening repertoire** for the Caro-Kann Advance as White and the Alapin as Black. **Files** also lists Reference, Correspondence and Training. Run the same command again to keep working with your edits. The sample PGNs and your personal Nightly profile stay untouched.
+
 ## Personal desktop builds and test copies
 
 Run these commands from the intended checkout with the pinned Node and pnpm versions and the Rust toolchain on PATH. The builder compiles the view and the desktop executable. It prints the verified profile and the path to launch. It does not update a running installation.

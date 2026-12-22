@@ -15,7 +15,7 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt as _;
 use zobrist_app::ipc::{
     AccountConnection, CloudAccess, CloudState, DesktopRequest, Response, SessionRequest,
-    SharedGames, ZobristAccount, lock_profile,
+    SharedGames, ZobristAccount, lock_profile, prepare_demo,
 };
 
 #[tauri::command]
@@ -150,6 +150,7 @@ fn main() -> tauri::Result<ExitCode> {
         writeln!(io::stderr().lock(), "zobrist is already running.")?;
         return Ok(ExitCode::FAILURE);
     };
+    prepare_demo(&directory, std::path::Path::new("demo"))?;
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -157,11 +158,7 @@ fn main() -> tauri::Result<ExitCode> {
         .manage(ZobristAccount::from_environment())
         // Read here, before the WebView or an engine exists, so no child process can take it.
         .manage(CloudState::new(cloud_access()))
-        .setup(|app| {
-            let directory = app.path().app_local_data_dir().map_err(|e| e.to_string());
-            app.manage(SharedGames::with_history(directory));
-            Ok(())
-        })
+        .manage(SharedGames::with_history(Ok(directory)))
         .on_window_event(|window, event| {
             // Closing before startup finishes must leave the previous boards on disk,
             // including when Rust refused to read them.
