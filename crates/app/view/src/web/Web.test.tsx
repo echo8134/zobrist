@@ -11,13 +11,55 @@ test("Google sign-in is optional and its form never submits a personal code", ()
   const codeOnly = renderToStaticMarkup(
     <Login google={false} error="" signIn={vi.fn()} />,
   );
-  expect(codeOnly).toContain("Personal access code");
+  expect(codeOnly).toContain("Use an access code</button>");
   expect(codeOnly).not.toContain("/auth/google");
+  expect(codeOnly).not.toContain("Sign in with Google");
   const both = renderToStaticMarkup(<Login google error="" signIn={vi.fn()} />);
   expect(both).toMatch(
-    /<form action="\/auth\/google" method="post"><button[^>]*>Sign in with Google<\/button><\/form>/,
+    /<form action="\/auth\/google" method="post"><button type="submit"[^>]*><picture>.*<img[^>]* alt="Sign in with Google"[^>]*\/><\/picture><\/button><\/form>/,
   );
-  expect(both).toContain("Personal access code");
+  expect(both).toContain("Use an access code</button>");
+});
+
+test("the signed-out card names Zobrist and asks for a code only on request", () => {
+  for (const google of [false, true]) {
+    const card = renderToStaticMarkup(
+      <Login google={google} error="" signIn={vi.fn()} />,
+    );
+    expect(card).toContain('<h1 class="brand">Zobrist</h1>');
+    expect(card).not.toContain("<input");
+    expect(card).not.toContain("Personal access code");
+    expect(card.match(/<button/g)).toHaveLength(google ? 2 : 1);
+  }
+});
+
+test("the revealed code field is masked, labelled and submitted with Sign in", () => {
+  const page = renderToStaticMarkup(
+    <Login google recovery="code" error="" signIn={vi.fn()} />,
+  );
+  expect(page).toMatch(
+    /<label>Personal access code<input[^>]*type="password"[^>]*\/><\/label>/,
+  );
+  expect(page).toMatch(/<button[^>]*type="submit"[^>]*>Sign in<\/button>/);
+  expect(page).toContain("Enter the access code for the same account.");
+  expect(page).not.toContain("/auth/google");
+  expect(page).not.toContain("Use an access code");
+});
+
+test("no sign-in card links elsewhere, shows a chess piece or loads a remote image", () => {
+  for (const card of [
+    <Login key="code only" google={false} error="" signIn={vi.fn()} />,
+    <Login key="both" google error="" signIn={vi.fn()} />,
+    <Login key="google" google recovery="google" error="" signIn={vi.fn()} />,
+    <Login key="code" google recovery="code" error="" signIn={vi.fn()} />,
+    <Login key="resume" google resume error="" signIn={vi.fn()} />,
+  ]) {
+    const page = renderToStaticMarkup(card);
+    expect(page).toContain('<h1 class="brand">Zobrist</h1>');
+    expect(page).not.toContain("<a ");
+    expect(page).not.toContain("/pieces/");
+    expect(page).not.toMatch(/(src|srcSet)="(https?:|\/\/|data:)/i);
+  }
 });
 
 test("after expiry, signing in again keeps the tab with unsaved edits open", () => {
