@@ -34,6 +34,7 @@ const {
   moves,
   actions,
   step,
+  insert,
   open,
   notice,
 } = styles;
@@ -44,6 +45,7 @@ export function GamePreview({
   children,
   game,
   onOpen,
+  onInsert,
   onClose,
 }: {
   children: ReactNode;
@@ -56,6 +58,8 @@ export function GamePreview({
       }
     | undefined;
   onOpen: (ply: number, fen: string) => void;
+  /** Copies these SAN moves, played from the initial ply. Resolves to a message when nothing was added. */
+  onInsert?: ((moves: string[]) => Promise<string | undefined>) | undefined;
   onClose: () => void;
 }) {
   const Board = use(PreviewBoard);
@@ -80,6 +84,8 @@ export function GamePreview({
   const preview = typeof answer === "string" ? undefined : answer;
   const frame = preview?.frames[ply];
   const last = (preview?.frames.length ?? 1) - 1;
+  const [inserting, setInserting] = useState(false);
+  const [outcome, report] = useState<{ frame: object; text: string }>();
 
   useEffect(() => {
     if (path === undefined || number === undefined) {
@@ -132,6 +138,18 @@ export function GamePreview({
     )
       selected.current?.focus({ preventScroll: true });
     move(target);
+  }
+
+  async function insertMoves({ frames }: Preview, shown: object) {
+    if (!onInsert) return;
+    setInserting(true);
+    // A label is the move number, a space and the SAN.
+    const line = frames
+      .slice(initialPly + 1, ply + 1)
+      .map(({ label }) => label.slice(label.indexOf(" ") + 1));
+    const text = await onInsert(line).catch(errorText);
+    setInserting(false);
+    report(text === undefined ? undefined : { frame: shown, text });
   }
 
   function navigate(event: KeyboardEvent<HTMLFieldSetElement>) {
@@ -321,6 +339,11 @@ export function GamePreview({
                       the game to continue.
                     </p>
                   )}
+                  {outcome?.frame === frame && (
+                    <p role="status" className={notice}>
+                      {outcome.text}
+                    </p>
+                  )}
                   <footer className={actions}>
                     <IconButton
                       name="Start position (Home)"
@@ -349,6 +372,16 @@ export function GamePreview({
                       disabled={ply === last}
                       onClick={() => navigateTo(last)}
                     />
+                    {onInsert && (
+                      <button
+                        type="button"
+                        className={insert}
+                        disabled={ply <= initialPly || inserting}
+                        onClick={() => void insertMoves(preview, frame)}
+                      >
+                        Insert
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={open}

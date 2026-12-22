@@ -153,7 +153,8 @@ impl Program {
             .stderr(Stdio::null())
             .spawn()?;
         let (Some(output), Some(mut input)) = (child.stdout.take(), child.stdin.take()) else {
-            reap(&mut child);
+            drop(child.kill());
+            drop(child.wait());
             return Err(io::Error::other("Could not open the engine pipes."));
         };
         let (events, receive) = mpsc::sync_channel(16);
@@ -192,12 +193,27 @@ impl Program {
             write,
         })
     }
+
+    fn stop(&mut self, limit: Duration) {
+        drop(self.write.send("quit".to_owned()));
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            // An engine blocked on a full output pipe cannot read `quit`.
+            drop(self.receive.recv_timeout(Duration::from_millis(5)));
+        }
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
 }
 
 impl Drop for Program {
     fn drop(&mut self) {
-        drop(self.write.send("quit".to_owned()));
-        reap(&mut self.child);
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            self.stop(Duration::from_millis(150));
+        }
     }
 }
 
@@ -331,15 +347,17 @@ impl Engine {
         line_count: LineCount,
         values: BTreeMap<String, String>,
     ) -> io::Result<Self> {
-        let program = Program::launch(path)?;
+        let mut program = Program::launch(path)?;
         let events = program.events.clone();
         let analysis = Arc::new(Mutex::new(Analysis::new(
             path, revision, position, line_count,
         )));
         let shared = Arc::clone(&analysis);
         let worker = thread::spawn(move || {
-            if let Err(message) = run(&shared, &program.receive, &program.write, &values) {
-                lock(&shared).report = Err(message.to_owned());
+            match run(&shared, &program.receive, &program.write, &values) {
+                // A stopped engine can be briefly busy. A failed one keeps the short limit.
+                Ok(()) => program.stop(Duration::from_secs(1)),
+                Err(message) => lock(&shared).report = Err(message.to_owned()),
             }
         });
         Ok(Self {
@@ -400,18 +418,6 @@ impl Drop for Engine {
 
 fn lock(analysis: &Mutex<Analysis>) -> MutexGuard<'_, Analysis> {
     analysis.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn reap(child: &mut Child) {
-    let deadline = Instant::now() + Duration::from_millis(150);
-    while Instant::now() < deadline {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    drop(child.kill());
-    drop(child.wait());
 }
 
 #[derive(Clone, Copy)]

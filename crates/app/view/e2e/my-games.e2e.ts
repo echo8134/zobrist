@@ -47,7 +47,10 @@ const fileRow = (app: WebdriverIO.Browser, path: string) =>
 
 async function manage(app: WebdriverIO.Browser, path: string) {
   await allCollections(app);
-  await fileRow(app, path).$('button[aria-haspopup="menu"]').click();
+  const button = fileRow(app, path).$('button[aria-haspopup="menu"]');
+  // Files disables this button while it saves a change or rereads its lists.
+  await expect(button).toBeEnabled();
+  await button.click();
   return app.$('[role="menu"][aria-label="Manage collection"]');
 }
 

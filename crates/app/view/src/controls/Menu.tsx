@@ -1,5 +1,5 @@
 import { Check, ChevronRight, type LucideIcon } from "lucide-react";
-import { type RefObject, useLayoutEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import styles from "./Menu.module.css";
 
@@ -18,6 +18,8 @@ export type MenuAction = {
 type MenuLeaf = MenuAction | { separator: string };
 type Submenu = { name: string; entries: readonly MenuLeaf[] };
 export type MenuEntries = readonly (MenuLeaf | Submenu)[];
+/** Entries of the menu itself under a heading. The heading is no command. */
+export type MenuGroup = { group: string; entries: readonly MenuLeaf[] };
 
 export type MenuPoint = { x: number; y: number };
 
@@ -42,7 +44,7 @@ export function Menu({
   onClose,
 }: {
   name: string;
-  entries: MenuEntries;
+  entries: readonly (MenuEntries[number] | MenuGroup)[];
   placement: Placement;
   onClose: (reason: "dismiss" | "outside") => void;
 }) {
@@ -51,6 +53,7 @@ export function Menu({
   const point = "point" in placement ? placement.point : undefined;
   const submenu = entries.find(
     (entry): entry is Submenu =>
+      "name" in entry &&
       "entries" in entry &&
       "submenu" in placement &&
       entry.name === placement.submenu,
@@ -189,7 +192,7 @@ export function Menu({
 
   function list(
     label: string,
-    items: MenuEntries,
+    items: typeof entries,
     ref: RefObject<HTMLDivElement | null>,
   ) {
     return (
@@ -204,8 +207,15 @@ export function Menu({
         tabIndex={-1}
         className={point ? `${menuList} ${atPoint}` : menuList}
       >
-        {items.map((entry) => {
+        {items.map(function row(entry): ReactNode {
           if ("separator" in entry) return <hr key={entry.separator} />;
+          if ("group" in entry)
+            return (
+              <fieldset key={entry.group}>
+                <legend>{entry.group}</legend>
+                {entry.entries.map(row)}
+              </fieldset>
+            );
           if ("entries" in entry) {
             const open = () => {
               if ("onSubmenu" in placement && submenu !== entry)

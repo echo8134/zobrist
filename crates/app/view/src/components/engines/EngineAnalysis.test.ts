@@ -214,6 +214,35 @@ test("the public catalog shows build choices and only one action for each review
   expect(update).toContain("Update all");
 });
 
+test("Engines starts with the heading of its first section, with no toolbar above it, and keeps Add engine under Local engines", () => {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [],
+    offers: [
+      {
+        engine: "Stockfish",
+        name: "Stockfish",
+        version: "19",
+        platform: "Windows x64",
+        source: "https://example.test/19",
+        builds: [{ variant: "Universal", bytes: 81431614 }],
+        installed: null,
+      },
+    ],
+    error: "",
+  });
+  const page = renderToStaticMarkup(createElement(EnginesPage));
+  expect(page).toMatch(
+    /^<section[^>]* aria-label="Engines"><section aria-label="Public engines"><div[^>]*><h2>/,
+  );
+  expect(page).not.toContain('role="toolbar"');
+  const local = page.slice(
+    page.indexOf("Local engines"),
+    page.indexOf("Cloud engines"),
+  );
+  expect(local).toContain("Add engine…");
+  expect(ask).not.toHaveBeenCalled();
+});
+
 test("a card shows an Elo rating only for the exact release that a rating list tested", () => {
   const offer = (
     engine: EngineOffer["engine"],
@@ -281,7 +310,7 @@ test("Lichess stays free when set as the default engine", () => {
   expect(page).not.toContain("Make default");
 });
 
-test("the browser offers compatible extra engines and shares their download state", () => {
+test("the extra engines sit in a collapsed list below the featured cards and share their download state", () => {
   const reckless: EngineOffer = {
     engine: "Reckless",
     name: "Reckless",
@@ -301,35 +330,77 @@ test("the browser offers compatible extra engines and shares their download stat
     });
     return renderToStaticMarkup(createElement(EnginesPage));
   };
+  const catalogMarkup = (page: string) => {
+    const name = page.indexOf("Browse more engines…");
+    const label = page.indexOf('aria-label="More engines"');
+    const local = page.indexOf("Local engines");
+    expect(name).toBeGreaterThan(0);
+    expect(name).toBeLessThan(label);
+    expect(label).toBeLessThan(local);
+    return {
+      trigger: page.slice(
+        page.lastIndexOf("<button", name),
+        page.indexOf("</button>", name),
+      ),
+      list: page.slice(page.lastIndexOf("<", label), local),
+    };
+  };
   expect(render({ ...reckless, builds: [] })).not.toContain(
     "Browse more engines…",
   );
   const page = render(reckless);
-  expect(page).toContain("Browse more engines…");
-  expect(page.indexOf("Browse more engines…")).toBeLessThan(
-    page.indexOf("Local engines"),
-  );
   expect(page).not.toContain("<article");
   expect(page).not.toContain("Lc0");
-  expect(page).toContain('aria-label="More engines"');
-  expect(page).toContain("0.9.0");
-  expect(page).toContain("65 MB");
-  expect(page).toContain('aria-label="Install Reckless"');
-  const pending = render(reckless, {
-    pending: { type: "Download", engine: "Reckless", variant: "Cpu" },
+  const { trigger, list } = catalogMarkup(page);
+  expect(trigger).toContain('aria-expanded="false"');
+  expect(trigger).not.toContain("aria-haspopup");
+  expect(trigger).not.toContain("Downloading");
+  const controlled = /aria-controls="([^"]+)"/.exec(trigger)?.[1];
+  expect(controlled).toBeTruthy();
+  const container = list.slice(0, list.indexOf(">"));
+  expect(container.startsWith("<section ")).toBe(true);
+  expect(container).toContain(`id="${controlled}"`);
+  expect(container).toContain('hidden=""');
+  expect(list).toContain("0.9.0");
+  expect(list).toContain("65 MB");
+  expect(list).toContain('aria-label="Install Reckless"');
+  const featured = (engine: "Stockfish" | "Lc0"): EngineOffer => ({
+    ...reckless,
+    engine,
+    name: engine,
   });
-  expect(pending).toContain("Cancel download");
-  expect(pending).not.toContain('aria-label="Install Reckless"');
-  const failed = render(reckless, {
-    error: "Download failed.",
-    retry: "Reckless",
+  const together = render(reckless, {
+    offers: [featured("Stockfish"), featured("Lc0"), reckless],
   });
-  const browser = failed.slice(
-    failed.indexOf('aria-label="More engines"'),
-    failed.indexOf("</dialog>"),
+  expect(together.match(/<article/g)).toHaveLength(2);
+  expect(together.lastIndexOf("</article>")).toBeLessThan(
+    together.indexOf("Browse more engines…"),
   );
-  expect(browser).toContain("Download failed.");
-  expect(browser).toContain('aria-label="Retry Reckless"');
+  expect(catalogMarkup(together).list).toContain(
+    'aria-label="Install Reckless"',
+  );
+  expect(catalogMarkup(together).list).not.toContain(
+    'aria-label="Install Stockfish"',
+  );
+  const pending = catalogMarkup(
+    render(reckless, {
+      pending: { type: "Download", engine: "Reckless", variant: "Cpu" },
+    }),
+  );
+  expect(pending.trigger).toContain('aria-expanded="false"');
+  expect(pending.trigger).toContain("Downloading Reckless…");
+  expect(pending.list).toContain('hidden=""');
+  expect(pending.list).toContain('<progress aria-label="Download"');
+  expect(pending.list).toContain("Cancel download");
+  expect(pending.list).not.toContain('aria-label="Install Reckless"');
+  const failed = catalogMarkup(
+    render(reckless, {
+      error: "Download failed.",
+      retry: "Reckless",
+    }),
+  );
+  expect(failed.list).toContain("Download failed.");
+  expect(failed.list).toContain('aria-label="Retry Reckless"');
   const installed = {
     path: "/programs/reckless",
     variant: "Cpu",

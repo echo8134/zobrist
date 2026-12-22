@@ -18,7 +18,9 @@ import {
 } from "lucide-react";
 import {
   type KeyboardEvent,
+  type SyntheticEvent,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -63,6 +65,7 @@ const {
   evidence,
   about,
   browse,
+  moreEngines,
   extra,
   heading,
   platform,
@@ -704,14 +707,27 @@ function CatalogEntry({
 }
 
 function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const close = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const lastUsed = useRef<Element>(undefined);
+  const listId = useId();
   useEffect(() => {
-    // Installing or cancelling can remove the focused button before Escape reaches the dialog.
-    const browser = dialog.current;
-    if (browser?.open && !browser.contains(document.activeElement))
-      close.current?.focus();
+    // WebKit can leave focus on the body when Install or Cancel disappears, losing Escape.
+    if (!lastUsed.current || lastUsed.current.isConnected) return;
+    lastUsed.current = undefined;
+    if (document.activeElement === document.body) list.current?.focus();
   });
+  const remember = ({ target }: SyntheticEvent) => {
+    if (target instanceof Element) lastUsed.current = target;
+  };
+  const collapseOnEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (!expanded || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    trigger.current?.focus();
+    setExpanded(false);
+  };
   const { offers, pending } = state;
   if (!offers?.length) return null;
   const more = offers.filter(
@@ -748,39 +764,36 @@ function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
       {more.length > 0 && (
         <>
           <button
+            ref={trigger}
             type="button"
             className={browse}
-            aria-haspopup="dialog"
+            aria-expanded={expanded}
+            aria-controls={listId}
+            onKeyDown={collapseOnEscape}
             onClick={(event) => {
               event.currentTarget.focus();
-              dialog.current?.showModal();
+              setExpanded(!expanded);
             }}
           >
+            <ChevronDown aria-hidden="true" />
             Browse more engines…
-            {downloading && <span>Downloading {downloading.name}…</span>}
+            {!expanded && downloading && (
+              <span>Downloading {downloading.name}…</span>
+            )}
           </button>
-          <dialog
-            ref={dialog}
-            className={confirmation}
-            data-block-file-drop
-            onKeyDown={cancelOnEscape}
+          <section
+            ref={list}
+            id={listId}
+            className={moreEngines}
             aria-label="More engines"
+            tabIndex={-1}
+            hidden={!expanded}
+            onKeyDown={collapseOnEscape}
+            onFocus={remember}
+            onClickCapture={remember}
           >
-            <div className={heading}>
-              <h2>More engines</h2>
-              <span className={platform}>{more[0]?.platform}</span>
-              <button
-                ref={close}
-                type="button"
-                className={gear}
-                aria-label="Close"
-                onClick={() => dialog.current?.close()}
-              >
-                <X aria-hidden="true" />
-              </button>
-            </div>
             {more.map(entry)}
-          </dialog>
+          </section>
         </>
       )}
     </section>
