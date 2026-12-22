@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { takeLichessTurn } from "../../component";
 import type { CloudAnswer } from "../../generated/CloudAnswer";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import { ask } from "../../ipc";
@@ -167,24 +168,28 @@ export function lookupPosition(
             { once: true },
           );
         });
-      if (signal.aborted) return;
-      let result: CloudAnswer;
-      try {
-        const { answer } = await ask({
-          type: "LookupCloud",
-          game,
-          revision,
-          provider,
-        });
-        result = answer;
-      } catch {
-        result = {
-          type: "Refused",
-          reason: `${cloudEngines[provider].service} is unavailable. Try again later.`,
-        };
-      }
-      lane.next = performance.now() + 2050;
-      if (!signal.aborted) show(result);
+      const lookup = async () => {
+        if (signal.aborted) return;
+        let result: CloudAnswer;
+        try {
+          const { answer } = await ask({
+            type: "LookupCloud",
+            game,
+            revision,
+            provider,
+          });
+          result = answer;
+        } catch {
+          result = {
+            type: "Refused",
+            reason: `${cloudEngines[provider].service} is unavailable. Try again later.`,
+          };
+        }
+        lane.next = performance.now() + 2050;
+        if (!signal.aborted) show(result);
+      };
+      // Take the turn after the delay, which would otherwise hold up explorer lookups.
+      await (provider === "Lichess" ? takeLichessTurn(lookup) : lookup());
     });
   }, 400);
   return () => {
