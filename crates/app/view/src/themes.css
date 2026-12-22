@@ -1,0 +1,124 @@
+/* The colour themes of the desktop window. The desktop entry sets data-theme on the document, and
+   a preview in Settings sets it on itself to show a theme inside another. Dark is design.css
+   itself. The other themes replace every colour of the window except the board, the pieces and the
+   player stones, which keep their own. `:root` makes a theme win over design.css in any order. */
+span[data-theme="dark"] {
+  --text-color: #edf1f4;
+  --background-color: #1e2225;
+  --analysis-accent: #79d7c1;
+  --top-bar-background-color: #14181b;
+}
+
+:root[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+  --popover-shadow: 0 8px 26px rgb(28 39 46 / 18%);
+  --text-color: #1b2226;
+  --background-color: #ffffff;
+  --analysis-accent: #0b7461;
+  --analysis-tint: #dcefea;
+  --analysis-muted: #55636b;
+  --analysis-line: #d3dade;
+  --top-bar-background-color: #eef1f3;
+  --top-bar-line-color: #d3dade;
+  --icon-button-color: #46545b;
+  --dim-icon-button-color: #9aa6ac;
+  --tab-color: #4a575e;
+  --current-tab-background-color: #ffffff;
+  --current-tab-line-color: #c2ccd1;
+  --tab-pair-background-color: #e6eaed;
+  --current-tab-pair-background-color: #f8fafb;
+  --current-tab-half-background-color: #dcefea;
+  --close-button-color: #56646b;
+  --entry-color: #46545b;
+  --current-entry-background-color: #e1ebe8;
+  --move-number-color: #5f6d74;
+  --current-move-color: #ffffff;
+  --variation-color: #3c4a51;
+  --comment-color: #2f6f5c;
+  --field-line-color: #b9c4ca;
+  --button-line-color: #c3ccd1;
+  --button-background-color: #f6f8f9;
+  --refusal-color: #b3261e;
+  --list-line-color: #dde3e6;
+  --tile-ground-color: #dfe4e7;
+  --tile-close-color: #5f6d74;
+  --tile-scrollbar-color: #b9c4ca;
+  --tile-gap-knob-color: #a9b5bb;
+}
+
+:root[data-theme="midnight"],
+[data-theme="midnight"] {
+  color-scheme: dark;
+  --popover-shadow: 0 8px 26px rgb(0 0 0 / 45%);
+  --text-color: #e6ebf5;
+  --background-color: #121a2b;
+  --analysis-accent: #8cb4ff;
+  --analysis-tint: #1f2f52;
+  --analysis-muted: #a3afc6;
+  --analysis-line: #2a3754;
+  --top-bar-background-color: #0b1120;
+  --top-bar-line-color: #26324d;
+  --icon-button-color: #b3bfd6;
+  --dim-icon-button-color: #5e6a84;
+  --tab-color: #b8c3d9;
+  --current-tab-background-color: #18223a;
+  --current-tab-line-color: #3a4a6d;
+  --tab-pair-background-color: #111a2e;
+  --current-tab-pair-background-color: #212d4a;
+  --current-tab-half-background-color: #22335a;
+  --close-button-color: #aab6cd;
+  --entry-color: #a9b5cc;
+  --current-entry-background-color: #1f2b47;
+  --move-number-color: #95a2bb;
+  --current-move-color: #0b1120;
+  --variation-color: #c0cae0;
+  --comment-color: #a9c4ef;
+  --field-line-color: #33415f;
+  --button-line-color: #33405e;
+  --button-background-color: #18223a;
+  --refusal-color: #ff9d94;
+  --list-line-color: #26324d;
+  --tile-ground-color: #090e1a;
+  --tile-close-color: #98a5bd;
+  --tile-scrollbar-color: #36446a;
+  --tile-gap-knob-color: #3f4d70;
+}
+
+:root[data-theme="sepia"],
+[data-theme="sepia"] {
+  color-scheme: light;
+  --popover-shadow: 0 8px 26px rgb(58 40 20 / 18%);
+  --text-color: #2d241b;
+  --background-color: #f7f1e6;
+  --analysis-accent: #8a4b14;
+  --analysis-tint: #efdcc2;
+  --analysis-muted: #6b5a48;
+  --analysis-line: #ddd0bb;
+  --top-bar-background-color: #ede4d4;
+  --top-bar-line-color: #d8c9b0;
+  --icon-button-color: #5b4b3b;
+  --dim-icon-button-color: #ab9c88;
+  --tab-color: #5e4e3e;
+  --current-tab-background-color: #fbf7ef;
+  --current-tab-line-color: #cdbb9f;
+  --tab-pair-background-color: #e6dcc9;
+  --current-tab-pair-background-color: #f5eee1;
+  --current-tab-half-background-color: #efdcc2;
+  --close-button-color: #6b5a48;
+  --entry-color: #5b4b3b;
+  --current-entry-background-color: #eadbc4;
+  --move-number-color: #6f5e4c;
+  --current-move-color: #ffffff;
+  --variation-color: #4a3c2f;
+  --comment-color: #6b4a1f;
+  --field-line-color: #c9b89c;
+  --button-line-color: #d1c1a6;
+  --button-background-color: #f3ecdf;
+  --refusal-color: #a52a1c;
+  --list-line-color: #e3d7c3;
+  --tile-ground-color: #e2d6c1;
+  --tile-close-color: #6b5a48;
+  --tile-scrollbar-color: #c9b89c;
+  --tile-gap-knob-color: #b9a685;
+}
