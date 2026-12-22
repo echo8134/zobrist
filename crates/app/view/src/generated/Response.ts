@@ -270,7 +270,11 @@ answer: OpenGameLinkAnswer, } | { "type": "OpenDatabaseGame",
 /**
  * Opening a native game never attaches a PGN save target.
  */
-answer: OpenGameAnswer, } | { "type": "SearchDatabasePosition", 
+answer: OpenGameAnswer, } | { "type": "AddDatabaseVariation", 
+/**
+ * Whether the notation changed.
+ */
+answer: VariationAnswer, } | { "type": "SearchDatabasePosition", 
 /**
  * Matches in the selected collection.
  */

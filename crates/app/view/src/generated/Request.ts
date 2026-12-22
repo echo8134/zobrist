@@ -5,6 +5,7 @@ import type { DatabaseComparisonQuery } from "./DatabaseComparisonQuery";
 import type { DatabaseGameTarget } from "./DatabaseGameTarget";
 import type { DatabaseLineQuery } from "./DatabaseLineQuery";
 import type { DatabasePositionQuery } from "./DatabasePositionQuery";
+import type { DatabaseVariation } from "./DatabaseVariation";
 import type { EditableTag } from "./EditableTag";
 import type { GameResult } from "./GameResult";
 import type { ListedPgnGame } from "./ListedPgnGame";
@@ -39,7 +40,7 @@ text: string, } | { "type": "OpenGameLink",
 /**
  * The link entered by the player.
  */
-link: string, } | { "type": "OpenDatabaseGame" } & DatabaseGameTarget | { "type": "SearchDatabasePosition" } & DatabasePositionQuery | { "type": "CompareDatabasePosition" } & DatabaseComparisonQuery | { "type": "CheckDatabaseLine" } & DatabaseLineQuery | { "type": "LookupCloud" } & CloudLookup | { "type": "AddCloudVariation" } & CloudVariation | { "type": "LookupTablebase", 
+link: string, } | { "type": "OpenDatabaseGame" } & DatabaseGameTarget | { "type": "AddDatabaseVariation" } & DatabaseVariation | { "type": "SearchDatabasePosition" } & DatabasePositionQuery | { "type": "CompareDatabasePosition" } & DatabaseComparisonQuery | { "type": "CheckDatabaseLine" } & DatabaseLineQuery | { "type": "LookupCloud" } & CloudLookup | { "type": "AddCloudVariation" } & CloudVariation | { "type": "LookupTablebase", 
 /**
  * The open game on the board.
  */

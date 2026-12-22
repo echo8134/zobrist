@@ -187,6 +187,20 @@
   background: color-mix(in srgb, var(--analysis-accent) 80%, var(--text-color));
 }
 
+.insert {
+  composes: actionButton from global;
+}
+
+.insert:disabled {
+  color: var(--dim-icon-button-color);
+  cursor: default;
+}
+
+/* The breakpoints below fit the row without Insert, so a narrow row wraps before it overflows. */
+.actions:has(.insert) {
+  flex-wrap: wrap;
+}
+
 @container preview (height < 340px) or ((height < 440px) and (width >= 375px)) {
   .content {
     grid-template-columns: minmax(0, 1fr) min(32%, var(--collection-width));
@@ -218,7 +232,8 @@
     --icon-button-height: 24px;
     gap: var(--move-gap);
   }
-  .panel .open {
+  .panel .open,
+  .panel .insert {
     height: var(--icon-button-height);
     padding: 0 var(--tab-strip-gap);
     gap: var(--move-gap);
@@ -247,7 +262,7 @@
 }
 @container preview (width < 187px) or (height < 130px) {
   .actions > button:first-child,
-  .actions > button:nth-last-child(2) {
+  .actions > button:nth-child(5) {
     display: none;
   }
   .open svg {
@@ -265,7 +280,8 @@
     justify-content: space-evenly;
   }
   .heading > div,
-  .step {
+  .step,
+  .actions > .insert {
     display: none;
   }
   .actions {

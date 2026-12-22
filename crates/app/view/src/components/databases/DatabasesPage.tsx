@@ -1,6 +1,12 @@
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { FileOptions, Notices, PageApp } from "../../component";
+import type {
+  BoardPlace,
+  FileOptions,
+  Game,
+  Notices,
+  PageApp,
+} from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionTag } from "../../generated/CollectionTag";
@@ -11,6 +17,7 @@ import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { DatabaseMember } from "../../generated/DatabaseMember";
 import type { DatabasePositionGame } from "../../generated/DatabasePositionGame";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
+import type { DatabaseVariation } from "../../generated/DatabaseVariation";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
 import type { GameOrigin } from "../../generated/GameOrigin";
 import type { TagEdit } from "../../generated/TagEdit";
@@ -305,6 +312,23 @@ export async function openPositionGame(
       },
     },
   };
+}
+
+export async function addDatabaseVariation(
+  line: DatabaseVariation,
+  board: BoardPlace,
+  draw: Game["draw"],
+) {
+  const { answer } = await ask({ type: "AddDatabaseVariation", ...line });
+  switch (answer.type) {
+    case "Added":
+      draw(answer.picture, board);
+      return;
+    case "Present":
+      return "Already in notation.";
+    case "Refused":
+      return "Variation no longer available.";
+  }
 }
 
 export async function openDatabaseGame(
