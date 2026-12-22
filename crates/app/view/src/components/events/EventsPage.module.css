@@ -15,7 +15,6 @@
   cursor: pointer;
 }
 .toolbar,
-.brand,
 .scope,
 .searchField,
 .tournaments,
@@ -34,25 +33,18 @@
   align-items: center;
   gap: var(--analysis-label-gap);
 }
-.toolbar,
 .footer,
 .tournaments {
   border-bottom: 1px solid var(--analysis-line);
   background: var(--top-bar-background-color);
 }
+/* The row follows the Files toolbar. */
 .toolbar {
-  padding: 14px 20px;
-  gap: 4px;
+  min-height: var(--page-row-height);
+  padding: var(--page-row-padding) var(--page-row-inset);
+  border-bottom: 1px solid var(--list-line-color);
+  gap: 2px;
 }
-.brand {
-  margin-right: 12px;
-  padding-right: 16px;
-  border-right: 1px solid var(--analysis-line);
-  line-height: 1;
-  font-size: 16px;
-  letter-spacing: -0.03em;
-}
-.brand svg,
 .book,
 .tools button:hover,
 .controls button:hover,
@@ -60,7 +52,6 @@
 .pager button:enabled:hover {
   color: var(--analysis-accent);
 }
-.brand svg,
 .searchField svg,
 .eventLink svg,
 .book svg {
@@ -83,11 +74,12 @@
   color: inherit;
 }
 .scope {
-  height: 32px;
+  height: 26px;
   border: 1px solid transparent;
   border-radius: var(--button-corner-radius);
   font-weight: var(--analysis-main-weight);
-  padding: 0 12px;
+  /* With its line, the name starts where the name of a Files control does. */
+  padding: 0 calc(var(--page-row-control-inset) - 1px);
   gap: 6px;
 }
 .scope[aria-label="Live"]::before {
@@ -105,7 +97,7 @@
 }
 .searchField {
   width: min(38%, 290px);
-  height: 36px;
+  height: 26px;
   margin-left: auto;
   padding: var(--field-padding);
   border: 1px solid var(--analysis-line);
@@ -373,19 +365,11 @@
 @container page (width < 660px) {
   .toolbar {
     flex-wrap: wrap;
-    padding: 12px 14px;
-    row-gap: 12px;
   }
-  .brand {
-    margin-right: auto;
-    border: 0;
-    padding: 0;
-  }
-  .scope {
-    padding: 0 8px;
-  }
+  /* The search stays beside Live and Past week while it has room, and takes a row of its own below that. */
   .searchField {
-    width: 100%;
+    flex: 1 1 120px;
+    width: auto;
   }
   .tournaments,
   .eventHeader h2 {

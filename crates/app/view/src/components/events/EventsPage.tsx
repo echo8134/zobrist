@@ -1,6 +1,5 @@
 import {
   BookOpen,
-  Calendar,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -40,7 +39,6 @@ import { SaveGames, type SaveTarget } from "./SaveGames";
 const {
   page,
   toolbar,
-  brand,
   scope,
   searchField,
   tournaments,
@@ -374,9 +372,6 @@ export function EventsPage({
   return (
     <div className={page}>
       <div className={toolbar}>
-        <strong className={brand} aria-hidden="true">
-          <Calendar /> Events
-        </strong>
         {(["Live", "Past week"] as const).map((label) => (
           <button
             type="button"

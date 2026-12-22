@@ -108,6 +108,53 @@ async function drag(
   await app.pause(200);
 }
 
+/** The first row of each page: the Files toolbar, the page's own row of commands or heading, or its title. */
+const firstRows = {
+  Files: '[role="toolbar"][aria-label="Files"]',
+  "My games": '[role="toolbar"][aria-label="My games"]',
+  "Opening repertoire": "h1",
+  Tactics: "h1",
+  Events: ':has(> [aria-label="Live"])',
+  Engines: ":has(> h2)",
+};
+
+/** Where the first row of a page stands in it, and whether the page scrolls sideways. */
+async function firstRow(app: App, page: Target, name: keyof typeof firstRows) {
+  const element = await page.getElement();
+  await app.waitUntil(
+    () =>
+      app.execute<boolean, [WebdriverIO.Element, string]>(
+        "return !!arguments[0].querySelector(arguments[1]);",
+        element,
+        firstRows[name],
+      ),
+    { timeoutMsg: `Expected the first row of ${name}` },
+  );
+  const row: unknown = await app.execute(
+    `
+    const [page, selector] = arguments;
+    const area = page.getBoundingClientRect();
+    const row = page.querySelector(selector).getBoundingClientRect();
+    return {
+      top: Math.round(row.top - area.top),
+      left: Math.round(row.left - area.left),
+      height: Math.round(row.height),
+      spansPage: Math.abs(row.width - page.clientWidth) < 1,
+      scrollsSideways: page.scrollWidth > page.clientWidth,
+    };
+  `,
+    element,
+    firstRows[name],
+  );
+  return row as {
+    top: number;
+    left: number;
+    height: number;
+    spansPage: boolean;
+    scrollsSideways: boolean;
+  };
+}
+
 async function resize(app: App, width: number) {
   await app.setWindowSize(width, 800);
   await app.waitUntil(
@@ -778,6 +825,144 @@ describe("split tabs and the sidebar preview", function () {
       await expect(divider(app)).not.toExist();
       await expectStrip(app, ["Files", "Engines", "Events"]);
       await expect(heading(app)).toHaveText("Events");
+    });
+  });
+
+  it("starts every page with a row where the Files toolbar stands, at full width and in a narrow split", async () => {
+    await withDesktopApp(work, async (app) => {
+      await resize(app, 1280);
+      const shown = () => app.$("main:not([hidden])");
+      const atFilesToolbar = {
+        top: 0,
+        left: 0,
+        height: 34,
+        spansPage: true,
+        scrollsSideways: false,
+      };
+      expect(await firstRow(app, shown(), "Files")).toEqual(atFilesToolbar);
+      for (const name of [
+        "Opening repertoire",
+        "Tactics",
+        "Events",
+        "Engines",
+        "My games",
+      ] as const) {
+        await entry(app, name).click();
+        await expect(heading(app)).toHaveText(name);
+        // Local engines stands first until the catalog has arrived.
+        if (name === "Engines")
+          await expect(
+            shown().$('section[aria-label="Public engines"]'),
+          ).toBeDisplayed();
+        expect(await firstRow(app, shown(), name)).toEqual(atFilesToolbar);
+        if (name === "Opening repertoire")
+          await expect(
+            shown().$("p*=choose White repertoire or Black repertoire"),
+          ).toBeDisplayed();
+        if (name === "Tactics")
+          await expect(shown().$("p=Coming soon")).toBeDisplayed();
+      }
+
+      const openAndDismissImport = async (page: Target) => {
+        const importGames = page.$("button=Import");
+        await importGames.click();
+        const menu = page.$('[role="menu"][aria-label="Import"]');
+        await expect(
+          menu.$('[role="menuitem"][aria-label="Import from Lichess"]'),
+        ).toBeEnabled();
+        expect((await firstRow(app, page, "My games")).scrollsSideways).toBe(
+          false,
+        );
+        await app.keys("Escape");
+        await expect(menu).not.toExist();
+        await expect(importGames).toBeFocused();
+      };
+      // An empty list does not scroll, so the test makes the page taller than the window.
+      expect(
+        await app.execute<number, [WebdriverIO.Element]>(
+          `
+          const [page] = arguments;
+          page.lastElementChild.style.minHeight = "200vh";
+          page.scrollTo(0, 400);
+          return page.scrollTop;
+        `,
+          await shown().getElement(),
+        ),
+      ).toBe(400);
+      expect(await firstRow(app, shown(), "My games")).toEqual(atFilesToolbar);
+      await openAndDismissImport(shown());
+      await app.execute(
+        'arguments[0].lastElementChild.style.minHeight = "";',
+        await shown().getElement(),
+      );
+
+      await entry(app, "Files").click();
+      await expect(heading(app)).toHaveText("Files");
+      const inPane = {
+        top: 0,
+        left: 0,
+        spansPage: true,
+        scrollsSideways: false,
+      };
+      for (const name of [
+        "My games",
+        "Opening repertoire",
+        "Tactics",
+        "Events",
+        "Engines",
+      ] as const) {
+        await drag(app, entry(app, name), await pointInWindow(app, 0.8), () =>
+          expect(
+            name === "My games"
+              ? hint(app, "right")
+              : app.$("div=Replace right view"),
+          ).toBeDisplayed(),
+        );
+        await app.waitUntil(
+          async () => (await pane(app, "Right").$("h1").getText()) === name,
+          { timeoutMsg: `Expected ${name} in the right pane` },
+        );
+        await resize(app, 760);
+        const right = pane(app, "Right");
+        // A row may wrap in a pane this narrow, so only its place is the same on every page.
+        const { height, ...place } = await firstRow(app, right, name);
+        expect(place).toEqual(inPane);
+        expect(height).toBeGreaterThanOrEqual(34);
+        if (name === "My games") {
+          await openAndDismissImport(right);
+          await app.saveScreenshot(`${screenshots}/narrow-rows.png`);
+
+          const left = pane(app, "Left");
+          const { height: wrapped, ...files } = await firstRow(
+            app,
+            left,
+            "Files",
+          );
+          expect(files).toEqual(inPane);
+          expect(wrapped).toBeGreaterThanOrEqual(34);
+          await left.$('button[aria-label="Search files"]').click();
+          const search = left.$('input[aria-label="Search files"]');
+          await expect(search).toBeFocused();
+          await search.setValue("club");
+          await app.$('header button[aria-label="Application menu"]').click();
+          await app
+            .$('header [role="menu"][aria-label="Application menu"]')
+            .$('[role^="menuitem"][aria-label="Open…"]')
+            .click();
+          await expect(left.$("button=Open")).toBeFocused();
+          await expect(search).toHaveValue("club");
+        }
+        if (name === "Events")
+          for (const control of [
+            'button[aria-label="Live"]',
+            'button[aria-label="Past week"]',
+            'input[aria-label="Event, player or opening"]',
+          ])
+            await expect(right.$(control)).toBeDisplayed();
+        if (name === "Engines")
+          await expect(right.$("aria/Add engine…")).toBeDisplayed();
+        await resize(app, 1280);
+      }
     });
   });
 });
