@@ -344,12 +344,21 @@
   .withPlayers {
     --control-height: var(--player-height);
   }
+  .playerRow:has(> .navigation) {
+    display: grid;
+  }
+}
+
+/* Replays need more space for the player's name alongside the clock and move controls. */
+@container (max-width: 471px) or (max-height: 527px) {
+  .withPlayers:has([data-has-moves="true"]) {
+    --control-height: var(--player-height);
+  }
   .playerRow,
   .playerLabel {
     gap: var(--tab-strip-gap);
   }
   .playerRow:has(> .navigation) {
-    display: grid;
     grid-template: var(--player-height) var(--control-height) / minmax(0, 1fr) auto;
     row-gap: 0;
     height: auto;

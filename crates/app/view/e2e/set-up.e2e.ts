@@ -162,14 +162,15 @@ describe("recorded evaluation and move times in a PGN file", () => {
       [
         '[White "Alex"]\n[WhiteTitle "IM"]\n[WhiteFed "GER"]\n[WhiteElo "2446"]\n[Black "Sam"]\n[BlackTitle "GM"]\n[BlackFed "NED"]\n[BlackElo "2558"]\n\n1. e4 {Centre. [%eval 0.34,18] [%clk 0:04:59]} e5 {[%clk 0:04:56] [%emt 0:00:04]} (1... c5 {[%eval -0.25]}) 2. Nf3 *',
         '[White "Mate"]\n\n1. f3 e5 2. g4 {[%eval #-1]} Qh4# *',
-        '[White "Plan"]\n\n1. d4 {Plan. [%clk later]} *\n',
+        '[White "Plan"]\n\n1. d4 {Plan. [%clk later]} *',
+        '[White "Carlsen, Magnus"]\n[WhiteTitle "GM"]\n[WhiteFed "NOR"]\n[WhiteElo "2830"]\n\n1. e4 e5 (1... c5) *\n',
       ].join("\n\n"),
     );
     await browser.$("nav").$("aria/Files").click();
     await pick("File", file);
     await expect(
       browser.$$("main:not([hidden]) table tbody tr"),
-    ).toBeElementsArrayOfSize(3);
+    ).toBeElementsArrayOfSize(4);
   });
   after(() => rmSync(directory, { recursive: true, force: true }));
 
@@ -313,6 +314,24 @@ describe("recorded evaluation and move times in a PGN file", () => {
     await selectMove("d4", []);
     await expect(notation()).toHaveText(
       expect.stringContaining("Plan. [%clk later]"),
+    );
+  });
+
+  it("fits a titled player's full name above the move controls on a medium board", async () => {
+    await browser.$("header").$("button=recorded.pgn").click();
+    await browser.$("main:not([hidden]) table").$("td=Carlsen, Magnus").click();
+    await selectMove("e5", []);
+    await expect(board().$("span=GM")).toBeDisplayed();
+    const name = await board().$("span=Carlsen, Magnus");
+    await expect(name).toBeDisplayed();
+    expect(
+      await browser.execute(
+        "return arguments[0].scrollWidth <= arguments[0].clientWidth",
+        name,
+      ),
+    ).toBe(true);
+    expect(await board().$("aria/Next move").getLocation("y")).toBeGreaterThan(
+      await name.getLocation("y"),
     );
   });
 });
