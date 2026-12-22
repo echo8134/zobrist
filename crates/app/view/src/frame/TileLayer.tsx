@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
 import type { Tiles } from "../board/BoardPage";
+import { FaceShown } from "../component";
 import styles from "./TileLayer.module.css";
 import {
   addTile,
@@ -212,10 +213,12 @@ export function useTiles(): Tiles {
                         );
                     }}
                   >
-                    {/* A kind without content shows the name of its tile. */}
-                    {contents[tile.kind]?.content ?? (
-                      <p className={nameClass}>{tile.name}</p>
-                    )}
+                    <FaceShown value={!leaves}>
+                      {/* A kind without content shows the name of its tile. */}
+                      {contents[tile.kind]?.content ?? (
+                        <p className={nameClass}>{tile.name}</p>
+                      )}
+                    </FaceShown>
                     <div className={controlsClass}>
                       {contents[tile.kind]?.controls.map(
                         ({ name, icon: Icon, run }) => (

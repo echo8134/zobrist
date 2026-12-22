@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, type ReactNode } from "react";
 import type { ChangedGameFile } from "./generated/ChangedGameFile";
 import type { DesktopRequest } from "./generated/DesktopRequest";
 import type { GamePicture } from "./generated/GamePicture";
@@ -51,6 +51,9 @@ type Beside = {
   };
 };
 type Page = { icon: LucideIcon; view: (props: { app: PageApp }) => ReactNode };
+
+// A closed tile stays mounted until its fade ends.
+export const FaceShown = createContext(true);
 
 /** The game on the board as one render of a face sees it. */
 export type Game = {

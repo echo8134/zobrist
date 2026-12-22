@@ -19,7 +19,11 @@ export function ask<Asked extends Request>(
   // A close query must not count itself among the requests it is checking.
   if (request.type === "PrepareToClose") return answer;
   // A read-only lookup can outlive a save or the board that requested it.
-  if (request.type === "LookupTablebase") return answer;
+  if (
+    request.type === "LookupTablebase" ||
+    request.type === "SearchDatabasePosition"
+  )
+    return answer;
   if (
     request.type === "ImportDatabase" ||
     request.type === "DownloadLichessGames"

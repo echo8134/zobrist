@@ -11,7 +11,7 @@ use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
     Database, DatabaseWriter, GameColumn, GameQuery, ImportError, OpenError, PendingWrite,
-    import_pgn, import_pgn_for_task,
+    PositionMatches, import_pgn, import_pgn_for_task,
 };
 
 struct Directory(PathBuf);
@@ -283,6 +283,139 @@ fn every_single_byte_change_and_every_truncation_is_refused_at_open() {
     }
 }
 
+fn continuations(matches: &PositionMatches) -> Vec<(&str, usize)> {
+    matches
+        .moves
+        .iter()
+        .map(|row| (row.san.as_str(), row.games))
+        .collect()
+}
+
+#[test]
+fn position_search_counts_transposed_main_lines_and_excludes_variations() {
+    let directory = Directory::new("position").unwrap();
+    let path = directory.0.join("games");
+    let source = directory.0.join("games.pgn");
+    fs::write(
+        &source,
+        concat!(
+            "[Event \"A\"]\n\n1. Nf3 Nf6 2. g3 g6 3. Bg2 *\n\n",
+            "[Event \"B\"]\n\n1. g3 Nf6 2. Nf3 g6 3. d4 *\n\n",
+            "[Event \"C\"]\n\n1. e4 (1. Nf3 Nf6 2. g3 g6 3. c4) e5 *\n",
+        ),
+    )
+    .unwrap();
+    let report = import_pgn(&source, &path, |_| Ok(())).unwrap();
+    assert_eq!(
+        (report.games, report.variations, report.problems),
+        (3, 1, 0)
+    );
+    let mut database = Database::open(&path).unwrap();
+    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    play(&mut board, &["Nf3", "Nf6", "g3", "g6"]).unwrap();
+    for _ in 0..2 {
+        let matches = database.search_position(board.position()).unwrap();
+        assert_eq!(matches.total, 2);
+        assert_eq!(continuations(&matches), [("Bg2", 1), ("d4", 1)]);
+    }
+    play(&mut board, &["c4"]).unwrap();
+    let empty = database.search_position(board.position()).unwrap();
+    assert_eq!(empty.total, 0);
+    assert_eq!(empty.moves, []);
+}
+
+#[test]
+fn position_search_counts_each_game_once_even_if_it_repeats_or_ends_at_the_match() {
+    let directory = Directory::new("position-repeat").unwrap();
+    let path = directory.0.join("games");
+    let lines: [&[&str]; 4] = [
+        &["Nf3", "Nf6", "Ng1", "Ng8", "d4"],
+        &["e4"],
+        &[],
+        &["e4", "e5"],
+    ];
+    let games = lines.map(|line| {
+        let mut game = GameBuilder::new(Vec::new(), Chess::new());
+        play(&mut game, line).unwrap();
+        game.finish(Outcome::Unknown)
+    });
+    store(&path, &games).unwrap();
+    let mut database = Database::open(&path).unwrap();
+    let matches = database.search_position(&Chess::new()).unwrap();
+    assert_eq!(matches.total, 4);
+    assert_eq!(continuations(&matches), [("e4", 2), ("Nf3", 1)]);
+    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    play(&mut board, &["e4"]).unwrap();
+    let after = database.search_position(board.position()).unwrap();
+    assert_eq!(after.total, 2);
+    assert_eq!(continuations(&after), [("e5", 1)]);
+}
+
+#[test]
+fn position_search_uses_the_turn_castling_and_legal_en_passant_but_ignores_clocks() {
+    let directory = Directory::new("position-rights").unwrap();
+    let path = directory.0.join("games");
+    let position = |text: &str| {
+        text.parse::<Fen>()
+            .unwrap()
+            .into_position::<Chess>(CastlingMode::Standard)
+            .unwrap()
+    };
+    let start = position("4k3/8/8/3pP3/8/8/8/4K2R w K d6 0 2");
+    let mut capture = GameBuilder::new(Vec::new(), start);
+    play(&mut capture, &["exd6"]).unwrap();
+    let mut pinned = GameBuilder::new(Vec::new(), position("k3r3/3p4/8/4P3/8/8/8/4K3 b - - 0 1"));
+    play(&mut pinned, &["d5", "Kd2"]).unwrap();
+    store(
+        &path,
+        &[
+            capture.finish(Outcome::Unknown),
+            pinned.finish(Outcome::Unknown),
+        ],
+    )
+    .unwrap();
+    let mut database = Database::open(&path).unwrap();
+    for different in [
+        "4k3/8/8/3pP3/8/8/8/4K2R w - d6 0 2",
+        "4k3/8/8/3pP3/8/8/8/4K2R w K - 0 2",
+        "k3r3/8/8/3pP3/8/8/8/4K3 b - - 0 2",
+    ] {
+        assert_eq!(
+            database
+                .search_position(&position(different))
+                .unwrap()
+                .total,
+            0
+        );
+    }
+    for (fen, san) in [
+        ("4k3/8/8/3pP3/8/8/8/4K2R w K d6 0 80", "exd6"),
+        ("k3r3/8/8/3pP3/8/8/8/4K3 w - - 12 32", "Kd2"),
+    ] {
+        let matches = database.search_position(&position(fen)).unwrap();
+        assert_eq!(matches.total, 1);
+        assert_eq!(continuations(&matches), [(san, 1)]);
+    }
+}
+
+#[test]
+fn position_search_reads_an_open_file_from_the_start_and_shows_checkmate() {
+    use std::io::Seek;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clean.zobrist");
+    let mut file = fs::File::open(path).unwrap();
+    file.seek(io::SeekFrom::End(0)).unwrap();
+    let mut database = Database::from_file(file).unwrap();
+    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    play(&mut board, &["f3", "e5", "g4"]).unwrap();
+    let matches = database.search_position(board.position()).unwrap();
+    assert_eq!(continuations(&matches), [("Qh4#", 1)]);
+    play(&mut board, &["Qh4#"]).unwrap();
+    let end = database.search_position(board.position()).unwrap();
+    assert_eq!(end.total, 1);
+    assert_eq!(end.moves, []);
+}
+
 #[test]
 fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     let directory = Directory::new("illegal").unwrap();
@@ -301,6 +434,10 @@ fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     bytes[table + 168..].copy_from_slice(&checksum.to_le_bytes());
     fs::write(&path, bytes).unwrap();
     let mut database = Database::open(&path).unwrap();
+    assert!(matches!(
+        database.search_position(&Chess::new()),
+        Err(OpenError::Damaged)
+    ));
     assert!(matches!(
         database.game(NonZeroU64::new(2).unwrap()),
         Err(OpenError::Damaged)

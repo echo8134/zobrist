@@ -185,36 +185,10 @@ impl<R: BufRead> Decoder<R> {
             }
             return Ok(None);
         }
-        let (_, result, _) = self.header()?;
+        let (_, result, _) = read_header(&mut self.games, &mut self.move_index)?;
         let tags = self.read_tags()?;
         self.remaining -= 1;
         Ok(Some(PgnGameRow::from_tags(number, &tags, result)))
-    }
-
-    fn header(&mut self) -> io::Result<(u64, Outcome, u8)> {
-        if u64::from_le_bytes(read_bytes(&mut self.games)?) != self.move_index {
-            return Err(damaged());
-        }
-        let count = u64::from_le_bytes(read_bytes(&mut self.games)?);
-        self.move_index = self.move_index.checked_add(count).ok_or_else(damaged)?;
-        let [result, flags] = read_bytes(&mut self.games)?;
-        let result = match result {
-            0 => Outcome::Unknown,
-            1 => KnownOutcome::Decisive {
-                winner: Color::White,
-            }
-            .into(),
-            2 => KnownOutcome::Decisive {
-                winner: Color::Black,
-            }
-            .into(),
-            3 => KnownOutcome::Draw.into(),
-            _ => return Err(damaged()),
-        };
-        if flags > 3 {
-            return Err(damaged());
-        }
-        Ok((count, result, flags))
     }
 
     fn read_tags(&mut self) -> io::Result<Vec<Tag>> {
@@ -233,25 +207,8 @@ impl<R: BufRead> Decoder<R> {
             self.check_end()?;
             return Ok(None);
         }
-        let (count, result, flags) = self.header()?;
-        let start = if flags & 1 == 0 {
-            Chess::new()
-        } else {
-            let mode = match read_bytes(&mut self.starts)? {
-                [0] => CastlingMode::Standard,
-                [1] => CastlingMode::Chess960,
-                _ => return Err(damaged()),
-            };
-            let fen: Fen = read_string(&mut self.starts)?
-                .parse()
-                .map_err(|_| damaged())?;
-            // These two conditions can be present in a Chess that a caller supplies.
-            fen.into_position(mode)
-                .or_else(PositionError::ignore_too_much_material)
-                .or_else(PositionError::ignore_impossible_check)
-                .map_err(|_| damaged())?
-        };
-
+        let (count, result, flags) = read_header(&mut self.games, &mut self.move_index)?;
+        let start = read_start(&mut self.starts, flags)?;
         let tags = self.read_tags()?;
         let mut builder = GameBuilder::new(tags, start);
         if flags & 2 == 0 {
@@ -281,6 +238,53 @@ impl<R: BufRead> Decoder<R> {
             }
         }
         Ok(())
+    }
+}
+
+pub(super) fn read_header(
+    games: &mut impl Read,
+    move_index: &mut u64,
+) -> io::Result<(u64, Outcome, u8)> {
+    if u64::from_le_bytes(read_bytes(games)?) != *move_index {
+        return Err(damaged());
+    }
+    let count = u64::from_le_bytes(read_bytes(games)?);
+    *move_index = move_index.checked_add(count).ok_or_else(damaged)?;
+    let [result, flags] = read_bytes(games)?;
+    let result = match result {
+        0 => Outcome::Unknown,
+        1 => KnownOutcome::Decisive {
+            winner: Color::White,
+        }
+        .into(),
+        2 => KnownOutcome::Decisive {
+            winner: Color::Black,
+        }
+        .into(),
+        3 => KnownOutcome::Draw.into(),
+        _ => return Err(damaged()),
+    };
+    if flags > 3 {
+        return Err(damaged());
+    }
+    Ok((count, result, flags))
+}
+
+pub(super) fn read_start(starts: &mut impl BufRead, flags: u8) -> io::Result<Chess> {
+    if flags & 1 == 0 {
+        Ok(Chess::new())
+    } else {
+        let mode = match read_bytes(starts)? {
+            [0] => CastlingMode::Standard,
+            [1] => CastlingMode::Chess960,
+            _ => return Err(damaged()),
+        };
+        let fen: Fen = read_string(starts)?.parse().map_err(|_| damaged())?;
+        // These two conditions can be present in a Chess that a caller supplies.
+        fen.into_position(mode)
+            .or_else(PositionError::ignore_too_much_material)
+            .or_else(PositionError::ignore_impossible_check)
+            .map_err(|_| damaged())
     }
 }
 
@@ -323,8 +327,14 @@ fn read_annotations(
 }
 
 fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()> {
+    builder
+        .play_uci(read_coordinates(input)?)
+        .map_err(|_| damaged())
+}
+
+pub(super) fn read_coordinates(input: &mut impl Read) -> io::Result<UciMove> {
     let word = u16::from_le_bytes(read_bytes(input)?);
-    let played = if word == u16::MAX {
+    Ok(if word == u16::MAX {
         UciMove::Null
     } else {
         let promotion = match word >> 12 {
@@ -340,8 +350,7 @@ fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()>
             to: Square::new(u32::from((word >> 6) & 63)),
             promotion,
         }
-    };
-    builder.play_uci(played).map_err(|_| damaged())
+    })
 }
 
 fn read_dictionary(mut part: impl BufRead) -> io::Result<Vec<Box<str>>> {

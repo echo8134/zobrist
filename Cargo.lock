@@ -5390,6 +5390,7 @@ version = "0.3.0"
 dependencies = [
  "dirs",
  "open",
+ "same-file",
  "serde",
  "serde_json",
  "shakmaty",
