@@ -1,5 +1,5 @@
 name: Spec
-description: Requirements, design, and tasks for one step. An agent drafts it, the maintainer approves it, a PR implements it and closes it.
+description: Requirements, design, and tasks for one step. The maintainer approves it, a PR implements it and closes it.
 labels: ["spec"]
 body:
   - type: textarea
@@ -42,7 +42,7 @@ body:
     id: design
     attributes:
       label: Design notes
-      description: Crates touched and the seam each change sits behind. Every new dependency gets a line; a new dependency of core needs an entry in the Decisions section of ARCHITECTURE.md. Alternatives rejected, one line each.
+      description: Crates touched and the seam each change sits behind. Every new dependency gets a line; a new dependency of core needs the maintainer's explicit approval. Alternatives rejected, one line each.
   - type: textarea
     id: decisions
     attributes:

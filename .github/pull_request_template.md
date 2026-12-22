@@ -24,7 +24,3 @@ Who or what this PR touches, and why that is safe or risky.
 - The acceptance checks from the issue, run on the real program, with the decisive output.
 
 List a check that did not run as a gap. If a part works and you do not know why, say so.
-
-## Suggested AGENTS.md additions
-
-A trap met in this PR that meets the three criteria in AGENTS.md, with the proposed wording.

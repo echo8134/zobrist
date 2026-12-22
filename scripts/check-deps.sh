@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enforces the dependency direction that ARCHITECTURE.md describes. The lists below are the rule.
+# Enforces the dependency direction between the workspace crates. The lists below are the rule.
 # Usage: scripts/check-deps.sh. Exit 0 when every direct dependency is allowed.
 set -u -o pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
@@ -55,7 +55,7 @@ grep -qxF zobrist-engine <<<"$members" || fail "Add crates/engine to the workspa
 while read -r member; do
   [ -z "$member" ] && continue
   grep -qxF "$member" <<<"$workspace_crates" \
-    || fail "$member is not a known workspace crate. Add it to scripts/check-deps.sh and ARCHITECTURE.md"
+    || fail "$member is not a known workspace crate. Add it to workspace_crates and its allowed edges to internal_edges in scripts/check-deps.sh"
 done <<<"$members"
 
 while read -r crate dep; do
@@ -75,7 +75,7 @@ while read -r crate dep; do
     case "$dep" in
       zobrist-*) ;;
       *) grep -qxF "$dep" <<<"$core_allowed" \
-           || fail "zobrist-core may not depend on $dep. Add it to core_allowed in scripts/check-deps.sh after the maintainer approves it and the Decisions section of ARCHITECTURE.md records it" ;;
+           || fail "zobrist-core may not depend on $dep. Add it to core_allowed in scripts/check-deps.sh only after the maintainer explicitly approves it" ;;
     esac
   fi
 done <<<"$edges"
