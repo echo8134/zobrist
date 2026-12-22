@@ -1,11 +1,17 @@
-import type { EffectCallback } from "react";
+import {
+  Children,
+  type EffectCallback,
+  isValidElement,
+  type ReactNode,
+} from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { prerender } from "react-dom/static";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { BoardSettingsProvider } from "../board/BoardSettings";
 import { components } from "../components/list";
 import type { FileCollection } from "../generated/FileCollection";
 import { PageArea } from "./PageArea";
+import { startTheme, ThemeSettings } from "./Theme";
 
 const ask = vi.hoisted(() =>
   vi.fn(async ({ type }: { type: string }): Promise<unknown> => {
@@ -29,6 +35,9 @@ vi.mock("react", async (original) => ({
   useSyncExternalStore: (_: unknown, current: () => unknown) => current(),
   useEffect: (run: EffectCallback) => effects.push(run),
 }));
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function libraryPages() {
   const app = {
@@ -213,19 +222,59 @@ test("Opening repertoire lists assigned databases by color and uses their saved 
   expect(page).not.toContain("Coming soon");
 });
 
-test("Settings opens on Board appearance and keeps the other categories mounted out of sight", async () => {
+async function settingsPanes(columns: readonly (1 | 3 | undefined)[]) {
   const { prelude } = await prerender(
     <BoardSettingsProvider>
-      <PageArea page="Settings" tabs={[]} change={vi.fn()} pages={[]} />
+      {columns.map((column) => (
+        <PageArea
+          key={column ?? 0}
+          page="Settings"
+          column={column}
+          tabs={[]}
+          change={vi.fn()}
+          pages={[]}
+        />
+      ))}
     </BoardSettingsProvider>,
   );
-  const page = await new Response(prelude).text();
+  return new Response(prelude).text();
+}
+
+/** Each Theme section of the page as its rows of name, value, preview and whether it is checked. */
+function themeSections(page: string) {
+  return [
+    ...page.matchAll(/<section [^>]*aria-label="Theme">.*?<\/section>/g),
+  ].map(([section]) =>
+    [
+      ...section.matchAll(
+        /<label[^>]*><input type="radio"([^>]*)\/><span[^>]*data-theme="([^"]+)"[^>]*><\/span>([^<]+)</g,
+      ),
+    ].map(([, input = "", preview, name]) => [
+      name,
+      input.match(/value="([^"]+)"/)?.[1],
+      preview,
+      input.includes('checked=""'),
+    ]),
+  );
+}
+
+const themeRows = (checked: string) =>
+  [
+    ["Dark", "dark"],
+    ["Light", "light"],
+    ["Midnight", "midnight"],
+    ["Sepia", "sepia"],
+  ].map(([name = "", id]) => [name, id, id, name === checked]);
+
+test("Settings opens on Board appearance and keeps the other categories mounted out of sight", async () => {
+  const page = await settingsPanes([undefined]);
   expect(
     [...page.matchAll(/<li><button type="button"([^>]*)>([^<]+)</g)].map(
       ([, current, name]) => [name, current],
     ),
   ).toEqual([
     ["Board appearance", ' aria-current="true"'],
+    ["Theme", ""],
     ["Keyboard shortcuts", ""],
     ["Local library", ""],
     ["About", ""],
@@ -233,6 +282,10 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   expect(page).toMatch(/<div><section [^>]*aria-label="Board appearance">/);
   expect(page).toContain('checked="" value="ocean"');
   expect(page).toContain('checked="" value="merida"');
+  expect(page).toMatch(
+    /<div hidden=""><section [^>]*aria-label="Theme"><h2>Theme<\/h2>.*<legend [^>]*>App colours<\/legend>/,
+  );
+  expect(themeSections(page)).toEqual([themeRows("Dark")]);
   expect(page).toMatch(
     /<div hidden=""><details [^>]*open=""><summary>Keyboard shortcuts<\/summary>/,
   );
@@ -243,5 +296,124 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   expect(page).toMatch(
     /<div hidden=""><section [^>]*aria-label="About"><h2>About<\/h2>.*zobrist <!-- -->1\.2\.3<\/p>/,
   );
-  expect(page.match(/ hidden=""/g)).toHaveLength(3);
+  expect(page.match(/ hidden=""/g)).toHaveLength(4);
+});
+
+function savedProfile(saved: Record<string, string>) {
+  const values = new Map(Object.entries(saved));
+  return {
+    values,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
+  };
+}
+
+/** Starts the desktop window on this storage and returns the attributes of its document. */
+function startDesktop(storage: Pick<Storage, "getItem" | "setItem">) {
+  const attributes = new Map<string, string>();
+  vi.stubGlobal("window", { localStorage: storage });
+  vi.stubGlobal("document", {
+    documentElement: {
+      setAttribute: (name: string, value: string) =>
+        attributes.set(name, value),
+    },
+  });
+  startTheme();
+  return attributes;
+}
+
+/** The radio buttons of the Theme picker by value, as a player would press them. */
+function themeRadios() {
+  const radios = new Map<string, () => void>();
+  const collect = (node: ReactNode) => {
+    if (
+      !isValidElement<{
+        children?: ReactNode;
+        type?: string;
+        value?: string;
+        onChange?: () => void;
+      }>(node)
+    )
+      return;
+    const { type, value, onChange, children } = node.props;
+    if (node.type === "input" && type === "radio" && value && onChange)
+      radios.set(value, onChange);
+    for (const child of Children.toArray(children)) collect(child);
+  };
+  function Picker() {
+    const picker = ThemeSettings();
+    collect(picker);
+    return picker;
+  }
+  renderToStaticMarkup(<Picker />);
+  return radios;
+}
+
+test("a saved theme colours the window before Zobrist draws it", async () => {
+  const document = startDesktop(savedProfile({ "zobrist.theme": "sepia" }));
+  expect(document.get("data-theme")).toBe("sepia");
+  expect(themeSections(await settingsPanes([undefined]))).toEqual([
+    themeRows("Sepia"),
+  ]);
+});
+
+test("Zobrist starts on Dark when the saved theme is absent, unknown or unreadable", async () => {
+  for (const storage of [
+    savedProfile({}),
+    savedProfile({ "zobrist.theme": "neon" }),
+    savedProfile({ "zobrist.theme": "Light" }),
+    {
+      getItem: () => {
+        throw new Error("The operation is insecure.");
+      },
+      setItem: vi.fn(),
+    },
+  ]) {
+    startDesktop(savedProfile({ "zobrist.theme": "midnight" }));
+    const document = startDesktop(storage);
+    expect(document.get("data-theme")).toBe("dark");
+    expect(themeSections(await settingsPanes([undefined]))).toEqual([
+      themeRows("Dark"),
+    ]);
+  }
+});
+
+test("choosing a theme recolours the window at once, checks it in every open Settings pane and leaves the board alone", async () => {
+  const storage = savedProfile({});
+  const document = startDesktop(storage);
+  expect(document.get("data-theme")).toBe("dark");
+  for (const [value, name] of [
+    ["light", "Light"],
+    ["midnight", "Midnight"],
+    ["sepia", "Sepia"],
+    ["dark", "Dark"],
+    ["light", "Light"],
+  ] as const) {
+    themeRadios().get(value)?.();
+    expect(document.get("data-theme")).toBe(value);
+    expect(storage.values).toEqual(new Map([["zobrist.theme", value]]));
+    const page = await settingsPanes([1, 3]);
+    expect(themeSections(page)).toEqual([themeRows(name), themeRows(name)]);
+    expect(page.match(/checked="" value="ocean"/g)).toHaveLength(2);
+    expect(page.match(/checked="" value="merida"/g)).toHaveLength(2);
+  }
+  expect(ask).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: "SetBoardAppearance" }),
+  );
+});
+
+test("a theme that cannot be saved still applies until Zobrist closes", async () => {
+  const document = startDesktop({
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("The quota has been exceeded.");
+    },
+  });
+  themeRadios().get("midnight")?.();
+  expect(document.get("data-theme")).toBe("midnight");
+  expect(themeSections(await settingsPanes([undefined]))).toEqual([
+    themeRows("Midnight"),
+  ]);
 });

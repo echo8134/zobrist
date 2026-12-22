@@ -3,6 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <title>zobrist</title>
+    <!-- The saved theme must be on the document before the stylesheets paint, or the window flashes
+         Dark first. themes.css matches only known themes, and startTheme in src/frame/Theme.tsx
+         validates the value before React renders. -->
+    <script>
+      try {
+        const theme = localStorage.getItem("zobrist.theme");
+        if (theme !== null) document.documentElement.setAttribute("data-theme", theme);
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

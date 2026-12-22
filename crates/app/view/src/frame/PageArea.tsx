@@ -29,6 +29,7 @@ import { FilesToolbar, type Panel } from "./FilesToolbar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
+import { ThemeSettings } from "./Theme";
 
 const { overview, groups, empty, panel, dismiss } = styles;
 const {
@@ -57,6 +58,7 @@ function VersionLine() {
 
 const categories = [
   "Board appearance",
+  "Theme",
   "Keyboard shortcuts",
   "Local library",
   "About",
@@ -67,6 +69,7 @@ function Settings({ onAccountChange }: { onAccountChange: () => void }) {
   const [selected, select] = useState<Category>("Board appearance");
   const controls: Record<Category, ReactNode> = {
     "Board appearance": <BoardSettingsForm />,
+    Theme: <ThemeSettings />,
     "Keyboard shortcuts": <KeyboardShortcuts />,
     "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
     About: (

@@ -28,6 +28,44 @@ const shownTab = (app: WebdriverIO.Browser) =>
   app.$("header [role=tab][data-board-tab]");
 const control = (app: WebdriverIO.Browser, label: string) =>
   app.$(`//main//label[normalize-space(text())="${label}"]/input`);
+const settingsCategory = (app: WebdriverIO.Browser, name: string) =>
+  app.$('main[data-section="Settings"]:not([hidden])').$(`button=${name}`);
+
+const themeColours = {
+  Dark: { id: "dark", background: "#1e2225", text: "#edf1f4" },
+  Light: { id: "light", background: "#ffffff", text: "#1b2226" },
+  Midnight: { id: "midnight", background: "#121a2b", text: "#e6ebf5" },
+  Sepia: { id: "sepia", background: "#f7f1e6", text: "#2d241b" },
+} as const;
+type ThemeName = keyof typeof themeColours;
+
+async function expectTheme(app: WebdriverIO.Browser, name: ThemeName) {
+  const { id, background, text } = themeColours[name];
+  const body = app.$("body");
+  await app.waitUntil(
+    async () =>
+      (await app.execute<boolean, [string]>(
+        'return document.documentElement.getAttribute("data-theme") === arguments[0]',
+        id,
+      )) &&
+      (await body.getCSSProperty("background-color")).parsed.hex ===
+        background &&
+      (await body.getCSSProperty("color")).parsed.hex === text,
+    {
+      timeoutMsg: `Expected the ${name} theme with ${text} text on ${background}`,
+    },
+  );
+}
+
+async function expectChosenTheme(app: WebdriverIO.Browser, name: ThemeName) {
+  const picker = app.$('main:not([hidden]) section[aria-label="Theme"]');
+  await expect(control(app, name)).toBeChecked();
+  await expect(picker.$$("input:checked")).toBeElementsArrayOfSize(1);
+  await expect(
+    picker.$$("label:has(input:checked) svg"),
+  ).toBeElementsArrayOfSize(1);
+  await expect(picker.$("label:has(input:checked) svg")).toBeDisplayed();
+}
 
 async function expectCoordinates(
   app: WebdriverIO.Browser,
@@ -117,7 +155,122 @@ async function expectDefaultBoard(app: WebdriverIO.Browser) {
   await expectCoordinates(app, "abcdefgh", "12345678");
 }
 
+function declarations(block: string) {
+  return new Map(
+    [...block.matchAll(/(--[\w-]+|color-scheme):\s*([^;]+);/g)].map(
+      ([, name = "", value = ""]) => [name, value.trim()],
+    ),
+  );
+}
+
+const stylesheet = (name: string) =>
+  readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+const design = stylesheet("design.css");
+const palettes = stylesheet("themes.css");
+const designValues = declarations(design.match(/:root \{([^}]*)\}/)?.[1] ?? "");
+const themeValues = new Map(
+  [...palettes.matchAll(/\[data-theme="(\w+)"\] \{([^}]*)\}/g)].map(
+    ([, theme = "", block = ""]) => [theme, declarations(block)],
+  ),
+);
+
+function colour(theme: string, name: string): string {
+  const value = themeValues.get(theme)?.get(name) ?? designValues.get(name);
+  if (!value) throw new Error(`${name} has no value in ${theme}`);
+  const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
+  return reference ? colour(theme, reference) : value;
+}
+
+function contrast(foreground: string, background: string) {
+  const luminance = (hex: string) => {
+    const [red = 0, green = 0, blue = 0] = (hex.match(/[0-9a-f]{2}/gi) ?? [])
+      .map((channel) => Number.parseInt(channel, 16) / 255)
+      .map((channel) =>
+        channel <= 0.04045
+          ? channel / 12.92
+          : ((channel + 0.055) / 1.055) ** 2.4,
+      );
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const [lighter, darker] = [luminance(foreground), luminance(background)].sort(
+    (first, second) => second - first,
+  );
+  return ((lighter ?? 0) + 0.05) / ((darker ?? 0) + 0.05);
+}
+
 describe("board appearance", () => {
+  it("every theme recolours the whole window but the board and keeps text, selection and focus readable", () => {
+    expect([...themeValues.keys()]).toEqual([
+      "dark",
+      "light",
+      "midnight",
+      "sepia",
+    ]);
+    // Dark is the design itself. Its block only lets a preview show Dark inside another theme.
+    expect(themeValues.get("dark")).toEqual(
+      new Map(
+        [
+          "--text-color",
+          "--background-color",
+          "--analysis-accent",
+          "--top-bar-background-color",
+        ].map((name) => [name, designValues.get(name)]),
+      ),
+    );
+    const windowColours = [...designValues]
+      .filter(
+        ([name, value]) =>
+          /#[0-9a-f]{3,8}\b|rgb\(|^dark$/i.test(value) &&
+          !/^--(board|player|promotion-chooser)-/.test(name),
+      )
+      .map(([name]) => name)
+      .sort();
+    expect(windowColours).toContain("--tile-ground-color");
+    expect(windowColours).not.toContain("--board-azure-dark");
+    for (const theme of ["light", "midnight", "sepia"])
+      expect([...(themeValues.get(theme)?.keys() ?? [])].sort()).toEqual(
+        windowColours,
+      );
+
+    const readable = [
+      ["--text-color", "--background-color", 7],
+      ["--text-color", "--top-bar-background-color", 7],
+      ["--analysis-muted", "--background-color", 4.5],
+      ["--analysis-muted", "--top-bar-background-color", 4.5],
+      ["--analysis-accent", "--background-color", 4.5],
+      ["--analysis-accent", "--analysis-tint", 4.5],
+      ["--current-entry-color", "--current-entry-background-color", 4.5],
+      ["--entry-color", "--background-color", 4.5],
+      ["--entry-color", "--top-bar-background-color", 4.5],
+      ["--tab-color", "--top-bar-background-color", 4.5],
+      ["--current-tab-color", "--current-tab-background-color", 4.5],
+      ["--close-button-color", "--current-tab-background-color", 4.5],
+      ["--icon-button-color", "--top-bar-background-color", 4.5],
+      ["--button-color", "--button-background-color", 4.5],
+      ["--current-move-color", "--current-move-background-color", 4.5],
+      ["--move-number-color", "--background-color", 4.5],
+      ["--variation-color", "--background-color", 4.5],
+      ["--comment-color", "--background-color", 4.5],
+      ["--refusal-color", "--background-color", 4.5],
+      ["--tile-close-color", "--background-color", 4.5],
+      ["--dim-icon-button-color", "--background-color", 2],
+    ] as const;
+    expect(
+      ["dark", "light", "midnight", "sepia"].flatMap((theme) =>
+        readable
+          .filter(
+            ([foreground, background, least]) =>
+              contrast(colour(theme, foreground), colour(theme, background)) <
+              least,
+          )
+          .map(
+            ([foreground, background]) =>
+              `${theme}: ${foreground} on ${background}`,
+          ),
+      ),
+    ).toEqual([]);
+  });
+
   const { ZOBRIST_TEST_DATA: runDirectory } = process.env;
   if (!runDirectory)
     throw new Error("The window test needs its isolated data folder");
@@ -422,6 +575,7 @@ describe("board appearance", () => {
       const shortcut = page.$("kbd=F2");
       const controls = {
         "Board appearance": preview,
+        Theme: page.$('section[aria-label="Theme"] fieldset'),
         "Keyboard shortcuts": shortcut,
         "Local library": page.$("summary=Import from a previous profile"),
         About: page.$('section[aria-label="About"] p'),
@@ -437,6 +591,7 @@ describe("board appearance", () => {
       };
       await expectOnly("Board appearance");
       for (const name of [
+        "Theme",
         "Keyboard shortcuts",
         "Local library",
         "About",
@@ -485,6 +640,8 @@ describe("board appearance", () => {
         await category("Board appearance").getElement(),
       );
       nativeKey("tab");
+      await expect(category("Theme")).toBeFocused();
+      nativeKey("tab");
       await expect(category("Keyboard shortcuts")).toBeFocused();
       nativeKey("enter");
       await expectOnly("Keyboard shortcuts");
@@ -505,6 +662,94 @@ describe("board appearance", () => {
       await expect(control(app, "Ocean")).toBeChecked();
       await expect(control(app, "Studio")).toBeChecked();
       await expect(app.$('main input[type="range"]')).toHaveValue("75");
+    });
+  });
+
+  it("recolours the window from Settings → Theme with the pointer and the keyboard and leaves the board as it was", async function () {
+    this.timeout(60000);
+    await withDesktopApp(`${runDirectory}/window-themes`, async (app) => {
+      await expectTheme(app, "Dark");
+      await openBoard(app, 1);
+      await expectDefaultBoard(app);
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      const picker = app.$('main:not([hidden]) section[aria-label="Theme"]');
+      await expect(picker).toBeDisplayed();
+      expect(await picker.$("fieldset").getComputedLabel()).toBe("App colours");
+      for (const [name, { id }] of Object.entries(themeColours)) {
+        expect(await control(app, name).getComputedLabel()).toBe(name);
+        await expect(control(app, name)).toHaveValue(id);
+      }
+      await expectChosenTheme(app, "Dark");
+      for (const name of ["Light", "Midnight", "Sepia", "Dark"] as const) {
+        await control(app, name).click();
+        await expectChosenTheme(app, name);
+        await expectTheme(app, name);
+      }
+      for (const name of ["Light", "Midnight", "Sepia"] as const) {
+        nativeKey("right");
+        await expect(control(app, name)).toBeFocused();
+        await expectChosenTheme(app, name);
+        await expectTheme(app, name);
+      }
+      const focused = picker.$("label:focus-within");
+      await expect(focused).toHaveText("Sepia");
+      expect((await focused.getCSSProperty("outline-width")).value).toBe("2px");
+      expect((await focused.getCSSProperty("outline-style")).value).toBe(
+        "solid",
+      );
+
+      await shownTab(app).click();
+      await expectTheme(app, "Sepia");
+      await expectDefaultBoard(app);
+      await settings(app).click();
+      await settingsCategory(app, "Board appearance").click();
+      await control(app, "Brown").click();
+      await expectTheme(app, "Sepia");
+      await settingsCategory(app, "Theme").click();
+      await expectChosenTheme(app, "Sepia");
+      await shownTab(app).click();
+      await app.waitUntil(
+        async () =>
+          (await app.$("cg-board").getCSSProperty("background-color")).parsed
+            .hex === "#f0d9b5",
+        { timeoutMsg: "The board did not switch to Brown" },
+      );
+      await expectPiece(
+        app,
+        "cg-board piece.white.knight",
+        "/pieces/cburnett/wN.svg",
+      );
+      await expectTheme(app, "Sepia");
+    });
+  });
+
+  it("keeps the theme and a separate board choice after quitting the app", async function () {
+    this.timeout(60000);
+    const data = `${runDirectory}/window-theme-restart`;
+    await withDesktopApp(data, async (app) => {
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      await control(app, "Midnight").click();
+      await expectTheme(app, "Midnight");
+      await settingsCategory(app, "Board appearance").click();
+      await control(app, "Green").click();
+      await control(app, "Chessnut").click();
+      await openBoard(app, 1);
+      await expectChessnutBoard(app);
+      await expectTheme(app, "Midnight");
+    });
+
+    await withDesktopApp(data, async (app) => {
+      await expectTheme(app, "Midnight");
+      await openBoard(app, 2);
+      await expectChessnutBoard(app);
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      await expectChosenTheme(app, "Midnight");
+      await settingsCategory(app, "Board appearance").click();
+      await expect(control(app, "Green")).toBeChecked();
+      await expect(control(app, "Chessnut")).toBeChecked();
     });
   });
 
