@@ -345,6 +345,13 @@ pub enum MoveAction {
         #[ts(optional)]
         index: Option<usize>,
     },
+    /// Set the recorded times after a move in a single edit.
+    SetMoveTimes {
+        /// Remaining clock time, or blank to clear it.
+        clock: String,
+        /// Time spent on this move, or blank to clear it.
+        elapsed: String,
+    },
     /// Replace or clear the judgement of this move.
     SetMoveSymbol {
         /// The new judgement.
@@ -380,6 +387,9 @@ impl MoveEdit {
                 }
                 MoveAction::SetCommentBefore { text, index } => {
                     editor.edit_move_comment(&place, &text, true, index).ok()
+                }
+                MoveAction::SetMoveTimes { clock, elapsed } => {
+                    editor.set_move_times_at(&place, &clock, &elapsed).ok()
                 }
                 MoveAction::SetMoveSymbol { symbol } => editor
                     .set_move_symbol_at(&place, symbol.map(Into::into))
@@ -1338,6 +1348,9 @@ struct CurrentPlace {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     clock: Option<RecordedClock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    elapsed: Option<RecordedClock>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -1470,10 +1483,12 @@ impl NotationMove {
             current.move_symbol = move_symbol;
             current.position_symbol = position_symbol;
             current.evaluation = readings.evaluation;
-            current.clock = readings.clock.map(|time| RecordedClock {
+            let recorded = |time| RecordedClock {
                 side: before.turn().into(),
                 time,
-            });
+            };
+            current.clock = readings.clock.map(recorded);
+            current.elapsed = readings.elapsed.map(recorded);
         }
         Self {
             place: place.0,

@@ -587,6 +587,27 @@ impl GameEditor {
         })
     }
 
+    /// Sets both times after a move in one undo step. An empty field clears that reading.
+    pub fn set_move_times_at(
+        &mut self,
+        place: &Place,
+        clock: &str,
+        elapsed: &str,
+    ) -> Result<(), AnnotationError> {
+        let mut next = self.current.clone();
+        let comments = &mut EditorState::node_at(&mut next.game, place)?.comments_after;
+        for (name, time) in [("clk", clock), ("emt", elapsed)] {
+            crate::comment::set_time(comments, name, time.trim())
+                .ok_or(AnnotationError::InvalidComment)?;
+        }
+        for comment in comments {
+            validate_comment(&crate::comment::movetext(comment, false))
+                .map_err(|_| AnnotationError::InvalidComment)?;
+        }
+        self.replace_state(next);
+        Ok(())
+    }
+
     /// Replaces the shapes at the current place and keeps its comment text.
     pub fn set_shapes(&mut self, shapes: &Shapes) -> Result<(), AnnotationError> {
         self.change(|state| state.edit_comment(|text, _| shapes::join(&text, shapes)))

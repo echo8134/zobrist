@@ -688,6 +688,86 @@ fn undo_and_redo_restore_the_board_and_report_the_available_history() -> serde_j
 }
 
 #[test]
+fn time_spent_follows_the_mover_and_stays_out_of_the_notation_text() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"[SetUp \"1\"]\n[FEN \"4k3/8/8/7p/6P1/8/8/2K5 w - - 0 12\"]\n\n12. Kb1 {[%emt 1:27:00] A tempo.} hxg4 {[%emt 1:19:00]} *"}),
+    )?;
+    let white = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0]}))?;
+    let black = ask(&mut games, json!({"type":"GoTo","game":1,"place":[0,0]}))?;
+    assert_eq!(
+        white["picture"]["notation"][0]["commentsAfter"],
+        json!(["A tempo."])
+    );
+    assert_eq!(black["picture"]["notation"][1]["commentsAfter"], json!([]));
+    for (answer, side, time) in [(white, "white", "1:27:00"), (black, "black", "1:19:00")] {
+        assert_eq!(
+            answer["picture"]["elapsed"],
+            json!({"side":side, "time":time})
+        );
+        assert!(answer["picture"].get("clock").is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn move_times_change_together_and_survive_export_on_the_selected_variation()
+-> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":"1. e4 e5 {[%emt 0:00:10]} (1... c5 {Plan. [%emt later] [%emt 1:19:00][%cal Gc7c5]} {} {[%eval -0.25,18] [%emt 0:02:00]}) *"}),
+    )?;
+    let select = |game| json!({"type":"GoTo","game":game,"place":[0,1]});
+    let selected = ask(&mut games, select(1))?;
+    assert_eq!(selected["picture"]["elapsed"]["time"], "1:19:00");
+    let edit = |revision, clock: &str, elapsed: &str| {
+        json!({"type":"EditMove","game":1,"revision":1,"editRevision":revision,"place":[0,1],
+               "action":{"type":"SetMoveTimes","clock":clock,"elapsed":elapsed}})
+    };
+    for invalid in [edit(0, "0:60:00", ""), edit(0, "1:27:00", "0:00:60")] {
+        assert_picture(&mut games, invalid, &Value::Null)?;
+    }
+    let edited = ask(&mut games, edit(0, " 1:27:00 ", "0:03:00.50"))?;
+    assert_eq!(edited["picture"]["editRevision"], 1);
+    assert_picture(&mut games, edit(0, "", ""), &Value::Null)?;
+    let saved = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        saved["text"],
+        "1. e4 e5 {[%emt 0:00:10]} (1... c5 {Plan. [%emt later] [%emt 0:03:00.50][%cal Gc7c5]} {} {[%eval -0.25,18] [%emt 0:02:00]} {[%clk 1:27:00]}) *\n"
+    );
+    ask(
+        &mut games,
+        json!({"type":"OpenPgnText","text":saved["text"]}),
+    )?;
+    let reopened = ask(&mut games, select(2))?;
+    let cleared = ask(&mut games, edit(1, "1:27:00", ""))?;
+    assert!(cleared["picture"].get("elapsed").is_none());
+    assert_eq!(cleared["picture"]["clock"]["time"], "1:27:00");
+    let remaining = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        remaining["text"],
+        "1. e4 e5 {[%emt 0:00:10]} (1... c5 {Plan. [%emt later] [%cal Gc7c5]} {} {[%eval -0.25,18]} {[%clk 1:27:00]}) *\n"
+    );
+    let undo = ask(&mut games, json!({"type":"Undo","game":1}))?;
+    for answer in [&edited, &reopened, &undo] {
+        let picture = &answer["picture"];
+        assert_eq!(picture["place"], json!([0, 1]));
+        assert_eq!(picture["clock"], json!({"side":"black","time":"1:27:00"}));
+        assert_eq!(
+            picture["elapsed"],
+            json!({"side":"black","time":"0:03:00.50"})
+        );
+        assert_eq!(
+            picture["notation"][1]["variations"][0][0]["commentsAfter"],
+            json!(["Plan. [%emt later]"])
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn inline_comment_edits_keep_siblings_and_their_hidden_commands() -> serde_json::Result<()> {
     let mut games = Games::default();
     ask(
