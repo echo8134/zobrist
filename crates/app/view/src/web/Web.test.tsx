@@ -360,39 +360,35 @@ function navigation(ply: number, last: number | undefined, flipped: boolean) {
       flipped={flipped}
       flip={vi.fn()}
       jump={vi.fn()}
-    >
-      <button type="button">Go to match</button>
-    </Navigation>,
+    />,
   );
+  expect(bar).toMatch(/^<nav [^>]*aria-label="Move navigation">.*<\/nav>$/);
   return [...bar.matchAll(/<button[^>]*>/g)].map(([button]) =>
     button.replace(/ (type|class)="[^"]*"/g, ""),
   );
 }
 
-test("an open game offers the desktop steps with their keys and a pressed flip button", () => {
+test("an open game offers the desktop steps in the desktop order, with their keys and a pressed flip button", () => {
   expect(navigation(0, 2, true)).toEqual([
+    '<button aria-label="Flip board" title="Flip board" aria-pressed="true">',
     '<button aria-label="Starting position" title="Starting position (Home)" disabled="">',
     '<button aria-label="Previous move" title="Previous move (←)" disabled="">',
-    "<button>",
     '<button aria-label="Next move" title="Next move (→)">',
     '<button aria-label="End of line" title="End of line (End)">',
-    '<button aria-label="Flip board" title="Flip board" aria-pressed="true">',
   ]);
   expect(navigation(2, 2, false)).toEqual([
+    '<button aria-label="Flip board" title="Flip board" aria-pressed="false">',
     '<button aria-label="Starting position" title="Starting position (Home)">',
     '<button aria-label="Previous move" title="Previous move (←)">',
-    "<button>",
     '<button aria-label="Next move" title="Next move (→)" disabled="">',
     '<button aria-label="End of line" title="End of line (End)" disabled="">',
-    '<button aria-label="Flip board" title="Flip board" aria-pressed="false">',
   ]);
 });
 
 test("the explored line steps back and offers no move ahead", () => {
   expect(navigation(2, undefined, false)).toEqual([
+    '<button aria-label="Flip board" title="Flip board" aria-pressed="false">',
     '<button aria-label="Starting position" title="Starting position (Home)">',
     '<button aria-label="Previous move" title="Previous move (←)">',
-    "<button>",
-    '<button aria-label="Flip board" title="Flip board" aria-pressed="false">',
   ]);
 });

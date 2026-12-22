@@ -162,8 +162,10 @@ export function client(
         signal: signal ?? null,
       });
     },
-    game: (id: string, number: number) =>
-      request<Game>(`collections/${id}/games/${number}`),
+    game: (id: string, number: number, signal?: AbortSignal) =>
+      request<Game>(`collections/${id}/games/${number}`, {
+        signal: signal ?? null,
+      }),
     analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>
       request<Analysis>(

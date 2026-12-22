@@ -226,7 +226,7 @@
 }
 
 .playerRow[data-has-moves="true"] .navigation {
-  min-width: calc(6 * var(--icon-button-width));
+  min-width: calc(var(--player-control-count) * var(--icon-button-width));
   justify-content: flex-end;
 }
 

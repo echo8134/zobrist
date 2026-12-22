@@ -31,6 +31,8 @@
   --player-stone-dark: #101315;
   --player-control-width: 28px;
   --player-control-compact-width: 23px;
+  /* A replay keeps room for this many move controls, the continuation picker among them. */
+  --player-control-count: 6;
   --board-label-padding: 2px;
   --board-top-room: calc(
     48px +
