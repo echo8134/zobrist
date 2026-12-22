@@ -18,7 +18,7 @@ use super::{AccountConnection, CollectionEntry, Response};
 
 const NIGHTLY: &str = "io.github.echo8134.zobrist.nightly";
 const TEST_PREFIX: &str = "io.github.echo8134.zobrist-test.";
-const FOLDER: &str = "library-folder.json";
+pub(super) const FOLDER: &str = "library-folder.json";
 const UNAVAILABLE: &str =
     "Library folder unavailable. Reconnect it or choose a folder in Settings.";
 
@@ -164,7 +164,7 @@ fn location(directory: &Path) -> LibraryResult {
     }
 }
 
-fn choose(directory: &Path, path: Option<&Path>) -> io::Result<()> {
+pub(super) fn choose(directory: &Path, path: Option<&Path>) -> io::Result<()> {
     if let Some(path) = path {
         if !path.is_absolute() || !path.is_dir() {
             return Err(io::Error::other(UNAVAILABLE));
