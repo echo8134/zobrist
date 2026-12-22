@@ -1,67 +1,66 @@
 # zobrist
 
-Personal chess database in Rust. `ARCHITECTURE.md` is the map and its invariants are binding. The gate enforces the dependency direction and document paths. Review checks the invariants. Everything in the repository is in English, whatever language the conversation uses.
+Write everything in the repository in English, whatever language the conversation uses. `ARCHITECTURE.md` is the map, and its invariants are binding.
 
 ## Gate
 
-`scripts/check.sh --all` is the whole gate, the same locally and in CI. Run it before you report any work as done and quote its last lines as evidence. Fix the cause, never the gate.
+Run `scripts/check.sh --all`, as CI does, and quote its last lines before reporting work done. Fix the cause, never the gate.
 
-## Releases
+The gate is `scripts/`, `.github/`, `clippy.toml`, `deny.toml`, `rust-toolchain.toml`, `.config/nextest.toml`, the `Cargo.toml` lints, and this file. Get the maintainer's yes before merging a PR that loosens the gate, deletes a test, weakens an assertion, or changes this file. Loosening lets something pass that failed before.
 
-release-plz keeps one release PR open on a branch that starts with `release-plz-`. Only the maintainer merges it, because the merge publishes a release. It gets no review round. The title of each `feat`, `fix`, and `perf` PR becomes a line of the changelog, so write that title for a chess player.
+## Coding rules
 
-## Rules the gate cannot check
-
-These are traps, not a map. The lints in `Cargo.toml` and `clippy.toml` own everything a lint can own. Do not repeat them here.
-
-- No `utils`, `helpers`, or `common` modules. No abstraction with a single caller. Prefer adding to an existing file over creating a small new one. A new file is a new logical unit.
-- Full words in names. No `q` for queue, no `cfg` for config.
-- A bug fix starts with a failing test. Run it, see it fail, and only then edit the implementation. Never write the test and the fix in the same edit. After the fix, run it again.
-- For a mechanical rewrite (rename, mass edit), run a tool (rustfmt, a script, `cargo fix`) and review the diff. Never type it by hand file by file.
-- Past the boundary parsers, handle only the cases the spec names. For anything else, ask first.
-- Tests are the specification. Call code the way users do and assert literal expected values.
-- Comments only for a non-obvious why.
-- Verify the base of every delegated worktree. In the brief, name the commit that the agent must start from, and have the agent print `git rev-parse HEAD` before it edits anything. Claude Code creates a worktree from the `main` that the remote had at the last fetch, not from your branch, and a stale base wastes the work.
-- No time estimates anywhere.
+- No `utils`, `helpers`, or `common` modules, and no single-caller abstractions.
+- Prefer an existing file. Create one only for a new logical unit.
+- Use full words in names, not `q` or `cfg`.
+- For a bug fix, first write a failing test and run it to see it fail. Then fix the implementation in a separate edit and rerun the test.
+- Make mechanical rewrites with rustfmt, a script, or `cargo fix`, never by hand, and review the diff.
+- Past the boundary parsers, handle only the cases the spec names, and ask first about others.
+- Tests are the specification. Call code as users do and assert literal expected values.
+- Use comments only for reasons the code cannot show. Give no time estimates.
+- Name the base commit in each delegated worktree brief, and check the agent's `git rev-parse HEAD` before it edits.
 
 ## Workflow
 
-- The backlog is GitHub issues: `idea` is a wish, `spec` is a step ready to build, `bug` is a defect. Issue forms in `.github/ISSUE_TEMPLATE/` define the fields, and GitHub renders each as a `### Label` heading. Read with `gh issue view N --json title,body,labels`. Create with `gh issue create --label spec --body-file FILE`, where FILE uses the form's labels as `###` headings in order.
-- Spec before code. A `feat` or `fix` PR implements one issue and closes it. A PR of another type needs an issue only when one defines its scope.
-- The body of a PR uses the sections in `.github/pull_request_template.md`. Keep `Why`, `Scope`, and `Verification`, and delete any other section that has nothing to say. The body becomes the squash commit body, so keep it under about 40 lines.
-- `main` is the only long-lived branch. Branch from `main` and open the PR against it. When the checks are green and the Review section allows it, squash-merge the PR. Releases are tags on `main`.
-- Small PRs, one concern each, Conventional Commit titles. If review follow-ups grow the diff by more than half or add new state, stop and ask.
-- A decision that is hard to reverse gets an entry in the Decisions section of `ARCHITECTURE.md`. Update `ARCHITECTURE.md` when a crate or invariant changes. After a handful of feature PRs comes one that only simplifies.
+- The backlog is GitHub issues. `idea` marks a wish, `spec` a step ready to build, and `bug` a defect.
+- Read an issue with `gh issue view N --json title,body,labels`. Create one with `gh issue create --label spec --body-file FILE`, using its form's field labels from `.github/ISSUE_TEMPLATE/` as ordered `###` headings.
+- Write the spec before any code. A `feat` or `fix` PR implements and closes one issue. Other PRs need an issue only when one defines their scope.
+- Agents may create issues, branches, commits, and PRs. Branch from and target `main`, the only long-lived branch. Releases are tags on `main`.
+- Keep PRs small and single-concern, with Conventional Commit titles.
+- Fill the PR body from `.github/pull_request_template.md`, keeping `Why`, `Scope`, and `Verification` and deleting empty sections. It becomes the squash commit body, so keep it under about 40 lines.
+- Get the maintainer's yes or no before coding a hard-to-reverse decision, and record it under Decisions in `ARCHITECTURE.md`.
+- After a handful of feature PRs, open a simplify-only PR.
+
+## Releases
+
+Only the maintainer merges the release-plz PR on its `release-plz-*` branch, without review, because merging publishes a release. Write `feat`, `fix`, and `perf` PR titles for chess players because they become changelog entries.
 
 ## Review
 
-Review exists to catch a defect before the merge. Zero comments is not the goal.
-
-- A `feat`, `fix`, `refactor`, or `perf` PR gets one review round, and so does a PR of any type that touches the gate. The agent that did not write the PR reviews it, because an author does not see the gaps in their own reasoning. Any other PR merges on green checks without a round.
-- The branch name says who wrote the PR. It starts with `claude` or `codex`, then a slash and the topic. When the checks of a `claude` PR are green, comment `@codex review` once. When the checks of a `codex` PR are green, a Claude session reviews the diff against the Code Review Rules and posts each finding as a review comment.
-- Sort every finding. Fix a defect that the diff introduced. Dismiss style, taste, and anything the gate already checks, with a one-line reason in the thread. File a defect that the diff did not introduce as a `bug` issue. Ask the maintainer about a security or data-loss finding that you cannot settle. Resolve every thread before the merge.
-- Request a second round only if the first round led to a code fix. Never request a third. If the second round finds another defect, stop and ask.
-- The gate is `scripts/`, `.github/`, `clippy.toml`, `deny.toml`, `rust-toolchain.toml`, `.config/nextest.toml`, the lints in `Cargo.toml`, and this file. The gate checks the author's work, so the author never judges a change to it alone.
-- A PR waits for the maintainer's yes when it loosens the gate, deletes a test, weakens an assertion, or changes this file. A change loosens the gate when something passes afterwards that failed before. Say in the PR body what gets weaker and why. After the yes, merge it.
+- Name topic branches `claude/<topic>` or `codex/<topic>` after the author. The agent that did not write a PR reviews it.
+- Give each `feat`, `fix`, `refactor`, or `perf` PR, and any PR that touches the gate, one review round. Other PRs merge on green checks.
+- Once checks pass, comment `@codex review` once on a `claude/<topic>` PR. For a `codex/<topic>` PR, a Claude session reviews the diff against the Code Review Rules and posts each finding as a review comment.
+- Fix defects the diff introduced and file others as `bug` issues. Dismiss style, taste, and gate-checked findings with a one-line reason in the thread. Ask the maintainer about security or data-loss findings you cannot settle. Resolve every thread before merging.
+- Request a second round only after a first-round code fix, never a third. If round two finds another defect, stop and ask.
+- If review follow-ups grow the diff by more than half or add new state, stop and ask.
+- Squash-merge once checks are green and this section allows it.
 
 ## Code Review Rules
 
-These rules are for the reviewer. Report a defect that the diff introduces. Leave formatting, naming, and lint findings to the gate.
+Reviewers report defects the diff introduces and leave formatting, naming, and lints to the gate. Report any of the following.
 
-- The invariants in `ARCHITECTURE.md` are binding. A diff that breaks one is a defect.
-- A diff that adds a crate, changes a dependency edge, or changes an invariant is a defect unless it also changes `ARCHITECTURE.md`.
-- A diff that deletes a test, weakens an assertion, or loosens the gate is a defect unless the PR body gives the reason.
+- Breaking an invariant in `ARCHITECTURE.md`.
+- Adding a crate or changing a dependency edge or invariant without updating `ARCHITECTURE.md`.
+- Deleting a test, weakening an assertion, or loosening the gate without saying in the PR body what gets weaker and why.
 
 ## Rules hygiene
 
-Every agent session reads this file, so every line costs attention. Before you propose a rule, try to make the mistake impossible: by structure or types first, then by a check in the gate whose error names the fix, then by a test. A sentence here is the last resort.
-
-A new rule must be non-obvious, concrete enough to act on, and backed by an incident. Two incidents are enough. One is enough when the mistake is silent and costly. Write the reason into the rule. Clarifying an existing rule is always welcome.
-
-Delete a rule in the PR that makes a check enforce it. The PR that only simplifies also removes every rule that no longer changes what an agent does.
-
-Propose a rule under a "Suggested AGENTS.md additions" heading in the PR body. Never edit this file during feature or fix work. A rule for one crate goes in that crate's own `AGENTS.md`. No architecture descriptions here.
+- Before proposing a rule, prevent the mistake with structure or types, then a gate check whose error names the fix, then a test.
+- A new rule must be non-obvious, actionable, and state its reason. It needs two incidents, or one when the mistake is silent and costly. Clarifications are welcome.
+- Propose rules under a "Suggested AGENTS.md additions" heading in the PR body. Never edit this file during feature or fix work.
+- Keep lint rules and architecture descriptions out of this file. Put crate rules in that crate's `AGENTS.md`.
+- Delete a rule in the PR that makes a check enforce it. Simplify-only PRs drop rules that no longer change behavior.
 
 ## Boundaries
 
-Agents create issues, branches, commits, and PRs against `main`, and squash-merge a PR when the Review section allows it. Agents never push to `main` directly, never enable auto-merge, never merge with `--admin`, never force-push, never change repository settings or rules, never create remote repos, and never touch releases or secrets. A decision that is hard to reverse gets a yes or no from the maintainer before the code. No attribution trailers.
+Never push to `main` directly, enable auto-merge, merge with `--admin`, force-push, change repository settings or rules, create remote repos, or touch releases or secrets. Add no attribution trailers.
