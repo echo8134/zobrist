@@ -101,13 +101,38 @@ async function expectPanelTools() {
   expect(await notation().isDisplayed()).toBe(false);
 }
 
-async function copyFrom(name: string) {
+const copyStatus = "main:not([hidden]) output";
+
+async function focusEditEntry(name: string) {
   const button = await boardMenuEntry("Edit", name);
   await expect(button).toBeEnabled();
   await browser.execute("arguments[0].focus()", button);
   await expect(button).toBeFocused();
-  nativeKey("enter");
-  return browser.$("main output");
+}
+
+// The confirmation disappears by itself, so the page keeps it for a slow driver.
+async function copyFrom(name: "Copy FEN" | "Copy PGN") {
+  await focusEditEntry(name);
+  await browser.execute(`
+    const output = document.querySelector("${copyStatus}");
+    window.copyConfirmation = "";
+    window.copyObserver = new MutationObserver(() => {
+      if (!window.copyConfirmation && output.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+        window.copyConfirmation = output.innerText;
+    });
+    window.copyObserver.observe(output, { characterData: true, childList: true, subtree: true });
+  `);
+  try {
+    nativeKey("enter");
+    return await browser.waitUntil(
+      () => browser.execute<string, []>("return window.copyConfirmation"),
+      { timeoutMsg: `The window did not confirm ${name}` },
+    );
+  } finally {
+    await browser.execute(
+      "window.copyObserver.disconnect(); delete window.copyObserver; delete window.copyConfirmation;",
+    );
+  }
 }
 
 async function pasteInto(name: string) {
@@ -210,8 +235,7 @@ describe("recorded evaluation and move times in a PGN file", () => {
     await expect(readings()).toBeElementsArrayOfSize(0);
     await expect(named("Edit move times")).not.toExist();
 
-    const copy = await copyFrom("Copy PGN");
-    await expect(copy).toHaveText("Copied PGN");
+    expect(await copyFrom("Copy PGN")).toBe("Copied PGN");
     await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue(
@@ -491,9 +515,8 @@ describe("setting up a position and exchanging game text", () => {
   it("pastes the exact FEN and PGN copied from the Edit menu", async () => {
     await play("e2", "e4");
     await play("e7", "e5");
-    const copyFen = await copyFrom("Copy FEN");
-    await expect(copyFen).toHaveText("Copied FEN");
-    await expect(copyFen).toHaveText("");
+    expect(await copyFrom("Copy FEN")).toBe("Copied FEN");
+    await expect(browser.$(copyStatus)).toHaveText("");
     await chooseBoardTool("Edit", "Paste PGN…");
     await expectPanelTools();
     await pasteInto("PGN text");
@@ -502,8 +525,7 @@ describe("setting up a position and exchanging game text", () => {
     );
     await named("Cancel").click();
 
-    const copyPgn = await copyFrom("Copy PGN");
-    await expect(copyPgn).toHaveText("Copied PGN");
+    expect(await copyFrom("Copy PGN")).toBe("Copied PGN");
     await chooseBoardTool("Edit", "Paste PGN…");
     await pasteInto("PGN text");
     await expect(named("PGN text")).toHaveValue("1. e4 e5 *\n", {
@@ -579,7 +601,8 @@ describe("setting up a position and exchanging game text", () => {
     await named("Open as new game").click();
     await expectSetupAvailable();
     await play("e2", "e4");
-    await copyFrom("Copy PGN");
+    await focusEditEntry("Copy PGN");
+    nativeKey("enter");
     const reason =
       "This game cannot be written as PGN. invalid FEN would discard the move text";
     // The opening problem stands alone until the writer answers.
