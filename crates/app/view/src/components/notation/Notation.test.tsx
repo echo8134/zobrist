@@ -93,7 +93,7 @@ function render(
   place: number[],
   notation = moves,
   board = {},
-  overrides: Partial<GamePicture> = {},
+  overrides: Partial<GamePicture> = { evaluation: "+4.23" },
 ) {
   const game: Game = {
     id: 1,
@@ -104,7 +104,6 @@ function render(
       tags: [{ name: "Opening", value: "Opening spoiler" }],
       startComments: notation.length ? [] : ["Initial spoiler"],
       result: "whiteWin",
-      evaluation: "+4.23",
       turn: "white",
       hasNextMove: true,
       ...overrides,
@@ -302,6 +301,26 @@ test("training hides the solution, other branches, result and annotations only o
   expect(render(face, [])).toContain("White to move");
   expect(render(face, [])).not.toContain(">e4");
   expect(render(face, [], [])).not.toContain("Initial spoiler");
+});
+
+test("the notation shows the evaluation and the Times editor but leaves the times to the board", () => {
+  const times: Partial<GamePicture> = {
+    clock: { side: "black", time: "0:04:56" },
+    elapsed: { side: "black", time: "0:00:04" },
+  };
+  const evaluated = render(
+    {},
+    [0, 0],
+    moves,
+    {},
+    { ...times, evaluation: "+4.23" },
+  );
+  expect(evaluated).toContain("Evaluation <strong>+4.23</strong>");
+  expect(evaluated).toContain('aria-label="Edit move times"');
+  expect(evaluated).not.toMatch(/0:04:56|0:00:04/);
+  const timed = render({}, [0, 0], moves, {}, times);
+  expect(timed).not.toContain("Recorded move values");
+  expect(timed).toContain('aria-label="Edit move times"');
 });
 
 test("reveal adds exactly one move along the selected line, including nested alternatives", () => {

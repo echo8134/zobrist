@@ -5,6 +5,7 @@ import { expect } from "@wdio/globals";
 import {
   boardMenuEntry,
   chooseBoardTool,
+  clickSquare,
   drawnBoard,
   expectMove,
   play,
@@ -637,17 +638,24 @@ describe("board appearance", () => {
       await expect(app.$$("cg-board piece")).toBeElementsArrayOfSize(3);
       await app.$("main:not([hidden])").$("aria/Use position").click();
       await expect(
+        app.$$("header [role=tab][data-board-tab]"),
+      ).toBeElementsArrayOfSize(4);
+      await expect(
         await boardMenuEntry("Edit", "Set up position…", app),
       ).toBeEnabled();
       await app.keys("Escape");
-      stage = "promoting a pawn";
-      const board = app.$("main cg-board");
-      const square = (await board.getSize("width")) / 8;
-      for (const rank of [7, 8])
-        await board.click({
-          x: Math.round(-3.5 * square),
-          y: Math.round((4.5 - rank) * square),
-        });
+      await expect(app.$('[role="menu"]')).not.toExist();
+      stage = "selecting the pawn on a7";
+      await clickSquare("a7", app);
+      await expect(
+        app.$("main[data-game] cg-board square.move-dest"),
+      ).toBeDisplayed();
+      stage = "promoting the pawn on a8";
+      await clickSquare("a8", app);
+      await expect(
+        app.$('main[data-game] button[aria-label="Queen"]'),
+      ).toBeDisplayed();
+      stage = "checking the promotion pieces";
       for (const [role, file] of Object.entries({
         Queen: "wQ.svg",
         Knight: "wN.svg",
