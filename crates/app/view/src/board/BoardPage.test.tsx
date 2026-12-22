@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ask } from "../ipc";
 import { BoardMenus } from "./BoardMenus";
-import { BoardPage } from "./BoardPage";
+import { BoardPage, type Tiles } from "./BoardPage";
 import type { Tab } from "./tabs";
 
 vi.mock("./BoardSettings", () => ({}));
@@ -60,7 +60,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function render(current = tab) {
+function render(current = tab, layer: Tiles["layer"] = () => null) {
   nextState = 0;
   return renderToStaticMarkup(
     <BoardPage
@@ -77,7 +77,7 @@ function render(current = tab) {
       tiles={{
         view: [],
         layout: [],
-        layer: () => null,
+        layer,
         comparing: false,
         restore: undefined,
         analysis: { targets: [], add: undefined },
@@ -116,6 +116,117 @@ test("the result list identifies the game between navigation buttons", () => {
   expect(render({ ...tab, sequence: undefined })).not.toContain(
     'aria-label="Game list"',
   );
+});
+
+/** The accessible names and texts of the player rows, from the top of the board down. */
+function playerRows(
+  picture: Partial<Tab["picture"]>,
+  bottomSide: Tab["bottomSide"] = "white",
+) {
+  const page = render(
+    { ...tab, bottomSide, picture: { ...tab.picture, ...picture } },
+    (contents) => contents["Board"]?.content,
+  );
+  const [top = "", bottom = ""] = page
+    .split(/(?=<span[^>]*aria-label="(?:White|Black) player")/)
+    .slice(1);
+  return [top, bottom.split("<nav")[0] ?? ""].map((row) =>
+    [...row.matchAll(/<span[^>]*?(?:aria-label="([^"]+)"[^>]*)?>([^<]*)/g)].map(
+      ([, name, text]) => (name && text ? `${name} | ${text}` : name || text),
+    ),
+  );
+}
+
+const players = [
+  { name: "White", value: "Alex" },
+  { name: "WhiteTitle", value: "IM" },
+  { name: "WhiteFed", value: "GER" },
+  { name: "WhiteElo", value: "2446" },
+  { name: "Black", value: "Sam" },
+  { name: "BlackTitle", value: "GM" },
+  { name: "BlackFed", value: "NED" },
+  { name: "BlackElo", value: "2558" },
+];
+
+test("each player row names the player with title, federation and rating, and follows the board when it turns", () => {
+  const white = ["White player", "IM", "Alex", "GER | 🇩🇪", "2446"];
+  const black = ["Black player", "GM", "Sam", "NED | 🇳🇱", "2558"];
+  expect(playerRows({ tags: players })).toEqual([black, white]);
+  expect(playerRows({ tags: players }, "black")).toEqual([white, black]);
+});
+
+test.each([
+  ["BEN", "🇧🇯"],
+  ["CAR", "🇨🇫"],
+  ["TPE", "🇹🇼"],
+  ["TRI", "🇹🇹"],
+])("a player row shows the flag for federation %s", (code, flag) => {
+  const [black] = playerRows({ tags: [{ name: "BlackFed", value: code }] });
+  expect(black).toEqual(["Black player", "Black", `${code} | ${flag}`]);
+});
+
+test("Windows shows the recorded federation codes for unsupported flag emoji", () => {
+  vi.stubGlobal("navigator", { platform: "Win32" });
+  expect(
+    playerRows({
+      tags: [
+        { name: "WhiteFed", value: "SUI" },
+        { name: "BlackFed", value: "ENG" },
+      ],
+    }),
+  ).toEqual([
+    ["Black player", "Black", "ENG"],
+    ["White player", "White", "SUI"],
+  ]);
+});
+
+test("a player row leaves out missing details and shows an unknown federation without a flag", () => {
+  expect(
+    playerRows({
+      tags: [
+        { name: "White", value: "?" },
+        { name: "WhiteTitle", value: "-" },
+        { name: "WhiteFed", value: "?" },
+        { name: "WhiteElo", value: "" },
+        { name: "BlackFed", value: "constructor" },
+      ],
+    }),
+  ).toEqual([
+    ["Black player", "Black", "constructor"],
+    ["White player", "White"],
+  ]);
+});
+
+test("each player row shows the recorded times of its own side", () => {
+  const times: Partial<Tab["picture"]> = {
+    tags: [],
+    clock: { side: "black", time: "0:04:56" },
+    elapsed: { side: "black", time: "0:00:04" },
+    previousClock: { side: "white", time: "0:04:59" },
+  };
+  const white = ["White player", "White", "White clock 0:04:59 | 0:04:59"];
+  const black = [
+    "Black player",
+    "Black",
+    "Black clock 0:04:56 | 0:04:56",
+    "Black spent 0:00:04 | spent 0:00:04",
+  ];
+  expect(playerRows(times)).toEqual([black, white]);
+  expect(playerRows(times, "black")).toEqual([white, black]);
+  expect(
+    playerRows({
+      tags: [],
+      elapsed: { side: "white", time: "1:27:00" },
+      previousElapsed: { side: "black", time: "1:19:00" },
+    }),
+  ).toEqual([
+    ["Black player", "Black", "Black spent 1:19:00 | spent 1:19:00"],
+    ["White player", "White", "White spent 1:27:00 | spent 1:27:00"],
+  ]);
+  expect(playerRows({ tags: [] })).toEqual([
+    ["Black player", "Black"],
+    ["White player", "White"],
+  ]);
 });
 
 test.each([
