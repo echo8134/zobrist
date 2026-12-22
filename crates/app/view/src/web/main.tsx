@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter";
 import "./web.css";
 import { BookOpen, Database, LogOut } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { IconButton } from "../controls/IconButton";
@@ -183,6 +183,21 @@ function Workspace({
     };
   }, [api, retry, signOut]);
   useUnloadWarning(dirty || saving);
+  // The desktop Light theme while the system asks for light. The sign-in card keeps its own rules.
+  useLayoutEffect(() => {
+    const light = window.matchMedia("(prefers-color-scheme: light)");
+    const page = document.documentElement;
+    const follow = () => {
+      if (light.matches) page.setAttribute("data-theme", "light");
+      else page.removeAttribute("data-theme");
+    };
+    follow();
+    light.addEventListener("change", follow);
+    return () => {
+      light.removeEventListener("change", follow);
+      page.removeAttribute("data-theme");
+    };
+  }, []);
 
   return (
     <>
@@ -251,6 +266,7 @@ function Workspace({
             <References
               api={api}
               collections={user.collections}
+              shown={!showAnalyses && status === "ready"}
               analyze={(game) => {
                 if (
                   dirty &&
