@@ -504,6 +504,143 @@ describe("games in a collection", () => {
     });
   });
 
+  it("follows a variation while the database is open and stops at close, even during the fade", async () => {
+    const source = join(directory, "Lines.pgn");
+    writeFileSync(
+      source,
+      `[Event "Line A"]
+[White "Alice"]
+[Black "Alex"]
+[Result "*"]
+
+1. Nf3 Nf6 2. g3 g6 3. Bg2 *
+
+[Event "Line B"]
+[White "Betty"]
+[Black "Ben"]
+[Result "*"]
+
+1. g3 Nf6 2. Nf3 g6 3. d4 *
+
+[Event "Variation only"]
+[White "Cara"]
+[Black "Carl"]
+[Result "*"]
+
+1. e4 (1. Nf3 Nf6 2. g3 g6 3. c4) e5 *
+`,
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, browse);
+      await expectSelectedCollection(app, browse);
+      await app.$("header").$("aria/New board").click();
+      await app.execute(`
+        const original = window.fetch;
+        const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+        window.lookups = 0;
+        window.fetch = async function(input, options) {
+          const response = original.call(window, input, options);
+          if (String(input) === endpoint && typeof options?.body === "string" &&
+              JSON.parse(options.body).request?.type === "SearchDatabasePosition") {
+            window.lookups++;
+            if (window.hold) {
+              window.hold = false;
+              await new Promise(resolve => { window.release = resolve; });
+            }
+          }
+          return response;
+        };
+      `);
+      const count = () => app.execute("return window.lookups");
+      await play(app, "e2", "e4", "e4");
+      await app.keys("ArrowLeft");
+      await expect(
+        app.$('main:not([hidden]) ol [aria-current="true"]'),
+      ).not.toExist();
+      await play(app, "g1", "f3", "Nf3");
+      await play(app, "g8", "f6", "Nf6");
+      await play(app, "g2", "g3", "g3");
+      await play(app, "g7", "g6", "g6");
+      await expect(
+        app.$('main:not([hidden]) ol ol button[aria-current="true"]'),
+      ).toHaveText("g6");
+      expect(await count()).toBe(0);
+
+      await choose("View", "Add database", app);
+      const pane = () => tile("Database", app);
+      await expect(pane().$("caption")).toHaveText(/2 games with a next move/);
+      await expect(pane().$("aria/Games after Bg2")).toHaveText("1");
+      await expect(pane().$("aria/Games after d4")).toHaveText("1");
+      await expect(pane().$$("tbody tr")).toBeElementsArrayOfSize(2);
+      const handlesArrows = await app.execute(
+        `const select = arguments[0];
+         select.focus();
+         return select.dispatchEvent(new KeyboardEvent("keydown", {
+           key: "ArrowLeft", cancelable: true, bubbles: true
+         }));`,
+        await pane().$("select").getElement(),
+      );
+      expect(handlesArrows).toBe(true);
+      await play(app, "c2", "c4", "c4");
+      await expect(pane().$("p")).toHaveText("No games match this position.");
+      await expect(pane().$("tbody")).not.toExist();
+      await app.keys("ArrowLeft");
+      await expect(pane().$("aria/Games after d4")).toHaveText("1");
+      // Pause any exit animation so a slow runner cannot miss searches during the fade.
+      await app.execute(`
+        window.hold = true;
+        const style = document.createElement("style");
+        style.textContent = "section[inert] { animation-play-state: paused !important }";
+        document.head.append(style);
+      `);
+      await app.keys("ArrowLeft");
+      await expectMove(app, "g3");
+      await app.waitUntil(() => app.execute("return !!window.release"));
+      const before = await count();
+      await pane().moveTo();
+      await pane().$("aria/Close Database").click();
+      await expect(pane()).not.toExist();
+      await app.execute("window.release()");
+      await app.keys("ArrowRight");
+      await expectMove(app, "g6");
+      await app.keys("ArrowLeft");
+      await expectMove(app, "g3");
+      await app.execute(
+        'for (const animation of document.querySelector("section[inert]")?.getAnimations() ?? []) animation.finish()',
+      );
+      await expect(app.$("main:not([hidden]) section[inert]")).not.toExist();
+      await app.keys("ArrowRight");
+      await expectMove(app, "g6");
+      await app.keys("ArrowLeft");
+      await expectMove(app, "g3");
+      expect(await count()).toBe(before);
+      await choose("View", "Add database", app);
+      await expect(pane().$("aria/Games after g6")).toHaveText("2");
+
+      await app.keys("ArrowRight");
+      await pane().$("aria/Games after d4").click();
+      await expect(pane()).toHaveText(/d4 · 1 game/);
+      await expect(pane().$$("tbody tr")).toBeElementsArrayOfSize(1);
+      const match = pane().$('button[aria-label="Select Betty – Ben"]');
+      await expect(match).toBeDisplayed();
+      await expectMove(app, "g6");
+
+      const boards = () => app.$$("header [data-board-tab]");
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await nativeClick(app, match, "double");
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expect(
+        app.$('header [data-board-tab][aria-selected="true"]'),
+      ).toHaveText("Betty - Ben");
+      const current = () =>
+        app.$('main:not([hidden]) ol button[aria-current="true"]');
+      await expect(current()).toHaveText("g6");
+      await app.keys("ArrowRight");
+      await expect(current()).toHaveText("d4");
+    });
+  });
+
   it("follows the board and distinguishes final positions, no matches and unreadable collections", async () => {
     await onCollection(async (app) => {
       await app.$("header").$("aria/New board").click();

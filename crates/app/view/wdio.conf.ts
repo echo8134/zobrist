@@ -75,10 +75,12 @@ export const config: WebdriverIO.Config = {
       },
     },
   },
-  onComplete: () => {
+  onComplete: (_exitCode, _config, _capabilities, results) => {
     exportsServer?.close();
     rmSync(data, { recursive: true, force: true });
     rmSync(cache, { recursive: true, force: true });
+    // WebdriverIO treats an empty shard as a successful run.
+    if (results.finished === 0) throw new Error("No desktop specs ran");
   },
   framework: "mocha",
   reporters: ["spec"],

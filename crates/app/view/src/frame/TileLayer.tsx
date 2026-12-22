@@ -304,10 +304,11 @@ export function useTiles(
   function close(tile: Tile) {
     setTileMenu(null);
     const rectangle = drawn.rectangles[tile.name];
-    // Unmount an engine immediately. A rapid reopen must never reuse the previous run.
+    // Engines and databases must stop following the board as soon as the tile closes.
     // Without motion no animation ends, so nothing would take the leaving tile away.
     if (
       tile.kind !== "Engine" &&
+      tile.kind !== "Database" &&
       rectangle &&
       !matchMedia("(prefers-reduced-motion: reduce)").matches
     )

@@ -169,10 +169,17 @@ const boardAndNotation = {
 };
 
 /** A refresh keeps the tab and restores the default layout. */
-async function startAgain() {
+async function startAgain(expected = boardAndNotation) {
+  await browser.execute(
+    'document.documentElement.setAttribute("data-reloading", "")',
+  );
   await browser.refresh();
-  await tabFromRight(1).click();
-  await expectTiles(boardAndNotation);
+  const restored = browser.$(
+    'html:not([data-reloading]) header [role="tablist"] > :last-child [data-board-tab]',
+  );
+  await restored.waitForDisplayed();
+  await restored.click();
+  await expectTiles(expected);
 }
 
 describe("keyboard focus in a split", () => {
@@ -661,9 +668,7 @@ describe("a board tab as tiles", () => {
     await expectTiles(resized);
     await tabFromRight(2).click();
     await expectTiles(boardAndNotation);
-    await browser.refresh();
-    await tabFromRight(1).click();
-    await expectTiles(resized);
+    await startAgain(resized);
     await choose("Layout", "Forget default layout");
     await expectTiles(resized);
     await startAgain();

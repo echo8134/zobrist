@@ -736,6 +736,69 @@ fn a_replaced_collection_cannot_open_an_unrelated_position_or_create_a_board() -
 }
 
 #[test]
+fn a_filtered_game_must_still_play_the_move_at_the_first_match() -> io::Result<()> {
+    let directory = folder("native-continuation")?;
+    let source = directory.join("Examples.pgn");
+    let path = directory.join("Examples.zobrist");
+    fs::write(&source, "1. e4 *\n\n1. g3 Nf6 2. Nf3 g6 3. d4 *\n")?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let games = SharedGames::default();
+    let start = ask(&games, json!({"type":"NewGame"}))?;
+    let position = json!("rnbqkb1r/pppppp1p/5np1/8/8/5NP1/PPPPPP1P/RNBQKB1R w KQkq - 0 3");
+    let matches = ask(
+        &games,
+        json!({
+            "type":"SearchDatabasePosition", "game":1, "revision":0, "positionFen":position,
+            "path":path, "page":1, "san":"d4"
+        }),
+    )?;
+    assert_eq!(matches["answer"]["total"], 1);
+    assert_eq!(matches["answer"]["rows"][0]["number"], 2);
+    assert_eq!(matches["answer"]["rows"][0]["ply"], 4);
+    let open = |number, fen: &Value| {
+        ask(
+            &games,
+            json!({
+                "type":"OpenDatabaseGame", "path":path, "number":number, "ply":4, "expectedFen":fen,
+                "continuation":{"fen":fen, "ply":4, "san":"d4"}
+            }),
+        )
+    };
+    assert_eq!(open(2, &position)?["answer"]["game"], 2);
+    let preview = ask(
+        &games,
+        json!({
+            "type":"OpenDatabaseGame", "path":path, "number":2, "ply":5,
+            "expectedFen":"rnbqkb1r/pppppp1p/5np1/8/3P4/5NP1/PPP1PP1P/RNBQKB1R b KQkq - 0 3",
+            "continuation":{"fen":position, "ply":4, "san":"d4"}
+        }),
+    )?;
+    assert_eq!(
+        preview["answer"]["picture"]["place"],
+        json!([0, 0, 0, 0, 0])
+    );
+    fs::rename(&path, directory.join("Previous.zobrist"))?;
+    fs::write(
+        &source,
+        concat!(
+            "1. g3 Nf6 2. Nf3 g6 *\n\n",
+            "1. g3 Nf6 2. Nf3 g6 3. c4 *\n\n",
+            "1. Nf3 Nf6 2. Ng1 Ng8 3. d4 *\n"
+        ),
+    )?;
+    zobrist_store::import_pgn(&source, &path, |_| Ok(())).unwrap();
+    let refused = json!({
+        "type":"Refusal", "reason":"fileChanged",
+        "system":"The game no longer matches the selected continuation."
+    });
+    assert_eq!(open(2, &position)?["answer"], refused);
+    assert_eq!(open(1, &position)?["answer"], refused);
+    assert_eq!(open(3, &start["picture"]["fen"])?["answer"], refused);
+    assert_eq!(ask(&games, json!({"type":"NewGame"}))?["game"], 4);
+    fs::remove_dir_all(directory)
+}
+
+#[test]
 fn refuses_invalid_comparison_sources_and_out_of_range_opening_plies() -> io::Result<()> {
     let directory = folder("native-comparison-invalid")?;
     let path = directory.join("Study.zobrist");

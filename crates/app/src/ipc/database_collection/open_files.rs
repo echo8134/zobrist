@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use zobrist_store::Database;
+use zobrist_store::{Database, OpenError, PositionComparison};
 
 use super::database_error;
 
@@ -101,6 +101,10 @@ fn slot(path: &Path) -> Arc<Slot> {
 }
 
 pub(super) fn open(path: &Path, rank: usize) -> io::Result<Database> {
+    Ok(verified_source(path, rank)?.0)
+}
+
+fn verified_source(path: &Path, rank: usize) -> io::Result<(Database, Revision)> {
     // Overflow sources must not evict the same four hot indexes on every comparison.
     let slot = if rank < CAPACITY {
         slot(path)
@@ -114,11 +118,12 @@ pub(super) fn open(path: &Path, rank: usize) -> io::Result<Database> {
         && verified.opened.elapsed() < REVERIFY
         && revision == verified.revision
     {
-        return Ok(verified.database.clone());
+        return Ok((verified.database.clone(), revision));
     }
     *file = None;
     let database = Database::from_file(reader).map_err(database_error)?;
-    if Revision::read(path)?.0 != revision {
+    let (current, _) = Revision::read(path)?;
+    if current != revision {
         return Err(io::Error::other(
             "The collection changed while it was being opened. Please retry.",
         ));
@@ -128,7 +133,23 @@ pub(super) fn open(path: &Path, rank: usize) -> io::Result<Database> {
         opened: Instant::now(),
         database: database.clone(),
     });
-    Ok(database)
+    Ok((database, current))
+}
+
+pub(in crate::ipc) fn with_position_source(
+    path: &Path,
+    scan: impl FnOnce(Database) -> Result<PositionComparison, OpenError>,
+) -> io::Result<PositionComparison> {
+    super::file_name(path)?;
+    let (database, revision) = verified_source(path, 0)?;
+    let matches = scan(database).map_err(database_error)?;
+    if Revision::read(path).is_ok_and(|(current, _)| current == revision) {
+        Ok(matches)
+    } else {
+        Err(io::Error::other(
+            "The collection changed during the search. Please retry.",
+        ))
+    }
 }
 
 pub(super) fn forget(path: &Path) {
@@ -188,6 +209,38 @@ mod tests {
             forget(path);
         }
         fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn refuses_matches_when_the_collection_is_replaced_during_search() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("zobrist-scan-{}", process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("games.zobrist");
+        let pgn = root.join("games.pgn");
+        fs::write(&pgn, "[Event \"Original\"]\n\n1. e4 *\n")?;
+        zobrist_store::import_pgn(&pgn, &path, |_| Ok(())).unwrap();
+        let other = root.join("other.zobrist");
+        DatabaseWriter::create(&other)?.finish()?;
+        let result = with_position_source(&path, |database| {
+            Database::compare_position_by_source(
+                &[database],
+                &shakmaty::Chess::new(),
+                None,
+                None,
+                std::num::NonZeroUsize::MIN,
+                |_| {
+                    fs::rename(&other, &path).unwrap();
+                    None
+                },
+            )
+        });
+        forget(&path);
+        fs::remove_dir_all(root)?;
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "The collection changed during the search. Please retry."
+        );
+        Ok(())
     }
 
     #[test]
