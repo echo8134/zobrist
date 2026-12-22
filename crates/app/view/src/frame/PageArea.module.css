@@ -3,6 +3,14 @@
   container: page / inline-size;
   overflow: auto;
   padding: var(--area-padding);
+  /* The Files toolbar sets these. A page that starts with a row of its own takes them from
+     here, so the row and the content below it keep their place from page to page. */
+  --page-row-height: 34px;
+  --page-row-padding: 3px;
+  --page-row-inset: 10px;
+  --page-row-control-inset: 7px;
+  --page-content-gap: 14px;
+  --page-content-inset: 19px;
 }
 
 .heading {
@@ -16,21 +24,42 @@
   margin-right: var(--analysis-label-gap);
 }
 
-.area[data-files],
-.area[data-section="Events"] {
+.area:is(
+  [data-files],
+  [data-section="My games"],
+  [data-section="Opening repertoire"],
+  [data-section="Tactics"],
+  [data-section="Events"],
+  [data-section="Engines"]
+) {
   padding: 0;
 }
-.area[data-files] > .heading,
-.area[data-section="Events"] > .heading,
-.area[data-section="Engines"] > .heading {
+.area:is(
+    [data-files],
+    [data-section="My games"],
+    [data-section="Events"],
+    [data-section="Engines"]
+  )
+  > .heading {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
 }
+/* A page without commands has its title as the row. */
+.area:is([data-section="Opening repertoire"], [data-section="Tactics"])
+  > .heading {
+  display: flex;
+  align-items: center;
+  min-height: var(--page-row-height);
+  padding: var(--page-row-padding) var(--page-content-inset);
+  border-bottom: 1px solid var(--list-line-color);
+  font-size: var(--text-size);
+  font-weight: var(--top-bar-name-weight);
+}
 .overview {
-  padding: 14px 19px;
+  padding: var(--page-content-gap) var(--page-content-inset);
   max-width: calc(2 * var(--user-content-width) + 60px);
 }
 .groups {
@@ -65,17 +94,29 @@
   width: 15px;
   height: 15px;
 }
+/* A container query cannot restyle its own container, so the children carry the narrow values. */
 @container page (width < 576px) {
-  .overview {
-    padding: 8px 10px;
+  .area > * {
+    --page-content-gap: 8px;
+    --page-content-inset: 10px;
   }
   .groups {
     columns: 1;
   }
 }
+@container page (width < 435px) {
+  .area > * {
+    --page-row-inset: 4px;
+    --page-row-control-inset: 4px;
+  }
+}
 .versionLine {
   margin: var(--version-line-gap) 0 0;
   color: var(--version-line-color);
+}
+.area[data-section="Tactics"] > .versionLine {
+  margin: 0;
+  padding: var(--page-content-gap) var(--page-content-inset);
 }
 
 .settings {
