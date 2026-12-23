@@ -30,6 +30,10 @@
   min-height: 0;
 }
 
+.results:has(> [data-split]) {
+  flex-basis: calc(7 * var(--list-row-height));
+}
+
 .choice {
   margin: 0;
   padding: var(--list-cell-padding);

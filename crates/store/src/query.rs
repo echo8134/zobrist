@@ -1,10 +1,10 @@
 use std::cmp::{Ordering, Reverse};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::RangeInclusive;
 use std::str::FromStr;
-use std::sync::PoisonError;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use shakmaty::{Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, san::SanPlus};
 use zobrist_core::game::{Game, Move};
@@ -128,7 +128,7 @@ pub struct PositionMatches {
 }
 
 /// One continuation across the collections in the comparison.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComparisonMove {
     /// The move from the requested position.
     pub played: Move,
@@ -139,7 +139,7 @@ pub struct ComparisonMove {
 }
 
 /// A matching game and its copies in other collections.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ComparisonGame {
     /// The header in the first matching collection.
     pub row: PgnGameRow,
@@ -152,7 +152,7 @@ pub struct ComparisonGame {
 }
 
 /// All continuations and a filtered page of games from several collections.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PositionComparison {
     /// Continuations ordered by combined frequency, then notation.
     pub moves: Vec<ComparisonMove>,
@@ -160,6 +160,99 @@ pub struct PositionComparison {
     pub rows: Vec<ComparisonGame>,
     /// Games across all pages after grouping copies.
     pub total: usize,
+}
+
+const SAVED_PAGES: usize = 32;
+const PAGE_TAG_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Default)]
+pub(super) struct PositionPages(Mutex<VecDeque<Arc<PositionPage>>>);
+
+#[derive(Debug)]
+struct PositionPage {
+    target: Chess,
+    page: NonZeroUsize,
+    answer: Mutex<PageAnswer>,
+}
+
+#[derive(Debug)]
+enum PageAnswer {
+    Pending,
+    Saved(Arc<PositionComparison>),
+    TooLarge,
+}
+
+impl PositionPages {
+    fn get_or_search(
+        &self,
+        target: &Chess,
+        page: NonZeroUsize,
+        search: impl FnOnce() -> Result<PositionComparison, OpenError>,
+    ) -> Result<PositionComparison, OpenError> {
+        let mut pages = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = if let Some(entry) = pages
+            .iter()
+            .find(|entry| entry.page == page && entry.target == *target)
+        {
+            Arc::clone(entry)
+        } else {
+            // Evict the oldest idle page. Never evict a search while another caller waits for it.
+            if pages.len() == SAVED_PAGES {
+                let Some(index) = pages.iter().position(|entry| Arc::strong_count(entry) == 1)
+                else {
+                    drop(pages);
+                    return search();
+                };
+                pages.remove(index);
+            }
+            let entry = Arc::new(PositionPage {
+                target: target.clone(),
+                page,
+                answer: Mutex::new(PageAnswer::Pending),
+            });
+            pages.push_back(Arc::clone(&entry));
+            entry
+        };
+        drop(pages);
+
+        let mut answer = entry.answer.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*answer {
+            PageAnswer::Saved(result) => {
+                let result = Arc::clone(result);
+                drop(answer);
+                Ok((*result).clone())
+            }
+            PageAnswer::TooLarge => {
+                drop(answer);
+                search()
+            }
+            PageAnswer::Pending => {
+                let result = search()?;
+                // Only PGN tags can grow without a chess rule or the page size bounding them.
+                let bytes: usize = result
+                    .rows
+                    .iter()
+                    .map(|game| {
+                        let row = &game.row;
+                        row.white.len()
+                            + row.black.len()
+                            + row.date.len()
+                            + row.event.len()
+                            + row.result.len()
+                            + row.eco.as_ref().map_or(0, String::len)
+                            + row.white_elo.as_ref().map_or(0, String::len)
+                            + row.black_elo.as_ref().map_or(0, String::len)
+                    })
+                    .sum();
+                *answer = if bytes <= PAGE_TAG_BYTES {
+                    PageAnswer::Saved(Arc::new(result.clone()))
+                } else {
+                    PageAnswer::TooLarge
+                };
+                Ok(result)
+            }
+        }
+    }
 }
 
 impl ComparisonMove {
@@ -255,7 +348,18 @@ impl Database {
         san: Option<&str>,
         page: NonZeroUsize,
     ) -> Result<PositionComparison, OpenError> {
-        Self::compare_position_filtered(sources, target, source, san, page, None)
+        let search = || Self::compare_position_filtered(sources, target, source, san, page, None);
+        if let [database] = sources
+            && source.is_none()
+            && san.is_none()
+        {
+            database
+                .indexes
+                .position_pages
+                .get_or_search(target, page, search)
+        } else {
+            search()
+        }
     }
 
     /// Like [`Self::compare_position`], restricting both counts and games to the selected
@@ -531,5 +635,155 @@ impl Database {
         }
         drop(checkpoints);
         Ok(decoder.next_game()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+    use std::path::Path;
+    use std::sync::Barrier;
+    use std::sync::atomic::Ordering;
+    use std::thread;
+
+    use shakmaty::{Chess, Position};
+
+    use super::{Database, PositionComparison};
+
+    fn fixture() -> Database {
+        Database::open(Path::new("tests/fixtures/clean.zobrist")).unwrap()
+    }
+
+    fn first_page(database: &Database) -> PositionComparison {
+        Database::compare_position(
+            std::slice::from_ref(database),
+            &Chess::default(),
+            None,
+            None,
+            NonZeroUsize::MIN,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn concurrent_position_requests_read_at_most_one_page_search() {
+        let control = fixture();
+        let expected = first_page(&control);
+        let budget = control.indexes.bytes_read.load(Ordering::Relaxed);
+        assert!(budget > 0);
+        let database = fixture();
+        let start = Barrier::new(8);
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let handle = database.clone();
+                    start.wait();
+                    let page = first_page(&handle);
+                    assert_eq!(page.total, 2);
+                    assert_eq!(page.moves, expected.moves);
+                    assert_eq!(
+                        page.rows
+                            .iter()
+                            .map(|game| (game.row.number, game.ply, game.san.as_deref()))
+                            .collect::<Vec<_>>(),
+                        [(1, 0, Some("e4")), (2, 0, Some("f3"))]
+                    );
+                });
+            }
+        });
+        let bytes = database.indexes.bytes_read.load(Ordering::Relaxed);
+        assert!(
+            bytes <= budget,
+            "read {bytes} bytes for a single-search budget of {budget}"
+        );
+        assert_eq!(first_page(&database).total, 2);
+        assert_eq!(database.indexes.bytes_read.load(Ordering::Relaxed), bytes);
+    }
+
+    #[test]
+    fn saved_pages_respect_the_position_page_filters_and_open_file() {
+        let database = fixture();
+        let sources = std::slice::from_ref(&database);
+        let start = Chess::default();
+        let first = NonZeroUsize::MIN;
+        let mut answer = first_page(&database);
+        answer.rows.clear();
+        let after = start
+            .clone()
+            .play(
+                "e2e4"
+                    .parse::<shakmaty::uci::UciMove>()
+                    .unwrap()
+                    .to_move(&start)
+                    .unwrap(),
+            )
+            .unwrap();
+        let reply = Database::compare_position(sources, &after, None, None, first).unwrap();
+        assert_eq!(reply.total, 1);
+        assert_eq!(reply.rows[0].ply, 1);
+        assert_eq!(reply.rows[0].san.as_deref(), Some("e5"));
+        let second =
+            Database::compare_position(sources, &start, None, None, NonZeroUsize::new(2).unwrap())
+                .unwrap();
+        assert_eq!(second.total, 2);
+        assert!(second.rows.is_empty());
+        let selected =
+            Database::compare_position(sources, &start, None, Some("f3"), first).unwrap();
+        assert_eq!(selected.total, 1);
+        assert_eq!(selected.rows[0].row.number, 2);
+        assert!(Database::compare_position(sources, &start, Some(1), None, first).is_err());
+        let filtered = Database::compare_position_filtered(
+            sources,
+            &start,
+            None,
+            None,
+            first,
+            Some(&(2025..=2026)),
+        )
+        .unwrap();
+        assert_eq!(filtered.total, 0);
+        let grouped =
+            Database::compare_position(&[database.clone(), fixture()], &start, None, None, first)
+                .unwrap();
+        assert_eq!(grouped.rows[0].origins, [(0, 1), (1, 1)]);
+        assert_eq!(first_page(&database).rows.len(), 2);
+        let reopened = fixture();
+        let before = reopened.indexes.bytes_read.load(Ordering::Relaxed);
+        assert_eq!(first_page(&reopened).rows.len(), 2);
+        assert!(reopened.indexes.bytes_read.load(Ordering::Relaxed) > before);
+    }
+
+    #[test]
+    fn failed_and_oversized_searches_do_not_supply_later_answers() {
+        let pages = super::PositionPages::default();
+        let target = Chess::default();
+        let page = NonZeroUsize::MIN;
+        let fail = || Err(super::OpenError::Read(std::io::Error::other("read failed")));
+        assert!(pages.get_or_search(&target, page, fail).is_err());
+        let mut large = first_page(&fixture());
+        large.rows[0].row.black_elo = Some("1".repeat(64 * 1024));
+        let result = pages.get_or_search(&target, page, || Ok(large)).unwrap();
+        assert_eq!(result.total, 2);
+        assert!(pages.get_or_search(&target, page, fail).is_err());
+    }
+
+    #[test]
+    fn older_pages_can_be_read_again_after_eviction() {
+        let database = fixture();
+        assert_eq!(first_page(&database).total, 2);
+        for page in 2..=33 {
+            let result = Database::compare_position(
+                std::slice::from_ref(&database),
+                &Chess::default(),
+                None,
+                None,
+                NonZeroUsize::new(page).unwrap(),
+            )
+            .unwrap();
+            assert!(result.rows.is_empty());
+        }
+        let before = database.indexes.bytes_read.load(Ordering::Relaxed);
+        assert_eq!(first_page(&database).total, 2);
+        assert!(database.indexes.bytes_read.load(Ordering::Relaxed) > before);
     }
 }

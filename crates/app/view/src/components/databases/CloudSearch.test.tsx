@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { App, DatabaseControls, Game } from "../../component";
+import type { GameLine } from "../../controls/GameRows";
 import type { MenuEntries } from "../../controls/Menu";
 
 const ask = vi.hoisted(() => vi.fn());
@@ -32,7 +33,9 @@ const cloudCredit = vi.hoisted(() =>
 // Static rendering runs no effects, so an earlier answer can only arrive as initial state.
 const remembered = vi.hoisted(() => ({
   answers: undefined as Map<string, unknown> | undefined,
+  search: undefined as unknown,
 }));
+const gameLine = vi.hoisted(() => vi.fn<typeof GameLine>());
 vi.mock("../../ipc", () => ({ ask, errorText: String }));
 vi.mock("../../controls/ToolbarButton", () => ({ ToolbarButton: toolbar }));
 // Static rendering takes no clicks, so the tests press the shared controls through their props.
@@ -42,6 +45,11 @@ vi.mock("../../controls/CloudCatalog", async (original) => ({
   CloudCatalog: cloudCatalog,
   CloudCredit: cloudCredit,
 }));
+vi.mock("../../controls/GameRows", async (original) => {
+  const rows = await original<typeof import("../../controls/GameRows")>();
+  gameLine.mockImplementation(rows.GameLine);
+  return { ...rows, GameLine: gameLine };
+});
 vi.mock("./DatabasesPage", () => ({
   loadDatabases: vi.fn(),
   useDatabases: () => ({ entries: [] }),
@@ -50,12 +58,19 @@ vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
   return {
     ...react,
-    useState: (initial: unknown) =>
-      react.useState(
+    useState: (initial: unknown) => {
+      if (initial === undefined && remembered.search) {
+        // The search is the first state of the pane that starts undefined.
+        const { search } = remembered;
+        remembered.search = undefined;
+        return react.useState(search);
+      }
+      return react.useState(
         initial instanceof Map && remembered.answers
           ? remembered.answers
           : initial,
-      ),
+      );
+    },
     useSyncExternalStore: (_: unknown, current: () => unknown) => current(),
   };
 });
@@ -103,7 +118,9 @@ beforeEach(() => {
   cloudButton.mockClear();
   cloudCatalog.mockClear();
   cloudCredit.mockClear();
+  gameLine.mockClear();
   remembered.answers = undefined;
+  remembered.search = undefined;
   held = [];
   ask.mockReset();
   ask.mockImplementation(
@@ -343,6 +360,71 @@ test("the panel shows the granted catalog, then the credit beside the results, a
   expect(await drawPane(face)).not.toContain("Searching Zobrist Cloud…");
   view.chooseCloud(undefined);
   expect(await drawPane(face)).toContain("Choose a collection.");
+});
+
+test("Moves shows a few games from the same Cloud answer and opens one at its ply", async () => {
+  const search = await connectedSearch();
+  const face = {};
+  search.positionSearch(face).setCloud();
+  search.positionSearch(face).chooseCloud("alpha");
+  const played = {
+    ...found,
+    total: 120,
+    pages: 2,
+    moves: [
+      {
+        san: "Nc6",
+        play: { from: "b8", to: "c6", promotion: null },
+        counts: { games: 120, white: 60, draws: 40, black: 20 },
+      },
+    ],
+    games: Array.from({ length: 100 }, (_, index) => ({
+      number: index + 1,
+      white: `Ada ${index + 1}`,
+      black: "Ben",
+      result: "1-0",
+      event: "Synthetic Open",
+      year: 2024,
+      ply: 3,
+    })),
+  };
+  remembered.search = played;
+  const pane = await drawPane(face);
+  expect(pane).toContain('aria-label="Play Nc6"');
+  expect(pane).toContain('aria-label="Zobrist Cloud games"');
+  expect(pane.indexOf('aria-label="Zobrist Cloud"')).toBeLessThan(
+    pane.indexOf('aria-label="Zobrist Cloud games"'),
+  );
+  expect(pane).toContain("5 of 120 games · Page 1 of 2");
+  expect(pane).toContain("Ada 5");
+  expect(pane).not.toContain("Ada 6");
+  expect(pane).not.toContain("Next</button>");
+  expect(ask.mock.calls).toEqual([[{ type: "ConnectCloud" }]]);
+
+  gameLine.mock.calls[1]?.[0].open(false);
+  await wait();
+  expect(ask.mock.calls).toEqual([
+    [{ type: "ConnectCloud" }],
+    [
+      {
+        type: "PrepareCloudGame",
+        game: 1,
+        revision: 4,
+        collection: "alpha",
+        number: 2,
+        ply: 3,
+      },
+    ],
+  ]);
+
+  remembered.search = { ...played, moves: [] };
+  const ended = await drawPane(face);
+  expect(ended).toContain("No continuations");
+  expect(ended).toContain("Ada 1");
+  for (const missing of [undefined, found, failed]) {
+    remembered.search = missing;
+    expect(await drawPane(face)).not.toContain("Zobrist Cloud games");
+  }
 });
 
 test("a device without Cloud access gets an explanation and keeps its local tools", async () => {
