@@ -89,7 +89,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crc32fast::Hasher;
 use zobrist_core::game::Game;
@@ -164,6 +164,8 @@ struct Part {
 
 #[derive(Debug, Default)]
 struct Indexes {
+    #[cfg(not(unix))]
+    cursor: Mutex<()>,
     position_pages: query::PositionPages,
     #[cfg(test)]
     bytes_read: AtomicU64,
@@ -183,7 +185,7 @@ struct MainLines {
 /// Clones share the open file and its in-memory indexes, with independent read cursors.
 #[derive(Clone, Debug)]
 pub struct Database {
-    file: Arc<Mutex<File>>,
+    file: Arc<File>,
     parts: [Part; PARTS],
     indexes: Arc<Indexes>,
     positions: Arc<positions::PositionIndex>,
@@ -252,7 +254,7 @@ impl Database {
             return Err(OpenError::Damaged);
         }
         Ok(Self {
-            file: Arc::new(Mutex::new(file)),
+            file: Arc::new(file),
             parts,
             indexes: Arc::default(),
             positions: Arc::default(),
@@ -306,25 +308,33 @@ impl Database {
     }
 
     fn reader(&self, part: usize, skip: u64) -> io::Result<BufReader<PartReader<'_>>> {
+        self.part_reader(part, skip).map(BufReader::new)
+    }
+
+    fn part_reader(&self, part: usize, skip: u64) -> io::Result<PartReader<'_>> {
         let part = self.parts[part];
         if skip > part.length {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(BufReader::new(PartReader {
+        Ok(PartReader {
             #[cfg(test)]
             bytes_read: &self.indexes.bytes_read,
+            #[cfg(not(unix))]
+            cursor: &self.indexes.cursor,
             file: &self.file,
             start: part.offset,
             next: part.offset + skip,
             end: part.offset + part.length,
-        }))
+        })
     }
 }
 
 struct PartReader<'file> {
     #[cfg(test)]
     bytes_read: &'file AtomicU64,
-    file: &'file Mutex<File>,
+    #[cfg(not(unix))]
+    cursor: &'file Mutex<()>,
+    file: &'file File,
     start: u64,
     next: u64,
     end: u64,
@@ -337,10 +347,19 @@ impl Read for PartReader<'_> {
         if limit == 0 {
             return Ok(0);
         }
-        // Buffered readers share a file handle, so each refill sets its own position.
-        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        file.seek(SeekFrom::Start(self.next))?;
-        let count = file.read(&mut buffer[..limit])?;
+        #[cfg(not(unix))]
+        let count = {
+            let _guard = self
+                .cursor
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut file = self.file;
+            file.seek(SeekFrom::Start(self.next))?;
+            file.read(&mut buffer[..limit])?
+        };
+        #[cfg(unix)]
+        let count =
+            std::os::unix::fs::FileExt::read_at(self.file, &mut buffer[..limit], self.next)?;
         #[cfg(test)]
         self.bytes_read.fetch_add(count as u64, Ordering::Relaxed);
         self.next += count as u64;

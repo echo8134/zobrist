@@ -66,6 +66,117 @@ fn read(path: &Path) -> Result<Vec<Game>, OpenError> {
 }
 
 #[test]
+fn prepared_pages_survive_repetition_sparse_hits_and_replacement() {
+    let directory = Directory::new("prepared-pages").unwrap();
+    let path = directory.0.join("games");
+    let mut repeated = GameBuilder::new(
+        vec![tag("White", "Ada"), tag("Date", "2020.01.01")],
+        Chess::new(),
+    );
+    play(&mut repeated, &["Nf3", "Nf6", "Ng1", "Ng8", "d4"]).unwrap();
+    let repeated = repeated.finish(Outcome::Unknown);
+    let mut target = GameBuilder::new(Vec::new(), Chess::new());
+    play(&mut target, &["Nf3"]).unwrap();
+    let mut other = GameBuilder::new(
+        vec![tag("White", "Bob"), tag("Date", "2023.01.01")],
+        Chess::new(),
+    );
+    play(&mut other, &["e4"]).unwrap();
+    let other = other.finish(Outcome::Unknown);
+    let mut writer = DatabaseWriter::create(&path).unwrap();
+    for index in 0..2300 {
+        let game = if index < 101 || index == 2299 {
+            &repeated
+        } else {
+            &other
+        };
+        writer.push(game).unwrap();
+    }
+    writer.finish().unwrap();
+    let original = fs::read(&path).unwrap();
+    let prepared = Database::open_for_position_search(&path).unwrap();
+    let sources = std::slice::from_ref(&prepared);
+    let start_position = Chess::new();
+    let first = NonZeroUsize::MIN;
+    let filtered = Database::compare_position_filtered(
+        sources,
+        &start_position,
+        None,
+        Some("e4"),
+        first,
+        Some(&(2023..=2023)),
+    )
+    .unwrap();
+    assert_eq!(filtered.total, 2198);
+    assert_eq!(filtered.moves.len(), 1);
+    assert_eq!(filtered.rows[0].row.number, 102);
+    let start = Database::compare_position(sources, &start_position, None, None, first).unwrap();
+    assert_eq!(start.total, 2300);
+    assert_eq!(start.moves.len(), 2);
+    assert_eq!(start.moves[1].san, "Nf3");
+    assert_eq!(start.moves[1].cells[0].as_ref().unwrap().games, 102);
+    let page = NonZeroUsize::new(2).unwrap();
+    let late = Database::compare_position(sources, target.position(), None, None, page).unwrap();
+    assert_eq!(late.total, 102);
+    assert_eq!(late.rows.len(), 2);
+    assert_eq!(late.rows[0].origins, [(0, 101)]);
+    assert_eq!(late.rows[1].origins, [(0, 2300)]);
+    assert_eq!(late.rows[1].ply, 1);
+    assert_eq!(late.rows[1].row.white, "Ada");
+    assert_eq!(late.rows[1].san.as_deref(), Some("Nf6"));
+    let empty =
+        Database::compare_position(sources, target.position(), None, None, NonZeroUsize::MAX)
+            .unwrap();
+    assert_eq!(empty.total, 102);
+    assert!(empty.rows.is_empty());
+    let by_year = Database::compare_position_filtered(
+        sources,
+        &start_position,
+        None,
+        None,
+        first,
+        Some(&(2020..=2020)),
+    )
+    .unwrap();
+    assert_eq!(by_year.total, 102);
+    assert_eq!(by_year.moves.len(), 1);
+    let total = |source: &Database, position| {
+        Database::compare_position(std::slice::from_ref(source), position, None, None, first)
+            .unwrap()
+            .total
+    };
+    let mut missing = GameBuilder::new(Vec::new(), Chess::new());
+    play(&mut missing, &["a3"]).unwrap();
+    assert_eq!(total(&prepared, missing.position()), 0);
+    assert_eq!(
+        prepared.clone().game(NonZeroU64::MIN).unwrap().unwrap(),
+        repeated
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    append_database_game(&path, &repeated).unwrap();
+    let reopened = Database::open_for_position_search(&path).unwrap();
+    assert_eq!(total(&reopened, target.position()), 103);
+    assert_eq!(total(&prepared, target.position()), 102);
+    assert_eq!(directory.0.read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn prepared_dictionary_refuses_oversized_values_without_changing_normal_opens() {
+    let directory = Directory::new("prepared-dictionary").unwrap();
+    let path = directory.0.join("games");
+    let game = GameBuilder::new(
+        vec![tag("Site", &"x".repeat(1024 * 1024 + 1))],
+        Chess::new(),
+    )
+    .finish(Outcome::Unknown);
+    store(&path, std::slice::from_ref(&game)).unwrap();
+    assert!(
+        matches!(Database::open_for_position_search(&path), Err(OpenError::Read(error)) if error.kind() == io::ErrorKind::Unsupported)
+    );
+    assert_eq!(read(&path).unwrap(), [game]);
+}
+
+#[test]
 fn append_database_game_keeps_both_versions_and_indexes_the_new_line() {
     let directory = Directory::new("append").unwrap();
     let path = directory.0.join("games.zobrist");
@@ -693,6 +804,10 @@ fn indexed_position_pages_match_exhaustive_comparisons_across_sources() {
             Database::open(&second).unwrap(),
         ]
     };
+    let prepared = [
+        Database::open_for_position_search(&first).unwrap(),
+        Database::open_for_position_search(&second).unwrap(),
+    ];
     let sources = open();
     let page = NonZeroUsize::MIN;
     std::thread::scope(|scope| {
@@ -706,15 +821,17 @@ fn indexed_position_pages_match_exhaustive_comparisons_across_sources() {
     for target in &targets {
         // A newly opened source collects candidates while exhaustively replaying every game.
         let exhaustive = Database::compare_position(&open(), target, None, None, page).unwrap();
-        let indexed = Database::compare_position(&sources, target, None, None, page).unwrap();
-        assert_eq!(indexed.moves, exhaustive.moves);
-        assert_eq!(indexed.total, exhaustive.total);
-        assert_eq!(indexed.rows.len(), exhaustive.rows.len());
-        for (found, expected) in indexed.rows.iter().zip(exhaustive.rows) {
-            assert_eq!(found.row, expected.row);
-            assert_eq!(found.origins, expected.origins);
-            assert_eq!(found.ply, expected.ply);
-            assert_eq!(found.san, expected.san);
+        for handles in [&sources, &prepared] {
+            let indexed = Database::compare_position(handles, target, None, None, page).unwrap();
+            assert_eq!(indexed.moves, exhaustive.moves);
+            assert_eq!(indexed.total, exhaustive.total);
+            assert_eq!(indexed.rows.len(), exhaustive.rows.len());
+            for (found, expected) in indexed.rows.iter().zip(&exhaustive.rows) {
+                assert_eq!(found.row, expected.row);
+                assert_eq!(found.origins, expected.origins);
+                assert_eq!(found.ply, expected.ply);
+                assert_eq!(found.san, expected.san);
+            }
         }
     }
     let late = Database::compare_position(
@@ -1205,6 +1322,13 @@ fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 
+    let mut prepared = Database::open_for_position_search(&path).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            prepared.search_position(&Chess::new(), None, NonZeroUsize::MIN),
+            Err(OpenError::Damaged)
+        ));
+    }
     let mut database = Database::open(&path).unwrap();
     assert!(matches!(
         database.search_position(&Chess::new(), None, NonZeroUsize::MIN),
