@@ -8,11 +8,11 @@ use sha2::{Digest, Sha256};
 
 use super::{Preview, router};
 
-const LIST: &str = "/api/analyses";
-const PGN: &str = "1. e4 {Centre} c5 2. c3 *";
-const SECOND: &str = "1. e4 {Change} c5 2. Nf3 *";
+pub(super) const LIST: &str = "/api/analyses";
+pub(super) const PGN: &str = "1. e4 {Centre} c5 2. c3 *";
+pub(super) const SECOND: &str = "1. e4 {Change} c5 2. Nf3 *";
 
-fn save(uri: &str, code: &str, data: &Value) -> Request<Body> {
+pub(super) fn save(uri: &str, code: &str, data: &Value) -> Request<Body> {
     Request::builder()
         .method(if uri == LIST { "POST" } else { "PUT" })
         .uri(uri)
@@ -33,7 +33,7 @@ impl Preview {
         response["id"].as_str().unwrap().to_owned()
     }
 
-    fn alice_analysis(&self, id: &str) -> PathBuf {
+    pub(super) fn alice_analysis(&self, id: &str) -> PathBuf {
         self.directory
             .path()
             .join("config.json.analyses")

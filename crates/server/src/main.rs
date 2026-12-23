@@ -2,6 +2,7 @@
 
 mod accounts;
 mod analyses;
+mod diagnostics;
 mod origin;
 mod references;
 mod reports;
@@ -27,6 +28,7 @@ use serde_json::json;
 use tokio::net::TcpListener;
 
 use accounts::{Accounts, User};
+use diagnostics::SaveDiagnostics;
 use origin::Origin;
 use reports::Reports;
 
@@ -48,11 +50,15 @@ struct Arguments {
     /// Directory containing the built web client.
     #[arg(long)]
     web: Option<PathBuf>,
+    /// Set from `ZOBRIST_SAVE_DIAGNOSTICS`, never from the command line.
+    #[arg(skip)]
+    save_diagnostics: Option<SaveDiagnostics>,
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let arguments = Arguments::parse();
+    let mut arguments = Arguments::parse();
+    arguments.save_diagnostics = SaveDiagnostics::from_environment()?;
     let app = router(&arguments, Reports::from_environment()?, workos::exchange)?;
     let listener = TcpListener::bind((arguments.bind, arguments.port)).await?;
     axum::serve(listener, app).await?;
@@ -87,6 +93,7 @@ fn router(
         .merge(references::routes())
         .merge(analyses::routes(
             arguments.config.with_added_extension("analyses"),
+            arguments.save_diagnostics.clone(),
         ))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
