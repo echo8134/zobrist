@@ -478,7 +478,7 @@ impl AccountConnection {
     }
 }
 
-fn open_browser(address: &str) -> io::Result<()> {
+pub(super) fn open_browser(address: &str) -> io::Result<()> {
     #[cfg(feature = "webdriver")]
     if let Some(directory) = std::env::var_os("ZOBRIST_TEST_BROWSER_DIR") {
         use std::io::Write as _;

@@ -1,11 +1,33 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { App, Game } from "../../component";
+import type { App, DatabaseControls, Game } from "../../component";
 import type { MenuEntries } from "../../controls/Menu";
 
 const ask = vi.hoisted(() => vi.fn());
 const toolbar = vi.hoisted(() =>
   vi.fn<(_: { entries: MenuEntries }) => null>(() => null),
+);
+type Listed = { id: string; name: string; description?: string };
+const cloudButton = vi.hoisted(() =>
+  vi.fn<
+    (_: { active: boolean; onClick: () => void; disabled?: boolean }) => null
+  >(() => null),
+);
+const cloudCatalog = vi.hoisted(() =>
+  vi.fn<
+    (_: {
+      collections: readonly Listed[];
+      onSelect: (id: string) => void;
+    }) => null
+  >(() => null),
+);
+const cloudCredit = vi.hoisted(() =>
+  vi.fn<
+    (_: {
+      collection: Listed;
+      onOpenLink: (link: "source" | "license") => void;
+    }) => null
+  >(() => null),
 );
 // Static rendering runs no effects, so an earlier answer can only arrive as initial state.
 const remembered = vi.hoisted(() => ({
@@ -13,6 +35,13 @@ const remembered = vi.hoisted(() => ({
 }));
 vi.mock("../../ipc", () => ({ ask, errorText: String }));
 vi.mock("../../controls/ToolbarButton", () => ({ ToolbarButton: toolbar }));
+// Static rendering takes no clicks, so the tests press the shared controls through their props.
+vi.mock("../../controls/CloudCatalog", async (original) => ({
+  ...(await original<typeof import("../../controls/CloudCatalog")>()),
+  CloudButton: cloudButton,
+  CloudCatalog: cloudCatalog,
+  CloudCredit: cloudCredit,
+}));
 vi.mock("./DatabasesPage", () => ({
   loadDatabases: vi.fn(),
   useDatabases: () => ({ entries: [] }),
@@ -71,6 +100,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.resetModules();
   toolbar.mockClear();
+  cloudButton.mockClear();
+  cloudCatalog.mockClear();
+  cloudCredit.mockClear();
   remembered.answers = undefined;
   held = [];
   ask.mockReset();
@@ -145,31 +177,212 @@ test("refusals have fixed messages and cloud keys stay apart from other sources"
   expect(ask).not.toHaveBeenCalled();
 });
 
-test("the toolbar adds a cloud tile without contacting anything", async () => {
-  const search = await import("./positionSearch");
+/** Draws the database tools of one board and returns its Cloud button. */
+async function drawTools(
+  controls: Pick<DatabaseControls, "addReference" | "references">,
+) {
   const { DatabaseTools } = await import("./DatabasePane");
-  const face = {};
   renderToStaticMarkup(
     <DatabaseTools
       comparisonTarget={undefined}
       showComparison={undefined}
       closeComparison={undefined}
-      addReference={vi.fn().mockReturnValue(face)}
+      {...controls}
     />,
   );
-  const entries = toolbar.mock.calls[0]?.[0].entries ?? [];
-  const action = entries.find(
-    (entry) => "name" in entry && entry.name === "Zobrist Cloud",
+  const button = cloudButton.mock.lastCall?.[0];
+  if (!button) throw new Error("Cloud button");
+  return button;
+}
+
+async function drawPane(face: object) {
+  const { FaceIdentity } = await import("../../component");
+  const { DatabasePane } = await import("./DatabasePane");
+  return renderToStaticMarkup(
+    <FaceIdentity value={face}>
+      <DatabasePane
+        game={{ id: 1, picture: { revision: 4 } } as Game}
+        app={{} as App}
+      />
+    </FaceIdentity>,
   );
-  if (!action || !("run" in action)) throw new Error("Zobrist Cloud");
-  expect(action.disabled).toBe(false);
-  action.run();
+}
+
+test("the toolbar adds a cloud tile without contacting anything", async () => {
+  const search = await import("./positionSearch");
+  const face = {};
+  const button = await drawTools({
+    addReference: vi.fn().mockReturnValue(face),
+  });
+  const entries = toolbar.mock.calls[0]?.[0].entries ?? [];
+  const names = entries.flatMap((entry) =>
+    "name" in entry ? [entry.name] : [],
+  );
+  expect(names).toEqual([
+    "Choose comparison sources…",
+    "Lichess Masters",
+    "Lichess Online",
+    "Add a collection in Files",
+  ]);
+  expect(button.active).toBe(false);
+  expect(button.disabled).toBe(false);
+  button.onClick();
   expect(search.positionSearch(face).cloud()).toEqual({
     collection: undefined,
     page: 1,
   });
   expect(search.cloudSession.current()).toEqual({ type: "Idle" });
   expect(ask).not.toHaveBeenCalled();
+});
+
+test("the Cloud button keeps one panel on each board and starts afresh after a close", async () => {
+  const search = await import("./positionSearch");
+  const local = { tile: {}, reveal: vi.fn(), close: vi.fn() };
+  const panel = { tile: {}, reveal: vi.fn(), close: vi.fn() };
+  const reopened = { tile: {}, reveal: vi.fn(), close: vi.fn() };
+  const addReference = vi
+    .fn()
+    .mockReturnValueOnce(panel.tile)
+    .mockReturnValueOnce(reopened.tile);
+  (await drawTools({ addReference, references: [local] })).onClick();
+  search.positionSearch(panel.tile).chooseCloud("alpha");
+
+  const open = await drawTools({ addReference, references: [local, panel] });
+  expect(open.active).toBe(true);
+  open.onClick();
+  expect(panel.close).toHaveBeenCalledOnce();
+  expect(local.close).not.toHaveBeenCalled();
+  expect(addReference).toHaveBeenCalledOnce();
+
+  const closed = await drawTools({ addReference, references: [local] });
+  expect(closed.active).toBe(false);
+  closed.onClick();
+  expect(addReference).toHaveBeenCalledTimes(2);
+  expect(search.positionSearch(reopened.tile).cloud()).toEqual({
+    collection: undefined,
+    page: 1,
+  });
+  expect(search.positionSearch(local.tile).cloud()).toBeUndefined();
+
+  const otherBoard = await drawTools({
+    addReference,
+    references: [{ tile: {}, reveal: vi.fn(), close: vi.fn() }],
+  });
+  expect(otherBoard.active).toBe(false);
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("a Cloud panel that became a comparison returns to Cloud instead of getting a twin", async () => {
+  const search = await import("./positionSearch");
+  const panel = { tile: {}, reveal: vi.fn(), close: vi.fn() };
+  const addReference = vi.fn().mockReturnValue(panel.tile);
+  (await drawTools({ addReference })).onClick();
+  const view = search.positionSearch(panel.tile);
+  view.compare(["/games/local.pgn"]);
+
+  // A full page offers no new tile, and the panel is still there to come back to.
+  const button = await drawTools({
+    addReference: undefined,
+    references: [panel],
+  });
+  expect(button.active).toBe(false);
+  expect(button.disabled).toBe(false);
+  button.onClick();
+  expect(panel.reveal).toHaveBeenCalledOnce();
+  expect(panel.close).not.toHaveBeenCalled();
+  expect(addReference).toHaveBeenCalledOnce();
+  expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
+  expect(view.previousComparison()).toEqual(["/games/local.pgn"]);
+
+  expect((await drawTools({ addReference: undefined })).disabled).toBe(true);
+});
+
+test("the panel shows the granted catalog, then the credit beside the results, and goes back", async () => {
+  const search = await import("./positionSearch");
+  const alpha = { id: "alpha", name: "Alpha Games", description: "By Ada" };
+  const planned = { id: "gamma", name: "Gamma Games (Planned)" };
+  search.cloudSession.connect();
+  await answer("ConnectCloud", {
+    type: "Connected",
+    collections: [alpha, planned],
+  });
+  const face = {};
+  const view = search.positionSearch(face);
+  view.setCloud();
+
+  const catalog = await drawPane(face);
+  expect(catalog).toContain("Choose a collection.");
+  expect(catalog).not.toContain("Searching Zobrist Cloud…");
+  expect(catalog).not.toContain('aria-label="Reference database"');
+  const shown = cloudCatalog.mock.lastCall?.[0];
+  expect(shown?.collections).toEqual([alpha, planned]);
+  expect(cloudCredit).not.toHaveBeenCalled();
+
+  shown?.onSelect("alpha");
+  expect(view.cloud()).toEqual({ collection: "alpha", page: 1 });
+  const results = await drawPane(face);
+  expect(results).toContain("Searching Zobrist Cloud…");
+  expect(results).toContain('aria-label="Back to collections"');
+  expect(results).toContain("Alpha Games");
+  const props = cloudCredit.mock.lastCall?.[0];
+  expect(props).toEqual({
+    collection: alpha,
+    onOpenLink: expect.any(Function),
+  });
+  ask.mockResolvedValueOnce({ type: "OpenCloudCredit", opened: true });
+  props?.onOpenLink("license");
+  expect(ask).toHaveBeenLastCalledWith({
+    type: "OpenCloudCredit",
+    link: "license",
+  });
+
+  view.chooseCloud("gamma");
+  expect(await drawPane(face)).not.toContain("Searching Zobrist Cloud…");
+  view.chooseCloud(undefined);
+  expect(await drawPane(face)).toContain("Choose a collection.");
+});
+
+test("a device without Cloud access gets an explanation and keeps its local tools", async () => {
+  const search = await import("./positionSearch");
+  search.cloudSession.connect();
+  await answer("ConnectCloud", { type: "Refused", refusal: "Unavailable" });
+  const face = {};
+  search.positionSearch(face).setCloud();
+  const pane = await drawPane(face);
+  expect(pane).toContain("Zobrist Cloud is not set up on this device.");
+  expect(pane).toContain("Start Zobrist with Cloud preview access");
+  expect(pane).toContain('aria-label="Compare databases in this tile"');
+  expect(cloudCatalog).not.toHaveBeenCalled();
+
+  search.positionSearch(face).select("/games/local.pgn");
+  const local = await drawPane(face);
+  expect(local).toContain('aria-label="Reference database"');
+  expect(local).toContain("Lichess Masters");
+  expect(local).not.toContain("Cloud");
+});
+
+test("a comparison offers granted cloud sources and holds back planned ones", async () => {
+  const search = await import("./positionSearch");
+  const { CloudChoices } = await import("./CloudPane");
+  search.cloudSession.connect();
+  await answer("ConnectCloud", {
+    type: "Connected",
+    collections: [
+      { id: "alpha", name: "Alpha Games" },
+      { id: "gamma", name: "Gamma Games (Planned)" },
+    ],
+  });
+  const choices = renderToStaticMarkup(
+    <CloudChoices selected={["/games/local.pgn"]} compare={vi.fn()} />,
+  );
+  expect(
+    [...choices.matchAll(/<input([^>]*)\/><span>([^<]*)</g)].map(
+      ([, input, name]) => [name, input?.includes("disabled")],
+    ),
+  ).toEqual([
+    ["Cloud · Alpha Games", false],
+    ["Cloud · Gamma Games (Planned)", true],
+  ]);
 });
 
 test("cloud scope is explicit, per tile and never copied to another board", async () => {

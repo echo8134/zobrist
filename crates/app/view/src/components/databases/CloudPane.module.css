@@ -1,3 +1,31 @@
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--top-bar-name-weight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalog {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.credit {
+  flex: none;
+}
+
+/* In a low tile the panel scrolls past the credit, so the results always keep a few rows. */
+.results {
+  display: flex;
+  flex: 1 0 calc(5 * var(--list-row-height));
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 .choice {
   margin: 0;
   padding: var(--list-cell-padding);

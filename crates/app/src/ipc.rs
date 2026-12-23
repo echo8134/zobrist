@@ -834,6 +834,11 @@ pub enum Response {
         /// The opened board or a refusal.
         answer: CloudOpenAnswer,
     },
+    /// One fixed page of the Zobrist Cloud archive credit, handed to the browser.
+    OpenCloudCredit {
+        /// Whether the system took the address.
+        opened: bool,
+    },
     /// Public games added to the chosen PGN.
     DownloadLichessGames {
         /// Number published, including zero for an empty export.
