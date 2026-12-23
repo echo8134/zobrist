@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -19,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "debug"
 WEB = ROOT / "target" / "web"
 SNAPSHOT = Path(__file__).with_name("snapshot.py")
+INITIALIZE = Path(__file__).with_name("init_library.py")
+CATALOG = Path(__file__).with_name("library.json")
 HOST = "127.0.0.1"
 
 
@@ -38,6 +41,16 @@ def request(port, path, code=None, method="GET", body=None):
         return response.status, response.headers, response.read()
     finally:
         connection.close()
+
+
+def grant(name, code, collections):
+    return {"id": name, "name": name, "collections": collections,
+            "codeSha256": hashlib.sha256(code.encode()).hexdigest()}
+
+
+def contents(directory):
+    return {path.relative_to(directory).as_posix(): path.is_file() and path.read_bytes()
+            for path in directory.rglob("*")}
 
 
 @contextmanager
@@ -99,10 +112,7 @@ class Preview(unittest.TestCase):
         first, second = secrets.token_hex(32), secrets.token_hex(32)
         for name, code, grants in (("first", first, ["shared", "limited"]),
                                    ("second", second, ["shared"])):
-            settings["users"].append({
-                "id": name, "name": name, "collections": grants,
-                "codeSha256": hashlib.sha256(code.encode()).hexdigest(),
-            })
+            settings["users"].append(grant(name, code, grants))
         config = state / "preview.json"
         config.write_text(json.dumps(settings), encoding="utf-8")
         analyses = "/api/analyses"
@@ -113,7 +123,8 @@ class Preview(unittest.TestCase):
             self.assertFalse(json.loads(request(port, "/auth/session")[2])["google"])
             status, headers, account = request(port, "/api/me", first)
             self.assertEqual(status, 200)
-            self.assertEqual(json.loads(account)["id"], "first")
+            self.assertEqual(json.loads(account), {"id": "first", "name": "first", "collections": [
+                {"id": "shared", "name": "shared"}, {"id": "limited", "name": "limited"}]})
             self.assertNotIn("x-zobrist-web-errors", headers)
             status, _, created = request(port, analyses, first, "POST", original)
             self.assertEqual(status, 200)
@@ -148,6 +159,118 @@ class Preview(unittest.TestCase):
         settings["collections"][0]["path"] = "../outside.zobrist"
         (restored / "preview.json").write_text(json.dumps(settings), encoding="utf-8")
         self.snapshot("save", restored, root / "incomplete", success=False)
+
+    def initialize(self, destination, *options, success=True, environment=None):
+        result = subprocess.run([sys.executable, "-I", INITIALIZE, *options, destination],
+                                capture_output=True, timeout=120, env=environment)
+        self.assertEqual(result.returncode, 0 if success else 1)
+
+    def test_library(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        state = root / "library"
+        trial = root / "trial"
+        catalog = json.loads(CATALOG.read_bytes())
+        self.assertEqual(catalog["users"], [])
+        self.assertEqual([(entry["id"], entry["name"]) for entry in catalog["collections"]], [
+            ("archive", "All Games"), ("correspondence", "Correspondence Games"),
+            ("engine", "Engine Games"), ("club", "Club & Amateur Games"),
+            ("rating-gap", "Rating Disparity")])
+        described = [{"id": entry["id"], "name": entry["name"], "description": entry["description"]}
+                     for entry in catalog["collections"]]
+
+        self.initialize(state)
+        created = contents(state)
+        self.assertEqual(sorted(created), [
+            "preview.json", "preview.json.analyses", "references",
+            "references/archive.zobrist", "references/club.zobrist",
+            "references/correspondence.zobrist", "references/engine.zobrist",
+            "references/rating-gap.zobrist"])
+        self.assertEqual(json.loads(created["preview.json"]), catalog)
+        for entry in catalog["collections"]:
+            report = subprocess.run([binary("zobrist"), "database", "info", state / entry["path"]],
+                                    check=True, capture_output=True, timeout=20)
+            self.assertEqual(report.stdout.strip(), b"games: 0")
+        self.initialize(state, success=False)
+        self.assertEqual(contents(state), created)
+        with serve(state) as port:
+            for path in ("/api/me", "/api/collections/club/position",
+                         "/api/collections/club/games/1"):
+                self.assertEqual(request(port, path)[0], 401)
+                self.assertEqual(request(port, path, secrets.token_hex(32))[0], 401)
+
+        shutil.copytree(state, trial)
+        everything, club = secrets.token_hex(32), secrets.token_hex(32)
+        users = [grant("everything", everything, [entry["id"] for entry in described]),
+                 grant("club", club, ["club"])]
+        (trial / "preview.json").write_text(json.dumps({**catalog, "users": users}),
+                                            encoding="utf-8")
+
+        def check_access(port):
+            self.assertEqual(json.loads(request(port, "/api/me", everything)[2]),
+                             {"id": "everything", "name": "everything", "collections": described})
+            self.assertEqual(json.loads(request(port, "/api/me", club)[2]),
+                             {"id": "club", "name": "club", "collections": [described[3]]})
+            for code, granted in ((everything, described), (club, [described[3]])):
+                for entry in granted:
+                    position = f"/api/collections/{entry['id']}/position"
+                    status, _, matches = request(port, position, code)
+                    self.assertEqual(status, 200)
+                    matches = json.loads(matches)
+                    self.assertEqual((matches["moves"], matches["games"], matches["total"]),
+                                     ([], [], 0))
+            for path in ("position", "games/1"):
+                denied = "/api/collections/rating-gap/" + path
+                self.assertEqual(request(port, denied, club)[0], 404)
+
+        with serve(trial) as port:
+            check_access(port)
+        self.snapshot("save", trial, root / "backup")
+        self.snapshot("restore", root / "backup", root / "restored")
+        trial.rename(root / "offline")
+        with serve(root / "restored") as port:
+            check_access(port)
+
+    def test_catalog(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        parent = root / "parent"
+        parent.mkdir()
+        entry = json.loads(CATALOG.read_bytes())["collections"][0]
+        other = {**entry, "id": "other", "path": "references/other.zobrist"}
+        code = secrets.token_hex(32)
+
+        def library(*collections):
+            return {"collections": list(collections), "users": []}
+
+        rejected = {
+            "duplicate ID": library(entry, {**other, "id": "archive"}),
+            "duplicate path": library(entry, {**other, "path": entry["path"]}),
+            "parent path": library({**entry, "path": "../escape.zobrist"}),
+            "hidden parent path": library({**entry, "path": "references/../../escape.zobrist"}),
+            "absolute path": library({**entry, "path": str(parent / "escape.zobrist")}),
+            "nested path": library({**entry, "path": "references/nested/escape.zobrist"}),
+            "path as ID": library({**entry, "id": "../escape"}),
+            "missing name": library({"id": "archive", "path": entry["path"]}),
+            "unknown member": library({**entry, "grants": ["club"]}),
+            "default grant": {**library(entry), "users": [grant("club", code, ["archive"])]},
+        }
+        for reason, settings in rejected.items():
+            with self.subTest(reason):
+                (root / "catalog.json").write_text(json.dumps(settings), encoding="utf-8")
+                self.initialize(parent / "library", "--catalog", root / "catalog.json",
+                                success=False)
+                self.assertEqual(list(parent.iterdir()), [])
+        (root / "catalog.json").write_text(json.dumps(library(other)), encoding="utf-8")
+        self.initialize(parent / "library", "--catalog", root / "catalog.json", success=False,
+                        environment={**os.environ, "CARGO_TARGET_DIR": str(root / "missing")})
+        self.assertEqual(list(parent.iterdir()), [])
+        self.initialize(parent / "library", "--catalog", root / "catalog.json")
+        self.assertEqual(sorted(contents(parent)), [
+            "library", "library/preview.json", "library/preview.json.analyses",
+            "library/references", "library/references/other.zobrist"])
 
 
 if __name__ == "__main__":

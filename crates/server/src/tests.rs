@@ -200,6 +200,54 @@ async fn each_user_only_sees_and_opens_their_own_collections() {
 }
 
 #[tokio::test]
+async fn optional_descriptions_are_shown_only_for_granted_collections() {
+    let mut preview = Preview::new();
+    let root = preview.directory.path();
+    DatabaseWriter::create(&root.join("rating-gap.zobrist"))
+        .unwrap()
+        .finish()
+        .unwrap();
+    let path = root.join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["collections"] = json!([
+        {"id":"archive", "name":"All Games", "path":"archive.zobrist"},
+        {"id":"club", "name":"Club & Amateur Games", "description":"Games from club players.", "path":"club.zobrist"},
+        {"id":"rating-gap", "name":"Rating Disparity", "description":"At least 300 Elo apart.", "path":"rating-gap.zobrist"}
+    ]);
+    config["users"][0]["collections"] = json!(["archive", "club", "rating-gap"]);
+    config["users"][1]["collections"] = json!(["club"]);
+    fs::write(&path, config.to_string()).unwrap();
+    preview.app = router(&path, None).unwrap();
+
+    assert_eq!(
+        preview.get("/api/me", &preview.alice, StatusCode::OK).await,
+        json!({"id":"alice","name":"Alice","collections":[
+            {"id":"archive","name":"All Games"},
+            {"id":"club","name":"Club & Amateur Games","description":"Games from club players."},
+            {"id":"rating-gap","name":"Rating Disparity","description":"At least 300 Elo apart."}
+        ]})
+    );
+    assert_eq!(
+        preview.get("/api/me", &preview.bob, StatusCode::OK).await,
+        json!({"id":"bob","name":"Bob","collections":[
+            {"id":"club","name":"Club & Amateur Games","description":"Games from club players."}
+        ]})
+    );
+
+    let position = "/api/collections/rating-gap/position";
+    assert_eq!(
+        preview.get(position, &preview.alice, StatusCode::OK).await,
+        json!({"fen":START,"moves":[],"games":[],"total":0})
+    );
+    for uri in [position, "/api/collections/rating-gap/games/1"] {
+        assert_eq!(
+            preview.get(uri, &preview.bob, StatusCode::NOT_FOUND).await,
+            json!({"error":"Collection not found."})
+        );
+    }
+}
+
+#[tokio::test]
 async fn position_and_game_agree_on_the_matching_ply_and_next_position() {
     let preview = Preview::new();
     let path = "/api/collections/club/position";

@@ -34,6 +34,7 @@ struct WorkOsConfig {
 struct CollectionConfig {
     id: String,
     name: String,
+    description: Option<String>,
     path: PathBuf,
 }
 
@@ -62,6 +63,8 @@ pub(super) struct User {
 pub(super) struct Collection {
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
     #[serde(skip)]
     database: Database,
 }
@@ -98,6 +101,7 @@ impl Accounts {
                 Collection {
                     id: collection.id,
                     name: collection.name,
+                    description: collection.description,
                     database,
                 },
             );

@@ -1,0 +1,35 @@
+{
+  "collections": [
+    {
+      "id": "archive",
+      "name": "All Games",
+      "description": "All distinct games selected for the reference library.",
+      "path": "references/archive.zobrist"
+    },
+    {
+      "id": "correspondence",
+      "name": "Correspondence Games",
+      "description": "Games from correspondence chess events.",
+      "path": "references/correspondence.zobrist"
+    },
+    {
+      "id": "engine",
+      "name": "Engine Games",
+      "description": "Games played between chess engines.",
+      "path": "references/engine.zobrist"
+    },
+    {
+      "id": "club",
+      "name": "Club & Amateur Games",
+      "description": "Games from club leagues and amateur tournament sections.",
+      "path": "references/club.zobrist"
+    },
+    {
+      "id": "rating-gap",
+      "name": "Rating Disparity",
+      "description": "Human tournament games where the higher pregame rating is above 2200 and the difference is at least 300 Elo. Both ratings must be from the same system. Either color and all results qualify.",
+      "path": "references/rating-gap.zobrist"
+    }
+  ],
+  "users": []
+}
