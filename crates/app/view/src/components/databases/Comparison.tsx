@@ -31,6 +31,7 @@ import styles from "./Comparison.module.css";
 import { Choices } from "./DatabaseChoices";
 import { DatabaseGames, firstPage, pageSize } from "./DatabaseGames";
 import {
+  databaseCreated,
   openDatabaseGame,
   openPositionGame,
   saveCard,
@@ -747,6 +748,7 @@ export function Comparison({
                 refresh={versions.get(collection) ?? 0}
                 card={cards[collection] ?? blankCard}
                 saveCard={(card) => saveCard(collection, card)}
+                created={() => databaseCreated(app)}
                 busy={busy || activity !== "Ready"}
                 open={(number, order, position, total, match, background) =>
                   void open(

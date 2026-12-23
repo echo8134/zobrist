@@ -1,6 +1,8 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -11,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { expect } from "@wdio/globals";
-import { expectMove, play } from "./board";
+import { chooseBoardTool, expectMove, play } from "./board";
 import { visitPage } from "./desktop-session";
 import { answerNextPicker, importPgn, pick } from "./file-picker";
 import {
@@ -474,6 +476,217 @@ describe("games in a collection", () => {
       await app.keys("ArrowLeft");
       await expect(step()).toHaveText(previous);
       await expect(step()).not.toHaveText(last);
+    });
+  });
+
+  it("copies, exports and trains with only the selected games in the order of the list", async function () {
+    this.timeout(90_000);
+    const second = `[Event "Harbor Open"]
+[Date "2025.03.02"]
+[White "Cora"]
+[Black "Ada"]
+[Result "0-1"]
+[Annotator "Dan"]
+
+1. d4 d5 {Main reply.} (1... Nf6 $1 {Knight out.}) 2. c4 0-1
+`;
+    const third = `[White "Ben"]
+[Black "Cora"]
+[Result "1/2-1/2"]
+
+1. Nf3 Nf6 1/2-1/2
+`;
+    const fifth = `[White "Eve"]
+[Black "Finn"]
+[Result "*"]
+
+1. f4 *
+`;
+    const source = join(directory, "Five.pgn");
+    writeFileSync(
+      source,
+      [
+        '[White "Ada"]\n[Black "Ben"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n',
+        second,
+        third,
+        '[White "Ada"]\n[Black "Dan"]\n[Result "*"]\n\n1. c4 *\n',
+        fifth,
+      ].join("\n"),
+    );
+    const exported = join(directory, "Two.pgn");
+    const drill = join(directory, "Drill.zobrist");
+
+    async function expectAnnotatedGame(app: WebdriverIO.Browser) {
+      const notation = tile("Notation", app);
+      await expect(notation.$("span=Main reply.")).toBeDisplayed();
+      await expect(notation.$("ol ol button")).toHaveText(/^Nf6/);
+      await expect(notation.$("span=Knight out.")).toBeDisplayed();
+    }
+
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, browse);
+      await expectSelectedCollection(app, browse);
+      const original = readFileSync(browse);
+      await app.$(table).$("aria/Number").click();
+      await expectNumbers(app, [5, 4, 3, 2, 1]);
+
+      const game = (number: number) =>
+        app.$(table).$(`aria/Preview game ${number}`);
+      async function click(
+        number: number,
+        keys: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {},
+      ) {
+        await app.execute(
+          `arguments[0].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...arguments[1] }));`,
+          await game(number).getElement(),
+          keys,
+        );
+      }
+      async function expectSelected(numbers: number[]) {
+        await app.waitUntil(
+          async () => {
+            const actual = await app.execute<number[], [string]>(
+              `return Array.from(document.querySelectorAll(arguments[0]), cell => Number(cell.textContent))`,
+              `${table} tbody tr[aria-selected="true"] td:first-child`,
+            );
+            return isDeepStrictEqual(actual, numbers);
+          },
+          { timeoutMsg: `Expected the selection ${numbers.join(", ")}` },
+        );
+      }
+      const menu = () => app.$('[role="menu"][aria-label="Game actions"]');
+      // Only real input may write to the clipboard.
+      async function act(number: number, action: string) {
+        await nativeClick(app, game(number), "right");
+        await nativeClick(app, menu().$(`button=${action}`));
+        await expect(menu()).not.toExist();
+      }
+      async function expectClipboard(text: string) {
+        await app.$("header").$("aria/New board").click();
+        await chooseBoardTool("Edit", "Paste PGN…", app);
+        const main = app.$("main:not([hidden])");
+        const field = main.$("aria/PGN text");
+        await field.click();
+        nativeKey("paste");
+        await app.waitUntil(async () => (await field.getValue()) === text, {
+          timeoutMsg: `Expected the clipboard to hold ${text}`,
+        });
+        await main.$("button=Cancel").click();
+        await documentTab(app, browse).click();
+        await expectSelectedCollection(app, browse);
+      }
+
+      await click(4);
+      await click(2, { shiftKey: true });
+      await expectSelected([4, 3, 2]);
+      await click(2);
+      await click(5, { metaKey: true });
+      await expectSelected([5, 2]);
+      await click(5, { ctrlKey: true });
+      await expectSelected([2]);
+      await click(5, { ctrlKey: true });
+      await expectSelected([5, 2]);
+
+      await nativeClick(app, game(2), "right");
+      await expect(menu().$("button=Copy selected games")).toBeEnabled();
+      await expectSelected([5, 2]);
+      await app.keys("Escape");
+      await expect(menu()).not.toExist();
+
+      await act(3, "Copy game");
+      await expect(app.$("span=Copied 1 game")).toBeDisplayed();
+      await expectSelected([5, 2]);
+      await expectClipboard(third);
+      await act(2, "Copy selected games");
+      await expect(app.$("span=Copied 2 games")).toBeDisplayed();
+      await expectClipboard(`${fifth}\n${second}`);
+      await act(2, "Copy selected rows");
+      await expect(app.$("span=Copied 2 rows")).toBeDisplayed();
+      await expectClipboard(
+        "5\tEve\tFinn\t*\t?\t?\n2\tCora\tAda\t0-1\t2025.03.02\tHarbor Open",
+      );
+      await expectSelected([5, 2]);
+
+      const files = () => readdirSync(directory).sort();
+      const before = files();
+      const alert = () => app.$('main:not([hidden]) p[role="alert"]');
+      for (const [picker, action, destination] of [
+        ["PickPgnPath", "Export selected games…", exported],
+        ["PickNewDatabasePath", "Train with selected games…", drill],
+      ] as const) {
+        await answerNextPicker(picker, null, app);
+        await act(2, action);
+        await app.waitUntil(() =>
+          app.execute<boolean, []>("return Boolean(window.pickerRequest)"),
+        );
+        await expectSelected([5, 2]);
+        await expect(alert()).not.toExist();
+        expect(existsSync(destination)).toBe(false);
+      }
+      expect(files()).toEqual(before);
+
+      for (const [picker, action, destination] of [
+        ["PickPgnPath", "Export selected games…", exported],
+        ["PickNewDatabasePath", "Train with selected games…", drill],
+      ] as const) {
+        writeFileSync(destination, "mine");
+        await answerNextPicker(picker, destination, app);
+        await act(2, action);
+        await expect(alert()).toHaveText(
+          `A file already exists at ${destination}. Choose a new file.`,
+        );
+        expect(readFileSync(destination, "utf8")).toBe("mine");
+        rmSync(destination);
+        await answerNextPicker(picker, destination, app);
+        await act(2, action);
+        await app.waitUntil(() => existsSync(destination));
+        await expect(alert()).not.toExist();
+      }
+      expect(readFileSync(exported, "utf8")).toBe(`${fifth}\n${second}`);
+      expect(files()).toEqual([...before, "Drill.zobrist", "Two.pgn"].sort());
+      expect(readFileSync(browse)).toEqual(original);
+
+      await pick("File", exported, app);
+      await expect(documentTab(app, exported)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      const pgn = app.$('main:not([hidden]) table[aria-label="PGN games"]');
+      await expect(pgn.$$("tbody tr")).toBeElementsArrayOfSize(2);
+      await expect(pgn.$("tbody tr:first-child")).toHaveText(/Eve/);
+      await expect(pgn.$("tbody tr:last-child")).toHaveText(/Cora/);
+      await pgn.$("aria/Open game 2").click();
+      await expectAnnotatedGame(app);
+
+      await allCollections(app);
+      await expect(
+        app.$('section[aria-label="Training"]').$("aria/Drill.zobrist"),
+      ).toBeEnabled();
+    });
+
+    await visitPage(directory, "Files", async (app) => {
+      await allCollections(app);
+      await app
+        .$('section[aria-label="Training"]')
+        .$("aria/Drill.zobrist")
+        .click();
+      await expectSelectedCollection(app, drill);
+      await expectNumbers(app, [1, 2]);
+      const white = app.$$(`${table} tbody td:nth-child(2)`);
+      expect(await white.map((cell) => cell.getText())).toEqual([
+        "Eve",
+        "Cora",
+      ]);
+      await nativeClick(app, app.$(table).$("aria/Preview game 2"), "double");
+      await expectAnnotatedGame(app);
+      await allCollections(app);
+      await app
+        .$('section[aria-label="General"]')
+        .$("aria/Browse.zobrist")
+        .click();
+      await expectSelectedCollection(app, browse);
+      await expectNumbers(app, [1, 2, 3, 4, 5]);
     });
   });
 

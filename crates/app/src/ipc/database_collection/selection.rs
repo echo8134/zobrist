@@ -1,0 +1,469 @@
+//! Copying, exporting and training from the games selected in one collection.
+
+use std::collections::HashSet;
+use std::io::{self, ErrorKind, Write as _};
+use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use ts_rs::TS;
+use zobrist_core::game::Game;
+use zobrist_store::{DatabaseWriter, PendingWrite};
+
+use crate::ipc::pgn_text;
+
+use super::library::{self, CollectionCard};
+use super::{
+    CatalogEdit, Response, RunningWrite, database_error, file_name, open_database,
+    publish_collection,
+};
+
+/// What to do with the selected games. A destination must be a new file.
+#[derive(Deserialize, TS)]
+#[serde(tag = "type")]
+pub enum SelectionAction {
+    /// Answer with the complete PGN for the clipboard.
+    Copy,
+    /// Write the complete PGN to a new file.
+    Export {
+        /// The path chosen by the player.
+        destination: PathBuf,
+    },
+    /// Create a native collection and register it with the role Training.
+    Train {
+        /// The path chosen by the player.
+        destination: PathBuf,
+    },
+}
+
+pub(super) fn answer(
+    directory: &Path,
+    source: &Path,
+    numbers: &[NonZeroU64],
+    action: SelectionAction,
+    write: Option<&RunningWrite>,
+) -> io::Result<Response> {
+    let games = selected(source, numbers)?;
+    let standalone = PendingWrite::default();
+    let task = write.map_or(&standalone, |write| write.permission().as_ref());
+    let text = match action {
+        SelectionAction::Copy => Some(pgn(&games)?),
+        SelectionAction::Export { destination } => {
+            export(&games, destination, task)?;
+            None
+        }
+        SelectionAction::Train { destination } => {
+            train(directory, &games, &destination, task)?;
+            None
+        }
+    };
+    Ok(Response::UseDatabaseGames { text })
+}
+
+/// The games with these numbers, in the order of the request.
+fn selected(source: &Path, numbers: &[NonZeroU64]) -> io::Result<Vec<Game>> {
+    if numbers.is_empty() {
+        return Err(invalid("Select at least one game."));
+    }
+    let mut seen = HashSet::new();
+    if !numbers.iter().all(|number| seen.insert(number)) {
+        return Err(invalid("Select each game only once."));
+    }
+    let mut database = open_database(source)?;
+    numbers
+        .iter()
+        .map(|number| {
+            database
+                .game(*number)
+                .map_err(database_error)?
+                .ok_or_else(|| {
+                    invalid(&format!(
+                        "This collection has no game {number}. Reopen it and select the games again."
+                    ))
+                })
+        })
+        .collect()
+}
+
+fn pgn(games: &[Game]) -> io::Result<String> {
+    let texts = games.iter().map(pgn_text).collect::<io::Result<Vec<_>>>()?;
+    // Each text ends with a line break. The second one leaves a blank line between two games.
+    Ok(texts.join("\n"))
+}
+
+fn export(games: &[Game], mut destination: PathBuf, task: &PendingWrite) -> io::Result<()> {
+    file_name(&destination)?;
+    if !has_extension(&destination, "pgn") {
+        destination.add_extension("pgn");
+    }
+    let text = pgn(games)?;
+    let folder = destination
+        .parent()
+        .ok_or_else(|| invalid("Choose a destination folder."))?;
+    let staged = tempfile::Builder::new();
+    #[cfg(unix)]
+    let staged = {
+        use std::os::unix::fs::PermissionsExt as _;
+        // A temporary file is private. The player's PGN gets the permissions of any new file.
+        let mut staged = staged;
+        staged.permissions(std::fs::Permissions::from_mode(0o666));
+        staged
+    };
+    // Claimed before anything is staged. The games are in memory, so quitting waits for this
+    // short write and never leaves a staged file beside the destination.
+    task.begin_publication()?;
+    let refused = |error: io::Error| refusal(&error, &destination);
+    let mut staged = staged.tempfile_in(folder).map_err(refused)?;
+    staged.write_all(text.as_bytes()).map_err(refused)?;
+    staged.as_file().sync_all().map_err(refused)?;
+    staged
+        .persist_noclobber(&destination)
+        .map_err(|error| refused(error.error))?;
+    Ok(())
+}
+
+fn train(
+    directory: &Path,
+    games: &[Game],
+    destination: &Path,
+    task: &PendingWrite,
+) -> io::Result<()> {
+    file_name(destination)?;
+    if !has_extension(destination, "zobrist") {
+        return Err(invalid("Choose a new file ending in .zobrist."));
+    }
+    // Read both lists first. A damaged one must not leave a collection that Files cannot show.
+    let list = directory.join("databases.json");
+    let catalog = CatalogEdit::open(directory, &list)?;
+    let mut cards = library::read(directory)?;
+    // Claimed before staging, as for an export.
+    task.begin_publication()?;
+    let refused = |error: io::Error| refusal(&error, destination);
+    let mut writer = DatabaseWriter::create(destination).map_err(refused)?;
+    for game in games {
+        writer.push(game).map_err(refused)?;
+    }
+    writer.finish().map_err(refused)?;
+    cards.insert(destination.to_owned(), CollectionCard::training());
+    publish_collection(&directory.join("library.json"), &cards)
+        .and_then(|()| catalog.update(|paths| paths.insert(destination.to_owned())))
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "The collection was saved at {}. {error} Use “Open file…” to register the saved file.",
+                    destination.display()
+                ),
+            )
+        })?;
+    Ok(())
+}
+
+fn has_extension(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
+}
+
+fn invalid(reason: &str) -> io::Error {
+    io::Error::new(ErrorKind::InvalidInput, reason)
+}
+
+fn refusal(error: &io::Error, destination: &Path) -> io::Error {
+    let path = destination.display();
+    io::Error::new(
+        error.kind(),
+        if error.kind() == ErrorKind::AlreadyExists {
+            format!("A file already exists at {path}. Choose a new file.")
+        } else {
+            format!("Could not create {path}: {error}")
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::{Value, json};
+    use zobrist_store::Database;
+
+    use super::*;
+    use crate::ipc::{DatabaseRequest, DesktopRequest, SharedGames};
+
+    const FIVE_GAMES: &str = r#"[White "Ada"]
+[Black "Ben"]
+[Result "1-0"]
+
+1. e4 e5 1-0
+
+[Event "Harbor Open"]
+[White "Cora"]
+[Black "Ada"]
+[Result "0-1"]
+[Annotator "Dan"]
+
+1. d4 d5 {Main reply.} (1... Nf6 $1 {Knight out.}) 2. c4 0-1
+
+[White "Ben"]
+[Black "Cora"]
+[Result "1/2-1/2"]
+
+1. Nf3 Nf6 1/2-1/2
+
+[White "Ada"]
+[Black "Dan"]
+[Result "*"]
+
+1. c4 *
+
+[White "Eve"]
+[Black "Finn"]
+[Result "*"]
+
+1. f4 *
+"#;
+
+    const FIFTH_THEN_SECOND: &str = r#"[White "Eve"]
+[Black "Finn"]
+[Result "*"]
+
+1. f4 *
+
+[Event "Harbor Open"]
+[White "Cora"]
+[Black "Ada"]
+[Result "0-1"]
+[Annotator "Dan"]
+
+1. d4 d5 {Main reply.} (1... Nf6 $1 {Knight out.}) 2. c4 0-1
+"#;
+
+    struct Club {
+        directory: tempfile::TempDir,
+        path: PathBuf,
+        bytes: Vec<u8>,
+    }
+
+    impl Club {
+        fn new() -> io::Result<Self> {
+            let directory = tempfile::tempdir()?;
+            let source = directory.path().join("Five.pgn");
+            let path = directory.path().join("Club.zobrist");
+            fs::write(&source, FIVE_GAMES)?;
+            let import: DatabaseRequest = serde_json::from_value(
+                json!({"type":"ImportDatabase","source":source,"destination":path}),
+            )?;
+            import.apply(directory.path(), None)?;
+            let bytes = fs::read(&path)?;
+            Ok(Self {
+                directory,
+                path,
+                bytes,
+            })
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            self.directory.path().join(name)
+        }
+
+        fn ask(&self, request: Value) -> io::Result<Value> {
+            let request: DatabaseRequest = serde_json::from_value(request)?;
+            Ok(json!(request.apply(self.directory.path(), None)?))
+        }
+
+        fn act(&self, numbers: &[u64], action: &Value) -> io::Result<Value> {
+            self.ask(json!({
+                "type":"UseDatabaseGames","path":self.path,"numbers":numbers,"action":action
+            }))
+        }
+
+        fn files(&self) -> io::Result<Vec<String>> {
+            let mut names = self
+                .directory
+                .path()
+                .read_dir()?
+                .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+                .collect::<io::Result<Vec<_>>>()?;
+            names.sort();
+            Ok(names)
+        }
+    }
+
+    #[test]
+    fn copies_and_exports_the_complete_games_in_the_requested_order() -> io::Result<()> {
+        let club = Club::new()?;
+        assert_eq!(
+            club.act(&[5, 2], &json!({"type":"Copy"}))?,
+            json!({"type":"UseDatabaseGames","text":FIFTH_THEN_SECOND})
+        );
+        let before = club.files()?;
+
+        // The save dialog of Linux does not add the extension.
+        assert_eq!(
+            club.act(
+                &[5, 2],
+                &json!({"type":"Export","destination":club.file("Two")})
+            )?,
+            json!({"type":"UseDatabaseGames","text":null})
+        );
+        let exported = club.file("Two.pgn");
+        assert_eq!(fs::read_to_string(&exported)?, FIFTH_THEN_SECOND);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |path| fs::metadata(path).map(|file| file.permissions().mode());
+            assert_eq!(mode(exported)?, mode(club.file("Five.pgn"))?);
+        }
+        let mut after = before;
+        after.push("Two.pgn".to_owned());
+        after.sort();
+        assert_eq!(club.files()?, after);
+        assert_eq!(fs::read(&club.path)?, club.bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn a_training_collection_keeps_its_role_and_the_same_games_after_reopening() -> io::Result<()> {
+        let club = Club::new()?;
+        let training = club.file("Drill.zobrist");
+        club.act(&[5, 2], &json!({"type":"Train","destination":training}))?;
+
+        assert_eq!(
+            club.ask(json!({"type":"ListDatabases"}))?["entries"],
+            json!([
+                {"name":"Club.zobrist","path":club.path},
+                {"name":"Drill.zobrist","path":training}
+            ])
+        );
+        assert_eq!(
+            club.ask(json!({"type":"LibraryCards"}))?["cards"],
+            json!({
+                (training.to_string_lossy()): {
+                    "title":"","role":"Training","favorite":false,"searches":[]
+                }
+            })
+        );
+        let read = |path: &Path| -> io::Result<Vec<Game>> {
+            let mut database = Database::open(path).map_err(database_error)?;
+            let games = database.games().map_err(database_error)?;
+            games.map(|game| game.map_err(database_error)).collect()
+        };
+        let original = read(&club.path)?;
+        assert_eq!(original.len(), 5);
+        assert_eq!(read(&training)?, [original[4].clone(), original[1].clone()]);
+        assert_eq!(fs::read(&club.path)?, club.bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_empty_repeated_and_missing_games_before_creating_a_file() -> io::Result<()> {
+        let club = Club::new()?;
+        let before = club.files()?;
+        let refusals: [(&[u64], &str); 3] = [
+            (&[], "Select at least one game."),
+            (&[2, 5, 2], "Select each game only once."),
+            (
+                &[5, 6],
+                "This collection has no game 6. Reopen it and select the games again.",
+            ),
+        ];
+        for action in [
+            json!({"type":"Copy"}),
+            json!({"type":"Export","destination":club.file("Two.pgn")}),
+            json!({"type":"Train","destination":club.file("Drill.zobrist")}),
+        ] {
+            for (numbers, reason) in refusals {
+                assert_eq!(club.act(numbers, &action).unwrap_err().to_string(), reason);
+            }
+            assert!(club.act(&[0], &action).is_err());
+        }
+        assert_eq!(club.files()?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn an_occupied_destination_keeps_its_bytes_and_registers_nothing() -> io::Result<()> {
+        let club = Club::new()?;
+        let list = fs::read(club.file("databases.json"))?;
+        for (kind, name) in [("Export", "Mine.pgn"), ("Train", "Mine.zobrist")] {
+            let occupied = club.file(name);
+            fs::write(&occupied, "mine")?;
+            let error = club
+                .act(&[5, 2], &json!({"type":kind,"destination":occupied}))
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "A file already exists at {}. Choose a new file.",
+                    occupied.display()
+                )
+            );
+            assert_eq!(fs::read(&occupied)?, b"mine");
+        }
+        let source = club
+            .act(&[5, 2], &json!({"type":"Train","destination":club.path}))
+            .unwrap_err();
+        assert_eq!(source.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&club.path)?, club.bytes);
+        assert_eq!(fs::read(club.file("databases.json"))?, list);
+        assert!(!club.file("library.json").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_training_collection_needs_its_extension_and_readable_lists() -> io::Result<()> {
+        let club = Club::new()?;
+        assert_eq!(
+            club.act(
+                &[5],
+                &json!({"type":"Train","destination":club.file("Drill.pgn")})
+            )
+            .unwrap_err()
+            .to_string(),
+            "Choose a new file ending in .zobrist."
+        );
+        for list in ["library.json", "databases.json"] {
+            fs::write(club.file(list), "[")?;
+            assert!(
+                club.act(
+                    &[5],
+                    &json!({"type":"Train","destination":club.file("Drill.zobrist")})
+                )
+                .is_err()
+            );
+            assert_eq!(fs::read(club.file(list))?, b"[");
+            assert!(!club.file("Drill.zobrist").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn quitting_stops_a_write_that_has_not_started_and_never_waits_for_a_copy() -> io::Result<()> {
+        let club = Club::new()?;
+        let before = club.files()?;
+        let request = |action: &Value| -> io::Result<DatabaseRequest> {
+            Ok(serde_json::from_value(json!({
+                "type":"UseDatabaseGames","path":club.path,"numbers":[5, 2],"action":action
+            }))?)
+        };
+        let copy = DesktopRequest::Databases(request(&json!({"type":"Copy"}))?);
+        assert!(SharedGames::default().start_write(&copy)?.is_none());
+        for (kind, name) in [("Export", "Two.pgn"), ("Train", "Drill.zobrist")] {
+            let action = json!({"type":kind,"destination":club.file(name)});
+            let write = SharedGames::default()
+                .start_write(&DesktopRequest::Databases(request(&action)?))?
+                .unwrap();
+            write.permission().abandon();
+            assert_eq!(
+                request(&action)?
+                    .apply(club.directory.path(), Some(&write))
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Interrupted
+            );
+        }
+        assert_eq!(club.files()?, before);
+        Ok(())
+    }
+}

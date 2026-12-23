@@ -3,14 +3,17 @@
 mod chess_base;
 pub(super) mod library;
 mod open_files;
+mod selection;
 
 pub(super) use open_files::with_position_source;
 
 pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
+pub use selection::SelectionAction;
 
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, ErrorKind};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -80,7 +83,17 @@ pub enum DatabaseRequest {
         path: PathBuf,
         /// Original game number.
         #[ts(type = "number")]
-        number: std::num::NonZeroU64,
+        number: NonZeroU64,
+    },
+    /// Copy, export or train from the games selected in one collection.
+    UseDatabaseGames {
+        /// Collection containing the games. It stays unchanged.
+        path: PathBuf,
+        /// Distinct original game numbers, in the order the player sees them.
+        #[ts(type = "Array<number>")]
+        numbers: Vec<NonZeroU64>,
+        /// What to do with the games.
+        action: SelectionAction,
     },
     /// Create an empty, copied or merged collection at a new path.
     ComposeDatabase {
@@ -163,6 +176,11 @@ impl DatabaseRequest {
             Self::SaveCollectionCard { path, card } => library::save(directory, path, card),
             Self::EditCollectionTags { edit } => library::edit_tags(directory, edit),
             Self::PreviewDatabaseGame { path, number } => library::preview(&path, number),
+            Self::UseDatabaseGames {
+                path,
+                numbers,
+                action,
+            } => selection::answer(directory, &path, &numbers, action, write),
             Self::ComposeDatabase {
                 sources,
                 destination,

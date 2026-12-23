@@ -7,8 +7,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use zobrist_store::PendingWrite;
 
+use super::database_collection::SelectionAction;
 use super::{AccountRequest, DatabaseRequest, DesktopRequest, Response, SharedGames};
 
+#[derive(PartialEq)]
 enum Task {
     Pgn(PathBuf),
     Import,
@@ -115,7 +117,12 @@ impl SharedGames {
                 Task::Pgn(destination.clone())
             }
             DesktopRequest::Databases(
-                DatabaseRequest::ImportChessBase { .. } | DatabaseRequest::ComposeDatabase { .. },
+                DatabaseRequest::ImportChessBase { .. }
+                | DatabaseRequest::ComposeDatabase { .. }
+                | DatabaseRequest::UseDatabaseGames {
+                    action: SelectionAction::Export { .. } | SelectionAction::Train { .. },
+                    ..
+                },
             )
             | DesktopRequest::Broadcast(super::BroadcastRequest::SaveBroadcastGames { .. }) => {
                 Task::Import
@@ -153,22 +160,13 @@ impl SharedGames {
         {
             return Err(io::Error::other("A Lichess import is already running."));
         }
-        if matches!(kind, Task::EngineDownload)
-            && tasks
-                .running
-                .iter()
-                .any(|(task, _)| matches!(task, Task::EngineDownload))
-        {
+        let duplicate = tasks.running.iter().any(|(task, _)| *task == kind);
+        if duplicate && matches!(kind, Task::EngineDownload) {
             return Err(io::Error::other(
                 "Another engine installation is in progress.",
             ));
         }
-        if let Task::Pgn(destination) = &kind
-            && tasks
-                .running
-                .iter()
-                .any(|(task, _)| matches!(task, Task::Pgn(path) if path == destination))
-        {
+        if duplicate && matches!(kind, Task::Pgn(_)) {
             return Err(io::Error::other(
                 "A PGN import is already writing to that destination.",
             ));

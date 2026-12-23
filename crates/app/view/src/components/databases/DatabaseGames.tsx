@@ -8,7 +8,12 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import files from "../../controls/CollectionPage.module.css";
-import { GameRows, type GameSelection } from "../../controls/GameRows";
+import {
+  type GameAction,
+  GameRows,
+  type GameSelection,
+  gamesFor,
+} from "../../controls/GameRows";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
 import type { HeaderFilters } from "../../generated/HeaderFilters";
@@ -65,6 +70,8 @@ type Props = {
   card: CollectionCard;
   saveCard: (card: CollectionCard) => Promise<void>;
   busy: boolean;
+  /** Announces a new collection that Rust has saved and registered. */
+  created: (path: string) => void;
   open: (
     number: number,
     query: DatabaseGameQuery,
@@ -82,6 +89,7 @@ export function DatabaseGames({
   card,
   saveCard,
   busy,
+  created,
   refresh = 0,
 }: Props) {
   const [advanced, setAdvanced] = useState(false);
@@ -94,7 +102,7 @@ export function DatabaseGames({
     selection: GameSelection;
   }>();
   const [previewHidden, hidePreview] = useState(false);
-  const [copied, setCopied] = useState("");
+  const [done, setDone] = useState("");
   const [label, setLabel] = useState("");
   const [failure, setFailure] = useState("");
   async function save(next: CollectionCard, adding = false) {
@@ -164,16 +172,67 @@ export function DatabaseGames({
       page?.rows[0]);
   const countSelected = selection?.numbers.size ?? 0;
   useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(""), 1800);
+    if (!done) return;
+    const timer = window.setTimeout(() => setDone(""), 1800);
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [done]);
+  async function copyPgn(numbers: number[]) {
+    const contents = ask({
+      type: "UseDatabaseGames",
+      path,
+      numbers,
+      action: { type: "Copy" },
+    }).then(({ text }) => {
+      if (text === null) throw new Error("There is no PGN to copy.");
+      return new Blob([text], { type: "text/plain" });
+    });
+    // Start the write during the click, even when the PGN is still pending.
+    async function write() {
+      await navigator.clipboard.write([
+        new ClipboardItem({ "text/plain": contents }),
+      ]);
+    }
+    // A denied write may never read the contents. Observe both failures.
+    const [data, clipboard] = await Promise.allSettled([contents, write()]);
+    if (data.status === "rejected") throw data.reason;
+    if (clipboard.status === "rejected")
+      throw new Error("Could not copy PGN to the clipboard.");
+  }
+  async function act(number: number, action: GameAction) {
+    if (!page || updating) return;
+    const numbers = gamesFor(page.rows, selection, number).map(
+      (row) => row.number,
+    );
+    const games = numbers.length === 1 ? "1 game" : `${numbers.length} games`;
+    setFailure("");
+    try {
+      if (action === "Copy") {
+        await copyPgn(numbers);
+        setDone(`Copied ${games}`);
+        return;
+      }
+      const { path: destination } =
+        action === "Export"
+          ? await ask({ type: "PickPgnPath", choice: "New", folder: null })
+          : await ask({ type: "PickNewDatabasePath" });
+      if (!destination) return;
+      await ask({
+        type: "UseDatabaseGames",
+        path,
+        numbers,
+        action: { type: action, destination },
+      });
+      if (action === "Train") {
+        created(destination);
+        setDone(`Created a training collection with ${games}`);
+      } else setDone(`Exported ${games}`);
+    } catch (error) {
+      setFailure(errorText(error));
+    }
+  }
   async function copy(number: number) {
     if (!page || updating) return;
-    const numbers = selection?.numbers.has(number)
-      ? selection.numbers
-      : new Set([number]);
-    const rows = page.rows.filter((row) => numbers.has(row.number));
+    const rows = gamesFor(page.rows, selection, number);
     const text = rows
       .map((row) =>
         [
@@ -189,9 +248,7 @@ export function DatabaseGames({
       .join("\n");
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(
-        rows.length === 1 ? "Copied row" : `Copied ${rows.length} rows`,
-      );
+      setDone(rows.length === 1 ? "Copied row" : `Copied ${rows.length} rows`);
     } catch (error) {
       setFailure(errorText(error));
     }
@@ -434,7 +491,7 @@ export function DatabaseGames({
             </button>
           )}
           <span role="status">
-            {copied || (countSelected > 0 ? `${countSelected} selected` : "")}
+            {done || (countSelected > 0 ? `${countSelected} selected` : "")}
           </span>
           <button
             type="button"
@@ -570,6 +627,7 @@ export function DatabaseGames({
                         selection,
                         select: (next) => setPicked({ page, selection: next }),
                         copy,
+                        act,
                         showPreview: () => hidePreview(false),
                       }
                     : undefined
