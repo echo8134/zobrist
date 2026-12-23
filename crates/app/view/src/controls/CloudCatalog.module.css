@@ -38,6 +38,50 @@
   color: var(--analysis-accent);
 }
 
+.infoButton {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--icon-button-height);
+  height: var(--icon-button-height);
+  padding: 0;
+  border: none;
+  border-radius: var(--icon-button-corner-radius);
+  background: transparent;
+  color: var(--icon-button-color);
+  cursor: pointer;
+}
+
+.infoButton svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.infoButton:hover {
+  background: var(--current-entry-background-color);
+  color: var(--analysis-accent);
+}
+
+/* The button that opens it sets its place and its greatest height. */
+.information {
+  inset: auto;
+  width: max-content;
+  max-width: min(100vw, var(--notation-area-width));
+  margin: 0;
+  padding: var(--tile-content-margin);
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: var(--text-color);
+  box-shadow: var(--popover-shadow);
+  font-size: var(--analysis-subtitle-size);
+  font-weight: normal;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* One column in a side panel, and as many columns as fit on a wide page. */
 .catalog {
   display: grid;

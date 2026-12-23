@@ -396,7 +396,7 @@ export function BoardPage({
       if (
         event.key === "Escape" &&
         tiles.restore &&
-        !document.querySelector("dialog[open], [role=menu]")
+        !document.querySelector("dialog[open], [role=menu], :popover-open")
       ) {
         event.preventDefault();
         tiles.restore();
