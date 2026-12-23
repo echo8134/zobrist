@@ -1,5 +1,5 @@
 import { BookOpen, History, Plus, RefreshCw, Save, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
 import type { GameEdit } from "../component";
 import { IconButton } from "../controls/IconButton";
@@ -144,6 +144,15 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
     };
   }, [api, reload]);
 
+  // On session recovery the field can be ahead of the PGN. Keep the picture's
+  // original comment as the baseline for typing, blur and save.
+  const restoreComment = useCallback((workspace: HTMLDivElement | null) => {
+    const pending = latest.current?.pendingComment;
+    if (pending === undefined) return;
+    const field = workspace?.querySelector("textarea");
+    if (field) field.value = pending;
+  }, []);
+
   // Opening a game or editing raw PGN needs a fresh picture from Rust.
   useEffect(() => {
     if (!drawing || pgn === undefined) return;
@@ -153,19 +162,12 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
     api.editAnalysis(pgn, place, { type: "GoTo", place }, signal).then(
       ({ picture }) => {
         if (signal.aborted) return;
-        // A return to a draft can follow an expired session with a comment still in the field.
-        const pending = latest.current?.pendingComment;
-        retryComment.current = pending !== undefined;
+        retryComment.current = latest.current?.pendingComment !== undefined;
         boards.current += 1;
         boardNow.current = {
           key: boards.current,
           pgn,
-          picture: gamePicture(
-            { ...picture, comment: pending ?? picture.comment },
-            0,
-            0,
-            hasChanges(latest.current),
-          ),
+          picture: gamePicture(picture, 0, 0, hasChanges(latest.current)),
         };
         setBoard(boardNow.current);
         setError("");
@@ -576,6 +578,7 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
           {!text &&
             (drawn && picture ? (
               <div
+                ref={restoreComment}
                 className="desktop"
                 inert={busy}
                 onInput={(event) => {
