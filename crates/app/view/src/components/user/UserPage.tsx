@@ -1,18 +1,23 @@
+import { ChessKnight, ChevronDown, Globe, Monitor, User } from "lucide-react";
 import {
-  ChessKnight,
-  ChevronDown,
-  Construction,
-  Monitor,
-  User,
-} from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AccountRevision } from "../../component";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
 import type { ZobristAction } from "../../generated/ZobristAction";
 import type { ZobristRow } from "../../generated/ZobristRow";
-import { ask, errorText } from "../../ipc";
-import { LichessDownload } from "./LichessDownload";
+import {
+  ask,
+  errorText,
+  lichessTransferPending,
+  subscribeLichessTransfer,
+} from "../../ipc";
 import styles from "./UserPage.module.css";
 
 const {
@@ -32,6 +37,9 @@ const {
   chevron,
   description,
   connection,
+  methods,
+  nameForm,
+  actions,
   refusal,
 } = styles;
 
@@ -46,8 +54,22 @@ const zobristAccount = {
   change: (action: ZobristAction) => ask({ type: "ZobristAccount", action }),
   lastAction: Promise.resolve<unknown>(undefined),
 };
+type ChessComRow = { state: "Empty" } | { state: "Saved"; name: string };
+type ChessComAction =
+  | { type: "SaveChessComSource"; name: string }
+  | { type: "RemoveChessComSource"; name: string };
+const chessComRow = ({ name }: { name: string | null }) => {
+  const row: ChessComRow =
+    name === null ? { state: "Empty" } : { state: "Saved", name };
+  return { row };
+};
+const chessComSource = {
+  read: () => ask({ type: "ChessComSource" }).then(chessComRow),
+  change: (action: ChessComAction) => ask(action).then(chessComRow),
+  lastAction: Promise.resolve<unknown>(undefined),
+};
 
-function useAccount<Action, Row extends LichessRow | ZobristRow>(
+function useAccount<Action, Row extends LichessRow | ZobristRow | ChessComRow>(
   source: {
     read: () => Promise<{ row: Row }>;
     change: (action: Action) => Promise<{ row: Row }>;
@@ -127,7 +149,11 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
     active,
     onAccountChange,
   );
-  if (!error && (!account || account.state === "Disabled")) return null;
+  const google = useId();
+  const others = useId();
+  const signedOut = account
+    ? account.state === "SignedOut" || account.state === "Disabled"
+    : error !== "";
   const message = error || (account?.state === "SignedOut" && account.message);
   return (
     <section aria-labelledby="zobrist-account" className={accounts}>
@@ -152,7 +178,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
               ) : account?.state === "SigningOut" ? (
                 "Signed out here. Waiting for WorkOS…"
               ) : (
-                "Signed out"
+                account && "Signed out"
               )}
             </span>
             <div className={connection}>
@@ -173,19 +199,42 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                 >
                   Sign out
                 </button>
-              ) : account?.state === "SignedOut" ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void change("SignIn")}
-                >
-                  Sign in with Google
-                </button>
               ) : null}
             </div>
           </div>
+          {signedOut && (
+            <fieldset
+              className={methods}
+              aria-label="Sign in or create an account"
+            >
+              <button
+                type="button"
+                disabled={busy || account?.state !== "SignedOut"}
+                aria-describedby={google}
+                onClick={() => void change("SignIn")}
+              >
+                Continue with Google
+              </button>
+              <button type="button" disabled aria-describedby={others}>
+                Continue with Apple
+              </button>
+              <button type="button" disabled aria-describedby={others}>
+                Continue with email
+              </button>
+            </fieldset>
+          )}
           <p className={description}>
-            Your files stay on this device. Sign-in is optional.
+            {signedOut && (
+              <>
+                <span id={google}>
+                  {account?.state === "Disabled"
+                    ? "Google is unavailable because sign-in is not set up in this copy of Zobrist."
+                    : "Continue with Google to sign in or create an account."}
+                </span>{" "}
+                <span id={others}>Apple and email are unavailable.</span>{" "}
+              </>
+            )}
+            Closed beta access is granted separately.
           </p>
           {message && (
             <p role="alert" className={refusal}>
@@ -200,17 +249,120 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
 
 type AccountProps = { active: boolean; onAccountChange: () => void };
 
-export function UserPage({
-  active,
-  onAccountChange,
-  onGamesWritten,
-}: AccountProps & {
-  onGamesWritten: (path: string) => void;
+function UsernameForm({
+  disabled,
+  problem,
+  save,
+}: {
+  disabled: boolean;
+  problem: string | undefined;
+  save: (name: string) => void;
 }) {
+  const [username, setUsername] = useState("");
+  const name = username.trim();
+  return (
+    <form
+      className={nameForm}
+      aria-label="Chess.com username"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (name && !disabled) save(name);
+      }}
+    >
+      <label>
+        Public username
+        <input
+          type="text"
+          required
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={username}
+          readOnly={disabled}
+          aria-invalid={!!problem}
+          aria-describedby={problem}
+          onChange={(event) => setUsername(event.target.value)}
+        />
+      </label>
+      <button type="submit" disabled={disabled || !name}>
+        Save username
+      </button>
+    </form>
+  );
+}
+
+function ChessComSource({ active, onAccountChange }: AccountProps) {
+  const { account, busy, error, change } = useAccount(
+    chessComSource,
+    active,
+    onAccountChange,
+  );
+  const problem = useId();
+  const saved = account?.state === "Saved" ? account.name : undefined;
+  return (
+    <div className={provider}>
+      <div className={row}>
+        <span className={piece}>
+          <Globe aria-hidden="true" />
+        </span>
+        <span className={name}>Chess.com</span>
+        <div className={connection}>
+          <span className={status} role="status">
+            {saved ? (
+              <>
+                Public username <bdi>{saved}</bdi>, not verified
+              </>
+            ) : (
+              account && "No username saved"
+            )}
+          </span>
+          {saved && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-label="Remove Chess.com username"
+              onClick={() =>
+                void change({ type: "RemoveChessComSource", name: saved })
+              }
+            >
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+      {/* A refused name stays in the field while the saved name is read again. */}
+      {!saved && (account || error) && (
+        <UsernameForm
+          disabled={busy || !account}
+          problem={error ? problem : undefined}
+          save={(name) => void change({ type: "SaveChessComSource", name })}
+        />
+      )}
+      {error && (
+        <p role="alert" className={refusal} id={problem}>
+          {error}
+        </p>
+      )}
+      <p className={description}>
+        {saved
+          ? "Import games in My games. Removing the username keeps the games you already imported."
+          : "Saving does not verify the username or fetch games. Import games in My games."}{" "}
+        Zobrist is not affiliated with Chess.com.
+      </p>
+    </div>
+  );
+}
+
+export function UserPage({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
     lichessAccount,
     active,
     onAccountChange,
+  );
+  const transferring = useSyncExternalStore(
+    subscribeLichessTransfer,
+    lichessTransferPending,
+    lichessTransferPending,
   );
   const lichess = (
     <>
@@ -247,16 +399,18 @@ export function UserPage({
                   <ChevronDown aria-hidden="true" className={chevron} />
                 </summary>
                 <p className={description}>
-                  Download public games. Dates are in UTC. Overlapping downloads
-                  can add the same game twice. In Files, open My Lichess Studies
-                  to import a study.
+                  In My games, import your public games or download them as a
+                  PGN. In Files, open My Lichess Studies to import a study.
                 </p>
-                <LichessDownload
-                  name={account.name}
-                  writing={busy}
-                  onGamesWritten={onGamesWritten}
-                  onDisconnect={() => void change("Disconnect")}
-                />
+                <div className={actions}>
+                  <button
+                    type="button"
+                    disabled={busy || transferring}
+                    onClick={() => void change("Disconnect")}
+                  >
+                    Disconnect
+                  </button>
+                </div>
               </details>
             ) : (
               <div className={row}>
@@ -287,8 +441,8 @@ export function UserPage({
             )}
             {account && account.state !== "Connected" && (
               <p className={description}>
-                Connecting lets Zobrist read your public and private studies for
-                import in Files.
+                Connecting lets Zobrist read your public and private studies.
+                Import them in Files and your public games in My games.
               </p>
             )}
             {message && (
@@ -297,15 +451,7 @@ export function UserPage({
               </p>
             )}
           </div>
-          <div className={provider}>
-            <div className={row}>
-              <span className={piece}>
-                <Construction aria-hidden="true" />
-              </span>
-              <span className={name}>Chess.com</span>
-              <span className={status}>Planned</span>
-            </div>
-          </div>
+          <ChessComSource active={active} onAccountChange={onAccountChange} />
         </div>
       </section>
     </div>

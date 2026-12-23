@@ -1,5 +1,5 @@
 import { FolderOpen, FolderSymlink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { LibraryAction } from "../generated/LibraryAction";
 import type { LibraryFolder } from "../generated/LibraryFolder";
 import type { LibraryResult } from "../generated/LibraryResult";
@@ -7,7 +7,7 @@ import type { PreviousProfile } from "../generated/PreviousProfile";
 import { ask, errorText } from "../ipc";
 import styles from "./PageArea.module.css";
 
-const { library, folderRow, folders: folderLinks } = styles;
+const { library, folderPath, folderRow, folders: folderLinks } = styles;
 const folders: LibraryFolder[] = [
   "Games",
   "Databases",
@@ -29,6 +29,8 @@ export function LibrarySettings({
   const [confirmation, setConfirmation] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const locationsLegend = useId();
+  const importLegend = useId();
   const selected = profiles?.find(
     (profile) => profile.identifier === identifier,
   );
@@ -87,10 +89,13 @@ export function LibrarySettings({
   return (
     <section className={library} aria-label="Local library">
       <h2>Local library</h2>
-      <p>New files start here. Existing files stay where they are.</p>
-      <fieldset disabled={busy || !location}>
+      <fieldset disabled={busy || !location} aria-labelledby={locationsLegend}>
+        <legend id={locationsLegend}>File locations</legend>
+        <p>New files start here. Existing files stay where they are.</p>
+        <div className={folderPath}>
+          {location?.folder ?? "Choose a folder for new files"}
+        </div>
         <div className={folderRow}>
-          <span>{location?.folder ?? "Choose a folder for new files"}</span>
           <button
             type="button"
             className="actionButton"
@@ -121,7 +126,8 @@ export function LibrarySettings({
         </div>
         {location?.warning && <p role="alert">{location.warning}</p>}
         {location?.folder && (
-          <div className={folderLinks} title="Open or create a subfolder">
+          <fieldset className={folderLinks}>
+            <legend>Open or create a subfolder</legend>
             {folders.map((folder) => (
               <button
                 key={folder}
@@ -131,8 +137,14 @@ export function LibrarySettings({
                 {folder}
               </button>
             ))}
-          </div>
+          </fieldset>
         )}
+      </fieldset>
+      <fieldset disabled={busy || !location} aria-labelledby={importLegend}>
+        <legend id={importLegend}>Profile import</legend>
+        <p>
+          Bring references or a Lichess connection over from another profile.
+        </p>
         <details
           onToggle={(event) => {
             if (!event.currentTarget.open) {

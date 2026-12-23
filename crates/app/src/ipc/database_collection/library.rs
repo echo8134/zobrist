@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shakmaty::{Color, EnPassantMode, Position, fen::Fen};
 use ts_rs::TS;
+use zobrist_core::game::Game;
 use zobrist_store::{
-    Database, ImportError, PendingWrite, compose_collection, import_pgn_export_for_task,
+    AddedGames, Database, ImportError, PendingWrite, PgnBatch, compose_collection,
+    import_pgn_export_for_task,
 };
 
 use crate::ipc::local_library::{self, LibraryFolder, plain};
@@ -255,8 +257,27 @@ pub(super) fn edit_tags(directory: &Path, edit: TagEdit) -> io::Result<Response>
     Ok(Response::EditCollectionTags { tags })
 }
 
+/// What sets the collections of one chess site apart from those of another.
+struct OnlineSource {
+    provider: &'static str,
+    list: &'static str,
+    game_id: fn(&Game) -> Option<String>,
+}
+
+const LICHESS: OnlineSource = OnlineSource {
+    provider: "Lichess",
+    list: "lichess-collections.json",
+    game_id: zobrist_online::lichess_game_id,
+};
+
+const CHESS_COM: OnlineSource = OnlineSource {
+    provider: "Chess.com",
+    list: "chess-com-collections.json",
+    game_id: zobrist_online::chess_com_game_id,
+};
+
 #[derive(Deserialize, Serialize)]
-struct LichessCollection {
+struct OnlineCollection {
     path: PathBuf,
     identity: [u64; 2],
     games: u64,
@@ -283,7 +304,7 @@ fn game_prefix(database: &mut Database, games: u64) -> io::Result<[u8; 32]> {
     Ok(digest.finalize().into())
 }
 
-impl LichessCollection {
+impl OnlineCollection {
     fn prepared(path: &Path, staged: &Path, registering: bool) -> io::Result<Self> {
         let mut database = Database::open(staged).map_err(database_error)?;
         let games = database.game_count();
@@ -341,9 +362,6 @@ impl LichessCollection {
 }
 
 /// Adds the new public games of one Lichess account to the collection that belongs to it.
-/// The first game creates the collection and lists it in Files as My games. A later import
-/// requires the same games in the same order. Only an interrupted first registration
-/// can be completed without a matching entry in Files.
 pub(in crate::ipc) fn import_lichess_games(
     directory: &Path,
     account: &str,
@@ -353,13 +371,51 @@ pub(in crate::ipc) fn import_lichess_games(
 ) -> io::Result<Response> {
     let batch = zobrist_online::player_games_for_import(username, from, to, write)
         .map_err(io::Error::other)?;
+    let (path, report) = add_online_games(directory, &LICHESS, account, username, batch)?;
+    Ok(Response::ImportLichessGames {
+        added: report.added,
+        skipped: report.skipped,
+        left_out: report.left_out,
+        path,
+    })
+}
+
+/// Adds the public games of one Chess.com month to the collection of that username.
+/// No account is linked, so the canonical lowercase username identifies the collection.
+pub(in crate::ipc) fn import_chess_com_games(
+    directory: &Path,
+    username: &str,
+    month: &str,
+    write: &Arc<PendingWrite>,
+) -> io::Result<Response> {
+    let batch = zobrist_online::chess_com_games_for_import(username, month, write)?;
+    let (path, report) = add_online_games(directory, &CHESS_COM, username, username, batch)?;
+    Ok(Response::ImportChessComGames {
+        added: report.added,
+        skipped: report.skipped,
+        left_out: report.left_out,
+        path,
+    })
+}
+
+/// The first game creates the collection and lists it in Files as My games. A later import
+/// requires the same games in the same order. Only an interrupted first registration
+/// can be completed without a matching entry in Files.
+fn add_online_games(
+    directory: &Path,
+    source: &OnlineSource,
+    account: &str,
+    username: &str,
+    batch: Option<PgnBatch>,
+) -> io::Result<(PathBuf, AddedGames)> {
+    let provider = source.provider;
     // Files can remove a registration while the export is in flight.
     let _lock = lock_collection(directory, "databases.lock")?;
     let catalog = directory.join("databases.json");
-    let owned_file = directory.join("lichess-collections.json");
-    let mut owned: BTreeMap<String, LichessCollection> = read_list(
+    let owned_file = directory.join(source.list);
+    let mut owned: BTreeMap<String, OnlineCollection> = read_list(
         &owned_file,
-        "the list of Lichess collections",
+        &format!("the list of {provider} collections"),
         "Keep the original file and restore it from a backup.",
         |bytes| Ok(serde_json::from_slice(bytes)?),
     )?;
@@ -368,7 +424,7 @@ pub(in crate::ipc) fn import_lichess_games(
     let expected = known
         .as_ref()
         .filter(|entry| registered.contains(&entry.path) || entry.registering)
-        .map(LichessCollection::current)
+        .map(OnlineCollection::current)
         .transpose()?
         .flatten();
     let (collection, registering) = if let Some(entry) =
@@ -385,8 +441,8 @@ pub(in crate::ipc) fn import_lichess_games(
         };
         let free = (1..100)
             .map(|number| match number {
-                1 => folder.join(format!("Lichess {username}.zobrist")),
-                _ => folder.join(format!("Lichess {username} {number}.zobrist")),
+                1 => folder.join(format!("{provider} {username}.zobrist")),
+                _ => folder.join(format!("{provider} {username} {number}.zobrist")),
             })
             .find(|path| {
                 let own = known.as_ref().is_some_and(|entry| entry.path == *path);
@@ -396,30 +452,27 @@ pub(in crate::ipc) fn import_lichess_games(
             })
             .ok_or_else(|| {
                 io::Error::other(format!(
-                    "No free file name for the Lichess collection in {}. Move old files named “Lichess {username}” away.",
+                    "No free file name for the {provider} collection in {}. Move old files named “{provider} {username}” away.",
                     folder.display()
                 ))
             })?;
         (free, true)
     };
     let report = match batch {
-        Some(batch) => batch.add_new_to_database(
-            &collection,
-            expected,
-            zobrist_online::lichess_game_id,
-            |prepared| {
+        Some(batch) => {
+            batch.add_new_to_database(&collection, expected, source.game_id, |prepared| {
                 owned.insert(
                     account.to_owned(),
-                    LichessCollection::prepared(&collection, prepared, registering)?,
+                    OnlineCollection::prepared(&collection, prepared, registering)?,
                 );
                 // A failed append must leave the previous proof usable.
                 if expected.is_none() {
                     publish_collection(&owned_file, &owned)?;
                 }
                 Ok(())
-            },
-        )?,
-        None => zobrist_store::AddedGames::default(),
+            })?
+        }
+        None => AddedGames::default(),
     };
     if report.added == 0
         && let Some(entry) = known
@@ -440,12 +493,7 @@ pub(in crate::ipc) fn import_lichess_games(
         }
         publish_collection(&owned_file, &owned)?;
     }
-    Ok(Response::ImportLichessGames {
-        added: report.added,
-        skipped: report.skipped,
-        left_out: report.left_out,
-        path: collection,
-    })
+    Ok((collection, report))
 }
 
 pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Cards> {
@@ -688,6 +736,131 @@ mod tests {
         assert!(!databases.join("repertoire-white.zobrist").try_exists()?);
         prepare_demo(&directory, &samples)?;
         assert_eq!(paths(&directory.join("databases.json"))?.len(), 6);
+        Ok(())
+    }
+
+    fn chess_com_batch(write: &Arc<PendingWrite>, ids: &[u32]) -> io::Result<PgnBatch> {
+        let mut batch = PgnBatch::for_task(write)?;
+        for id in ids {
+            batch.push(&format!(
+                "[Site \"Chess.com\"]\n[White \"rookexample\"]\n[Black \"Cedar\"]\n[Result \"1-0\"]\n[Link \"https://www.chess.com/game/live/{id}\"]\n\n1. e4 e5 1-0\n"
+            ))?;
+        }
+        Ok(batch)
+    }
+
+    #[test]
+    fn a_chess_com_collection_gains_only_new_games_and_never_a_replaced_file() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let directory = parent.path();
+        let import = |username: &str, ids: &[u32]| {
+            let batch = chess_com_batch(&Arc::default(), ids)?;
+            add_online_games(directory, &CHESS_COM, username, username, Some(batch))
+        };
+        let report = |added, skipped| AddedGames {
+            added,
+            skipped,
+            left_out: 0,
+        };
+        let databases = directory.join("Databases");
+        let path = databases.join("Chess.com rookexample.zobrist");
+
+        assert_eq!(
+            import("rookexample", &[101, 102])?,
+            (path.clone(), report(2, 0))
+        );
+        assert_eq!(
+            import("rookexample", &[101, 102])?,
+            (path.clone(), report(0, 2))
+        );
+        assert_eq!(
+            import("rookexample", &[102, 103])?,
+            (path.clone(), report(1, 1))
+        );
+        assert_eq!(
+            Database::open(&path).map_err(database_error)?.game_count(),
+            3
+        );
+        assert_eq!(
+            paths(&directory.join("databases.json"))?,
+            BTreeSet::from([path.clone()])
+        );
+        assert_eq!(read(directory)?[&path].role, CollectionRole::MyGames);
+        assert!(directory.join("chess-com-collections.json").try_exists()?);
+        assert!(!directory.join("lichess-collections.json").try_exists()?);
+
+        let (other, _) = import("cedar", &[201, 202, 203])?;
+        fs::copy(&other, &path)?;
+        assert_eq!(
+            import("rookexample", &[101])?,
+            (
+                databases.join("Chess.com rookexample 2.zobrist"),
+                report(1, 0)
+            )
+        );
+        assert_eq!(fs::read(&path)?, fs::read(&other)?);
+        Ok(())
+    }
+
+    #[test]
+    fn the_same_name_on_two_sites_has_two_collections() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let directory = parent.path();
+        let mut lichess = PgnBatch::new()?;
+        lichess.push("[GameId \"AbCd1234\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n")?;
+        let (lichess, _) = add_online_games(
+            directory,
+            &LICHESS,
+            "rookexample",
+            "RookExample",
+            Some(lichess),
+        )?;
+        let saved = fs::read(&lichess)?;
+        let (chess_com, _) = add_online_games(
+            directory,
+            &CHESS_COM,
+            "rookexample",
+            "rookexample",
+            Some(chess_com_batch(&Arc::default(), &[101])?),
+        )?;
+        let databases = directory.join("Databases");
+        assert_eq!(lichess, databases.join("Lichess RookExample.zobrist"));
+        assert_eq!(chess_com, databases.join("Chess.com rookexample.zobrist"));
+        assert_eq!(fs::read(&lichess)?, saved);
+        assert_eq!(
+            paths(&directory.join("databases.json"))?,
+            BTreeSet::from([chess_com, lichess])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_cancelled_chess_com_import_publishes_and_registers_nothing() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let directory = parent.path();
+        let write = Arc::default();
+        let batch = chess_com_batch(&write, &[101])?;
+        write.abandon();
+        assert_eq!(
+            add_online_games(
+                directory,
+                &CHESS_COM,
+                "rookexample",
+                "rookexample",
+                Some(batch)
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert_eq!(fs::read_dir(directory.join("Databases"))?.count(), 0);
+        for list in [
+            "chess-com-collections.json",
+            "databases.json",
+            "library.json",
+        ] {
+            assert!(!directory.join(list).try_exists()?);
+        }
         Ok(())
     }
 

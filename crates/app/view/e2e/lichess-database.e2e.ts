@@ -10,8 +10,9 @@ import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
 import { exportOrigin, exportPaths, replyWith } from "./game-export";
 import { expectFilePickerReady, expectSelectedCollection } from "./library";
+import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
-import { choose } from "./tiles";
+import { choose, menu, title } from "./tiles";
 
 const opening = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const afterE4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
@@ -71,10 +72,10 @@ describe("Lichess in a database tile", () => {
           await app.setWindowSize(1280, 800);
           await app.$("header").$("aria/New board").click();
           await app
-            .$('main:not([hidden]) button[aria-label="Database options"]')
+            .$('main:not([hidden]) button[aria-label="Cloud options"]')
             .click();
           await app
-            .$('[role="menu"][aria-label="Database options"]')
+            .$('[role="menu"][aria-label="Cloud options"]')
             .$(`button=Lichess ${source}`)
             .click();
           const pane = app.$(
@@ -162,6 +163,57 @@ describe("Lichess in a database tile", () => {
     });
   }
 
+  it("keeps one pane for each Lichess source without Cloud access", async function () {
+    this.timeout(60000);
+    await visitPage(
+      work,
+      "Files",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await app.$("header").$("aria/New board").click();
+        const board = app.$("main[data-game]:not([hidden]) cg-board");
+        await expect(board).toBeDisplayed();
+        await app.execute(
+          'arguments[0].dataset.kept = "yes"',
+          await board.getElement(),
+        );
+        const arrow = title("Cloud options", app);
+        const entry = (name: string) => menu(app).$(`button=${name}`);
+        const pane = (source: string) =>
+          `main:not([hidden]) section[aria-label="Lichess ${source}"]`;
+
+        await arrow.click();
+        await expect(
+          entry("Zobrist Cloud is not set up on this device."),
+        ).toBeDisabled();
+        nativeKey("escape");
+        await expect(menu(app)).not.toExist();
+        await expect(arrow).toBeFocused();
+        // A lookup leaves after 350 ms, so one sent too early would have arrived by then.
+        await app.pause(550);
+        expect(await exportPaths()).toEqual([]);
+
+        for (const source of ["Masters", "Online", "Masters"]) {
+          await nativeClick(app, arrow);
+          await nativeClick(app, entry(`Lichess ${source}`));
+          await expect(
+            app.$(pane(source)).$('button[aria-label="Play e4"]'),
+          ).toBeDisplayed();
+        }
+        await app.pause(550);
+        for (const source of ["Masters", "Online"])
+          await expect(app.$$(pane(source))).toBeElementsArrayOfSize(1);
+        const paths = await exportPaths();
+        expect(paths.map((path) => path.split("?")[0])).toEqual([
+          "/masters",
+          "/lichess",
+        ]);
+        await expect(board).toHaveAttribute("data-kept", "yes");
+      },
+      { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
+    );
+  });
+
   it("opens a sample game from below the moves without another lookup", async function () {
     this.timeout(60000);
     await visitPage(
@@ -170,7 +222,7 @@ describe("Lichess in a database tile", () => {
       async (app) => {
         await app.setWindowSize(1280, 800);
         await app.$("header").$("aria/New board").click();
-        await choose("Database options", "Lichess Masters", app);
+        await choose("Cloud options", "Lichess Masters", app);
         const pane = app.$(
           'main:not([hidden]) section[aria-label="Lichess Masters"]',
         );
@@ -213,10 +265,10 @@ describe("Lichess in a database tile", () => {
         await app.setWindowSize(1280, 800);
         await app.$("header").$("aria/New board").click();
         await app
-          .$('main:not([hidden]) button[aria-label="Database options"]')
+          .$('main:not([hidden]) button[aria-label="Cloud options"]')
           .click();
         await app
-          .$('[role="menu"][aria-label="Database options"]')
+          .$('[role="menu"][aria-label="Cloud options"]')
           .$("button=Lichess Online")
           .click();
         const pane = app.$(
@@ -388,7 +440,7 @@ describe("Lichess in a database tile", () => {
             await app.$("header").$("aria/New board").click();
             await showBoardTile("Engine", app);
             await choose("Engine options", "Lichess Engine", app);
-            await choose("Database options", "Lichess Masters", app);
+            await choose("Cloud options", "Lichess Masters", app);
             let slow = await received(1);
             if (held === "Cloud") {
               answer(slow);

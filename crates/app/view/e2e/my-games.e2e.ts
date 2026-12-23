@@ -202,7 +202,7 @@ describe("My games", () => {
         await app.setWindowSize(1280, 800);
         await expect(main(app).$("h1")).toHaveText("My games");
         await expect(main(app).$('p[role="status"]')).toHaveText(
-          "No collections here yet. In Files, open the menu of a database and choose Use as, then My games, or add a tag that shows in My games. Import brings in your Lichess games.",
+          "No collections here yet. In Files, open the menu of a database and choose Use as, then My games, or add a tag that shows in My games. Import brings in your Lichess games or public Chess.com games.",
         );
         await expect(main(app).$("p=Coming soon")).not.toExist();
         await expect(rows(app)).toBeElementsArrayOfSize(0);
@@ -212,7 +212,12 @@ describe("My games", () => {
         ).toBeEnabled();
         await expect(
           menu.$('[role="menuitem"][aria-label="Import from Chess.com"]'),
-        ).toBeDisabled();
+        ).toBeEnabled();
+        expect(
+          await menu
+            .$$('[role="menuitem"]')
+            .map((item) => item.getAttribute("aria-label")),
+        ).toEqual(["Import from Lichess", "Import from Chess.com"]);
         await app.saveScreenshot(join(screenshots, "my-games-empty.png"));
         await app.keys("Escape");
         await expect(menu).not.toExist();
@@ -541,15 +546,17 @@ describe("My games", () => {
         await app.saveScreenshot(
           join(screenshots, "my-games-import-linked.png"),
         );
+        const publicGames = 'form[aria-label="Public Lichess games"]';
+        await expect(
+          linked.$(publicGames).$("button=Download games"),
+        ).toBeDisplayed();
         expect(await exportPaths()).toEqual([]);
 
         await app.$("nav").$("aria/User").click();
-        await app.$("main summary").click();
-        await expect(
-          app
-            .$('form[aria-label="Public Lichess games"]')
-            .$("button=Download games"),
-        ).toBeDisplayed();
+        await expect(main(app).$("h1")).toHaveText("User");
+        await main(app).$("summary").click();
+        await expect(main(app).$("button=Disconnect")).toBeDisplayed();
+        await expect(main(app).$(publicGames)).not.toExist();
         expect(await exportPaths()).toEqual([]);
       });
     } finally {

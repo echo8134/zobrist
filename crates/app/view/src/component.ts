@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { createContext, type ReactNode } from "react";
+import { createContext, type ReactNode, type RefObject } from "react";
 import type { ChangedGameFile } from "./generated/ChangedGameFile";
 import type { DatabaseGameTarget } from "./generated/DatabaseGameTarget";
 import type { DesktopRequest } from "./generated/DesktopRequest";
@@ -80,6 +80,11 @@ export const PublishAnalysis = createContext<
   ((tile: object, control: AnalysisControl | undefined) => void) | undefined
 >(undefined);
 
+/** Set by a board around one split button. It points at the arrow, so the board can open that menu from elsewhere. */
+export const OptionsArrow = createContext<
+  RefObject<HTMLButtonElement | null> | undefined
+>(undefined);
+
 /** Tile targets belong to one board. The databases component owns their selections. */
 export type DatabaseControls = {
   comparisonTarget: object | undefined;
@@ -92,6 +97,8 @@ export type DatabaseControls = {
     reveal: () => void;
     close: () => void;
   }[];
+  /** Shows the engine choices of this board. It starts no analysis. */
+  openEngineOptions?: (() => void) | undefined;
 };
 
 type Beside = {

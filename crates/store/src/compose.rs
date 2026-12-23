@@ -13,11 +13,7 @@ use crate::{Database, DatabaseWriter, PendingWrite, PgnBatch};
 impl Database {
     /// Volume and file number of the snapshot, even after its path has been reused.
     pub fn file_identity(&self) -> io::Result<[u64; 2]> {
-        let file = self
-            .file
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        file_identity(&file)
+        file_identity(&self.file)
     }
 }
 

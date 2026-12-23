@@ -26,6 +26,7 @@ import type { MenuEntries } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
+import type { ExplorerDatabase } from "../../generated/ExplorerDatabase";
 import type { MoveSquares } from "../../generated/MoveSquares";
 import { errorText } from "../../ipc";
 import { CloudPane } from "./CloudPane";
@@ -68,8 +69,11 @@ export function DatabaseTools({
   closeComparison: closeTile,
   addReference,
   references,
+  openEngineOptions,
 }: DatabaseControls) {
   const { entries, error } = useDatabases(false);
+  // A tile changes its source without drawing these tools, so the Cloud menu draws them when it opens.
+  const [, setOpened] = useState(0);
   const target = comparisonTarget && positionSearch(comparisonTarget);
   const comparing = useSyncExternalStore(
     target?.subscribe ?? idle,
@@ -107,6 +111,27 @@ export function DatabaseTools({
     cloudPanels.add(target);
     show(positionSearch(target));
   }
+  const lichessPanel = (source: ExplorerDatabase) =>
+    references?.find(({ tile }) => positionSearch(tile).explorer() === source);
+  const otherEntries: MenuEntries = [
+    { separator: "explorer" },
+    ...explorerSources.map((source) => ({
+      name: `Lichess ${source}`,
+      disabled: !addReference && !lichessPanel(source),
+      run: () => {
+        const open = lichessPanel(source);
+        if (open) return open.reveal();
+        const target = addReference?.();
+        if (target) positionSearch(target).setExplorer(source);
+      },
+    })),
+    ...(openEngineOptions
+      ? [
+          { separator: "engine" },
+          { name: "Engine options…", disabled: false, run: openEngineOptions },
+        ]
+      : []),
+  ];
   const cloudEntries: MenuEntries = collections.length
     ? collections.map((entry) => ({
         name: entry.name,
@@ -153,15 +178,6 @@ export function DatabaseTools({
               if (target) positionSearch(target).requestSources(true);
             },
           },
-          { separator: "explorer" },
-          ...explorerSources.map((source) => ({
-            name: `Lichess ${source}`,
-            disabled: !addReference,
-            run: () => {
-              const target = addReference?.();
-              if (target) positionSearch(target).setExplorer(source);
-            },
-          })),
           { separator: "references" },
           ...(entries?.length
             ? entries.map(({ name, path }) => ({
@@ -214,8 +230,9 @@ export function DatabaseTools({
                 : session.type === "Idle" || session.type === "Connecting"
                   ? "Connect to Zobrist Cloud and search this position"
                   : "Zobrist Cloud",
-          entries: cloudEntries,
+          entries: [...cloudEntries, ...otherEntries],
           onOpen: () => {
+            setOpened((count) => count + 1);
             // Listing the grants sends no position.
             if (cloudSession.current().type === "Idle") cloudSession.connect();
           },

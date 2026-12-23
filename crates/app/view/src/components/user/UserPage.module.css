@@ -57,7 +57,7 @@
 }
 
 .list {
-  margin-top: var(--list-gap-above);
+  margin-top: var(--files-toolbar-gap);
   border-top: 1px solid var(--list-line-color);
 }
 
@@ -112,32 +112,65 @@ summary.row:focus-visible {
   transform: rotate(180deg);
 }
 
-.description {
+.description,
+.nameForm,
+.methods,
+.actions,
+.refusal {
   margin: 0 var(--user-row-inset) var(--user-detail-gap)
     calc(var(--user-row-inset) + var(--user-piece-size) + var(--user-row-gap));
 }
 
-.nameForm {
-  display: grid;
-  gap: var(--game-data-name-gap);
-  margin: 0 var(--user-row-inset) var(--user-detail-gap)
-    calc(var(--user-row-inset) + var(--user-piece-size) + var(--user-row-gap));
-}
-
+.nameForm,
+.methods,
 .actions {
   display: flex;
-  gap: var(--user-row-gap);
-  margin-top: var(--user-caption-gap);
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--files-toolbar-gap) var(--user-row-gap);
+}
+
+.methods {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.nameForm label {
+  display: grid;
+  flex: 0 1 260px;
+  gap: var(--game-data-name-gap);
+  min-width: 0;
+}
+
+.nameForm input {
+  width: 100%;
+  min-width: 0;
+  height: var(--field-height);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+  font: inherit;
+}
+
+.nameForm input[aria-invalid="true"] {
+  border-color: var(--refusal-color);
 }
 
 .connection {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--user-row-gap);
+  justify-content: end;
+  gap: var(--files-toolbar-gap) var(--user-row-gap);
 }
 
 .connection button,
+.nameForm button,
+.methods button,
 .actions button {
   height: var(--button-height);
   padding: var(--button-padding);
@@ -148,10 +181,22 @@ summary.row:focus-visible {
   font: inherit;
 }
 .connection button:disabled,
+.nameForm button:disabled,
+.methods button:disabled,
 .actions button:disabled {
   color: var(--dim-icon-button-color);
 }
 
 .refusal {
   color: var(--refusal-color);
+}
+
+@container page (width < 435px) {
+  .description,
+  .nameForm,
+  .methods,
+  .actions,
+  .refusal {
+    margin-left: var(--user-row-inset);
+  }
 }
