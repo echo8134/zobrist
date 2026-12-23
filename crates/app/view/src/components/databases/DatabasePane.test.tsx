@@ -2,13 +2,29 @@ import type { EffectCallback } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
 import { FaceIdentity, type Game } from "../../component";
+import type { GameLine } from "../../controls/GameRows";
+import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
 import { DatabasePane, RepertoireHints } from "./DatabasePane";
 import { positionSearch } from "./positionSearch";
 
 const ask = vi.hoisted(() => vi.fn());
 const layouts = vi.hoisted(() => [] as EffectCallback[]);
+const effects = vi.hoisted(() => [] as EffectCallback[]);
+const openPositionGame = vi.hoisted(() => vi.fn());
+const gameLine = vi.hoisted(() => vi.fn<typeof GameLine>());
+// Static rendering cannot wait for a search, so its answer arrives as initial state.
+const remembered = vi.hoisted(() => ({
+  answer: undefined as DatabasePositionAnswer | undefined,
+}));
 vi.mock("../../ipc", () => ({ ask, errorText: String }));
+// Static rendering takes no clicks, so the tests open rows through their props.
+vi.mock("../../controls/GameRows", async (original) => {
+  const rows = await original<typeof import("../../controls/GameRows")>();
+  gameLine.mockImplementation(rows.GameLine);
+  return { ...rows, GameLine: gameLine };
+});
 vi.mock("./DatabasesPage", () => ({
+  openPositionGame,
   useDatabases: () => ({
     versions: new Map(),
     cards: {
@@ -23,15 +39,27 @@ vi.mock("./DatabasesPage", () => ({
     })),
   }),
 }));
-vi.mock("react", async (original) => ({
-  ...(await original<typeof import("react")>()),
-  useSyncExternalStore: (_: unknown, current: () => unknown) => current(),
-  useEffect: (run: EffectCallback) => run(),
-  useLayoutEffect: (run: EffectCallback) => layouts.push(run),
-}));
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return {
+    ...react,
+    useState: (initial: unknown) =>
+      react.useState(
+        (initial as { type?: string } | undefined)?.type === "Pending"
+          ? (remembered.answer ?? initial)
+          : initial,
+      ),
+    useSyncExternalStore: (_: unknown, current: () => unknown) => current(),
+    useEffect: (run: EffectCallback) => effects.push(run),
+    useLayoutEffect: (run: EffectCallback) => layouts.push(run),
+  };
+});
 
 beforeEach(() => {
   layouts.length = 0;
+  remembered.answer = undefined;
+  gameLine.mockClear();
+  openPositionGame.mockReset().mockResolvedValue({});
   ask.mockReset().mockResolvedValue({
     answer: { type: "Matches", total: 0, moves: [], rows: [] },
   });
@@ -96,20 +124,102 @@ test("hints query registered sources for the moving side and ignore old answers"
 });
 
 function render(face: object, revision = 3) {
-  return renderToStaticMarkup(
+  effects.length = 0;
+  const markup = renderToStaticMarkup(
     <FaceIdentity value={face}>
       <DatabasePane
         app={{ openOnBoard: vi.fn(), tell: vi.fn() }}
         game={{
           id: 7,
-          picture: { revision, place: [0] } as Game["picture"],
+          picture: { revision, place: [0], fen: "here" } as Game["picture"],
           edit: vi.fn(),
           draw: vi.fn(),
         }}
       />
     </FaceIdentity>,
   );
+  for (const run of effects) run();
+  return markup;
 }
+
+function matches(total: number, moves = ["Nc6"]): DatabasePositionAnswer {
+  return {
+    type: "Matches",
+    total,
+    moves: moves.map((san) => ({
+      san,
+      play: null,
+      games: total,
+      whiteScore: null,
+      draws: null,
+    })),
+    rows: Array.from({ length: total }, (_, index) => ({
+      number: index + 1,
+      ply: 3,
+      white: `Ada ${index + 1}`,
+      black: "Ben",
+      result: "1-0",
+      date: "2024.03.01",
+      event: "Synthetic Open",
+    })),
+  };
+}
+
+test("Moves shows a few matching games from the same answer and opens one at its ply", async () => {
+  const answer = matches(7);
+  remembered.answer = answer;
+  const pane = render({});
+  await Promise.resolve();
+  expect(pane).toContain('aria-label="Moves" aria-pressed="true"');
+  expect(pane).toContain('aria-label="Play Nc6"');
+  expect(pane).toContain('aria-label="Matching games"');
+  expect(pane.indexOf('aria-label="Moves played"')).toBeLessThan(
+    pane.indexOf('aria-label="Matching games"'),
+  );
+  expect(pane).toContain("1–5 of 7 games");
+  expect(pane).toContain("Ada 5");
+  expect(pane).not.toContain("Ada 6");
+  expect(pane).toContain("2024.03.01");
+  expect(pane).not.toContain("Next</button>");
+
+  gameLine.mock.calls[1]?.[0].open(false);
+  const search = {
+    game: 7,
+    revision: 3,
+    path: "Mega.zobrist",
+    san: null,
+    page: 1,
+  };
+  expect(openPositionGame.mock.calls).toEqual([
+    [
+      search,
+      answer,
+      "here",
+      { path: "Mega.zobrist", number: 2, ply: 3, expectedFen: "here" },
+    ],
+  ]);
+  expect(ask.mock.calls).toEqual([
+    [{ type: "SearchDatabasePosition", ...search }],
+  ]);
+});
+
+test("Moves shows the games that end here and none beside an empty or refused answer", () => {
+  remembered.answer = matches(1, []);
+  const ended = render({});
+  expect(ended).toContain("All matching games end here.");
+  expect(ended).toContain('aria-label="Matching games"');
+  expect(ended).toContain("Ada 1");
+
+  remembered.answer = matches(0, []);
+  const none = render({});
+  expect(none).toContain("No games match this position.");
+  expect(none).not.toContain('aria-label="Matching games"');
+
+  remembered.answer = { type: "Refused", reason: "The file has moved." };
+  const refused = render({});
+  expect(refused).toContain("The file has moved.");
+  expect(refused).not.toContain('aria-label="Matching games"');
+});
 
 test("Single offers a way back only after leaving a comparison and uses the source's own years", async () => {
   expect(render({})).toContain('aria-label="Compare databases in this tile"');

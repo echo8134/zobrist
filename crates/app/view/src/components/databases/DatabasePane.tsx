@@ -38,7 +38,7 @@ import {
   openPositionGame,
   useDatabases,
 } from "./DatabasesPage";
-import { ExplorerPane } from "./ExplorerPane";
+import { ExplorerPane, exampleCount } from "./ExplorerPane";
 import { repertoireRoles } from "./Library";
 import { LineCheck } from "./LineCheck";
 import {
@@ -51,6 +51,7 @@ import {
 import { YearFilter } from "./YearFilter";
 
 const { panel, heading, tabs, content, message, refusal, paging } = styles;
+const { movesArea, gamesArea } = styles;
 type Tab = "Moves" | "Games";
 
 /** The tiles that the Cloud button opened. A tile of a copied layout is not one of them. */
@@ -331,7 +332,11 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
           )}
         </div>
       </div>
-      <div className={content} data-list={tab === "Games"}>
+      <div
+        className={content}
+        data-list={tab === "Games"}
+        data-split={tab === "Moves"}
+      >
         {range.since === undefined && range.until === undefined && (
           <LineCheck
             key={JSON.stringify([
@@ -460,39 +465,16 @@ function Results({
       </p>
     );
   }
-  if (tab === "Moves") {
-    if (!answer.moves.length)
-      return <p className={message}>All matching games end here.</p>;
-    return (
-      <>
-        {openError && (
-          <p className={refusal} role="alert">
-            {openError}
-          </p>
-        )}
-        <ContinuationTable
-          moves={answer.moves.map(({ play, ...move }) => ({
-            ...move,
-            play:
-              play &&
-              (() => {
-                void game
-                  .edit({ type: "PlayMove", ...play })
-                  .catch((error) => setOpenError(errorText(error)));
-              }),
-          }))}
-          showGames={(san) => {
-            if (query.san !== san) select(san);
-            showGames();
-          }}
-        />
-      </>
-    );
-  }
-
   const { page, san } = query;
   const first = (page - 1) * pageSize + 1;
-  return (
+  const short = tab === "Moves";
+  const rows = short ? answer.rows.slice(0, exampleCount) : answer.rows;
+  const failure = openError && (
+    <p className={refusal} role="alert">
+      {openError}
+    </p>
+  );
+  const games = (
     <>
       <div className={paging}>
         {san && (
@@ -502,12 +484,12 @@ function Results({
         )}
         <span>
           {san && `${san} · `}
-          {answer.total > pageSize &&
-            `${first}–${first + answer.rows.length - 1} of `}
+          {rows.length < answer.total &&
+            `${first}–${first + rows.length - 1} of `}
           {answer.total.toLocaleString("en")}{" "}
           {answer.total === 1 ? "game" : "games"}
         </span>
-        {(page > 1 || answer.total > pageSize) && (
+        {!short && (page > 1 || answer.total > pageSize) && (
           <>
             <button
               type="button"
@@ -526,13 +508,9 @@ function Results({
           </>
         )}
       </div>
-      {openError && (
-        <p className={refusal} role="alert">
-          {openError}
-        </p>
-      )}
+      {!short && failure}
       <MatchingGames
-        rows={answer.rows.map((row) => ({
+        rows={rows.map((row) => ({
           row,
           origins: [{ path: query.path, number: row.number }],
           san: null,
@@ -558,6 +536,35 @@ function Results({
             : undefined
         }
       />
+    </>
+  );
+  if (!short) return games;
+  return (
+    <>
+      {failure}
+      {answer.moves.length ? (
+        <div className={movesArea}>
+          <ContinuationTable
+            moves={answer.moves.map(({ play, ...move }) => ({
+              ...move,
+              play:
+                play &&
+                (() => {
+                  void game
+                    .edit({ type: "PlayMove", ...play })
+                    .catch((error) => setOpenError(errorText(error)));
+                }),
+            }))}
+            showGames={(san) => {
+              if (query.san !== san) select(san);
+              showGames();
+            }}
+          />
+        </div>
+      ) : (
+        <p className={message}>All matching games end here.</p>
+      )}
+      <div className={gamesArea}>{games}</div>
     </>
   );
 }

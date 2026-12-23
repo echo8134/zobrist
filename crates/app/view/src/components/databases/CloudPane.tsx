@@ -25,7 +25,7 @@ import { ask, errorText } from "../../ipc";
 import styles from "./CloudPane.module.css";
 import comparison from "./Comparison.module.css";
 import pane from "./DatabasePane.module.css";
-import { Outcomes } from "./ExplorerPane";
+import { exampleCount, Outcomes } from "./ExplorerPane";
 import {
   cloudKey,
   cloudMessages,
@@ -38,6 +38,7 @@ import {
 const { moves } = continuations;
 const { games, scroll, players, alert } = comparison;
 const { tabs, paging, panel, heading, message, refusal, content } = pane;
+const { movesArea, gamesArea } = pane;
 const { catalog, choice, credit, results, title } = styles;
 
 type Found = Extract<CloudSearchAnswer, { type: "Found" }>;
@@ -327,71 +328,74 @@ function CloudResults({
   if (list)
     return <CloudGames app={app} query={query} answer={answer} turn={turn} />;
   return (
-    <div className={content}>
+    <div className={content} data-split="true">
       {error && (
         <p className={refusal} role="alert">
           {error}
         </p>
       )}
-      <table className={moves} data-explorer aria-label="Zobrist Cloud">
-        <caption>
-          {answer.total.toLocaleString("en")}{" "}
-          {answer.total === 1 ? "game" : "games"}
-          <span>
-            {answer.moves.length ? "Moves played" : "No continuations"}
-          </span>
-        </caption>
-        <thead>
-          <tr>
-            <th scope="col">Move</th>
-            <th scope="col">Games</th>
-            <th scope="col" aria-label="White wins" title="White wins">
-              1–0
-            </th>
-            <th scope="col" aria-label="Draws" title="Draws">
-              ½–½
-            </th>
-            <th scope="col" aria-label="Black wins" title="Black wins">
-              0–1
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {answer.moves.map(({ san, play, counts }) => (
-            <tr key={san}>
-              <td>
-                <button
-                  type="button"
-                  aria-label={`Play ${san}`}
-                  disabled={!play}
-                  onClick={() => {
-                    setError("");
-                    if (play)
-                      void game
-                        .edit({
-                          type: "PlayMove",
-                          revision: query.revision,
-                          ...play,
-                        })
-                        .catch((reason) => setError(errorText(reason)));
-                  }}
-                >
-                  {san}
-                </button>
-              </td>
-              <td
-                style={{
-                  backgroundSize: `${(counts.games * 100) / answer.total}% 65%`,
-                }}
-                title={`${((counts.games * 100) / answer.total).toFixed(1)}% of games at this position`}
-              >
-                {counts.games.toLocaleString("en")}
-              </td>
-              <Outcomes counts={counts} />
+      <div className={movesArea}>
+        <table className={moves} data-explorer aria-label="Zobrist Cloud">
+          <caption>
+            {answer.total.toLocaleString("en")}{" "}
+            {answer.total === 1 ? "game" : "games"}
+            <span>
+              {answer.moves.length ? "Moves played" : "No continuations"}
+            </span>
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Move</th>
+              <th scope="col">Games</th>
+              <th scope="col" aria-label="White wins" title="White wins">
+                1–0
+              </th>
+              <th scope="col" aria-label="Draws" title="Draws">
+                ½–½
+              </th>
+              <th scope="col" aria-label="Black wins" title="Black wins">
+                0–1
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {answer.moves.map(({ san, play, counts }) => (
+              <tr key={san}>
+                <td>
+                  <button
+                    type="button"
+                    aria-label={`Play ${san}`}
+                    disabled={!play}
+                    onClick={() => {
+                      setError("");
+                      if (play)
+                        void game
+                          .edit({
+                            type: "PlayMove",
+                            revision: query.revision,
+                            ...play,
+                          })
+                          .catch((reason) => setError(errorText(reason)));
+                    }}
+                  >
+                    {san}
+                  </button>
+                </td>
+                <td
+                  style={{
+                    backgroundSize: `${(counts.games * 100) / answer.total}% 65%`,
+                  }}
+                  title={`${((counts.games * 100) / answer.total).toFixed(1)}% of games at this position`}
+                >
+                  {counts.games.toLocaleString("en")}
+                </td>
+                <Outcomes counts={counts} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <CloudGames app={app} query={query} answer={answer} turn={turn} short />
     </div>
   );
 }
@@ -401,12 +405,15 @@ function CloudGames({
   query,
   answer,
   turn,
+  short = false,
 }: {
   app: App;
   query: CloudSearchQuery;
   answer: Found;
   turn: (page: number) => void;
+  short?: boolean;
 }) {
+  const rows = short ? answer.games.slice(0, exampleCount) : answer.games;
   const [picked, setPicked] = useState<{ index: number; scroll: boolean }>();
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<CloudRefusal>();
@@ -456,15 +463,16 @@ function CloudGames({
   }
 
   return (
-    <div className={content} data-list="true">
+    <div className={short ? gamesArea : content} data-list={!short}>
       <div className={paging}>
         <span>
+          {short && rows.length < answer.total && `${rows.length} of `}
           {answer.total.toLocaleString("en")}{" "}
           {answer.total === 1 ? "game" : "games"} · Page {query.page} of{" "}
           {answer.pages}
         </span>
         {busy && <span role="status">Opening…</span>}
-        {answer.pages > 1 && (
+        {!short && answer.pages > 1 && (
           <>
             <button
               type="button"
@@ -484,7 +492,7 @@ function CloudGames({
         )}
       </div>
       {refused && <Refusal refused={refused} />}
-      {!answer.games.length ? (
+      {!rows.length ? (
         <p className={message} role="status">
           No games on this page.
         </p>
@@ -501,7 +509,7 @@ function CloudGames({
               </tr>
             </thead>
             <tbody>
-              {answer.games.map((row, index) => {
+              {rows.map((row, index) => {
                 const selected = index === (picked?.index ?? 0);
                 return (
                   <GameLine
@@ -526,7 +534,7 @@ function CloudGames({
                           focused,
                           selected,
                           step: (offset) => {
-                            if (answer.games[index + offset])
+                            if (rows[index + offset])
                               setPicked({
                                 index: index + offset,
                                 scroll: true,
