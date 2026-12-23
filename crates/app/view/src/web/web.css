@@ -37,22 +37,19 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-h2,
-p {
+/* The desktop workspace in .desktop brings its own controls and text, so the element rules of
+   this page stop at its edge. */
+:is(h2, p):where(:not(.desktop *)) {
   margin: 0;
 }
-h2,
-strong {
+:is(h2, strong):where(:not(.desktop *)) {
   font-weight: var(--analysis-heading-weight);
 }
-h2 {
+h2:where(:not(.desktop *)) {
   font-size: var(--analysis-heading-size);
 }
 
-button,
-input,
-select,
-textarea {
+:is(button, input, select, textarea):where(:not(.desktop *)) {
   color: inherit;
   font: inherit;
   min-width: 0;
@@ -70,17 +67,15 @@ button:disabled,
 select:disabled {
   cursor: default;
 }
-button:enabled:hover {
+button:enabled:hover:where(:not(.desktop *)) {
   background-color: var(--current-entry-background-color);
 }
-:is(button, select, summary):focus-visible {
+:is(button, select, summary):focus-visible:where(:not(.desktop *)) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-input,
-textarea,
-select {
+:is(input, textarea, select):where(:not(.desktop *)) {
   border: 1px solid var(--field-line-color);
   border-radius: var(--field-corner-radius);
   background: var(--top-bar-background-color);
@@ -88,19 +83,17 @@ select {
   padding: var(--field-padding);
 }
 
-input:focus,
-textarea:focus {
+:is(input, textarea):focus:where(:not(.desktop *)) {
   outline: 1px solid var(--accent);
 }
-input,
-textarea {
+:is(input, textarea):where(:not(.desktop *)) {
   width: 100%;
 }
 select {
   text-overflow: ellipsis;
 }
 
-:is(button, label, .empty) svg {
+:is(button, label, .empty) svg:where(:not(.desktop *)) {
   flex: none;
   width: var(--icon-button-icon-size);
   height: var(--icon-button-icon-size);
@@ -504,7 +497,7 @@ details,
 }
 .notice,
 .empty,
-.editor label,
+.draft label,
 summary {
   color: var(--muted);
 }
@@ -546,8 +539,7 @@ pre {
 }
 
 .analyses {
-  max-width: 1300px;
-  grid-template-columns: clamp(240px, 30%, 360px) minmax(0, 1fr);
+  grid-template-columns: clamp(200px, 22%, 300px) minmax(0, 1fr);
 }
 
 .analysisRow {
@@ -572,23 +564,42 @@ pre {
   gap: var(--inset);
   padding-bottom: var(--inset);
 }
+.library h2,
 .editor h2 {
   margin-right: auto;
 }
-.editor > :not(.bar) {
+.editor .bar [aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.editor > :not(.bar, .desktop) {
   margin-inline: var(--inset);
 }
-.editor > label {
+.draft,
+.draft label {
   display: flex;
   flex-direction: column;
   gap: var(--position-button-gap);
 }
-.editor input,
-.editor textarea,
+.draft {
+  flex: none;
+  gap: var(--inset);
+}
+.draft:has(.pgn),
+.desktop,
+.editor > .notice {
+  flex: 1;
+}
+/* The desktop workspace takes its size from this area, as from its window on the desktop. */
+.desktop {
+  display: flex;
+  flex-direction: column;
+}
+.draft :is(input, textarea),
 .history select {
   color: var(--text-color);
 }
-.editor input {
+.draft input {
   font-weight: var(--analysis-main-weight);
 }
 .pgn {
@@ -696,8 +707,7 @@ pre {
   .editor {
     min-height: 65dvh;
   }
-  .editor input,
-  .editor textarea {
+  .draft :is(input, textarea) {
     font-size: 16px;
   }
   .pgn textarea {

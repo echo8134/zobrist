@@ -29,7 +29,8 @@ import {
 type Props = {
   api: Client;
   collections: User["collections"];
-  analyze: (game: Game) => void;
+  /** Starts an analysis of the game at the ply on the board. */
+  analyze: (game: Game, ply: number) => void;
   /** Whether the player sees this view, so that keys never move a hidden board. */
   shown: boolean;
 };
@@ -239,7 +240,7 @@ export function References({ api, collections, analyze, shown }: Props) {
             <button
               type="button"
               className="primary"
-              onClick={() => analyze(opened.game)}
+              onClick={() => analyze(opened.game, opened.ply)}
             >
               <NotebookPen /> Analyze game
             </button>
