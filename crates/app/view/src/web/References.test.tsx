@@ -58,7 +58,6 @@ vi.mock("../board/Board", async () => {
     ReadOnlyBoard: (props: object) => createElement("figure", props),
   };
 });
-
 /** A part of the page as drawn, with what the tests read from it. */
 type Shown = {
   type: string;
@@ -197,8 +196,8 @@ const game =
     (collection: string, number: number, signal?: AbortSignal) => Promise<Game>
   >();
 const analyze = vi.fn();
-const keys = new Set<(event: KeyboardEvent) => void>();
-const scrollTo = vi.fn();
+/** The key listeners of the document, each with whether it hears a key before the page does. */
+const keys = new Map<(event: KeyboardEvent) => void, boolean>();
 
 class Element {
   isContentEditable = false;
@@ -210,9 +209,15 @@ class Element {
 
 let view: (Shown | string)[] = [];
 let visible = true;
+let boardFen: string | undefined = start.fen;
+let menu: object | null = null;
 
 const api = { position, game } as unknown as Client;
-const collections = [{ id: "rapid", name: "Rapid" }];
+const collections = [
+  { id: "rapid", name: "Rapid" },
+  { id: "soon", name: "Club (Planned)" },
+  { id: "blitz", name: "Blitz", description: "Three minutes each." },
+];
 
 function draw() {
   let drawings = 0;
@@ -227,8 +232,17 @@ function draw() {
         collections={collections}
         analyze={analyze}
         shown={visible}
+        boardFen={boardFen}
       />,
     );
+    // As in React, a state set while drawing discards that drawing with its effects.
+    if (hooks.changed) {
+      hooks.waiting.length = 0;
+      continue;
+    }
+    // The effects of parts that left the page end with them.
+    for (const { cleanup } of hooks.effects.splice(hooks.nextEffect))
+      if (typeof cleanup === "function") cleanup();
     for (const run of hooks.waiting.splice(0)) run();
   } while (hooks.changed);
 }
@@ -282,10 +296,15 @@ async function key(name: string, event: object = {}) {
     key: name,
     target: new Element(false),
     preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
     ...event,
   };
-  for (const listener of [...keys])
-    listener(pressed as unknown as KeyboardEvent);
+  const listeners = [...keys];
+  for (const capturing of [true, false]) {
+    if (pressed.stopPropagation.mock.calls.length) break;
+    for (const [listener, capture] of listeners)
+      if (capture === capturing) listener(pressed as unknown as KeyboardEvent);
+  }
   await settle();
   return pressed.preventDefault.mock.calls.length;
 }
@@ -332,10 +351,30 @@ const alerts = () =>
     .filter(({ props }) => props.role === "alert")
     .map((alert) => text(alert).trim());
 
+const texts = () => all(view).map(text);
+
+const buttons = () =>
+  all(view)
+    .filter(({ type }) => type === "button")
+    .map(text);
+
+const credits = () =>
+  all(view)
+    .filter((part) => part.type === "p" && text(part) === "Three minutes each.")
+    .map(text);
+
+/** The collection, page and position of every search so far. */
+const searches = () => position.mock.calls.map((call) => call.slice(0, 3));
+
+/** Opens the first granted collection, which starts at the position on the analysis board. */
+async function enter() {
+  draw();
+  await press("Rapid");
+}
+
 /** The explored position after 1. e4 e5 2. Nf3 on the second page of its matches. */
 async function secondPage() {
-  draw();
-  await settle();
+  await enter();
   for (const move of ["e4", "e5", "Nf3"]) await press(`Play ${move}`);
   await press("Next page");
 }
@@ -349,6 +388,8 @@ beforeEach(() => {
   hooks.waiting.length = 0;
   keys.clear();
   visible = true;
+  boardFen = start.fen;
+  menu = null;
   position.mockClear();
   analyze.mockClear();
   game.mockReset().mockImplementation(async (_collection, number) => {
@@ -356,15 +397,18 @@ beforeEach(() => {
     if (!found) throw new ApiError(404, "Game not found");
     return found;
   });
-  vi.stubGlobal("window", { scrollTo });
   vi.stubGlobal("HTMLElement", Element);
   vi.stubGlobal("document", {
-    addEventListener: (_: string, listener: (event: KeyboardEvent) => void) =>
-      keys.add(listener),
+    addEventListener: (
+      _: string,
+      listener: (event: KeyboardEvent) => void,
+      capture = false,
+    ) => keys.set(listener, capture),
     removeEventListener: (
       _: string,
       listener: (event: KeyboardEvent) => void,
     ) => keys.delete(listener),
+    querySelector: () => menu,
   });
 });
 
@@ -413,8 +457,7 @@ test("the game controls visit the next and the previous match of the page, each 
 });
 
 test("White sits below and Black above until the board is flipped, and the turn marker follows the position on the board", async () => {
-  draw();
-  await settle();
+  await enter();
   expect(players()).toEqual([
     ["Black player", "Black"],
     ["White player", "White", "White to move"],
@@ -558,4 +601,174 @@ test("a game that cannot open says so beside the game on screen and leaves its c
   expect(all(view).map(text)).toContain("Cy – ?");
   await press("Analyze game");
   expect(analyze).toHaveBeenCalledExactlyOnceWith(cy, 5);
+});
+
+test("the catalog lists the granted collections in server order, and only a choice sends the position", async () => {
+  draw();
+  await settle();
+  expect(buttons()).toEqual(["Rapid", "Club (Planned)", "Blitz"]);
+  expect(position).not.toHaveBeenCalled();
+  expect(disabled("Club (Planned)")).toBe(true);
+  await press("Blitz");
+  const options = all(view).filter((part) => part.type === "option");
+  expect(options.map((part) => [text(part), !!part.props.disabled])).toEqual([
+    ["Rapid", false],
+    ["Club (Planned)", true],
+    ["Blitz", false],
+  ]);
+  expect(searches()).toEqual([["blitz", 1, start.fen]]);
+  expect(credits()).toEqual(["Three minutes each."]);
+  await press("Next page");
+  await open(11, "Ada vs Ben", "Cup");
+  expect(credits()).toEqual(["Three minutes each."]);
+
+  await press("Back to matches");
+  await press("Back to collections");
+  expect(buttons()).toEqual(["Rapid", "Club (Planned)", "Blitz"]);
+  expect(credits()).toEqual(["Three minutes each."]);
+  expect(position).toHaveBeenCalledTimes(2);
+});
+
+test("the search follows the analysis board, whose next position ends the explored line and the open reference", async () => {
+  let answer!: (found: Matches) => void;
+  position.mockImplementationOnce(
+    () =>
+      new Promise<Matches>((resolve) => {
+        answer = resolve;
+      }),
+  );
+  await enter();
+  expect(texts()).toContain("Finding games…");
+
+  boardFen = e4.fen;
+  await settle();
+  expect(searches()).toEqual([
+    ["rapid", 1, start.fen],
+    ["rapid", 1, e4.fen],
+  ]);
+  answer({ fen: start.fen, moves: [], games: [], total: 0 });
+  await settle();
+  expect(texts()).not.toContain("No games match this position.");
+  expect(board()?.fen).toBe(e4.fen);
+
+  await press("Play e5");
+  expect(board()?.fen).toBe(e5.fen);
+  expect(currentMoves()).toEqual(["e5"]);
+  await press("Next page");
+  await open(11, "Ada vs Ben", "Cup");
+  expect(listed()).toBe("Game 1 of 2");
+
+  boardFen = knight.fen;
+  await settle();
+  expect(listed()).toBeUndefined();
+  expect(currentMoves()).toEqual([]);
+  expect(board()?.fen).toBe(knight.fen);
+  expect(searches().at(-1)).toEqual(["rapid", 1, knight.fen]);
+});
+
+test("an answer for a collection the player left never reaches the next one", async () => {
+  let answer!: (found: Matches) => void;
+  position.mockImplementationOnce(
+    () =>
+      new Promise<Matches>((resolve) => {
+        answer = resolve;
+      }),
+  );
+  await enter();
+  await press("Back to collections");
+  await press("Blitz");
+  answer({ fen: start.fen, moves: [], games: [], total: 0 });
+  await settle();
+  expect(searches()).toEqual([
+    ["rapid", 1, start.fen],
+    ["blitz", 1, start.fen],
+  ]);
+  expect(texts()).not.toContain("No games match this position.");
+  expect(disabled("Play e4")).toBe(false);
+});
+
+test("a closed panel sends nothing, forgets the game on its way and keeps its results", async () => {
+  await enter();
+  visible = false;
+  boardFen = e4.fen;
+  await settle();
+  expect(searches()).toEqual([["rapid", 1, start.fen]]);
+
+  visible = true;
+  await settle();
+  expect(searches()).toEqual([
+    ["rapid", 1, start.fen],
+    ["rapid", 1, e4.fen],
+  ]);
+  visible = false;
+  await settle();
+  visible = true;
+  await settle();
+  expect(position).toHaveBeenCalledTimes(2);
+  expect(disabled("Play e5")).toBe(false);
+
+  await press("Next page");
+  let answer!: (found: Game) => void;
+  game.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  await open(11, "Ada vs Ben", "Cup");
+  expect(texts()).toContain("Opening…");
+  visible = false;
+  await settle();
+  expect(game.mock.lastCall?.[2]?.aborted).toBe(true);
+  answer(ada);
+  await settle();
+  visible = true;
+  await settle();
+  expect(listed()).toBeUndefined();
+  expect(texts()).not.toContain("Opening…");
+  expect(game).toHaveBeenCalledOnce();
+});
+
+test("without a position on the analysis board nothing is searched", async () => {
+  boardFen = undefined;
+  await enter();
+  expect(position).not.toHaveBeenCalled();
+  expect(board()).toBeUndefined();
+  expect(texts()).toContain(
+    "The search starts when the board shows a position.",
+  );
+
+  boardFen = e4.fen;
+  await settle();
+  expect(searches()).toEqual([["rapid", 1, e4.fen]]);
+});
+
+test("an explored line or an open reference keeps the move keys from the analysis", async () => {
+  await enter();
+  const analysis = vi.fn();
+  keys.set(analysis, false);
+  await key("ArrowRight");
+  expect(analysis).toHaveBeenCalledTimes(1);
+
+  // The explored line has no move ahead, and the analysis still stays where it is.
+  await press("Play e4");
+  expect(await key("ArrowRight")).toBe(0);
+  expect(await key("ArrowLeft")).toBe(1);
+  expect(board()?.fen).toBe(start.fen);
+  expect(analysis).toHaveBeenCalledTimes(1);
+  await key("ArrowLeft");
+  expect(analysis).toHaveBeenCalledTimes(2);
+
+  await press("Next page");
+  await open(11, "Ada vs Ben", "Cup");
+  expect(await key("End")).toBe(1);
+  expect(await key("ArrowRight")).toBe(0);
+  expect(board()?.fen).toBe(afterNc6);
+  expect(analysis).toHaveBeenCalledTimes(2);
+
+  // An open menu has the keys to itself.
+  menu = {};
+  expect(await key("ArrowLeft")).toBe(0);
+  expect(board()?.fen).toBe(afterNc6);
+  expect(analysis).toHaveBeenCalledTimes(3);
 });

@@ -14,6 +14,7 @@ import {
   moveSteps,
   PlayerBoard,
 } from "../board/PlayerBoard";
+import { CloudCatalog, CloudCredit, isPlanned } from "../controls/CloudCatalog";
 import { ContinuationTable } from "../controls/ContinuationTable";
 import { IconButton } from "../controls/IconButton";
 import { ReferenceGame, referenceResult } from "../controls/ReferenceGame";
@@ -25,54 +26,82 @@ import {
   type Position,
   type User,
 } from "./api";
+import "./cloud.css";
 
 type Props = {
   api: Client;
   collections: User["collections"];
   /** Starts an analysis of the game at the ply on the board. */
   analyze: (game: Game, ply: number) => void;
-  /** Whether the player sees this view, so that keys never move a hidden board. */
+  /** Whether the player sees this panel. A closed one sends no request and takes no key. */
   shown: boolean;
+  /** The position on the analysis board, or nothing while there is none to search for. */
+  boardFen?: string | undefined;
 };
 
 type Match = Matches["games"][number];
 
 type OpenGame = { row: Match; game: Game; ply: number };
 
-export function References({ api, collections, analyze, shown }: Props) {
-  const [source, setSource] = useState(collections[0]?.id);
+export function References({
+  api,
+  collections,
+  analyze,
+  shown,
+  boardFen,
+}: Props) {
+  // Choosing a collection is the explicit step that sends a position to the server.
+  const [selected, setSource] = useState<string>();
+  const collection = collections.find(
+    (item) => item.id === selected && !isPlanned(item),
+  );
+  const source = collection?.id;
   const [line, setLine] = useState<Position[]>([]);
   const [page, setPage] = useState(1);
-  const [start, setStart] = useState<string>();
-  const [matches, setMatches] = useState<Matches>();
+  const [found, setFound] = useState<{ query: string; matches: Matches }>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [wanted, setWanted] = useState<Match>();
   const [opened, setOpened] = useState<OpenGame>();
   const [flipped, setFlipped] = useState(false);
-  const target = line.at(-1)?.fen;
+  const [followed, setFollowed] = useState(boardFen);
+  const board = useRef<HTMLElement>(null);
+  // The explored line, its matches and the open game all belong to one analysis position.
+  if (followed !== boardFen) {
+    setFollowed(boardFen);
+    setLine([]);
+    setPage(1);
+    setWanted(undefined);
+    setOpened(undefined);
+    setError("");
+  }
+  const target = line.at(-1)?.fen ?? boardFen;
+  const query = JSON.stringify([source, page, target]);
+  const matches = found?.query === query ? found.matches : undefined;
+  const answered = matches !== undefined;
   useEffect(() => {
-    if (!source) return;
+    if (!shown || !source || !target || answered) return;
     const controller = new AbortController();
     const { signal } = controller;
-    setMatches(undefined);
     setError("");
     api.position(source, page, target, signal).then(
       (result) => {
-        if (signal.aborted) return;
-        if (!target) setStart(result.fen);
-        setMatches(result);
+        if (!signal.aborted) setFound({ query, matches: result });
       },
       (error) => {
         if (!signal.aborted) setError(message(error));
       },
     );
     return () => controller.abort();
-  }, [api, source, page, target, retry]);
+  }, [api, source, page, target, query, retry, shown, answered]);
   // Going back to the matches or asking for another game leaves this request behind, so a late
   // answer never replaces what the player chose since.
   useEffect(() => {
     if (!source || !wanted) return;
+    if (!shown) {
+      setWanted(undefined);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     api.game(source, wanted.number, signal).then(
@@ -83,7 +112,7 @@ export function References({ api, collections, analyze, shown }: Props) {
           setError("The matching position is missing from this game.");
           return;
         }
-        window.scrollTo(0, 0);
+        board.current?.scrollIntoView({ block: "nearest" });
         setOpened({ row: wanted, game, ply: wanted.ply });
       },
       (error) => {
@@ -93,15 +122,27 @@ export function References({ api, collections, analyze, shown }: Props) {
       },
     );
     return () => controller.abort();
-  }, [api, source, wanted]);
+  }, [api, source, wanted, shown]);
 
-  if (!source)
-    return <p className="notice">No reference collections available.</p>;
+  function choose(id?: string) {
+    setSource(id);
+    setPage(1);
+    setWanted(undefined);
+    setError("");
+  }
+
+  if (!collection)
+    return (
+      <section className="cloudPane" aria-label="Zobrist Cloud">
+        <CloudCatalog collections={collections} onSelect={choose} />
+      </section>
+    );
 
   function follow(next: Position[]) {
-    window.scrollTo(0, 0);
+    board.current?.scrollIntoView({ block: "nearest" });
     setLine(next);
     setPage(1);
+    setError("");
   }
 
   function open(row: Match) {
@@ -114,22 +155,20 @@ export function References({ api, collections, analyze, shown }: Props) {
   const listed = opened
     ? games.findIndex(({ number }) => number === opened.row.number)
     : -1;
-  const fen = opened
-    ? opened.game.positions[opened.ply]?.fen
-    : (target ?? start);
+  const fen = opened ? opened.game.positions[opened.ply]?.fen : target;
   const ply = opened?.ply ?? line.length;
   const bottomSide = flipped ? "black" : "white";
   function jump(index: number) {
     if (index === ply) return;
     if (opened) {
-      window.scrollTo(0, 0);
+      board.current?.scrollIntoView({ block: "nearest" });
       setOpened({ ...opened, ply: index });
     } else follow(line.slice(0, index));
   }
 
   return (
-    <div className="references workspace">
-      <section className="board panel" aria-label="Position">
+    <section className="cloudPane" aria-label="Zobrist Cloud">
+      <section ref={board} className="board panel" aria-label="Position">
         <div className="bar">
           {opened ? (
             <>
@@ -155,24 +194,35 @@ export function References({ api, collections, analyze, shown }: Props) {
               )}
             </>
           ) : (
-            <label className="source">
-              <Database />
-              <select
-                aria-label="Reference collection"
-                value={source}
-                disabled={opening}
-                onChange={(event) => {
-                  setSource(event.target.value);
-                  setPage(1);
+            <>
+              <IconButton
+                name="Back to collections"
+                icon={ArrowLeft}
+                onClick={() => {
+                  setLine([]);
+                  choose();
                 }}
-              >
-                {collections.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+              <label className="source">
+                <Database />
+                <select
+                  aria-label="Reference collection"
+                  value={collection.id}
+                  disabled={opening}
+                  onChange={(event) => choose(event.target.value)}
+                >
+                  {collections.map((item) => (
+                    <option
+                      key={item.id}
+                      value={item.id}
+                      disabled={isPlanned(item)}
+                    >
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
           )}
         </div>
         <div
@@ -223,7 +273,9 @@ export function References({ api, collections, analyze, shown }: Props) {
               disabled={opening}
             />
           ) : (
-            <span className="start">Starting position</span>
+            <span className="start">
+              {target ? "Current board position" : "No board position"}
+            </span>
           )}
         </div>
       </section>
@@ -289,12 +341,15 @@ export function References({ api, collections, analyze, shown }: Props) {
         ) : (
           !error && (
             <p className="notice panel" role="status">
-              Finding games…
+              {target
+                ? "Finding games…"
+                : "The search starts when the board shows a position."}
             </p>
           )
         )}
       </div>
-    </div>
+      <CloudCredit collection={collection} />
+    </section>
   );
 }
 
@@ -336,6 +391,8 @@ export function Navigation({
     };
   }
   // A layout effect without dependencies, so a held key always starts from the ply on screen.
+  // It hears a key before the analysis does. While this board shows a line or a game of its own,
+  // the analysis never gets a move key, not even one that has nowhere to go here.
   useLayoutEffect(() => {
     if (!shown) return;
     function press(event: KeyboardEvent) {
@@ -349,17 +406,20 @@ export function Navigation({
         event.shiftKey ||
         (target instanceof HTMLElement &&
           (target.isContentEditable ||
-            target.closest("input, textarea, select")))
+            target.closest("input, textarea, select"))) ||
+        document.querySelector('dialog[open], [role="menu"], :popover-open')
       )
         return;
       const pressed = moveSteps.find(({ key }) => key === event.key);
-      const offered = pressed && step(pressed);
+      if (!pressed) return;
+      if (ply || last !== undefined) event.stopPropagation();
+      const offered = step(pressed);
       if (!offered || offered.disabled) return;
       event.preventDefault();
       offered.go();
     }
-    document.addEventListener("keydown", press);
-    return () => document.removeEventListener("keydown", press);
+    document.addEventListener("keydown", press, true);
+    return () => document.removeEventListener("keydown", press, true);
   });
   return (
     <MoveNavigation
