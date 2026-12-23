@@ -29,7 +29,7 @@ import {
   isPlanned,
 } from "../controls/CloudCatalog";
 import { IconButton } from "../controls/IconButton";
-import { Menu, type MenuEntries } from "../controls/Menu";
+import { Menu } from "../controls/Menu";
 import { ToolbarButton } from "../controls/ToolbarButton";
 import iconBarStyles from "../frame/IconBar.module.css";
 import tabs from "../frame/TopBar.module.css";
@@ -619,7 +619,7 @@ export function Analyses({
 
   const showsCloud = catalog && !text;
   const mustChoose = !showsCloud && !destination && playable.length > 0;
-  const cloudEntries: MenuEntries = collections.length
+  const cloudEntries = collections.length
     ? collections.map((entry) => ({
         name: entry.name,
         checked:
