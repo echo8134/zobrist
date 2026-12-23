@@ -163,7 +163,9 @@ export function openDatabase(
 export function convertPgn(path: string, app: PageApp) {
   app.showPage();
   if (kept.activity !== "Ready") return;
-  run(() => save({ type: "ImportDatabase", source: path }, app));
+  run(() =>
+    save({ type: "ImportDatabase", source: path }, app, undefined, path),
+  );
 }
 
 export async function saveCard(path: string, card: CollectionCard) {
@@ -664,8 +666,16 @@ type ImportSource =
       "destination"
     >;
 
-async function save(request: ImportSource, app: PageApp, onStart?: () => void) {
-  const { path: destination } = await ask({ type: "PickNewDatabasePath" });
+async function save(
+  request: ImportSource,
+  app: PageApp,
+  onStart?: () => void,
+  namesake?: string,
+) {
+  const { path: destination } = await ask({
+    type: "PickNewDatabasePath",
+    ...(namesake !== undefined && { source: namesake }),
+  });
   if (!destination) return;
   onStart?.();
   const origin =

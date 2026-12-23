@@ -38,7 +38,11 @@ destination: string, } | { "type": "PickNewDatabasePath",
 /**
  * A copy for safekeeping belongs with backups.
  */
-backup?: boolean, } | { "type": "GetFileCollection" } | { "type": "RecoverFileCollection" } | { "type": "GetRecentFiles" } | { "type": "OpenListedPgnFile", 
+backup?: boolean, 
+/**
+ * The PGN to convert. It names the suggested database and never its folder.
+ */
+source?: string, } | { "type": "GetFileCollection" } | { "type": "RecoverFileCollection" } | { "type": "GetRecentFiles" } | { "type": "OpenListedPgnFile", 
 /**
  * The absolute path of the selected file.
  */
