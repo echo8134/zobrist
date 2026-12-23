@@ -746,6 +746,7 @@ describe("games in a collection", () => {
       );
       await expect(notation().$("ol ol")).not.toExist();
       await notation().$("ol").$("button=g6").click();
+      await expectMove(app, "g6");
       await expect(current()).toHaveText("g6");
 
       await previewTransposition();
