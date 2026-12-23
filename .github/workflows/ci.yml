@@ -14,10 +14,28 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_BUILD_WARNINGS: deny
   NEXTEST_PROFILE: ci
 
 jobs:
-  check:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: crates/app/view/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: crates/app/view/package.json
+      - run: pnpm --dir crates/app/view install --frozen-lockfile
+      - run: pnpm --dir crates/app/view run build
+      - run: pnpm --dir crates/app/view run lint
+      - run: pnpm --dir crates/app/view run typecheck
+      - run: pnpm --dir crates/app/view run test
+
+  rust-check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -42,7 +60,44 @@ jobs:
           apt_options=(-o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1)
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends libwebkit2gtk-4.1-dev libdbus-1-dev
-      - run: scripts/check.sh --all
+      - run: cargo fmt --all --check
+      # zobrist-app embeds the built view when it compiles.
+      - run: pnpm --dir crates/app/view install --frozen-lockfile
+      - run: pnpm --dir crates/app/view run build
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: scripts/check-deps.sh
+      - run: scripts/check-docs.sh
+      # The test run below rewrites the generated types, so only a check before it can find them stale.
+      - run: scripts/check-generated.sh
+      - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
+      - run: cargo test --workspace --doc --all-features --locked
+      - run: cargo --config net.offline=false update --dry-run
+      - run: cargo deny --locked --all-features check
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache-on-failure: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: crates/app/view/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: crates/app/view/package.json
+      - name: Install the libraries that Tauri links on Linux
+        timeout-minutes: 6
+        run: |
+          apt_options=(-o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends libwebkit2gtk-4.1-dev libdbus-1-dev
+      # zobrist-app embeds the built view when it compiles.
+      - run: pnpm --dir crates/app/view install --frozen-lockfile
+      - run: pnpm --dir crates/app/view run build
+      - run: scripts/check-e2e.sh
 
   cross-check:
     strategy:
