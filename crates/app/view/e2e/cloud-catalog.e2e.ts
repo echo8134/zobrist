@@ -8,6 +8,7 @@ import { expect } from "@wdio/globals";
 import { cleanupWdioSession, startWdioSession } from "@wdio/tauri-service";
 import { expectMove, play, showBoardTile } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
+import { nativeClick } from "./native-pointer";
 import { tile } from "./tiles";
 
 const code = "synthetic-preview-code-0123456789abcdef";
@@ -82,6 +83,7 @@ describe("the Cloud panel of a board", () => {
   it("searches the board position only in a chosen collection and keeps the analysis open", async function () {
     this.timeout(120000);
     const positions: string[] = [];
+    const fetched: string[] = [];
     const server = createServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (request.headers.authorization !== `Bearer ${code}`)
@@ -118,6 +120,13 @@ describe("the Cloud panel of a board", () => {
                 ply: 3,
               },
             ],
+          }),
+        );
+      } else if (url.pathname.startsWith("/api/collections/alpha/games/")) {
+        fetched.push(url.pathname);
+        response.end(
+          JSON.stringify({
+            pgn: '[White "Ada"]\n[Black "Ben"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n',
           }),
         );
       } else response.writeHead(404).end();
@@ -200,11 +209,17 @@ describe("the Cloud panel of a board", () => {
           await expect(
             panel(app).$('button[aria-label="Play Nc6"]'),
           ).toBeDisplayed();
+          const cloudGames = () =>
+            panel(app).$('table[aria-label="Zobrist Cloud games"]');
+          await expect(cloudGames()).toHaveText(
+            /Ada[\s\S]*1-0[\s\S]*2001[\s\S]*Synthetic Open/,
+          );
           await expectPositions([afterNf3]);
           await panel(app).$('button[aria-label="Games"]').click();
           await expect(
-            panel(app).$('table[aria-label="Zobrist Cloud games"]'),
-          ).toHaveText(/Ada[\s\S]*Synthetic Open/);
+            panel(app).$('button[aria-label="Play Nc6"]'),
+          ).not.toExist();
+          await expect(cloudGames()).toHaveText(/Ada[\s\S]*Synthetic Open/);
           await panel(app).$('button[aria-label="Moves"]').click();
 
           await tile("Notation", app).$("ol").$("button=e5").click();
@@ -216,6 +231,7 @@ describe("the Cloud panel of a board", () => {
 
           await app.setWindowSize(640, 720);
           await expectFits();
+          await expect(cloudGames()).toBeDisplayed();
           await panel(app)
             .$('button[aria-label="Back to collections"]')
             .click();
@@ -259,6 +275,29 @@ describe("the Cloud panel of a board", () => {
             comparison.$('button[aria-label="Play Nc6"]'),
           ).toBeDisplayed();
           await expect(app.$$(panelSelector)).toBeElementsArrayOfSize(1);
+
+          await panel(app).$(named("Alpha Games")).click();
+          await expect(
+            panel(app).$('button[aria-label="Play Nc6"]'),
+          ).toBeDisplayed();
+          const searched = [...positions];
+          expect(fetched).toEqual([]);
+          await nativeClick(
+            app,
+            cloudGames().$('button[aria-label^="Select Ada"]'),
+            "double",
+          );
+          await expect(
+            app.$$("header [data-board-tab]"),
+          ).toBeElementsArrayOfSize(2);
+          await expect(
+            app.$('header [data-board-tab][aria-selected="true"]'),
+          ).toHaveText("Ada - Ben");
+          await expect(
+            app.$('main:not([hidden]) ol button[aria-current="true"]'),
+          ).toHaveText("Nf3");
+          expect(fetched).toEqual(["/api/collections/alpha/games/7"]);
+          await expectPositions(searched);
 
           await app.$("header").$("aria/New board").click();
           await expect(panel(app)).not.toExist();

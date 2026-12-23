@@ -235,6 +235,33 @@ th .year[aria-pressed="true"] {
 .content[data-list="true"] > .lineCheck {
   display: none;
 }
+
+/* In a low tile the panel scrolls, so the moves and the games below them always keep a row. */
+.content[data-split="true"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 calc(7 * var(--list-row-height));
+}
+.content[data-split="true"] > * {
+  flex: none;
+}
+/* A long list of moves gives up its height before the games do. */
+.content > .movesArea {
+  flex: 0 99 auto;
+  min-height: calc(3 * var(--list-row-height));
+  overflow-y: auto;
+}
+.content > .gamesArea {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 calc(5.5 * var(--list-row-height));
+  min-height: calc(3.5 * var(--list-row-height));
+  border-top: 1px solid var(--list-line-color);
+}
+.content > .gamesArea:has(aside) {
+  flex-basis: calc(10 * var(--list-row-height));
+}
+
 .paging {
   color: var(--list-head-color);
   font-variant-numeric: tabular-nums;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { FaceIdentity, type Game } from "../../component";
+import type { GameLine } from "../../controls/GameRows";
 import type { MenuEntries } from "../../controls/Menu";
 import type { ExplorerAnswer } from "../../generated/ExplorerAnswer";
 import { DatabasePane, DatabaseTools } from "./DatabasePane";
@@ -12,7 +13,14 @@ const ask = vi.hoisted(() => vi.fn());
 const toolbar = vi.hoisted(() =>
   vi.fn<(_: { entries: MenuEntries }) => null>(() => null),
 );
+const gameLine = vi.hoisted(() => vi.fn<typeof GameLine>());
 vi.mock("../../ipc", () => ({ ask, errorText: String }));
+// Static rendering takes no clicks, so the tests open rows through their props.
+vi.mock("../../controls/GameRows", async (original) => {
+  const rows = await original<typeof import("../../controls/GameRows")>();
+  gameLine.mockImplementation(rows.GameLine);
+  return { ...rows, GameLine: gameLine };
+});
 vi.mock("../../controls/ToolbarButton", () => ({ ToolbarButton: toolbar }));
 vi.mock("./DatabasesPage", () => ({
   loadDatabases: vi.fn(),
@@ -113,6 +121,65 @@ test("both Lichess references open without a local collection and stay independe
       moves: [],
     }),
   ).toContain("No games match this position.");
+});
+
+test("Moves shows a few sample games from the same answer and opens one by its id", () => {
+  ask.mockReset().mockResolvedValue({
+    answer: { type: "Refused", reason: "Lichess is busy." },
+  });
+  gameLine.mockClear();
+  const face = {};
+  positionSearch(face).setExplorer("Masters");
+  const sampled: ExplorerAnswer = {
+    ...found,
+    games: Array.from({ length: 8 }, (_, index) => ({
+      id: `Master0${index + 1}`,
+      san: "e4",
+      white: `Ada ${index + 1}`,
+      black: "Ben",
+      result: "1-0",
+      date: "2024",
+      event: "Synthetic Open",
+      recent: false,
+    })),
+  };
+  const pane = render(face, sampled);
+  expect(pane).toContain('aria-label="Play e4"');
+  expect(pane).toContain('aria-label="Lichess sample games"');
+  expect(pane.indexOf('aria-label="Lichess continuations"')).toBeLessThan(
+    pane.indexOf('aria-label="Lichess sample games"'),
+  );
+  expect(pane).toContain("Sample · 5 of 8 games");
+  expect(pane).toContain("Ada 5");
+  expect(pane).not.toContain("Ada 6");
+  expect(ask).not.toHaveBeenCalled();
+
+  gameLine.mock.calls[1]?.[0].open(false);
+  expect(ask.mock.calls).toEqual([
+    [
+      {
+        type: "OpenExplorerGame",
+        game: 1,
+        revision: 3,
+        source: "Masters",
+        id: "Master02",
+      },
+    ],
+  ]);
+
+  const ended = render(face, { ...sampled, moves: [] });
+  expect(ended).toContain("No continuations");
+  expect(ended).toContain("Ada 1");
+  const refused: ExplorerAnswer = {
+    type: "Refused",
+    reason: "Lichess is busy.",
+  };
+  const none: ExplorerAnswer = {
+    ...sampled,
+    counts: { games: 0, white: 0, draws: 0, black: 0 },
+  };
+  for (const missing of [undefined, refused, none])
+    expect(render(face, missing)).not.toContain("Lichess sample games");
 });
 
 test.each(["debouncing", "queued"])(

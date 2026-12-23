@@ -101,6 +101,9 @@ describe("Lichess in a database tile", () => {
           }
           await pane.$('button[aria-label="Play e4"]').click();
           await pane.$('button[aria-label="Show examples after e5"]').click();
+          await expect(
+            pane.$('button[aria-label="Games"][aria-pressed="true"]'),
+          ).toBeDisplayed();
           const table = pane.$('table[aria-label="Lichess sample games"]');
           await expect(table.$$("tbody tr")).toBeElementsArrayOfSize(
             master ? 1 : 2,
@@ -158,6 +161,48 @@ describe("Lichess in a database tile", () => {
       );
     });
   }
+
+  it("opens a sample game from below the moves without another lookup", async function () {
+    this.timeout(60000);
+    await visitPage(
+      work,
+      "Files",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await app.$("header").$("aria/New board").click();
+        await choose("Database options", "Lichess Masters", app);
+        const pane = app.$(
+          'main:not([hidden]) section[aria-label="Lichess Masters"]',
+        );
+        await pane.$('button[aria-label="Play e4"]').click();
+        await expect(pane.$('button[aria-label="Play e5"]')).toBeDisplayed();
+        await expect(pane.$("span=Sample · 1 game")).toBeDisplayed();
+        const samples = pane.$('table[aria-label="Lichess sample games"]');
+        await expect(samples).toHaveText(/1-0[\s\S]*2020[\s\S]*Spring Open/);
+        const looked = await exportPaths();
+        expect(looked).toHaveLength(2);
+        await nativeClick(
+          app,
+          samples.$('button[aria-label^="Select Ada"]'),
+          "double",
+        );
+        await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+          2,
+        );
+        await expect(
+          app.$('header [data-board-tab][aria-selected="true"]'),
+        ).toHaveText("Ada - Ben");
+        await expect(
+          app.$('main:not([hidden]) button[aria-current="true"]'),
+        ).toHaveText("e4");
+        expect(await exportPaths()).toEqual([
+          ...looked,
+          "/masters/pgn/Master01",
+        ]);
+      },
+      { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
+    );
+  });
 
   it("applies online groups and months together and resets to all games", async function () {
     this.timeout(60000);
