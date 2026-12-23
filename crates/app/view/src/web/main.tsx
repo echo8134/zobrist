@@ -139,6 +139,7 @@ function Workspace({
     "ready",
   );
   const [retry, setRetry] = useState(0);
+  const [collections, setCollections] = useState(user.collections);
   const dirty = hasChanges(editor);
   useEffect(() => api.watchErrors(window), [api]);
   useEffect(() => api.watchSession(() => setExpiring(true)), [api]);
@@ -160,8 +161,10 @@ function Workspace({
       check = new AbortController();
       const { signal } = check;
       try {
-        await api.me(signal);
-        if (!signal.aborted) setStatus("ready");
+        const verified = await api.me(signal);
+        if (signal.aborted) return;
+        setCollections(verified.collections);
+        setStatus("ready");
       } catch {
         if (!signal.aborted) setStatus("offline");
       }
@@ -258,12 +261,17 @@ function Workspace({
               </form>
             </>
           }
-          cloud={(fen, shown) => (
+          collections={collections}
+          cloud={(panel) => (
             <References
+              {...panel}
               api={api}
-              collections={user.collections}
-              shown={shown}
-              boardFen={fen}
+              collections={collections}
+              onRevoked={(id) =>
+                setCollections((current) =>
+                  current.filter((item) => item.id !== id),
+                )
+              }
               analyze={(game, ply) => {
                 if (
                   saving ||

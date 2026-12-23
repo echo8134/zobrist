@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { Analyses, afterConflict, hasChanges } from "./Analyses";
 import { client } from "./api";
 import { Login, loginMessage, openSession } from "./Login";
-import { Navigation, Results } from "./References";
+import { Navigation, References, Results } from "./References";
 
 const current = { id: "cup", title: "Cup", version: 3, pgn: "1. e4 *" };
 
@@ -257,6 +257,7 @@ test("a conflict keeps the draft on screen without offering another stale update
       shown
       onPending={() => {}}
       api={client("test-code", vi.fn())}
+      collections={[]}
       editor={afterConflict({ current, title: "New title", pgn: "1. d4 *" })}
       edit={vi.fn()}
       account="Ada"
@@ -405,6 +406,31 @@ test("the explored line steps back and offers no move ahead", () => {
   ]);
 });
 
+test("a chosen collection keeps its name, explanation, source and license in view", () => {
+  const view = renderToStaticMarkup(
+    <References
+      api={client("test-code", vi.fn())}
+      collections={[{ id: "archive", name: "Zobrist Complete" }]}
+      search={{ collection: "archive" }}
+      revoked={false}
+      choose={vi.fn()}
+      onRevoked={vi.fn()}
+      analyze={vi.fn()}
+      shown={false}
+    />,
+  );
+  expect(view).toMatch(
+    /Zobrist Complete<\/h2><button type="button"[^>]*aria-label="About this collection"/,
+  );
+  expect(view).toContain(
+    "Search all playable games in this collection from the current position.",
+  );
+  expect(view.split('href="https://lumbrasgigabase.com/"')).toHaveLength(2);
+  expect(
+    view.split('href="https://creativecommons.org/licenses/by-nc/4.0/"'),
+  ).toHaveLength(2);
+});
+
 test("a fresh board starts clean without claiming a saved version", () => {
   const blank = { title: "", pgn: "*" };
   expect(hasChanges(blank)).toBe(false);
@@ -415,6 +441,7 @@ test("a fresh board starts clean without claiming a saved version", () => {
       shown
       onPending={() => {}}
       api={client("test-code", vi.fn())}
+      collections={[]}
       editor={blank}
       edit={vi.fn()}
       account="Ada"
@@ -426,6 +453,7 @@ test("a fresh board starts clean without claiming a saved version", () => {
   expect(view).not.toContain("Saved ·");
   expect(view).toContain("Databases");
   expect(view).toContain("Zobrist Cloud");
+  expect(view).toContain('aria-label="Cloud options"');
   const sidebar = view.slice(view.indexOf("<nav"), view.indexOf("</nav>"));
   const groups = sidebar.split("<div").slice(1);
   expect(
