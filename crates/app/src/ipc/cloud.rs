@@ -174,6 +174,30 @@ pub enum CloudRequest {
         #[ts(type = "number")]
         ticket: u64,
     },
+    /// Open one page of the archive credit in the browser of the system.
+    OpenCloudCredit {
+        /// Which of the fixed pages to open.
+        link: CloudCreditLink,
+    },
+}
+
+/// A page the archive credit links to. Rust holds the addresses, so the view never sends one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudCreditLink {
+    /// The archive the games come from.
+    Source,
+    /// The license of that archive.
+    License,
+}
+
+impl CloudCreditLink {
+    const fn address(self) -> &'static str {
+        match self {
+            Self::Source => "https://lumbrasgigabase.com/",
+            Self::License => "https://creativecommons.org/licenses/by-nc/4.0/",
+        }
+    }
 }
 
 /// One page of matches for the position on a board.
@@ -233,6 +257,9 @@ pub enum CloudRefusal {
 pub struct CloudCollection {
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    description: Option<String>,
 }
 
 /// The collections of the account or the reason there are none.
@@ -498,6 +525,9 @@ impl CloudState {
             },
             CloudRequest::AcceptCloudGame { ticket } => Response::AcceptCloudGame {
                 answer: self.accept(ticket, games, Instant::now()),
+            },
+            CloudRequest::OpenCloudCredit { link } => Response::OpenCloudCredit {
+                opened: super::accounts::open_browser(link.address()).is_ok(),
             },
         }
     }

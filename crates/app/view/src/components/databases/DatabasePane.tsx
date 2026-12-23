@@ -20,6 +20,7 @@ import {
   FaceIdentity,
   type Game,
 } from "../../component";
+import { CloudButton } from "../../controls/CloudCatalog";
 import { ContinuationTable } from "../../controls/ContinuationTable";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
@@ -52,11 +53,15 @@ import { YearFilter } from "./YearFilter";
 const { panel, heading, tabs, content, message, refusal, paging } = styles;
 type Tab = "Moves" | "Games";
 
+/** The tiles that the Cloud button opened. A tile of a copied layout is not one of them. */
+const cloudPanels = new WeakSet<object>();
+
 export function DatabaseTools({
   comparisonTarget,
   showComparison,
   closeComparison: closeTile,
   addReference,
+  references,
 }: DatabaseControls) {
   const { entries, error } = useDatabases(false);
   const target = comparisonTarget && positionSearch(comparisonTarget);
@@ -65,80 +70,97 @@ export function DatabaseTools({
     target?.comparing ?? inactive,
   );
   const closeComparison = comparing ? closeTile : undefined;
+  const cloudPanel = references?.find(({ tile }) => cloudPanels.has(tile));
+  const cloud = cloudPanel && positionSearch(cloudPanel.tile);
+  // The panel can turn into a comparison and back.
+  const showsCloud =
+    useSyncExternalStore(
+      cloud?.subscribe ?? idle,
+      cloud?.remote ?? inactive,
+    ) === "Cloud";
   return (
-    <ToolbarButton
-      icon={Database}
-      label={closeComparison ? "Close comparison" : "Compare"}
-      title={
-        closeComparison
-          ? "Close database comparison"
-          : "Compare databases at this position"
-      }
-      active={Boolean(closeComparison)}
-      run={closeComparison ?? showComparison}
-      optionsLabel="Database options"
-      onOpen={loadDatabases}
-      entries={[
-        {
-          name: "Choose comparison sources…",
-          disabled: !showComparison,
-          run: () => {
-            const target = showComparison?.();
-            if (target) positionSearch(target).requestSources(true);
+    <>
+      <ToolbarButton
+        icon={Database}
+        label={closeComparison ? "Close comparison" : "Compare"}
+        title={
+          closeComparison
+            ? "Close database comparison"
+            : "Compare databases at this position"
+        }
+        active={Boolean(closeComparison)}
+        run={closeComparison ?? showComparison}
+        optionsLabel="Database options"
+        onOpen={loadDatabases}
+        entries={[
+          {
+            name: "Choose comparison sources…",
+            disabled: !showComparison,
+            run: () => {
+              const target = showComparison?.();
+              if (target) positionSearch(target).requestSources(true);
+            },
           },
-        },
-        { separator: "explorer" },
-        ...explorerSources.map((source) => ({
-          name: `Lichess ${source}`,
-          disabled: !addReference,
-          run: () => {
-            const target = addReference?.();
-            if (target) positionSearch(target).setExplorer(source);
-          },
-        })),
-        {
-          name: "Zobrist Cloud",
-          disabled: !addReference,
-          run: () => {
-            const target = addReference?.();
-            if (target) positionSearch(target).setCloud();
-          },
-        },
-        { separator: "references" },
-        ...(entries?.length
-          ? entries.map(({ name, path }) => ({
-              name:
-                entries.some(
-                  (other) => other.name === name && other.path !== path,
-                ) ||
-                explorerSources.some(
-                  (source) =>
-                    `Lichess ${source}` === name.replace(/\.zobrist$/i, ""),
-                )
-                  ? path
-                  : name.replace(/\.zobrist$/i, ""),
-              disabled: !addReference,
-              run: () => {
-                const target = addReference?.();
-                if (!target) return;
-                const view = positionSearch(target);
-                view.compare(undefined);
-                view.select(path);
-              },
-            }))
-          : [
-              {
+          { separator: "explorer" },
+          ...explorerSources.map((source) => ({
+            name: `Lichess ${source}`,
+            disabled: !addReference,
+            run: () => {
+              const target = addReference?.();
+              if (target) positionSearch(target).setExplorer(source);
+            },
+          })),
+          { separator: "references" },
+          ...(entries?.length
+            ? entries.map(({ name, path }) => ({
                 name:
-                  error?.message ??
-                  (entries
-                    ? "Add a collection in Files"
-                    : "Loading databases…"),
-                disabled: true,
-                run: () => {},
-              },
-            ]),
-      ]}
-    />
+                  entries.some(
+                    (other) => other.name === name && other.path !== path,
+                  ) ||
+                  explorerSources.some(
+                    (source) =>
+                      `Lichess ${source}` === name.replace(/\.zobrist$/i, ""),
+                  )
+                    ? path
+                    : name.replace(/\.zobrist$/i, ""),
+                disabled: !addReference,
+                run: () => {
+                  const target = addReference?.();
+                  if (!target) return;
+                  const view = positionSearch(target);
+                  view.compare(undefined);
+                  view.select(path);
+                },
+              }))
+            : [
+                {
+                  name:
+                    error?.message ??
+                    (entries
+                      ? "Add a collection in Files"
+                      : "Loading databases…"),
+                  disabled: true,
+                  run: () => {},
+                },
+              ]),
+        ]}
+      />
+      <CloudButton
+        active={showsCloud}
+        disabled={!cloudPanel && !addReference}
+        onClick={() => {
+          if (cloudPanel && showsCloud) {
+            cloudPanel.close();
+            return;
+          }
+          cloudPanel?.reveal();
+          const target = cloudPanel?.tile ?? addReference?.();
+          if (!target) return;
+          cloudPanels.add(target);
+          positionSearch(target).setCloud();
+        }}
+      />
+    </>
   );
 }
 

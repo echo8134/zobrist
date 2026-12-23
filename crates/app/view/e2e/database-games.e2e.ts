@@ -862,6 +862,7 @@ describe("games in a collection", () => {
         "Engine options",
         "Compare",
         "Database options",
+        "Zobrist Cloud",
         "Repertoire hints",
       ]);
       await tools.click();

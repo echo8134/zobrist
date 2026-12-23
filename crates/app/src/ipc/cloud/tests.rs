@@ -389,6 +389,46 @@ fn malformed_requests_never_reach_the_cloud() {
 }
 
 #[test]
+fn a_credit_link_is_one_of_two_names_and_rust_holds_both_addresses() {
+    let address = |name: &str| {
+        let request = json!({"type": "OpenCloudCredit", "link": name,
+            "address": "https://elsewhere.invalid/", "url": "https://elsewhere.invalid/"});
+        let CloudRequest::OpenCloudCredit { link } = cloud_request(request) else {
+            unreachable!()
+        };
+        link.address()
+    };
+    assert_eq!(address("source"), "https://lumbrasgigabase.com/");
+    assert_eq!(
+        address("license"),
+        "https://creativecommons.org/licenses/by-nc/4.0/"
+    );
+    for link in [
+        json!("https://elsewhere.invalid/"),
+        json!("https://lumbrasgigabase.com/"),
+        json!("Source"),
+        json!("licence"),
+        json!(""),
+        json!(0),
+        json!(null),
+        json!(["source"]),
+        json!({"source": "https://elsewhere.invalid/"}),
+    ] {
+        let request = json!({"type": "OpenCloudCredit", "link": link});
+        assert!(
+            serde_json::from_value::<DesktopRequest>(request).is_err(),
+            "{link}"
+        );
+    }
+    let missing = json!({"type": "OpenCloudCredit"});
+    assert!(serde_json::from_value::<DesktopRequest>(missing).is_err());
+    assert_eq!(
+        serde_json::to_value(Response::OpenCloudCredit { opened: true }).unwrap(),
+        json!({"type": "OpenCloudCredit", "opened": true})
+    );
+}
+
+#[test]
 fn nothing_is_sent_without_access_or_before_an_explicit_connection() {
     let games = SharedGames::default();
     let board = new_board(&games);
@@ -436,6 +476,33 @@ fn connecting_lists_exactly_the_confirmed_collections() {
     assert_eq!(fixture.targets(), ["/api/me"]);
     assert!(fixture.every_request_is_authorized());
     assert_private(&fixture, &connection);
+}
+
+#[test]
+fn connecting_keeps_each_optional_description_in_the_listed_order() {
+    const DESCRIBED: &str = r#"{"id":"user_synthetic-1","name":"Synthetic Player","collections":[{"id":"archive","name":"Zobrist Complete","description":"Every game of the archive."},{"id":"alpha","name":"Alpha Games"},{"id":"gamma","name":"Gamma Games (Planned)","description":null},{"id":"beta_2","name":"Beta Games","description":"Second <b>shelf</b>."}]}"#;
+    const MISTYPED: &str = r#"{"id":"user_synthetic-1","name":"Synthetic Player","collections":[{"id":"alpha","name":"Alpha Games","description":7}]}"#;
+    let fixture = Fixture::serve(|_| reply(200, DESCRIBED));
+    let cloud = fixture.cloud();
+    let connection = cloud.connect();
+    assert_eq!(
+        serde_json::to_value(&connection).unwrap(),
+        json!({"type": "Connected", "collections": [
+            {"id": "archive", "name": "Zobrist Complete",
+             "description": "Every game of the archive."},
+            {"id": "alpha", "name": "Alpha Games"},
+            {"id": "gamma", "name": "Gamma Games (Planned)"},
+            {"id": "beta_2", "name": "Beta Games", "description": "Second <b>shelf</b>."},
+        ]})
+    );
+    assert_eq!(cloud.connect(), connection);
+    assert_private(&fixture, &connection);
+
+    let fixture = Fixture::serve(|_| reply(200, MISTYPED));
+    assert_eq!(
+        fixture.cloud().connect(),
+        no_connection(CloudRefusal::Failed)
+    );
 }
 
 #[test]

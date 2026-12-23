@@ -1,0 +1,125 @@
+.cloudButton {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--tab-strip-gap);
+  height: var(--button-height);
+  margin-left: var(--tile-content-margin);
+  padding: 0 var(--tile-content-margin);
+  border: none;
+  border-radius: var(--icon-button-corner-radius);
+  background: transparent;
+  color: var(--icon-button-color);
+  font: inherit;
+  font-size: var(--analysis-subtitle-size);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cloudButton svg {
+  flex: none;
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.cloudButton:disabled {
+  cursor: default;
+  color: var(--dim-icon-button-color);
+}
+
+.cloudButton[aria-pressed="true"] {
+  color: var(--analysis-accent);
+  background: var(--analysis-tint);
+}
+
+.cloudButton:enabled:hover {
+  background: var(--current-entry-background-color);
+  color: var(--analysis-accent);
+}
+
+/* One column in a side panel, and as many columns as fit on a wide page. */
+.catalog {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(100%, var(--collection-width)), 1fr)
+    );
+  align-items: start;
+  gap: var(--annotation-panel-gap);
+  margin: 0;
+  padding: var(--tile-content-margin);
+  list-style: none;
+}
+
+.catalog > li {
+  display: grid;
+  gap: var(--tab-strip-gap);
+  min-width: 0;
+}
+
+.catalog button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--files-toolbar-gap);
+  width: 100%;
+  min-height: var(--entry-height);
+  padding: var(--tab-strip-gap) var(--tile-content-margin);
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--button-corner-radius);
+  background: var(--button-background-color);
+  color: var(--button-color);
+  font: inherit;
+  font-weight: var(--top-bar-name-weight);
+  text-align: left;
+  cursor: pointer;
+}
+
+.catalog button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.catalog button svg {
+  flex: none;
+  width: var(--close-button-icon-size);
+  height: var(--close-button-icon-size);
+  stroke-width: var(--close-button-icon-stroke);
+  color: var(--icon-button-color);
+}
+
+.catalog button:enabled:hover {
+  background: var(--current-entry-background-color);
+  color: var(--analysis-accent);
+}
+
+.catalog button:disabled {
+  cursor: default;
+  background: transparent;
+  color: var(--dim-icon-button-color);
+}
+
+.credit {
+  margin: 0;
+  padding: 0 var(--tile-content-margin);
+  font-size: var(--analysis-subtitle-size);
+  color: var(--file-line-color);
+  overflow-wrap: anywhere;
+}
+
+.credit a {
+  color: var(--text-color);
+  text-decoration: underline;
+}
+
+.credit a:hover {
+  color: var(--analysis-accent);
+}
+
+.empty {
+  margin: 0;
+  padding: var(--annotation-panel-padding);
+  color: var(--file-line-color);
+  overflow-wrap: anywhere;
+}
