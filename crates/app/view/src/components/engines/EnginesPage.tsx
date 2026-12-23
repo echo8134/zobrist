@@ -34,6 +34,7 @@ import type { EngineOffer } from "../../generated/EngineOffer";
 import type { EngineVariant } from "../../generated/EngineVariant";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
+import cinderLogo from "./cinder.png";
 import { EngineSettings } from "./EngineSettings";
 import styles from "./EnginesPage.module.css";
 import {
@@ -44,15 +45,16 @@ import {
   restoreCloud,
   useCloudEngines,
 } from "./LichessCloud";
-import leelaMark from "./leela.svg";
-import stockfishMark from "./stockfish.svg";
+import leelaLogo from "./leela.png";
+import pawnocchioLogo from "./pawnocchio.png";
+import stockfishLogo from "./stockfish.png";
 
 const { confirmation, confirmationActions, title } = collection;
 const {
   localChoice,
   panel,
   card,
-  banner,
+  identity,
   description,
   name: projectName,
   actions,
@@ -73,7 +75,9 @@ const {
   check: checkButton,
   status: statusMessage,
   cloud,
+  services,
   mark,
+  monogram,
   progress,
   engines,
   engine,
@@ -426,39 +430,69 @@ const variants = {
   Cuda12: "GPU · CUDA 12",
 };
 
-type Rating = {
-  elo: number;
-  plus: number;
-  minus: number;
-  list: string;
-  computed: string;
-  entry: string;
-  games: number;
-  conditions: string;
-  source: string;
+const ratingList = {
+  name: "CCRL 40/15",
+  computed: "18 December 2026",
+  conditions:
+    "40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.",
+  source: "https://computerchess.org.uk/4040/rating_list_all.html",
 };
+
+type Rating = { elo: number; margin: number; games: number };
 
 // Elo depends on the list, the tested release and its conditions, so a rating
 // belongs to one project and release and never carries over to another.
 const ratings: Record<`${EngineOffer["engine"]} ${string}`, Rating> = {
-  "Stockfish 19": {
-    elo: 3628,
-    plus: 10,
-    minus: 10,
-    list: "CCRL 40/15",
-    computed: "18 December 2026",
-    entry: "Stockfish 19 64-bit",
-    games: 1759,
-    conditions:
-      "40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.",
-    source: "https://computerchess.org.uk/4040/rating_list_all.html",
-  },
+  "Stockfish 19": { elo: 3628, margin: 10, games: 1759 },
+  "Reckless 0.9.0": { elo: 3620, margin: 8, games: 3491 },
+  "PlentyChess 8.0.0": { elo: 3617, margin: 9, games: 2579 },
+  "Coda 0.9.5": { elo: 3612, margin: 14, games: 946 },
+  "Pawnocchio 2.0.1": { elo: 3611, margin: 8, games: 3024 },
+  "Hobbes 4.0": { elo: 3610, margin: 13, games: 1072 },
+  "Viridithas 20.0.0": { elo: 3610, margin: 8, games: 3060 },
+  "Crownd 1.0": { elo: 3608, margin: 17, games: 625 },
+  "Cinder 0.6.1": { elo: 3607, margin: 17, games: 1721 },
+  "Stormphrax 8.0.0": { elo: 3607, margin: 8, games: 3143 },
 };
 
-const featured: Partial<Record<EngineOffer["engine"], string>> = {
-  Stockfish: stockfishMark,
-  Lc0: leelaMark,
+function ratingOf({ engine, version }: EngineOffer): Rating | undefined {
+  return ratings[`${engine} ${version}`];
+}
+
+const projects: Record<
+  EngineOffer["engine"],
+  { license: string; logo?: string; featured?: true }
+> = {
+  Stockfish: { license: "GPL v3", logo: stockfishLogo, featured: true },
+  Lc0: { license: "GPL v3", logo: leelaLogo, featured: true },
+  Reckless: { license: "AGPL v3" },
+  PlentyChess: { license: "GPL v3" },
+  Coda: { license: "GPL v3" },
+  Pawnocchio: { license: "GPL v3", logo: pawnocchioLogo },
+  Hobbes: { license: "MIT" },
+  Viridithas: { license: "MIT" },
+  Crownd: { license: "GPL v3" },
+  Cinder: { license: "GPL v3", logo: cinderLogo },
+  Stormphrax: { license: "GPL v3" },
 };
+
+function ProjectMark({ engine, name }: Pick<EngineOffer, "engine" | "name">) {
+  const { logo } = projects[engine];
+  return logo ? (
+    <img
+      className={mark}
+      loading="lazy"
+      src={logo}
+      width="36"
+      height="36"
+      alt=""
+    />
+  ) : (
+    <span className={`${mark} ${monogram}`} aria-hidden="true">
+      {name.charAt(0).toUpperCase()}
+    </span>
+  );
+}
 
 function DownloadProgress({ bytes }: { bytes: number }) {
   const [received, setReceived] = useState(0);
@@ -525,10 +559,12 @@ function CatalogEntry({
   busy: boolean;
 }) {
   const { engine, name, version, builds, installed, source } = project;
+  const { license, featured } = projects[engine];
   const { pending, retry } = state;
   const [choice, setChoice] = useState<EngineVariant>();
   const dialog = useRef<HTMLDialogElement>(null);
   const stockfish = engine === "Stockfish";
+  const leela = engine === "Lc0";
   const download =
     typeof pending === "object" &&
     pending.type === "Download" &&
@@ -540,13 +576,15 @@ function CatalogEntry({
   const cuda = build?.variant === "Cuda12";
   const action =
     retry === engine ? "Retry" : installed?.update ? "Update" : "Install";
-  const icon = featured[engine];
-  const rated = ratings[`${engine} ${version}`];
+  const rated = ratingOf(project);
   const Hardware = cuda ? Gpu : Cpu;
   const controls = (
     <div className={actions}>
       {!build ? (
-        <span>No package for {project.platform}. Use Add engine…</span>
+        <span>
+          {leela && "Available for Windows x64. "}No package for{" "}
+          {project.platform}. Use Add engine…
+        </span>
       ) : download ? (
         <DownloadProgress bytes={build.bytes} />
       ) : (
@@ -606,59 +644,45 @@ function CatalogEntry({
       )}
     </div>
   );
-  if (!icon) {
-    return (
-      <div className={extra}>
-        <div className={projectName}>
-          <h3>{name}</h3>
-          <span>{version}</span>
-        </div>
-        {controls}
-        {retry === engine && state.error && <p role="alert">{state.error}</p>}
-      </div>
-    );
-  }
-  return (
-    <article className={card} data-engine={engine} aria-label={name}>
-      <div className={banner}>
-        <img src={icon} width="132" height="96" alt="" />
-        <button
-          type="button"
-          title={`About ${name}`}
-          aria-label={`About ${name}`}
-          aria-haspopup="dialog"
-          onClick={() => dialog.current?.showModal()}
-        >
-          <Info aria-hidden="true" />
-        </button>
-      </div>
-      <div className={description}>
+  const summary = (
+    <>
+      <ProjectMark engine={engine} name={name} />
+      <div>
         <div className={projectName}>
           <h3>
             {name}
-            {!stockfish && <span> (Lc0)</span>}
+            {leela && <span> (Lc0)</span>}
           </h3>
           <span>{version}</span>
           {stockfish && build && <small>Recommended</small>}
-          {rated && (
-            <span className={rating}>
-              <strong>{rated.elo}</strong> Elo · {rated.list}
-            </span>
-          )}
         </div>
-        <p>
-          {stockfish
-            ? "Review your games and check tactics on the CPU. No dedicated graphics card needed."
-            : "Explore positions with neural search on your GPU or CPU. The required network is included."}
-        </p>
+        {rated ? (
+          <span className={rating}>
+            ≈ <strong>{rated.elo}</strong> Elo · {ratingList.name}
+          </span>
+        ) : (
+          <span className={rating}>Unrated</span>
+        )}
       </div>
-      {controls}
-      {cuda && !installed && !download && (
-        <p className={requirement}>
-          Requires a compatible NVIDIA GPU and CUDA 12 driver.
-        </p>
-      )}
-      <dialog ref={dialog} className={about} aria-label={`About ${name}`}>
+      <button
+        type="button"
+        title={`About ${name}`}
+        aria-label={`About ${name}`}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          // WebKit can leave a clicked button unfocused. Closing returns focus here.
+          event.currentTarget.focus();
+          dialog.current?.showModal();
+        }}
+      >
+        <Info aria-hidden="true" />
+      </button>
+      <dialog
+        ref={dialog}
+        className={about}
+        aria-label={`About ${name}`}
+        onKeyDown={cancelOnEscape}
+      >
         <form method="dialog">
           <div className={projectName}>
             <h3>
@@ -671,7 +695,9 @@ function CatalogEntry({
           <p>
             {stockfish
               ? "The universal build selects CPU instructions at startup. Zobrist selects the package for your operating system and processor."
-              : "The CPU build uses oneDNN. Choose CUDA 12 only for a compatible NVIDIA GPU. Both Windows packages include the neural network and runtime libraries."}
+              : leela
+                ? "The CPU build uses oneDNN. Choose CUDA 12 only for a compatible NVIDIA GPU. Both Windows packages include the neural network and runtime libraries."
+                : "Runs on the CPU. Zobrist selects the package for your operating system and processor."}
           </p>
           <p>
             Downloads come directly from the project. Zobrist checks the package
@@ -682,26 +708,54 @@ function CatalogEntry({
             <dl className={evidence}>
               <dt>Rating</dt>
               <dd>
-                {rated.elo} Elo (+{rated.plus} −{rated.minus}), comparable only
-                within this list
+                {rated.elo} Elo (+{rated.margin} −{rated.margin}), comparable
+                only within this list
               </dd>
               <dt>List</dt>
               <dd>
-                {rated.list}, {rated.computed}
+                {ratingList.name}, {ratingList.computed}
               </dd>
               <dt>Tested</dt>
               <dd>
-                {rated.entry}, {rated.games.toLocaleString("en-US")} games
+                {name} {version} 64-bit, {rated.games.toLocaleString("en-US")}{" "}
+                games
               </dd>
               <dt>Conditions</dt>
-              <dd>{rated.conditions}</dd>
+              <dd>{ratingList.conditions}</dd>
               <dt>Source</dt>
-              <dd>{rated.source.replace("https://", "")}</dd>
+              <dd>{ratingList.source.replace("https://", "")}</dd>
             </dl>
           )}
-          <span>GPL v3 · {source.replace("https://", "")}</span>
+          <span>
+            {license} · {source.replace("https://", "")}
+          </span>
         </form>
       </dialog>
+    </>
+  );
+  if (!featured) {
+    return (
+      <div className={extra} data-engine={engine}>
+        {summary}
+        {controls}
+        {retry === engine && state.error && <p role="alert">{state.error}</p>}
+      </div>
+    );
+  }
+  return (
+    <article className={card} data-engine={engine} aria-label={name}>
+      <div className={identity}>{summary}</div>
+      <p className={description}>
+        {stockfish
+          ? "Review your games and check tactics on the CPU. No dedicated graphics card needed."
+          : "Explore positions with neural search on your GPU or CPU. The required network is included."}
+      </p>
+      {controls}
+      {cuda && !installed && !download && (
+        <p className={requirement}>
+          Requires a compatible NVIDIA GPU and CUDA 12 driver.
+        </p>
+      )}
     </article>
   );
 }
@@ -730,9 +784,11 @@ function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
   };
   const { offers, pending } = state;
   if (!offers?.length) return null;
-  const more = offers.filter(
-    (offer) => !featured[offer.engine] && offer.builds.length > 0,
-  );
+  const more = offers
+    .filter(
+      ({ engine, builds }) => !projects[engine].featured && builds.length > 0,
+    )
+    .sort((a, b) => (ratingOf(b)?.elo ?? 0) - (ratingOf(a)?.elo ?? 0));
   const downloading =
     typeof pending === "object" && pending.type === "Download"
       ? more.find((offer) => offer.engine === pending.engine)
@@ -759,7 +815,7 @@ function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
         </span>
       </div>
       <div className={cards}>
-        {offers.filter((offer) => featured[offer.engine]).map(entry)}
+        {offers.filter(({ engine }) => projects[engine].featured).map(entry)}
       </div>
       {more.length > 0 && (
         <>
@@ -951,6 +1007,12 @@ function LocalEnginesHeader({
   );
 }
 
+// Each service states its own price, so a new one never inherits the Free label.
+const freeServices: Record<CloudEngine, boolean> = {
+  Lichess: true,
+  ChessDB: true,
+};
+
 function CloudEngineRow({
   service,
   preferred,
@@ -967,7 +1029,7 @@ function CloudEngineRow({
     <div className={cloud}>
       <div className={engine} id={label}>
         <strong>{name}</strong>
-        {service === "Lichess" && <small>Free</small>}
+        {freeServices[service] && <small>Free</small>}
         <p>
           When running, automatically sends each position to {service} for
           stored analysis.
@@ -1092,14 +1154,8 @@ export function EnginesPage({
                   }
                 }}
               >
-                {project && featured[project.engine] && (
-                  <img
-                    className={mark}
-                    src={featured[project.engine]}
-                    width="38"
-                    height="32"
-                    alt=""
-                  />
+                {project && (
+                  <ProjectMark engine={project.engine} name={project.name} />
                 )}
                 <div className={engine} title={path} id={`engine-${index}`}>
                   <strong>
@@ -1181,7 +1237,10 @@ export function EnginesPage({
                       aria-describedby={`engine-${index}`}
                       disabled={busy && reading !== path}
                       aria-disabled={busy}
-                      onClick={() => inspect(path, project?.name)}
+                      onClick={(event) => {
+                        event.currentTarget.focus();
+                        void inspect(path, project?.name);
+                      }}
                     >
                       <Settings aria-hidden="true" />
                     </button>
@@ -1229,14 +1288,20 @@ export function EnginesPage({
             </button>
           ))}
         </div>
-        {available.map((service) => (
-          <CloudEngineRow
-            key={service}
-            service={service}
-            preferred={preferred === service}
-            busy={typeof pending === "object" && pending.type === "SetDefault"}
-          />
-        ))}
+        {available.length > 0 && (
+          <div className={services}>
+            {available.map((service) => (
+              <CloudEngineRow
+                key={service}
+                service={service}
+                preferred={preferred === service}
+                busy={
+                  typeof pending === "object" && pending.type === "SetDefault"
+                }
+              />
+            ))}
+          </div>
+        )}
         <div className={notes}>
           <div>
             Remove takes a cloud engine out of the engine menu and stops its
@@ -1251,8 +1316,10 @@ export function EnginesPage({
             Remote engines
           </h2>
         </div>
-        <div className={cloud}>
-          <p>Paid remote analysis is not available yet.</p>
+        <div className={services}>
+          <div className={cloud}>
+            <p>Paid remote analysis is not available yet.</p>
+          </div>
         </div>
       </section>
       {active && dialog}
