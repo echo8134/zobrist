@@ -1,0 +1,50 @@
+/* A host without a height of its own gets the smallest height that shows every part. */
+.workspace {
+  container: analysis / inline-size;
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  /* No tile buttons stand over the top player row here. */
+  --board-top-room: 0px;
+}
+
+.tiles {
+  display: grid;
+  grid-template-rows: minmax(170px, 3fr) minmax(120px, 1fr);
+  grid-template-columns: minmax(0, 1fr) min(42%, var(--notation-area-width));
+  gap: var(--tile-gap);
+  min-height: 480px;
+  background: var(--tile-ground-color);
+}
+
+/* The notation, its tools and the comment ask the container `tile` for the rules of a tile. */
+.tile {
+  display: flex;
+  flex-direction: column;
+  container: tile / size;
+  overflow: hidden;
+  border-radius: var(--tile-corner-radius);
+  background: var(--background-color);
+}
+
+.boardTile {
+  grid-row: 1 / -1;
+}
+
+/* One column: the board as wide as the host allows, with controls that a finger can press. */
+@container analysis (max-width: 639px) {
+  .tiles {
+    --player-height: 36px;
+    --player-control-width: 40px;
+    --player-control-compact-width: 40px;
+    --tile-board-margin: 0 var(--tile-content-margin);
+    grid-template-rows: min(100cqw + 128px, 55svh + 144px) 320px 120px;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .boardTile {
+    grid-row: auto;
+  }
+}

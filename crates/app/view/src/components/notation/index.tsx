@@ -1,5 +1,5 @@
 import type { Component } from "../../component";
-import { hasDraft, NotationFace } from "./Notation";
+import { hasDraft, NotationFace } from "../../controls/Notation";
 
 export const notation = {
   name: "Notation",

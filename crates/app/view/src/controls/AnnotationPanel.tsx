@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef } from "react";
-import { type GameEdit, isSaveKey } from "../../component";
-import { symbols } from "../../controls/moveTools";
-import type { GamePicture } from "../../generated/GamePicture";
+import { type GameEdit, isSaveKey } from "../component";
+import type { GamePicture } from "../generated/GamePicture";
 import styles from "./AnnotationPanel.module.css";
+import { symbols } from "./moveTools";
 
 const { annotationPanel, commentField, symbolRow, symbolButton } = styles;
 
@@ -45,10 +45,17 @@ function SymbolRow<Symbol extends string>({
 
 type Props = {
   picture: GamePicture;
-  onAnnotate: (annotation: Annotation) => void;
+  /** Resolves to the picture of the answer, or to null when the game took no edit. */
+  onAnnotate: (annotation: Annotation) => Promise<GamePicture | null>;
+  /** Leaves out the symbols, for a host that takes only comments. */
+  commentOnly?: boolean;
 };
 
-export function AnnotationPanel({ picture, onAnnotate }: Props) {
+export function AnnotationPanel({
+  picture,
+  onAnnotate,
+  commentOnly = false,
+}: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const commentInField = useRef("");
   const sentText = useRef<string>(undefined);
@@ -67,10 +74,16 @@ export function AnnotationPanel({ picture, onAnnotate }: Props) {
     sentText.current = undefined;
   }, [picture]);
   const sendComment = (text: string) => {
-    if (text !== picture.comment) {
-      sentText.current = text;
-      onAnnotate({ type: "SetComment", text });
-    }
+    // A slow answer leaves time for a second blur or key. The same text goes out once.
+    if (text === picture.comment || text === sentText.current) return;
+    sentText.current = text;
+    const unsent = () => {
+      // Without an answer no picture has the text. It stays in the field for another try.
+      if (sentText.current === text) sentText.current = undefined;
+    };
+    void onAnnotate({ type: "SetComment", text }).then((answer) => {
+      if (!answer) unsent();
+    }, unsent);
   };
   const atStart = picture.place.length === 0;
 
@@ -91,18 +104,26 @@ export function AnnotationPanel({ picture, onAnnotate }: Props) {
           }
         }}
       />
-      <SymbolRow
-        symbols={symbols.move}
-        setSymbol={picture.moveSymbol}
-        disabled={atStart}
-        onSet={(symbol) => onAnnotate({ type: "SetMoveSymbol", symbol })}
-      />
-      <SymbolRow
-        symbols={symbols.position}
-        setSymbol={picture.positionSymbol}
-        disabled={atStart}
-        onSet={(symbol) => onAnnotate({ type: "SetPositionSymbol", symbol })}
-      />
+      {!commentOnly && (
+        <>
+          <SymbolRow
+            symbols={symbols.move}
+            setSymbol={picture.moveSymbol}
+            disabled={atStart}
+            onSet={(symbol) =>
+              void onAnnotate({ type: "SetMoveSymbol", symbol })
+            }
+          />
+          <SymbolRow
+            symbols={symbols.position}
+            setSymbol={picture.positionSymbol}
+            disabled={atStart}
+            onSet={(symbol) =>
+              void onAnnotate({ type: "SetPositionSymbol", symbol })
+            }
+          />
+        </>
+      )}
     </div>
   );
 }

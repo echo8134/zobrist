@@ -5,6 +5,7 @@ import type { GamePicture } from "../generated/GamePicture";
 import type { NotationMove } from "../generated/NotationMove";
 import { answersOnTheirWay, ask, finishRequests, prepareToClose } from "../ipc";
 import { boardSession } from "./boardSession";
+import { continuations, placeToAskFor } from "./moveNavigation";
 import { PositionPanel } from "./PositionPanel";
 import {
   activePair,
@@ -15,12 +16,10 @@ import {
   canGoBack,
   closeOrAsk,
   closeTab,
-  continuations,
   documentKey,
   focusOf,
   gameOf,
   openTab,
-  placeToAskFor,
   refusedSaveLine,
   reopenRecent,
   type Shown,
