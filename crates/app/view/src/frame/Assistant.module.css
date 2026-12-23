@@ -81,6 +81,17 @@
   cursor: default;
 }
 
+.recordedSteps summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.recordedSteps ol {
+  margin: var(--files-toolbar-gap) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .copied,
 .refusal {
   margin: 0;
@@ -94,7 +105,7 @@
   color: var(--refusal-color);
 }
 
-.feedback :is(textarea, input, button):focus-visible {
+.feedback :is(textarea, input, button, summary):focus-visible {
   outline: 2px solid var(--analysis-accent);
   outline-offset: 2px;
 }

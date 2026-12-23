@@ -3,10 +3,12 @@ import {
   type EffectCallback,
   isValidElement,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Assistant } from "./Assistant";
+import { FeedbackSteps, noSteps, type Recording } from "./FeedbackSteps";
 
 // Static rendering keeps no state, so the page finds its state and refs here on the next render.
 const kept = vi.hoisted(() => ({
@@ -58,19 +60,23 @@ type Control = {
 };
 
 let versionAnswer: Promise<{ version: string }>;
+let recording = noSteps;
+const setRecording = (next: SetStateAction<Recording>) => {
+  recording = typeof next === "function" ? next(recording) : next;
+};
 
 function show() {
   let message: Control = {};
-  let details: Control = {};
   let preview: Control = {};
-  let button: Control = {};
+  const inputs: Control[] = [];
+  const buttons: Control[] = [];
   const collect = (node: ReactNode) => {
     if (!isValidElement<Control>(node)) return;
     const { props } = node;
     if (node.type === "textarea" && props.readOnly) preview = props;
     else if (node.type === "textarea") message = props;
-    if (node.type === "input") details = props;
-    if (node.type === "button") button = props;
+    if (node.type === "input") inputs.push(props);
+    if (node.type === "button") buttons.push(props);
     for (const child of Children.toArray(props.children)) collect(child);
   };
   function Page() {
@@ -80,9 +86,15 @@ function show() {
   }
   kept.next = 0;
   kept.effects.length = 0;
-  const markup = renderToStaticMarkup(<Page />);
+  const markup = renderToStaticMarkup(
+    <FeedbackSteps value={{ recording, setRecording }}>
+      <Page />
+    </FeedbackSteps>,
+  );
+  const [details = {}, stepsChoice] = inputs;
+  const button = buttons.at(-1) ?? {};
   if (preview.ref) preview.ref.current = previewField;
-  return { markup, message, details, preview, button };
+  return { markup, message, details, stepsChoice, preview, button, buttons };
 }
 
 async function openPage(answer: Promise<{ version: string }>) {
@@ -97,6 +109,21 @@ const typeMessage = (value: string) =>
   show().message.onChange?.({ currentTarget: { value } });
 const includeDetails = (checked: boolean) =>
   show().details.onChange?.({ currentTarget: { checked } });
+const includeSteps = (checked: boolean) =>
+  show().stepsChoice?.onChange?.({ currentTarget: { checked } });
+const press = async (name: string) => {
+  const button = show().buttons.find(({ children }) => children === name);
+  if (!button?.onClick) throw new Error(`${name} is not available`);
+  await button.onClick();
+};
+const visit = (step: Recording["steps"][number]) =>
+  setRecording((current) => ({ ...current, steps: [...current.steps, step] }));
+const runEffects = () => {
+  show();
+  for (const effect of kept.effects) effect();
+};
+const listedSteps = () =>
+  [...show().markup.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1]);
 const pressCopy = () => {
   const { button } = show();
   if (button.disabled || !button.onClick)
@@ -119,6 +146,7 @@ const technicalDetails =
   "\n\nTechnical details\nApp: Zobrist desktop\nVersion: 1.2.3";
 
 beforeEach(async () => {
+  recording = noSteps;
   write.mockReset().mockResolvedValue(undefined);
   previewField.focus.mockReset();
   previewField.select.mockReset();
@@ -267,6 +295,138 @@ test("a clipboard answer that arrives after an edit is ignored", async () => {
     );
     const copying = pressCopyOf("The clock stops.");
     typeMessage("The clock stops at move 40.");
+    answer();
+    await copying;
+    expect(show().markup).not.toContain(success);
+    expect(alertText(show().markup)).toBeUndefined();
+    expect(previewField.focus).not.toHaveBeenCalled();
+    expect(previewField.select).not.toHaveBeenCalled();
+  }
+});
+
+test("recorded steps join the preview and the copy only after the stop and an explicit choice", async () => {
+  typeMessage("The clock stops.");
+  expect(show().stepsChoice).toBeUndefined();
+  await press("Record steps");
+  expect(recording).toEqual({ active: true, steps: [] });
+  visit("Opened Files");
+  visit("Opened a board");
+  expect(show().stepsChoice).toBeUndefined();
+  expect(show().preview.value).toBe("The clock stops.");
+
+  await press("Stop recording");
+  expect(recording).toEqual({
+    active: false,
+    steps: ["Opened Files", "Opened a board"],
+  });
+  expect(show().stepsChoice?.checked).toBe(false);
+  expect(show().preview.value).toBe("The clock stops.");
+
+  includeSteps(true);
+  expect(show().stepsChoice?.checked).toBe(true);
+  expect(show().preview.value).toBe(
+    "The clock stops.\n\nRecorded steps\n1. Opened Files\n2. Opened a board",
+  );
+  includeDetails(true);
+  const report =
+    "The clock stops.\n\nTechnical details\nApp: Zobrist desktop\nVersion: 1.2.3\n\nRecorded steps\n1. Opened Files\n2. Opened a board";
+  expect(show().preview.value).toBe(report);
+  expect(write).not.toHaveBeenCalled();
+  await pressCopy();
+  expect(await clipboardText()?.text()).toBe(report);
+  expect(show().markup).toContain(success);
+
+  includeSteps(false);
+  expect(show().markup).not.toContain(success);
+  expect(show().preview.value).toBe(`The clock stops.${technicalDetails}`);
+});
+
+test("the recorded steps can be read in order without a message, during the recording and after it", async () => {
+  expect(show().markup).not.toContain("<details");
+  await press("Record steps");
+  expect(show().markup).not.toContain("<details");
+  visit("Opened Settings");
+  visit("Opened Files");
+  visit("Opened Settings");
+  expect(show().markup).toContain("<summary>Recorded steps</summary>");
+  expect(listedSteps()).toEqual([
+    "1. Opened Settings",
+    "2. Opened Files",
+    "3. Opened Settings",
+  ]);
+  await press("Stop recording");
+  expect(listedSteps()).toEqual([
+    "1. Opened Settings",
+    "2. Opened Files",
+    "3. Opened Settings",
+  ]);
+  expect(show().preview.value).toBe("");
+  expect(show().button.disabled).toBe(true);
+  await press("Clear steps");
+  expect(show().markup).not.toContain("<details");
+});
+
+test("Clear steps also stops the recording, and a new recording starts empty", async () => {
+  await press("Record steps");
+  visit("Opened Files");
+  const toggle = show().buttons[0]?.ref;
+  if (!toggle) throw new Error("Missing recording control");
+  const focus = vi.fn(() => recording.active);
+  toggle.current = { focus };
+  await press("Clear steps");
+  expect(focus).toHaveBeenCalledOnce();
+  expect(focus).toHaveReturnedWith(false);
+  expect(recording).toEqual({ active: false, steps: [] });
+  expect(
+    show().buttons.some(({ children }) => children === "Clear steps"),
+  ).toBe(false);
+
+  await press("Record steps");
+  visit("Opened Settings");
+  await press("Stop recording");
+  await press("Record steps");
+  expect(recording).toEqual({ active: true, steps: [] });
+});
+
+test.each([
+  ["clearing", { active: false, steps: [] }],
+  ["starting again", { active: true, steps: [] }],
+])(
+  "%s in another Assistant tab takes the steps out of the draft and removes the last result",
+  async (_, next) => {
+    recording = { active: false, steps: ["Opened Settings"] };
+    includeSteps(true);
+    await pressCopyOf("The clock stops.");
+    expect(show().preview.value).toBe(
+      "The clock stops.\n\nRecorded steps\n1. Opened Settings",
+    );
+    expect(show().markup).toContain(success);
+
+    recording = next;
+    runEffects();
+    expect(show().markup).not.toContain(success);
+    expect(show().preview.value).toBe("The clock stops.");
+
+    recording = { active: false, steps: ["Opened Settings"] };
+    expect(show().stepsChoice?.checked).toBe(false);
+    expect(show().preview.value).toBe("The clock stops.");
+  },
+);
+
+test("a clipboard answer that arrives after the steps are cleared is ignored", async () => {
+  for (const fails of [false, true]) {
+    let answer = () => {};
+    write.mockReturnValueOnce(
+      new Promise<void>((resolve, reject) => {
+        answer = () =>
+          fails ? reject(new Error("Permission denied")) : resolve();
+      }),
+    );
+    recording = { active: false, steps: ["Opened Settings"] };
+    includeSteps(true);
+    const copying = pressCopyOf("The clock stops.");
+    recording = noSteps;
+    runEffects();
     answer();
     await copying;
     expect(show().markup).not.toContain(success);

@@ -46,16 +46,33 @@
   stroke-width: var(--entry-icon-stroke);
 }
 
+.entry[aria-description]::after {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background-color: var(--refusal-color);
+  content: "";
+}
+
 .collapsed {
   width: var(--collapsed-icon-bar-width);
   padding: var(--collapsed-icon-bar-padding);
 }
 
 .collapsed .entry {
+  position: relative;
   justify-content: center;
   width: var(--collapsed-entry-size);
   height: var(--collapsed-entry-size);
   padding: 0;
+}
+
+.collapsed .entry[aria-description]::after {
+  position: absolute;
+  top: 5px;
+  right: 5px;
 }
 
 .collapsed .name {
