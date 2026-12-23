@@ -13,6 +13,22 @@ export const title = (name: string, app: WebdriverIO.Browser = browser) =>
   app.$(
     `main:not([hidden]) button[aria-haspopup="menu"][aria-label="${name}"]`,
   );
+export const boardMenuTitles = (app: WebdriverIO.Browser = browser) =>
+  app
+    .$$('main:not([hidden]) > div:has(> output) button[aria-haspopup="menu"]')
+    .map(async (button) => {
+      const label = await button.getAttribute("aria-label");
+      return label?.endsWith(" options") ? label : button.getText();
+    });
+export const boardMenus = [
+  "Game",
+  "Edit",
+  "View",
+  "Layout",
+  "Engine options",
+  "Database options",
+  "Cloud options",
+];
 export const menu = (app: WebdriverIO.Browser = browser) =>
   app.$('main [role="menu"]');
 export const viewEntries = [
