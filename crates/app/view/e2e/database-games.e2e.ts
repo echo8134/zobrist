@@ -641,8 +641,7 @@ describe("games in a collection", () => {
     });
   });
 
-  it("inserts the previewed moves of a transposed game as one line and leaves the collection as it was", async function () {
-    this.timeout(60_000);
+  it("inserts the previewed moves of a transposed game as one line and leaves the collection as it was", async () => {
     const source = join(directory, "Lines.pgn");
     const study = join(directory, "Study.pgn");
     writeFileSync(
@@ -746,6 +745,7 @@ describe("games in a collection", () => {
       );
       await expect(notation().$("ol ol")).not.toExist();
       await notation().$("ol").$("button=g6").click();
+      await expectMove(app, "g6");
       await expect(current()).toHaveText("g6");
 
       await previewTransposition();
@@ -812,7 +812,7 @@ describe("games in a collection", () => {
       expect(await moves(mainLine)).toEqual(["Nf3", "Nf6", "g3", "g6", "Bg2"]);
       expect(readFileSync(browse)).toEqual(original);
     });
-  });
+  }).timeout(60_000);
 
   it("follows the board and distinguishes final positions, no matches and unreadable collections", async () => {
     await onCollection(async (app) => {
