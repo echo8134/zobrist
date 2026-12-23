@@ -145,7 +145,16 @@ export function Analyses({ api, editor, edit }: Props) {
         setReload((count) => count + 1);
       } else {
         edit(editor);
-        setError(message(error));
+        if (error instanceof ApiError && error.status >= 500) {
+          const reference = error.reference
+            ? ` Reference ${error.reference}.`
+            : "";
+          setError(
+            `We couldn't save your changes. Keep this tab open.${reference}`,
+          );
+        } else {
+          setError(message(error));
+        }
       }
     }
   }
