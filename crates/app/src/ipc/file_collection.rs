@@ -12,7 +12,7 @@ use tauri_plugin_dialog::DialogExt as _;
 use ts_rs::TS;
 use zobrist_store::{PgnHistory, pgn_states, prepare_pgn_restore, restore_pgn_state};
 
-use super::local_library::{LibraryAction, LibraryFolder};
+use super::local_library::{LibraryAction, LibraryFolder, conversion_folder};
 use super::{EngineAction, PgnFile, PgnFileAnswer, RefusalReason, Response, pgn_file};
 
 /// A request about a desktop collection or its file picker.
@@ -72,6 +72,9 @@ pub enum CollectionRequest {
         /// A copy for safekeeping belongs with backups.
         #[ts(optional)]
         backup: Option<bool>,
+        /// The PGN to convert. It names the suggested database and never its folder.
+        #[ts(optional)]
+        source: Option<PathBuf>,
     },
     /// Load the references the player has kept.
     GetFileCollection,
@@ -352,15 +355,14 @@ impl CollectionRequest {
             Self::CancelChessBaseImport { destination } => Ok(Response::CancelChessBaseImport {
                 running: games().cancel_chess_base_import(&destination),
             }),
-            Self::PickNewDatabasePath { backup } => Ok(Response::PickNewDatabasePath {
-                path: pick_database(
-                    window,
-                    Some(if backup == Some(true) {
-                        LibraryFolder::Backups
-                    } else {
-                        LibraryFolder::Databases
-                    }),
-                )?,
+            Self::PickNewDatabasePath { backup, source } => Ok(Response::PickNewDatabasePath {
+                path: match source {
+                    Some(source) => pick_conversion(window, &data_directory()?, &source)?,
+                    None if backup == Some(true) => {
+                        pick_database(window, Some(LibraryFolder::Backups))?
+                    }
+                    None => pick_database(window, Some(LibraryFolder::Databases))?,
+                },
             }),
             Self::GetFileCollection => Ok(Response::GetFileCollection {
                 collection: FileCollection::load(&data_directory()?, false),
@@ -563,15 +565,36 @@ fn open_listed(directory: io::Result<PathBuf>, path: PathBuf) -> io::Result<PgnF
     Ok(answer)
 }
 
+fn database_dialog(window: &Window) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .add_filter("zobrist databases", &["zobrist"])
+}
+
+fn database_name(source: &Path) -> String {
+    let name = source.file_stem().unwrap_or("Collection".as_ref());
+    format!("{}.zobrist", name.to_string_lossy())
+}
+
+fn pick_conversion(
+    window: &Window,
+    directory: &Path,
+    source: &Path,
+) -> io::Result<Option<PathBuf>> {
+    let mut dialog = database_dialog(window).set_file_name(database_name(source));
+    if let Some(folder) = conversion_folder(window, directory)? {
+        dialog = dialog.set_directory(folder);
+    }
+    picker_path(dialog.blocking_save_file())
+}
+
 fn pick_database(
     window: &Window,
     destination: Option<LibraryFolder>,
 ) -> io::Result<Option<PathBuf>> {
-    let dialog = window
-        .dialog()
-        .file()
-        .set_parent(window)
-        .add_filter("zobrist databases", &["zobrist"]);
+    let dialog = database_dialog(window);
     picker_path(match destination {
         Some(folder) => save_dialog(
             dialog.set_file_name("Collection.zobrist"),
@@ -1003,6 +1026,37 @@ mod tests {
         }
         assert!(is_database_source(Path::new("league.pgn")));
         assert!(!is_database_source(Path::new("events.json.zst")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_converted_pgn_suggests_a_database_with_its_own_name() -> io::Result<()> {
+        for (source, name) in [
+            ("Lines/Example-Lines.pgn", "Example-Lines.zobrist"),
+            ("Season 2024.Round 1.PGN", "Season 2024.Round 1.zobrist"),
+            ("Eröffnungen.pgn", "Eröffnungen.zobrist"),
+        ] {
+            assert_eq!(database_name(&env::temp_dir().join(source)), name);
+        }
+        let path = env::temp_dir().join("Example-Lines.pgn");
+        assert!(matches!(
+            serde_json::from_value(json!({"type":"PickNewDatabasePath","source":path}))?,
+            CollectionRequest::PickNewDatabasePath { backup: None, source: Some(source) } if source == path
+        ));
+        assert!(matches!(
+            serde_json::from_value(json!({"type":"PickNewDatabasePath"}))?,
+            CollectionRequest::PickNewDatabasePath {
+                backup: None,
+                source: None
+            }
+        ));
+        assert!(matches!(
+            serde_json::from_value(json!({"type":"PickNewDatabasePath","backup":true}))?,
+            CollectionRequest::PickNewDatabasePath {
+                backup: Some(true),
+                source: None
+            }
+        ));
         Ok(())
     }
 
