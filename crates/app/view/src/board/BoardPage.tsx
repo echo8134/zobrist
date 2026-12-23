@@ -2,13 +2,11 @@ import {
   ArrowLeft,
   ArrowUpDown,
   BookOpen,
-  GitFork,
   type LucideIcon,
 } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -17,34 +15,33 @@ import {
 import {
   type AnalysisControl,
   type App,
-  acceptsBoardShortcut,
   type Component,
   type DatabaseControls,
   isSaveKey,
   PublishAnalysis,
 } from "../component";
-import { opensGameInBackground } from "../controls/GameRows";
 import { IconButton } from "../controls/IconButton";
-import { Menu, type MenuEntries } from "../controls/Menu";
+import type { MenuEntries } from "../controls/Menu";
 import type { EditableTag } from "../generated/EditableTag";
 import type { MoveSquares } from "../generated/MoveSquares";
 import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
 import { BoardAppearanceDialog } from "./BoardSettings";
+import { takesKeys, useLeaveField } from "./fields";
+import { GameBoard } from "./GameBoard";
 import { GameDataForm } from "./GameDataForm";
 import { MiniSelection } from "./MiniSelection";
+import { placeToAskFor } from "./moveNavigation";
 import { NotationTools } from "./NotationTools";
-import { GameNavigation, MoveNavigation, PlayerBoard } from "./PlayerBoard";
+import { GameNavigation } from "./PlayerBoard";
 import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
 import {
   browseGames,
   type Change,
-  continuations,
   gameOf,
   type Move,
-  placeToAskFor,
   type RecentGame,
   refusedSaveLine,
   type SaveTool,
@@ -60,86 +57,11 @@ const {
   tiled,
   boardPart,
   boardColumn,
-  choices,
   notationArea,
   setupArea,
   refusedSave,
   openingProblem,
 } = styles;
-
-function ContinuationPicker({
-  moves,
-  focused,
-  onChoose,
-}: {
-  moves: ReturnType<typeof continuations>;
-  focused: boolean;
-  onChoose: (place: number[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const picker = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!focused) return;
-    if (open) {
-      picker.current
-        ?.querySelector<HTMLButtonElement>('[role="menuitem"]')
-        ?.focus();
-      return;
-    }
-    const show = (event: KeyboardEvent) => {
-      if (
-        event.key !== "ArrowDown" ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        !acceptsBoardShortcut(event) ||
-        !picker.current?.getClientRects().length
-      )
-        return;
-      event.preventDefault();
-      setOpen(true);
-    };
-    document.addEventListener("keydown", show);
-    return () => document.removeEventListener("keydown", show);
-  }, [focused, open]);
-  return (
-    <div className={choices} ref={picker}>
-      <button
-        type="button"
-        title="Choose continuation (↓)"
-        aria-label="Choose continuation"
-        aria-keyshortcuts="ArrowDown"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <GitFork aria-hidden="true" />
-      </button>
-      {open && (
-        <Menu
-          name="Continuations"
-          placement={{ titles: picker }}
-          entries={moves.map((move) => {
-            const matches = moves.filter((other) => other.text === move.text);
-            const suffix =
-              matches.length > 1 ? ` (${matches.indexOf(move) + 1})` : "";
-            return {
-              name: `${move.number}${move.side === "white" ? "." : "..."} ${move.text}${suffix}`,
-              disabled: false,
-              run: () => onChoose(move.place),
-            };
-          })}
-          onClose={(reason) => {
-            if (reason === "dismiss")
-              picker.current?.querySelector("button")?.focus();
-            setOpen(false);
-          }}
-        />
-      )}
-    </div>
-  );
-}
 
 /** What the board page needs from the frame. */
 export type Boards = {
@@ -364,23 +286,6 @@ export function BoardPage({
       {browseError || tab.openingProblem}
     </p>
   );
-  function player(side: Tab["bottomSide"]) {
-    const color = side === "white" ? "White" : "Black";
-    const tag = (name: string) =>
-      picture.tags.find((item) => item.name === name)?.value;
-    return {
-      name: tag(color),
-      title: tag(`${color}Title`),
-      federation: tag(`${color}Fed`),
-      elo: tag(`${color}Elo`),
-      clock: [picture.clock, picture.previousClock].find(
-        (reading) => reading?.side === side,
-      )?.time,
-      elapsed: [picture.elapsed, picture.previousElapsed].find(
-        (reading) => reading?.side === side,
-      )?.time,
-    };
-  }
   const squares = (
     <Board
       key={panel?.type === "setup" ? "setup" : "game"}
@@ -406,45 +311,21 @@ export function BoardPage({
       repertoire={tab.repertoireHints && !panel ? repertoireMoves : undefined}
     />
   );
-  const replies = picture.hasNextMove ? continuations(picture) : [];
   // Setup and paste temporarily cover the tiles. Keep running tasks mounted underneath.
   const tileContents: TileContents = Object.fromEntries([
     [
       "Board",
       {
         content: panel === undefined && (
-          <PlayerBoard
+          <GameBoard
+            picture={picture}
             bottomSide={tab.bottomSide}
-            turn={picture.turn}
-            players={{ white: player("white"), black: player("black") }}
-            hasMoves={picture.place.length > 0 || picture.hasNextMove}
-            navigation={
-              <MoveNavigation
-                flip={tools.turn}
-                step={({ key }) => ({
-                  disabled:
-                    key === "Home" || key === "ArrowLeft"
-                      ? picture.place.length === 0
-                      : !picture.hasNextMove,
-                  go: () => {
-                    const place = placeToAskFor(key, picture);
-                    if (place) void game.edit({ type: "GoTo", place });
-                  },
-                })}
-              >
-                {replies.length > 1 && (
-                  <ContinuationPicker
-                    key={`${picture.revision}:${picture.place.join()}`}
-                    moves={replies}
-                    focused={focused}
-                    onChoose={(place) => game.edit({ type: "GoTo", place })}
-                  />
-                )}
-              </MoveNavigation>
-            }
+            flip={tools.turn}
+            focused={focused}
+            goTo={(place) => game.edit({ type: "GoTo", place })}
           >
             {squares}
-          </PlayerBoard>
+          </GameBoard>
         ),
         controls: [],
       },
@@ -521,14 +402,7 @@ export function BoardPage({
         tiles.restore();
         return;
       }
-      if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        (target instanceof HTMLElement && target.isContentEditable)
-      ) {
-        return;
-      }
+      if (takesKeys(target)) return;
       const tool = toolForKey(event);
       const place = placeToAskFor(event.key, picture);
       if (tool !== undefined) {
@@ -554,29 +428,7 @@ export function BoardPage({
     tiles.restore,
   ]);
 
-  // The board keeps focus on a mouse press. A button can also receive a click without a
-  // mouse press. In both cases the field must send its text before the action.
-  useEffect(() => {
-    if (!focused) return;
-    const leaveField = (event: MouseEvent) => {
-      if (opensGameInBackground(event)) return;
-      const focused = document.activeElement;
-      if (
-        (focused instanceof HTMLInputElement ||
-          focused instanceof HTMLTextAreaElement ||
-          focused instanceof HTMLSelectElement) &&
-        focused !== event.target
-      ) {
-        focused.blur();
-      }
-    };
-    document.addEventListener("mousedown", leaveField, true);
-    document.addEventListener("click", leaveField, true);
-    return () => {
-      document.removeEventListener("mousedown", leaveField, true);
-      document.removeEventListener("click", leaveField, true);
-    };
-  }, [focused]);
+  useLeaveField(focused);
 
   return (
     <PublishAnalysis value={publish}>

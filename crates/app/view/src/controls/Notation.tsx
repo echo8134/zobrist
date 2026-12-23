@@ -15,12 +15,12 @@ import {
   FaceIdentity,
   type Game,
   isSaveKey,
-} from "../../component";
-import controls from "../../controls/CollectionPage.module.css";
-import { Menu, type MenuAction, type MenuPoint } from "../../controls/Menu";
-import { symbols, variationTools } from "../../controls/moveTools";
-import type { MoveAction } from "../../generated/MoveAction";
-import type { NotationMove } from "../../generated/NotationMove";
+} from "../component";
+import type { MoveAction } from "../generated/MoveAction";
+import type { NotationMove } from "../generated/NotationMove";
+import controls from "./CollectionPage.module.css";
+import { Menu, type MenuAction, type MenuPoint } from "./Menu";
+import { symbols, variationTools } from "./moveTools";
 import styles from "./Notation.module.css";
 import {
   annotationShortcut,
@@ -133,15 +133,23 @@ function symbolEntries<Sign extends string>(
   }));
 }
 
+type EditedGame = Pick<Game, "picture" | "edit">;
+
 /** The recorded evaluation of the current move, then the moves of the game. */
 export function NotationFace({
   newGameActions,
   game,
   focused,
+  variationMenuOnly = false,
 }: {
-  game: Game;
+  game: EditedGame;
   newGameActions?: ReactNode;
   focused: boolean;
+  /**
+   * For a host that takes only walks and the variation tools. The moves still select and
+   * fold. Comments, symbols, times and training are left out with their shortcuts.
+   */
+  variationMenuOnly?: boolean;
 }) {
   const { picture } = game;
   const closeTile = use(CloseTile);
@@ -188,7 +196,7 @@ export function NotationFace({
   const draft = editor?.draft ?? null;
   const saving = editor?.saving;
   const error = editor?.error;
-  const training = view.training && !draft;
+  const training = view.training && !draft && !variationMenuOnly;
   const visible = training
     ? trainingLine(picture.notation, picture.place, revealed)
     : picture.notation;
@@ -353,7 +361,7 @@ export function NotationFace({
   const timeMove =
     timePicture === picture && currentMove(picture.notation, place);
   useLayoutEffect(() => {
-    if (!focused || draft || training || !place) return;
+    if (!focused || draft || training || variationMenuOnly || !place) return;
     const annotate = (event: KeyboardEvent) => {
       const key = annotationShortcut(event);
       if (!key || !acceptsBoardShortcut(event)) return;
@@ -381,7 +389,16 @@ export function NotationFace({
     };
     document.addEventListener("keydown", annotate);
     return () => document.removeEventListener("keydown", annotate);
-  }, [focused, draft, training, place, picture, game, startComment]);
+  }, [
+    focused,
+    draft,
+    training,
+    variationMenuOnly,
+    place,
+    picture,
+    game,
+    startComment,
+  ]);
   useLayoutEffect(() => {
     const pane = scroller.current;
     if (!pane || draft) return;
@@ -479,8 +496,13 @@ export function NotationFace({
   const comments: CommentEditor = {
     draft: staleDraft ? null : draft,
     field,
-    onComment: draft || training ? undefined : startComment,
+    onComment:
+      draft || training || variationMenuOnly ? undefined : startComment,
   };
+  const branching = picture.notation.some((move) => move.variations.length > 0);
+  const hasDisplayTools = variationMenuOnly
+    ? branching
+    : picture.notation.length > 0 || training;
   return (
     <>
       {draft ? (
@@ -533,7 +555,9 @@ export function NotationFace({
           picture.startComments.length === 0 &&
           (newGameActions || (
             <p className={empty}>
-              Play a move or paste a PGN from the Edit menu.
+              {variationMenuOnly
+                ? "Play a move on the board."
+                : "Play a move or paste a PGN from the Edit menu."}
             </p>
           ))}
         {training && !visible.length && (
@@ -579,21 +603,23 @@ export function NotationFace({
           <span className={result}>{scores[picture.result]}</span>
         )}
       </div>
-      {!draft && (picture.notation.length > 0 || training) && (
+      {!draft && hasDisplayTools && (
         <fieldset className={displayTools} aria-label="Notation display">
-          <button
-            type="button"
-            aria-pressed={training}
-            title={
-              training
-                ? "Exit training"
-                : "Hide the continuation, annotations and game result"
-            }
-            onClick={toggleTraining}
-          >
-            <EyeOff aria-hidden="true" />
-            Training
-          </button>
+          {!variationMenuOnly && (
+            <button
+              type="button"
+              aria-pressed={training}
+              title={
+                training
+                  ? "Exit training"
+                  : "Hide the continuation, annotations and game result"
+              }
+              onClick={toggleTraining}
+            >
+              <EyeOff aria-hidden="true" />
+              Training
+            </button>
+          )}
           {training ? (
             <button
               type="button"
@@ -609,7 +635,7 @@ export function NotationFace({
                 : "End of line"}
             </button>
           ) : (
-            picture.notation.some((move) => move.variations.length > 0) && (
+            branching && (
               <button
                 type="button"
                 aria-expanded={!view.folded}
@@ -625,7 +651,7 @@ export function NotationFace({
               </button>
             )
           )}
-          {!training && place && (
+          {!training && !variationMenuOnly && place && (
             <button
               type="button"
               aria-label="Edit move times"
@@ -668,6 +694,9 @@ export function NotationFace({
                     run: toggleTraining,
                   },
                 ]
+              : []),
+            ...(training || variationMenuOnly
+              ? []
               : [
                   { separator: "symbols" },
                   {
@@ -732,7 +761,7 @@ function MoveTimeDialog({
   move,
   close,
 }: {
-  game: Game;
+  game: EditedGame;
   move: NotationMove;
   close: (answer?: Game["picture"]) => void;
 }) {

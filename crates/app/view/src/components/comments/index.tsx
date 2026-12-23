@@ -1,5 +1,5 @@
 import type { Component } from "../../component";
-import { AnnotationPanel } from "./AnnotationPanel";
+import { AnnotationPanel } from "../../controls/AnnotationPanel";
 
 export const comments = {
   name: "Comments",

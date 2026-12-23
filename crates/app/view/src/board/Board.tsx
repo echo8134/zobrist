@@ -117,7 +117,9 @@ type Props = {
   focused: boolean;
   inert: boolean;
   onFlip: () => void;
-  onAppearance: () => void;
+  onAppearance?: () => void;
+  /** Offers the menu of the board also where no tile holds the board. */
+  menuWithoutTile?: boolean;
   onMove: (move: Move) => void;
   setup?:
     | {
@@ -163,11 +165,13 @@ export function Board({
   inert,
   onFlip,
   onAppearance,
+  menuWithoutTile = false,
   onMove,
   onShapes,
   setup,
 }: Props) {
   const closeTile = use(CloseTile);
+  const offersMenu = menuWithoutTile || closeTile !== undefined;
   const [menu, setMenu] = useState<{
     point: MenuPoint;
     picture: GamePicture;
@@ -446,7 +450,7 @@ export function Board({
         onMouseDownCapture={(event) => {
           preparePress(event);
           drawing.current =
-            closeTile && event.button === 2
+            offersMenu && event.button === 2
               ? {
                   requested: false,
                   selected: groundApi.current?.state.selected,
@@ -454,7 +458,7 @@ export function Board({
               : undefined;
         }}
         onContextMenu={(event) => {
-          if (!closeTile || event.button !== 2) return;
+          if (!offersMenu || event.button !== 2) return;
           event.preventDefault();
           event.stopPropagation();
           // On some platforms the menu is requested before we know whether this is a drag.
@@ -476,7 +480,7 @@ export function Board({
           drawing.current = undefined;
         }}
         onMouseUpCapture={(event) => {
-          if (!closeTile || event.button !== 2) return;
+          if (!offersMenu || event.button !== 2) return;
           const gesture = drawing.current;
           if (!gesture || gesture === "drawn") return;
           const { requested, selected } = gesture;
@@ -498,13 +502,21 @@ export function Board({
         }}
       />
       {hint}
-      {menu && closeTile && !setup && menu.picture === picture && (
+      {menu && offersMenu && !setup && menu.picture === picture && (
         <Menu
           name="Board tools"
           placement={{ point: menu.point }}
           entries={[
             { name: "Flip board", disabled: false, run: onFlip },
-            { name: "Board appearance…", disabled: false, run: onAppearance },
+            ...(onAppearance
+              ? [
+                  {
+                    name: "Board appearance…",
+                    disabled: false,
+                    run: onAppearance,
+                  },
+                ]
+              : []),
             ...(picture.squares.length || picture.arrows.length
               ? [
                   {
@@ -514,8 +526,12 @@ export function Board({
                   },
                 ]
               : []),
-            { separator: "tile" },
-            { name: "Close tile", disabled: false, run: closeTile },
+            ...(closeTile
+              ? [
+                  { separator: "tile" },
+                  { name: "Close tile", disabled: false, run: closeTile },
+                ]
+              : []),
           ]}
           onClose={() => setMenu(null)}
         />

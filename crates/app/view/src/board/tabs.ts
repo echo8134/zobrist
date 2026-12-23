@@ -11,7 +11,6 @@ import type { EditableTag } from "../generated/EditableTag";
 import type { GameFile } from "../generated/GameFile";
 import type { GameFileRefusal } from "../generated/GameFileRefusal";
 import type { GamePicture } from "../generated/GamePicture";
-import type { NotationMove } from "../generated/NotationMove";
 import type { Promotion } from "../generated/Promotion";
 import type { Request } from "../generated/Request";
 import type { Response } from "../generated/Response";
@@ -1129,66 +1128,6 @@ export function toolForKey({
     return shiftKey ? "Redo" : "Undo";
   }
   return letter === "y" && !shiftKey ? "Redo" : undefined;
-}
-
-// A reply can have its own alternative at the same ply. Rust gives each
-// of these lines a distinct place, regardless of the parentheses in the PGN.
-function alternativeLines(move: NotationMove): NotationMove[][] {
-  return move.variations.flatMap((line) => {
-    const first = line[0];
-    return first ? [line, ...alternativeLines(first)] : [];
-  });
-}
-
-function lineAtPlace({
-  place,
-  notation,
-}: Pick<GamePicture, "place" | "notation">) {
-  let line = notation;
-  let next = 0;
-  for (const choice of place) {
-    const move = line[next];
-    if (!move) return;
-    if (choice === 0) {
-      next++;
-    } else {
-      const branch = alternativeLines(move).find(
-        (candidate) => candidate[0]?.place.at(-1) === choice,
-      );
-      if (!branch) return;
-      line = branch;
-      next = 1;
-    }
-  }
-  return { line, next };
-}
-
-export function continuations(
-  picture: Pick<GamePicture, "place" | "notation">,
-) {
-  const position = lineAtPlace(picture);
-  const move = position?.line[position.next];
-  return move
-    ? [move, ...alternativeLines(move).flatMap((branch) => branch.slice(0, 1))]
-    : [];
-}
-
-export function placeToAskFor(
-  key: string,
-  { place, notation }: Pick<GamePicture, "place" | "notation">,
-): number[] | undefined {
-  switch (key) {
-    case "ArrowLeft":
-      return place.slice(0, -1);
-    case "ArrowRight":
-      return [...place, 0];
-    case "Home":
-      return [];
-    case "End":
-      return lineAtPlace({ place, notation })?.line.at(-1)?.place ?? place;
-    default:
-      return undefined;
-  }
 }
 
 /**

@@ -1,9 +1,10 @@
-import { type EffectCallback, useLayoutEffect, useRef } from "react";
+import { type EffectCallback, useLayoutEffect, useRef, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { BoardIdentity, FaceIdentity, type Game } from "../../component";
-import type { GamePicture } from "../../generated/GamePicture";
-import type { NotationMove } from "../../generated/NotationMove";
+import { BoardIdentity, FaceIdentity, type Game } from "../component";
+import type { GamePicture } from "../generated/GamePicture";
+import type { NotationMove } from "../generated/NotationMove";
+import { Menu } from "./Menu";
 import { changeEditor, hasDraft, NotationFace } from "./Notation";
 import {
   annotationShortcut,
@@ -19,8 +20,11 @@ vi.mock("react", async (original) => {
     ...react,
     useRef: vi.fn(react.useRef),
     useLayoutEffect: vi.fn(react.useLayoutEffect),
+    useState: vi.fn(react.useState),
   };
 });
+// The menu is a portal, which the server renderer refuses. The tests read what it was given.
+vi.mock("./Menu", () => ({ Menu: vi.fn(() => null) }));
 
 function move(
   text: string,
@@ -365,4 +369,157 @@ test("expanding one branch keeps its nested alternatives folded until selected",
     expanded: { ...expanded, revision: 10 },
   });
   expect(render(face, [0])).not.toContain(">c5!!</button>");
+});
+
+function quiet(
+  text: string,
+  place: number[],
+  variations: NotationMove[][] = [],
+): NotationMove {
+  return {
+    ...move(text, place, variations),
+    commentsBefore: [],
+    commentsAfter: [],
+    symbols: [],
+  };
+}
+
+// 1. e4 e5 2. Nf3 Nc6 (2... Nf6 {Petrov})
+const petrov: NotationMove = {
+  ...quiet("Nf6", [0, 0, 0, 1]),
+  commentsAfter: ["Petrov"],
+  hasNextMove: false,
+};
+const knights = [
+  quiet("e4", [0]),
+  quiet("e5", [0, 0]),
+  quiet("Nf3", [0, 0, 0]),
+  quiet("Nc6", [0, 0, 0, 0], [[petrov]]),
+];
+
+function renderVariationMenuOnly(
+  notation: NotationMove[],
+  place: number[],
+  face = {},
+) {
+  const edit = vi.fn(async () => null);
+  const picture = {
+    notation,
+    revision: 7,
+    editRevision: 11,
+    place,
+    tags: [],
+    startComments: [],
+    result: "unknown",
+    turn: "white",
+    hasNextMove: false,
+  } as unknown as GamePicture;
+  const markup = renderToStaticMarkup(
+    <FaceIdentity value={face}>
+      <NotationFace game={{ picture, edit }} focused variationMenuOnly />
+    </FaceIdentity>,
+  );
+  return { markup, edit };
+}
+
+test("a host with only walks and variation tools shows both lines and folds them, without the editing controls", () => {
+  const { markup, edit } = renderVariationMenuOnly(knights, [0, 0, 0, 1]);
+  expect(markup.replace(/<[^>]+>/g, "")).toContain(
+    "1.e4e52.Nf3Nc6(2...Nf6Petrov)",
+  );
+  expect(markup).toContain('aria-current="true">Nf6</button>');
+  expect(markup).toMatch(
+    /<span [^>]*role="note" data-note="0,0,0,1:after:0">Petrov<\/span>/,
+  );
+  expect(markup).toContain("Collapse variations outside the current line");
+  expect(markup).not.toMatch(
+    /Double-click|data-editable|Edit move times|Training/,
+  );
+  expect(edit).not.toHaveBeenCalled();
+
+  const folded = {};
+  notationViews.set(folded, { training: false, folded: true });
+  const mainLine = renderVariationMenuOnly(knights, [0, 0, 0], folded).markup;
+  expect(mainLine).toContain("Show variations, 1 hidden at 2... Nc6");
+  expect(mainLine).not.toContain(">Nf6</button>");
+  expect(
+    renderVariationMenuOnly(knights, [0, 0, 0, 1], folded).markup,
+  ).toContain('aria-current="true">Nf6</button>');
+
+  const trained = {};
+  notationViews.set(trained, { training: true, folded: false });
+  const untrained = renderVariationMenuOnly(knights, [0, 0, 0], trained).markup;
+  expect(untrained).toContain(">Nf6</button>");
+  expect(untrained).toContain("Petrov");
+  expect(untrained).not.toContain("Reveal next");
+
+  expect(
+    renderVariationMenuOnly(knights.slice(0, 3), [0, 0, 0]).markup,
+  ).not.toContain("Notation display");
+  const unplayed = renderVariationMenuOnly([], []).markup;
+  expect(unplayed).toContain(">Play a move on the board.</p>");
+  expect(render({}, [], [], {}, { startComments: [] })).toContain(
+    ">Play a move or paste a PGN from the Edit menu.</p>",
+  );
+});
+
+test("the move menu of such a host holds only the three variation tools and sends each as an edit of that move", async () => {
+  const { useState: realState } =
+    await vi.importActual<typeof import("react")>("react");
+  const menu = {
+    move: petrov,
+    point: { x: 0, y: 0 },
+    button: { focus: vi.fn() },
+    revision: 7,
+    editRevision: 11,
+    submenu: null,
+  };
+  const openMenu = () => {
+    let states = 0;
+    // The open menu is the third state of the face. A right-click on the move sets it.
+    vi.mocked(useState).mockImplementation((...initial: unknown[]) => {
+      states += 1;
+      return states === 3 ? [menu, vi.fn()] : realState(initial[0]);
+    });
+  };
+  const entries = () => vi.mocked(Menu).mock.lastCall?.[0].entries ?? [];
+  const names = () =>
+    entries().map((entry) => ("name" in entry ? entry.name : entry));
+  try {
+    openMenu();
+    render({}, [0, 0, 0, 1], knights, {}, { revision: 7 });
+    expect(names()).toEqual([
+      "Promote variation",
+      "Delete variation",
+      "Delete the rest",
+      { separator: "symbols" },
+      "Move symbol",
+      "Position symbol",
+      { separator: "comment" },
+      "Comment before",
+      "Edit comment after",
+    ]);
+
+    openMenu();
+    const { edit } = renderVariationMenuOnly(knights, [0, 0, 0, 1]);
+    expect(entries()).toEqual([
+      expect.objectContaining({ name: "Promote variation", disabled: false }),
+      expect.objectContaining({ name: "Delete variation", disabled: false }),
+      expect.objectContaining({ name: "Delete the rest", disabled: true }),
+    ]);
+    for (const entry of entries()) if ("run" in entry) entry.run();
+    const request = {
+      type: "EditMove",
+      revision: 7,
+      editRevision: 11,
+      place: [0, 0, 0, 1],
+    };
+    expect(edit.mock.calls).toEqual([
+      [{ ...request, action: { type: "PromoteVariation" } }],
+      [{ ...request, action: { type: "DeleteVariation" } }],
+      [{ ...request, action: { type: "DeleteRest" } }],
+    ]);
+  } finally {
+    vi.resetAllMocks();
+  }
 });

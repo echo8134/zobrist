@@ -1,4 +1,4 @@
-import type { NotationMove } from "../../generated/NotationMove";
+import type { NotationMove } from "../generated/NotationMove";
 
 export type NotationView = {
   training: boolean;
