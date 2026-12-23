@@ -11,6 +11,7 @@ import { type App, FaceIdentity, type Game } from "../../component";
 import {
   CloudCatalog,
   CloudCredit,
+  CloudInfo,
   isPlanned,
 } from "../../controls/CloudCatalog";
 import continuations from "../../controls/ContinuationTable.module.css";
@@ -150,6 +151,7 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
     <section className={panel} aria-label="Zobrist Cloud database">
       <div className={heading}>
         <strong className={title}>{collection?.name ?? "Zobrist Cloud"}</strong>
+        {collection && <CloudInfo collection={collection} />}
         <div className={tabs}>
           {collection && (
             <>
@@ -235,7 +237,11 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
       ) : collection ? (
         <>
           <div className={credit}>
-            <CloudCredit collection={collection} onOpenLink={openLink} />
+            <CloudCredit
+              collection={collection}
+              compact
+              onOpenLink={openLink}
+            />
           </div>
           <div className={results}>
             <CloudResults

@@ -324,9 +324,12 @@ test("the panel shows the granted catalog, then the credit beside the results, a
   expect(results).toContain("Searching Zobrist Cloud…");
   expect(results).toContain('aria-label="Back to collections"');
   expect(results).toContain("Alpha Games");
+  expect(results).toContain('aria-label="About this collection"');
+  expect(results).toContain('popover="auto">By Ada</p>');
   const props = cloudCredit.mock.lastCall?.[0];
   expect(props).toEqual({
     collection: alpha,
+    compact: true,
     onOpenLink: expect.any(Function),
   });
   ask.mockResolvedValueOnce({ type: "OpenCloudCredit", opened: true });

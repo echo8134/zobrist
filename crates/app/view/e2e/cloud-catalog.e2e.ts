@@ -8,6 +8,7 @@ import { expect } from "@wdio/globals";
 import { cleanupWdioSession, startWdioSession } from "@wdio/tauri-service";
 import { expectMove, play, showBoardTile } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
+import { nativeKey } from "./native-key";
 import { tile } from "./tiles";
 
 const code = "synthetic-preview-code-0123456789abcdef";
@@ -200,6 +201,31 @@ describe("the Cloud panel of a board", () => {
           await expect(
             panel(app).$('button[aria-label="Play Nc6"]'),
           ).toBeDisplayed();
+          const about = panel(app).$(
+            'button[aria-label="About this collection"]',
+          );
+          const description = panel(app).$("p[popover]");
+          await about.click();
+          await expect(description).toBeDisplayed();
+          await expect(description).toHaveText("Synthetic");
+          await app.keys("Escape");
+          await expect(description).not.toBeDisplayed();
+          await expect(about).toBeFocused();
+          await app
+            .$('main:not([hidden]) button[aria-label^="Maximize Database"]')
+            .click();
+          await about.click();
+          await app.keys("Escape");
+          await expect(description).not.toBeDisplayed();
+          await expect(about).toBeFocused();
+          nativeKey("enter");
+          await expect(description).toBeDisplayed();
+          await app.keys("Escape");
+          await expect(description).not.toBeDisplayed();
+          await app
+            .$('main:not([hidden]) button[aria-label^="Restore Database"]')
+            .click();
+          await expectMove(app, "Nf3");
           await expectPositions([afterNf3]);
           await panel(app).$('button[aria-label="Games"]').click();
           await expect(

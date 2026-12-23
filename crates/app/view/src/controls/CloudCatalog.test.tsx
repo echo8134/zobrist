@@ -5,6 +5,7 @@ import {
   CloudButton,
   CloudCatalog,
   CloudCredit,
+  CloudInfo,
   isPlanned,
 } from "./CloudCatalog";
 
@@ -171,6 +172,54 @@ test("another collection shows its description as plain text or nothing", () => 
       <CloudCredit collection={{ id: "club", name: "Zobrist Complete" }} />,
     ),
   ).toBe("");
+});
+
+test("the compact credit keeps the source, author, license and changes and repeats no description", () => {
+  const link = 'target="_blank" rel="noopener noreferrer"';
+  const beside = renderToStaticMarkup(
+    <CloudCredit collection={archive} compact />,
+  );
+  expect(beside.replace(/^<p class="[^"]*">/, "")).toBe(
+    `Games from <a href="https://lumbrasgigabase.com/" ${link}>Lumbra’s Gigabase</a> by Michael Jansen, <a href="https://creativecommons.org/licenses/by-nc/4.0/" ${link}>CC BY-NC 4.0</a>. Filtered, converted and tagged.</p>`,
+  );
+  expect(renderToStaticMarkup(<CloudCredit collection={club} compact />)).toBe(
+    "",
+  );
+
+  const onOpenLink = vi.fn();
+  const event = { preventDefault: vi.fn() };
+  const [source, license] = elements(
+    CloudCredit({ collection: archive, compact: true, onOpenLink }),
+    "a",
+  );
+  source?.props.onClick?.(event);
+  license?.props.onClick?.(event);
+  expect(onOpenLink.mock.calls).toEqual([["source"], ["license"]]);
+  expect(event.preventDefault).toHaveBeenCalledTimes(2);
+});
+
+test("the information button opens the scope of its collection as plain text", () => {
+  const scope =
+    "Search the games in this collection from the current position.";
+  for (const [collection, text] of [
+    [
+      archive,
+      "Search all playable games in this collection from the current position.",
+    ],
+    [club, "Games from &lt;b&gt;club&lt;/b&gt; players."],
+    [plain, scope],
+    [{ ...plain, description: "" }, scope],
+  ] as const) {
+    const view = renderToStaticMarkup(<CloudInfo collection={collection} />);
+    expect(view.match(/<button type="button"/g)).toHaveLength(1);
+    expect(view).toContain('aria-label="About this collection"');
+    expect(view).not.toContain('title="About this collection"');
+    const opened = /popovertarget="([^"]+)"/i.exec(view)?.[1];
+    const [, attributes, shown] = /<p ([^>]*)>(.*)<\/p>$/.exec(view) ?? [];
+    expect(attributes).toContain(`id="${opened}"`);
+    expect(attributes).toContain('popover="auto"');
+    expect(shown).toBe(text);
+  }
 });
 
 test("a host that opens pages itself gets the fixed link and the window stays put", () => {

@@ -1,10 +1,14 @@
 .title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   font-weight: var(--top-bar-name-weight);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.title ~ div {
+  margin-left: auto;
 }
 
 .catalog {
