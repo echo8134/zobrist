@@ -8,6 +8,12 @@ const preview = () => onPage("textarea[readonly]");
 const stepsChoice = () => onPage('input[id$="-steps"]');
 const button = (name: string) => onPage(`button=${name}`);
 const copyStatus = () => onPage('[role="status"]');
+const recordedSteps = () => onPage("details");
+const recordedLines = () =>
+  browser
+    .$("main:not([hidden])")
+    .$$("details li")
+    .map((line) => line.getText());
 const otherAssistantTab = () =>
   browser.$(
     'header [role="tab"][aria-label="Assistant"][aria-selected="false"]',
@@ -31,19 +37,63 @@ async function expectIndicator() {
   ).toBe("7px");
 }
 
+async function pressEnterOn(control: ReturnType<typeof onPage>) {
+  await browser.execute("arguments[0].focus()", await control.getElement());
+  await expect(control).toBeFocused();
+  nativeKey("enter");
+}
+
 // WebKit lets a page write to the clipboard only after a real key or click.
 async function copyWithKeyboard() {
   const copy = button("Copy feedback");
   await expect(copy).toBeEnabled();
-  await browser.execute("arguments[0].focus()", await copy.getElement());
-  await expect(copy).toBeFocused();
-  nativeKey("enter");
+  await pressEnterOn(copy);
   await expect(copyStatus()).toHaveText(
     "Copied to your clipboard. Paste it where you want to share it.",
   );
 }
 
 describe("feedback steps", () => {
+  it("lists the recorded steps without a message, during the recording and after it", async () => {
+    await openPage("Assistant");
+    await expect(message()).toHaveValue("");
+    await expect(recordedSteps()).not.toExist();
+    await button("Record steps").click();
+    await expect(button("Stop recording")).toBeDisplayed();
+    await expect(recordedSteps()).not.toExist();
+    await openPage("Files");
+    await openPage("Assistant");
+
+    await expect(recordedSteps()).not.toHaveAttribute("open");
+    await expect(onPage("summary")).toHaveText("Recorded steps");
+    await pressEnterOn(onPage("summary"));
+    await expect(recordedSteps()).toHaveAttribute("open");
+    await expect(onPage("details li")).toBeDisplayed();
+    expect(await recordedLines()).toEqual(["1. Opened Files"]);
+    await openPage("Tactics");
+    await openPage("Settings");
+    await openPage("Assistant");
+    expect(await recordedLines()).toEqual([
+      "1. Opened Files",
+      "2. Opened Settings",
+    ]);
+
+    await button("Stop recording").click();
+    await expect(stepsChoice()).not.toBeSelected();
+    expect(await recordedLines()).toEqual([
+      "1. Opened Files",
+      "2. Opened Settings",
+    ]);
+    await expect(message()).toHaveValue("");
+    await expect(preview()).toHaveValue("");
+    await expect(button("Copy feedback")).toBeDisabled();
+
+    await pressEnterOn(button("Clear steps"));
+    await expect(recordedSteps()).not.toExist();
+    await expect(button("Clear steps")).not.toExist();
+    await expect(button("Record steps")).toBeFocused();
+  });
+
   it("records visits between start and stop and copies them only after a choice", async () => {
     await openPage("Settings");
     await openPage("Assistant");

@@ -41,7 +41,7 @@ import { components, type PageName } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
 import type { MenuAction } from "../controls/Menu";
 import { answersOnTheirWay, ask } from "../ipc";
-import { FeedbackSteps, noSteps, recordVisit } from "./FeedbackSteps";
+import { addStep, FeedbackSteps, noSteps, visitOf } from "./FeedbackSteps";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type Listed, PageArea } from "./PageArea";
@@ -217,9 +217,9 @@ export function Frame() {
         if (!open.some((tab) => tab.id === id)) visited.delete(id);
       for (const { id, page, picker } of open)
         if (!picker) visited.set(id, (visited.get(id) ?? new Set()).add(page));
-      const after = newest.current;
-      setShown(after);
-      setRecording((current) => recordVisit(current, next, before, after));
+      setShown(newest.current);
+      const step = visitOf(next, before, newest.current);
+      if (step) setRecording(addStep(step));
       session.changed(before, next);
     },
     [session, workspaces, visited],

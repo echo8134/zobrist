@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { apply, type Change, type Shown } from "../board/tabs";
 import type { GamePicture } from "../generated/GamePicture";
-import { noSteps, type Recording, recordVisit } from "./FeedbackSteps";
+import { addStep, noSteps, type Recording, visitOf } from "./FeedbackSteps";
 import { IconBar } from "./IconBar";
 
 vi.mock("../ipc", () => ({ ask: vi.fn(), answersOnTheirWay: vi.fn() }));
@@ -22,7 +22,8 @@ function navigate(start: Recording, changes: readonly Change[]) {
   for (const change of changes) {
     const before = shown;
     shown = apply(before, change);
-    recording = recordVisit(recording, change, before, shown);
+    const step = visitOf(change, before, shown);
+    if (step) recording = addStep(step)(recording);
   }
   return recording;
 }
@@ -63,6 +64,20 @@ test("a tab that opens in the background is no visit", () => {
       { type: "openPage", page: "Home" },
     ]).steps,
   ).toEqual([]);
+});
+
+test("boards that reopen are no visit, and a later choice of one is", () => {
+  expect(
+    navigate(started, [
+      { type: "RestoreBoards", boards: [{ game: 4, picture }], selected: 4 },
+    ]).steps,
+  ).toEqual([]);
+  expect(
+    navigate(started, [
+      { type: "RestoreBoards", boards: [{ game: 4, picture }], selected: null },
+      { type: "showTab", game: 4 },
+    ]).steps,
+  ).toEqual(["Opened a board"]);
 });
 
 test("the picker of a split is no visit to Files until the player chooses Files", () => {

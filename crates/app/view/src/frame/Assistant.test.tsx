@@ -122,6 +122,8 @@ const runEffects = () => {
   show();
   for (const effect of kept.effects) effect();
 };
+const listedSteps = () =>
+  [...show().markup.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1]);
 const pressCopy = () => {
   const { button } = show();
   if (button.disabled || !button.onClick)
@@ -339,10 +341,41 @@ test("recorded steps join the preview and the copy only after the stop and an ex
   expect(show().preview.value).toBe(`The clock stops.${technicalDetails}`);
 });
 
+test("the recorded steps can be read in order without a message, during the recording and after it", async () => {
+  expect(show().markup).not.toContain("<details");
+  await press("Record steps");
+  expect(show().markup).not.toContain("<details");
+  visit("Opened Settings");
+  visit("Opened Files");
+  visit("Opened Settings");
+  expect(show().markup).toContain("<summary>Recorded steps</summary>");
+  expect(listedSteps()).toEqual([
+    "1. Opened Settings",
+    "2. Opened Files",
+    "3. Opened Settings",
+  ]);
+  await press("Stop recording");
+  expect(listedSteps()).toEqual([
+    "1. Opened Settings",
+    "2. Opened Files",
+    "3. Opened Settings",
+  ]);
+  expect(show().preview.value).toBe("");
+  expect(show().button.disabled).toBe(true);
+  await press("Clear steps");
+  expect(show().markup).not.toContain("<details");
+});
+
 test("Clear steps also stops the recording, and a new recording starts empty", async () => {
   await press("Record steps");
   visit("Opened Files");
+  const toggle = show().buttons[0]?.ref;
+  if (!toggle) throw new Error("Missing recording control");
+  const focus = vi.fn(() => recording.active);
+  toggle.current = { focus };
   await press("Clear steps");
+  expect(focus).toHaveBeenCalledOnce();
+  expect(focus).toHaveReturnedWith(false);
   expect(recording).toEqual({ active: false, steps: [] });
   expect(
     show().buttons.some(({ children }) => children === "Clear steps"),

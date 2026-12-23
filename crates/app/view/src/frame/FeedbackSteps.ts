@@ -23,20 +23,27 @@ function stepAt(shown: Shown): Step | undefined {
   return shown.page === "Settings" ? "Opened Settings" : undefined;
 }
 
-export function recordVisit(
-  recording: Recording,
+export function visitOf(
   change: Change,
   before: Shown,
   after: Shown,
-): Recording {
-  // Browsing to the next game replaces the board in place, so it is no visit.
+): Step | undefined {
+  // Restored boards are no choice of the player, and the next game replaces the board in place.
   if (
-    !recording.active ||
+    change.type === "RestoreBoards" ||
     (change.type === "openTab" && change.replace !== undefined)
   )
-    return recording;
+    return undefined;
   const step = stepAt(after);
-  if (!step || (step === stepAt(before) && before.shownTab === after.shownTab))
-    return recording;
-  return { ...recording, steps: [...recording.steps, step].slice(-20) };
+  return step === stepAt(before) && before.shownTab === after.shownTab
+    ? undefined
+    : step;
+}
+
+/** The queued update holds only the step, never the change that led to it. */
+export function addStep(step: Step) {
+  return (recording: Recording): Recording =>
+    recording.active
+      ? { ...recording, steps: [...recording.steps, step].slice(-20) }
+      : recording;
 }

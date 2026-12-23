@@ -1,9 +1,19 @@
 import { Copy } from "lucide-react";
 import { useContext, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import styles from "./Assistant.module.css";
 import { FeedbackSteps, noSteps } from "./FeedbackSteps";
 
-const { feedback, note, field, details, actions, copied, refusal } = styles;
+const {
+  feedback,
+  note,
+  field,
+  details,
+  actions,
+  recordedSteps,
+  copied,
+  refusal,
+} = styles;
 
 export function Assistant({
   version: answer,
@@ -37,14 +47,14 @@ export function Assistant({
     include(undefined);
   }, [included, steps]);
 
+  const lines = steps.map((step, index) => `${index + 1}. ${step}`);
   const report = !message.trim()
     ? ""
     : [
         message,
         detailed &&
           `Technical details\nApp: Zobrist desktop\nVersion: ${version}`,
-        included === steps &&
-          `Recorded steps\n${steps.map((step, index) => `${index + 1}. ${step}`).join("\n")}`,
+        included === steps && `Recorded steps\n${lines.join("\n")}`,
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -109,14 +119,25 @@ export function Assistant({
               type="button"
               className="actionButton"
               onClick={() => {
+                // This button goes away with the steps and must not take the focus with it.
+                flushSync(() => setRecording(noSteps));
                 toggle.current?.focus();
-                setRecording(noSteps);
               }}
             >
               Clear steps
             </button>
           )}
         </div>
+        {steps.length > 0 && (
+          <details className={recordedSteps}>
+            <summary>Recorded steps</summary>
+            <ol>
+              {lines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ol>
+          </details>
+        )}
       </div>
       <div className={field}>
         <label htmlFor={`${id}-message`}>Your feedback</label>
