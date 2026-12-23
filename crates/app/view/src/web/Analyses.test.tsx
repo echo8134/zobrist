@@ -67,6 +67,7 @@ type Part = ReactElement<{
   ref?: { current: unknown } | ((node: unknown) => void);
   onClick?: (event: object) => void;
   onChange?: (event: object) => void;
+  onKeyDown?: (event: object) => void;
   run?: () => void;
   entries?: { name?: string; run?: () => void }[];
   picture?: { place: number[] };
@@ -74,6 +75,7 @@ type Part = ReactElement<{
   panel?: { content: ReactNode };
   "aria-label"?: string;
   "aria-current"?: string | boolean;
+  "aria-expanded"?: boolean;
 }>;
 
 const saved: Analysis = {
@@ -313,6 +315,148 @@ test("visiting every page keeps the draft mounted, takes its keys away and sends
   expect(workspace()?.focused).toBe(true);
   expect(editor).toBe(draft);
   expect(editAnalysis).not.toHaveBeenCalled();
+});
+
+const berlin: Analysis = {
+  id: "berlin",
+  title: "Cup final, Berlin",
+  version: 2,
+  pgn: "1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6 *",
+};
+const london: Analysis = {
+  id: "london",
+  title: "Cup final, London",
+  version: 5,
+  pgn: "1. d4 d5 2. Bf4 *",
+};
+
+const searchField = () =>
+  parts(page).find(
+    ({ type, props }) =>
+      type === "input" && props["aria-label"] === "Search analyses",
+  )?.props;
+const rows = () =>
+  buttons(page)
+    .map(nameOf)
+    .filter((name) => / v\d+$/.test(name));
+const notices = () =>
+  parts(page)
+    .filter(({ type }) => type === "p")
+    .map(text);
+
+async function searchFor(value: string) {
+  expect(searchField()).toBeDefined();
+  searchField()?.onChange?.({ target: { value } });
+  await settle();
+}
+
+test("searching My analyses finds part of a title without asking the service", async () => {
+  analyses.mockResolvedValue({ items: [berlin, saved, london] });
+  editor = { current: london, title: london.title, pgn: london.pgn };
+  await settle();
+  await press("My analyses");
+  await press("Search analyses");
+  analyses.mockClear();
+  editAnalysis.mockClear();
+  await searchFor("  CUP Final ");
+  expect(rows()).toEqual(["Cup final, Berlin v2", "Cup final, London v5"]);
+  await searchFor("  LonDON ");
+  expect(rows()).toEqual(["Cup final, London v5"]);
+  expect(named("Cup final, London v5")[0]?.props["aria-current"]).toBe(true);
+  expect(workspace(true)?.focused).toBe(false);
+  await searchFor("");
+  expect(rows()).toEqual([
+    "Cup final, Berlin v2",
+    "Cup v2",
+    "Cup final, London v5",
+  ]);
+  expect(analyses).not.toHaveBeenCalled();
+  expect(analysis).not.toHaveBeenCalled();
+  expect(editAnalysis).not.toHaveBeenCalled();
+});
+
+test("Escape clears the analysis search and returns to its button", async () => {
+  analyses.mockResolvedValue({ items: [saved, london] });
+  await settle();
+  await press("My analyses");
+  const expanded = () => named("Search analyses")[0]?.props["aria-expanded"];
+  expect(expanded()).toBe(false);
+  await press("Search analyses");
+  expect(expanded()).toBe(true);
+  await searchFor("london");
+  const step = { key: "ArrowLeft", preventDefault: vi.fn() };
+  searchField()?.onKeyDown?.(step);
+  await settle();
+  expect(step.preventDefault).not.toHaveBeenCalled();
+  expect(rows()).toEqual(["Cup final, London v5"]);
+  const escapeKey = { key: "Escape", preventDefault: vi.fn() };
+  searchField()?.onKeyDown?.(escapeKey);
+  expect(focus).toBe("Search analyses");
+  await settle();
+  expect(escapeKey.preventDefault).toHaveBeenCalledOnce();
+  expect(expanded()).toBe(false);
+  expect(searchField()).toBeUndefined();
+  expect(rows()).toEqual(["Cup v2", "Cup final, London v5"]);
+});
+
+test("a search tells an empty library from no matches and survives a refresh", async () => {
+  analyses.mockResolvedValue({ items: [] });
+  await settle();
+  await press("My analyses");
+  await press("Search analyses");
+  await searchFor("final");
+  expect(notices()).toEqual(["No saved analyses."]);
+  analyses.mockResolvedValue({ items: [saved] });
+  await press("Refresh analyses");
+  expect(rows()).toEqual([]);
+  expect(notices()).toEqual(["No matching analyses."]);
+  analyses.mockResolvedValue({ items: [saved, london] });
+  await press("Refresh analyses");
+  expect(rows()).toEqual(["Cup final, London v5"]);
+  expect(notices()).toEqual([]);
+  analyses.mockRejectedValue(new ApiError(503, "Analyses are unavailable"));
+  await press("Refresh analyses");
+  expect(alerts()).toEqual(["Analyses are unavailable"]);
+  expect(rows()).toEqual(["Cup final, London v5"]);
+  await searchFor("");
+  expect(alerts()).toEqual(["Analyses are unavailable"]);
+  expect(rows()).toEqual(["Cup v2", "Cup final, London v5"]);
+});
+
+test("a search result replaces a changed draft only after the player agrees", async () => {
+  const draft: Editor = {
+    current: saved,
+    title: "Cup, revised",
+    pgn: "1. e4 e5 2. Nf3 (2. d4) 2... Nc6 *",
+    place: [0, 0, 0],
+    pendingComment: "Try d4",
+  };
+  editor = draft;
+  analyses.mockResolvedValue({ items: [saved, london] });
+  analysis.mockResolvedValue(london);
+  confirm.mockReturnValue(false);
+  await settle();
+  await press("My analyses");
+  await press("Search analyses");
+  await searchFor("london");
+  await press("Cup final, London v5");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(analysis).not.toHaveBeenCalled();
+  expect(editor).toBe(draft);
+  expect(workspace(true)?.picture?.place).toEqual([0, 0, 0]);
+  expect(headings()).toEqual(["My analyses"]);
+  expect(rows()).toEqual(["Cup final, London v5"]);
+  confirm.mockReturnValue(true);
+  await press("Cup final, London v5");
+  expect(analysis.mock.calls[0]?.[0]).toBe("london");
+  expect(headings()).toEqual([]);
+  expect(editor).toEqual({
+    current: london,
+    title: "Cup final, London",
+    pgn: "1. d4 d5 2. Bf4 *",
+  });
+  expect(workspace()?.picture?.place).toEqual([]);
+  expect(workspace()?.focused).toBe(true);
 });
 
 test("User holds the account controls and Settings switches the theme", async () => {

@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   Settings,
   User,
   X,
@@ -25,6 +26,7 @@ import menuStyles from "../board/BoardMenus.module.css";
 import type { GameEdit } from "../component";
 import { CloudButton } from "../controls/CloudCatalog";
 import { IconButton } from "../controls/IconButton";
+import iconButtonStyles from "../controls/IconButton.module.css";
 import { Menu } from "../controls/Menu";
 import { ToolbarButton } from "../controls/ToolbarButton";
 import iconBarStyles from "../frame/IconBar.module.css";
@@ -54,6 +56,7 @@ const {
 } = tabs;
 
 const { group: menuGroup, title: menuTitle } = menuStyles;
+const { iconButton } = iconButtonStyles;
 
 const {
   iconBar,
@@ -81,6 +84,10 @@ function isNarrow() {
 /** The control that opened a page can be gone, so the focus goes to the page. */
 function focusPage(section: HTMLElement | null) {
   section?.focus();
+}
+
+function focusSearch(field: HTMLInputElement | null) {
+  field?.focus();
 }
 
 export type Editor = Draft & {
@@ -221,6 +228,17 @@ export function Analyses({
   const [reload, setReload] = useState(0);
   const [listError, setListError] = useState("");
   const listNotice = listError || library?.warning;
+  const [search, setSearch] = useState<string>();
+  const searchBox = useRef<HTMLElement>(null);
+  const term =
+    page === "My analyses" ? search?.trim().toLowerCase() : undefined;
+  const matches = term
+    ? library?.items.filter(({ title }) => title.toLowerCase().includes(term))
+    : library?.items;
+  function closeSearch() {
+    setSearch(undefined);
+    searchBox.current?.querySelector("button")?.focus();
+  }
   const [reading, setReading] = useState<{
     id: string;
     version: number | undefined;
@@ -706,12 +724,54 @@ export function Analyses({
           <div className="bar">
             <h2>{page}</h2>
             {page === "My analyses" && (
-              <IconButton
-                name="Refresh analyses"
-                icon={RefreshCw}
-                disabled={busy}
-                onClick={() => setReload(reload + 1)}
-              />
+              <>
+                <search
+                  ref={searchBox}
+                  onBlur={(event) => {
+                    if (
+                      !search &&
+                      !event.currentTarget.contains(event.relatedTarget)
+                    )
+                      setSearch(undefined);
+                  }}
+                >
+                  <button
+                    type="button"
+                    className={iconButton}
+                    aria-label="Search analyses"
+                    title="Search analyses"
+                    aria-expanded={search !== undefined}
+                    onClick={() =>
+                      search === undefined ? setSearch("") : closeSearch()
+                    }
+                  >
+                    <Search />
+                  </button>
+                  {search !== undefined && (
+                    <input
+                      type="search"
+                      aria-label="Search analyses"
+                      placeholder="Search analyses"
+                      autoComplete="off"
+                      ref={focusSearch}
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          closeSearch();
+                        }
+                      }}
+                    />
+                  )}
+                </search>
+                <IconButton
+                  name="Refresh analyses"
+                  icon={RefreshCw}
+                  disabled={busy}
+                  onClick={() => setReload(reload + 1)}
+                />
+              </>
             )}
           </div>
           {page === "My analyses" && (
@@ -739,8 +799,13 @@ export function Analyses({
               {!listNotice && library?.items.length === 0 && (
                 <p className="notice">No saved analyses.</p>
               )}
+              {library?.items.length !== 0 && matches?.length === 0 && (
+                <p className="notice" role="status">
+                  No matching analyses.
+                </p>
+              )}
               <div className="rows">
-                {library?.items.map(({ id, title, version }) => (
+                {matches?.map(({ id, title, version }) => (
                   <button
                     type="button"
                     className="analysisRow"
