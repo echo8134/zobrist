@@ -1,8 +1,28 @@
-import { BookOpen, History, Plus, RefreshCw, Save, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BookOpen,
+  Database,
+  History,
+  PanelLeft,
+  Plus,
+  RefreshCw,
+  Save,
+  X,
+} from "lucide-react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
 import type { GameEdit } from "../component";
+import { CloudButton } from "../controls/CloudCatalog";
 import { IconButton } from "../controls/IconButton";
+import { Menu } from "../controls/Menu";
+import { ToolbarButton } from "../controls/ToolbarButton";
+import tabs from "../frame/TopBar.module.css";
 import type { GamePicture } from "../generated/GamePicture";
 import {
   type Analysis,
@@ -13,6 +33,18 @@ import {
   type Library,
   message,
 } from "./api";
+
+const {
+  topBar,
+  leftPart,
+  name,
+  tabStrip,
+  closableTab,
+  tabButton,
+  dot,
+  tabLabel,
+  closeButton,
+} = tabs;
 
 export type Editor = Draft & {
   current?: Analysis;
@@ -28,8 +60,8 @@ export function hasChanges(editor?: Editor) {
   return (
     !!editor &&
     (editor.pendingComment !== undefined ||
-      editor.title !== editor.current?.title ||
-      editor.pgn !== editor.current?.pgn)
+      editor.title !== (editor.current?.title ?? "") ||
+      editor.pgn !== (editor.current?.pgn ?? "*"))
   );
 }
 
@@ -79,9 +111,51 @@ type Props = {
   /** Whether the player sees this view, so that keys never reach a hidden board. */
   shown: boolean;
   onPending: (pending: boolean) => void;
+  onClose?: () => void;
+  cloud?: (fen: string, shown: boolean) => ReactNode;
+  account?: ReactNode;
+  theme?: string;
+  setTheme?: (name: string) => void;
 };
 
-export function Analyses({ api, editor, edit, shown, onPending }: Props) {
+export function Analyses({
+  api,
+  editor,
+  edit,
+  shown,
+  onPending,
+  onClose,
+  cloud,
+  account,
+  theme,
+  setTheme,
+}: Props) {
+  const [catalog, setCatalog] = useState(false);
+  const [shelf, setShelf] = useState(
+    () => typeof window !== "undefined" && window.innerWidth > 960,
+  );
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 961px)");
+    const resize = () => setShelf(wide.matches);
+    wide.addEventListener("change", resize);
+    return () => wide.removeEventListener("change", resize);
+  }, []);
+  const [menu, setMenu] = useState<string>();
+  const trigger = useRef<HTMLDivElement>(null);
+  function toggleShelf() {
+    setShelf(!shelf);
+  }
+  function toggleCloud() {
+    if (window.innerWidth <= 960) setShelf(false);
+    setCatalog(!catalog);
+    if (!catalog && window.innerWidth < 760)
+      requestAnimationFrame(() =>
+        document
+          .querySelector(".cloudPane")
+          ?.scrollIntoView({ block: "nearest" }),
+      );
+  }
+
   const [library, setLibrary] = useState<Library>();
   const [reload, setReload] = useState(0);
   const [listError, setListError] = useState("");
@@ -198,6 +272,8 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
           setRaw(false);
           boardNow.current = undefined;
           setBoard(undefined);
+          setCatalog(false);
+          if (window.innerWidth <= 960) setShelf(false);
           edit({ current: result, title: result.title, pgn: result.pgn });
         }
       },
@@ -342,6 +418,8 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
       setPreview(undefined);
       setRaw(false);
       setError("");
+      setCatalog(false);
+      if (window.innerWidth <= 960) setShelf(false);
       change({ title: "", pgn: "*" });
     });
   }
@@ -350,6 +428,8 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
     void inTurn(() => {
       if (!discard("Discard unsaved changes?")) return;
       change();
+      onClose?.();
+      setShelf(true);
       setPreview(undefined);
       setError("");
     });
@@ -436,19 +516,93 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
     }).finally(() => setQueued(false));
   }
 
+  const extra = [
+    { name: "My analyses", checked: shelf, disabled: false, run: toggleShelf },
+    {
+      name: "Refresh analyses",
+      disabled: busy,
+      run: () => setReload(reload + 1),
+    },
+  ];
+  const themes = ["System", "Light", "Dark"].map((name) => ({
+    name,
+    checked: theme === name,
+    disabled: false,
+    run: () => setTheme?.(name),
+  }));
+  const menus = [
+    {
+      name: "Game",
+      entries: [
+        { name: "New analysis", disabled: busy, run: start },
+        { name: "Close analysis", disabled: busy, run: close },
+      ],
+    },
+    {
+      name: "View",
+      entries: [
+        ...extra,
+        {
+          name: "Cloud",
+          checked: catalog,
+          disabled: text || !picture,
+          run: toggleCloud,
+        },
+        { separator: "Theme" },
+        ...themes,
+      ],
+    },
+  ];
   return (
-    <div className="analyses workspace">
-      <section className="library panel" aria-label="My analyses">
+    <div className="gameFrame" data-shelf={shelf || undefined}>
+      <header className={`${topBar} top`}>
+        <div className={leftPart}>
+          <IconButton
+            name="Toggle sidebar"
+            icon={PanelLeft}
+            onClick={toggleShelf}
+          />
+          <span className={name}>zobrist</span>
+        </div>
+        <div className={tabStrip}>
+          {editor && (
+            <div className={closableTab}>
+              <button
+                type="button"
+                className={tabButton}
+                aria-current="page"
+                onClick={() => form.current?.querySelector("input")?.select()}
+              >
+                {dirty && <span className={dot} title="Unsaved changes" />}
+                <span className={tabLabel}>{editor.title || "New game"}</span>
+              </button>
+              <button
+                type="button"
+                className={closeButton}
+                disabled={busy}
+                aria-label="Close analysis"
+                onClick={close}
+              >
+                <X />
+              </button>
+            </div>
+          )}
+          <IconButton
+            name="New analysis"
+            icon={Plus}
+            disabled={busy}
+            onClick={start}
+          />
+        </div>
+        {account}
+      </header>
+      <section
+        className="library panel"
+        hidden={!shelf}
+        aria-label="My analyses"
+      >
         <div className="bar">
           <h2>My analyses</h2>
-          {editor && (
-            <IconButton
-              name="New analysis"
-              icon={Plus}
-              disabled={busy}
-              onClick={start}
-            />
-          )}
           <IconButton
             name="Refresh analyses"
             icon={RefreshCw}
@@ -488,7 +642,44 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
       {editor ? (
         <section className="editor panel" aria-label="Analysis">
           <div className="bar">
-            <h2>{current ? "Analysis" : "New analysis"}</h2>
+            {menus.map(({ name, entries }) => (
+              <div key={name} ref={menu === name ? trigger : undefined}>
+                <button
+                  type="button"
+                  className="menuButton"
+                  aria-haspopup="menu"
+                  aria-expanded={menu === name}
+                  onClick={() => setMenu(menu === name ? undefined : name)}
+                >
+                  {name}
+                </button>
+                {menu === name && (
+                  <Menu
+                    name={name}
+                    entries={entries}
+                    placement={{ titles: trigger }}
+                    onClose={(reason) => {
+                      if (reason === "dismiss")
+                        trigger.current?.querySelector("button")?.focus();
+                      setMenu(undefined);
+                    }}
+                  />
+                )}
+              </div>
+            ))}
+            <ToolbarButton
+              icon={Database}
+              label="Databases"
+              active={shelf}
+              run={toggleShelf}
+              optionsLabel="Database options"
+              entries={extra}
+            />
+            <CloudButton
+              active={catalog && !text}
+              disabled={text || !picture}
+              onClick={toggleCloud}
+            />
             {current && !editor.conflict && (
               <label className="history">
                 <History />
@@ -531,12 +722,6 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
             >
               PGN
             </button>
-            <IconButton
-              name="Close analysis"
-              icon={X}
-              disabled={busy}
-              onClick={close}
-            />
           </div>
           {/* Only the title and the PGN text are in the form, so no key in the workspace submits it. */}
           <form
@@ -548,8 +733,9 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
             }}
           >
             <label>
-              Title
+              <span className="titleLabel">Title</span>
               <input
+                placeholder="Title"
                 required
                 value={(preview ?? editor).title}
                 readOnly={busy || !!preview}
@@ -591,6 +777,10 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
                 }}
               >
                 <AnalysisWorkspace
+                  panel={{
+                    shown: catalog,
+                    content: cloud?.(picture.fen, catalog && shown),
+                  }}
                   key={drawn.key}
                   picture={picture}
                   edit={(intent) => send(intent, drawn)}
@@ -652,7 +842,9 @@ export function Analyses({ api, editor, edit, shown, onPending }: Props) {
                         ? "Read-only preview"
                         : dirty
                           ? "Unsaved changes"
-                          : `Saved · v${current?.version}`}
+                          : current
+                            ? `Saved · v${current.version}`
+                            : "New game"}
                 </span>
                 <button
                   type="button"

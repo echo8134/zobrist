@@ -401,3 +401,23 @@ test("the explored line steps back and offers no move ahead", () => {
     '<button aria-label="Previous move" title="Previous move (←)">',
   ]);
 });
+
+test("a fresh board starts clean without claiming a saved version", () => {
+  const blank = { title: "", pgn: "*" };
+  expect(hasChanges(blank)).toBe(false);
+  expect(hasChanges({ ...blank, title: "My game" })).toBe(true);
+  expect(hasChanges({ ...blank, pgn: "1. e4 *" })).toBe(true);
+  const view = renderToStaticMarkup(
+    <Analyses
+      shown
+      onPending={() => {}}
+      api={client("test-code", vi.fn())}
+      editor={blank}
+      edit={vi.fn()}
+    />,
+  );
+  expect(view).toContain("New game");
+  expect(view).not.toContain("Saved ·");
+  expect(view).toContain("Databases");
+  expect(view).toContain("Zobrist Cloud");
+});
