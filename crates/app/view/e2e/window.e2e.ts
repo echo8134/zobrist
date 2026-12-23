@@ -403,24 +403,50 @@ describe("the window", () => {
     await expect(browser.$$('header [role="tab"]')).toBeElementsArrayOfSize(1);
   });
 
-  it("offers a Lichess connection and shows the planned Chess.com account", async () => {
+  it("offers a Lichess connection and a Chess.com username while Zobrist sign-in is unavailable", async () => {
     await entry("User").click();
-    expect(
-      await browser.$$("main:not([hidden]) h2").map((title) => title.getText()),
-    ).toEqual(["Local profile", "Connected accounts"]);
+    await expectSoon(
+      () => browser.$$("main:not([hidden]) h2").map((title) => title.getText()),
+      ["Local profile", "Zobrist account", "Connected accounts"],
+    );
     expect(
       await browser
         .$$("main:not([hidden]) h2 + p")
         .map((line) => line.getText()),
     ).toEqual(["On this device"]);
+    const zobrist = browser.$('section[aria-labelledby="zobrist-account"]');
+    await expectSoon(
+      () =>
+        zobrist.$$("button").map(async (button) => ({
+          name: await button.getText(),
+          enabled: await button.isEnabled(),
+        })),
+      [
+        { name: "Continue with Google", enabled: false },
+        { name: "Continue with Apple", enabled: false },
+        { name: "Continue with email", enabled: false },
+      ],
+    );
     const accounts = browser.$('section[aria-labelledby="chess-accounts"]');
     await expect(accounts.$("span=Lichess")).toBeDisplayed();
     await expect(accounts.$("svg.lucide-chess-knight")).toBeDisplayed();
     await expect(accounts.$("button=Connect")).toBeEnabled();
     await expect(accounts.$("span=Chess.com")).toBeDisplayed();
-    await expect(accounts.$("svg.lucide-construction")).toBeDisplayed();
-    await expect(accounts.$("span=Planned")).toBeDisplayed();
-    await expect(accounts.$$("button")).toBeElementsArrayOfSize(1);
+    await expect(accounts.$("svg.lucide-globe")).toBeDisplayed();
+    const username = accounts.$('form[aria-label="Chess.com username"]');
+    const save = username.$("button=Save username");
+    const saved = accounts.$('[role="status"]');
+    await expect(saved).toHaveText("No username saved");
+    await expect(username.$("input")).toHaveValue("");
+    await expect(save).toBeDisabled();
+    await username.$("input").setValue("RookExample");
+    await expect(save).toBeEnabled();
+    await expect(saved).toHaveText("No username saved");
+    await username.$("input").clearValue();
+    await expect(save).toBeDisabled();
+    expect(
+      await accounts.$$("button").map((button) => button.getText()),
+    ).toEqual(["Connect", "Save username"]);
     await expect(accounts.$$("details")).toBeElementsArrayOfSize(0);
     expect(await screenshot("user")).toEqual({ width: 1280, height: 800 });
     await expect(heading()).toHaveText("User");
@@ -451,10 +477,12 @@ describe("the window", () => {
       const lichess = browser.$("main:not([hidden]) details");
       const summary = lichess.$("summary");
       const description = lichess.$("p");
+      const disconnect = lichess.$("button=Disconnect");
       await expect(summary).toHaveText(
         expect.stringContaining("Connected as RookExample"),
       );
       await expect(lichess).not.toHaveAttribute("open");
+      await expect(disconnect).not.toBeDisplayed();
       await browser.execute(
         `document.querySelector('nav [aria-label="Settings"]').focus()`,
       );
@@ -464,11 +492,17 @@ describe("the window", () => {
       await expect(lichess).toHaveAttribute("open");
       await expect(description).toBeDisplayed();
       await expect(description).toHaveText(
-        "Download public games. Dates are in UTC. Overlapping downloads can add the same game twice. In Files, open My Lichess Studies to import a study.",
+        "In My games, import your public games or download them as a PGN. In Files, open My Lichess Studies to import a study.",
       );
+      await expect(lichess.$("form")).not.toExist();
+      nativeKey("tab");
+      await expect(disconnect).toBeFocused();
+      nativeKey("shift-tab");
+      await expect(summary).toBeFocused();
       nativeKey("enter");
       await expect(lichess).not.toHaveAttribute("open");
       await expect(description).not.toBeDisplayed();
+      await expect(disconnect).not.toBeDisplayed();
     } finally {
       rmSync(accounts);
     }

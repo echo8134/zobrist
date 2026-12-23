@@ -1,9 +1,12 @@
-//! Zobrist sign-in, the linked Lichess account and its games and studies.
+//! Zobrist sign-in, the linked Lichess account with its games and studies, and the public
+//! Chess.com name.
+
+mod chess_com;
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -13,6 +16,7 @@ use ts_rs::TS;
 use zobrist_online::{
     LichessSignIn, SignInControl, SignInOutcome, WITHDRAW_MANUALLY, revoke_grant,
 };
+use zobrist_store::PendingWrite;
 
 use super::database_collection::{ImportSource, import_database};
 use super::file_collection::{
@@ -116,6 +120,27 @@ pub enum AccountRequest {
         /// Last UTC date, inclusive.
         to: String,
     },
+    /// Read the public Chess.com name saved on this device.
+    ChessComSource,
+    /// Save a public Chess.com name without contacting the site.
+    SaveChessComSource {
+        /// The name typed by the player.
+        name: String,
+    },
+    /// Remove the public Chess.com name and keep every imported game.
+    RemoveChessComSource {
+        /// The saved name shown when the player chose Remove.
+        name: String,
+    },
+    /// Add the new public games of one month to the collection of the saved name.
+    ImportChessComGames {
+        /// The saved name shown when the player chose Import.
+        name: String,
+        /// The month of the public archive as YYYY-MM.
+        month: String,
+    },
+    /// Stop the running Chess.com import before publication.
+    CancelChessComImport,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -173,6 +198,48 @@ impl StoredGrant {
         })
     }
 
+    fn import_study(
+        &self,
+        directory: &Path,
+        id: &str,
+        destination: PathBuf,
+        write: Option<&RunningWrite>,
+    ) -> io::Result<Response> {
+        if let Some(write) = write {
+            write.permission().check()?;
+        }
+        let bytes = zobrist_online::download_study(id, &self.token)?;
+        let _lock = self.lock_if_current(directory)?;
+        import_database(directory, ImportSource::Study(&bytes), destination, write)
+            .map(Response::ImportLichessStudy)
+    }
+
+    fn download_games(
+        &self,
+        directory: &Path,
+        (from, to): (&str, &str),
+        path: &Path,
+        write: &Arc<PendingWrite>,
+    ) -> io::Result<Response> {
+        let file_name = path
+            .file_name()
+            .ok_or_else(|| io::Error::other("Choose a PGN file."))?;
+        let (added, warning) = zobrist_online::download_player_games_for_task(
+            &self.username,
+            from,
+            to,
+            path,
+            Some(history_at(directory)),
+            write,
+        )
+        .map_err(io::Error::other)?;
+        Ok(Response::DownloadLichessGames {
+            added,
+            file: file_name.to_string_lossy().into_owned(),
+            warning,
+        })
+    }
+
     fn lock_if_current(&self, directory: &Path) -> io::Result<std::fs::File> {
         let lock = lock_collection(directory, "accounts.lock")?;
         if read(&directory.join("accounts.json"))?.lichess.as_ref() != Some(self) {
@@ -214,6 +281,8 @@ impl AccountRequest {
             .path()
             .app_local_data_dir()
             .map_err(io::Error::other)?;
+        let standalone = RunningWrite::default();
+        let permission = write.unwrap_or(&standalone).permission();
         match self {
             Self::ZobristAccount { action } => {
                 let account = window.state::<ZobristAccount>();
@@ -241,13 +310,7 @@ impl AccountRequest {
                 destination,
             } => {
                 let account = StoredGrant::for_studies(&directory, &name)?;
-                if let Some(write) = write {
-                    write.permission().check()?;
-                }
-                let bytes = zobrist_online::download_study(&id, &account.token)?;
-                let _lock = account.lock_if_current(&directory)?;
-                import_database(&directory, ImportSource::Study(&bytes), destination, write)
-                    .map(Response::ImportLichessStudy)
+                account.import_study(&directory, &id, destination, write)
             }
             Self::OpenExplorerGame(target) => Ok(Response::OpenExplorerGame {
                 answer: target.open(
@@ -269,29 +332,12 @@ impl AccountRequest {
                 to,
                 path,
             } => {
-                StoredGrant::for_name(
+                let account = StoredGrant::for_name(
                     &directory,
                     &name,
                     "The connected Lichess account changed. Reopen User to download games.",
                 )?;
-                let file_name = path
-                    .file_name()
-                    .ok_or_else(|| io::Error::other("Choose a PGN file."))?;
-                let standalone = RunningWrite::default();
-                let (added, warning) = zobrist_online::download_player_games_for_task(
-                    &name,
-                    &from,
-                    &to,
-                    &path,
-                    Some(history_at(&directory)),
-                    write.unwrap_or(&standalone).permission(),
-                )
-                .map_err(io::Error::other)?;
-                Ok(Response::DownloadLichessGames {
-                    added,
-                    file: file_name.to_string_lossy().into_owned(),
-                    warning,
-                })
+                account.download_games(&directory, (&from, &to), &path, permission)
             }
             Self::ImportLichessGames { name, from, to } => {
                 let account = StoredGrant::for_name(
@@ -299,15 +345,29 @@ impl AccountRequest {
                     &name,
                     "The connected Lichess account changed. Open the import again.",
                 )?;
-                let standalone = RunningWrite::default();
                 super::database_collection::library::import_lichess_games(
                     &directory,
                     &account.id,
                     &account.username,
                     (&from, &to),
-                    write.unwrap_or(&standalone).permission(),
+                    permission,
                 )
             }
+            Self::ChessComSource => Ok(Response::ChessComSource {
+                name: chess_com::saved(&directory)?,
+            }),
+            Self::SaveChessComSource { name } => {
+                chess_com::save(&directory, &name, &window.state::<SharedGames>())
+            }
+            Self::RemoveChessComSource { name } => {
+                chess_com::remove(&directory, &name, &window.state::<SharedGames>())
+            }
+            Self::ImportChessComGames { name, month } => {
+                chess_com::import(&directory, &name, &month, permission)
+            }
+            Self::CancelChessComImport => Ok(Response::CancelChessComImport {
+                cancelled: window.state::<SharedGames>().cancel_chess_com_import(),
+            }),
         }
     }
 }

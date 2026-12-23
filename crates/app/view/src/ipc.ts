@@ -8,9 +8,33 @@ const onTheirWay = new Map<
 >();
 const longRequests = new Set<Promise<unknown>>();
 const pendingImports = new Map<string, () => void>();
+const chessComImports = new Set<() => void>();
+const lichessTransfers = new Set<Promise<unknown>>();
+const transferListeners = new Set<() => void>();
 
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Hears when a Lichess import or PGN download starts or ends. */
+export function subscribeLichessTransfer(hear: () => void): () => void {
+  transferListeners.add(hear);
+  return () => {
+    transferListeners.delete(hear);
+  };
+}
+
+/** Rust refuses to disconnect Lichess while one of these transfers is running. */
+export function lichessTransferPending(): boolean {
+  return lichessTransfers.size > 0;
+}
+
+function cancellable<Answer>(answer: Promise<Answer>) {
+  let cancel = () => {};
+  const stopped = new Promise<never>((_, reject) => {
+    cancel = () => reject(new Error("Import cancelled."));
+  });
+  return { cancel, settled: Promise.race([answer, stopped]) };
 }
 
 /** Asks Rust. The answer has the type of the response case that is named like the request. */
@@ -27,14 +51,23 @@ export function ask<Asked extends Request>(
     request.type === "ImportLichessStudy"
   ) {
     const { destination } = request;
-    let cancel = () => {};
-    const stopped = new Promise<never>((_, reject) => {
-      cancel = () => reject(new Error("Import cancelled."));
-    });
+    const { cancel, settled } = cancellable(answer);
     pendingImports.set(destination, cancel);
-    answer = Promise.race([answer, stopped]).finally(() => {
+    answer = settled.finally(() => {
       if (pendingImports.get(destination) === cancel)
         pendingImports.delete(destination);
+    });
+  } else if (request.type === "ImportChessComGames") {
+    const { cancel, settled } = cancellable(answer);
+    chessComImports.add(cancel);
+    answer = settled.finally(() => chessComImports.delete(cancel));
+  } else if (request.type === "CancelChessComImport") {
+    // Rust runs one Chess.com import at a time and refuses another, so the oldest
+    // one pending now is the one it cancels. A later retry keeps running.
+    const [cancel] = chessComImports;
+    answer = answer.then((result) => {
+      if ("cancelled" in result && result.cancelled) cancel?.();
+      return result;
     });
   } else if (request.type === "CancelDatabaseImport") {
     const cancel = pendingImports.get(request.destination);
@@ -74,10 +107,22 @@ export function ask<Asked extends Request>(
     (request.type === "EngineInventory" &&
       request.action.type === "Download") ||
     request.type === "DownloadLichessGames" ||
-    request.type === "ImportLichessGames"
+    request.type === "ImportLichessGames" ||
+    request.type === "ImportChessComGames"
   ) {
-    const pending = answer.finally(() => longRequests.delete(pending));
+    const pending = answer.finally(() => {
+      longRequests.delete(pending);
+      if (lichessTransfers.delete(pending))
+        for (const hear of transferListeners) hear();
+    });
     longRequests.add(pending);
+    if (
+      request.type === "DownloadLichessGames" ||
+      request.type === "ImportLichessGames"
+    ) {
+      lichessTransfers.add(pending);
+      for (const hear of transferListeners) hear();
+    }
     return pending;
   }
   const game =

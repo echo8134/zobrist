@@ -242,7 +242,39 @@ leftOut: number,
 /**
  * The collection of the account. It exists once a game was added.
  */
-path: string, } | { "type": "Version", 
+path: string, } | { "type": "ChessComSource", 
+/**
+ * Absent when no name is saved. Nobody has verified who owns the name.
+ */
+name: string | null, } | { "type": "SaveChessComSource", 
+/**
+ * The name in the form Chess.com uses in its addresses.
+ */
+name: string | null, } | { "type": "RemoveChessComSource", 
+/**
+ * Absent because no name is saved any more.
+ */
+name: string | null, } | { "type": "ImportChessComGames", 
+/**
+ * Games added after the games the collection already had.
+ */
+added: number, 
+/**
+ * Games the collection already had, known by their Chess.com ID.
+ */
+skipped: number, 
+/**
+ * Games that zobrist could not read completely, such as a chess variant.
+ */
+leftOut: number, 
+/**
+ * The collection of the name. It exists once a game was added.
+ */
+path: string, } | { "type": "CancelChessComImport", 
+/**
+ * False when no import was running or it had already begun to publish.
+ */
+cancelled: boolean, } | { "type": "Version", 
 /**
  * The version of this crate.
  */

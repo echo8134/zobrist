@@ -864,6 +864,41 @@ pub enum Response {
         /// The collection of the account. It exists once a game was added.
         path: PathBuf,
     },
+    /// The public Chess.com name saved on this device.
+    ChessComSource {
+        /// Absent when no name is saved. Nobody has verified who owns the name.
+        name: Option<String>,
+    },
+    /// The public Chess.com name after saving it.
+    SaveChessComSource {
+        /// The name in the form Chess.com uses in its addresses.
+        name: Option<String>,
+    },
+    /// The public Chess.com name after removing it.
+    RemoveChessComSource {
+        /// Absent because no name is saved any more.
+        name: Option<String>,
+    },
+    /// New public games of one month added to the collection of the saved Chess.com name.
+    ImportChessComGames {
+        /// Games added after the games the collection already had.
+        #[ts(type = "number")]
+        added: u64,
+        /// Games the collection already had, known by their Chess.com ID.
+        #[ts(type = "number")]
+        skipped: u64,
+        /// Games that zobrist could not read completely, such as a chess variant.
+        #[ts(type = "number")]
+        #[serde(rename = "leftOut")]
+        left_out: u64,
+        /// The collection of the name. It exists once a game was added.
+        path: PathBuf,
+    },
+    /// Whether the running Chess.com import was stopped.
+    CancelChessComImport {
+        /// False when no import was running or it had already begun to publish.
+        cancelled: bool,
+    },
     /// The version of zobrist.
     Version {
         /// The version of this crate.
