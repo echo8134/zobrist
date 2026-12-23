@@ -48,6 +48,69 @@ conflicts and a new save. It also checks refusal to overwrite and rejection of
 damaged backups. It uses no existing configuration, proxy, WorkOS or Sentry.
 It does not exercise systemd, TLS, a second disk or a real identity provider.
 
+It also creates the empty library described below, checks that a second run
+and invalid catalogs write nothing, grants two disposable accounts in a copy
+and checks their collections, descriptions, searches and a restored snapshot.
+
+## Start an empty reference library
+
+[library.json](library.json) is the starter catalog. It names five collections
+and no users, so a new library grants nothing. With the CLI built as above
+and the same `CARGO_TARGET_DIR`, create the library in a directory that does
+not exist yet. Keep it outside the checkout.
+
+```sh
+umask 077
+library=$(mktemp -d "$HOME/zobrist-library.XXXXXXXX")/state
+python3 -I ops/preview/init_library.py "$library"
+"$CARGO_TARGET_DIR/debug/zobrist" database info "$library/references/club.zobrist"
+```
+
+The command checks the whole catalog before it writes. It then creates
+`references/` with one empty native file per collection, an empty
+`preview.json.analyses/` and last `preview.json`. Each file comes from
+`zobrist database create` with an empty PGN, so `database info` prints
+`games: 0`. The command needs no network and starts no server. It refuses a
+destination that exists and changes nothing there. If a step fails, it removes
+the new directory, so no partial configuration remains. The server never
+creates missing data. It refuses to start when a configured file is absent.
+
+Start the server on loopback. Run curl in a second terminal and expect 401
+because no account exists yet. Stop the server with Ctrl+C.
+
+```sh
+"$CARGO_TARGET_DIR/debug/zobrist-server" --config "$library/preview.json" \
+  --port 18134 --web target/web
+```
+
+```sh
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18134/api/me
+```
+
+Grant access in the stopped library's `preview.json`, never in the catalog.
+Add each account to `users` as [Guest layout and startup](#guest-layout-and-startup)
+describes and list the collection IDs it may read in its `collections`.
+Use synthetic accounts for a rehearsal. After a restart, `GET /api/me` with
+an account's code returns the ID, name and description of each collection
+granted to that account and no file path. A collection without a
+`description` returns its ID and name alone. Other collections answer 404.
+Back up and restore the stopped library as described below.
+
+To extend the catalog, add an entry to `collections` in the catalog and run
+the command into another new directory, or pass a copy with `--catalog FILE`.
+
+| Member | Rule |
+| --- | --- |
+| `id` | Letters, digits, underscores or hyphens. Unique, and never reused for other games |
+| `name` | The title players see |
+| `description` | Optional. One or two sentences that say which games belong |
+| `path` | A unique simple filename directly under `references/`, ending in `.zobrist` |
+
+The catalog must keep an empty `users` list. The command never changes an
+existing library. To add a collection to one, stop the server, create the
+file with `zobrist database create` and add the same entry to its
+`preview.json`. This setup holds no games and no import rules.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
