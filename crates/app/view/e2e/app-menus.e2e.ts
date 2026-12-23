@@ -525,4 +525,20 @@ describe("the Application menu", () => {
       await expect(scrollButton("right")).not.toExist();
     },
   );
+
+  onFiles(
+    "hides the scroll buttons when pairing two tabs frees just enough space",
+    async (app) => {
+      // Five separate tabs need 816 px. A pair removes one 4 px gap and fits in 814 px.
+      await resize(app, 1150);
+      for (let board = 1; board <= 5; board += 1) await plusButton(app).click();
+      await expect(boardTabs(app)).toBeElementsArrayOfSize(5);
+      const left = app.$("header").$("aria/Scroll tabs left");
+      await expect(left).toBeDisplayed();
+      await pairBoards(app);
+      await expect(boardTabs(app)).toBeElementsArrayOfSize(5);
+      await expect(left).not.toExist();
+      await expect(app.$("header").$("aria/Scroll tabs right")).not.toExist();
+    },
+  );
 });

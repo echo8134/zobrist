@@ -341,7 +341,7 @@ export function TopBar({
   useLayoutEffect(() => {
     if (strip.current)
       setOverflows(tabsOverflow(strip.current, stripButtons.current));
-  }, [halves.length, focus === undefined, asksToClose]);
+  }, [halves.length, shown.pairs, focus === undefined, asksToClose]);
   useLayoutEffect(() => {
     const tabs = strip.current;
     if (!tabs) return;
