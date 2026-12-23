@@ -1,11 +1,15 @@
 import {
   BookOpen,
   Database,
+  Folder,
   History,
+  type LucideIcon,
   PanelLeft,
   Plus,
   RefreshCw,
   Save,
+  Settings,
+  User,
   X,
 } from "lucide-react";
 import {
@@ -23,6 +27,7 @@ import { CloudButton } from "../controls/CloudCatalog";
 import { IconButton } from "../controls/IconButton";
 import { Menu } from "../controls/Menu";
 import { ToolbarButton } from "../controls/ToolbarButton";
+import iconBarStyles from "../frame/IconBar.module.css";
 import tabs from "../frame/TopBar.module.css";
 import type { GamePicture } from "../generated/GamePicture";
 import {
@@ -38,6 +43,7 @@ import {
 const {
   topBar,
   leftPart,
+  collapsed: collapsedLeftPart,
   name,
   tabStrip,
   closableTab,
@@ -48,6 +54,34 @@ const {
 } = tabs;
 
 const { group: menuGroup, title: menuTitle } = menuStyles;
+
+const {
+  iconBar,
+  collapsed: collapsedIconBar,
+  group: pageGroup,
+  entry: pageEntry,
+  name: pageName,
+} = iconBarStyles;
+
+type Page = "Analysis" | "My analyses" | "User" | "Settings";
+type Destination = { page: Page; icon: LucideIcon };
+
+const destinations: readonly (readonly Destination[])[] = [
+  [{ page: "My analyses", icon: Folder }],
+  [
+    { page: "User", icon: User },
+    { page: "Settings", icon: Settings },
+  ],
+];
+
+function isNarrow() {
+  return window.innerWidth <= 960;
+}
+
+/** The control that opened a page can be gone, so the focus goes to the page. */
+function focusPage(section: HTMLElement | null) {
+  section?.focus();
+}
 
 export type Editor = Draft & {
   current?: Analysis;
@@ -116,9 +150,9 @@ type Props = {
   onPending: (pending: boolean) => void;
   onClose?: () => void;
   cloud?: (fen: string, shown: boolean) => ReactNode;
-  account?: ReactNode;
-  theme?: string;
-  setTheme?: (name: string) => void;
+  account: ReactNode;
+  theme: string;
+  setTheme: (name: string) => void;
 };
 
 export function Analyses({
@@ -134,22 +168,46 @@ export function Analyses({
   setTheme,
 }: Props) {
   const [catalog, setCatalog] = useState(false);
-  const [shelf, setShelf] = useState(
-    () => typeof window !== "undefined" && window.innerWidth > 960,
+  const [page, setPage] = useState<Page>("Analysis");
+  const onBoard = shown && page === "Analysis";
+  const [open, setOpen] = useState(
+    () => typeof window !== "undefined" && !isNarrow(),
   );
+  const covered = open && isNarrow();
+  const toggle = useRef<HTMLDivElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
   useEffect(() => {
     const wide = window.matchMedia("(min-width: 961px)");
-    const resize = () => setShelf(wide.matches);
+    const resize = () => setOpen(wide.matches);
     wide.addEventListener("change", resize);
     return () => wide.removeEventListener("change", resize);
   }, []);
+  const dismiss = useCallback(() => {
+    setOpen(false);
+    toggle.current?.querySelector("button")?.focus();
+  }, []);
+  useEffect(() => {
+    if (!covered) return;
+    sidebar.current?.querySelector("button")?.focus();
+    function guard(event: KeyboardEvent) {
+      if (["Home", "ArrowLeft", "ArrowRight", "End"].includes(event.key))
+        event.stopPropagation();
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss();
+    }
+    // Cloud captures move keys on the document, and only the window hears them earlier.
+    window.addEventListener("keydown", guard, true);
+    return () => window.removeEventListener("keydown", guard, true);
+  }, [covered, dismiss]);
   const [menu, setMenu] = useState<string>();
   const trigger = useRef<HTMLDivElement>(null);
-  function toggleShelf() {
-    setShelf(!shelf);
+  function goTo(next: Page) {
+    setPage(next);
+    if (covered) dismiss();
   }
   function toggleCloud() {
-    if (window.innerWidth <= 960) setShelf(false);
     setCatalog(!catalog);
     if (!catalog && window.innerWidth < 760)
       requestAnimationFrame(() =>
@@ -276,7 +334,7 @@ export function Analyses({
           boardNow.current = undefined;
           setBoard(undefined);
           setCatalog(false);
-          if (window.innerWidth <= 960) setShelf(false);
+          setPage("Analysis");
           edit({ current: result, title: result.title, pgn: result.pgn });
         }
       },
@@ -422,7 +480,7 @@ export function Analyses({
       setRaw(false);
       setError("");
       setCatalog(false);
-      if (window.innerWidth <= 960) setShelf(false);
+      goTo("Analysis");
       change({ title: "", pgn: "*" });
     });
   }
@@ -432,7 +490,7 @@ export function Analyses({
       if (!discard("Discard unsaved changes?")) return;
       change();
       onClose?.();
-      setShelf(true);
+      goTo("Analysis");
       setPreview(undefined);
       setError("");
     });
@@ -520,7 +578,7 @@ export function Analyses({
   }
 
   const extra = [
-    { name: "My analyses", checked: shelf, disabled: false, run: toggleShelf },
+    { name: "My analyses", disabled: false, run: () => goTo("My analyses") },
     {
       name: "Refresh analyses",
       disabled: busy,
@@ -531,7 +589,7 @@ export function Analyses({
     name,
     checked: theme === name,
     disabled: false,
-    run: () => setTheme?.(name),
+    run: () => setTheme(name),
   }));
   const menus = [
     {
@@ -557,15 +615,18 @@ export function Analyses({
     },
   ];
   return (
-    <div className="gameFrame" data-shelf={shelf || undefined}>
+    <div className="gameFrame" data-navigation={open || undefined}>
       <header className={`${topBar} top`}>
-        <div className={leftPart}>
+        <div
+          className={open ? leftPart : `${leftPart} ${collapsedLeftPart}`}
+          ref={toggle}
+        >
           <IconButton
-            name="Toggle sidebar"
+            name={open ? "Collapse the icon bar" : "Open the icon bar"}
             icon={PanelLeft}
-            onClick={toggleShelf}
+            onClick={() => setOpen(!open)}
           />
-          <span className={name}>zobrist</span>
+          {open && <span className={name}>zobrist</span>}
         </div>
         <div className={tabStrip}>
           {editor && (
@@ -573,8 +634,11 @@ export function Analyses({
               <button
                 type="button"
                 className={tabButton}
-                aria-current="page"
-                onClick={() => form.current?.querySelector("input")?.select()}
+                aria-current={page === "Analysis" ? "page" : "false"}
+                onClick={() => {
+                  goTo("Analysis");
+                  form.current?.querySelector("input")?.select();
+                }}
               >
                 {dirty && <span className={dot} title="Unsaved changes" />}
                 <span className={tabLabel}>{editor.title || "New game"}</span>
@@ -597,53 +661,129 @@ export function Analyses({
             onClick={start}
           />
         </div>
-        {account}
       </header>
-      <section
-        className="library panel"
-        hidden={!shelf}
-        aria-label="My analyses"
+      <nav
+        ref={sidebar}
+        aria-label="Pages"
+        className={`desktop ${iconBar} ${open ? "" : collapsedIconBar}`}
       >
-        <div className="bar">
-          <h2>My analyses</h2>
-          <IconButton
-            name="Refresh analyses"
-            icon={RefreshCw}
-            disabled={busy}
-            onClick={() => setReload(reload + 1)}
-          />
-        </div>
-        {listNotice && (
-          <p className="notice" role="alert">
-            {listNotice}
-          </p>
-        )}
-        {!listNotice && !library && (
-          <p className="notice" role="status">
-            Loading analyses…
-          </p>
-        )}
-        {!listNotice && library?.items.length === 0 && (
-          <p className="notice">No saved analyses.</p>
-        )}
-        <div className="rows">
-          {library?.items.map(({ id, title, version }) => (
-            <button
-              type="button"
-              className="analysisRow"
-              key={id}
-              disabled={busy}
-              aria-current={current?.id === id}
-              title={title}
-              onClick={() => read(id)}
-            >
-              <span className="truncate">{title}</span> <span>v{version}</span>
-            </button>
-          ))}
-        </div>
-      </section>
+        {destinations.map((group) => (
+          <div className={pageGroup} key={group[0]?.page}>
+            {group.map(({ page: next, icon: Icon }) => (
+              <button
+                key={next}
+                type="button"
+                className={pageEntry}
+                aria-label={next}
+                title={open ? undefined : next}
+                aria-current={page === next ? "page" : undefined}
+                onClick={() => goTo(next)}
+              >
+                <Icon />
+                <span className={pageName}>{next}</span>
+              </button>
+            ))}
+          </div>
+        ))}
+      </nav>
+      {covered && (
+        <button
+          type="button"
+          className="scrim"
+          aria-label="Close navigation"
+          onClick={dismiss}
+        />
+      )}
+      {page !== "Analysis" && (
+        <section
+          key={page}
+          ref={focusPage}
+          tabIndex={-1}
+          className="page panel"
+          aria-label={page}
+          inert={covered}
+        >
+          <div className="bar">
+            <h2>{page}</h2>
+            {page === "My analyses" && (
+              <IconButton
+                name="Refresh analyses"
+                icon={RefreshCw}
+                disabled={busy}
+                onClick={() => setReload(reload + 1)}
+              />
+            )}
+          </div>
+          {page === "My analyses" && (
+            <>
+              {listNotice && (
+                <p className="notice" role="alert">
+                  {listNotice}
+                </p>
+              )}
+              {error && (
+                <p className="notice" role="alert">
+                  {error}
+                </p>
+              )}
+              {reading && (
+                <p className="notice" role="status">
+                  Opening…
+                </p>
+              )}
+              {!listNotice && !library && (
+                <p className="notice" role="status">
+                  Loading analyses…
+                </p>
+              )}
+              {!listNotice && library?.items.length === 0 && (
+                <p className="notice">No saved analyses.</p>
+              )}
+              <div className="rows">
+                {library?.items.map(({ id, title, version }) => (
+                  <button
+                    type="button"
+                    className="analysisRow"
+                    key={id}
+                    disabled={busy}
+                    aria-current={current?.id === id}
+                    title={title}
+                    onClick={() => read(id)}
+                  >
+                    <span className="truncate">{title}</span>{" "}
+                    <span>v{version}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {page === "User" && <div className="account">{account}</div>}
+          {page === "Settings" && (
+            <fieldset className="themes">
+              <legend>Theme</legend>
+              {themes.map(({ name, checked, run }) => (
+                <label key={name}>
+                  <input
+                    type="radio"
+                    name="theme"
+                    value={name}
+                    checked={checked}
+                    onChange={run}
+                  />
+                  {name}
+                </label>
+              ))}
+            </fieldset>
+          )}
+        </section>
+      )}
       {editor ? (
-        <section className="editor panel" aria-label="Analysis">
+        <section
+          className="editor panel"
+          aria-label="Analysis"
+          hidden={page !== "Analysis"}
+          inert={covered}
+        >
           <div className="bar">
             {menus.map(({ name, entries }) => (
               <div
@@ -677,8 +817,8 @@ export function Analyses({
             <ToolbarButton
               icon={Database}
               label="Databases"
-              active={shelf}
-              run={toggleShelf}
+              active={false}
+              run={() => goTo("My analyses")}
               optionsLabel="Database options"
               entries={extra}
             />
@@ -786,13 +926,13 @@ export function Analyses({
                 <AnalysisWorkspace
                   panel={{
                     shown: catalog,
-                    content: cloud?.(picture.fen, catalog && shown),
+                    content: cloud?.(picture.fen, catalog && onBoard),
                   }}
                   key={drawn.key}
                   picture={picture}
                   edit={(intent) => send(intent, drawn)}
                   onSave={submit}
-                  focused={shown && !busy}
+                  focused={onBoard && !covered && !busy}
                 />
               </div>
             ) : (
@@ -874,7 +1014,11 @@ export function Analyses({
           </div>
         </section>
       ) : (
-        <div className="empty panel">
+        <div
+          className="empty panel"
+          hidden={page !== "Analysis"}
+          inert={covered}
+        >
           <BookOpen />
           <p>
             Open a saved analysis, choose <strong>Analyze game</strong> in a

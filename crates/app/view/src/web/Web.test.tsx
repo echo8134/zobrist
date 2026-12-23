@@ -259,6 +259,9 @@ test("a conflict keeps the draft on screen without offering another stale update
       api={client("test-code", vi.fn())}
       editor={afterConflict({ current, title: "New title", pgn: "1. d4 *" })}
       edit={vi.fn()}
+      account="Ada"
+      theme="System"
+      setTheme={vi.fn()}
     />,
   );
   expect(view).toContain('value="New title"');
@@ -414,10 +417,20 @@ test("a fresh board starts clean without claiming a saved version", () => {
       api={client("test-code", vi.fn())}
       editor={blank}
       edit={vi.fn()}
+      account="Ada"
+      theme="System"
+      setTheme={vi.fn()}
     />,
   );
   expect(view).toContain("New game");
   expect(view).not.toContain("Saved ·");
   expect(view).toContain("Databases");
   expect(view).toContain("Zobrist Cloud");
+  const sidebar = view.slice(view.indexOf("<nav"), view.indexOf("</nav>"));
+  const groups = sidebar.split("<div").slice(1);
+  expect(
+    groups.map((group) =>
+      [...group.matchAll(/aria-label="([^"]*)"/g)].map(([, label]) => label),
+    ),
+  ).toEqual([["My analyses"], ["User", "Settings"]]);
 });
