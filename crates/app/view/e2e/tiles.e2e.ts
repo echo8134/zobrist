@@ -15,6 +15,8 @@ import { documentTab } from "./library";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
 import {
+  boardMenus,
+  boardMenuTitles,
   choose,
   expectTiles,
   inWindow,
@@ -784,13 +786,6 @@ const boardTile = 'main section[aria-label="Board"]';
 /** How far a control of a tile shows: 0 is hidden and 1 is shown. */
 const shows = async (control: ReturnType<typeof tile>) =>
   Number((await control.getCSSProperty("opacity")).value);
-const titles = () =>
-  browser
-    .$$(
-      'main:not([hidden]) > div:has(> output) button[aria-haspopup="menu"]:not([aria-label="Engine options"],[aria-label="Database options"])',
-    )
-    .map((each) => each.getText());
-
 const afterE4 = [
   "rnbqkbnr",
   "pppppppp",
@@ -902,7 +897,7 @@ describe("the board in its tile", () => {
       Board: { x: 54, y: 86, width: 558, height: 708 },
       Notation: { x: 618, y: 86, width: 656, height: 708 },
     });
-    expect(await titles()).toEqual(["Game", "Edit", "View", "Layout"]);
+    expect(await boardMenuTitles()).toEqual(boardMenus);
     await expect(
       browser.$$("main:not([hidden]) > div:first-child output"),
     ).toBeElementsArrayOfSize(1);
@@ -1128,7 +1123,7 @@ describe("the board in its tile", () => {
 
       await expect(browser.$("main aside").$(`aria/${field}`)).toBeDisplayed();
       expect(await tiles()).toEqual({});
-      expect(await titles()).toEqual(["Game", "Edit", "View"]);
+      expect(await boardMenuTitles()).toEqual(["Game", "Edit", "View"]);
       await title("View").click();
       expect(await listed()).toEqual(viewEntries);
       await expect(menu().$$("button:enabled")).toBeElementsArrayOfSize(1);
@@ -1244,7 +1239,7 @@ describe("the board in its tile", () => {
       Notation: { x: 618, y: 86, width: 656, height: 708 },
     });
     await expectBoard(afterPromotionWithBlackAtBottom);
-    expect(await titles()).toEqual(["Game", "Edit", "View", "Layout"]);
+    expect(await boardMenuTitles()).toEqual(boardMenus);
     expect(await rectangleOf("main cg-board")).toEqual({
       x: 85,
       y: 126,

@@ -13,7 +13,13 @@ import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
-import { expectTiles, tile, viewEntries } from "./tiles";
+import {
+  boardMenus,
+  boardMenuTitles,
+  expectTiles,
+  tile,
+  viewEntries,
+} from "./tiles";
 
 const menu = (app: WebdriverIO.Browser) => app.$('main [role="menu"]');
 async function pairBoards(app: WebdriverIO.Browser) {
@@ -464,15 +470,7 @@ describe("the board menus", () => {
   onNewBoard(
     "places the board menus above the tiles and move navigation directly below the squares",
     async (app) => {
-      const titles = app.$$(
-        'main:not([hidden]) > div:has(> output) button[aria-haspopup="menu"]:not([aria-label="Engine options"],[aria-label="Database options"])',
-      );
-      expect(await titles.map((button) => button.getText())).toEqual([
-        "Game",
-        "Edit",
-        "View",
-        "Layout",
-      ]);
+      expect(await boardMenuTitles(app)).toEqual(boardMenus);
       expect(
         await app.execute(`
       const row = document.querySelector("main output").parentElement.getBoundingClientRect();

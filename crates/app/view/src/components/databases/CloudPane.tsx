@@ -7,7 +7,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { type App, FaceIdentity, type Game } from "../../component";
+import {
+  type App,
+  BoardIdentity,
+  FaceIdentity,
+  type Game,
+} from "../../component";
 import {
   CloudCatalog,
   CloudCredit,
@@ -32,6 +37,7 @@ import {
   cloudMessages,
   cloudSession,
   openCloudGame,
+  pickCloud,
   positionSearch,
   searchCloud,
 } from "./positionSearch";
@@ -103,6 +109,7 @@ function useCloudSearch<Marker extends HTMLElement>(
 }
 
 export function CloudPane({ game, app }: { game: Game; app: App }) {
+  const board = use(BoardIdentity);
   const view = positionSearch(use(FaceIdentity));
   const session = useSyncExternalStore(
     cloudSession.subscribe,
@@ -135,7 +142,6 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
   const key = collection && cloudKey(collection.id);
 
   useEffect(() => {
-    // Opening the panel is the explicit step that may contact the server. It sends no position.
     if (cloudSession.current().type === "Idle") cloudSession.connect();
   }, []);
   useEffect(() => {
@@ -160,7 +166,10 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
                 type="button"
                 aria-label="Back to collections"
                 title="Back to collections"
-                onClick={() => view.chooseCloud(undefined)}
+                onClick={() => {
+                  setMissing(false);
+                  view.chooseCloud(undefined);
+                }}
               >
                 <Library size={15} aria-hidden="true" />
                 <span>Collections</span>
@@ -274,6 +283,7 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
                 onOpenLink={openLink}
                 onSelect={(selected) => {
                   setMissing(false);
+                  pickCloud(board, selected);
                   view.chooseCloud(selected);
                 }}
               />

@@ -10,9 +10,10 @@ import { expectMove, play, showBoardTile } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
-import { tile } from "./tiles";
+import { listed, tile } from "./tiles";
 
 const code = "synthetic-preview-code-0123456789abcdef";
+const start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const afterE5 = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2";
 const afterNf3 =
   "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2";
@@ -27,6 +28,99 @@ const cloudButton = (app: WebdriverIO.Browser) =>
   app
     .$("main[data-game]:not([hidden])")
     .$('.//button[@aria-label="Database options"]/following::button[1]');
+const cloudOptions = (app: WebdriverIO.Browser) =>
+  app.$('main[data-game]:not([hidden]) button[aria-label="Cloud options"]');
+const cloudMenu = (app: WebdriverIO.Browser) =>
+  app.$('[role="menu"][aria-label="Cloud options"]');
+
+const accountCollections = [
+  { id: "alpha", name: "Alpha Games", description: "Synthetic" },
+  { id: "beta", name: "Beta Games" },
+  { id: "archive", name: "Zobrist Complete" },
+  { id: "gamma", name: "Gamma Games (Planned)" },
+];
+
+/** A synthetic account. It records each position as "collection FEN" and each game that the app asks for. */
+function syntheticCloud(
+  collections: readonly object[] = accountCollections,
+  granted: Promise<void> = Promise.resolve(),
+) {
+  const positions: string[] = [];
+  const fetched: string[] = [];
+  const revoked = new Set<string>();
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const [, searched] =
+      /^\/api\/collections\/(\w+)\/position$/.exec(url.pathname) ?? [];
+    if (request.headers.authorization !== `Bearer ${code}`)
+      response.writeHead(401).end();
+    else if (url.pathname === "/api/me")
+      void granted.then(() =>
+        response.end(JSON.stringify({ id: "synthetic-player", collections })),
+      );
+    else if (searched) {
+      const fen = url.searchParams.get("fen") ?? "";
+      positions.push(`${searched} ${fen}`);
+      if (revoked.has(searched)) {
+        response.writeHead(404).end('{"error":"Collection not found."}');
+        return;
+      }
+      const san = fen === afterNf3 ? "Nc6" : "Nf3";
+      response.end(
+        JSON.stringify({
+          fen,
+          total: 1,
+          moves: [{ san, games: 1, white: 1, draws: 0, black: 0 }],
+          games: [
+            {
+              number: 7,
+              white: "Ada",
+              black: "Ben",
+              result: "1-0",
+              event: "Synthetic Open",
+              year: 2001,
+              ply: 3,
+            },
+          ],
+        }),
+      );
+    } else if (url.pathname.startsWith("/api/collections/alpha/games/")) {
+      fetched.push(url.pathname);
+      response.end(
+        JSON.stringify({
+          pgn: '[White "Ada"]\n[Black "Ben"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n',
+        }),
+      );
+    } else response.writeHead(404).end();
+  });
+  /** A search leaves after 350 ms, so a position sent too early would have arrived by then. */
+  const expectPositions = async (
+    app: WebdriverIO.Browser,
+    expected: string[],
+  ) => {
+    await app.pause(550);
+    expect(positions).toEqual(expected);
+  };
+  return { server, positions, fetched, revoked, expectPositions };
+}
+
+async function withSyntheticCloud(
+  work: string,
+  { server }: ReturnType<typeof syntheticCloud>,
+  visit: (app: WebdriverIO.Browser) => Promise<void>,
+) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing test port");
+    await withCloudApp(work, `http://127.0.0.1:${address.port}`, visit);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
 
 /** The app takes the code from its standard input, which the driver leaves empty. */
 async function withCloudApp(
@@ -74,6 +168,35 @@ async function withCloudApp(
   }
 }
 
+async function openAtNf3(app: WebdriverIO.Browser) {
+  await app.setWindowSize(1280, 800);
+  await app.$("header").$("aria/New board").click();
+  await play(app, "e2", "e4", "e4");
+  await play(app, "e7", "e5", "e5");
+  await play(app, "g1", "f3", "Nf3");
+  await play(app, "b8", "c6", "Nc6");
+  await app.keys("ArrowLeft");
+  await expectMove(app, "Nf3");
+}
+
+async function keepAnalysis(app: WebdriverIO.Browser) {
+  await openAtNf3(app);
+  await showBoardTile("Engine", app);
+  const kept = [
+    app.$("main[data-game]:not([hidden]) cg-board"),
+    tile("Engine", app).$('section[aria-label="Engine analysis"]'),
+  ];
+  for (const element of kept)
+    await app.execute(
+      'arguments[0].dataset.kept = "yes"',
+      await element.getElement(),
+    );
+  return kept;
+}
+
+const cloudGames = (app: WebdriverIO.Browser) =>
+  panel(app).$('table[aria-label="Zobrist Cloud games"]');
+
 describe("the Cloud panel of a board", () => {
   let work: string;
   beforeEach(() => {
@@ -83,259 +206,358 @@ describe("the Cloud panel of a board", () => {
 
   it("searches the board position only in a chosen collection and keeps the analysis open", async function () {
     this.timeout(120000);
-    const positions: string[] = [];
-    const fetched: string[] = [];
-    const server = createServer((request, response) => {
-      const url = new URL(request.url ?? "/", "http://127.0.0.1");
-      if (request.headers.authorization !== `Bearer ${code}`)
-        response.writeHead(401).end();
-      else if (url.pathname === "/api/me")
-        response.end(
-          JSON.stringify({
-            id: "synthetic-player",
-            collections: [
-              { id: "alpha", name: "Alpha Games", description: "Synthetic" },
-              { id: "beta", name: "Beta Games" },
-              { id: "archive", name: "Zobrist Complete" },
-              { id: "gamma", name: "Gamma Games (Planned)" },
-            ],
-          }),
-        );
-      else if (url.pathname === "/api/collections/alpha/position") {
-        const fen = url.searchParams.get("fen") ?? "";
-        positions.push(fen);
-        const san = fen === afterNf3 ? "Nc6" : "Nf3";
-        response.end(
-          JSON.stringify({
-            fen,
-            total: 1,
-            moves: [{ san, games: 1, white: 1, draws: 0, black: 0 }],
-            games: [
-              {
-                number: 7,
-                white: "Ada",
-                black: "Ben",
-                result: "1-0",
-                event: "Synthetic Open",
-                year: 2001,
-                ply: 3,
-              },
-            ],
-          }),
-        );
-      } else if (url.pathname.startsWith("/api/collections/alpha/games/")) {
-        fetched.push(url.pathname);
-        response.end(
-          JSON.stringify({
-            pgn: '[White "Ada"]\n[Black "Ben"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n',
-          }),
-        );
-      } else response.writeHead(404).end();
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    try {
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw Error("Missing test port");
-      await withCloudApp(
-        work,
-        `http://127.0.0.1:${address.port}`,
-        async (app) => {
-          await app.setWindowSize(1280, 800);
-          await app.$("header").$("aria/New board").click();
-          await play(app, "e2", "e4", "e4");
-          await play(app, "e7", "e5", "e5");
-          await play(app, "g1", "f3", "Nf3");
-          await play(app, "b8", "c6", "Nc6");
-          await app.keys("ArrowLeft");
-          await expectMove(app, "Nf3");
-          await showBoardTile("Engine", app);
-          const kept = [
-            app.$("main[data-game]:not([hidden]) cg-board"),
-            tile("Engine", app).$('section[aria-label="Engine analysis"]'),
-          ];
-          for (const element of kept)
-            await app.execute(
-              'arguments[0].dataset.kept = "yes"',
-              await element.getElement(),
-            );
-          // A search leaves after 350 ms, so a position sent too early would have arrived by then.
-          const expectPositions = async (expected: string[]) => {
-            await app.pause(550);
-            expect(positions).toEqual(expected);
-          };
-          const expectFits = async () =>
-            expect(
-              await app.execute(
-                "return arguments[0].scrollWidth <= arguments[0].clientWidth",
-                await panel(app).getElement(),
-              ),
-            ).toBe(true);
+    const cloud = syntheticCloud();
+    await withSyntheticCloud(work, cloud, async (app) => {
+      const kept = await keepAnalysis(app);
+      const expectPositions = (expected: string[]) =>
+        cloud.expectPositions(app, expected);
+      const expectFits = async () =>
+        expect(
+          await app.execute(
+            "return arguments[0].scrollWidth <= arguments[0].clientWidth",
+            await panel(app).getElement(),
+          ),
+        ).toBe(true);
 
-          await app
-            .$(
-              'main[data-game]:not([hidden]) button[aria-label="Database options"]',
-            )
-            .click();
-          const options = app.$('[role="menu"][aria-label="Database options"]');
-          await expect(options.$("button=Lichess Masters")).toBeDisplayed();
-          await expect(options.$("button=Lichess Online")).toBeDisplayed();
-          await expect(options.$("button=Zobrist Cloud")).not.toExist();
-          await app.keys("Escape");
+      await app
+        .$(
+          'main[data-game]:not([hidden]) button[aria-label="Database options"]',
+        )
+        .click();
+      const options = app.$('[role="menu"][aria-label="Database options"]');
+      await expect(options.$("button=Lichess Masters")).toBeDisplayed();
+      await expect(options.$("button=Lichess Online")).toBeDisplayed();
+      await expect(options.$("button=Zobrist Cloud")).not.toExist();
+      await app.keys("Escape");
 
-          await cloudButton(app).click();
-          await expect(panel(app).$(named("Alpha Games"))).toBeEnabled();
-          await expect(panel(app).$(named("Beta Games"))).toBeEnabled();
-          await expect(
-            panel(app).$(named("Gamma Games (Planned)")),
-          ).toBeDisabled();
-          await panel(app).$("a=Lumbra’s Gigabase").click();
-          await panel(app).$("a=CC BY-NC 4.0").click();
-          await app.waitUntil(
-            () =>
-              readFileSync(join(work, "browser-addresses"), "utf8")
-                .trim()
-                .split("\n").length === 2,
-          );
-          expect(readFileSync(join(work, "browser-addresses"), "utf8")).toBe(
-            "https://lumbrasgigabase.com/\nhttps://creativecommons.org/licenses/by-nc/4.0/\n",
-          );
-          await expectPositions([]);
-          await expectMove(app, "Nf3");
-          for (const element of kept)
-            await expect(element).toHaveAttribute("data-kept", "yes");
+      await cloudOptions(app).click();
+      await expect(cloudMenu(app).$("button=Alpha Games")).toBeEnabled();
+      await expect(cloudOptions(app)).not.toHaveAttribute("title");
+      expect(await listed(app)).toEqual([
+        "Alpha Games",
+        "Beta Games",
+        "Zobrist Complete",
+        "Gamma Games (Planned)",
+      ]);
+      await expect(
+        cloudMenu(app).$("button=Gamma Games (Planned)"),
+      ).toBeDisabled();
+      await expectPositions([]);
+      await app.keys("Escape");
+      await expect(cloudMenu(app)).not.toExist();
+      await expect(cloudOptions(app)).toBeFocused();
+      await expect(panel(app)).not.toExist();
+      await expectPositions([]);
+      await expectMove(app, "Nf3");
+      for (const element of kept)
+        await expect(element).toHaveAttribute("data-kept", "yes");
 
-          await panel(app).$(named("Alpha Games")).click();
-          await expect(
-            panel(app).$('button[aria-label="Play Nc6"]'),
-          ).toBeDisplayed();
-          const cloudGames = () =>
-            panel(app).$('table[aria-label="Zobrist Cloud games"]');
-          await expect(cloudGames()).toHaveText(
-            /Ada[\s\S]*1-0[\s\S]*2001[\s\S]*Synthetic Open/,
-          );
-          const about = panel(app).$(
-            'button[aria-label="About this collection"]',
-          );
-          const description = panel(app).$("p[popover]");
-          await about.click();
-          await expect(description).toBeDisplayed();
-          await expect(description).toHaveText("Synthetic");
-          await app.keys("Escape");
-          await expect(description).not.toBeDisplayed();
-          await expect(about).toBeFocused();
-          await app
-            .$('main:not([hidden]) button[aria-label^="Maximize Database"]')
-            .click();
-          await about.click();
-          await app.keys("Escape");
-          await expect(description).not.toBeDisplayed();
-          await expect(about).toBeFocused();
-          nativeKey("enter");
-          await expect(description).toBeDisplayed();
-          await app.keys("Escape");
-          await expect(description).not.toBeDisplayed();
-          await app
-            .$('main:not([hidden]) button[aria-label^="Restore Database"]')
-            .click();
-          await expectMove(app, "Nf3");
-          await expectPositions([afterNf3]);
-          await panel(app).$('button[aria-label="Games"]').click();
-          await expect(
-            panel(app).$('button[aria-label="Play Nc6"]'),
-          ).not.toExist();
-          await expect(cloudGames()).toHaveText(/Ada[\s\S]*Synthetic Open/);
-          await panel(app).$('button[aria-label="Moves"]').click();
-
-          await tile("Notation", app).$("ol").$("button=e5").click();
-          await expectMove(app, "e5");
-          await expect(
-            panel(app).$('button[aria-label="Play Nf3"]'),
-          ).toBeDisplayed();
-          await expectPositions([afterNf3, afterE5]);
-
-          await app.setWindowSize(640, 720);
-          await expectFits();
-          await expect(cloudGames()).toBeDisplayed();
-          await panel(app)
-            .$('button[aria-label="Back to collections"]')
-            .click();
-          await expect(panel(app).$(named("Beta Games"))).toBeEnabled();
-          await expectFits();
-          await app.setWindowSize(1280, 800);
-
-          await panel(app).$(named("Alpha Games")).click();
-          await expect(
-            panel(app).$('button[aria-label="Play Nf3"]'),
-          ).toBeDisplayed();
-          await cloudButton(app).click();
-          await expect(panel(app)).not.toExist();
-          const sent = [...positions];
-          await tile("Notation", app).$("ol").$("button=Nf3").click();
-          await expectMove(app, "Nf3");
-          await expectPositions(sent);
-
-          await cloudButton(app).click();
-          await expect(panel(app).$(named("Alpha Games"))).toBeEnabled();
-          await expect(app.$$(panelSelector)).toBeElementsArrayOfSize(1);
-          await expectPositions(sent);
-          for (const element of kept)
-            await expect(element).toHaveAttribute("data-kept", "yes");
-
-          await app
-            .$('main[data-game]:not([hidden]) button[aria-label="Compare"]')
-            .click();
-          const comparison = app.$(
-            'main[data-game]:not([hidden]) section[aria-label="Database comparison"]',
-          );
-          await comparison
-            .$('button[aria-label="Choose comparison sources"]')
-            .click();
-          const source = (name: string) =>
-            comparison.$(`.//label[contains(., "${name}")]//input`);
-          await expect(source("Gamma Games (Planned)")).toBeDisabled();
-          await source("Alpha Games").click();
-          await app.keys("Escape");
-          await expect(
-            comparison.$('button[aria-label="Play Nc6"]'),
-          ).toBeDisplayed();
-          await expect(app.$$(panelSelector)).toBeElementsArrayOfSize(1);
-
-          await panel(app).$(named("Alpha Games")).click();
-          await expect(
-            panel(app).$('button[aria-label="Play Nc6"]'),
-          ).toBeDisplayed();
-          const searched = [...positions];
-          expect(fetched).toEqual([]);
-          await nativeClick(
-            app,
-            cloudGames().$('button[aria-label^="Select Ada"]'),
-            "double",
-          );
-          await expect(
-            app.$$("header [data-board-tab]"),
-          ).toBeElementsArrayOfSize(2);
-          await expect(
-            app.$('header [data-board-tab][aria-selected="true"]'),
-          ).toHaveText("Ada - Ben");
-          await expect(
-            app.$('main:not([hidden]) ol button[aria-current="true"]'),
-          ).toHaveText("Nf3");
-          expect(fetched).toEqual(["/api/collections/alpha/games/7"]);
-          await expectPositions(searched);
-
-          await app.$("header").$("aria/New board").click();
-          await expect(panel(app)).not.toExist();
-          await cloudButton(app).click();
-          await expect(panel(app).$(named("Alpha Games"))).toBeEnabled();
-          await expect(app.$$(panelSelector)).toBeElementsArrayOfSize(1);
-        },
+      await cloudOptions(app).click();
+      await cloudMenu(app).$("button=Alpha Games").click();
+      await expect(
+        panel(app).$('button[aria-label="Play Nc6"]'),
+      ).toBeDisplayed();
+      await expect(cloudGames(app)).toHaveText(
+        /Ada[\s\S]*1-0[\s\S]*2001[\s\S]*Synthetic Open/,
       );
-    } finally {
-      server.close();
-      server.closeAllConnections();
-    }
+      const about = panel(app).$('button[aria-label="About this collection"]');
+      const description = panel(app).$("p[popover]");
+      await about.click();
+      await expect(description).toBeDisplayed();
+      await expect(description).toHaveText("Synthetic");
+      await app.keys("Escape");
+      await expect(description).not.toBeDisplayed();
+      await expect(about).toBeFocused();
+      await app
+        .$('main:not([hidden]) button[aria-label^="Maximize Database"]')
+        .click();
+      await about.click();
+      await app.keys("Escape");
+      await expect(description).not.toBeDisplayed();
+      await expect(about).toBeFocused();
+      nativeKey("enter");
+      await expect(description).toBeDisplayed();
+      await app.keys("Escape");
+      await expect(description).not.toBeDisplayed();
+      await app
+        .$('main:not([hidden]) button[aria-label^="Restore Database"]')
+        .click();
+      await expectMove(app, "Nf3");
+      await expectPositions([`alpha ${afterNf3}`]);
+      await panel(app).$('button[aria-label="Games"]').click();
+      await expect(panel(app).$('button[aria-label="Play Nc6"]')).not.toExist();
+      await expect(cloudGames(app)).toHaveText(/Ada[\s\S]*Synthetic Open/);
+      await panel(app).$('button[aria-label="Moves"]').click();
+
+      await tile("Notation", app).$("ol").$("button=e5").click();
+      await expectMove(app, "e5");
+      await expect(
+        panel(app).$('button[aria-label="Play Nf3"]'),
+      ).toBeDisplayed();
+      await expectPositions([`alpha ${afterNf3}`, `alpha ${afterE5}`]);
+
+      await app.setWindowSize(640, 720);
+      await expectFits();
+      await expect(cloudGames(app)).toBeDisplayed();
+      await panel(app).$('button[aria-label="Back to collections"]').click();
+      await expect(panel(app).$(named("Beta Games"))).toBeEnabled();
+      await expectFits();
+      await app.setWindowSize(1280, 800);
+      await expect(panel(app).$(named("Alpha Games"))).toBeEnabled();
+      await expect(panel(app).$(named("Gamma Games (Planned)"))).toBeDisabled();
+      await panel(app).$("a=Lumbra’s Gigabase").click();
+      await panel(app).$("a=CC BY-NC 4.0").click();
+      await app.waitUntil(
+        () =>
+          readFileSync(join(work, "browser-addresses"), "utf8")
+            .trim()
+            .split("\n").length === 2,
+      );
+      expect(readFileSync(join(work, "browser-addresses"), "utf8")).toBe(
+        "https://lumbrasgigabase.com/\nhttps://creativecommons.org/licenses/by-nc/4.0/\n",
+      );
+      await expectPositions([`alpha ${afterNf3}`, `alpha ${afterE5}`]);
+
+      for (const element of kept)
+        await expect(element).toHaveAttribute("data-kept", "yes");
+    });
+  });
+
+  it("reuses the board's choice, compares it and opens the game at its matching move", async () => {
+    const cloud = syntheticCloud();
+    const { positions, fetched } = cloud;
+    await withSyntheticCloud(work, cloud, async (app) => {
+      const kept = await keepAnalysis(app);
+      const expectPositions = (expected: string[]) =>
+        cloud.expectPositions(app, expected);
+      await tile("Notation", app).$("ol").$("button=e5").click();
+      await expectMove(app, "e5");
+      await cloudOptions(app).click();
+      await cloudMenu(app).$("button=Alpha Games").click();
+      await expect(
+        panel(app).$('button[aria-label="Play Nf3"]'),
+      ).toBeDisplayed();
+      await cloudButton(app).click();
+      await expect(panel(app)).not.toExist();
+      const sent = [`alpha ${afterE5}`];
+      await tile("Notation", app).$("ol").$("button=Nf3").click();
+      await expectMove(app, "Nf3");
+      await expectPositions(sent);
+
+      await expect(cloudButton(app)).toHaveAttribute(
+        "title",
+        "Search this position in Alpha Games",
+      );
+      await cloudButton(app).click();
+      await expect(
+        panel(app).$('button[aria-label="Play Nc6"]'),
+      ).toBeDisplayed();
+      await expect(app.$$(panelSelector)).toBeElementsArrayOfSize(1);
+      await expectPositions([...sent, `alpha ${afterNf3}`]);
+      for (const element of kept)
+        await expect(element).toHaveAttribute("data-kept", "yes");
+
+      await app
+        .$('main[data-game]:not([hidden]) button[aria-label="Compare"]')
+        .click();
+      const comparison = app.$(
+        'main[data-game]:not([hidden]) section[aria-label="Database comparison"]',
+      );
+      await comparison
+        .$('button[aria-label="Choose comparison sources"]')
+        .click();
+      const source = (name: string) =>
+        comparison.$(`.//label[contains(., "${name}")]//input`);
+      await expect(source("Gamma Games (Planned)")).toBeDisabled();
+      await source("Alpha Games").click();
+      await app.keys("Escape");
+      await expect(
+        comparison.$('button[aria-label="Play Nc6"]'),
+      ).toBeDisplayed();
+      await expect(app.$$(panelSelector)).toBeElementsArrayOfSize(1);
+
+      await panel(app).$('button[aria-label="Back to collections"]').click();
+      await panel(app).$(named("Alpha Games")).click();
+      await expect(
+        panel(app).$('button[aria-label="Play Nc6"]'),
+      ).toBeDisplayed();
+      const searched = [...positions];
+      expect(fetched).toEqual([]);
+      await nativeClick(
+        app,
+        cloudGames(app).$('button[aria-label^="Select Ada"]'),
+        "double",
+      );
+      await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+        2,
+      );
+      await expect(
+        app.$('header [data-board-tab][aria-selected="true"]'),
+      ).toHaveText("Ada - Ben");
+      await expect(
+        app.$('main:not([hidden]) ol button[aria-current="true"]'),
+      ).toHaveText("Nf3");
+      expect(fetched).toEqual(["/api/collections/alpha/games/7"]);
+      await expectPositions(searched);
+
+      await app.$("header").$("aria/New board").click();
+      await expect(panel(app)).not.toExist();
+      await expect(cloudButton(app)).toHaveAttribute(
+        "title",
+        "Search this position in Zobrist Complete",
+      );
+      await expectPositions(searched);
+      await cloudButton(app).click();
+      await expect(
+        panel(app).$('button[aria-label="Play Nf3"]'),
+      ).toBeDisplayed();
+      await expect(app.$$(panelSelector)).toBeElementsArrayOfSize(1);
+      await expectPositions([...searched, `archive ${start}`]);
+    });
+  });
+
+  it("searches Zobrist Complete in one click and asks again after a revoked choice", async function () {
+    this.timeout(120000);
+    const cloud = syntheticCloud();
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await openAtNf3(app);
+      const board = app.$("main[data-game]:not([hidden]) cg-board");
+      await app.execute(
+        'arguments[0].dataset.kept = "yes"',
+        await board.getElement(),
+      );
+      await expect(cloudButton(app)).toHaveAttribute(
+        "title",
+        "Connect to Zobrist Cloud and search this position",
+      );
+      await cloud.expectPositions(app, []);
+
+      await nativeClick(app, cloudButton(app));
+      await expect(
+        panel(app).$('button[aria-label="Play Nc6"]'),
+      ).toBeDisplayed();
+      await expect(panel(app).$("strong")).toHaveText("Zobrist Complete");
+      const complete = `archive ${afterNf3}`;
+      await cloud.expectPositions(app, [complete]);
+      await expectMove(app, "Nf3");
+      await expect(board).toHaveAttribute("data-kept", "yes");
+
+      await cloudButton(app).click();
+      await expect(panel(app)).not.toExist();
+      await expect(cloudButton(app)).toHaveAttribute(
+        "title",
+        "Search this position in Zobrist Complete",
+      );
+      for (const width of [640, 1280]) {
+        await app.setWindowSize(width, 800);
+        await cloudOptions(app).click();
+        await expect(
+          cloudMenu(app).$("button=Zobrist Complete"),
+        ).toHaveAttribute("aria-checked", "true");
+        expect(
+          await app.execute(
+            `const { left, right } = arguments[0].getBoundingClientRect();
+             return left >= 0 && right <= innerWidth;`,
+            await cloudMenu(app).getElement(),
+          ),
+        ).toBe(true);
+        nativeKey("escape");
+        await expect(cloudMenu(app)).not.toExist();
+      }
+      await cloud.expectPositions(app, [complete]);
+
+      await cloudOptions(app).click();
+      await expect(cloudMenu(app)).toBeDisplayed();
+      nativeKey("down");
+      await expect(cloudMenu(app).$("button=Alpha Games")).toBeFocused();
+      nativeKey("enter");
+      await expect(panel(app).$("strong")).toHaveText("Alpha Games");
+      await expect(
+        panel(app).$('button[aria-label="Play Nc6"]'),
+      ).toBeDisplayed();
+      const alpha = `alpha ${afterNf3}`;
+      await cloud.expectPositions(app, [complete, alpha]);
+
+      cloud.revoked.add("alpha");
+      await tile("Notation", app).$("ol").$("button=e5").click();
+      await expectMove(app, "e5");
+      await expect(panel(app).$('[role="alert"]')).toHaveText(
+        "This collection is no longer available.",
+      );
+      const revoked = [complete, alpha, `alpha ${afterE5}`];
+      await cloud.expectPositions(app, revoked);
+      await cloudButton(app).click();
+      await expect(panel(app)).not.toExist();
+
+      await cloudButton(app).click();
+      await expect(cloudMenu(app).$("button=Zobrist Complete")).toBeEnabled();
+      await expect(cloudMenu(app).$("button=Alpha Games")).not.toExist();
+      await expect(panel(app)).not.toExist();
+      await cloud.expectPositions(app, revoked);
+      await cloudMenu(app).$("button=Zobrist Complete").click();
+      await expect(
+        panel(app).$('button[aria-label="Play Nf3"]'),
+      ).toBeDisplayed();
+      await cloud.expectPositions(app, [...revoked, `archive ${afterE5}`]);
+    });
+  });
+
+  it("asks for a collection on the first click when none is preferred", async function () {
+    this.timeout(60000);
+    const cloud = syntheticCloud(accountCollections.slice(0, 2));
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await app.setWindowSize(1280, 800);
+      await app.$("header").$("aria/New board").click();
+      await cloudButton(app).click();
+      await expect(panel(app).$(named("Alpha Games"))).toBeEnabled();
+      await expect(panel(app).$(named("Beta Games"))).toBeEnabled();
+      await cloud.expectPositions(app, []);
+      await panel(app).$(named("Beta Games")).click();
+      await expect(
+        panel(app).$('button[aria-label="Play Nf3"]'),
+      ).toBeDisplayed();
+      await cloud.expectPositions(app, [`beta ${start}`]);
+    });
+  });
+
+  it("sends nothing for a panel that was closed or left before the grants arrived", async function () {
+    this.timeout(60000);
+    let grant = () => {};
+    const cloud = syntheticCloud(
+      accountCollections,
+      new Promise<void>((resolve) => {
+        grant = resolve;
+      }),
+    );
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await app.setWindowSize(1280, 800);
+      await app.$("header").$("aria/New board").click();
+      await play(app, "e2", "e4", "e4");
+      await cloudButton(app).click();
+      await expect(panel(app)).toHaveText(/Connecting to Zobrist Cloud…/);
+
+      await app.$("header").$("aria/New board").click();
+      await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+        2,
+      );
+      await expect(panel(app)).not.toExist();
+      await cloudButton(app).click();
+      await expect(panel(app)).toHaveText(/Connecting to Zobrist Cloud…/);
+      await cloudButton(app).click();
+      await expect(panel(app)).not.toExist();
+
+      const otherBoard = () =>
+        app.$('header [data-board-tab][aria-selected="false"]');
+      await otherBoard().click();
+      await expectMove(app, "e4");
+      await expect(panel(app)).toHaveText(/Connecting to Zobrist Cloud…/);
+      grant();
+      await expect(panel(app).$(named("Alpha Games"))).toBeEnabled();
+      await cloud.expectPositions(app, []);
+      await otherBoard().click();
+      await expect(panel(app)).not.toExist();
+      await cloud.expectPositions(app, []);
+    });
   });
 
   it("explains missing access and leaves the comparison usable", async function () {

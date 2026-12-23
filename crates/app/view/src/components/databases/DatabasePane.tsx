@@ -20,8 +20,9 @@ import {
   FaceIdentity,
   type Game,
 } from "../../component";
-import { CloudButton } from "../../controls/CloudCatalog";
+import { CloudButton, isPlanned } from "../../controls/CloudCatalog";
 import { ContinuationTable } from "../../controls/ContinuationTable";
+import type { MenuEntries } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { DatabasePositionAnswer } from "../../generated/DatabasePositionAnswer";
 import type { DatabasePositionQuery } from "../../generated/DatabasePositionQuery";
@@ -43,8 +44,12 @@ import { repertoireRoles } from "./Library";
 import { LineCheck } from "./LineCheck";
 import {
   cloudAt,
+  cloudDestination,
+  cloudMessages,
+  cloudSession,
   explorerAt,
   explorerSources,
+  pickCloud,
   positionSearch,
   type Years,
 } from "./positionSearch";
@@ -79,6 +84,52 @@ export function DatabaseTools({
       cloud?.subscribe ?? idle,
       cloud?.remote ?? inactive,
     ) === "Cloud";
+  const board = use(BoardIdentity);
+  const session = useSyncExternalStore(
+    cloudSession.subscribe,
+    cloudSession.current,
+  );
+  const scope = useSyncExternalStore(
+    cloud?.subscribe ?? idle,
+    cloud?.cloud ?? inactive,
+  );
+  const collections = session.type === "Connected" ? session.collections : [];
+  const destination = cloudDestination(board);
+  const mustChoose =
+    !showsCloud &&
+    !destination &&
+    collections.some((entry) => !isPlanned(entry));
+  const cloudFull = !cloudPanel && !addReference;
+  function openCloud(show: (view: ReturnType<typeof positionSearch>) => void) {
+    cloudPanel?.reveal();
+    const target = cloudPanel?.tile ?? addReference?.();
+    if (!target) return;
+    cloudPanels.add(target);
+    show(positionSearch(target));
+  }
+  const cloudEntries: MenuEntries = collections.length
+    ? collections.map((entry) => ({
+        name: entry.name,
+        checked:
+          entry.id === (showsCloud ? scope?.collection : destination?.id),
+        disabled: isPlanned(entry) || cloudFull,
+        run: () => {
+          pickCloud(board, entry.id);
+          openCloud((view) => view.setCloud(entry.id));
+        },
+      }))
+    : [
+        {
+          name:
+            session.type === "Refused"
+              ? cloudMessages[session.refusal]
+              : session.type === "Connected"
+                ? "No Zobrist Cloud collections are available"
+                : "Connecting to Zobrist Cloud…",
+          disabled: true,
+          run: () => {},
+        },
+      ];
   return (
     <>
       <ToolbarButton
@@ -148,17 +199,27 @@ export function DatabaseTools({
       />
       <CloudButton
         active={showsCloud}
-        disabled={!cloudPanel && !addReference}
+        disabled={cloudFull}
         onClick={() => {
-          if (cloudPanel && showsCloud) {
-            cloudPanel.close();
-            return;
-          }
-          cloudPanel?.reveal();
-          const target = cloudPanel?.tile ?? addReference?.();
-          if (!target) return;
-          cloudPanels.add(target);
-          positionSearch(target).setCloud();
+          if (cloudPanel && showsCloud) cloudPanel.close();
+          else openCloud((view) => view.startCloud(board));
+        }}
+        split={{
+          title: showsCloud
+            ? "Close Zobrist Cloud"
+            : destination
+              ? `Search this position in ${destination.name}`
+              : mustChoose
+                ? "Choose a Zobrist Cloud collection to search"
+                : session.type === "Idle" || session.type === "Connecting"
+                  ? "Connect to Zobrist Cloud and search this position"
+                  : "Zobrist Cloud",
+          entries: cloudEntries,
+          onOpen: () => {
+            // Listing the grants sends no position.
+            if (cloudSession.current().type === "Idle") cloudSession.connect();
+          },
+          opensMenu: mustChoose,
         }}
       />
     </>
