@@ -1,4 +1,5 @@
 //! Run with `cargo run --release --locked -p zobrist-store --example position_walk --`.
+//! Use `--prepared` to measure the large read-only index.
 //! Options are `--games N` for the size of the generated collection, `--sessions N`,
 //! `--laps N` and `--file DATABASE` to read an existing collection instead.
 //!
@@ -395,10 +396,14 @@ impl Report {
     }
 
     /// Opens a fresh handle, prepares it and walks through the targets.
-    fn walk(&mut self, path: &Path, targets: &[Target], laps: usize) -> Result<()> {
+    fn walk(&mut self, path: &Path, targets: &[Target], laps: usize, prepared: bool) -> Result<()> {
         let count = usize::try_from(self.games)?;
         let start = Instant::now();
-        let opened = Database::open(path);
+        let opened = if prepared {
+            Database::open_for_position_search(path)
+        } else {
+            Database::open(path)
+        };
         let elapsed = start.elapsed();
         let actual = match &opened {
             Ok(database) => Some(usize::try_from(database.game_count())?),
@@ -520,6 +525,7 @@ impl Drop for Directory {
 }
 
 struct Options {
+    prepared: bool,
     games: u64,
     sessions: usize,
     laps: usize,
@@ -529,6 +535,7 @@ struct Options {
 impl Options {
     fn parse() -> Result<Self> {
         let mut options = Self {
+            prepared: false,
             games: 100_000,
             sessions: 20,
             laps: 1,
@@ -536,6 +543,10 @@ impl Options {
         };
         let mut arguments = env::args_os().skip(1);
         while let Some(name) = arguments.next() {
+            if name == "--prepared" {
+                options.prepared = true;
+                continue;
+            }
             let value = arguments.next().ok_or("Every option needs a value")?;
             let number = || value.to_str().unwrap_or_default().parse::<NonZeroUsize>();
             match name.to_str() {
@@ -543,7 +554,11 @@ impl Options {
                 Some("--sessions") => options.sessions = number()?.get(),
                 Some("--laps") => options.laps = number()?.get(),
                 Some("--file") => options.file = Some(value.into()),
-                _ => return Err("Options are --games, --sessions, --laps and --file".into()),
+                _ => {
+                    return Err(
+                        "Options are --prepared, --games, --sessions, --laps and --file".into(),
+                    );
+                }
             }
         }
         Ok(options)
@@ -599,7 +614,7 @@ fn main() -> Result<()> {
     )?;
     for session in 1..=options.sessions {
         report.session = session;
-        report.walk(&path, &targets, options.laps)?;
+        report.walk(&path, &targets, options.laps, options.prepared)?;
     }
     report.summarize()
 }
