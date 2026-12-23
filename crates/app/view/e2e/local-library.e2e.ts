@@ -146,4 +146,59 @@ describe("local library", () => {
       rmSync(work, { recursive: true, force: true });
     }
   });
+
+  it("shows the chosen folder under File locations and keeps Profile import apart", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-locations-"));
+    const folder = join(work, "Chess files");
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    const saved = join(profile, "library-folder.json");
+    try {
+      mkdirSync(folder);
+      mkdirSync(profile, { recursive: true });
+      writeFileSync(saved, JSON.stringify(folder));
+      await visitPage(work, "Settings", async (app) => {
+        await app
+          .$('main[data-section="Settings"]:not([hidden])')
+          .$("button=Local library")
+          .click();
+        const group = (name: string) =>
+          app.$(
+            `//section[@aria-label="Local library"]/fieldset[legend="${name}"]`,
+          );
+        const locations = group("File locations");
+        const profiles = group("Profile import");
+        expect(await locations.getComputedLabel()).toBe("File locations");
+        expect(await profiles.getComputedLabel()).toBe("Profile import");
+        await expect(locations).toHaveText(expect.stringContaining(folder));
+        for (const name of [
+          "Choose folder…",
+          "Open folder",
+          "Use default",
+          "Games",
+        ]) {
+          await expect(locations.$(`button=${name}`)).toBeDisplayed();
+          await expect(profiles.$(`button=${name}`)).not.toExist();
+        }
+        await expect(locations.$("summary")).not.toExist();
+        const find = profiles.$("button=Find profiles");
+        await expect(find).not.toBeDisplayed();
+        await profiles.$("summary=Import from a previous profile").click();
+        await expect(find).toBeDisplayed();
+
+        // A test build has no Documents folder, so without a choice no path is known.
+        await locations.$("button=Use default").click();
+        await expect(locations).toHaveText(
+          expect.stringContaining("Choose a folder for new files"),
+        );
+        await expect(locations).not.toHaveText(expect.stringContaining(folder));
+        for (const name of ["Open folder", "Use default", "Games"])
+          await expect(locations.$(`button=${name}`)).not.toExist();
+        await expect(locations.$("button=Choose folder…")).toBeEnabled();
+        await expect(find).toBeDisplayed();
+        expect(JSON.parse(readFileSync(saved, "utf8"))).toBe(null);
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
 });

@@ -8,16 +8,19 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
+import boardStyles from "../board/BoardSettings.module.css";
 import { isSaveKey } from "../component";
 import styles from "./PageArea.module.css";
 
+const { choice } = boardStyles;
 const {
   theme: section,
   themeChoices,
-  themeChoice,
   themeSample,
-  themeCheck,
+  themeOwn,
   themeEditor,
+  themeDraft,
+  themePreview,
   themeFields,
   themeActions,
 } = styles;
@@ -300,7 +303,7 @@ export function ThemeSettings() {
         <legend id={legend}>App colours</legend>
         <div className={themeChoices}>
           {presets.map((id) => (
-            <label key={id} className={themeChoice}>
+            <label key={id} className={choice}>
               <input
                 type="radio"
                 name={name}
@@ -310,11 +313,11 @@ export function ThemeSettings() {
               />
               <span className={themeSample} data-theme={id} />
               {themes[id].label}
-              <Check className={themeCheck} aria-hidden="true" />
+              <Check aria-hidden="true" />
             </label>
           ))}
           {saved && (
-            <label className={themeChoice}>
+            <label className={choice}>
               <input
                 type="radio"
                 name={name}
@@ -328,24 +331,33 @@ export function ThemeSettings() {
                 data-custom-theme=""
               />
               Custom
-              <Check className={themeCheck} aria-hidden="true" />
+              <Check aria-hidden="true" />
             </label>
           )}
         </div>
       </fieldset>
-      <button
-        type="button"
-        className="actionButton"
-        aria-haspopup="dialog"
-        disabled={!!draft && !editing}
-        ref={opener}
-        onClick={() => {
-          flushSync(() => startEditing(owner));
-          dialog.current?.showModal();
-        }}
-      >
-        Customise…
-      </button>
+      <div className={themeOwn}>
+        <div>
+          <h3>Your own colours</h3>
+          <p>
+            Set the background, text and accent. Editing starts from the theme
+            chosen above.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="actionButton"
+          aria-haspopup="dialog"
+          disabled={!!draft && !editing}
+          ref={opener}
+          onClick={() => {
+            flushSync(() => startEditing(owner));
+            dialog.current?.showModal();
+          }}
+        >
+          Customise…
+        </button>
+      </div>
       <dialog
         className={themeEditor}
         aria-labelledby={title}
@@ -366,41 +378,49 @@ export function ThemeSettings() {
             <p>
               {`Starts from ${themes[editing.base].label}. Boards keep their colours.`}
             </p>
-            <span
-              className={themeSample}
-              style={sample(editing)}
-              data-custom-theme=""
-            />
-            <div className={themeFields}>
-              {parts.map(([part, label]) => {
-                const typed = editing.fields[part];
-                const change = (event: ChangeEvent<HTMLInputElement>) =>
-                  edit({
-                    ...editing.fields,
-                    [part]: event.currentTarget.value,
-                  });
-                return (
-                  <label key={part}>
-                    {label}
-                    <input
-                      type="text"
-                      value={typed}
-                      maxLength={7}
-                      spellCheck={false}
-                      autoComplete="off"
-                      aria-invalid={!hex(typed)}
-                      aria-describedby={result?.problem && problemId}
-                      onChange={change}
-                    />
-                    <input
-                      type="color"
-                      aria-label={`Pick ${label.toLowerCase()}`}
-                      value={hex(typed) ?? editing.colours[part]}
-                      onChange={change}
-                    />
-                  </label>
-                );
-              })}
+            <div className={themeDraft}>
+              <div className={themeFields}>
+                {parts.map(([part, label]) => {
+                  const typed = editing.fields[part];
+                  const change = (event: ChangeEvent<HTMLInputElement>) =>
+                    edit({
+                      ...editing.fields,
+                      [part]: event.currentTarget.value,
+                    });
+                  return (
+                    <label key={part}>
+                      {label}
+                      <input
+                        type="text"
+                        value={typed}
+                        maxLength={7}
+                        spellCheck={false}
+                        autoComplete="off"
+                        aria-invalid={!hex(typed)}
+                        aria-describedby={result?.problem && problemId}
+                        onChange={change}
+                      />
+                      <input
+                        type="color"
+                        aria-label={`Pick ${label.toLowerCase()}`}
+                        value={hex(typed) ?? editing.colours[part]}
+                        onChange={change}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+              <span
+                className={themePreview}
+                style={sample(editing)}
+                data-custom-theme=""
+                aria-hidden="true"
+              >
+                <span>Top bar</span>
+                <strong>Main text</strong>
+                <small>Secondary text</small>
+                <mark>Selected item</mark>
+              </span>
             </div>
             {result?.problem && (
               <p role="alert" id={problemId}>

@@ -186,6 +186,7 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
   const pieces = useId();
   const piecesLegend = useId();
   const sizeId = useId();
+  const displayLegend = useId();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
 
@@ -194,7 +195,10 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
       <div className={heading}>
         <div>
           <h2>Board appearance</h2>
-          <p>Changes are saved automatically for all boards.</p>
+          <p>
+            Changes are saved automatically for all boards. The app theme keeps
+            its colours.
+          </p>
         </div>
         {onClose && (
           <button type="button" aria-label="Close settings" onClick={onClose}>
@@ -287,47 +291,50 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
                 ))}
               </div>
             </fieldset>
-            <div className={sizeRow}>
-              <label htmlFor={sizeId}>Piece size</label>
-              <input
-                id={sizeId}
-                type="range"
-                min={75}
-                max={105}
-                step={1}
-                value={appearance.pieceSize}
-                aria-valuetext={`${appearance.pieceSize}%`}
-                onChange={({ currentTarget }) =>
-                  save(
-                    { ...appearance, pieceSize: currentTarget.valueAsNumber },
-                    true,
-                  )
-                }
-                onPointerUp={flushSize}
-                onKeyUp={flushSize}
-                onBlur={flushSize}
-              />
-              <output htmlFor={sizeId}>{appearance.pieceSize}%</output>
-              <button
-                type="button"
-                title="Reset piece size to 100%"
-                aria-label="Reset piece size"
-                disabled={appearance.pieceSize === 100}
-                onClick={() => save({ ...appearance, pieceSize: 100 })}
-              >
-                <RotateCcw aria-hidden="true" />
-              </button>
-            </div>
-            <label className={coordinates}>
-              <input
-                type="checkbox"
-                checked={appearance.showCoordinates}
-                onChange={({ currentTarget: { checked } }) =>
-                  save({ ...appearance, showCoordinates: checked })
-                }
-              />
-              Show coordinates
-            </label>
+            <fieldset aria-labelledby={displayLegend}>
+              <legend id={displayLegend}>Size and coordinates</legend>
+              <div className={sizeRow}>
+                <label htmlFor={sizeId}>Piece size</label>
+                <input
+                  id={sizeId}
+                  type="range"
+                  min={75}
+                  max={105}
+                  step={1}
+                  value={appearance.pieceSize}
+                  aria-valuetext={`${appearance.pieceSize}%`}
+                  onChange={({ currentTarget }) =>
+                    save(
+                      { ...appearance, pieceSize: currentTarget.valueAsNumber },
+                      true,
+                    )
+                  }
+                  onPointerUp={flushSize}
+                  onKeyUp={flushSize}
+                  onBlur={flushSize}
+                />
+                <output htmlFor={sizeId}>{appearance.pieceSize}%</output>
+                <button
+                  type="button"
+                  title="Reset piece size to 100%"
+                  aria-label="Reset piece size"
+                  disabled={appearance.pieceSize === 100}
+                  onClick={() => save({ ...appearance, pieceSize: 100 })}
+                >
+                  <RotateCcw aria-hidden="true" />
+                </button>
+              </div>
+              <label className={coordinates}>
+                <input
+                  type="checkbox"
+                  checked={appearance.showCoordinates}
+                  onChange={({ currentTarget: { checked } }) =>
+                    save({ ...appearance, showCoordinates: checked })
+                  }
+                />
+                Show coordinates
+              </label>
+            </fieldset>
             <details className={drawingGuide}>
               <summary>Arrows and circles</summary>
               <p>

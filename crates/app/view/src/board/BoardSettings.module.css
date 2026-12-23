@@ -16,11 +16,6 @@
 .settings {
   container: settings / inline-size;
   max-width: var(--board-settings-width);
-  margin-top: var(--settings-gap);
-}
-
-.dialog .settings {
-  margin: 0;
 }
 
 .heading {
@@ -72,13 +67,15 @@
 .body {
   display: grid;
   grid-template-columns: min(45%, var(--board-preview-width)) minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
   gap: var(--settings-gap);
 }
 
 .preview {
   display: grid;
   grid-template: repeat(8, 1fr) / repeat(8, 1fr);
+  position: sticky;
+  top: var(--list-gap-above);
   aspect-ratio: 1;
   width: 100%;
   max-width: var(--board-preview-width);
@@ -142,8 +139,9 @@
 .choices fieldset {
   min-width: 0;
   margin: 0;
-  padding: 0;
+  padding: 0 0 var(--list-gap-above);
   border: 0;
+  border-bottom: 1px solid var(--list-line-color);
 }
 
 .choices legend {
@@ -195,6 +193,7 @@
   width: 100%;
   height: 100%;
   margin: 0;
+  outline: none;
   appearance: none;
   cursor: pointer;
 }
@@ -287,6 +286,7 @@
   align-items: center;
   gap: var(--files-toolbar-gap);
   width: fit-content;
+  margin-top: var(--files-toolbar-gap);
   cursor: pointer;
 }
 
@@ -367,6 +367,7 @@
   }
 
   .preview {
+    position: static;
     justify-self: center;
     max-width: var(--collection-width);
   }
