@@ -134,6 +134,15 @@ export function References({
   if (!collection)
     return (
       <section className="cloudPane" aria-label="Zobrist Cloud">
+        <div className="bar">
+          <h2>Zobrist Cloud</h2>
+        </div>
+        {collections.length > 0 && (
+          <p className="notice">
+            Choose a collection. Zobrist Cloud receives this position when one
+            is selected.
+          </p>
+        )}
         <CloudCatalog collections={collections} onSelect={choose} />
       </section>
     );
@@ -226,6 +235,7 @@ export function References({
           )}
         </div>
         <div
+          data-current={!opened && line.length === 0 ? true : undefined}
           className="diagram"
           data-piece-set="cburnett"
           data-board-palette="fjord"
@@ -255,7 +265,10 @@ export function References({
             </PlayerBoard>
           )}
         </div>
-        <div className="bar line">
+        <div
+          className="bar line"
+          data-current={!opened && line.length === 0 ? true : undefined}
+        >
           {opened ? (
             <button
               type="button"

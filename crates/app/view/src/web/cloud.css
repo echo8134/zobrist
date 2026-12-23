@@ -4,6 +4,7 @@
   container: tile / inline-size;
   display: flex;
   flex-direction: column;
+  flex: 1;
   height: 100%;
   min-width: 0;
   min-height: 0;
@@ -23,6 +24,24 @@
 
 .cloudPane > .board {
   scroll-margin-top: var(--bar);
+}
+
+.cloudPane :is(.notice, h2, p) {
+  margin-block: 0;
+}
+.cloudPane h2 {
+  font-size: var(--analysis-heading-size);
+  font-weight: var(--analysis-heading-weight);
+}
+.cloudPane > .notice {
+  padding: var(--tile-text-margin);
+  font-size: var(--analysis-subtitle-size);
+}
+
+/* While following the game, its board already shows this position. */
+.cloudPane .diagram[data-current],
+.cloudPane .line[data-current] {
+  display: none;
 }
 
 .cloudPane > .game,
@@ -91,7 +110,7 @@
 @media (max-width: 760px) {
   .cloudPane {
     height: auto;
-    overflow: visible;
+    overflow: auto;
   }
 
   /* Four rows of the taller player height go with the widest board. */

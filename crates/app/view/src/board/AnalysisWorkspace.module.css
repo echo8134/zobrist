@@ -28,6 +28,17 @@
   background: var(--background-color);
 }
 
+.tile[hidden] {
+  display: none;
+}
+
+@container analysis (min-width: 640px) {
+  .tiles[data-panel] {
+    grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+    grid-template-rows: minmax(155px, 55fr) minmax(230px, 45fr);
+  }
+}
+
 .boardTile {
   grid-row: 1 / -1;
 }
@@ -42,6 +53,13 @@
     grid-template-rows: min(100cqw + 128px, 55svh + 144px) 320px 120px;
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
+  }
+
+  .tiles[data-panel] {
+    grid-template-rows: min(100cqw + 128px, 55svh + 144px) 220px minmax(
+        360px,
+        65svh
+      );
   }
 
   .boardTile {
