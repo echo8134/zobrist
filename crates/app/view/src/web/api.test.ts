@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError, client, readSession } from "./api";
+import { type AnalysisIntent, ApiError, client, readSession } from "./api";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -271,6 +271,124 @@ test("reports rejected codes and stale edits without retrying a write", async ()
   ).rejects.toMatchObject({ status: 409, message: "Newer version" });
   expect(request).toHaveBeenCalledTimes(2);
   expect(draft).toEqual({ title: "Notes", pgn: "1. d4 *" });
+});
+
+const opening = "1. e4 e5 2. Nf3 Nc6 *";
+
+test.each<[string, AnalysisIntent, string]>([
+  [
+    "visiting a move",
+    { type: "GoTo", place: [0, 0] },
+    '{"pgn":"1. e4 e5 2. Nf3 Nc6 *","place":[0,0],"action":{"type":"Select"}}',
+  ],
+  [
+    "visiting the start",
+    { type: "GoTo", place: [] },
+    '{"pgn":"1. e4 e5 2. Nf3 Nc6 *","place":[],"action":{"type":"Select"}}',
+  ],
+  [
+    "playing a move",
+    { type: "PlayMove", revision: 7, from: "g8", to: "f6", promotion: null },
+    '{"pgn":"1. e4 e5 2. Nf3 Nc6 *","place":[0,0,0],"action":{"type":"Play","uci":"g8f6"}}',
+  ],
+  [
+    "promoting a variation at the menu target",
+    {
+      type: "EditMove",
+      revision: 3,
+      editRevision: 1,
+      place: [0, 0, 0, 1],
+      action: { type: "PromoteVariation" },
+    },
+    '{"pgn":"1. e4 e5 2. Nf3 Nc6 *","place":[0,0,0,1],"action":{"type":"PromoteVariation"}}',
+  ],
+  [
+    "commenting",
+    { type: "SetComment", text: "Petrov" },
+    '{"pgn":"1. e4 e5 2. Nf3 Nc6 *","place":[0,0,0],"action":{"type":"SetComment","text":"Petrov"}}',
+  ],
+  [
+    "drawing",
+    {
+      type: "SetShapes",
+      arrows: [{ color: "green", from: "g8", to: "f6" }],
+      squares: [{ color: "red", square: "e5" }],
+    },
+    '{"pgn":"1. e4 e5 2. Nf3 Nc6 *","place":[0,0,0],"action":{"type":"SetShapes","arrows":[{"color":"green","from":"g8","to":"f6"}],"squares":[{"color":"red","square":"e5"}]}}',
+  ],
+])(
+  "%s sends the draft, the place and one action",
+  async (_name, intent, body) => {
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({}));
+    await api.editAnalysis(opening, [0, 0, 0], intent);
+    expect(request).toHaveBeenCalledExactlyOnceWith("/api/analysis-editor", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-code",
+        "Content-Type": "application/json",
+      },
+      body,
+      signal: null,
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+    });
+  },
+);
+
+test.each<["queen" | "rook" | "bishop" | "knight", string]>([
+  ["queen", "a7b8q"],
+  ["rook", "a7b8r"],
+  ["bishop", "a7b8b"],
+  ["knight", "a7b8n"],
+])("promoting to a %s plays %s", async (promotion, uci) => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({}));
+  await api.editAnalysis(
+    "1. a4 b5 2. axb5 a6 3. bxa6 e6 4. a7 e5 *",
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    { type: "PlayMove", from: "a7", to: "b8", promotion },
+  );
+  expect(request.mock.calls.map(([, options]) => options?.body)).toEqual([
+    `{"pgn":"1. a4 b5 2. axb5 a6 3. bxa6 e6 4. a7 e5 *","place":[0,0,0,0,0,0,0,0],"action":{"type":"Play","uci":"${uci}"}}`,
+  ]);
+});
+
+test("an edit passes its signal and returns the new draft, and a save sends only title, PGN and version", async () => {
+  const pgn = "1. e4 e5 2. Nf3 Nc6 (2... Nf6) *";
+  const picture = {
+    fen: "rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3",
+    place: [0, 0, 0, 1],
+  };
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ pgn, picture }))
+    .mockResolvedValueOnce(
+      Response.json({ id: "notes", title: "Petrov", pgn, version: 4 }),
+    );
+  const { signal } = new AbortController();
+  const answer = await api.editAnalysis(
+    opening,
+    [0, 0, 0],
+    { type: "PlayMove", from: "g8", to: "f6", promotion: null },
+    signal,
+  );
+  expect(answer).toEqual({ pgn, picture });
+  expect(request.mock.calls[0]?.[1]?.signal).toBe(signal);
+  await api.save(
+    { title: "Petrov", pgn: answer.pgn },
+    { id: "notes", version: 3 },
+  );
+  expect(request).toHaveBeenLastCalledWith(
+    "/api/analyses/notes",
+    expect.objectContaining({
+      method: "PUT",
+      body: '{"title":"Petrov","pgn":"1. e4 e5 2. Nf3 Nc6 (2... Nf6) *","version":3}',
+    }),
+  );
 });
 
 const edited = { title: "Open game", pgn: "1. e4 e5 2. Nf3 *" };
