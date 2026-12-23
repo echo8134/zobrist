@@ -3,6 +3,7 @@
 mod accounts;
 mod analyses;
 mod diagnostics;
+mod editor;
 mod origin;
 mod references;
 mod reports;
@@ -95,6 +96,7 @@ fn router(
             arguments.config.with_added_extension("analyses"),
             arguments.save_diagnostics.clone(),
         ))
+        .merge(editor::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
         .attach(api)

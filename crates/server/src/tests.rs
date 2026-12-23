@@ -1,5 +1,6 @@
 mod analyses;
 mod diagnostics;
+mod editor;
 mod reports;
 mod workos;
 
