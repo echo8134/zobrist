@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
+import menuStyles from "../board/BoardMenus.module.css";
 import type { GameEdit } from "../component";
 import { CloudButton } from "../controls/CloudCatalog";
 import { IconButton } from "../controls/IconButton";
@@ -45,6 +46,8 @@ const {
   tabLabel,
   closeButton,
 } = tabs;
+
+const { group: menuGroup, title: menuTitle } = menuStyles;
 
 export type Editor = Draft & {
   current?: Analysis;
@@ -643,10 +646,14 @@ export function Analyses({
         <section className="editor panel" aria-label="Analysis">
           <div className="bar">
             {menus.map(({ name, entries }) => (
-              <div key={name} ref={menu === name ? trigger : undefined}>
+              <div
+                className={menuGroup}
+                key={name}
+                ref={menu === name ? trigger : undefined}
+              >
                 <button
                   type="button"
-                  className="menuButton"
+                  className={menuTitle}
                   aria-haspopup="menu"
                   aria-expanded={menu === name}
                   onClick={() => setMenu(menu === name ? undefined : name)}

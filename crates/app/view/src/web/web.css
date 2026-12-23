@@ -700,15 +700,6 @@ pre {
   margin-left: 0;
   padding-left: var(--collection-inset);
 }
-.menuButton {
-  height: var(--tab-height);
-  padding: 0 var(--tile-content-margin);
-  border-radius: var(--button-corner-radius);
-}
-.menuButton[aria-expanded="true"] {
-  color: var(--accent);
-  background: var(--analysis-tint);
-}
 .actions {
   grid-column: 3;
   gap: var(--gap);
@@ -834,8 +825,5 @@ pre {
   .editor > .bar {
     padding: 0 4px;
     gap: 1px;
-  }
-  .menuButton {
-    padding-inline: 5px;
   }
 }
