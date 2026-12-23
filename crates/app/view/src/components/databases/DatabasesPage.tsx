@@ -1,6 +1,7 @@
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type {
+  App,
   BoardPlace,
   FileOptions,
   Game,
@@ -199,6 +200,12 @@ async function editTags(edit: TagEdit) {
 
 export function loadDatabases() {
   run(readLists, true);
+}
+
+/** Rust registered a new collection without the player leaving the current games. */
+export function databaseCreated(app: App) {
+  loadDatabases();
+  app.tell("libraryChanged", undefined);
 }
 
 export function useDatabases(load = true, aliases = true) {
@@ -822,6 +829,7 @@ export function DatabaseDocument({
           refresh={refresh}
           card={cards[entry.path] ?? blankCard}
           saveCard={(card) => saveCard(entry.path, card)}
+          created={() => databaseCreated(app)}
           busy={busy}
           open={async (
             number,

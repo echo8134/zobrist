@@ -740,6 +740,11 @@ pub enum Response {
         /// The list after registration. Backups have no registration.
         entries: Option<Vec<DatabaseEntry>>,
     },
+    /// The selected collection games after copying, exporting or saving them for training.
+    UseDatabaseGames {
+        /// Full PGN to copy. Absent after an export or a new Training collection.
+        text: Option<String>,
+    },
     /// Whether the player needs to wait for a background task before quitting.
     PrepareToClose {
         /// The sentence to show while waiting.
@@ -1971,6 +1976,23 @@ mod tests {
             }
         })?;
         Ok(imported.unwrap())
+    }
+
+    #[test]
+    fn copied_database_games_carry_their_pgn_and_other_uses_carry_none() -> io::Result<()> {
+        for (text, answer) in [
+            (
+                Some("1. e4 *\n".to_owned()),
+                json!({"type":"UseDatabaseGames","text":"1. e4 *\n"}),
+            ),
+            (None, json!({"type":"UseDatabaseGames","text":null})),
+        ] {
+            assert_eq!(
+                serde_json::to_value(Response::UseDatabaseGames { text })?,
+                answer
+            );
+        }
+        Ok(())
     }
 
     #[test]

@@ -50,6 +50,16 @@ pub struct CollectionCard {
 }
 
 impl CollectionCard {
+    /// Without a title Files shows the file name.
+    pub(super) fn training() -> Self {
+        Self {
+            title: String::new(),
+            role: CollectionRole::Training,
+            favorite: false,
+            searches: Vec::new(),
+        }
+    }
+
     pub(in crate::ipc) fn repertoire_side(&self) -> Option<Color> {
         match self.role {
             CollectionRole::WhiteRepertoire => Some(Color::White),

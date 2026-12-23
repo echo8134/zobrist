@@ -1,6 +1,23 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test, vi } from "vitest";
-import { GameRows, selectGames } from "./GameRows";
+import { afterEach, expect, test, vi } from "vitest";
+import { GameRows, gamesFor, selectGames } from "./GameRows";
+import { Menu } from "./Menu";
+
+// Static rendering handles no events, so an open menu arrives as initial state.
+const shown = vi.hoisted(() => ({ menu: undefined as unknown }));
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return {
+    ...react,
+    useState: (initial: unknown) => react.useState(initial ?? shown.menu),
+  };
+});
+vi.mock("./Menu", () => ({ Menu: vi.fn(() => null) }));
+
+afterEach(() => {
+  shown.menu = undefined;
+  vi.mocked(Menu).mockClear();
+});
 
 const rows = [4, 17, 8, 1].map((number) => ({
   number,
@@ -37,6 +54,73 @@ test("Ctrl and Cmd toggle rows without losing independent selections", () => {
   expect([...second.numbers]).toEqual([4, 8]);
 });
 
+test("an action takes the selection in display order, or only a row outside it", () => {
+  const first = selectGames(rows, undefined, 1, {});
+  const selection = selectGames(rows, first, 17, { ctrlKey: true });
+  expect([...selection.numbers]).toEqual([1, 17]);
+  const taken = (number: number) =>
+    gamesFor(rows, selection, number).map((row) => row.number);
+  expect(taken(1)).toEqual([17, 1]);
+  expect(taken(17)).toEqual([17, 1]);
+  expect(taken(8)).toEqual([8]);
+  expect(gamesFor(rows, undefined, 4).map((row) => row.number)).toEqual([4]);
+});
+
+test("the menu names the games it acts on and leaves the selection alone", () => {
+  shown.menu = { point: { x: 0, y: 0 } };
+  const select = vi.fn();
+  const act = vi.fn();
+  renderToStaticMarkup(
+    <GameRows
+      rows={rows}
+      open={vi.fn()}
+      browse={{
+        selection: selectGames(rows, undefined, 17, {}),
+        select,
+        copy: vi.fn(),
+        act,
+      }}
+    />,
+  );
+  const menus = vi
+    .mocked(Menu)
+    .mock.calls.map(([{ entries }]) =>
+      entries.flatMap((entry) => ("run" in entry ? [entry] : [])),
+    );
+  expect(menus[0]?.map((entry) => entry.name)).toEqual([
+    "Preview game",
+    "Open in new tab",
+    "Open in background tab",
+    "Copy game",
+    "Export game…",
+    "Train with game…",
+    "Copy row",
+  ]);
+  const selected = menus[1]?.slice(3);
+  expect(selected?.map((entry) => entry.name)).toEqual([
+    "Copy selected games",
+    "Export selected games…",
+    "Train with selected games…",
+    "Copy selected rows",
+  ]);
+  for (const entry of selected?.slice(0, 3) ?? []) entry.run();
+  expect(act.mock.calls).toEqual([
+    [17, "Copy"],
+    [17, "Export"],
+    [17, "Train"],
+  ]);
+  expect(select).not.toHaveBeenCalled();
+});
+
+test("a list without a selection offers no game actions", () => {
+  shown.menu = { point: { x: 0, y: 0 } };
+  renderToStaticMarkup(<GameRows rows={rows.slice(0, 1)} open={vi.fn()} />);
+  const [menu] = vi.mocked(Menu).mock.calls;
+  expect(
+    menu?.[0].entries.map((entry) => "name" in entry && entry.name),
+  ).toEqual(["Open in new tab", "Open in background tab"]);
+});
+
 test("a split PGN list selects a row before opening it", () => {
   const html = renderToStaticMarkup(
     <GameRows rows={rows} open={vi.fn()} selectBeforeOpen />,
@@ -59,6 +143,7 @@ test("only a browsing list offers row previews with a single keyboard stop", () 
         selection: selectGames(rows, undefined, 17, {}),
         select: vi.fn(),
         copy: vi.fn(),
+        act: vi.fn(),
       }}
     />,
   );

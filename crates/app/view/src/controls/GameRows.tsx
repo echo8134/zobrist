@@ -58,6 +58,25 @@ export function selectGames(
   return { anchor: number, current: number, numbers };
 }
 
+/** The rows an action on this game takes, in display order: the selection, or only a row outside it. */
+export function gamesFor(
+  rows: GameRow[],
+  selection: GameSelection | undefined,
+  number: number,
+) {
+  const numbers = selection?.numbers.has(number)
+    ? selection.numbers
+    : new Set([number]);
+  return rows.filter((row) => numbers.has(row.number));
+}
+
+const gameActions = [
+  ["Copy", "Copy game", "Copy selected games"],
+  ["Export", "Export game…", "Export selected games…"],
+  ["Train", "Train with game…", "Train with selected games…"],
+] as const;
+export type GameAction = (typeof gameActions)[number][0];
+
 type Props = {
   rows: GameRow[];
   renderEvent?: (row: GameRow) => ReactNode;
@@ -70,6 +89,7 @@ type Props = {
         selection: GameSelection | undefined;
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
+        act: (number: number, action: GameAction) => void;
         showPreview?: () => void;
       }
     | undefined;
@@ -88,6 +108,7 @@ export function GameLine({
         inPane?: boolean;
         select: (event: Modifiers) => void;
         copy?: () => void;
+        act?: (action: GameAction) => void;
         preview?: () => void;
       }
     | undefined;
@@ -159,6 +180,17 @@ export function GameLine({
               disabled: false,
               run: () => open(true),
             },
+            ...gameActions.flatMap(([action, one, selected]) =>
+              row?.act
+                ? [
+                    {
+                      name: row.selected ? selected : one,
+                      disabled: false,
+                      run: () => row.act?.(action),
+                    },
+                  ]
+                : [],
+            ),
             ...(row?.copy
               ? [
                   {
@@ -230,6 +262,7 @@ export function GameRows({
                       selectGames(rows, selection, row.number, event),
                     ),
                   copy: () => browse.copy(row.number),
+                  act: (action) => browse.act(row.number, action),
                   preview: () => {
                     browse.select(selectGames(rows, selection, row.number, {}));
                     browse.showPreview?.();

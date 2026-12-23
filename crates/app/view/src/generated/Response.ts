@@ -134,7 +134,11 @@ games: number,
 /**
  * The list after registration. Backups have no registration.
  */
-entries: Array<DatabaseEntry> | null, } | { "type": "PrepareToClose", 
+entries: Array<DatabaseEntry> | null, } | { "type": "UseDatabaseGames", 
+/**
+ * Full PGN to copy. Absent after an export or a new Training collection.
+ */
+text: string | null, } | { "type": "PrepareToClose", 
 /**
  * The sentence to show while waiting.
  */

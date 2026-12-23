@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use zobrist_store::PendingWrite;
 
+use super::database_collection::SelectionAction;
 use super::{AccountRequest, DatabaseRequest, DesktopRequest, Response, SharedGames};
 
 enum Task {
@@ -26,7 +27,12 @@ impl Task {
                 Self::Pgn(destination.clone())
             }
             DesktopRequest::Databases(
-                DatabaseRequest::ImportChessBase { .. } | DatabaseRequest::ComposeDatabase { .. },
+                DatabaseRequest::ImportChessBase { .. }
+                | DatabaseRequest::ComposeDatabase { .. }
+                | DatabaseRequest::UseDatabaseGames {
+                    action: SelectionAction::Export { .. } | SelectionAction::Train { .. },
+                    ..
+                },
             )
             | DesktopRequest::Broadcast(super::BroadcastRequest::SaveBroadcastGames { .. }) => {
                 Self::Import
