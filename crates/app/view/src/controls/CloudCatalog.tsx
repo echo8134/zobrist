@@ -2,6 +2,8 @@ import { ChevronRight, Cloud, Info } from "lucide-react";
 import { useId, useRef } from "react";
 import type { CloudCreditLink } from "../generated/CloudCreditLink";
 import styles from "./CloudCatalog.module.css";
+import type { MenuEntries } from "./Menu";
+import { ToolbarButton } from "./ToolbarButton";
 
 const { cloudButton, infoButton, information, catalog, credit, empty } = styles;
 
@@ -10,7 +12,7 @@ type Collection = { id: string; name: string; description?: string };
 type OpenCreditLink = (link: CloudCreditLink) => void;
 
 // The credit is fixed here, so no address or license is ever read from what an account lists.
-const creditedArchive = "archive";
+export const creditedArchive = "archive";
 const creditLinks = {
   source: {
     address: "https://lumbrasgigabase.com/",
@@ -30,11 +32,31 @@ export function CloudButton({
   active,
   onClick,
   disabled = false,
+  split,
 }: {
   active: boolean;
   onClick: () => void;
   disabled?: boolean;
+  /** Adds an arrow with the collections. The title says what a click on the button does. */
+  split?: {
+    title: string;
+    entries: MenuEntries;
+    onOpen: () => void;
+    opensMenu: boolean;
+  };
 }) {
+  if (split)
+    return (
+      <ToolbarButton
+        icon={Cloud}
+        label="Zobrist Cloud"
+        text="Cloud"
+        active={active}
+        run={disabled ? undefined : onClick}
+        optionsLabel="Cloud options"
+        {...split}
+      />
+    );
   return (
     <button
       type="button"

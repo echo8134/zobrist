@@ -1,3 +1,4 @@
+import type { EffectCallback } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { App, DatabaseControls, Game } from "../../component";
@@ -11,7 +12,17 @@ const toolbar = vi.hoisted(() =>
 type Listed = { id: string; name: string; description?: string };
 const cloudButton = vi.hoisted(() =>
   vi.fn<
-    (_: { active: boolean; onClick: () => void; disabled?: boolean }) => null
+    (_: {
+      active: boolean;
+      onClick: () => void;
+      disabled?: boolean;
+      split?: {
+        title: string;
+        entries: MenuEntries;
+        onOpen: () => void;
+        opensMenu: boolean;
+      };
+    }) => null
   >(() => null),
 );
 const cloudCatalog = vi.hoisted(() =>
@@ -34,7 +45,9 @@ const cloudCredit = vi.hoisted(() =>
 const remembered = vi.hoisted(() => ({
   answers: undefined as Map<string, unknown> | undefined,
   search: undefined as unknown,
+  marker: null as unknown,
 }));
+const effects = vi.hoisted(() => [] as EffectCallback[]);
 const gameLine = vi.hoisted(() => vi.fn<typeof GameLine>());
 vi.mock("../../ipc", () => ({ ask, errorText: String }));
 vi.mock("../../controls/ToolbarButton", () => ({ ToolbarButton: toolbar }));
@@ -72,6 +85,11 @@ vi.mock("react", async (original) => {
       );
     },
     useSyncExternalStore: (_: unknown, current: () => unknown) => current(),
+    useRef: (initial: unknown) =>
+      react.useRef(initial === null ? remembered.marker : initial),
+    useEffect: (run: EffectCallback) => {
+      effects.push(run);
+    },
   };
 });
 
@@ -88,6 +106,14 @@ const connected = {
   collections: [
     { id: "alpha", name: "Alpha Games" },
     { id: "beta_2", name: "Beta Games" },
+  ],
+};
+const granted = {
+  type: "Connected",
+  collections: [
+    { id: "beta_2", name: "Beta Games" },
+    { id: "archive", name: "Zobrist Complete" },
+    { id: "gamma", name: "Gamma Games (Planned)" },
   ],
 };
 const found = {
@@ -121,6 +147,8 @@ beforeEach(() => {
   gameLine.mockClear();
   remembered.answers = undefined;
   remembered.search = undefined;
+  remembered.marker = null;
+  effects.length = 0;
   held = [];
   ask.mockReset();
   ask.mockImplementation(
@@ -165,10 +193,10 @@ async function answer(type: string, value: unknown) {
   await wait();
 }
 
-async function connectedSearch() {
+async function connectedSearch(connection: object = connected) {
   const search = await import("./positionSearch");
   search.cloudSession.connect();
-  await answer("ConnectCloud", connected);
+  await answer("ConnectCloud", connection);
   return search;
 }
 
@@ -197,32 +225,61 @@ test("refusals have fixed messages and cloud keys stay apart from other sources"
 /** Draws the database tools of one board and returns its Cloud button. */
 async function drawTools(
   controls: Pick<DatabaseControls, "addReference" | "references">,
+  board: object = {},
 ) {
+  const { BoardIdentity } = await import("../../component");
   const { DatabaseTools } = await import("./DatabasePane");
   renderToStaticMarkup(
-    <DatabaseTools
-      comparisonTarget={undefined}
-      showComparison={undefined}
-      closeComparison={undefined}
-      {...controls}
-    />,
+    <BoardIdentity value={board}>
+      <DatabaseTools
+        comparisonTarget={undefined}
+        showComparison={undefined}
+        closeComparison={undefined}
+        {...controls}
+      />
+    </BoardIdentity>,
   );
   const button = cloudButton.mock.lastCall?.[0];
   if (!button) throw new Error("Cloud button");
   return button;
 }
 
-async function drawPane(face: object) {
-  const { FaceIdentity } = await import("../../component");
+async function drawPane(face: object, board: object = {}) {
+  const { BoardIdentity, FaceIdentity } = await import("../../component");
   const { DatabasePane } = await import("./DatabasePane");
   return renderToStaticMarkup(
-    <FaceIdentity value={face}>
-      <DatabasePane
-        game={{ id: 1, picture: { revision: 4 } } as Game}
-        app={{} as App}
-      />
-    </FaceIdentity>,
+    <BoardIdentity value={board}>
+      <FaceIdentity value={face}>
+        <DatabasePane
+          game={{ id: 1, picture: { revision: 4 } } as Game}
+          app={{} as App}
+        />
+      </FaceIdentity>
+    </BoardIdentity>,
   );
+}
+
+/** Draws the panel and runs its effects, as the browser does for a panel on screen. */
+async function showPane(face: object, board: object = {}) {
+  remembered.marker = { closest: () => null };
+  effects.length = 0;
+  const pane = await drawPane(face, board);
+  for (const run of effects.splice(0)) run();
+  return pane;
+}
+
+type CloudTools = Awaited<ReturnType<typeof drawTools>>;
+
+function listed({ split }: CloudTools) {
+  return (split?.entries ?? []).flatMap((entry) =>
+    "run" in entry ? [entry] : [],
+  );
+}
+
+function pick(tools: CloudTools, name: string) {
+  const entry = listed(tools).find((each) => each.name === name);
+  if (!entry || entry.disabled) throw new Error(name);
+  entry.run();
 }
 
 test("the toolbar adds a cloud tile without contacting anything", async () => {
@@ -312,6 +369,300 @@ test("a Cloud panel that became a comparison returns to Cloud instead of getting
   expect(view.previousComparison()).toEqual(["/games/local.pgn"]);
 
   expect((await drawTools({ addReference: undefined })).disabled).toBe(true);
+});
+
+test("a deliberate click connects once and sends one search to Zobrist Complete", async () => {
+  const search = await import("./positionSearch");
+  const board = {};
+  const tile = {};
+  const tools = await drawTools({ addReference: () => tile }, board);
+  expect(tools.split?.title).toBe(
+    "Connect to Zobrist Cloud and search this position",
+  );
+  tools.onClick();
+  const view = search.positionSearch(tile);
+  // Static rendering subscribes nothing. A panel on screen listens to its face.
+  view.subscribe(vi.fn());
+  expect(await showPane(tile, board)).toContain("Connecting to Zobrist Cloud…");
+  await wait(1000);
+  expect(ask.mock.calls).toEqual([[{ type: "ConnectCloud" }]]);
+
+  await answer("ConnectCloud", granted);
+  expect(view.cloud()).toEqual({ collection: "archive", page: 1 });
+  expect(await showPane(tile, board)).toContain("Zobrist Complete");
+  await wait(349);
+  expect(asked("SearchCloudPosition")).toEqual([]);
+  await wait(1);
+  await answer("SearchCloudPosition", found);
+  await wait(1000);
+  expect(ask.mock.calls).toEqual([
+    [{ type: "ConnectCloud" }],
+    [
+      {
+        type: "SearchCloudPosition",
+        game: 1,
+        revision: 4,
+        collection: "archive",
+        page: 1,
+      },
+    ],
+  ]);
+
+  const close = vi.fn();
+  const open = await drawTools(
+    { addReference: vi.fn(), references: [{ tile, reveal: vi.fn(), close }] },
+    board,
+  );
+  expect(open.split?.title).toBe("Close Zobrist Cloud");
+  open.onClick();
+  expect(close).toHaveBeenCalledOnce();
+
+  const next = {};
+  const again = await drawTools({ addReference: () => next }, board);
+  expect(again.split?.title).toBe("Search this position in Zobrist Complete");
+  again.onClick();
+  expect(search.positionSearch(next).cloud()).toEqual({
+    collection: "archive",
+    page: 1,
+  });
+  expect(asked("ConnectCloud")).toHaveLength(1);
+});
+
+test("the arrow lists the grants in server order, sends nothing, and a pick searches once", async () => {
+  const search = await import("./positionSearch");
+  const board = {};
+  const tile = {};
+  const addReference = vi.fn(() => tile);
+  const tools = await drawTools({ addReference }, board);
+  expect(ask).not.toHaveBeenCalled();
+  tools.split?.onOpen();
+  tools.split?.onOpen();
+  expect(listed(await drawTools({ addReference }, board))).toEqual([
+    {
+      name: "Connecting to Zobrist Cloud…",
+      disabled: true,
+      run: expect.any(Function),
+    },
+  ]);
+  await answer("ConnectCloud", granted);
+
+  const ready = await drawTools({ addReference }, board);
+  ready.split?.onOpen();
+  await wait(1000);
+  expect(
+    listed(ready).map(({ name, checked, disabled }) => [
+      name,
+      checked,
+      disabled,
+    ]),
+  ).toEqual([
+    ["Beta Games", false, false],
+    ["Zobrist Complete", true, false],
+    ["Gamma Games (Planned)", false, true],
+  ]);
+  expect(addReference).not.toHaveBeenCalled();
+  expect(ask.mock.calls).toEqual([[{ type: "ConnectCloud" }]]);
+  const full = await drawTools({ addReference: undefined }, board);
+  expect(listed(full).map(({ disabled }) => disabled)).toEqual([
+    true,
+    true,
+    true,
+  ]);
+
+  pick(ready, "Beta Games");
+  expect(search.positionSearch(tile).cloud()).toEqual({
+    collection: "beta_2",
+    page: 1,
+  });
+  await showPane(tile, board);
+  await wait(350);
+  await answer("SearchCloudPosition", found);
+  await wait(1000);
+  expect(asked("SearchCloudPosition")).toEqual([
+    {
+      type: "SearchCloudPosition",
+      game: 1,
+      revision: 4,
+      collection: "beta_2",
+      page: 1,
+    },
+  ]);
+  const panel = { tile, reveal: vi.fn(), close: vi.fn() };
+  const open = await drawTools({ addReference, references: [panel] }, board);
+  expect(listed(open).map(({ checked }) => checked)).toEqual([
+    true,
+    false,
+    false,
+  ]);
+});
+
+test("a choice is reused only on its board, and its revocation asks again instead of moving on", async () => {
+  const search = await connectedSearch(granted);
+  const board = {};
+  pick(await drawTools({ addReference: () => ({}) }, board), "Beta Games");
+  expect((await drawTools({ addReference: vi.fn() })).split?.title).toBe(
+    "Search this position in Zobrist Complete",
+  );
+
+  const tile = {};
+  const reopened = await drawTools({ addReference: () => tile }, board);
+  expect(reopened.split?.title).toBe("Search this position in Beta Games");
+  reopened.onClick();
+  const view = search.positionSearch(tile);
+  await showPane(tile, board);
+  await wait(350);
+  expect(asked("SearchCloudPosition")).toHaveLength(1);
+
+  await answer("SearchCloudPosition", {
+    type: "Refused",
+    refusal: "CollectionMissing",
+  });
+  await showPane(tile, board);
+  expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
+  expect(await showPane(tile, board)).toContain("Choose a collection.");
+
+  // Zobrist Complete is still granted, but this board had chosen another collection.
+  const later = {};
+  const asking = await drawTools({ addReference: () => later }, board);
+  expect(asking.split?.opensMenu).toBe(true);
+  expect(asking.split?.title).toBe(
+    "Choose a Zobrist Cloud collection to search",
+  );
+  expect(listed(asking).map(({ name, checked }) => [name, checked])).toEqual([
+    ["Zobrist Complete", false],
+    ["Gamma Games (Planned)", false],
+  ]);
+  asking.onClick();
+  expect(search.positionSearch(later).cloud()).toEqual({
+    collection: undefined,
+    page: 1,
+  });
+  await showPane(later, board);
+  await wait(1000);
+  expect(asked("SearchCloudPosition")).toHaveLength(1);
+
+  pick(asking, "Zobrist Complete");
+  expect((await drawTools({ addReference: vi.fn() }, board)).split?.title).toBe(
+    "Search this position in Zobrist Complete",
+  );
+});
+
+test("a revoked default does not move on to the only collection that is left", async () => {
+  await connectedSearch(granted);
+  const board = {};
+  const tile = {};
+  (await drawTools({ addReference: () => tile }, board)).onClick();
+  await showPane(tile, board);
+  await wait(350);
+  await answer("SearchCloudPosition", {
+    type: "Refused",
+    refusal: "CollectionMissing",
+  });
+  const { split } = await drawTools({ addReference: vi.fn() }, board);
+  expect(split?.opensMenu).toBe(true);
+  expect(split?.title).toBe("Choose a Zobrist Cloud collection to search");
+  expect(asked("SearchCloudPosition")).toHaveLength(1);
+});
+
+test("a choice in the catalog counts for its board until the next connection", async () => {
+  const search = await connectedSearch(granted);
+  const board = {};
+  const tile = {};
+  const view = search.positionSearch(tile);
+  view.setCloud();
+  await drawPane(tile, board);
+  cloudCatalog.mock.lastCall?.[0].onSelect("beta_2");
+  const title = async () =>
+    (await drawTools({ addReference: vi.fn() }, board)).split?.title;
+  expect(await title()).toBe("Search this position in Beta Games");
+
+  await showPane(tile, board);
+  await wait(350);
+  search.cloudSession.connect();
+  await answer("ConnectCloud", granted);
+  await answer("SearchCloudPosition", found);
+  expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
+  expect(await showPane(tile, board)).toContain("Choose a collection.");
+  await wait(1000);
+  expect(await title()).toBe("Search this position in Zobrist Complete");
+  expect(asked("SearchCloudPosition")).toHaveLength(1);
+});
+
+test("the button takes the only playable collection and asks when there are several", async () => {
+  const search = await import("./positionSearch");
+  const tile = {};
+  (await drawTools({ addReference: () => tile })).onClick();
+  search.positionSearch(tile).subscribe(vi.fn());
+  await showPane(tile);
+  await answer("ConnectCloud", connected);
+  expect(await showPane(tile)).toContain("Choose a collection.");
+
+  const controls = { addReference: vi.fn() };
+  const several = await drawTools(controls);
+  expect(several.split?.opensMenu).toBe(true);
+  expect(several.split?.title).toBe(
+    "Choose a Zobrist Cloud collection to search",
+  );
+  expect(listed(several).map(({ checked }) => checked)).toEqual([false, false]);
+
+  for (const [collections, title] of [
+    [
+      [
+        { id: "archive", name: "Zobrist Complete (Planned)" },
+        { id: "alpha", name: "Alpha Games" },
+      ],
+      "Search this position in Alpha Games",
+    ],
+    [[{ id: "gamma", name: "Gamma Games (Planned)" }], "Zobrist Cloud"],
+    [[], "Zobrist Cloud"],
+  ] as const) {
+    search.cloudSession.connect();
+    await answer("ConnectCloud", { type: "Connected", collections });
+    const { split } = await drawTools(controls);
+    expect(split?.opensMenu).toBe(false);
+    expect(split?.title).toBe(title);
+  }
+  await wait(1000);
+  expect(asked("SearchCloudPosition")).toEqual([]);
+});
+
+test("a click that waits for its grants ends when its panel leaves the screen, changes or is refused", async () => {
+  const search = await import("./positionSearch");
+  const click = async () => {
+    const tile = {};
+    (await drawTools({ addReference: () => tile })).onClick();
+    const view = search.positionSearch(tile);
+    return { view, hide: view.subscribe(vi.fn()) };
+  };
+  const nothing = { collection: undefined, page: 1 };
+  const closed = await click();
+  const returned = await click();
+  const comparing = await click();
+  const waiting = await click();
+  search.cloudSession.connect();
+  const late = await click();
+  closed.hide();
+  // Switching back to the board before the grants arrive does not revive its click.
+  returned.hide();
+  returned.view.subscribe(vi.fn());
+  comparing.view.compare(["/games/local.pgn"]);
+  await answer("ConnectCloud", granted);
+  expect(closed.view.cloud()).toEqual(nothing);
+  expect(returned.view.cloud()).toEqual(nothing);
+  expect(comparing.view.cloud()).toBeUndefined();
+  for (const { view } of [waiting, late])
+    expect(view.cloud()).toEqual({ collection: "archive", page: 1 });
+
+  search.cloudSession.connect();
+  const refused = await click();
+  await answer("ConnectCloud", { type: "Refused", refusal: "Offline" });
+  const offline = await click();
+  search.cloudSession.connect();
+  await answer("ConnectCloud", granted);
+  for (const { view } of [closed, returned, waiting, refused, offline])
+    expect(view.cloud()).toEqual(nothing);
+  await wait(1000);
+  expect(asked("SearchCloudPosition")).toEqual([]);
 });
 
 test("the panel shows the granted catalog, then the credit beside the results, and goes back", async () => {

@@ -8,9 +8,11 @@ const { group } = styles;
 export function ToolbarButton({
   icon: Icon,
   label,
+  text,
   title,
   active,
   run,
+  opensMenu = false,
   optionsLabel,
   entries,
   onOpen,
@@ -18,9 +20,13 @@ export function ToolbarButton({
 }: {
   icon: LucideIcon;
   label: string;
+  /** Stands beside the icon. */
+  text?: string;
   title?: string;
   active: boolean;
   run: (() => void) | undefined;
+  /** The main button opens the menu too, for a host that needs a choice before it can run. */
+  opensMenu?: boolean;
   optionsLabel: string;
   entries: MenuEntries;
   onOpen?: () => void;
@@ -29,29 +35,34 @@ export function ToolbarButton({
   const [open, setOpen] = useState(false);
   const buttons = useRef<HTMLDivElement>(null);
   const arrow = useRef<HTMLButtonElement>(null);
+  const toggle = () => {
+    if (!open) onOpen?.();
+    setOpen(!open);
+  };
   return (
     <div className={group} ref={buttons}>
       <button
         type="button"
         aria-label={label}
-        title={title ?? label}
+        title={opensMenu ? undefined : (title ?? label)}
+        aria-description={opensMenu ? title : undefined}
         aria-pressed={active}
+        aria-haspopup={opensMenu ? "menu" : undefined}
+        aria-expanded={opensMenu ? open : undefined}
         disabled={!run}
-        onClick={run}
+        onClick={opensMenu ? toggle : run}
       >
         <Icon aria-hidden="true" />
+        {text && <span>{text}</span>}
       </button>
       <button
         type="button"
         ref={arrow}
         aria-label={optionsLabel}
-        title={optionsLabel}
+        title={text ? undefined : optionsLabel}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => {
-          if (!open) onOpen?.();
-          setOpen(!open);
-        }}
+        onClick={toggle}
       >
         <ChevronDown aria-hidden="true" />
       </button>
