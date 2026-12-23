@@ -7,14 +7,17 @@ use std::path::{Path, PathBuf};
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
 use zobrist_core::pgn;
 
+use crate::diagnostics::{Action, Category, SaveDiagnostics, Step};
 use crate::{ApiError, User};
 
 const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Analysis not found.");
@@ -30,12 +33,13 @@ const STORAGE: ApiError = ApiError(
 // Reserve space for the JSON keys and a full u64 version on every restore.
 const ANALYSIS_BYTES: usize = 2 * 1024 * 1024;
 
-pub(super) fn routes(root: PathBuf) -> Router {
+pub(super) fn routes(root: PathBuf, diagnostics: Option<SaveDiagnostics>) -> Router {
     Router::new()
         .route("/analyses", get(list).post(create))
         .route("/analyses/{id}", get(latest).put(update))
         .route("/analyses/{id}/versions/{version}", get(previous))
         .layer(DefaultBodyLimit::max(ANALYSIS_BYTES + 64))
+        .layer(Extension(diagnostics))
         .with_state(root)
 }
 
@@ -71,16 +75,90 @@ struct Draft {
 
 type Body = Result<Json<Draft>, JsonRejection>;
 
+enum Failure {
+    Answer(ApiError),
+    Storage(Step, Category),
+}
+
+impl From<ApiError> for Failure {
+    fn from(error: ApiError) -> Self {
+        Self::Answer(error)
+    }
+}
+
+impl From<Failure> for ApiError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Answer(error) => error,
+            Failure::Storage(..) => STORAGE,
+        }
+    }
+}
+
+fn storage(step: Step) -> impl FnOnce(io::Error) -> Failure {
+    move |error| Failure::Storage(step, Category::of(&error))
+}
+
+struct SaveError {
+    error: ApiError,
+    reference: Option<String>,
+}
+
+impl From<ApiError> for SaveError {
+    fn from(error: ApiError) -> Self {
+        Self {
+            error,
+            reference: None,
+        }
+    }
+}
+
+impl IntoResponse for SaveError {
+    fn into_response(self) -> Response {
+        let Some(reference) = self.reference else {
+            return self.error.into_response();
+        };
+        let ApiError(status, error) = self.error;
+        let body = Json(json!({ "error": error, "reference": reference }));
+        (status, body).into_response()
+    }
+}
+
 async fn with_library<T: Send + 'static>(
     root: PathBuf,
     user: User,
-    work: impl FnOnce(&Path) -> Result<T, ApiError> + Send + 'static,
-) -> Result<Json<T>, ApiError> {
+    work: impl FnOnce(&Path) -> Result<T, Failure> + Send + 'static,
+) -> Result<Json<T>, Failure> {
     let owner = hex::encode(Sha256::digest(user.id.as_bytes()));
     spawn_blocking(move || work(&root.join(owner)))
         .await
-        .map_err(|_| STORAGE)?
+        .map_err(|_| Failure::Storage(Step::RunTask, Category::Interrupted))?
         .map(Json)
+}
+
+async fn save(
+    root: PathBuf,
+    user: User,
+    diagnostics: Option<SaveDiagnostics>,
+    action: Action,
+    work: impl FnOnce(&Path) -> Result<Analysis, Failure> + Send + 'static,
+) -> Result<Json<Analysis>, SaveError> {
+    let (step, category) = match with_library(root, user, work).await {
+        Ok(analysis) => return Ok(analysis),
+        Err(Failure::Answer(error)) => return Err(error.into()),
+        Err(Failure::Storage(step, category)) => (step, category),
+    };
+    let mut reference = None;
+    if let Some(diagnostics) = diagnostics {
+        reference = spawn_blocking(move || diagnostics.record(action, step, category))
+            .await
+            .ok()
+            .flatten();
+    }
+    Err(SaveError {
+        error: STORAGE,
+        reference,
+    })
 }
 
 async fn list(
@@ -122,6 +200,7 @@ async fn list(
         Ok(Library { items, warning })
     })
     .await
+    .map_err(ApiError::from)
 }
 
 async fn latest(
@@ -130,7 +209,9 @@ async fn latest(
     path: Result<RoutePath<String>, PathRejection>,
 ) -> Result<Json<Analysis>, ApiError> {
     let RoutePath(id) = path.map_err(|_| NOT_FOUND)?;
-    with_library(root, user, move |folder| read(folder, &id, None)).await
+    with_library(root, user, move |folder| read(folder, &id, None))
+        .await
+        .map_err(ApiError::from)
 }
 
 async fn previous(
@@ -140,18 +221,22 @@ async fn previous(
 ) -> Result<Json<Analysis>, ApiError> {
     let RoutePath((id, version)) = path.map_err(|_| NOT_FOUND)?;
     let version = version.parse().map_err(|_| NOT_FOUND)?;
-    with_library(root, user, move |folder| read(folder, &id, Some(version))).await
+    with_library(root, user, move |folder| read(folder, &id, Some(version)))
+        .await
+        .map_err(ApiError::from)
 }
 
 async fn create(
     State(root): State<PathBuf>,
     Extension(user): Extension<User>,
+    Extension(diagnostics): Extension<Option<SaveDiagnostics>>,
     body: Body,
-) -> Result<Json<Analysis>, ApiError> {
+) -> Result<Json<Analysis>, SaveError> {
     let draft = parse(body, false)?;
-    with_library(root, user, move |folder| {
+    save(root, user, diagnostics, Action::Create, move |folder| {
         let mut random = [0; 16];
-        getrandom::fill(&mut random).map_err(|_| STORAGE)?;
+        getrandom::fill(&mut random)
+            .map_err(|_| Failure::Storage(Step::GenerateId, Category::Other))?;
         let id = hex::encode(random);
         publish(folder, id, draft, 1)
     })
@@ -161,22 +246,22 @@ async fn create(
 async fn update(
     State(root): State<PathBuf>,
     Extension(user): Extension<User>,
+    Extension(diagnostics): Extension<Option<SaveDiagnostics>>,
     path: Result<RoutePath<String>, PathRejection>,
     body: Body,
-) -> Result<Json<Analysis>, ApiError> {
+) -> Result<Json<Analysis>, SaveError> {
     let RoutePath(id) = path.map_err(|_| NOT_FOUND)?;
     let draft = parse(body, true)?;
-    with_library(root, user, move |folder| {
+    save(root, user, diagnostics, Action::Update, move |folder| {
         let current = read(folder, &id, None)?;
         if Some(current.version) != draft.version {
-            return Err(CONFLICT);
+            return Err(CONFLICT.into());
         }
-        publish(
-            folder,
-            id,
-            draft,
-            current.version.checked_add(1).ok_or(STORAGE)?,
-        )
+        let version = current.version.checked_add(1).ok_or(Failure::Storage(
+            Step::AdvanceVersion,
+            Category::VersionLimit,
+        ))?;
+        publish(folder, id, draft, version)
     })
     .await
 }
@@ -216,48 +301,49 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn entries(folder: &Path) -> Result<impl Iterator<Item = io::Result<fs::DirEntry>>, ApiError> {
+fn entries(folder: &Path) -> Result<impl Iterator<Item = io::Result<fs::DirEntry>>, Failure> {
     match fs::read_dir(folder) {
         Ok(entries) => Ok(Some(entries).into_iter().flatten()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None.into_iter().flatten()),
-        Err(_) => Err(STORAGE),
+        Err(error) => Err(storage(Step::ListVersions)(error)),
     }
 }
 
-fn newest(directory: &Path) -> Result<Option<u64>, ApiError> {
+fn newest(directory: &Path) -> Result<Option<u64>, Failure> {
     let mut newest = None;
     for entry in entries(directory)? {
-        let path = entry.map_err(|_| STORAGE)?.path();
+        let path = entry.map_err(storage(Step::ListVersions))?.path();
         if path.extension().is_some_and(|ext| ext == "json") {
             let version = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .and_then(|stem| stem.parse::<u64>().ok())
-                .ok_or(STORAGE)?;
+                .ok_or(Failure::Storage(Step::ListVersions, Category::Damaged))?;
             newest = newest.max(Some(version));
         }
     }
     Ok(newest)
 }
 
-fn read(folder: &Path, id: &str, version: Option<u64>) -> Result<Analysis, ApiError> {
+fn read(folder: &Path, id: &str, version: Option<u64>) -> Result<Analysis, Failure> {
     if !valid_id(id) {
-        return Err(NOT_FOUND);
+        return Err(NOT_FOUND.into());
     }
     let directory = folder.join(id);
     let version = match version {
         Some(version) => version,
         None => newest(&directory)?.ok_or(NOT_FOUND)?,
     };
-    read_version(&directory, id, version)?.ok_or(STORAGE)
+    read_version(&directory, id, version)?
+        .ok_or(Failure::Storage(Step::ReadVersion, Category::Damaged))
 }
 
-fn read_version(directory: &Path, id: &str, version: u64) -> Result<Option<Analysis>, ApiError> {
+fn read_version(directory: &Path, id: &str, version: u64) -> Result<Option<Analysis>, Failure> {
     let bytes = fs::read(directory.join(format!("{version}.json"))).map_err(|error| {
         if error.kind() == ErrorKind::NotFound {
-            NOT_FOUND
+            NOT_FOUND.into()
         } else {
-            STORAGE
+            storage(Step::ReadVersion)(error)
         }
     })?;
     Ok(serde_json::from_slice::<Analysis>(&bytes)
@@ -265,7 +351,7 @@ fn read_version(directory: &Path, id: &str, version: u64) -> Result<Option<Analy
         .filter(|analysis| analysis.id == id && analysis.version == version))
 }
 
-fn publish(folder: &Path, id: String, draft: Draft, version: u64) -> Result<Analysis, ApiError> {
+fn publish(folder: &Path, id: String, draft: Draft, version: u64) -> Result<Analysis, Failure> {
     let invalid = || {
         ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -273,12 +359,12 @@ fn publish(folder: &Path, id: String, draft: Draft, version: u64) -> Result<Anal
         )
     };
     if !pgn::is_single_game(draft.pgn.as_bytes()) {
-        return Err(invalid());
+        return Err(invalid().into());
     }
     let directory = folder.join(&id);
     if version == 1 {
-        fs::create_dir_all(folder).map_err(|_| STORAGE)?;
-        fs::create_dir(&directory).map_err(|_| STORAGE)?;
+        fs::create_dir_all(folder).map_err(storage(Step::CreateDirectory))?;
+        fs::create_dir(&directory).map_err(storage(Step::CreateDirectory))?;
     }
     let analysis = Analysis {
         id,
@@ -286,17 +372,21 @@ fn publish(folder: &Path, id: String, draft: Draft, version: u64) -> Result<Anal
         version,
         pgn: draft.pgn,
     };
-    let mut staged = NamedTempFile::new_in(&directory).map_err(|_| STORAGE)?;
-    serde_json::to_writer(&mut staged, &analysis).map_err(|_| STORAGE)?;
-    staged.as_file().sync_all().map_err(|_| STORAGE)?;
+    let mut staged = NamedTempFile::new_in(&directory).map_err(storage(Step::StageVersion))?;
+    serde_json::to_writer(&mut staged, &analysis)
+        .map_err(|error| storage(Step::WriteVersion)(error.into()))?;
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(storage(Step::SyncVersion))?;
     // Two devices can read the same base. Only one may publish its successor.
     staged
         .persist_noclobber(directory.join(format!("{version}.json")))
         .map_err(|error| {
             if error.error.kind() == ErrorKind::AlreadyExists {
-                CONFLICT
+                CONFLICT.into()
             } else {
-                STORAGE
+                storage(Step::PublishVersion)(error.error)
             }
         })?;
     Ok(analysis)

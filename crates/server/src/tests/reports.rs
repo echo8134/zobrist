@@ -38,7 +38,7 @@ async fn web_error_route_preserves_json_method_errors() {
 }
 
 #[derive(Default)]
-struct Sink(Mutex<Vec<String>>);
+pub(super) struct Sink(pub(super) Mutex<Vec<String>>);
 
 impl sentry::Transport for Sink {
     fn send_envelope(&self, envelope: sentry::Envelope) {
@@ -143,7 +143,7 @@ async fn error_reports_contain_only_the_fixed_event_fields() {
     check_event(&server[1], "native", "Analysis read failed");
 }
 
-fn check_event(body: &str, platform: &str, message: &str) {
+pub(super) fn check_event(body: &str, platform: &str, message: &str) {
     let lines: Vec<Value> = body
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
