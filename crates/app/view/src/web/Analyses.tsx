@@ -1,8 +1,12 @@
-import { BookOpen, History, RefreshCw, Save, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { BookOpen, History, Plus, RefreshCw, Save, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
+import type { GameEdit } from "../component";
 import { IconButton } from "../controls/IconButton";
+import type { GamePicture } from "../generated/GamePicture";
 import {
   type Analysis,
+  type AnalysisPicture,
   ApiError,
   type Client,
   type Draft,
@@ -14,12 +18,17 @@ export type Editor = Draft & {
   current?: Analysis;
   conflict?: string;
   saving?: Promise<Analysis>;
+  /** The selected move, one choice per ply. Walking the game never changes the draft. */
+  place?: number[];
+  /** Text the player has entered but Rust has not folded into the PGN yet. */
+  pendingComment?: string | undefined;
 };
 
 export function hasChanges(editor?: Editor) {
   return (
     !!editor &&
-    (editor.title !== editor.current?.title ||
+    (editor.pendingComment !== undefined ||
+      editor.title !== editor.current?.title ||
       editor.pgn !== editor.current?.pgn)
   );
 }
@@ -36,7 +45,30 @@ export function afterConflict(editor: Editor, preview?: Analysis): Editor {
     ...editor,
     title: preview.title,
     pgn: preview.pgn,
+    place: [],
     conflict: `Version ${preview.version} was not restored. Its title and PGN are shown here.`,
+  };
+}
+
+/** An editor can only show a board drawn from its current PGN. */
+type Board = { key: number; pgn: string; picture: GamePicture };
+
+/** The browser owns revisions and has no native file or undo history. */
+function gamePicture(
+  picture: AnalysisPicture,
+  revision: number,
+  editRevision: number,
+  unsaved: boolean,
+): GamePicture {
+  return {
+    ...picture,
+    revision,
+    editRevision,
+    canUndo: false,
+    canRedo: false,
+    file: null,
+    tablebaseUnavailableReason: null,
+    unsaved,
   };
 }
 
@@ -44,9 +76,12 @@ type Props = {
   api: Client;
   editor: Editor | undefined;
   edit: (editor?: Editor) => void;
+  /** Whether the player sees this view, so that keys never reach a hidden board. */
+  shown: boolean;
+  onPending: (pending: boolean) => void;
 };
 
-export function Analyses({ api, editor, edit }: Props) {
+export function Analyses({ api, editor, edit, shown, onPending }: Props) {
   const [library, setLibrary] = useState<Library>();
   const [reload, setReload] = useState(0);
   const [listError, setListError] = useState("");
@@ -57,10 +92,41 @@ export function Analyses({ api, editor, edit }: Props) {
   }>();
   const [preview, setPreview] = useState<Analysis>();
   const [error, setError] = useState("");
+  const [board, setBoard] = useState<Board>();
+  const [raw, setRaw] = useState(false);
+  const [queued, setQueued] = useState(false);
+  const [pending, setPending] = useState(0);
+  const retryComment = useRef(false);
+  const refusals = useRef(0);
+  const form = useRef<HTMLFormElement>(null);
+  // A request can finish after the player types a new title or comment.
+  const latest = useRef(editor);
+  latest.current = editor;
+  const boardNow = useRef(board);
+  const boards = useRef(0);
+  const turn = useRef<Promise<unknown>>(Promise.resolve());
+  const mounted = useRef<AbortController>(undefined);
   const current = editor?.current;
   const saving = !!editor?.saving;
-  const busy = !!reading || saving;
+  const busy = !!reading || saving || queued;
   const dirty = hasChanges(editor);
+  const pgn = editor?.pgn;
+  const text = !!preview || raw;
+  const drawn = board?.pgn === pgn ? board : undefined;
+  const drawing = pgn !== undefined && !text && !drawn;
+  useEffect(() => {
+    onPending(pending > 0 || queued);
+  }, [pending, queued, onPending]);
+  const picture = useMemo(
+    () => drawn && { ...drawn.picture, unsaved: dirty },
+    [drawn, dirty],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    mounted.current = controller;
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -78,23 +144,43 @@ export function Analyses({ api, editor, edit }: Props) {
     };
   }, [api, reload]);
 
-  function close() {
-    if (dirty && !window.confirm("Discard unsaved changes?")) return;
-    edit();
-    setPreview(undefined);
-    setError("");
-  }
+  // On session recovery the field can be ahead of the PGN. Keep the picture's
+  // original comment as the baseline for typing, blur and save.
+  const restoreComment = useCallback((workspace: HTMLDivElement | null) => {
+    const pending = latest.current?.pendingComment;
+    if (pending === undefined) return;
+    const field = workspace?.querySelector("textarea");
+    if (field) field.value = pending;
+  }, []);
 
-  function read(id: string, version?: number) {
-    if (
-      !version &&
-      dirty &&
-      !window.confirm("Discard unsaved changes and open the latest version?")
-    )
-      return;
-    setError("");
-    setReading({ id, version });
-  }
+  // Opening a game or editing raw PGN needs a fresh picture from Rust.
+  useEffect(() => {
+    if (!drawing || pgn === undefined) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const place = latest.current?.place ?? [];
+    api.editAnalysis(pgn, place, { type: "GoTo", place }, signal).then(
+      ({ picture }) => {
+        if (signal.aborted) return;
+        retryComment.current = latest.current?.pendingComment !== undefined;
+        boards.current += 1;
+        boardNow.current = {
+          key: boards.current,
+          pgn,
+          picture: gamePicture(picture, 0, 0, hasChanges(latest.current)),
+        };
+        setBoard(boardNow.current);
+        setError("");
+      },
+      (error) => {
+        if (signal.aborted) return;
+        // The PGN stays editable when Rust cannot draw it.
+        setRaw(true);
+        setError(message(error));
+      },
+    );
+    return () => controller.abort();
+  }, [api, pgn, drawing]);
 
   useEffect(() => {
     if (!reading) return;
@@ -109,6 +195,9 @@ export function Analyses({ api, editor, edit }: Props) {
           setPreview(result);
         } else {
           setPreview(undefined);
+          setRaw(false);
+          boardNow.current = undefined;
+          setBoard(undefined);
           edit({ current: result, title: result.title, pgn: result.pgn });
         }
       },
@@ -121,42 +210,230 @@ export function Analyses({ api, editor, edit }: Props) {
     return () => controller.abort();
   }, [api, reading, edit]);
 
-  async function save(draft: Draft, copy = false) {
-    if (!editor) return;
+  // A blur, move and save can arrive together. Each needs the PGN left by the previous step.
+  function inTurn<T>(step: (signal: AbortSignal) => T | Promise<T>) {
+    const result = turn.current.then(() => {
+      const signal = mounted.current?.signal;
+      return signal && !signal.aborted ? step(signal) : undefined;
+    });
+    // A refused board command returns null. A save already in line cannot publish an older PGN.
+    turn.current = result.then(
+      (answer) => {
+        if (answer === null) refusals.current += 1;
+      },
+      () => {
+        refusals.current += 1;
+      },
+    );
+    return result;
+  }
+
+  function change(next?: Editor) {
+    latest.current = next;
+    edit(next);
+  }
+
+  function amend(
+    changes: Partial<
+      Pick<Editor, "title" | "pgn" | "place" | "pendingComment">
+    >,
+  ) {
+    if (latest.current) change({ ...latest.current, ...changes });
+  }
+
+  function discard(question: string) {
+    return !hasChanges(latest.current) || window.confirm(question);
+  }
+
+  /** Only the commands exposed by the shared analysis workspace go to the server. */
+  function send(intent: GameEdit, source: Board) {
     if (
-      preview &&
+      intent.type !== "PlayMove" &&
+      intent.type !== "SetComment" &&
+      intent.type !== "SetShapes" &&
+      intent.type !== "GoTo" &&
+      intent.type !== "EditMove"
+    )
+      return Promise.resolve(null);
+    if (intent.type === "SetComment") retryComment.current = false;
+    setPending((count) => count + 1);
+    return inTurn(async (signal) => {
+      const draft = latest.current;
+      const from = boardNow.current;
+      if (!draft || !from || from.key !== source.key || from.pgn !== draft.pgn)
+        return null;
+      if (
+        intent.type !== "GoTo" &&
+        intent.type !== "EditMove" &&
+        source.picture.place.join() !== from.picture.place.join()
+      )
+        return null;
+      if (intent.type !== "SetComment" && draft.pendingComment !== undefined)
+        return null;
+      if (
+        intent.type === "EditMove" &&
+        (intent.revision !== from.picture.revision ||
+          intent.editRevision !== from.picture.editRevision ||
+          (intent.action.type !== "PromoteVariation" &&
+            intent.action.type !== "DeleteVariation" &&
+            intent.action.type !== "DeleteRest"))
+      )
+        return null;
+      try {
+        const answer = await api.editAnalysis(
+          draft.pgn,
+          from.picture.place,
+          intent,
+          signal,
+        );
+        const now = latest.current;
+        if (
+          signal.aborted ||
+          boardNow.current !== from ||
+          !now ||
+          now.pgn !== draft.pgn
+        )
+          return null;
+        // Typing into the old position while a navigation was in flight keeps that position.
+        if (
+          intent.type !== "SetComment" &&
+          now.pendingComment !== undefined &&
+          answer.picture.place.join() !== from.picture.place.join()
+        )
+          return null;
+        setError("");
+        const walk = intent.type === "GoTo";
+        const next = {
+          ...now,
+          pendingComment:
+            intent.type === "SetComment" && now.pendingComment === intent.text
+              ? undefined
+              : now.pendingComment,
+          pgn: walk ? now.pgn : answer.pgn,
+          place: answer.picture.place,
+        };
+        const annotation =
+          intent.type === "SetComment" || intent.type === "SetShapes";
+        const picture = gamePicture(
+          answer.picture,
+          from.picture.revision + (annotation ? 0 : 1),
+          from.picture.editRevision + (walk ? 0 : 1),
+          hasChanges(next),
+        );
+        boardNow.current = { key: source.key, pgn: next.pgn, picture };
+        setBoard(boardNow.current);
+        change(next);
+        return picture;
+      } catch (error) {
+        if (intent.type === "SetComment") retryComment.current = true;
+        if (!signal.aborted) setError(message(error));
+        return null;
+      }
+    })
+      .then((picture) => picture ?? null)
+      .finally(() => setPending((count) => count - 1));
+  }
+
+  function start() {
+    void inTurn(() => {
+      if (!discard("Discard unsaved changes and start a new analysis?")) return;
+      boardNow.current = undefined;
+      setBoard(undefined);
+      setPreview(undefined);
+      setRaw(false);
+      setError("");
+      change({ title: "", pgn: "*" });
+    });
+  }
+
+  function close() {
+    void inTurn(() => {
+      if (!discard("Discard unsaved changes?")) return;
+      change();
+      setPreview(undefined);
+      setError("");
+    });
+  }
+
+  function read(id: string, version?: number) {
+    void inTurn(() => {
+      if (
+        !version &&
+        !discard("Discard unsaved changes and open the latest version?")
+      )
+        return;
+      if (latest.current?.pendingComment !== undefined && version) return;
+      setError("");
+      setReading({ id, version });
+    });
+  }
+
+  function submit() {
+    form.current?.requestSubmit();
+  }
+
+  function save(copy = false) {
+    const restored = preview;
+    if (
+      restored &&
       !window.confirm(
-        `Restore version ${preview.version} as a new version?${dirty ? " Unsaved changes will be discarded." : ""}`,
+        `Restore version ${restored.version} as a new version?${dirty ? " Unsaved changes will be discarded." : ""}`,
       )
     )
       return;
-    const saving = api.save(draft, copy ? undefined : current);
-    edit({ ...editor, saving });
-    setError("");
-    try {
-      const result = await saving;
-      edit({ current: result, title: result.title, pgn: result.pgn });
-      setPreview(undefined);
-      setReload((count) => count + 1);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        edit(afterConflict(editor, preview));
+    const before = refusals.current;
+    if (drawn && retryComment.current && editor?.pendingComment !== undefined)
+      void send({ type: "SetComment", text: editor.pendingComment }, drawn);
+    setQueued(true);
+    void inTurn(async () => {
+      const draft = latest.current;
+      if (
+        !draft ||
+        refusals.current !== before ||
+        draft.pendingComment !== undefined ||
+        (!restored && !copy && !hasChanges(draft))
+      )
+        return;
+      const saving = api.save(
+        restored ?? draft,
+        copy ? undefined : draft.current,
+      );
+      change({ ...draft, saving });
+      setError("");
+      try {
+        const result = await saving;
+        change({
+          current: result,
+          title: result.title,
+          pgn: result.pgn,
+          place: restored ? [] : (draft.place ?? []),
+        });
+        if (restored) {
+          boardNow.current = undefined;
+          setBoard(undefined);
+        }
         setPreview(undefined);
         setReload((count) => count + 1);
-      } else {
-        edit(editor);
-        if (error instanceof ApiError && error.status >= 500) {
-          const reference = error.reference
-            ? ` Reference ${error.reference}.`
-            : "";
-          setError(
-            `We couldn't save your changes. Keep this tab open.${reference}`,
-          );
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          change(afterConflict(draft, restored));
+          setPreview(undefined);
+          setReload((count) => count + 1);
         } else {
-          setError(message(error));
+          change(draft);
+          if (error instanceof ApiError && error.status >= 500) {
+            const reference = error.reference
+              ? ` Reference ${error.reference}.`
+              : "";
+            setError(
+              `We couldn't save your changes. Keep this tab open.${reference}`,
+            );
+          } else {
+            setError(message(error));
+          }
         }
       }
-    }
+    }).finally(() => setQueued(false));
   }
 
   return (
@@ -164,6 +441,14 @@ export function Analyses({ api, editor, edit }: Props) {
       <section className="library panel" aria-label="My analyses">
         <div className="bar">
           <h2>My analyses</h2>
+          {editor && (
+            <IconButton
+              name="New analysis"
+              icon={Plus}
+              disabled={busy}
+              onClick={start}
+            />
+          )}
           <IconButton
             name="Refresh analyses"
             icon={RefreshCw}
@@ -201,14 +486,7 @@ export function Analyses({ api, editor, edit }: Props) {
         </div>
       </section>
       {editor ? (
-        <form
-          className="editor panel"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!busy && !editor.conflict && (dirty || preview))
-              void save(preview ?? editor);
-          }}
-        >
+        <section className="editor panel" aria-label="Analysis">
           <div className="bar">
             <h2>{current ? "Analysis" : "New analysis"}</h2>
             {current && !editor.conflict && (
@@ -238,6 +516,21 @@ export function Analyses({ api, editor, edit }: Props) {
                 </select>
               </label>
             )}
+            <button
+              type="button"
+              className="actionButton"
+              title="Edit the PGN text"
+              aria-pressed={raw}
+              disabled={busy || !!preview}
+              onClick={() =>
+                void inTurn(() => {
+                  if (raw || latest.current?.pendingComment === undefined)
+                    setRaw(!raw);
+                })
+              }
+            >
+              PGN
+            </button>
             <IconButton
               name="Close analysis"
               icon={X}
@@ -245,28 +538,83 @@ export function Analyses({ api, editor, edit }: Props) {
               onClick={close}
             />
           </div>
-          <label>
-            Title
-            <input
-              required
-              value={(preview ?? editor).title}
-              readOnly={busy || !!preview}
-              onChange={(event) =>
-                edit({ ...editor, title: event.target.value })
-              }
-            />
-          </label>
-          <label className="pgn">
-            PGN
-            <textarea
-              required
-              value={(preview ?? editor).pgn}
-              readOnly={busy || !!preview}
-              spellCheck={false}
-              onChange={(event) => edit({ ...editor, pgn: event.target.value })}
-            />
-          </label>
+          {/* Only the title and the PGN text are in the form, so no key in the workspace submits it. */}
+          <form
+            ref={form}
+            className="draft"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy && !editor.conflict) save();
+            }}
+          >
+            <label>
+              Title
+              <input
+                required
+                value={(preview ?? editor).title}
+                readOnly={busy || !!preview}
+                onChange={(event) => amend({ title: event.target.value })}
+              />
+            </label>
+            {text && (
+              <label className="pgn">
+                PGN
+                <textarea
+                  required
+                  value={(preview ?? editor).pgn}
+                  readOnly={
+                    busy || !!preview || editor.pendingComment !== undefined
+                  }
+                  spellCheck={false}
+                  onChange={(event) => {
+                    boardNow.current = undefined;
+                    setBoard(undefined);
+                    amend({ pgn: event.target.value, place: [] });
+                  }}
+                />
+              </label>
+            )}
+          </form>
+          {!text &&
+            (drawn && picture ? (
+              <div
+                ref={restoreComment}
+                className="desktop"
+                inert={busy}
+                onInput={(event) => {
+                  const field = event.target;
+                  if (!(field instanceof HTMLTextAreaElement)) return;
+                  amend({
+                    pendingComment:
+                      field.value === picture.comment ? undefined : field.value,
+                  });
+                }}
+              >
+                <AnalysisWorkspace
+                  key={drawn.key}
+                  picture={picture}
+                  edit={(intent) => send(intent, drawn)}
+                  onSave={submit}
+                  focused={shown && !busy}
+                />
+              </div>
+            ) : (
+              <p className="notice" role="status">
+                Loading board…
+              </p>
+            ))}
+          {text && editor.pendingComment !== undefined && (
+            <p role="alert">
+              Return to the board to retry your comment. {editor.pendingComment}
+            </p>
+          )}
           {error && <p role="alert">{error}</p>}
+          {editor.conflict && !text && (
+            <details>
+              <summary>Unsaved PGN</summary>
+              <pre>{editor.pgn}</pre>
+            </details>
+          )}
           {editor.conflict && (
             <p role="alert">
               A newer version exists. {editor.conflict} Save a copy or reload
@@ -288,7 +636,7 @@ export function Analyses({ api, editor, edit }: Props) {
                   type="button"
                   className="primary"
                   disabled={busy}
-                  onClick={() => void save(editor, true)}
+                  onClick={() => save(true)}
                 >
                   Save a copy
                 </button>
@@ -298,7 +646,7 @@ export function Analyses({ api, editor, edit }: Props) {
                 <span role="status">
                   {reading
                     ? "Loading…"
-                    : saving
+                    : saving || queued
                       ? "Saving…"
                       : preview
                         ? "Read-only preview"
@@ -307,9 +655,10 @@ export function Analyses({ api, editor, edit }: Props) {
                           : `Saved · v${current?.version}`}
                 </span>
                 <button
-                  type="submit"
+                  type="button"
                   className="primary"
-                  disabled={busy || (!dirty && !preview)}
+                  disabled={busy || (!preview && !dirty && !pending)}
+                  onClick={submit}
                 >
                   {preview ? (
                     <>
@@ -324,14 +673,22 @@ export function Analyses({ api, editor, edit }: Props) {
               </>
             )}
           </div>
-        </form>
+        </section>
       ) : (
         <div className="empty panel">
           <BookOpen />
           <p>
-            Open a saved analysis or choose <strong>Analyze game</strong> in a
-            reference game.
+            Open a saved analysis, choose <strong>Analyze game</strong> in a
+            reference game, or start from the first move.
           </p>
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={start}
+          >
+            New analysis
+          </button>
           {error && <p role="alert">{error}</p>}
           {reading && <p role="status">Opening…</p>}
         </div>

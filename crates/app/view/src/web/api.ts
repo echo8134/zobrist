@@ -1,3 +1,7 @@
+import type { GameEdit } from "../component";
+import type { GamePicture } from "../generated/GamePicture";
+import type { MoveAction } from "../generated/MoveAction";
+
 export type User = {
   id: string;
   name: string;
@@ -24,6 +28,23 @@ type Revision = { id: string; version: number };
 type Summary = Revision & { title: string };
 export type Library = { items: Summary[]; warning?: string };
 export type Analysis = Revision & Draft;
+export type AnalysisIntent = Extract<
+  GameEdit,
+  { type: "GoTo" | "PlayMove" | "SetComment" | "SetShapes" | "EditMove" }
+>;
+export type AnalysisPicture = Omit<
+  GamePicture,
+  | "revision"
+  | "editRevision"
+  | "canUndo"
+  | "canRedo"
+  | "unsaved"
+  | "file"
+  | "tablebaseUnavailableReason"
+  | "database"
+>;
+
+const promotionLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
 
 export class ApiError extends Error {
   readonly reference?: string;
@@ -182,6 +203,40 @@ export function client(
         `analyses/${id}${version ? `/versions/${version}` : ""}`,
         { signal: signal ?? null },
       ),
+    editAnalysis(
+      pgn: string,
+      place: number[],
+      intent: AnalysisIntent,
+      signal?: AbortSignal,
+    ) {
+      let target = place;
+      let action:
+        | { type: "Select" }
+        | { type: "Play"; uci: string }
+        | MoveAction
+        | Extract<AnalysisIntent, { type: "SetShapes" }>;
+      if (intent.type === "GoTo") {
+        target = intent.place;
+        action = { type: "Select" };
+      } else if (intent.type === "EditMove") {
+        target = intent.place;
+        action = intent.action;
+      } else if (intent.type === "PlayMove") {
+        const { from, to, promotion } = intent;
+        const suffix = promotion ? promotionLetters[promotion] : "";
+        action = { type: "Play", uci: `${from}${to}${suffix}` };
+      } else {
+        action = intent;
+      }
+      return request<{ pgn: string; picture: AnalysisPicture }>(
+        "analysis-editor",
+        {
+          method: "POST",
+          body: JSON.stringify({ pgn, place: target, action }),
+          signal: signal ?? null,
+        },
+      );
+    },
     save({ title, pgn }: Draft, current?: Revision) {
       return request<Analysis>(
         current ? `analyses/${current.id}` : "analyses",

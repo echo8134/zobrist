@@ -129,7 +129,8 @@ function Workspace({
   signOut,
 }: Session & { edit: (editor?: Editor) => void; signOut: () => void }) {
   const [showAnalyses, setShowAnalyses] = useState(!!editor);
-  const saving = !!editor?.saving;
+  const [pending, setPending] = useState(false);
+  const saving = !!editor?.saving || pending;
   const [expiring, setExpiring] = useState(false);
   const [status, setStatus] = useState<"ready" | "checking" | "offline">(
     "ready",
@@ -267,7 +268,7 @@ function Workspace({
               api={api}
               collections={user.collections}
               shown={!showAnalyses && status === "ready"}
-              analyze={(game) => {
+              analyze={(game, ply) => {
                 if (
                   dirty &&
                   !window.confirm(
@@ -279,12 +280,21 @@ function Workspace({
                 edit({
                   title: `${game.white} vs ${game.black}`,
                   pgn: game.pgn,
+                  place: Array.from({ length: ply }, () => 0),
                 });
                 setShowAnalyses(true);
               }}
             />
           </div>
-          {showAnalyses && <Analyses api={api} editor={editor} edit={edit} />}
+          {showAnalyses && (
+            <Analyses
+              api={api}
+              editor={editor}
+              edit={edit}
+              shown={status === "ready"}
+              onPending={setPending}
+            />
+          )}
         </main>
       </div>
     </>

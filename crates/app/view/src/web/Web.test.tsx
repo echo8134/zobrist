@@ -244,9 +244,18 @@ test("a game copy or a change to either field needs protection until saved", () 
   expect(hasChanges({ current, title: "Cup", pgn: "1. d4 *" })).toBe(true);
 });
 
+test("walking a saved game is clean, but unsubmitted comment edits need protection", () => {
+  const draft = { current, title: "Cup", pgn: "1. e4 *", place: [0] };
+  expect(hasChanges(draft)).toBe(false);
+  expect(hasChanges({ ...draft, pendingComment: "Try c5" })).toBe(true);
+  expect(hasChanges({ ...draft, pendingComment: "" })).toBe(true);
+});
+
 test("a conflict keeps the draft on screen without offering another stale update", () => {
   const view = renderToStaticMarkup(
     <Analyses
+      shown
+      onPending={() => {}}
       api={client("test-code", vi.fn())}
       editor={afterConflict({ current, title: "New title", pgn: "1. d4 *" })}
       edit={vi.fn()}
