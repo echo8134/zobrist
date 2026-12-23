@@ -1,6 +1,7 @@
 import { Copy } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import styles from "./Assistant.module.css";
+import { FeedbackSteps, noSteps } from "./FeedbackSteps";
 
 const { feedback, note, field, details, actions, copied, refusal } = styles;
 
@@ -13,6 +14,11 @@ export function Assistant({
   const [detailed, setDetailed] = useState(false);
   const [version, setVersion] = useState<string | null>();
   const [result, setResult] = useState<"copied" | "refused">();
+  const { recording, setRecording } = useContext(FeedbackSteps);
+  const { active, steps } = recording;
+  // Clearing and starting again replace the list, so a choice of the old list no longer counts.
+  const [included, include] = useState<typeof steps>();
+  const toggle = useRef<HTMLButtonElement>(null);
   const latestCopy = useRef(0);
   const preview = useRef<HTMLTextAreaElement>(null);
   const id = useId();
@@ -24,11 +30,24 @@ export function Assistant({
     );
   }, [answer]);
 
+  useEffect(() => {
+    if (!included || included === steps) return;
+    latestCopy.current++;
+    setResult(undefined);
+    include(undefined);
+  }, [included, steps]);
+
   const report = !message.trim()
     ? ""
-    : detailed
-      ? `${message}\n\nTechnical details\nApp: Zobrist desktop\nVersion: ${version}`
-      : message;
+    : [
+        message,
+        detailed &&
+          `Technical details\nApp: Zobrist desktop\nVersion: ${version}`,
+        included === steps &&
+          `Recorded steps\n${steps.map((step, index) => `${index + 1}. ${step}`).join("\n")}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
 
   function forgetCopy() {
     latestCopy.current++;
@@ -61,6 +80,44 @@ export function Assistant({
         your clipboard only. You choose where to paste it, and Zobrist sends
         nothing.
       </p>
+      <div className={field}>
+        <p id={`${id}-recording`} className={note} aria-live="polite">
+          {active
+            ? `Recording. Repeat the problem, then return here to stop. Steps so far: ${steps.length}.`
+            : steps.length > 0
+              ? `Steps recorded: ${steps.length}. Recording again starts over.`
+              : "Optional: record steps while you repeat a problem. This notes only when you open Files, a board or Settings, keeps the last 20 and stays in this window."}
+        </p>
+        <div className={actions}>
+          <button
+            ref={toggle}
+            type="button"
+            className="actionButton"
+            aria-describedby={`${id}-recording`}
+            onClick={() =>
+              setRecording(
+                active
+                  ? (current) => ({ ...current, active: false })
+                  : { active: true, steps: [] },
+              )
+            }
+          >
+            {active ? "Stop recording" : "Record steps"}
+          </button>
+          {(active || steps.length > 0) && (
+            <button
+              type="button"
+              className="actionButton"
+              onClick={() => {
+                toggle.current?.focus();
+                setRecording(noSteps);
+              }}
+            >
+              Clear steps
+            </button>
+          )}
+        </div>
+      </div>
       <div className={field}>
         <label htmlFor={`${id}-message`}>Your feedback</label>
         <textarea
@@ -99,6 +156,24 @@ export function Assistant({
             : "Adds only the app name and version."}
         </p>
       </div>
+      {!active && steps.length > 0 && (
+        <div className={details}>
+          <input
+            id={`${id}-steps`}
+            type="checkbox"
+            aria-describedby={`${id}-order`}
+            checked={included === steps}
+            onChange={(event) => {
+              forgetCopy();
+              include(event.currentTarget.checked ? steps : undefined);
+            }}
+          />
+          <label htmlFor={`${id}-steps`}>Include recorded steps</label>
+          <p id={`${id}-order`} className={note}>
+            Adds the recorded steps, oldest first. Check them in the preview.
+          </p>
+        </div>
+      )}
       <div className={field}>
         <label htmlFor={`${id}-preview`}>Preview</label>
         <textarea

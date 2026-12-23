@@ -41,6 +41,7 @@ import { components, type PageName } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
 import type { MenuAction } from "../controls/Menu";
 import { answersOnTheirWay, ask } from "../ipc";
+import { FeedbackSteps, noSteps, recordVisit } from "./FeedbackSteps";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type Listed, PageArea } from "./PageArea";
@@ -157,6 +158,7 @@ export function Frame() {
     discard: () => void;
   }>();
   const [iconBarOpen, setIconBarOpen] = useState(true);
+  const [recording, setRecording] = useState(noSteps);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -215,7 +217,9 @@ export function Frame() {
         if (!open.some((tab) => tab.id === id)) visited.delete(id);
       for (const { id, page, picker } of open)
         if (!picker) visited.set(id, (visited.get(id) ?? new Set()).add(page));
-      setShown(newest.current);
+      const after = newest.current;
+      setShown(after);
+      setRecording((current) => recordVisit(current, next, before, after));
       session.changed(before, next);
     },
     [session, workspaces, visited],
@@ -752,6 +756,7 @@ export function Frame() {
       />
       <IconBar
         open={iconBarOpen}
+        recording={recording.active}
         currentPage={
           shownTab === undefined &&
           !pageTabs.some((tab) => tab.picker && tab.id === shown.shownPage)
@@ -820,12 +825,16 @@ export function Frame() {
               return [...(visited.get(tab.id) ?? [tab.page])].map(
                 (each) =>
                   (each !== "Home" || tab !== filesTab) && (
-                    <PageArea
+                    <FeedbackSteps
                       key={`${tab.id} ${each}`}
-                      {...listProps}
-                      {...(tab.page === each ? pane : { active: false })}
-                      page={each}
-                    />
+                      value={{ recording, setRecording }}
+                    >
+                      <PageArea
+                        {...listProps}
+                        {...(tab.page === each ? pane : { active: false })}
+                        page={each}
+                      />
+                    </FeedbackSteps>
                   ),
               );
             })}

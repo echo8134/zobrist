@@ -52,6 +52,8 @@ const lowerGroup: ReadonlySet<PageName> = new Set([
 
 type Props = {
   open: boolean;
+  /** Marks Assistant while the window records feedback steps. */
+  recording?: boolean;
   currentPage: PageName | undefined;
   onChoose: (page: PageName) => void;
   /** Ctrl+click asks for a tab of its own that stays. */
@@ -63,6 +65,7 @@ type Props = {
 
 export function IconBar({
   open,
+  recording,
   currentPage,
   onChoose,
   onOpen,
@@ -89,6 +92,9 @@ export function IconBar({
                 : currentPage)
                 ? "page"
                 : undefined
+            }
+            aria-description={
+              recording && page === "Assistant" ? "Recording steps" : undefined
             }
             {...drag(page)}
             onClick={(event) =>
