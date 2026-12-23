@@ -980,6 +980,7 @@ describe("games in a collection", () => {
         "Compare",
         "Database options",
         "Zobrist Cloud",
+        "Cloud options",
         "Repertoire hints",
       ]);
       await tools.click();

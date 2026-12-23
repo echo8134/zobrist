@@ -85,6 +85,37 @@ test("the Cloud button shows its name and whether its panel is open", () => {
   expect(onClick).toHaveBeenCalledExactlyOnceWith();
 });
 
+test("a host can put an arrow with the collections beside the same Cloud button", () => {
+  const split = {
+    title: "Search this position in Zobrist Complete",
+    entries: [],
+    onOpen: vi.fn(),
+    opensMenu: false,
+  };
+  const buttons = (props: Partial<Parameters<typeof CloudButton>[0]> = {}) =>
+    renderToStaticMarkup(
+      <CloudButton active={false} onClick={vi.fn()} split={split} {...props} />,
+    ).match(/<button.*?<\/button>/g) ?? [];
+
+  const [primary, arrow, ...others] = buttons();
+  expect(others).toEqual([]);
+  expect(primary).toMatch(
+    /^<button type="button" aria-label="Zobrist Cloud" title="Search this position in Zobrist Complete" aria-pressed="false">/,
+  );
+  expect(primary).toMatch(/<span>Cloud<\/span><\/button>$/);
+  expect(arrow).toMatch(
+    /^<button type="button" aria-label="Cloud options" aria-haspopup="menu" aria-expanded="false">/,
+  );
+  expect(buttons({ active: true })[0]).toContain('aria-pressed="true"');
+  const [full, listing] = buttons({ disabled: true });
+  expect(full).toMatch(/<button[^>]* disabled=""/);
+  expect(listing).not.toContain("disabled");
+  expect(buttons({ split: { ...split, opensMenu: true } })[0]).toContain(
+    'aria-haspopup="menu" aria-expanded="false"',
+  );
+  expect(split.onOpen).not.toHaveBeenCalled();
+});
+
 test("the catalog lists exactly the granted collections in the given order", () => {
   const view = renderToStaticMarkup(
     <CloudCatalog collections={[club, plain, archive]} onSelect={vi.fn()} />,

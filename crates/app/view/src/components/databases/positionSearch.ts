@@ -1,4 +1,5 @@
 import { newTurns, takeLichessTurn } from "../../component";
+import { creditedArchive, isPlanned } from "../../controls/CloudCatalog";
 import type { CloudConnection } from "../../generated/CloudConnection";
 import type { CloudGameTarget } from "../../generated/CloudGameTarget";
 import type { CloudOpenAnswer } from "../../generated/CloudOpenAnswer";
@@ -181,6 +182,30 @@ export const cloudSession = {
   },
 };
 
+const connecting = () =>
+  session.type === "Idle" || session.type === "Connecting";
+
+// The collection that each board searched last. It counts only on the connection it was chosen on.
+const picks = new WeakMap<object, { collection: string; epoch: number }>();
+
+export function pickCloud(board: object, collection: string) {
+  picks.set(board, { collection, epoch: grants });
+}
+
+/** The collection that a click on the Cloud button of this board searches. Without one the player has to choose. */
+export function cloudDestination(board: object) {
+  if (session.type !== "Connected") return undefined;
+  const playable = session.collections.filter((entry) => !isPlanned(entry));
+  const pick = picks.get(board);
+  // A revoked pick must not send the position to a collection the player did not choose.
+  if (pick?.epoch === grants)
+    return playable.find(({ id }) => id === pick.collection);
+  return (
+    playable.find(({ id }) => id === creditedArchive) ??
+    (playable.length === 1 ? playable[0] : undefined)
+  );
+}
+
 type CloudWatcher = {
   query: CloudSearchQuery;
   show: (answer: CloudSearchAnswer) => void;
@@ -338,6 +363,8 @@ function newSearch() {
   const listeners = new Set<() => void>();
   let explorer: ExplorerDatabase | undefined;
   let cloud: CloudScope | undefined;
+  // The scope of a click that came before the grants. It ends once no part of the board shows this face.
+  let waiting: CloudScope | undefined;
   let granted = grants;
   function forgetCloud(collection?: string) {
     const forgotten = (key: string) =>
@@ -379,6 +406,21 @@ function newSearch() {
     ranges = next;
     for (const notify of listeners) notify();
   }
+  function setCloud(collection?: string) {
+    withdraw();
+    if (compared?.length) previous = compared;
+    compared = undefined;
+    move = undefined;
+    explorer = undefined;
+    cloud = { collection, page: 1 };
+    for (const notify of listeners) notify();
+  }
+  function chooseCloud(collection: string | undefined) {
+    withdraw();
+    if (!cloud) return;
+    cloud = { collection, page: 1 };
+    for (const notify of listeners) notify();
+  }
   // A local scan can outlive the board currently showing this face.
   const enqueue = requestQueue();
   return {
@@ -396,19 +438,25 @@ function newSearch() {
       withdraw();
       return cloud;
     },
-    setCloud() {
-      if (compared?.length) previous = compared;
-      compared = undefined;
-      move = undefined;
-      explorer = undefined;
-      cloud = { collection: undefined, page: 1 };
-      for (const notify of listeners) notify();
-    },
-    chooseCloud(collection: string | undefined) {
-      withdraw();
-      if (!cloud) return;
-      cloud = { collection, page: 1 };
-      for (const notify of listeners) notify();
+    setCloud,
+    chooseCloud,
+    /** A click on the Cloud button. Before the grants are known it waits for this one connection. */
+    startCloud(board: object) {
+      const destination = cloudDestination(board);
+      if (destination) pickCloud(board, destination.id);
+      setCloud(destination?.id);
+      if (!connecting()) return;
+      const click = cloud;
+      waiting = click;
+      const leave = cloudSession.subscribe(() => {
+        if (connecting()) return;
+        leave();
+        if (waiting !== click || cloud !== click || !listeners.size) return;
+        const found = cloudDestination(board);
+        if (!found) return;
+        pickCloud(board, found.id);
+        chooseCloud(found.id);
+      });
     },
     turnCloudPage(page: number) {
       if (!cloud || cloud.page === page) return;
@@ -535,6 +583,7 @@ function newSearch() {
       return () => {
         listeners.delete(notify);
         leave();
+        if (!listeners.size) waiting = undefined;
       };
     },
   };

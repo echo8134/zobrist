@@ -21,6 +21,16 @@
   cursor: pointer;
 }
 
+.group > button:has(> span) {
+  grid-auto-flow: column;
+  gap: var(--tab-strip-gap);
+  width: auto;
+  padding: 0 var(--tile-content-margin);
+  font: inherit;
+  font-size: var(--analysis-subtitle-size);
+  white-space: nowrap;
+}
+
 .group > button + button {
   width: var(--close-button-size);
   border-radius: 0 var(--icon-button-corner-radius)
