@@ -286,3 +286,31 @@ async fn an_empty_game_can_be_opened_and_started_without_writing_a_file() {
     assert_eq!(played["picture"]["hasNextMove"], false);
     assert_eq!(files(&preview), before);
 }
+
+#[tokio::test]
+async fn edits_leave_room_for_the_analysis_title_without_blocking_selection() {
+    let preview = Preview::new();
+    let comment = "x".repeat(1_048_552);
+    let pgn = format!("1. e4 {{{comment}}} e5 {{{comment}}} *");
+    let place = json!([0, 0]);
+    let select = json!({"pgn":pgn,"place":place,"action":{"type":"Select"}});
+    let response = preview
+        .app
+        .clone()
+        .oneshot(request(&preview.alice, select.to_string()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 8_000_000)
+        .await
+        .unwrap();
+    let selected: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(selected["pgn"].as_str(), Some(pgn.as_str()));
+    let play = json!({"pgn":pgn,"place":place,"action":{"type":"Play","uci":"g1f3"}});
+    preview
+        .api(
+            request(&preview.alice, play.to_string()),
+            StatusCode::PAYLOAD_TOO_LARGE,
+        )
+        .await;
+}

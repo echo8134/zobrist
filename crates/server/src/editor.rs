@@ -23,6 +23,7 @@ use zobrist_core::pgn::{self, Entry};
 use zobrist_core::shapes::{self, Shapes};
 
 use crate::ApiError;
+use crate::analyses::{ANALYSIS_BYTES, TITLE_CHARS};
 
 const INVALID_GAME: ApiError = ApiError(
     StatusCode::UNPROCESSABLE_ENTITY,
@@ -35,10 +36,11 @@ const REFUSED: ApiError = ApiError(
 const TOO_LARGE: ApiError = ApiError(StatusCode::PAYLOAD_TOO_LARGE, "Analysis too large.");
 const FAILED: ApiError = ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Cannot edit the game.");
 
-// The analysis save route accepts no more than this, counted as JSON.
-const PGN_BYTES: usize = 2 * 1024 * 1024;
+// Edits must fit with any valid title. A non-control character needs at most four
+// JSON bytes. The title quotes, comma and array brackets need five more.
+const EDITED_PGN_BYTES: usize = ANALYSIS_BYTES - (4 * TITLE_CHARS + 5);
 // Leaves room for the longest PGN comment next to a full game.
-const REQUEST_BYTES: usize = PGN_BYTES + 1024 * 1024;
+const REQUEST_BYTES: usize = ANALYSIS_BYTES + 1024 * 1024;
 const NOTATION_BYTES: usize = 8 * 1024 * 1024;
 const MOVE_BYTES: usize = 240;
 const PLACE_CHOICE_BYTES: usize = 2;
@@ -198,7 +200,7 @@ fn answer(request: EditorRequest) -> Result<Answer, ApiError> {
         place,
         action,
     } = request;
-    if !can_be_saved(&pgn) {
+    if !fits(&pgn, ANALYSIS_BYTES) {
         return Err(TOO_LARGE);
     }
     let mut editor = GameEditor::new(read_game(&pgn).ok_or(INVALID_GAME)?);
@@ -207,7 +209,7 @@ fn answer(request: EditorRequest) -> Result<Answer, ApiError> {
     // Selecting or replaying a move keeps the player's bytes. Only an edit rewrites them.
     if editor.edit_revision() > 0 {
         pgn = write_game(editor.game()).ok_or(REFUSED)?;
-        if !can_be_saved(&pgn) {
+        if !fits(&pgn, EDITED_PGN_BYTES) {
             return Err(TOO_LARGE);
         }
     }
@@ -220,8 +222,8 @@ fn answer(request: EditorRequest) -> Result<Answer, ApiError> {
     })
 }
 
-fn can_be_saved(pgn: &str) -> bool {
-    serde_json::to_vec(pgn).is_ok_and(|encoded| encoded.len() <= PGN_BYTES)
+fn fits(pgn: &str, limit: usize) -> bool {
+    serde_json::to_vec(pgn).is_ok_and(|encoded| encoded.len() <= limit)
 }
 
 /// Accepts what `pgn::is_single_game` accepts, so a partly read game is never edited.

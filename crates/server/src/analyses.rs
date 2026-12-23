@@ -31,7 +31,8 @@ const STORAGE: ApiError = ApiError(
 );
 
 // Reserve space for the JSON keys and a full u64 version on every restore.
-const ANALYSIS_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const ANALYSIS_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const TITLE_CHARS: usize = 200;
 
 pub(super) fn routes(root: PathBuf, diagnostics: Option<SaveDiagnostics>) -> Router {
     Router::new()
@@ -271,7 +272,7 @@ fn parse(body: Body, updating: bool) -> Result<Draft, ApiError> {
         body.map_err(|error| ApiError(error.status(), "Invalid analysis request."))?;
     draft.title = draft.title.trim().to_owned();
     if draft.title.is_empty()
-        || draft.title.chars().count() > 200
+        || draft.title.chars().count() > TITLE_CHARS
         || draft.title.contains(char::is_control)
         || draft.version.is_some() != updating
         || draft.version == Some(0)
