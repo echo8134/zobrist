@@ -1,8 +1,9 @@
 //! Fetch games, opening statistics and endgame tablebase results from Lichess,
-//! and stored evaluations from Lichess and `ChessDB`.
+//! public games from Chess.com, and stored evaluations from Lichess and `ChessDB`.
 
 mod account;
 mod broadcasts;
+mod chess_com;
 mod cloud;
 mod explorer;
 mod player;
@@ -16,6 +17,7 @@ pub use account::{
 pub use broadcasts::{
     BroadcastEvent, BroadcastRound, broadcast_events, broadcast_games, broadcast_rounds,
 };
+pub use chess_com::{chess_com_game_id, chess_com_games_for_import, chess_com_username};
 pub use cloud::{CloudEvaluation, CloudProvider, CloudScore, lookup_cloud};
 pub use explorer::{
     ExplorerFilters, ExplorerGame, ExplorerGameId, ExplorerMove, ExplorerResult, ExplorerSource,
@@ -47,8 +49,9 @@ const MIN_COOLDOWN: Duration = Duration::from_secs(60);
 
 // Hold the lock through the response body so all tabs share one request at a time.
 static COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
-// ChessDB is another site. A pause at one site must not stop requests to the other.
+// ChessDB and Chess.com are other sites. A pause at one site must not stop requests to another.
 static CHESSDB_COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
+static CHESS_COM_COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
 
 /// Why a public game could not be opened.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -153,6 +156,7 @@ enum Endpoint<'a> {
     Tablebase(&'a str),
     Cloud(&'a str),
     ChessDb(&'a str),
+    ChessCom(&'a str),
     Explorer(ExplorerFilters, &'a str, &'a str),
     MasterGame(&'a str, &'a str),
     Studies(&'a str, &'a str),
@@ -187,6 +191,8 @@ fn request<T, E: From<FetchError>>(
     // Position lookups must not queue old positions or grants behind a long download.
     let site = if matches!(endpoint, Endpoint::ChessDb(_)) {
         &CHESSDB_COOLDOWN
+    } else if matches!(endpoint, Endpoint::ChessCom(_)) {
+        &CHESS_COM_COOLDOWN
     } else {
         &COOLDOWN
     };
@@ -214,6 +220,7 @@ fn request<T, E: From<FetchError>>(
         Endpoint::Tablebase(_) => "https://tablebase.lichess.org",
         Endpoint::Explorer(..) | Endpoint::MasterGame(..) => "https://explorer.lichess.org",
         Endpoint::ChessDb(_) => "https://www.chessdb.cn",
+        Endpoint::ChessCom(_) => "https://api.chess.com",
         Endpoint::Account(_)
         | Endpoint::Studies(..)
         | Endpoint::Exchange(_)
@@ -222,7 +229,7 @@ fn request<T, E: From<FetchError>>(
         | Endpoint::Export(_) => LICHESS,
     })?;
     let request = match endpoint {
-        Endpoint::Export(path) => client.get(format!("{host}{path}")),
+        Endpoint::Export(path) | Endpoint::ChessCom(path) => client.get(format!("{host}{path}")),
         Endpoint::Studies(path, token) => client
             .get(format!("{host}/api/study/{path}"))
             .bearer_auth(token),

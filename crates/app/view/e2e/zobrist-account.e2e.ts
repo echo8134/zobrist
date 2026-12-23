@@ -8,7 +8,33 @@ import { text } from "node:stream/consumers";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 
+const zobrist = (app: WebdriverIO.Browser) =>
+  app.$('section[aria-labelledby="zobrist-account"]');
+
+async function expectOtherProvidersDisabled(app: WebdriverIO.Browser) {
+  await expect(zobrist(app).$("button*=Apple")).toBeDisabled();
+  // Matches both "email" and "Email".
+  await expect(zobrist(app).$("button*=mail")).toBeDisabled();
+}
+
 describe("optional Zobrist account", () => {
+  it("shows the account without any way to sign in when no client is configured", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-signed-out-"));
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    try {
+      await visitPage(work, "User", async (app) => {
+        await expect(zobrist(app).$("h2")).toHaveText("Zobrist account");
+        await expect(
+          zobrist(app).$("button=Continue with Google"),
+        ).toBeDisabled();
+        await expectOtherProvidersDisabled(app);
+        expect(existsSync(join(profile, "browser-addresses"))).toBe(false);
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   it("binds one browser return to this app, exchanges with PKCE and signs out locally first", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-sign-in-"));
     const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
@@ -62,8 +88,7 @@ describe("optional Zobrist account", () => {
         work,
         "User",
         async (app) => {
-          const section = () =>
-            app.$('section[aria-labelledby="zobrist-account"]');
+          const section = () => zobrist(app);
           const read = () =>
             existsSync(addresses) ? readFileSync(addresses, "utf8") : "";
           async function open(button: string) {
@@ -75,7 +100,7 @@ describe("optional Zobrist account", () => {
             return url;
           }
           async function start() {
-            const url = await open("Sign in with Google");
+            const url = await open("Continue with Google");
             expect(url.pathname).toBe("/user_management/authorize");
             const params = url.searchParams;
             expect(params.get("provider")).toBe("GoogleOAuth");
@@ -89,8 +114,21 @@ describe("optional Zobrist account", () => {
             );
             return { state, callback };
           }
+          await expect(
+            section().$("button=Continue with Google"),
+          ).toBeEnabled();
+          await expectOtherProvidersDisabled(app);
+          await expect(section()).toHaveText(
+            expect.stringContaining(
+              "Continue with Google to sign in or create an account.",
+            ),
+          );
+          await expect(section()).toHaveText(
+            expect.stringMatching(/beta access/i),
+          );
           const first = await start();
           await section().$("button=Cancel").click();
+          await expect(section().$('[role="status"]')).toHaveText("Signed out");
           const second = await start();
           expect(
             (
@@ -132,7 +170,7 @@ describe("optional Zobrist account", () => {
             "Signed out here. Waiting for WorkOS…",
           );
           await fetch(destination);
-          await expect(app.$("button=Sign in with Google")).toBeDisplayed();
+          await expect(app.$("button=Continue with Google")).toBeDisplayed();
           expect(existsSync(join(profile, "accounts.json"))).toBe(false);
         },
         { ZOBRIST_TEST_WORKOS_PORT: String(address.port) },

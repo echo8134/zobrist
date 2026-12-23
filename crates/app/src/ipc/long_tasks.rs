@@ -14,13 +14,67 @@ enum Task {
     Import,
     Download,
     LichessImport,
+    ChessComImport,
     EngineDownload,
 }
 
 impl Task {
+    fn started_by(request: &DesktopRequest) -> Option<Self> {
+        Some(match request {
+            DesktopRequest::Databases(DatabaseRequest::ImportDatabase { destination, .. })
+            | DesktopRequest::Account(AccountRequest::ImportLichessStudy { destination, .. }) => {
+                Self::Pgn(destination.clone())
+            }
+            DesktopRequest::Databases(
+                DatabaseRequest::ImportChessBase { .. } | DatabaseRequest::ComposeDatabase { .. },
+            )
+            | DesktopRequest::Broadcast(super::BroadcastRequest::SaveBroadcastGames { .. }) => {
+                Self::Import
+            }
+            DesktopRequest::Account(AccountRequest::ImportLichessGames { .. }) => {
+                Self::LichessImport
+            }
+            DesktopRequest::Account(AccountRequest::ImportChessComGames { .. }) => {
+                Self::ChessComImport
+            }
+            DesktopRequest::Account(AccountRequest::DownloadLichessGames { .. }) => Self::Download,
+            DesktopRequest::Collection(super::CollectionRequest::EngineInventory {
+                action: super::EngineAction::Download { .. },
+            }) => Self::EngineDownload,
+            DesktopRequest::Editor(_)
+            | DesktopRequest::Session(_)
+            | DesktopRequest::Analysis(_)
+            | DesktopRequest::Collection(_)
+            | DesktopRequest::Account(_)
+            | DesktopRequest::Appearance(_)
+            | DesktopRequest::Databases(_)
+            | DesktopRequest::Broadcast(_)
+            | DesktopRequest::Cloud(_) => return None,
+        })
+    }
+
+    /// Why this task cannot start while the other one runs.
+    fn conflict_with(&self, running: &Self) -> Option<&'static str> {
+        match (self, running) {
+            (Self::LichessImport, Self::LichessImport) => {
+                Some("A Lichess import is already running.")
+            }
+            (Self::ChessComImport, Self::ChessComImport) => {
+                Some("A Chess.com import is already running.")
+            }
+            (Self::EngineDownload, Self::EngineDownload) => {
+                Some("Another engine installation is in progress.")
+            }
+            (Self::Pgn(destination), Self::Pgn(path)) if path == destination => {
+                Some("A PGN import is already writing to that destination.")
+            }
+            _ => None,
+        }
+    }
+
     fn close_message(&self) -> &'static str {
         match self {
-            Self::Download | Self::LichessImport | Self::EngineDownload => {
+            Self::Download | Self::LichessImport | Self::ChessComImport | Self::EngineDownload => {
                 "A download is still running. zobrist closes when it finishes. Close again to stop it and quit."
             }
             Self::Pgn(_) | Self::Import => {
@@ -109,33 +163,8 @@ impl SharedGames {
         {
             return Err(io::Error::other("Wait for the download to finish."));
         }
-        let kind = match request {
-            DesktopRequest::Databases(DatabaseRequest::ImportDatabase { destination, .. })
-            | DesktopRequest::Account(AccountRequest::ImportLichessStudy { destination, .. }) => {
-                Task::Pgn(destination.clone())
-            }
-            DesktopRequest::Databases(
-                DatabaseRequest::ImportChessBase { .. } | DatabaseRequest::ComposeDatabase { .. },
-            )
-            | DesktopRequest::Broadcast(super::BroadcastRequest::SaveBroadcastGames { .. }) => {
-                Task::Import
-            }
-            DesktopRequest::Account(AccountRequest::ImportLichessGames { .. }) => {
-                Task::LichessImport
-            }
-            DesktopRequest::Account(AccountRequest::DownloadLichessGames { .. }) => Task::Download,
-            DesktopRequest::Collection(super::CollectionRequest::EngineInventory {
-                action: super::EngineAction::Download { .. },
-            }) => Task::EngineDownload,
-            DesktopRequest::Editor(_)
-            | DesktopRequest::Session(_)
-            | DesktopRequest::Analysis(_)
-            | DesktopRequest::Collection(_)
-            | DesktopRequest::Account(_)
-            | DesktopRequest::Appearance(_)
-            | DesktopRequest::Databases(_)
-            | DesktopRequest::Broadcast(_)
-            | DesktopRequest::Cloud(_) => return Ok(None),
+        let Some(kind) = Task::started_by(request) else {
+            return Ok(None);
         };
         let mut tasks = self
             .long_tasks
@@ -145,33 +174,12 @@ impl SharedGames {
             return Err(io::ErrorKind::Interrupted.into());
         }
         tasks.running.retain(|(_, write)| write.strong_count() > 0);
-        if matches!(kind, Task::LichessImport)
-            && tasks
-                .running
-                .iter()
-                .any(|(task, _)| matches!(task, Task::LichessImport))
+        if let Some(message) = tasks
+            .running
+            .iter()
+            .find_map(|(task, _)| kind.conflict_with(task))
         {
-            return Err(io::Error::other("A Lichess import is already running."));
-        }
-        if matches!(kind, Task::EngineDownload)
-            && tasks
-                .running
-                .iter()
-                .any(|(task, _)| matches!(task, Task::EngineDownload))
-        {
-            return Err(io::Error::other(
-                "Another engine installation is in progress.",
-            ));
-        }
-        if let Task::Pgn(destination) = &kind
-            && tasks
-                .running
-                .iter()
-                .any(|(task, _)| matches!(task, Task::Pgn(path) if path == destination))
-        {
-            return Err(io::Error::other(
-                "A PGN import is already writing to that destination.",
-            ));
+            return Err(io::Error::other(message));
         }
         let mut write = RunningWrite::default();
         if let DesktopRequest::Databases(DatabaseRequest::ImportChessBase { destination, .. }) =
@@ -228,16 +236,37 @@ impl SharedGames {
     }
 
     pub(super) fn cancel_database_import(&self, destination: &Path) -> bool {
-        let Some(task) = self.database_import(destination) else {
-            return false;
-        };
+        self.database_import(destination)
+            .is_some_and(|task| self.cancel_import(&task))
+    }
+
+    fn chess_com_import(&self) -> Option<Arc<PendingWrite>> {
+        self.long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .running
+            .iter()
+            .filter(|(task, _)| matches!(task, Task::ChessComImport))
+            .find_map(|(_, write)| write.upgrade())
+    }
+
+    pub(super) fn chess_com_import_running(&self) -> bool {
+        self.chess_com_import().is_some()
+    }
+
+    pub(super) fn cancel_chess_com_import(&self) -> bool {
+        self.chess_com_import()
+            .is_some_and(|task| self.cancel_import(&task))
+    }
+
+    fn cancel_import(&self, task: &Arc<PendingWrite>) -> bool {
         if !task.try_abandon() {
             return false;
         }
         task.finish_abandoning();
         // A blocked reader may outlive its cancelled import. It has lost the right
         // to publish, so neither another import nor quitting needs to wait for it.
-        let cancelled = Arc::downgrade(&task);
+        let cancelled = Arc::downgrade(task);
         self.long_tasks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

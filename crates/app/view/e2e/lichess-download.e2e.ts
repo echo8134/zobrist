@@ -21,6 +21,28 @@ const original =
 const january =
   "/api/games/user/RookExample?since=1767225600000&until=1769904000000&pgnInJson=true";
 
+const publicGames = 'form[aria-label="Public Lichess games"]';
+const main = (app: WebdriverIO.Browser) => app.$("main:not([hidden])");
+const panel = (app: WebdriverIO.Browser) =>
+  main(app).$('section[aria-label="Import from Lichess"]');
+
+async function show(app: WebdriverIO.Browser, page: "My games" | "User") {
+  await app.$("nav").$(`aria/${page}`).click();
+  await expect(main(app).$("h1")).toHaveText(page);
+}
+
+async function openPanel(app: WebdriverIO.Browser, account: string) {
+  await show(app, "My games");
+  if (!(await panel(app).isExisting())) {
+    const toolbar = main(app).$('[role="toolbar"][aria-label="My games"]');
+    await toolbar.$("button=Import").click();
+    await toolbar
+      .$('[role="menuitem"][aria-label="Import from Lichess"]')
+      .click();
+  }
+  await expect(panel(app).$('p[role="status"]')).toHaveText(account);
+}
+
 async function connectForDownload(app: WebdriverIO.Browser, work: string) {
   const connect = app.$("button=Connect");
   await expect(connect).toBeEnabled();
@@ -45,7 +67,7 @@ async function connectForDownload(app: WebdriverIO.Browser, work: string) {
   );
 }
 
-describe("downloading public games from User", () => {
+describe("downloading public games from My games", () => {
   it("appends only the chosen dates, keeps earlier states, and allows a retry", async () => {
     mkdirSync(screenshots, { recursive: true });
     const work = mkdtempSync(join(screenshots, "player-export-"));
@@ -65,10 +87,12 @@ describe("downloading public games from User", () => {
         async (app) => {
           await app.setWindowSize(1280, 800);
           await connectForDownload(app, work);
-          await app.$("main summary").click();
-          const form = app.$('form[aria-label="Public Lichess games"]');
+          await expect(main(app).$(publicGames)).not.toExist();
+          await openPanel(app, "Connected as RookExample");
+          const account = panel(app).$('p[role="status"]');
+          const form = panel(app).$(publicGames);
           const submit = form.$("button=Download games");
-          const status = form.$('[role="status"]');
+          const status = form.$('span[role="status"]');
           const date = (label: string) => form.$(`aria/${label}`);
           const choose = async (path: string | null) => {
             await answerNextPicker("PickPgnPath", path, app);
@@ -83,8 +107,7 @@ describe("downloading public games from User", () => {
           await expect(submit).toBeDisabled();
           await date("From").setValue("2026-01-01");
           await date("To").setValue("2026-01-31");
-          const summaryName = app.$("main summary span:last-of-type");
-          await expect(summaryName).toHaveText("Connected as RookExample");
+          await expect(account).toHaveText("Connected as RookExample");
           await expect(submit).toBeEnabled();
           expect(await exportPaths()).toEqual([]);
           await choose(null);
@@ -109,7 +132,7 @@ describe("downloading public games from User", () => {
           expect(events()).toEqual(["Original", "January 31", "January 1"]);
           const first = bytes();
           const image = await app.saveScreenshot(
-            join(screenshots, "user-lichess-download.png"),
+            join(screenshots, "my-games-lichess-download.png"),
           );
           expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([
             1280, 800,
@@ -120,7 +143,7 @@ describe("downloading public games from User", () => {
           await expect(status).toHaveText("RookExample: Player not found.");
           expect(await exportPaths()).toEqual([january]);
           expect(bytes()).toEqual(first);
-          await expect(summaryName).toHaveText("Connected as RookExample");
+          await expect(account).toHaveText("Connected as RookExample");
           await replyWithPlayerGames("empty");
           await choose(study);
           await expect(status).toHaveText(
@@ -137,12 +160,17 @@ describe("downloading public games from User", () => {
               await submit.getElement(),
             );
             await app.waitUntil(async () => (await exportPaths()).length > 0);
-            await expect(app.$("button=Disconnect")).toBeDisabled();
+            await show(app, "User");
+            await expect(main(app).$("button=Disconnect")).toBeDisabled();
+            await expect(main(app).$(publicGames)).not.toExist();
             await app.$("nav").$("aria/Files").click();
-            await app.$("nav").$("aria/User").click();
-            await app.$("main summary").click();
-            await expect(app.$("button=Disconnect")).toBeDisabled();
-            await expect(summaryName).toHaveText("Connected as RookExample");
+            await show(app, "User");
+            await expect(main(app).$("button=Disconnect")).toBeDisabled();
+            await expect(main(app).$("summary span:last-of-type")).toHaveText(
+              "Connected as RookExample",
+            );
+            // A running download is shown without opening the Import menu again.
+            await show(app, "My games");
             await expect(status).toHaveText("RookExample: Downloading games…");
           } finally {
             await replyWithPlayerGames("games");
@@ -151,9 +179,19 @@ describe("downloading public games from User", () => {
             "RookExample: Added 2 games to study.pgn.",
           );
           const completed = bytes();
-          await app.$("button=Disconnect").click();
-          await expect(app.$("button=Connect")).toBeDisplayed();
-          await expect(app.$("main:not([hidden])")).not.toHaveText(
+          await show(app, "User");
+          await main(app).$("summary").click();
+          const disconnect = main(app).$("button=Disconnect");
+          await expect(disconnect).toBeEnabled();
+          await disconnect.click();
+          await expect(main(app).$("button=Connect")).toBeDisplayed();
+          await openPanel(
+            app,
+            "No Lichess account is connected. Connect it in User, then return here.",
+          );
+          await expect(panel(app).$("button=Import games")).not.toExist();
+          await expect(panel(app).$("button=Download games")).not.toExist();
+          await expect(main(app)).not.toHaveText(
             expect.stringContaining("Added 2 games"),
           );
           expect(bytes()).toEqual(completed);
@@ -213,8 +251,8 @@ describe("downloading public games from User", () => {
             ).toHaveText("New game");
             await app.$("nav").$("aria/User").click();
             await connectForDownload(app, work);
-            await app.$("main summary").click();
-            const form = app.$('form[aria-label="Public Lichess games"]');
+            await openPanel(app, "Connected as RookExample");
+            const form = panel(app).$(publicGames);
             await form.$("aria/From").setValue("2026-01-01");
             await form.$("aria/To").setValue("2026-01-31");
             const download = form.$("button=Download games");

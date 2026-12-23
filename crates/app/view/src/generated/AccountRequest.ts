@@ -59,4 +59,20 @@ from: string,
 /**
  * Last UTC date, inclusive.
  */
-to: string, };
+to: string, } | { "type": "ChessComSource" } | { "type": "SaveChessComSource", 
+/**
+ * The name typed by the player.
+ */
+name: string, } | { "type": "RemoveChessComSource", 
+/**
+ * The saved name shown when the player chose Remove.
+ */
+name: string, } | { "type": "ImportChessComGames", 
+/**
+ * The saved name shown when the player chose Import.
+ */
+name: string, 
+/**
+ * The month of the public archive as YYYY-MM.
+ */
+month: string, } | { "type": "CancelChessComImport" };
