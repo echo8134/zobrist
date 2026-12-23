@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { client, readSession } from "./api";
+import { ApiError, client, readSession } from "./api";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -271,4 +271,51 @@ test("reports rejected codes and stale edits without retrying a write", async ()
   ).rejects.toMatchObject({ status: 409, message: "Newer version" });
   expect(request).toHaveBeenCalledTimes(2);
   expect(draft).toEqual({ title: "Notes", pgn: "1. d4 *" });
+});
+
+const edited = { title: "Open game", pgn: "1. e4 e5 2. Nf3 *" };
+const saved = { id: "notes", version: 1 };
+
+test.each([
+  [500, "A7C29D38E041", "A7C29D38E041"],
+  [500, undefined, undefined],
+  [500, "a7c29d38e041", undefined],
+  [500, "A7C29D38E04", undefined],
+  [500, "A7C29D38E0411", undefined],
+  [500, ["A7C29D38E041"], undefined],
+  [409, "A7C29D38E041", undefined],
+])(
+  "a save failing with status %i and reference %j exposes only a valid 500 reference",
+  async (status, reference, expected) => {
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({ error: "Save failed", reference }, { status }),
+      );
+    const error = await api.save(edited, saved).catch((reason) => reason);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(status);
+    expect(error.reference).toBe(expected);
+    expect(request).toHaveBeenCalledOnce();
+  },
+);
+
+test("retrying a failed save sends only the draft and version", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: "Save failed", reference: "A7C29D38E041" },
+        { status: 500 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ id: "notes", ...edited, version: 2 }),
+    );
+  await expect(api.save(edited, saved)).rejects.toBeInstanceOf(ApiError);
+  await expect(api.save(edited, saved)).resolves.toMatchObject({ version: 2 });
+  expect(request.mock.calls.map(([, options]) => options?.body)).toEqual([
+    '{"title":"Open game","pgn":"1. e4 e5 2. Nf3 *","version":1}',
+    '{"title":"Open game","pgn":"1. e4 e5 2. Nf3 *","version":1}',
+  ]);
 });

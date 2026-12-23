@@ -26,11 +26,20 @@ export type Library = { items: Summary[]; warning?: string };
 export type Analysis = Revision & Draft;
 
 export class ApiError extends Error {
+  readonly reference?: string;
+
   constructor(
     readonly status: number,
     message: string,
+    reference?: unknown,
   ) {
     super(message);
+    if (
+      status === 500 &&
+      typeof reference === "string" &&
+      /^[0-9A-F]{12}$/.test(reference)
+    )
+      this.reference = reference;
   }
 }
 
@@ -102,7 +111,8 @@ export function client(
       throw new ApiError(401, ended);
     }
     const data = await response.json();
-    if (!response.ok) throw new ApiError(response.status, data.error);
+    if (!response.ok)
+      throw new ApiError(response.status, data.error, data.reference);
     if (path === "me")
       webErrors = response.headers.get("X-Zobrist-Web-Errors") === "1";
     return data;
