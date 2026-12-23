@@ -5,7 +5,7 @@ import type { MoveAction } from "../generated/MoveAction";
 export type User = {
   id: string;
   name: string;
-  collections: { id: string; name: string }[];
+  collections: { id: string; name: string; description?: string }[];
 };
 
 export type Position = { fen: string; san: string };

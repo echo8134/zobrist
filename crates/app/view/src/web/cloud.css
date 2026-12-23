@@ -1,0 +1,120 @@
+/* The Zobrist Cloud panel beside the analysis. The page decides its width and height. The shared
+   controls ask the container `tile` for the rules of a narrow tile, as on the desktop. */
+.cloudPane {
+  container: tile / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-radius: var(--tile-corner-radius);
+  background: var(--background-color);
+}
+
+.cloudPane > * {
+  flex: none;
+}
+
+.cloudPane .panel {
+  border-radius: 0;
+}
+
+.cloudPane > .board {
+  scroll-margin-top: var(--bar);
+}
+
+.cloudPane :is(.notice, h2, p) {
+  margin-block: 0;
+}
+.cloudPane h2 {
+  font-size: var(--analysis-heading-size);
+  font-weight: var(--analysis-heading-weight);
+}
+.cloudPane > .notice {
+  padding: var(--tile-text-margin);
+  font-size: var(--analysis-subtitle-size);
+}
+
+/* While following the game, its board already shows this position. */
+.cloudPane .diagram[data-current],
+.cloudPane .line[data-current] {
+  display: none;
+}
+
+.cloudPane > .game,
+.cloudPane > .results {
+  border-top: var(--rule);
+}
+
+.cloudPane > .results {
+  gap: 0;
+}
+
+.cloudPane .games {
+  min-height: 140px;
+}
+
+/* The board is as wide as the panel allows, less the two player rows and the move controls. */
+.cloudPane .diagram {
+  --tile-board-margin: 0 var(--tile-content-margin);
+  flex: none;
+  height: clamp(260px, 44dvh, calc(100cqi + 96px));
+}
+
+.cloudPane .diagram:empty {
+  display: none;
+}
+
+/* A game takes two lines at every window width, because the panel stays narrow in a wide one. */
+.cloudPane .gameRow {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 5rem;
+  row-gap: 0;
+  padding-block: var(--tab-strip-gap);
+}
+
+.cloudPane .gameRow :nth-child(3) {
+  text-align: right;
+}
+
+.cloudPane .gameRow :nth-child(4) {
+  grid-column: span 2;
+}
+
+.cloudPane .gameRow :nth-child(n + 4) {
+  font-size: var(--analysis-subtitle-size);
+}
+
+.cloudPane .gameRow.columns :nth-child(n + 4) {
+  display: none;
+}
+
+/* The matches share the height that the board leaves, and a low window scrolls the panel. */
+@media (min-width: 761px) {
+  .cloudPane > .results {
+    flex: 1 0 300px;
+  }
+
+  .cloudPane > .game {
+    flex: 1 0 auto;
+  }
+
+  .cloudPane .game .moves {
+    max-height: 26dvh;
+  }
+}
+
+/* On a phone the panel stands in the page and scrolls with it. */
+@media (max-width: 760px) {
+  .cloudPane {
+    height: auto;
+    overflow: auto;
+  }
+
+  /* Four rows of the taller player height go with the widest board. */
+  .cloudPane .diagram {
+    height: min(calc(100cqi + 128px), calc(55svh + 144px));
+  }
+}

@@ -1,6 +1,6 @@
 import "@fontsource-variable/inter";
 import "./web.css";
-import { BookOpen, Database, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -128,7 +128,10 @@ function Workspace({
   edit,
   signOut,
 }: Session & { edit: (editor?: Editor) => void; signOut: () => void }) {
-  const [showAnalyses, setShowAnalyses] = useState(!!editor);
+  const [theme, setTheme] = useState("System");
+  const [generation, setGeneration] = useState(0);
+  const [closed, setClosed] = useState(false);
+  const active = editor ?? (closed ? undefined : { title: "", pgn: "*" });
   const [pending, setPending] = useState(false);
   const saving = !!editor?.saving || pending;
   const [expiring, setExpiring] = useState(false);
@@ -184,12 +187,12 @@ function Workspace({
     };
   }, [api, retry, signOut]);
   useUnloadWarning(dirty || saving);
-  // The desktop Light theme while the system asks for light. The sign-in card keeps its own rules.
   useLayoutEffect(() => {
     const light = window.matchMedia("(prefers-color-scheme: light)");
     const page = document.documentElement;
     const follow = () => {
-      if (light.matches) page.setAttribute("data-theme", "light");
+      if (theme === "Light" || (theme === "System" && light.matches))
+        page.setAttribute("data-theme", "light");
       else page.removeAttribute("data-theme");
     };
     follow();
@@ -198,7 +201,7 @@ function Workspace({
       light.removeEventListener("change", follow);
       page.removeAttribute("data-theme");
     };
-  }, []);
+  }, [theme]);
 
   return (
     <>
@@ -211,69 +214,63 @@ function Workspace({
         </p>
       )}
       <div hidden={status !== "ready"}>
-        <header className="top">
-          <strong className="brand">Zobrist</strong>
-          <nav>
-            <button
-              type="button"
-              aria-pressed={!showAnalyses}
-              disabled={saving}
-              onClick={() => setShowAnalyses(false)}
-            >
-              <Database /> References
-            </button>
-            <button
-              type="button"
-              aria-pressed={showAnalyses}
-              onClick={() => setShowAnalyses(true)}
-            >
-              <BookOpen /> My analyses{" "}
-              {dirty && <span className="dot" title="Unsaved changes" />}
-            </button>
-          </nav>
-          <span className="user truncate" title={user.name}>
-            {user.name}
-          </span>
-          <form action="/auth/logout" method="post" autoComplete="off">
-            {api.nonce && (
-              <input type="hidden" name="nonce" value={api.nonce} />
-            )}
-            <IconButton
-              name="Sign out"
-              icon={LogOut}
-              disabled={saving}
-              onClick={(event) => {
-                if (
-                  dirty &&
-                  !window.confirm("Discard unsaved changes and sign out?")
-                )
-                  return;
-                if (!api.nonce) return signOut();
-                edit();
-                api.notifySignOut();
-                window.removeEventListener("beforeunload", warn);
-                event.currentTarget.form?.requestSubmit();
-              }}
-            />
-          </form>
-        </header>
-        <main>
-          {expiring && dirty && !saving && (
-            <p className="notice" role="alert">
-              Your session ends in less than a minute. Save your changes now.
-            </p>
-          )}
-          <div hidden={showAnalyses}>
+        {expiring && dirty && !saving && (
+          <p className="notice" role="alert">
+            Your session ends in less than a minute. Save your changes now.
+          </p>
+        )}
+        <Analyses
+          key={generation}
+          api={api}
+          editor={active}
+          edit={edit}
+          shown={status === "ready"}
+          onPending={setPending}
+          onClose={() => setClosed(true)}
+          theme={theme}
+          setTheme={setTheme}
+          account={
+            <>
+              <span className="user truncate" title={user.name}>
+                {user.name}
+              </span>
+              <form action="/auth/logout" method="post" autoComplete="off">
+                {api.nonce && (
+                  <input type="hidden" name="nonce" value={api.nonce} />
+                )}
+                <IconButton
+                  name="Sign out"
+                  icon={LogOut}
+                  disabled={saving}
+                  onClick={(event) => {
+                    if (
+                      dirty &&
+                      !window.confirm("Discard unsaved changes and sign out?")
+                    )
+                      return;
+                    if (!api.nonce) return signOut();
+                    edit();
+                    api.notifySignOut();
+                    window.removeEventListener("beforeunload", warn);
+                    event.currentTarget.form?.requestSubmit();
+                  }}
+                />
+              </form>
+            </>
+          }
+          cloud={(fen, shown) => (
             <References
               api={api}
               collections={user.collections}
-              shown={!showAnalyses && status === "ready"}
+              shown={shown}
+              boardFen={fen}
               analyze={(game, ply) => {
                 if (
-                  dirty &&
-                  !window.confirm(
-                    "Discard unsaved changes and start a new analysis?",
-                  )
+                  saving ||
+                  (dirty &&
+                    !window.confirm(
+                      "Discard unsaved changes and start a new analysis?",
+                    ))
                 )
                   return;
                 window.scrollTo(0, 0);
@@ -282,20 +279,11 @@ function Workspace({
                   pgn: game.pgn,
                   place: Array.from({ length: ply }, () => 0),
                 });
-                setShowAnalyses(true);
+                setGeneration(generation + 1);
               }}
             />
-          </div>
-          {showAnalyses && (
-            <Analyses
-              api={api}
-              editor={editor}
-              edit={edit}
-              shown={status === "ready"}
-              onPending={setPending}
-            />
           )}
-        </main>
+        />
       </div>
     </>
   );

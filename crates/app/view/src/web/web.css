@@ -39,17 +39,17 @@ body {
 
 /* The desktop workspace in .desktop brings its own controls and text, so the element rules of
    this page stop at its edge. */
-:is(h2, p):where(:not(.desktop *)) {
+:is(h2, p):where(:not(.desktop *), .cloudPane *) {
   margin: 0;
 }
-:is(h2, strong):where(:not(.desktop *)) {
+:is(h2, strong):where(:not(.desktop *), .cloudPane *) {
   font-weight: var(--analysis-heading-weight);
 }
-h2:where(:not(.desktop *)) {
+h2:where(:not(.desktop *), .cloudPane *) {
   font-size: var(--analysis-heading-size);
 }
 
-:is(button, input, select, textarea):where(:not(.desktop *)) {
+:is(button, input, select, textarea):where(:not(.desktop *), .cloudPane *) {
   color: inherit;
   font: inherit;
   min-width: 0;
@@ -67,15 +67,18 @@ button:disabled,
 select:disabled {
   cursor: default;
 }
-button:enabled:hover:where(:not(.desktop *)) {
+button:enabled:hover:where(:not(.desktop *), .cloudPane *) {
   background-color: var(--current-entry-background-color);
 }
-:is(button, select, summary):focus-visible:where(:not(.desktop *)) {
+:is(button, select, summary):focus-visible:where(
+  :not(.desktop *),
+  .cloudPane *
+) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-:is(input, textarea, select):where(:not(.desktop *)) {
+:is(input, textarea, select):where(:not(.desktop *), .cloudPane *) {
   border: 1px solid var(--field-line-color);
   border-radius: var(--field-corner-radius);
   background: var(--top-bar-background-color);
@@ -83,17 +86,17 @@ button:enabled:hover:where(:not(.desktop *)) {
   padding: var(--field-padding);
 }
 
-:is(input, textarea):focus:where(:not(.desktop *)) {
+:is(input, textarea):focus:where(:not(.desktop *), .cloudPane *) {
   outline: 1px solid var(--accent);
 }
-:is(input, textarea):where(:not(.desktop *)) {
+:is(input, textarea):where(:not(.desktop *), .cloudPane *) {
   width: 100%;
 }
 select {
   text-overflow: ellipsis;
 }
 
-:is(button, label, .empty) svg:where(:not(.desktop *)) {
+:is(button, label, .empty) svg:where(:not(.desktop *), .cloudPane *) {
   flex: none;
   width: var(--icon-button-icon-size);
   height: var(--icon-button-icon-size);
@@ -254,39 +257,6 @@ select {
   }
 }
 
-.top {
-  height: var(--bar);
-  padding: 0 var(--inset);
-  background: var(--top-bar-background-color);
-  border-bottom: 1px solid var(--top-bar-line-color);
-}
-
-/* Only the header's own navigation. The board brings the desktop's move and game controls. */
-:where(.top) nav {
-  margin-left: var(--tile-text-margin);
-  align-self: stretch;
-  gap: 0;
-}
-:where(.top) nav button {
-  height: 100%;
-  padding: var(--button-padding);
-  font-weight: var(--analysis-main-weight);
-  color: var(--entry-color);
-}
-
-:where(.top) nav button[aria-pressed="true"] {
-  color: var(--accent);
-  box-shadow: inset 0 -2px currentColor;
-  background: var(--current-tab-background-color);
-}
-
-.dot {
-  width: var(--tab-dot-size);
-  height: var(--tab-dot-size);
-  border-radius: 50%;
-  background: var(--accent);
-}
-
 .user {
   margin-left: auto;
   color: var(--muted);
@@ -294,25 +264,6 @@ select {
 .top > form,
 .bar > button {
   flex-shrink: 0;
-}
-
-.workspace {
-  display: grid;
-  max-width: 1600px;
-  height: calc(100dvh - var(--bar));
-  min-height: 490px;
-  padding: var(--tile-gap);
-  margin: auto;
-  gap: var(--tile-gap);
-  grid-template-rows: minmax(0, 1fr);
-}
-
-/* The board tile is as wide as the board that fits its height, with the desktop's margins. */
-.references {
-  grid-template-columns: min(50%, max(360px, calc(100dvh - 132px))) minmax(
-      0,
-      1fr
-    );
 }
 
 .panel {
@@ -538,10 +489,6 @@ pre {
   white-space: pre-wrap;
 }
 
-.analyses {
-  grid-template-columns: clamp(200px, 22%, 300px) minmax(0, 1fr);
-}
-
 .analysisRow {
   min-height: var(--top-bar-height);
 }
@@ -559,48 +506,6 @@ pre {
   width: var(--user-piece-size);
   height: var(--user-piece-size);
   color: var(--accent);
-}
-.editor {
-  gap: var(--inset);
-  padding-bottom: var(--inset);
-}
-.library h2,
-.editor h2 {
-  margin-right: auto;
-}
-.editor .bar [aria-pressed="true"] {
-  color: var(--accent);
-  border-color: currentColor;
-}
-.editor > :not(.bar, .desktop) {
-  margin-inline: var(--inset);
-}
-.draft,
-.draft label {
-  display: flex;
-  flex-direction: column;
-  gap: var(--position-button-gap);
-}
-.draft {
-  flex: none;
-  gap: var(--inset);
-}
-.draft:has(.pgn),
-.desktop,
-.editor > .notice {
-  flex: 1;
-}
-/* The desktop workspace takes its size from this area, as from its window on the desktop. */
-.desktop {
-  display: flex;
-  flex-direction: column;
-}
-.draft :is(input, textarea),
-.history select {
-  color: var(--text-color);
-}
-.draft input {
-  font-weight: var(--analysis-main-weight);
 }
 .pgn {
   flex: 1;
@@ -650,25 +555,6 @@ pre {
     --entry-height: 40px;
   }
 
-  .workspace {
-    height: auto;
-    min-height: 0;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
-  }
-  .top {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  }
-  :where(.top) nav {
-    margin-left: 0;
-    flex: 1;
-  }
-  :where(.top) nav button {
-    padding: var(--field-padding);
-    white-space: nowrap;
-  }
   .user {
     display: none;
   }
@@ -703,9 +589,6 @@ pre {
   }
   .library .rows {
     max-height: 23dvh;
-  }
-  .editor {
-    min-height: 65dvh;
   }
   .draft :is(input, textarea) {
     font-size: 16px;
@@ -746,5 +629,201 @@ pre {
   }
   .actions span {
     margin-right: auto;
+  }
+}
+
+.gameFrame {
+  display: grid;
+  grid-template-areas: "top-bar top-bar" "shelf board";
+  grid-template-columns: 0 minmax(0, 1fr);
+  grid-template-rows: var(--bar) minmax(0, 1fr);
+  height: 100dvh;
+}
+.gameFrame[data-shelf] {
+  grid-template-columns: var(--icon-bar-width) minmax(0, 1fr);
+}
+.top {
+  gap: var(--top-bar-gap);
+  padding-right: var(--top-bar-padding);
+}
+.top button[aria-current="page"] {
+  background: var(--current-tab-background-color);
+  color: var(--current-tab-color);
+  font-weight: var(--analysis-main-weight);
+}
+.user {
+  max-width: 20vw;
+}
+.library {
+  grid-area: shelf;
+  border-right: var(--rule);
+  border-radius: 0;
+}
+.library[hidden] {
+  display: none;
+}
+.library h2 {
+  margin-right: auto;
+}
+.gameFrame > .empty,
+.editor {
+  grid-area: board;
+}
+.editor {
+  display: grid;
+  grid-template-columns: auto minmax(100px, 1fr) auto;
+  grid-template-rows: var(--bar) minmax(0, 1fr);
+  grid-auto-rows: auto;
+  gap: 0 var(--gap);
+  overflow: auto;
+  border-radius: 0;
+  background: var(--tile-ground-color);
+}
+.editor:has(.pgn) {
+  grid-template-rows: var(--bar) minmax(400px, 1fr);
+}
+.editor > .bar,
+.draft,
+.actions {
+  display: flex;
+  grid-row: 1;
+  align-items: center;
+  background: var(--background-color);
+  margin-inline: calc(-1 * var(--gap) / 2);
+  padding-inline: calc(var(--gap) / 2);
+  border-bottom: var(--rule);
+}
+.editor > .bar {
+  grid-column: 1;
+  justify-content: start;
+  gap: var(--tab-strip-gap);
+  margin-left: 0;
+  padding-left: var(--collection-inset);
+}
+.actions {
+  grid-column: 3;
+  gap: var(--gap);
+  margin-right: 0;
+  padding-right: var(--inset);
+}
+.draft {
+  grid-column: 2;
+  min-width: 0;
+}
+.draft label {
+  flex: 1;
+  min-width: 0;
+}
+.titleLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.draft:has(.pgn) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  flex-direction: column;
+  margin: var(--tile-gap);
+  padding: var(--inset);
+  align-items: stretch;
+  gap: var(--gap);
+}
+.draft:has(.pgn) > label:first-child {
+  flex: none;
+}
+.pgn {
+  display: flex;
+  flex-direction: column;
+}
+.editor > :not(.bar, .draft, .actions) {
+  grid-column: 1 / -1;
+  padding: var(--inset);
+  background: var(--background-color);
+}
+.editor > .desktop {
+  display: flex;
+  flex-direction: column;
+  grid-row: 2;
+  padding: var(--tile-gap);
+  background: var(--tile-ground-color);
+}
+.history select {
+  max-width: 120px;
+}
+@media (max-width: 960px) {
+  .gameFrame[data-shelf] {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+  .gameFrame > .library {
+    grid-column: 1 / -1;
+    justify-self: start;
+    z-index: 4;
+    width: min(85vw, var(--icon-bar-width));
+    box-shadow: 0 6px 12px #0003;
+  }
+  .editor {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .editor > .bar {
+    grid-column: 1 / -1;
+    margin: 0;
+    flex-wrap: wrap;
+  }
+  .draft {
+    grid-row: 2;
+    grid-column: 1;
+    margin-left: 0;
+  }
+  .actions {
+    grid-row: 2;
+    grid-column: 2;
+  }
+  .editor > .desktop,
+  .draft:has(.pgn) {
+    grid-row: 3;
+  }
+  .editor:has(.pgn) {
+    grid-template-rows: auto auto minmax(400px, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .gameFrame {
+    height: auto;
+    min-height: 100dvh;
+    grid-template-rows: var(--bar) auto;
+  }
+  .editor {
+    overflow: visible;
+  }
+  .gameFrame > .library {
+    position: sticky;
+    top: var(--bar);
+    align-self: start;
+    max-height: 70dvh;
+  }
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  .top > div:first-child {
+    width: auto;
+  }
+  .top > div:first-child span,
+  .actions span[role="status"] {
+    display: none;
+  }
+  .actions {
+    flex-wrap: nowrap;
+  }
+  .top button[aria-current] {
+    width: min(37vw, var(--tab-width));
+  }
+  .editor > .bar {
+    padding: 0 4px;
+    gap: 1px;
   }
 }

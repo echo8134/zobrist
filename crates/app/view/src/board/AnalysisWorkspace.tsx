@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   BoardIdentity,
   FaceIdentity,
@@ -29,8 +36,11 @@ export function AnalysisWorkspace({
   edit,
   focused,
   onSave,
+  panel,
 }: {
   picture: GamePicture;
+  /** Keep the comment and the optional panel mounted when switching between them. */
+  panel?: { shown: boolean; content: ReactNode } | undefined;
   /** Resolves to the picture of the answer, or to null when the edit was refused. */
   edit: (intent: GameEdit) => Promise<GamePicture | null>;
   focused: boolean;
@@ -120,7 +130,7 @@ export function AnalysisWorkspace({
           data-piece-set="cburnett"
           data-board-palette="fjord"
         >
-          <div className={tiles}>
+          <div className={tiles} data-panel={panel?.shown || undefined}>
             <section className={`${tile} ${boardTile}`} aria-label="Board">
               <GameBoard
                 picture={picture}
@@ -148,13 +158,22 @@ export function AnalysisWorkspace({
               <NotationTools groups={[variations]} />
               <NotationFace game={game} focused={focused} variationMenuOnly />
             </section>
-            <section className={tile} aria-label="Comments">
+            <section
+              className={tile}
+              aria-label="Comments"
+              hidden={panel?.shown}
+            >
               <AnnotationPanel
                 picture={picture}
                 onAnnotate={send}
                 commentOnly
               />
             </section>
+            {panel && (
+              <div className={tile} hidden={!panel.shown}>
+                {panel.content}
+              </div>
+            )}
           </div>
         </div>
       </FaceIdentity>
