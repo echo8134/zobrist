@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { nativeKey } from "./native-key";
-import { nativeClick } from "./native-pointer";
+import { nativeClick, nativePointer } from "./native-pointer";
 import { inWindow } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -40,6 +40,14 @@ const boardTabs = (app: WebdriverIO.Browser) =>
 const plusButton = (app: WebdriverIO.Browser) =>
   app.$("header").$("aria/New board");
 const heading = (app: WebdriverIO.Browser) => app.$("main:not([hidden]) h1");
+
+async function resize(app: WebdriverIO.Browser, width: number) {
+  await app.setWindowSize(width, 600);
+  await app.waitUntil(
+    async () => (await inWindow<number>(app, "return innerWidth;")) === width,
+    { timeoutMsg: `The window does not get ${width}px wide` },
+  );
+}
 
 async function pairBoards(app: WebdriverIO.Browser) {
   await nativeClick(
@@ -382,6 +390,139 @@ describe("the Application menu", () => {
       await app.keys("Escape");
       await expect(menu(app)).not.toExist();
       await expect(app.$(trigger)).toBeFocused();
+    },
+  );
+
+  onFiles(
+    "keeps the selected last tab whole when the window narrows, and a click at the lower edge of a tab selects it",
+    async (app) => {
+      // How many pixels of the last tab the strip cuts off on either side.
+      const lastTab = () =>
+        inWindow<{ selected: boolean; cutOff: number; tabsScroll: boolean }>(
+          app,
+          `const tabs = document.querySelector("header [role=tablist]");
+          const last = [...tabs.querySelectorAll("[data-board-tab]")].at(-1);
+          const strip = tabs.getBoundingClientRect();
+          const tab = last.getBoundingClientRect();
+          return {
+            selected: last.getAttribute("aria-selected") === "true",
+            cutOff: Math.max(0, strip.left - tab.left, tab.right - strip.right),
+            tabsScroll: tabs.scrollWidth > tabs.clientWidth,
+          };`,
+        );
+
+      await resize(app, 1440);
+      for (let board = 1; board <= 5; board += 1) await plusButton(app).click();
+      await expect(boardTabs(app)).toBeElementsArrayOfSize(5);
+      await expect(boardTabs(app)[4]).toHaveAttribute("aria-selected", "true");
+      expect(await lastTab()).toEqual({
+        selected: true,
+        cutOff: 0,
+        tabsScroll: false,
+      });
+
+      await resize(app, 720);
+      // The strip can follow the window a frame later.
+      await app.waitUntil(async () => (await lastTab()).cutOff === 0, {
+        timeout: 2000,
+        timeoutMsg: "The selected tab stays outside the strip after resize",
+      });
+      expect(await lastTab()).toEqual({
+        selected: true,
+        cutOff: 0,
+        tabsScroll: true,
+      });
+
+      // nativeClick scrolls its target into view and tries other points, so it would hide both faults.
+      for (const place of [3, 4]) {
+        const tab = await boardTabs(app)[place]?.getElement();
+        if (!tab) throw new Error(`Expected a board tab at place ${place}`);
+        const point = await app.execute(
+          `const { x, width, bottom } = arguments[0].getBoundingClientRect();
+          return [screenX + Math.floor(x + width / 2), screenY + Math.floor(bottom) - 2].join(" ");`,
+          tab,
+        );
+        nativePointer("move", ...String(point).split(" "));
+        await app.waitUntil(
+          () =>
+            app.execute<boolean, [WebdriverIO.Element]>(
+              'return arguments[0].matches(":hover")',
+              tab,
+            ),
+          {
+            timeout: 2000,
+            timeoutMsg: `Something covers the lower edge of the tab at place ${place}`,
+          },
+        );
+        nativePointer("click", "1", "1");
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+      }
+      expect(await lastTab()).toEqual({
+        selected: true,
+        cutOff: 0,
+        tabsScroll: true,
+      });
+    },
+  );
+
+  onFiles(
+    "reaches the first tab with the scroll buttons, which show only while the tabs do not fit",
+    async (app) => {
+      const scrollButton = (side: "left" | "right") =>
+        app.$("header").$(`aria/Scroll tabs ${side}`);
+      // How many pixels of the tabs the strip hides on each side.
+      const hidden = () =>
+        inWindow<{ left: number; right: number }>(
+          app,
+          `const tabs = document.querySelector("header [role=tablist]");
+          return {
+            left: tabs.scrollLeft,
+            right: tabs.scrollWidth - tabs.clientWidth - tabs.scrollLeft,
+          };`,
+        );
+
+      await resize(app, 1440);
+      for (let board = 1; board <= 5; board += 1) await plusButton(app).click();
+      await expect(boardTabs(app)).toBeElementsArrayOfSize(5);
+      await expect(scrollButton("left")).not.toExist();
+      await expect(scrollButton("right")).not.toExist();
+
+      await resize(app, 720);
+      await expect(scrollButton("right")).toBeDisplayed();
+      await app.waitUntil(async () => (await hidden()).right === 0, {
+        timeoutMsg: "The selected last tab does not come into view",
+      });
+      // Each press moves half of the strip, so four pass everything that it hides here.
+      for (let press = 1; press <= 4; press += 1)
+        await nativeClick(app, scrollButton("left"));
+      await app.waitUntil(async () => (await hidden()).left === 0, {
+        timeoutMsg: "The left scroll button does not reach the first tab",
+      });
+      // Scrolling selects no other tab.
+      await expect(boardTabs(app)[4]).toHaveAttribute("aria-selected", "true");
+      await nativeClick(app, scrollButton("right"));
+      await app.waitUntil(async () => (await hidden()).left > 0, {
+        timeoutMsg: "The right scroll button does not move the strip",
+      });
+      await nativeClick(app, scrollButton("left"));
+      await app.waitUntil(async () => (await hidden()).left === 0, {
+        timeoutMsg: "The left scroll button does not return to the first tab",
+      });
+      const first = boardTabs(app)[0];
+      if (!first) throw new Error("Expected a first board tab");
+      await nativeClick(app, first);
+      await expect(first).toHaveAttribute("aria-selected", "true");
+      await nativeClick(
+        app,
+        app.$(
+          'header [data-board-tab][aria-selected="true"] + [aria-label^="Close "]',
+        ),
+      );
+      await expect(boardTabs(app)).toBeElementsArrayOfSize(4);
+
+      await resize(app, 1440);
+      await expect(scrollButton("left")).not.toExist();
+      await expect(scrollButton("right")).not.toExist();
     },
   );
 });

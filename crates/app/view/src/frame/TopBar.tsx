@@ -1,6 +1,8 @@
 import {
   ArrowLeftRight,
   ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
   Columns2,
   type LucideIcon,
   Menu as MenuIcon,
@@ -63,6 +65,7 @@ const {
   name,
   tabStrip,
   tabList,
+  scrollButtons,
   closableTab,
   asking,
   tabButton,
@@ -88,6 +91,11 @@ function sideName(pair: Pair, first: boolean) {
 
 function action(name: string, icon: LucideIcon, run: () => void): MenuAction {
   return { name, icon, run, disabled: false };
+}
+
+/** Whether the tabs need more room than the strip has without its scroll buttons. */
+function tabsOverflow(tabs: HTMLElement, buttons: HTMLElement | null) {
+  return tabs.scrollWidth > tabs.clientWidth + (buttons?.offsetWidth ?? 0);
 }
 
 /** A side of a pane or tab, or a fresh tab in the strip. */
@@ -259,6 +267,8 @@ export function TopBar({
   const splitButton = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLDialogElement>(null);
   const questionId = useId();
+  const strip = useRef<HTMLDivElement>(null);
+  const stripButtons = useRef<HTMLDivElement>(null);
   const selected = useRef<HTMLDivElement>(null);
   const marked: TabKey | undefined =
     asksToClose === undefined ? focus : { board: asksToClose };
@@ -277,6 +287,7 @@ export function TopBar({
     point?: MenuPoint;
     trigger: HTMLElement;
   }>();
+  const [overflows, setOverflows] = useState(false);
   const drag = useTabDrag(onDragTab, onDropTab, onCancelDrag);
   function gestures(key?: TabKey, pair?: Pair) {
     function openMenu(trigger: HTMLElement, point?: MenuPoint) {
@@ -325,6 +336,26 @@ export function TopBar({
           ]
         : [{ key: entry }],
   );
+  // A full strip keeps its width when a tab opens or closes. This only measures, so closing
+  // another tab leaves the strip where the player scrolled it.
+  useLayoutEffect(() => {
+    if (strip.current)
+      setOverflows(tabsOverflow(strip.current, stripButtons.current));
+  }, [halves.length, focus === undefined, asksToClose]);
+  useLayoutEffect(() => {
+    const tabs = strip.current;
+    if (!tabs) return;
+    const sizes = new ResizeObserver(() => {
+      setOverflows(tabsOverflow(tabs, stripButtons.current));
+      selected.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    sizes.observe(tabs);
+    return () => sizes.disconnect();
+  }, []);
+  function scrollStrip(direction: -1 | 1) {
+    const tabs = strip.current;
+    tabs?.scrollBy({ left: (direction * tabs.clientWidth) / 2 });
+  }
   const tabsInStrip = halves.map(({ key, half, pair }, place) => {
     const asks = "board" in key && key.board === asksToClose;
     /** One tab of the strip. A pair is two of them without a gap. */
@@ -548,7 +579,12 @@ export function TopBar({
         {iconBarOpen && <span className={name}>zobrist</span>}
       </div>
       <div className={tabStrip} data-new-tab-target="">
-        <div className={tabList} role="tablist" aria-label="Open tabs">
+        <div
+          className={tabList}
+          role="tablist"
+          aria-label="Open tabs"
+          ref={strip}
+        >
           {!focus && (
             <div
               className={closableTab}
@@ -570,6 +606,20 @@ export function TopBar({
           )}
           {tabsInStrip}
         </div>
+        {overflows && (
+          <div className={scrollButtons} ref={stripButtons}>
+            <IconButton
+              name="Scroll tabs left"
+              icon={ChevronLeft}
+              onClick={() => scrollStrip(-1)}
+            />
+            <IconButton
+              name="Scroll tabs right"
+              icon={ChevronRight}
+              onClick={() => scrollStrip(1)}
+            />
+          </div>
+        )}
         <div className={newTab}>
           <IconButton name="New board" icon={Plus} onClick={onOpenTab} />
           {dropTarget?.newTab && <span>Open in new tab</span>}
