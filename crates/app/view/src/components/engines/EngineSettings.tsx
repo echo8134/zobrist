@@ -21,15 +21,46 @@ const {
 
 const number = new Intl.NumberFormat("en-US");
 
-// Some engines advertise limits far beyond the resources of a desktop.
+// Threads move one by one up to the processors of this computer. Memory moves
+// through the powers of two that the engine accepts, so its position is an index.
+// It stops at 1024 MB because some engines advertise far more than a desktop has.
 // The number field always uses the full range supplied by the engine.
-export function sliderMaximum(option: EngineOption, processors: number) {
-  const { kind, name, min, max } = option;
+export function performanceSlider(option: EngineOption, processors: number) {
+  const { kind, name, value, min, max } = option;
   if (kind !== "spin" || min === null || max === null) return null;
   const key = name.toLowerCase();
-  if (key !== "threads" && key !== "hash") return null;
-  const limit = Math.min(max, key === "threads" ? processors : 1024);
-  return limit > min ? limit : null;
+  if (key === "threads") {
+    const limit = Math.min(max, processors);
+    if (limit <= min) return null;
+    return {
+      min,
+      max: limit,
+      position: Math.min(Number(value), limit),
+      limit,
+      text: undefined,
+      valueAt: (position: number) => String(position),
+    };
+  }
+  if (key !== "hash") return null;
+  const sizes: number[] = [];
+  for (let size = 1; size <= Math.min(max, 1024); size *= 2)
+    if (size >= min) sizes.push(size);
+  const limit = sizes.at(-1);
+  if (limit === undefined || sizes.length === 1) return null;
+  return {
+    min: 0,
+    max: sizes.length - 1,
+    // A custom size rests on the power of two below it.
+    position: Math.max(
+      0,
+      sizes.findLastIndex((size) => size <= Number(value)),
+    ),
+    limit,
+    text: invalidNumber(option)
+      ? "Invalid size"
+      : `${number.format(Number(value))} MB`,
+    valueAt: (position: number) => String(sizes[position]),
+  };
 }
 
 function invalidNumber({ kind, value, min, max }: EngineOption) {
@@ -76,10 +107,17 @@ export function EngineSettings({
   const title = useId();
   const engine = useId();
   const modal = useRef<HTMLDialogElement>(null);
+  const start = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const element = modal.current;
+    const opener = document.activeElement;
     element?.showModal();
-    return () => element?.close();
+    // Without this, the dialog opens with a focus ring on its close button.
+    start.current?.focus();
+    return () => {
+      element?.close();
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
+    };
   }, []);
 
   const [draft, setDraft] = useState(options);
@@ -139,7 +177,9 @@ export function EngineSettings({
         <header className={heading}>
           <Settings aria-hidden="true" />
           <div>
-            <h2 id={title}>Engine settings</h2>
+            <h2 id={title} ref={start} tabIndex={-1}>
+              Engine settings
+            </h2>
             <p id={engine} title={path}>
               {name}
             </p>
@@ -257,24 +297,11 @@ function OptionField({
   const { name, kind, value, initial, min, max, choices } = option;
   const memory = performance && name.toLowerCase() === "hash";
   const label = memory ? "Memory (Hash, MB)" : name;
-  const limit = sliderMaximum(option, navigator.hardwareConcurrency);
+  const range = performanceSlider(option, navigator.hardwareConcurrency);
   const control = { id, "aria-describedby": description };
   return (
     <div className={performance ? `${row} ${primary}` : row}>
       <label htmlFor={id}>{label}</label>
-      {limit !== null && (
-        <div className={slider}>
-          <input
-            type="range"
-            aria-label={`${label} slider`}
-            min={min ?? undefined}
-            max={limit}
-            value={Math.min(Number(value), limit)}
-            onChange={(event) => onChange(event.target.value)}
-          />
-          <small>{number.format(limit)}</small>
-        </div>
-      )}
       {kind === "spin" && (
         <input
           {...control}
@@ -287,6 +314,23 @@ function OptionField({
           aria-invalid={invalidNumber(option)}
           onChange={(event) => onChange(event.target.value)}
         />
+      )}
+      {range && (
+        <div className={slider}>
+          <input
+            type="range"
+            aria-label={`${label} slider`}
+            aria-valuetext={range.text}
+            min={range.min}
+            max={range.max}
+            step={1}
+            value={range.position}
+            onChange={(event) =>
+              onChange(range.valueAt(Number(event.target.value)))
+            }
+          />
+          <small>{number.format(range.limit)}</small>
+        </div>
       )}
       {kind === "check" && (
         <input

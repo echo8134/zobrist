@@ -95,10 +95,37 @@ done
           "max",
           "33554432",
         );
-        await expect(field("Memory (Hash, MB) slider")).toHaveAttribute(
-          "max",
-          "1024",
+        // The slider position is the power of two: 0 is 1 MB and 10 is 1024 MB.
+        const memory = field("Memory (Hash, MB)");
+        const slider = field("Memory (Hash, MB) slider");
+        const expectMemory = async (index: number) => {
+          await expect(slider).toHaveValue(String(index));
+          await expect(memory).toHaveValue(String(2 ** index));
+        };
+        await expect(slider).toHaveAttribute("min", "0");
+        await expect(slider).toHaveAttribute("max", "10");
+        await expect(slider).toHaveAttribute("aria-valuetext", "16 MB");
+        await expectMemory(4);
+        await session.execute(
+          "arguments[0].focus()",
+          await slider.getElement(),
         );
+        await expect(slider).toBeFocused();
+        nativeKey("right");
+        await expectMemory(5);
+        await expect(slider).toHaveAttribute("aria-valuetext", "32 MB");
+        nativeKey("end");
+        await expectMemory(10);
+        nativeKey("home");
+        for (let index = 0; index <= 10; index++) {
+          await expectMemory(index);
+          if (index < 10) nativeKey("right");
+        }
+        await memory.setValue("192");
+        await field("Save").click();
+        await expect(dialog()).not.toExist();
+        await open("second");
+        await expect(field("Memory (Hash, MB)")).toHaveValue("192");
         await expect(dialog().$("b=MultiPV")).toBeDisplayed();
         await expect(dialog().$("label=MultiPV")).not.toExist();
         await field("Threads").setValue("1025");
@@ -409,6 +436,22 @@ done
         }
         await browse.click();
         await expect(more).toBeDisplayed();
+        const ratings = await more
+          .$$("strong")
+          .map(async (rating) => Number(await rating.getText()));
+        expect(ratings.length).toBeGreaterThan(1);
+        expect(ratings).toEqual(ratings.toSorted((a, b) => b - a));
+        // Escape closes About first and leaves the list open.
+        const about = more.$("aria/About PlentyChess");
+        await about.click();
+        const evidence = session.$("dialog:modal");
+        await expect(evidence).toHaveText(
+          expect.stringContaining("PlentyChess 8.0.0 64-bit, 2,579 games"),
+        );
+        nativeKey("escape");
+        await expect(evidence).not.toExist();
+        await expect(browse).toHaveAttribute("aria-expanded", "true");
+        await expect(about).toBeFocused();
         await session.keys("Escape");
         await expect(browse).toHaveAttribute("aria-expanded", "false");
         await expect(more).not.toBeDisplayed();
@@ -417,6 +460,7 @@ done
           'main:not([hidden]) section[aria-label="Cloud engines"]',
         );
         await expect(cloud.$("small=Free")).toBeDisplayed();
+        await expect(cloud.$$("small=Free")).toBeElementsArrayOfSize(2);
         await expect(
           session.$(
             'main:not([hidden]) section[aria-label="Remote engines"] p',

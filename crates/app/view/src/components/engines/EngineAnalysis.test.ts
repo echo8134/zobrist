@@ -300,6 +300,138 @@ test("a card shows an Elo rating only for the exact release that a rating list t
   expect(ask).not.toHaveBeenCalled();
 });
 
+// An engine, its displayed name and version, its Elo, margin and games on the list, and its license.
+const ratedExtras = [
+  ["Reckless", "Reckless", "0.9.0", 3620, 8, "3,491", "AGPL v3"],
+  ["PlentyChess", "PlentyChess", "8.0.0", 3617, 9, "2,579", "GPL v3"],
+  ["Coda", "Coda", "0.9.5", 3612, 14, "946", "GPL v3"],
+  ["Pawnocchio", "pawnocchio", "2.0.1", 3611, 8, "3,024", "GPL v3"],
+  ["Hobbes", "Hobbes", "4.0", 3610, 13, "1,072", "MIT"],
+  ["Viridithas", "Viridithas", "20.0.0", 3610, 8, "3,060", "MIT"],
+  ["Crownd", "Crownd", "1.0", 3608, 17, "625", "GPL v3"],
+  ["Cinder", "Cinder", "0.6.1", 3607, 17, "1,721", "GPL v3"],
+  ["Stormphrax", "Stormphrax", "8.0.0", 3607, 8, "3,143", "GPL v3"],
+] as const;
+
+function renderExtras(
+  offers: Pick<EngineOffer, "engine" | "name" | "version">[],
+) {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [],
+    offers: offers.map((offer) => ({
+      ...offer,
+      platform: "Linux x64",
+      source: `https://example.test/${offer.version}`,
+      builds: [{ variant: "Cpu", bytes: 64964984 }],
+      installed: null,
+    })),
+    error: "",
+  });
+  return renderToStaticMarkup(createElement(EnginesPage));
+}
+
+test.each(ratedExtras)(
+  "%s shows its approximate rating, test evidence and license",
+  (engine, name, version, elo, margin, games, license) => {
+    const page = renderExtras([{ engine, name, version }]);
+    expect(page).toContain(`≈ <strong>${elo}</strong> Elo · CCRL 40/15</span>`);
+    expect(page).toContain(`aria-label="About ${name}" aria-haspopup="dialog"`);
+    expect(page).toContain(
+      `<dt>Rating</dt><dd>${elo} Elo (+${margin} −${margin}), comparable only within this list</dd>`,
+    );
+    expect(page).toContain(
+      "<dt>List</dt><dd>CCRL 40/15, 18 December 2026</dd>",
+    );
+    expect(page).toContain(
+      `<dt>Tested</dt><dd>${name} ${version} 64-bit, ${games} games</dd>`,
+    );
+    expect(page).toContain("<dt>Conditions</dt><dd>40 moves in 15 minutes");
+    expect(page).toContain(
+      "<dt>Source</dt><dd>computerchess.org.uk/4040/rating_list_all.html</dd>",
+    );
+    expect(page).toContain(`<span>${license} · example.test/${version}</span>`);
+
+    const other = renderExtras([{ engine, name, version: `${version}.1` }]);
+    expect(other).toContain("Unrated");
+    expect(other).not.toContain("Elo");
+    expect(other).not.toContain("<dl");
+    expect(other).toContain(
+      `<span>${license} · example.test/${version}.1</span>`,
+    );
+    expect(ask).not.toHaveBeenCalled();
+  },
+);
+
+test("the extra engines run from the highest rating to the lowest with unrated releases last", () => {
+  const offers = ratedExtras.map(([engine, name, version]) => ({
+    engine,
+    name,
+    version,
+  }));
+  const names = (page: string) =>
+    [...page.matchAll(/aria-label="Install ([^"]+)"/g)].map(([, name]) => name);
+  const ratings = (page: string) =>
+    [...page.matchAll(/<strong>(\d+)<\/strong> Elo/g)].map(([, elo]) =>
+      Number(elo),
+    );
+  const reversed = renderExtras(offers.toReversed());
+  expect(names(reversed)).toHaveLength(offers.length);
+  expect(ratings(reversed)).toEqual([
+    3620, 3617, 3612, 3611, 3610, 3610, 3608, 3607, 3607,
+  ]);
+  const untested = offers.map((offer) =>
+    offer.engine === "Reckless" ? { ...offer, version: "0.10.0" } : offer,
+  );
+  expect(names(renderExtras(untested))).toEqual([
+    "PlentyChess",
+    "Coda",
+    "pawnocchio",
+    "Hobbes",
+    "Viridithas",
+    "Crownd",
+    "Cinder",
+    "Stormphrax",
+    "Reckless",
+  ]);
+});
+
+test("every catalog engine has a local logo or the first letter of its name", () => {
+  const page = renderExtras([
+    { engine: "Stockfish", name: "Stockfish", version: "19" },
+    { engine: "Lc0", name: "Leela Chess Zero", version: "0.32.1" },
+    ...ratedExtras.map(([engine, name, version]) => ({
+      engine,
+      name,
+      version,
+    })),
+  ]);
+  const logos = [...page.matchAll(/<img[^>]* src="([^"]+)"/g)].map(
+    ([, source]) => source?.split("/").at(-1),
+  );
+  expect(logos).toEqual([
+    "stockfish.png",
+    "leela.png",
+    "pawnocchio.png",
+    "cinder.png",
+  ]);
+  const letters = [
+    ...page.matchAll(/<span[^>]* aria-hidden="true">(\w)<\/span>/g),
+  ].map(([, letter]) => letter);
+  expect(letters).toEqual(["R", "P", "C", "H", "V", "C", "S"]);
+});
+
+test.each([
+  ["Lichess", "Lichess Engine", "ChessDB"],
+  ["ChessDB", "ChessDB", "Lichess"],
+] as const)("%s shows Free on its own", (service, name, removed) => {
+  vi.mocked(useSyncExternalStore)
+    .mockReturnValueOnce({ entries: [], error: "" })
+    .mockReturnValueOnce(cloudChoice(service, [removed]));
+  const page = renderToStaticMarkup(createElement(EnginesPage));
+  expect(page).toContain(`<strong>${name}</strong><small>Free</small>`);
+  expect(page.match(/>Free<\/small>/g)).toHaveLength(1);
+});
+
 test("Lichess stays free when set as the default engine", () => {
   vi.mocked(useSyncExternalStore)
     .mockReturnValueOnce({ entries: [], error: "" })

@@ -1,6 +1,12 @@
-import { expect, test } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test, vi } from "vitest";
 import type { EngineOption } from "../../generated/EngineOption";
-import { engineOverrides, sliderMaximum } from "./EngineSettings";
+import {
+  EngineSettings,
+  engineOverrides,
+  performanceSlider,
+} from "./EngineSettings";
 
 const threads: EngineOption = {
   kind: "spin",
@@ -20,12 +26,176 @@ const hash = {
   max: 33_554_432,
 };
 
-test("the sliders keep common values in reach without limiting typed values", () => {
-  expect(sliderMaximum(threads, 12)).toBe(12);
-  expect(sliderMaximum({ ...threads, max: 4 }, 12)).toBe(4);
-  expect(sliderMaximum(hash, 12)).toBe(1024);
-  expect(sliderMaximum({ ...hash, max: 512 }, 12)).toBe(512);
-  expect(sliderMaximum({ ...hash, min: 2048 }, 12)).toBeNull();
+function settings(options: EngineOption[]) {
+  return renderToStaticMarkup(
+    createElement(EngineSettings, {
+      name: "Stockfish 19",
+      path: "/engines/stockfish",
+      options,
+      saving: false,
+      error: "",
+      onCancel: vi.fn(),
+      onSave: vi.fn(),
+    }),
+  );
+}
+
+function input(markup: string, type: string) {
+  const [element = ""] =
+    markup.match(new RegExp(`<input [^>]*type="${type}"[^>]*>`)) ?? [];
+  return Object.fromEntries(
+    [...element.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [
+      name,
+      value,
+    ]),
+  );
+}
+
+test("the threads slider is linear and stops at the processors of this computer", () => {
+  expect(performanceSlider({ ...threads, value: "3" }, 12)).toMatchObject({
+    min: 1,
+    max: 12,
+    position: 3,
+    limit: 12,
+    text: undefined,
+  });
+  expect(performanceSlider({ ...threads, max: 4 }, 12)?.max).toBe(4);
+  expect(performanceSlider({ ...threads, value: "32" }, 12)?.position).toBe(12);
+  expect(performanceSlider(threads, 12)?.valueAt(5)).toBe("5");
+  expect(performanceSlider(threads, 1)).toBeNull();
+});
+
+function memorySizes(option: EngineOption) {
+  const slider = performanceSlider(option, 12);
+  if (!slider) return null;
+  return Array.from({ length: slider.max - slider.min + 1 }, (_, index) =>
+    slider.valueAt(slider.min + index),
+  );
+}
+
+test("the memory slider steps through every power of two up to 1024 MB", () => {
+  const sizes = memorySizes(hash);
+  expect(sizes).toEqual([
+    "1",
+    "2",
+    "4",
+    "8",
+    "16",
+    "32",
+    "64",
+    "128",
+    "256",
+    "512",
+    "1024",
+  ]);
+  for (const value of sizes ?? []) {
+    const slider = performanceSlider({ ...hash, value }, 12);
+    expect(slider?.valueAt(slider.position)).toBe(value);
+  }
+  expect(performanceSlider(hash, 12)?.limit).toBe(1024);
+});
+
+test("the memory slider stays within the range of the engine", () => {
+  expect(memorySizes({ ...hash, min: 0, max: 4 })).toEqual(["1", "2", "4"]);
+  expect(memorySizes({ ...hash, max: 512 })?.at(-1)).toBe("512");
+  expect(memorySizes({ ...hash, max: 1023 })?.at(-1)).toBe("512");
+  expect(memorySizes({ ...hash, min: 100, max: 9000 })).toEqual([
+    "128",
+    "256",
+    "512",
+    "1024",
+  ]);
+  expect(memorySizes({ ...hash, min: 512 })).toEqual(["512", "1024"]);
+});
+
+test("memory with fewer than two slider sizes keeps only its number field", () => {
+  expect(memorySizes({ ...hash, min: 100, max: 200 })).toBeNull();
+  expect(memorySizes({ ...hash, min: 1024 })).toBeNull();
+  expect(memorySizes({ ...hash, min: 2048, max: 9000 })).toBeNull();
+  const large = { ...hash, min: 2048, value: "4096" };
+  expect(memorySizes(large)).toBeNull();
+  const markup = settings([large]);
+  expect(input(markup, "range")).toEqual({});
+  expect(input(markup, "number")).toMatchObject({
+    value: "4096",
+    min: "2048",
+    max: "33554432",
+  });
+});
+
+test("only bounded thread and memory numbers get a slider", () => {
+  expect(performanceSlider({ ...hash, max: null }, 12)).toBeNull();
+  expect(performanceSlider({ ...hash, min: null }, 12)).toBeNull();
+  expect(performanceSlider({ ...hash, kind: "string" }, 12)).toBeNull();
+  expect(performanceSlider({ ...hash, name: "Move Overhead" }, 12)).toBeNull();
+  expect(performanceSlider({ ...hash, name: "hash" }, 12)?.max).toBe(10);
+});
+
+test("the memory slider announces megabytes instead of its position", () => {
+  const markup = settings([{ ...hash, value: "1024" }]);
+  expect(input(markup, "range")).toMatchObject({
+    "aria-label": "Memory (Hash, MB) slider",
+    "aria-valuetext": "1,024 MB",
+    min: "0",
+    max: "10",
+    value: "10",
+  });
+});
+
+test("memory above the slider stays exact in the number field and when saved", () => {
+  for (const { value, text } of [
+    { value: "4096", text: "4,096 MB" },
+    { value: "33554432", text: "33,554,432 MB" },
+  ]) {
+    const large = { ...hash, value };
+    const markup = settings([large]);
+    expect(input(markup, "number")).toMatchObject({
+      value,
+      min: "1",
+      max: "33554432",
+    });
+    expect(input(markup, "range")).toMatchObject({
+      "aria-valuetext": text,
+      max: "10",
+      value: "10",
+    });
+    expect(engineOverrides([large])).toEqual({ Hash: value });
+  }
+  expect(engineOverrides([{ ...hash, value: "33554433" }])).toBeUndefined();
+});
+
+test("a custom memory size stays exact beside the slider and when saved", () => {
+  const custom = { ...hash, value: "192" };
+  const markup = settings([custom]);
+  expect(input(markup, "number")).toMatchObject({
+    value: "192",
+    min: "1",
+    max: "33554432",
+    step: "1",
+  });
+  expect(input(markup, "range")).toMatchObject({
+    "aria-valuetext": "192 MB",
+    value: "7",
+  });
+  expect(engineOverrides([custom])).toEqual({ Hash: "192" });
+});
+
+test("an empty or out of range memory size keeps the slider within its stops", () => {
+  const limited = { ...hash, min: 16, max: 1024 };
+  expect(input(settings([{ ...limited, value: "" }]), "range")).toMatchObject({
+    "aria-valuetext": "Invalid size",
+    value: "0",
+  });
+  expect(input(settings([{ ...limited, value: "8" }]), "range")).toMatchObject({
+    "aria-valuetext": "Invalid size",
+    value: "0",
+  });
+  expect(
+    input(settings([{ ...limited, value: "4096" }]), "range"),
+  ).toMatchObject({ "aria-valuetext": "Invalid size", value: "6" });
+});
+
+test("typed values are not limited by the sliders", () => {
   expect(
     engineOverrides([
       { ...threads, value: "32" },
