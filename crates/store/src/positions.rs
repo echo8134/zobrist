@@ -17,6 +17,9 @@ const BUDGET: usize = 64 * 1024 * 1024;
 const BITS: usize = 1536;
 const PARTITION: usize = BITS / 8;
 const TILE: usize = 32;
+const PAWN_BYTES: usize = 5;
+const MAX_REPERTOIRE_POSITIONS: usize = 100_000;
+
 fn slots(hash: Zobrist64) -> [usize; 8] {
     let bytes = hash.0.to_le_bytes();
     std::array::from_fn(|i| {
@@ -24,8 +27,6 @@ fn slots(hash: Zobrist64) -> [usize; 8] {
             + ((usize::from(u16::from_le_bytes([bytes[i], bytes[(i + 1) % 8]])) * PARTITION) >> 16)
     })
 }
-const PAWN_BYTES: usize = 5;
-const MAX_REPERTOIRE_POSITIONS: usize = 100_000;
 
 #[derive(Debug, Default)]
 pub(super) struct PositionIndex {
@@ -433,7 +434,11 @@ impl Database {
         let signatures = index.ready.get().ok_or(OpenError::Damaged)?;
         let mut decoder = self.decoder()?;
         let mut next = 0;
+        let probe_moves = !signatures.matrix.is_empty() && *target != Chess::new();
         for number in signatures.candidates(target, self.game_count()) {
+            if probe_moves && !crate::codec::possible_match(self, number, target, &mut line)? {
+                continue;
+            }
             if number - next >= POSITION_STRIDE {
                 next = number - number % POSITION_STRIDE;
                 decoder = self.decoder_at(next)?;

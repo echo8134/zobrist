@@ -677,19 +677,59 @@ fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()>
         .map_err(|_| damaged())
 }
 
+// Standard starts need only a fixed-size game header and the compact move stream.
+// Setup games need the decoder's separate start-position cursor.
+fn standard_moves(database: &Database, number: u64) -> io::Result<Option<(PartReader<'_>, u64)>> {
+    let mut entry = database.part_reader(0, number * GAME_WIDTH)?;
+    let header = read_bytes::<18>(&mut entry)?;
+    let mut fields = header.as_slice();
+    let offset = u64::from_le_bytes(read_bytes(&mut fields)?);
+    let length = u64::from_le_bytes(read_bytes(&mut fields)?);
+    let [_, flags] = read_bytes(&mut fields)?;
+    if flags & 1 != 0 {
+        return Ok(None);
+    }
+    let moves = database.part_reader(1, offset.checked_mul(2).ok_or_else(damaged)?)?;
+    Ok(Some((moves, length)))
+}
+
+// Only run after full validation. Most filter candidates miss. Avoid seeking into
+// the much larger tag stream and decoding intervening games until a line matches.
+pub(super) fn possible_match(
+    database: &Database,
+    number: u64,
+    target: &Chess,
+    line: &mut Vec<u8>,
+) -> io::Result<bool> {
+    let Some((mut moves, length)) = standard_moves(database, number)? else {
+        return Ok(true);
+    };
+    let bytes =
+        usize::try_from(length.checked_mul(2).ok_or_else(damaged)?).map_err(|_| damaged())?;
+    line.resize(bytes, 0);
+    moves.read_exact(line)?;
+    let mut board = Chess::new();
+    let required = crate::positions::home_pawns(target);
+    let mut moves = line.as_slice();
+    while board != *target {
+        if moves.is_empty() || required & !crate::positions::home_pawns(&board) != 0 {
+            return Ok(false);
+        }
+        let played = read_main_move(&mut moves, &board)?;
+        advance(&mut board, played)?;
+    }
+    Ok(true)
+}
+
 pub(super) fn sample_opening(
     database: &Database,
     number: u64,
     mut visit: impl FnMut(&Chess),
 ) -> io::Result<()> {
-    let mut entry = database.reader(0, number * GAME_WIDTH)?;
-    let offset = u64::from_le_bytes(read_bytes(&mut entry)?);
-    let length = u64::from_le_bytes(read_bytes(&mut entry)?);
-    let [_, flags] = read_bytes(&mut entry)?;
-    if flags & 1 != 0 {
+    let Some((moves, length)) = standard_moves(database, number)? else {
         return Ok(());
-    }
-    let mut moves = database.reader(1, offset.checked_mul(2).ok_or_else(damaged)?)?;
+    };
+    let mut moves = BufReader::new(moves);
     let mut board = Chess::new();
     for ply in 0..12 {
         if crate::positions::home_pawns(&board).count_ones() < 12 {
@@ -789,6 +829,24 @@ mod tests {
     use shakmaty::Chess;
 
     use crate::Database;
+
+    #[test]
+    fn prepared_miss_reads_only_the_header_and_main_line() {
+        use std::sync::atomic::Ordering;
+        use zobrist_core::game::GameBuilder;
+        let database =
+            Database::open_for_position_search(Path::new("tests/fixtures/clean.zobrist")).unwrap();
+        let mut target = GameBuilder::new(Vec::new(), Chess::new());
+        target.play("f3".parse().unwrap()).unwrap();
+        let mut line = Vec::new();
+        let before = database.indexes.bytes_read.load(Ordering::Relaxed);
+        assert!(!super::possible_match(&database, 0, target.position(), &mut line).unwrap());
+        assert_eq!(
+            database.indexes.bytes_read.load(Ordering::Relaxed) - before,
+            super::GAME_WIDTH + 7 * 2
+        );
+        assert!(super::possible_match(&database, 1, target.position(), &mut line).unwrap());
+    }
 
     #[test]
     fn a_rejected_year_leaves_the_row_unallocated_for_the_next_match() {
