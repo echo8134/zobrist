@@ -2,7 +2,6 @@
 //! reference that a player passes on reveals nothing about the player or the game.
 
 use std::env;
-use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -134,6 +133,7 @@ fn stage(directory: &Path) -> io::Result<NamedTempFile> {
     // The standard library cannot read a Windows access list. Files there inherit the directory's.
     #[cfg(unix)]
     {
+        use std::fs;
         use std::os::unix::fs::MetadataExt as _;
         let folder = fs::metadata(directory)?;
         let file = staged.as_file().metadata()?;
