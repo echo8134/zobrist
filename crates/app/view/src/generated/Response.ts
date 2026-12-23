@@ -210,7 +210,11 @@ answer: CloudPrepareAnswer, } | { "type": "AcceptCloudGame",
 /**
  * The opened board or a refusal.
  */
-answer: CloudOpenAnswer, } | { "type": "DownloadLichessGames", 
+answer: CloudOpenAnswer, } | { "type": "OpenCloudCredit", 
+/**
+ * Whether the system took the address.
+ */
+opened: boolean, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.
  */

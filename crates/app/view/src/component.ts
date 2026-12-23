@@ -86,6 +86,12 @@ export type DatabaseControls = {
   showComparison: (() => object | undefined) | undefined;
   closeComparison: (() => void) | undefined;
   addReference: (() => object | undefined) | undefined;
+  /** The open database tiles of the board, without the one of the comparison. */
+  references?: readonly {
+    tile: object;
+    reveal: () => void;
+    close: () => void;
+  }[];
 };
 
 type Beside = {

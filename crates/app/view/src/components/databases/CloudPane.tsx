@@ -1,4 +1,4 @@
-import { BookOpen, ChevronLeft, Columns2, List } from "lucide-react";
+import { BookOpen, ChevronLeft, Columns2, Library, List } from "lucide-react";
 import {
   use,
   useEffect,
@@ -8,25 +8,28 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type App, FaceIdentity, type Game } from "../../component";
+import {
+  CloudCatalog,
+  CloudCredit,
+  isPlanned,
+} from "../../controls/CloudCatalog";
 import continuations from "../../controls/ContinuationTable.module.css";
 import { GameLine } from "../../controls/GameRows";
 import { ReferenceGame, referenceResult } from "../../controls/ReferenceGame";
+import type { CloudCreditLink } from "../../generated/CloudCreditLink";
 import type { CloudGameRow } from "../../generated/CloudGameRow";
 import type { CloudRefusal } from "../../generated/CloudRefusal";
 import type { CloudSearchAnswer } from "../../generated/CloudSearchAnswer";
 import type { CloudSearchQuery } from "../../generated/CloudSearchQuery";
-import { errorText } from "../../ipc";
+import { ask, errorText } from "../../ipc";
 import styles from "./CloudPane.module.css";
 import comparison from "./Comparison.module.css";
-import { ReferenceSelect } from "./DatabaseChoices";
 import pane from "./DatabasePane.module.css";
-import { useDatabases } from "./DatabasesPage";
 import { Outcomes } from "./ExplorerPane";
 import {
   cloudKey,
   cloudMessages,
   cloudSession,
-  cloudSource,
   openCloudGame,
   positionSearch,
   searchCloud,
@@ -35,7 +38,7 @@ import {
 const { moves } = continuations;
 const { games, scroll, players, alert } = comparison;
 const { tabs, paging, panel, heading, message, refusal, content } = pane;
-const { choice } = styles;
+const { catalog, choice, credit, results, title } = styles;
 
 type Found = Extract<CloudSearchAnswer, { type: "Found" }>;
 type Action = { name: string; run: () => void };
@@ -99,7 +102,6 @@ function useCloudSearch<Marker extends HTMLElement>(
 
 export function CloudPane({ game, app }: { game: Game; app: App }) {
   const view = positionSearch(use(FaceIdentity));
-  const { entries } = useDatabases();
   const session = useSyncExternalStore(
     cloudSession.subscribe,
     cloudSession.current,
@@ -111,20 +113,27 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
   );
   const [list, setList] = useState(false);
   const [missing, setMissing] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(false);
+  const openLink = (link: CloudCreditLink) => {
+    void ask({ type: "OpenCloudCredit", link }).then(
+      ({ opened }) => setLinkFailed(!opened),
+      () => setLinkFailed(true),
+    );
+  };
   const {
     id,
     picture: { revision },
   } = game;
   const chosen = scope?.collection;
   const listed = session.type === "Connected" ? session.collections : undefined;
-  const collection = listed?.some((entry) => entry.id === chosen)
-    ? chosen
-    : undefined;
-  const revoked = listed && collection === undefined ? chosen : undefined;
-  const key = collection && cloudKey(collection);
+  const collection = listed?.find(
+    (entry) => entry.id === chosen && !isPlanned(entry),
+  );
+  const revoked = listed && !collection ? chosen : undefined;
+  const key = collection && cloudKey(collection.id);
 
   useEffect(() => {
-    // Choosing this source is the explicit step that may contact the server.
+    // Opening the panel is the explicit step that may contact the server. It sends no position.
     if (cloudSession.current().type === "Idle") cloudSession.connect();
   }, []);
   useEffect(() => {
@@ -140,33 +149,42 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
   return (
     <section className={panel} aria-label="Zobrist Cloud database">
       <div className={heading}>
-        <ReferenceSelect
-          entries={entries ?? []}
-          view={view}
-          value={cloudSource}
-        />
+        <strong className={title}>{collection?.name ?? "Zobrist Cloud"}</strong>
         <div className={tabs}>
-          <button
-            type="button"
-            aria-label="Moves"
-            title="Moves"
-            aria-pressed={!list}
-            onClick={() => setList(false)}
-          >
-            <List size={15} aria-hidden="true" />
-            <span>Moves</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Games"
-            title="Games"
-            aria-pressed={list}
-            onClick={() => setList(true)}
-          >
-            <BookOpen size={15} aria-hidden="true" />
-            <span>Games</span>
-          </button>
-          {key && previous?.includes(key) ? (
+          {collection && (
+            <>
+              <button
+                type="button"
+                aria-label="Back to collections"
+                title="Back to collections"
+                onClick={() => view.chooseCloud(undefined)}
+              >
+                <Library size={15} aria-hidden="true" />
+                <span>Collections</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Moves"
+                title="Moves"
+                aria-pressed={!list}
+                onClick={() => setList(false)}
+              >
+                <List size={15} aria-hidden="true" />
+                <span>Moves</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Games"
+                title="Games"
+                aria-pressed={list}
+                onClick={() => setList(true)}
+              >
+                <BookOpen size={15} aria-hidden="true" />
+                <span>Games</span>
+              </button>
+            </>
+          )}
+          {previous && (!key || previous.includes(key)) ? (
             <button
               type="button"
               aria-label="Back to comparison"
@@ -192,64 +210,76 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
           )}
         </div>
       </div>
+      {linkFailed && (
+        <p className={refusal} role="alert">
+          Could not open the browser.
+        </p>
+      )}
       {session.type === "Refused" ? (
-        <Refusal
-          refused={session.refusal}
-          action={reconnection(session.refusal)}
-        />
+        <>
+          <Refusal
+            refused={session.refusal}
+            action={reconnection(session.refusal)}
+          />
+          {session.refusal === "Unavailable" && (
+            <p className={message}>
+              Start Zobrist with Cloud preview access to see your collections.
+              Local databases, Lichess and Compare work without it.
+            </p>
+          )}
+        </>
       ) : session.type !== "Connected" ? (
         <p className={message} role="status">
           Connecting to Zobrist Cloud…
         </p>
-      ) : (
+      ) : collection ? (
         <>
-          {session.collections.length > 0 && (
-            <div className={heading}>
-              <select
-                aria-label="Zobrist Cloud collection"
-                title="Send this board's position to this collection"
-                value={collection ?? ""}
-                onChange={(event) => {
-                  setMissing(false);
-                  view.chooseCloud(event.target.value);
-                }}
-              >
-                {!collection && (
-                  <option value="" disabled>
-                    Choose collection
-                  </option>
-                )}
-                {session.collections.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {missing && !collection && <Refusal refused="CollectionMissing" />}
-          {collection ? (
+          <div className={credit}>
+            <CloudCredit collection={collection} onOpenLink={openLink} />
+          </div>
+          <div className={results}>
             <CloudResults
-              key={JSON.stringify([id, revision, collection, scope?.page])}
+              key={JSON.stringify([id, revision, collection.id, scope?.page])}
               game={game}
               app={app}
               query={{
                 game: id,
                 revision,
-                collection,
+                collection: collection.id,
                 page: scope?.page ?? 1,
               }}
               list={list}
               turn={view.turnCloudPage}
             />
+          </div>
+        </>
+      ) : (
+        <div className={catalog}>
+          {missing && <Refusal refused="CollectionMissing" />}
+          {session.collections.length ? (
+            <>
+              <p className={message} role="status">
+                Choose a collection. Zobrist Cloud receives this position when
+                one is selected.
+              </p>
+              <CloudCatalog
+                collections={session.collections}
+                onOpenLink={openLink}
+                onSelect={(selected) => {
+                  setMissing(false);
+                  view.chooseCloud(selected);
+                }}
+              />
+            </>
           ) : (
-            <p className={message} role="status">
-              {session.collections.length
-                ? "Choose a collection. Zobrist Cloud receives this position when one is selected."
-                : "No Zobrist Cloud collections are available."}
+            <p className={choice} role="status">
+              No Zobrist Cloud collections are available to this account.{" "}
+              <button type="button" onClick={cloudSession.connect}>
+                Check again
+              </button>
             </p>
           )}
-        </>
+        </div>
       )}
     </section>
   );
@@ -617,15 +647,23 @@ export function CloudChoices({
     return (
       <p className={choice}>No Zobrist Cloud collections are available.</p>
     );
-  return session.collections.map(({ id, name }) => {
-    const key = cloudKey(id);
+  return session.collections.map((entry) => {
+    const key = cloudKey(entry.id);
     const checked = selected.includes(key);
+    const planned = isPlanned(entry);
     return (
-      <label key={key} title="Send this position to Zobrist Cloud">
+      <label
+        key={key}
+        title={
+          planned
+            ? "This collection is not available yet"
+            : "Send this position to Zobrist Cloud"
+        }
+      >
         <input
           type="checkbox"
           checked={checked}
-          disabled={checked && selected.length === 1}
+          disabled={planned || (checked && selected.length === 1)}
           onChange={() =>
             compare(
               checked
@@ -634,7 +672,7 @@ export function CloudChoices({
             )
           }
         />
-        <span>Cloud · {name}</span>
+        <span>Cloud · {entry.name}</span>
       </label>
     );
   });

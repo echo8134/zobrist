@@ -458,6 +458,15 @@ export function useTiles(
       addReference: mayAdd(tiling, "Database")
         ? () => add("Database")
         : undefined,
+      references: tiling.tiles
+        .filter((tile) => tile.kind === "Database" && !tile.comparison)
+        .map((tile) => ({
+          tile,
+          reveal: () => {
+            if (maximized && maximized !== tile) focusTile(null);
+          },
+          close: () => close(tile),
+        })),
     },
     view: [
       ...kindNames

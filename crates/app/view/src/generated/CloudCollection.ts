@@ -3,4 +3,4 @@
 /**
  * A collection the account may search.
  */
-export type CloudCollection = { id: string, name: string, };
+export type CloudCollection = { id: string, name: string, description?: string, };
