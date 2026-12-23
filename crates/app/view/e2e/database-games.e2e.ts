@@ -556,11 +556,29 @@ describe("games in a collection", () => {
         );
       }
       const menu = () => app.$('[role="menu"][aria-label="Game actions"]');
-      // Only real input may write to the clipboard.
-      async function act(number: number, action: string) {
+      async function openMenu(number: number, action: string) {
         await nativeClick(app, game(number), "right");
-        await nativeClick(app, menu().$(`button=${action}`));
+        await expect(menu()).toBeFocused();
+        const entry = menu().$(`button=${action}`);
+        await expect(entry).toBeEnabled();
+        return entry;
+      }
+      // Only real input may write to the clipboard.
+      async function act(
+        number: number,
+        action: string,
+        confirmation?: string,
+      ) {
+        const entry = await openMenu(number, action);
+        await app.execute("arguments[0].focus()", entry);
+        await expect(entry).toBeFocused();
+        nativeKey("enter");
         await expect(menu()).not.toExist();
+        if (confirmation) {
+          const status = app.$('main:not([hidden]) span[role="status"]');
+          await expect(status).toHaveText(confirmation);
+          await expect(status).toBeDisplayed();
+        }
       }
       async function expectClipboard(text: string) {
         await app.$("header").$("aria/New board").click();
@@ -568,6 +586,7 @@ describe("games in a collection", () => {
         const main = app.$("main:not([hidden])");
         const field = main.$("aria/PGN text");
         await field.click();
+        await expect(field).toBeFocused();
         nativeKey("paste");
         await app.waitUntil(async () => (await field.getValue()) === text, {
           timeoutMsg: `Expected the clipboard to hold ${text}`,
@@ -588,21 +607,17 @@ describe("games in a collection", () => {
       await click(5, { ctrlKey: true });
       await expectSelected([5, 2]);
 
-      await nativeClick(app, game(2), "right");
-      await expect(menu().$("button=Copy selected games")).toBeEnabled();
+      await openMenu(2, "Copy selected games");
       await expectSelected([5, 2]);
-      await app.keys("Escape");
+      nativeKey("escape");
       await expect(menu()).not.toExist();
 
-      await act(3, "Copy game");
-      await expect(app.$("span=Copied 1 game")).toBeDisplayed();
+      await act(3, "Copy game", "Copied 1 game");
       await expectSelected([5, 2]);
       await expectClipboard(third);
-      await act(2, "Copy selected games");
-      await expect(app.$("span=Copied 2 games")).toBeDisplayed();
+      await act(2, "Copy selected games", "Copied 2 games");
       await expectClipboard(`${fifth}\n${second}`);
-      await act(2, "Copy selected rows");
-      await expect(app.$("span=Copied 2 rows")).toBeDisplayed();
+      await act(2, "Copy selected rows", "Copied 2 rows");
       await expectClipboard(
         "5\tEve\tFinn\t*\t?\t?\n2\tCora\tAda\t0-1\t2025.03.02\tHarbor Open",
       );
