@@ -393,6 +393,17 @@ impl Database {
             .into());
         }
         let offset = (page.get() - 1).saturating_mul(PAGE_SIZE);
+        if let [database] = sources
+            && source.is_none()
+            && san.is_none()
+            && let Some(summary) = database
+                .positions
+                .openings()
+                .and_then(|book| book.entries.get(target))
+            && years(0).is_none()
+        {
+            return database.opening_page(summary, target, offset);
+        }
         let mut moves = HashMap::new();
         let mut rows: Vec<ComparisonGame> = Vec::new();
         let mut total = 0;
@@ -414,18 +425,14 @@ impl Database {
                 years(index),
                 |number, record, found, line| {
                     let next = found.next.map(|played| {
-                        let row = moves.entry(played).or_insert_with(|| ComparisonMove {
+                        count_move(
+                            &mut moves,
                             played,
-                            san: match played {
-                                Move::Legal(legal) => {
-                                    SanPlus::from_move(target.clone(), legal).to_string()
-                                }
-                                Move::Null => "--".to_owned(),
-                            },
-                            cells: vec![None; sources.len()],
-                        });
-                        row.count(index, record.result);
-                        row.san.as_str()
+                            target,
+                            index,
+                            sources.len(),
+                            record.result,
+                        )
                     });
                     if san.is_some() && san != next {
                         return;
@@ -635,6 +642,184 @@ impl Database {
         }
         drop(checkpoints);
         Ok(decoder.next_game()?)
+    }
+}
+
+fn count_move<'a>(
+    moves: &'a mut HashMap<Move, ComparisonMove>,
+    played: Move,
+    target: &Chess,
+    index: usize,
+    sources: usize,
+    result: Outcome,
+) -> &'a str {
+    let row = moves.entry(played).or_insert_with(|| ComparisonMove {
+        played,
+        san: match played {
+            Move::Legal(legal) => SanPlus::from_move(target.clone(), legal).to_string(),
+            Move::Null => "--".to_owned(),
+        },
+        cells: vec![None; sources],
+    });
+    row.count(index, result);
+    row.san.as_str()
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Book {
+    entries: HashMap<Chess, Summary>,
+    retained: usize,
+}
+#[derive(Default, Debug)]
+struct Summary {
+    // (zero-based match rank, zero-based game number), both in file order.
+    checkpoints: Vec<(usize, u64)>,
+    last: Option<u64>,
+    total: usize,
+    moves: HashMap<Move, ComparisonMove>,
+}
+impl Book {
+    pub(super) fn sample(database: &Database) -> Result<Self, OpenError> {
+        let mut book = Self::default();
+        let count = database.game_count();
+        let mut selected = std::collections::HashSet::new();
+        // Sampling chooses which positions to accelerate. The full pass counts
+        // every occurrence, even transpositions and games with a custom start.
+        let n = count.min(1024);
+        for bucket in 0..n {
+            let from = bucket * count / n;
+            let to = (bucket + 1) * count / n;
+            // Vary the sample offset so periodic game order cannot lock onto a single line.
+            let number =
+                from + ((bucket + 17).wrapping_mul(11_400_714_819_323_198_485) >> 32) % (to - from);
+            crate::codec::sample_opening(database, number, |board| {
+                if book.entries.len() < 1024 && !selected.insert(board.clone()) {
+                    book.entries.entry(board.clone()).or_default();
+                }
+            })?;
+        }
+        Ok(book)
+    }
+
+    pub(super) fn record(
+        &mut self,
+        number: u64,
+        position: &Chess,
+        next: Option<Move>,
+        result: Outcome,
+    ) {
+        if crate::positions::home_pawns(position).count_ones() < 12 {
+            return;
+        }
+        let Some(summary) = self.entries.get_mut(position) else {
+            return;
+        };
+        if summary.last == Some(number) {
+            return;
+        }
+        if summary.total.is_multiple_of(PAGE_SIZE)
+            || summary.last.is_none_or(|last| number - last >= 2048)
+        {
+            let marks = &mut summary.checkpoints;
+            if marks.len() == marks.capacity() {
+                let more = marks.capacity().clamp(16, 16384);
+                if self.retained + more > 64 * 1024 * 1024 / size_of::<(usize, u64)>()
+                    || marks.try_reserve_exact(more).is_err()
+                {
+                    self.retained -= marks.capacity();
+                    // A partial summary would silently undercount. Fall back to replay.
+                    self.entries.remove(position);
+                    return;
+                }
+                self.retained += marks.capacity() - marks.len();
+            }
+            marks.push((summary.total, number));
+        }
+        summary.last = Some(number);
+        summary.total += 1;
+        if let Some(played) = next {
+            if summary.moves.len() == 128 && !summary.moves.contains_key(&played) {
+                self.retained -= summary.checkpoints.capacity();
+                self.entries.remove(position);
+                return;
+            }
+            count_move(&mut summary.moves, played, position, 0, 1, result);
+        }
+    }
+}
+
+impl Database {
+    fn opening_page(
+        &self,
+        summary: &Summary,
+        target: &Chess,
+        offset: usize,
+    ) -> Result<PositionComparison, OpenError> {
+        let total = summary.total;
+        let mut moves = summary.moves.values().cloned().collect::<Vec<_>>();
+        moves.sort_unstable_by(|a, b| a.order().cmp(&b.order()));
+        let mut rows = Vec::new();
+        let mut line = Vec::new();
+
+        if offset < total {
+            let mut marks = summary.checkpoints[summary
+                .checkpoints
+                .partition_point(|(rank, _)| *rank < offset)..]
+                .iter()
+                .peekable();
+            let start = marks.next().ok_or(OpenError::Damaged)?.1;
+            let mut next = start - start % POSITION_STRIDE;
+            let mut decoder = self.decoder_at(next)?;
+            let mut number = start;
+
+            while number < self.game_count() {
+                if marks
+                    .peek()
+                    .is_some_and(|(rank, _)| *rank == offset + rows.len())
+                {
+                    number = marks.next().ok_or(OpenError::Damaged)?.1;
+                }
+                if number - next >= POSITION_STRIDE {
+                    next = number - number % POSITION_STRIDE;
+                    decoder = self.decoder_at(next)?;
+                }
+                for _ in next..number {
+                    decoder.skip_position()?;
+                }
+
+                let record = decoder
+                    .next_position(target, &mut line, None, true, None)?
+                    .ok_or(OpenError::Damaged)?;
+                next = number + 1;
+                if let Some(found) = record.found {
+                    let san = found
+                        .next
+                        .map(|played| {
+                            summary
+                                .moves
+                                .get(&played)
+                                .map(|row| row.san.clone())
+                                .ok_or(OpenError::Damaged)
+                        })
+                        .transpose()?;
+                    rows.push(ComparisonGame {
+                        row: PgnGameRow::from_tags(number + 1, &record.tags, record.result),
+                        origins: vec![(0, number + 1)],
+                        ply: found.ply,
+                        san,
+                    });
+                    if rows.len() == PAGE_SIZE.min(total - offset) {
+                        break;
+                    }
+                }
+                number += 1;
+            }
+        }
+
+        if rows.len() != total.saturating_sub(offset).min(PAGE_SIZE) {
+            return Err(OpenError::Damaged);
+        }
+        Ok(PositionComparison { moves, rows, total })
     }
 }
 

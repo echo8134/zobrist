@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { FaceIdentity, type Game } from "../../component";
+import {
+  type DatabaseControls,
+  FaceIdentity,
+  type Game,
+} from "../../component";
 import type { GameLine } from "../../controls/GameRows";
 import type { MenuEntries } from "../../controls/Menu";
 import type { ExplorerAnswer } from "../../generated/ExplorerAnswer";
@@ -11,7 +15,9 @@ import { explore, positionSearch } from "./positionSearch";
 
 const ask = vi.hoisted(() => vi.fn());
 const toolbar = vi.hoisted(() =>
-  vi.fn<(_: { entries: MenuEntries }) => null>(() => null),
+  vi.fn<(_: { optionsLabel: string; entries: MenuEntries }) => null>(
+    () => null,
+  ),
 );
 const gameLine = vi.hoisted(() => vi.fn<typeof GameLine>());
 vi.mock("../../ipc", () => ({ ask, errorText: String }));
@@ -69,6 +75,36 @@ function render(face: object, answer: ExplorerAnswer | undefined) {
   );
 }
 
+/** Draws the database tools of one board and returns the actions of one of their menus. */
+function actions(
+  menu: "Database options" | "Cloud options",
+  controls: Pick<DatabaseControls, "addReference" | "references">,
+) {
+  toolbar.mockClear();
+  renderToStaticMarkup(
+    <DatabaseTools
+      comparisonTarget={undefined}
+      showComparison={undefined}
+      closeComparison={undefined}
+      {...controls}
+    />,
+  );
+  const drawn = toolbar.mock.calls.find(
+    ([{ optionsLabel }]) => optionsLabel === menu,
+  );
+  return (drawn?.[0].entries ?? []).flatMap((entry) =>
+    "run" in entry ? [entry] : [],
+  );
+}
+
+function lichess(controls: Parameters<typeof actions>[1], source: string) {
+  const action = actions("Cloud options", controls).find(
+    ({ name }) => name === `Lichess ${source}`,
+  );
+  if (!action) throw new Error(source);
+  return action;
+}
+
 test("both Lichess references open without a local collection and stay independent", () => {
   const masters = {};
   const online = {};
@@ -76,20 +112,11 @@ test("both Lichess references open without a local collection and stay independe
     .fn()
     .mockReturnValueOnce(masters)
     .mockReturnValueOnce(online);
-  renderToStaticMarkup(
-    <DatabaseTools
-      comparisonTarget={undefined}
-      showComparison={undefined}
-      closeComparison={undefined}
-      addReference={addReference}
-    />,
-  );
-  const entries = toolbar.mock.calls[0]?.[0].entries ?? [];
-  for (const name of ["Lichess Masters", "Lichess Online"]) {
-    const action = entries.find(
-      (entry) => "name" in entry && entry.name === name,
-    );
-    if (!action || !("run" in action)) throw new Error(name);
+  expect(
+    actions("Database options", { addReference }).map(({ name }) => name),
+  ).toEqual(["Choose comparison sources…", "Add a collection in Files"]);
+  for (const source of ["Masters", "Online"]) {
+    const action = lichess({ addReference }, source);
     expect(action.disabled).toBe(false);
     action.run();
   }
@@ -121,6 +148,36 @@ test("both Lichess references open without a local collection and stay independe
       moves: [],
     }),
   ).toContain("No games match this position.");
+});
+
+test("repeating a Lichess action reveals its open pane and keeps the filters", () => {
+  const pane = () => ({ tile: {}, reveal: vi.fn(), close: vi.fn() });
+  const [local, masters, compared] = [pane(), pane(), pane()];
+  const view = positionSearch(masters.tile);
+  view.setExplorer("Masters");
+  view.filterYears({ since: 1998 }, ["lichess:Masters"]);
+  // A pane that became a comparison no longer shows the source on its own.
+  positionSearch(compared.tile).setExplorer("Online");
+  positionSearch(compared.tile).compare(["lichess:Online"]);
+  const references = [local, compared, masters];
+
+  const addReference = vi.fn(() => ({}));
+  lichess({ addReference, references }, "Masters").run();
+  expect(masters.reveal).toHaveBeenCalledOnce();
+  expect(addReference).not.toHaveBeenCalled();
+  expect(view.explorer()).toBe("Masters");
+  expect(view.years("lichess:Masters")).toEqual({ since: 1998 });
+
+  // A full page still leads to the open pane but has no room for the other source.
+  const full = { addReference: undefined, references };
+  expect(lichess(full, "Masters").disabled).toBe(false);
+  expect(lichess(full, "Online").disabled).toBe(true);
+
+  lichess({ addReference, references }, "Online").run();
+  expect(addReference).toHaveBeenCalledOnce();
+  for (const { reveal } of [local, compared])
+    expect(reveal).not.toHaveBeenCalled();
+  expect(positionSearch(compared.tile).comparing()).toEqual(["lichess:Online"]);
 });
 
 test("Moves shows a few sample games from the same answer and opens one by its id", () => {

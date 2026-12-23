@@ -224,7 +224,10 @@ test("refusals have fixed messages and cloud keys stay apart from other sources"
 
 /** Draws the database tools of one board and returns its Cloud button. */
 async function drawTools(
-  controls: Pick<DatabaseControls, "addReference" | "references">,
+  controls: Pick<
+    DatabaseControls,
+    "addReference" | "references" | "openEngineOptions"
+  >,
   board: object = {},
 ) {
   const { BoardIdentity } = await import("../../component");
@@ -294,8 +297,6 @@ test("the toolbar adds a cloud tile without contacting anything", async () => {
   );
   expect(names).toEqual([
     "Choose comparison sources…",
-    "Lichess Masters",
-    "Lichess Online",
     "Add a collection in Files",
   ]);
   expect(button.active).toBe(false);
@@ -443,6 +444,8 @@ test("the arrow lists the grants in server order, sends nothing, and a pick sear
       disabled: true,
       run: expect.any(Function),
     },
+    { name: "Lichess Masters", disabled: false, run: expect.any(Function) },
+    { name: "Lichess Online", disabled: false, run: expect.any(Function) },
   ]);
   await answer("ConnectCloud", granted);
 
@@ -459,11 +462,15 @@ test("the arrow lists the grants in server order, sends nothing, and a pick sear
     ["Beta Games", false, false],
     ["Zobrist Complete", true, false],
     ["Gamma Games (Planned)", false, true],
+    ["Lichess Masters", undefined, false],
+    ["Lichess Online", undefined, false],
   ]);
   expect(addReference).not.toHaveBeenCalled();
   expect(ask.mock.calls).toEqual([[{ type: "ConnectCloud" }]]);
   const full = await drawTools({ addReference: undefined }, board);
   expect(listed(full).map(({ disabled }) => disabled)).toEqual([
+    true,
+    true,
     true,
     true,
     true,
@@ -493,7 +500,94 @@ test("the arrow lists the grants in server order, sends nothing, and a pick sear
     true,
     false,
     false,
+    undefined,
+    undefined,
   ]);
+});
+
+/** The rows of the Cloud menu in order, with `---` for a separator and brackets around a disabled one. */
+function rows({ split }: CloudTools) {
+  return (split?.entries ?? []).map((entry) =>
+    "separator" in entry
+      ? "---"
+      : "disabled" in entry && entry.disabled
+        ? `[${entry.name}]`
+        : entry.name,
+  );
+}
+
+test("the Cloud menu groups Lichess and the engine options below the grants and never retargets Cloud", async () => {
+  const search = await connectedSearch(granted);
+  const board = {};
+  const [lichess, cloud] = [{}, {}];
+  const addReference = vi
+    .fn()
+    .mockReturnValueOnce(lichess)
+    .mockReturnValueOnce(cloud);
+  const openEngineOptions = vi.fn();
+  const tools = await drawTools({ addReference, openEngineOptions }, board);
+  expect(rows(tools)).toEqual([
+    "Beta Games",
+    "Zobrist Complete",
+    "[Gamma Games (Planned)]",
+    "---",
+    "Lichess Masters",
+    "Lichess Online",
+    "---",
+    "Engine options…",
+  ]);
+  pick(tools, "Engine options…");
+  expect(openEngineOptions).toHaveBeenCalledOnce();
+  expect(addReference).not.toHaveBeenCalled();
+
+  pick(tools, "Lichess Online");
+  expect(search.positionSearch(lichess).explorer()).toBe("Online");
+  const panel = { tile: lichess, reveal: vi.fn(), close: vi.fn() };
+  const after = await drawTools({ addReference, references: [panel] }, board);
+  expect(after.active).toBe(false);
+  expect(after.split?.title).toBe("Search this position in Zobrist Complete");
+  await wait(1000);
+  expect(ask.mock.calls).toEqual([[{ type: "ConnectCloud" }]]);
+
+  after.onClick();
+  await showPane(cloud, board);
+  await wait(350);
+  await answer("SearchCloudPosition", found);
+  await wait(1000);
+  expect(
+    asked("SearchCloudPosition").map(({ collection }) => collection),
+  ).toEqual(["archive"]);
+  expect(search.positionSearch(lichess).explorer()).toBe("Online");
+});
+
+test("refused Cloud access and a full page leave the other choices of the Cloud menu", async () => {
+  await connectedSearch({ type: "Refused", refusal: "Unavailable" });
+  const openEngineOptions = vi.fn();
+  expect(
+    rows(await drawTools({ addReference: vi.fn(), openEngineOptions })),
+  ).toEqual([
+    "[Zobrist Cloud is not set up on this device.]",
+    "---",
+    "Lichess Masters",
+    "Lichess Online",
+    "---",
+    "Engine options…",
+  ]);
+  const full = await drawTools({ addReference: undefined, openEngineOptions });
+  expect(full.disabled).toBe(true);
+  expect(rows(full).slice(2)).toEqual([
+    "[Lichess Masters]",
+    "[Lichess Online]",
+    "---",
+    "Engine options…",
+  ]);
+  // A board without engine controls has no options to open.
+  expect(rows(await drawTools({ addReference: vi.fn() })).slice(1)).toEqual([
+    "---",
+    "Lichess Masters",
+    "Lichess Online",
+  ]);
+  expect(ask.mock.calls).toEqual([[{ type: "ConnectCloud" }]]);
 });
 
 test("a choice is reused only on its board, and its revocation asks again instead of moving on", async () => {
@@ -531,6 +625,8 @@ test("a choice is reused only on its board, and its revocation asks again instea
   expect(listed(asking).map(({ name, checked }) => [name, checked])).toEqual([
     ["Zobrist Complete", false],
     ["Gamma Games (Planned)", false],
+    ["Lichess Masters", undefined],
+    ["Lichess Online", undefined],
   ]);
   asking.onClick();
   expect(search.positionSearch(later).cloud()).toEqual({
@@ -603,7 +699,12 @@ test("the button takes the only playable collection and asks when there are seve
   expect(several.split?.title).toBe(
     "Choose a Zobrist Cloud collection to search",
   );
-  expect(listed(several).map(({ checked }) => checked)).toEqual([false, false]);
+  expect(listed(several).map(({ checked }) => checked)).toEqual([
+    false,
+    false,
+    undefined,
+    undefined,
+  ]);
 
   for (const [collections, title] of [
     [

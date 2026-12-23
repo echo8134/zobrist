@@ -376,11 +376,41 @@ describe("the window", () => {
     });
   }
 
-  it("shows Coming soon on Assistant and returns to it from User", async () => {
-    const comingSoon = () => browser.$("main:not([hidden])").$("p=Coming soon");
+  const feedback = (control: string) =>
+    browser.$("main:not([hidden])").$(control);
+  const feedbackMessage = () => feedback("textarea:not([readonly])");
+  const feedbackPreview = () => feedback("textarea[readonly]");
+  const feedbackDetails = () => feedback('input[type="checkbox"]');
+  const copyFeedback = () => feedback("button=Copy feedback");
+  const feedbackStatus = () => feedback('[role="status"]');
+  const feedbackAlert = () => feedback('[role="alert"]');
+  const versionDetails = `\n\nTechnical details\nApp: Zobrist desktop\nVersion: ${version}`;
+
+  // WebKit lets a page write to the clipboard only after a real key or click.
+  async function pressCopyFeedback() {
+    await expect(copyFeedback()).toBeEnabled();
+    await browser.execute(
+      "arguments[0].focus()",
+      await copyFeedback().getElement(),
+    );
+    await expect(copyFeedback()).toBeFocused();
+    nativeKey("enter");
+  }
+
+  async function pasteOverFeedback() {
+    await browser.execute(
+      "arguments[0].focus(); arguments[0].select()",
+      await feedbackMessage().getElement(),
+    );
+    await expect(feedbackMessage()).toBeFocused();
+    nativeKey("paste");
+  }
+
+  it("previews feedback on Assistant with and without technical details and returns to it from User", async () => {
     await entry("Assistant").click();
     await expect(heading()).toHaveText("Assistant");
-    await expect(comingSoon()).toBeDisplayed();
+    await expect(feedback("h2")).toHaveText("Beta feedback");
+    await expect(feedback("p=Coming soon")).not.toExist();
     await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
     await expect(pageTab()).toHaveText("Assistant");
     await expect(pageTab()).toHaveAttribute("aria-selected", "true");
@@ -388,19 +418,109 @@ describe("the window", () => {
     await expect(entry("Assistant").$("svg.lucide-bot")).toBeDisplayed();
     await expect(entry("User").$("svg.lucide-bot")).not.toExist();
 
+    await expect(feedbackMessage()).toHaveValue("");
+    await expect(feedbackPreview()).toHaveValue("");
+    await expect(feedbackDetails()).not.toBeSelected();
+    await expect(copyFeedback()).toBeDisabled();
+    await feedbackMessage().setValue("Example message.");
+    await expect(feedbackPreview()).toHaveValue("Example message.");
+    await expect(copyFeedback()).toBeEnabled();
+    await feedbackDetails().click();
+    await expect(feedbackDetails()).toBeSelected();
+    await expect(feedbackPreview()).toHaveValue(
+      `Example message.${versionDetails}`,
+    );
+    expect(await screenshot("assistant")).toEqual({ width: 1280, height: 800 });
+    await feedbackDetails().click();
+    await expect(feedbackDetails()).not.toBeSelected();
+    await expect(feedbackPreview()).toHaveValue("Example message.");
+    expect(
+      await browser.execute(`
+        const page = document.querySelector("main:not([hidden])");
+        page.style.width = "320px";
+        const overflow = page.scrollWidth - page.clientWidth;
+        page.style.width = "";
+        return overflow;
+      `),
+    ).toBe(0);
+
     await entry("User").click();
     await expect(heading()).toHaveText("User");
     await expect(pageTab()).toHaveAttribute("aria-label", "User");
     expect(await currentEntries()).toEqual(["User"]);
-    await expect(comingSoon()).not.toExist();
+    await expect(copyFeedback()).not.toExist();
 
     await entry("Assistant").click();
     await expect(heading()).toHaveText("Assistant");
-    await expect(comingSoon()).toBeDisplayed();
+    await expect(feedbackMessage()).toHaveValue("Example message.");
     await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
     await expect(pageTab()).toHaveText("Assistant");
     expect(await currentEntries()).toEqual(["Assistant"]);
     await expect(browser.$$('header [role="tab"]')).toBeElementsArrayOfSize(1);
+  });
+
+  it("copies the exact feedback preview and leaves it selected when the clipboard refuses", async () => {
+    await entry("Assistant").click();
+    await expect(heading()).toHaveText("Assistant");
+    await feedbackMessage().setValue("First example.");
+    await feedbackDetails().click();
+    const report = `First example.${versionDetails}`;
+    await expect(feedbackPreview()).toHaveValue(report);
+    await pressCopyFeedback();
+    await expect(feedbackStatus()).toHaveText(
+      "Copied to your clipboard. Paste it where you want to share it.",
+    );
+    await expect(feedbackAlert()).not.toExist();
+
+    await pasteOverFeedback();
+    await expect(feedbackMessage()).toHaveValue(report);
+    await expect(feedbackStatus()).toHaveText("");
+    await feedbackDetails().click();
+    await expect(feedbackDetails()).not.toBeSelected();
+    await expect(feedbackPreview()).toHaveValue(report);
+
+    await feedbackMessage().setValue("Second example.");
+    await expect(feedbackPreview()).toHaveValue("Second example.");
+    await browser.execute(`
+      Object.defineProperty(navigator.clipboard, "write", {
+        configurable: true,
+        value: () => Promise.reject(new DOMException("Denied", "NotAllowedError")),
+      });
+    `);
+    try {
+      await pressCopyFeedback();
+      await expect(feedbackAlert()).toHaveText(
+        "Could not copy your feedback to the clipboard. The preview is selected. Copy it with your usual keyboard shortcut.",
+      );
+      await expect(feedbackStatus()).toHaveText("");
+      await expect(feedbackPreview()).toBeFocused();
+      expect(
+        await browser.execute(
+          `
+          const preview = arguments[0];
+          preview.addEventListener("copy", () => { preview.dataset.copied = "true"; }, { once: true });
+          return preview.value.slice(preview.selectionStart, preview.selectionEnd);
+        `,
+          await feedbackPreview().getElement(),
+        ),
+      ).toBe("Second example.");
+      nativeKey("copy-selection");
+      await expect(feedbackPreview()).toHaveAttribute("data-copied", "true");
+    } finally {
+      await browser.execute(`
+        delete navigator.clipboard.write;
+        delete document.querySelector("main:not([hidden]) textarea[readonly]")?.dataset.copied;
+      `);
+    }
+
+    await feedbackMessage().setValue("Replace this.");
+    await expect(feedbackAlert()).not.toExist();
+    await pasteOverFeedback();
+    await expect(feedbackMessage()).toHaveValue("Second example.");
+
+    await feedbackMessage().setValue(" ");
+    await expect(feedbackPreview()).toHaveValue("");
+    await expect(copyFeedback()).toBeDisabled();
   });
 
   it("offers a Lichess connection and a Chess.com username while Zobrist sign-in is unavailable", async () => {
@@ -564,9 +684,19 @@ describe("the window", () => {
     nativeKey("enter");
 
     await expect(heading()).toHaveText("Assistant");
-    await expect(
-      browser.$("main:not([hidden])").$("p=Coming soon"),
-    ).toBeDisplayed();
+    await expect(feedbackMessage()).toBeDisplayed();
+    await expect(copyFeedback()).toBeDisabled();
+    await browser.execute(
+      "arguments[0].focus()",
+      await feedbackMessage().getElement(),
+    );
+    await expect(feedbackMessage()).toBeFocused();
+    nativeKey("tab");
+    await expect(feedbackDetails()).toBeFocused();
+    nativeKey("tab");
+    await expect(feedbackPreview()).toBeFocused();
+    nativeKey("shift-tab");
+    await expect(feedbackDetails()).toBeFocused();
     await expect(pageTab()).toHaveAttribute("aria-label", "Assistant");
     await expect(pageTab()).toHaveText("Assistant");
     expect(await currentEntries()).toEqual(["Assistant"]);

@@ -163,7 +163,47 @@ fn write_move(output: &mut impl Write, played: Move) -> io::Result<()> {
 #[derive(Debug)]
 pub(super) struct Dictionary {
     names: Vec<Box<str>>,
-    values: Vec<Box<str>>,
+    values: Values,
+}
+
+#[derive(Debug)]
+enum Values {
+    Loaded(Vec<Box<str>>),
+    // A prepared reader shares just the ends of the validated UTF-8 strings.
+    Offsets(Vec<u32>),
+}
+
+impl Dictionary {
+    pub(super) fn for_search(database: &Database) -> io::Result<Self> {
+        const MAX_VALUES: usize = 32 * 1024 * 1024;
+        let length = database.parts[4].length;
+        if database.parts[3].length > 1024 * 1024 || length > u64::from(u32::MAX) {
+            return Err(crate::positions::too_large());
+        }
+        let mut part = database.reader(4, 0)?;
+        let mut ends = Vec::new();
+        let limit = MAX_VALUES.min(usize::try_from(length / 8).map_err(|_| damaged())?);
+        ends.try_reserve_exact(limit).map_err(io::Error::other)?;
+        let mut offset = 0;
+        while !part.fill_buf()?.is_empty() {
+            if ends.len() == limit {
+                return Err(crate::positions::too_large());
+            }
+            let size = u64::from_le_bytes(read_bytes(&mut part)?);
+            if size > 1024 * 1024 {
+                return Err(crate::positions::too_large());
+            }
+            let mut bytes = vec![0; usize::try_from(size).map_err(|_| damaged())?];
+            part.read_exact(&mut bytes)?;
+            std::str::from_utf8(&bytes).map_err(|_| damaged())?;
+            offset += size + 8;
+            ends.push(u32::try_from(offset).map_err(|_| damaged())?);
+        }
+        Ok(Self {
+            names: read_dictionary(database.reader(3, 0)?)?,
+            values: Values::Offsets(ends),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -183,7 +223,8 @@ pub(super) struct Decoder<'file> {
     tags: Reader<'file>,
     annotations: Reader<'file>,
     dictionary: &'file Dictionary,
-    pending_tags: Vec<(&'file str, &'file str)>,
+    pending_tags: Vec<(&'file str, usize)>,
+    database: &'file Database,
     saw_annotations: bool,
     remaining: u64,
     move_index: u64,
@@ -213,7 +254,7 @@ impl<'file> Decoder<'file> {
         } else {
             let loaded = Dictionary {
                 names: read_dictionary(database.reader(3, 0)?)?,
-                values: read_dictionary(database.reader(4, 0)?)?,
+                values: Values::Loaded(read_dictionary(database.reader(4, 0)?)?),
             };
             dictionary.get_or_init(|| loaded)
         };
@@ -229,6 +270,7 @@ impl<'file> Decoder<'file> {
             annotations: database.reader(6, location.annotations)?,
             dictionary,
             pending_tags: Vec::new(),
+            database,
             saw_annotations: false,
             remaining,
             move_index: location.move_index,
@@ -315,50 +357,80 @@ impl<'file> Decoder<'file> {
         Ok(())
     }
 
-    fn read_tag(&mut self) -> io::Result<(&'file str, &'file str)> {
+    fn read_tag(&mut self) -> io::Result<(&'file str, usize)> {
         let name = read_reference(&mut self.tags, &self.dictionary.names)?;
-        let value = read_reference(&mut self.tags, &self.dictionary.values)?;
-        Ok((name, value))
+        let index = usize::try_from(u64::from_le_bytes(read_bytes(&mut self.tags)?))
+            .map_err(|_| damaged())?;
+        let count = match &self.dictionary.values {
+            Values::Loaded(values) => values.len(),
+            Values::Offsets(ends) => ends.len(),
+        };
+        if index >= count {
+            return Err(damaged());
+        }
+        Ok((name, index))
+    }
+
+    fn value(&self, index: usize) -> io::Result<std::borrow::Cow<'_, str>> {
+        match &self.dictionary.values {
+            Values::Loaded(values) => Ok(std::borrow::Cow::Borrowed(&values[index])),
+            Values::Offsets(ends) => {
+                let start = index.checked_sub(1).map_or(0, |previous| ends[previous]) + 8;
+                let len = usize::try_from(ends[index] - start).map_err(|_| damaged())?;
+                let mut bytes = vec![0; len];
+                // Bypass read-ahead for one dictionary entry at an unrelated offset.
+                self.database
+                    .part_reader(4, u64::from(start))?
+                    .read_exact(&mut bytes)?;
+                String::from_utf8(bytes)
+                    .map(std::borrow::Cow::Owned)
+                    .map_err(|_| damaged())
+            }
+        }
     }
 
     fn collect_tags(
         &mut self,
-        mut tags: Option<&mut Vec<Tag>>,
+        tags: Option<&mut Vec<Tag>>,
         years: Option<&RangeInclusive<u16>>,
     ) -> io::Result<bool> {
-        let owned = |(name, value): (&str, &str)| Tag {
-            name: name.to_owned(),
-            value: value.to_owned(),
-        };
         let count = u64::from_le_bytes(read_bytes(&mut self.tags)?);
+        let mut tags = tags;
         let Some(years) = years else {
             for _ in 0..count {
-                let tag = self.read_tag()?;
+                let (name, index) = self.read_tag()?;
                 if let Some(output) = &mut tags {
-                    output.push(owned(tag));
+                    output.push(Tag {
+                        name: name.to_owned(),
+                        value: self.value(index)?.into_owned(),
+                    });
                 }
             }
             return Ok(true);
         };
-
-        // Date can appear last. Borrow dictionary entries until the year is known,
-        // validating every reference even when the game cannot match.
         self.pending_tags.clear();
+        // Date can appear last. Validate every reference but defer reading values.
         let mut in_range = None;
         for _ in 0..count {
-            let (name, value) = self.read_tag()?;
+            let (name, index) = self.read_tag()?;
             if in_range.is_none() && name == "Date" {
-                in_range = Some(pgn_year(value).is_some_and(|year| years.contains(&year)));
+                in_range =
+                    Some(pgn_year(&self.value(index)?).is_some_and(|year| years.contains(&year)));
             }
             if tags.is_some() && in_range != Some(false) {
-                self.pending_tags.push((name, value));
+                self.pending_tags.push((name, index));
             }
         }
         if in_range != Some(true) {
             return Ok(false);
         }
         if let Some(output) = tags {
-            output.extend(self.pending_tags.iter().copied().map(owned));
+            for &(name, index) in &self.pending_tags {
+                output.push(Tag {
+                    name: name.to_owned(),
+                    value: self.value(index)?.into_owned(),
+                });
+            }
         }
         Ok(true)
     }
@@ -442,11 +514,16 @@ impl<'file> Decoder<'file> {
         }
         let mut position = record.start.clone();
         let mut moves = line.as_slice();
+        let required = crate::positions::home_pawns(target);
         for ply in 0..line.len() / 2 {
+            // Only a previously validated line may stop when a required pawn has left.
+            if collect.is_none() && required & !crate::positions::home_pawns(&position) != 0 {
+                break;
+            }
             let legal = read_main_move(&mut moves, &position)?;
             let played = legal.map_or(Move::Null, Move::Legal);
             if let Some(signature) = &mut collect {
-                signature.add(&position, Some(played));
+                signature.add(&position, Some(played), result);
             }
             if record.found.is_none() && position == *target {
                 record.found = Some(Occurrence {
@@ -460,7 +537,7 @@ impl<'file> Decoder<'file> {
             advance(&mut position, legal)?;
         }
         if let Some(signature) = &mut collect {
-            signature.add(&position, None);
+            signature.add(&position, None, result);
         }
         if record.found.is_none() && position == *target {
             record.found = Some(Occurrence {
@@ -600,6 +677,76 @@ fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()>
         .map_err(|_| damaged())
 }
 
+// Standard starts need only a fixed-size game header and the compact move stream.
+// Setup games need the decoder's separate start-position cursor.
+fn standard_moves(database: &Database, number: u64) -> io::Result<Option<(PartReader<'_>, u64)>> {
+    let mut entry = database.part_reader(0, number * GAME_WIDTH)?;
+    let header = read_bytes::<18>(&mut entry)?;
+    let mut fields = header.as_slice();
+    let offset = u64::from_le_bytes(read_bytes(&mut fields)?);
+    let length = u64::from_le_bytes(read_bytes(&mut fields)?);
+    let [_, flags] = read_bytes(&mut fields)?;
+    if flags & 1 != 0 {
+        return Ok(None);
+    }
+    let moves = database.part_reader(1, offset.checked_mul(2).ok_or_else(damaged)?)?;
+    Ok(Some((moves, length)))
+}
+
+// Only run after full validation. Most filter candidates miss. Avoid seeking into
+// the much larger tag stream and decoding intervening games until a line matches.
+pub(super) fn possible_match(
+    database: &Database,
+    number: u64,
+    target: &Chess,
+    line: &mut Vec<u8>,
+) -> io::Result<bool> {
+    let Some((mut moves, length)) = standard_moves(database, number)? else {
+        return Ok(true);
+    };
+    let bytes =
+        usize::try_from(length.checked_mul(2).ok_or_else(damaged)?).map_err(|_| damaged())?;
+    line.resize(bytes, 0);
+    moves.read_exact(line)?;
+    let mut board = Chess::new();
+    let required = crate::positions::home_pawns(target);
+    let mut moves = line.as_slice();
+    while board != *target {
+        if moves.is_empty() || required & !crate::positions::home_pawns(&board) != 0 {
+            return Ok(false);
+        }
+        let played = read_main_move(&mut moves, &board)?;
+        advance(&mut board, played)?;
+    }
+    Ok(true)
+}
+
+pub(super) fn sample_opening(
+    database: &Database,
+    number: u64,
+    mut visit: impl FnMut(&Chess),
+) -> io::Result<()> {
+    let Some((moves, length)) = standard_moves(database, number)? else {
+        return Ok(());
+    };
+    let mut moves = BufReader::new(moves);
+    let mut board = Chess::new();
+    for ply in 0..12 {
+        if crate::positions::home_pawns(&board).count_ones() < 12 {
+            break;
+        }
+        visit(&board);
+        if ply == length {
+            break;
+        }
+        let Some(played) = read_main_move(&mut moves, &board)? else {
+            break;
+        };
+        board.play_unchecked(played);
+    }
+    Ok(())
+}
+
 fn read_main_move(input: &mut impl Read, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
     let coordinates = read_coordinates(input)?;
     if coordinates == UciMove::Null {
@@ -682,6 +829,24 @@ mod tests {
     use shakmaty::Chess;
 
     use crate::Database;
+
+    #[test]
+    fn prepared_miss_reads_only_the_header_and_main_line() {
+        use std::sync::atomic::Ordering;
+        use zobrist_core::game::GameBuilder;
+        let database =
+            Database::open_for_position_search(Path::new("tests/fixtures/clean.zobrist")).unwrap();
+        let mut target = GameBuilder::new(Vec::new(), Chess::new());
+        target.play("f3".parse().unwrap()).unwrap();
+        let mut line = Vec::new();
+        let before = database.indexes.bytes_read.load(Ordering::Relaxed);
+        assert!(!super::possible_match(&database, 0, target.position(), &mut line).unwrap());
+        assert_eq!(
+            database.indexes.bytes_read.load(Ordering::Relaxed) - before,
+            super::GAME_WIDTH + 7 * 2
+        );
+        assert!(super::possible_match(&database, 1, target.position(), &mut line).unwrap());
+    }
 
     #[test]
     fn a_rejected_year_leaves_the_row_unallocated_for_the_next_match() {

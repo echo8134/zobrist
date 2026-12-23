@@ -10,7 +10,7 @@ import { expectMove, play, showBoardTile } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
-import { listed, tile } from "./tiles";
+import { listed, tile, title } from "./tiles";
 
 const code = "synthetic-preview-code-0123456789abcdef";
 const start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -32,6 +32,8 @@ const cloudOptions = (app: WebdriverIO.Browser) =>
   app.$('main[data-game]:not([hidden]) button[aria-label="Cloud options"]');
 const cloudMenu = (app: WebdriverIO.Browser) =>
   app.$('[role="menu"][aria-label="Cloud options"]');
+const engineMenu = (app: WebdriverIO.Browser) =>
+  app.$('main:not([hidden]) [role="menu"][aria-label="Engine options"]');
 
 const accountCollections = [
   { id: "alpha", name: "Alpha Games", description: "Synthetic" },
@@ -225,8 +227,11 @@ describe("the Cloud panel of a board", () => {
         )
         .click();
       const options = app.$('[role="menu"][aria-label="Database options"]');
-      await expect(options.$("button=Lichess Masters")).toBeDisplayed();
-      await expect(options.$("button=Lichess Online")).toBeDisplayed();
+      await expect(
+        options.$("button=Choose comparison sources…"),
+      ).toBeDisplayed();
+      await expect(options.$("button=Lichess Masters")).not.toExist();
+      await expect(options.$("button=Lichess Online")).not.toExist();
       await expect(options.$("button=Zobrist Cloud")).not.toExist();
       await app.keys("Escape");
 
@@ -238,6 +243,11 @@ describe("the Cloud panel of a board", () => {
         "Beta Games",
         "Zobrist Complete",
         "Gamma Games (Planned)",
+        "---",
+        "Lichess Masters",
+        "Lichess Online",
+        "---",
+        "Engine options…",
       ]);
       await expect(
         cloudMenu(app).$("button=Gamma Games (Planned)"),
@@ -499,6 +509,93 @@ describe("the Cloud panel of a board", () => {
         panel(app).$('button[aria-label="Play Nf3"]'),
       ).toBeDisplayed();
       await cloud.expectPositions(app, [...revoked, `archive ${afterE5}`]);
+    });
+  });
+
+  it("opens the engine options of the board from the Cloud menu with the pointer", async function () {
+    this.timeout(60000);
+    const cloud = syntheticCloud();
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await app.setWindowSize(1280, 800);
+      await app.$("header").$("aria/New board").click();
+      await nativeClick(app, cloudOptions(app));
+      await nativeClick(app, cloudMenu(app).$("button=Engine options…"));
+      await expect(engineMenu(app).$("button=Lichess Engine")).toBeEnabled();
+      await expect(engineMenu(app).$("button=Add engine…")).toBeEnabled();
+      await expect(cloudMenu(app)).not.toExist();
+      nativeKey("escape");
+      await expect(engineMenu(app)).not.toExist();
+      await expect(title("Engine options", app)).toBeFocused();
+      await expect(tile("Engine", app)).not.toExist();
+      await expect(panel(app)).not.toExist();
+
+      await nativeClick(app, title("Engine options", app));
+      await expect(engineMenu(app)).toBeDisplayed();
+      await cloud.expectPositions(app, []);
+    });
+  });
+
+  it("opens the engine options with the keyboard and leaves the analysis alone", async function () {
+    this.timeout(60000);
+    const cloud = syntheticCloud();
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await app.setWindowSize(1280, 800);
+      await app.$("header").$("aria/New board").click();
+      await showBoardTile("Engine", app);
+      const analysis = tile("Engine", app).$(
+        'section[aria-label="Engine analysis"]',
+      );
+      await app.execute(
+        'arguments[0].dataset.kept = "yes"',
+        await analysis.getElement(),
+      );
+      await cloudOptions(app).click();
+      await expect(cloudMenu(app).$("button=Alpha Games")).toBeEnabled();
+      await app.keys("ArrowUp");
+      await expect(cloudMenu(app).$("button=Engine options…")).toBeFocused();
+      nativeKey("enter");
+      await expect(engineMenu(app)).toBeDisplayed();
+      await expect(cloudMenu(app)).not.toExist();
+      nativeKey("down");
+      await expect(engineMenu(app).$("button=Lichess Engine")).toBeFocused();
+      nativeKey("escape");
+      await expect(engineMenu(app)).not.toExist();
+      await expect(title("Engine options", app)).toBeFocused();
+      await expect(analysis).toHaveAttribute("data-kept", "yes");
+      await expect(
+        app.$(
+          'main:not([hidden]) button[aria-label="Start engine analysis"][aria-pressed="false"]',
+        ),
+      ).toExist();
+      await cloud.expectPositions(app, []);
+    });
+  });
+
+  it("keeps the Cloud destination after a Lichess choice and searches it once", async function () {
+    this.timeout(60000);
+    const cloud = syntheticCloud();
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await app.setWindowSize(1280, 800);
+      await app.$("header").$("aria/New board").click();
+      await cloudOptions(app).click();
+      await expect(cloudMenu(app).$("button=Alpha Games")).toBeEnabled();
+      await nativeClick(app, cloudMenu(app).$("button=Lichess Masters"));
+      // This profile has no Lichess account, so the pane asks for one and sends nothing.
+      const lichess = app.$(
+        'main:not([hidden]) section[aria-label="Lichess Masters"]',
+      );
+      await expect(lichess).toHaveText(/Connect Lichess in User/);
+      await expect(cloudButton(app)).toHaveAttribute(
+        "title",
+        "Search this position in Zobrist Complete",
+      );
+      await cloud.expectPositions(app, []);
+      await nativeClick(app, cloudButton(app));
+      await expect(
+        panel(app).$('button[aria-label="Play Nf3"]'),
+      ).toBeDisplayed();
+      await expect(lichess).toBeDisplayed();
+      await cloud.expectPositions(app, [`archive ${start}`]);
     });
   });
 
