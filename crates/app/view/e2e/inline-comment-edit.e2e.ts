@@ -1,6 +1,6 @@
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool, expectBoard, expectMove, rightClick } from "./board";
-import { nativeClick } from "./native-pointer";
+import { nativeClick, nativePointer } from "./native-pointer";
 import { tile } from "./tiles";
 
 describe("editing a note directly in the notation", () => {
@@ -170,6 +170,8 @@ describe("editing a note directly in the notation", () => {
       .setValue(
         "{Chapter one} {[%csl Ge4]} {Plan} 1. e4 e5 (1... c5 {First} {[%eval -0.25]} {Second} {Third}) 2. Nf3 *",
       );
+    // Dismiss the previous spec's Files tooltip before it can intercept the Nf3 click.
+    nativePointer("move", "0", "0");
     await browser.$("aria/Open as new game").click();
     await nativeClick(browser, notation().$("button=Nf3"));
     await expectMove(browser, "Nf3");
