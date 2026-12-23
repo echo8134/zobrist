@@ -2,7 +2,6 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  Database,
   NotebookPen,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -14,11 +13,17 @@ import {
   moveSteps,
   PlayerBoard,
 } from "../board/PlayerBoard";
-import { CloudCatalog, CloudCredit, isPlanned } from "../controls/CloudCatalog";
+import {
+  CloudCatalog,
+  CloudCredit,
+  CloudInfo,
+  isPlanned,
+} from "../controls/CloudCatalog";
 import { ContinuationTable } from "../controls/ContinuationTable";
 import { IconButton } from "../controls/IconButton";
 import { ReferenceGame, referenceResult } from "../controls/ReferenceGame";
 import {
+  ApiError,
   type Client,
   type Game,
   type Matches,
@@ -28,15 +33,27 @@ import {
 } from "./api";
 import "./cloud.css";
 
-type Props = {
-  api: Client;
-  collections: User["collections"];
-  /** Starts an analysis of the game at the ply on the board. */
-  analyze: (game: Game, ply: number) => void;
+/** What the analysis decides about the panel beside it. */
+export type CloudPanel = {
   /** Whether the player sees this panel. A closed one sends no request and takes no key. */
   shown: boolean;
   /** The position on the analysis board, or nothing while there is none to search for. */
   boardFen?: string | undefined;
+  /** The search the player started. A new object starts again at the analysis board. */
+  search: { collection: string } | undefined;
+  /** Whether the collection chosen on this board is no longer playable. */
+  revoked: boolean;
+  /** Searches in a collection, or goes back to the catalog without one. */
+  choose: (collection?: string) => void;
+};
+
+type Props = CloudPanel & {
+  api: Client;
+  collections: User["collections"];
+  /** Hears that the server no longer grants a collection. */
+  onRevoked: (collection: string) => void;
+  /** Starts an analysis of the game at the ply on the board. */
+  analyze: (game: Game, ply: number) => void;
 };
 
 type Match = Matches["games"][number];
@@ -49,11 +66,14 @@ export function References({
   analyze,
   shown,
   boardFen,
+  search,
+  revoked,
+  choose,
+  onRevoked,
 }: Props) {
-  // Choosing a collection is the explicit step that sends a position to the server.
-  const [selected, setSource] = useState<string>();
+  // Only a search that the player started sends a position to the server.
   const collection = collections.find(
-    (item) => item.id === selected && !isPlanned(item),
+    (item) => item.id === search?.collection && !isPlanned(item),
   );
   const source = collection?.id;
   const [line, setLine] = useState<Position[]>([]);
@@ -64,11 +84,11 @@ export function References({
   const [wanted, setWanted] = useState<Match>();
   const [opened, setOpened] = useState<OpenGame>();
   const [flipped, setFlipped] = useState(false);
-  const [followed, setFollowed] = useState(boardFen);
+  const [followed, setFollowed] = useState({ boardFen, search });
   const board = useRef<HTMLElement>(null);
-  // The explored line, its matches and the open game all belong to one analysis position.
-  if (followed !== boardFen) {
-    setFollowed(boardFen);
+  // The explored line, its matches and the open game all belong to one search of one position.
+  if (followed.boardFen !== boardFen || followed.search !== search) {
+    setFollowed({ boardFen, search });
     setLine([]);
     setPage(1);
     setWanted(undefined);
@@ -89,11 +109,15 @@ export function References({
         if (!signal.aborted) setFound({ query, matches: result });
       },
       (error) => {
-        if (!signal.aborted) setError(message(error));
+        if (signal.aborted) return;
+        // A position search has no other reason for this status.
+        if (error instanceof ApiError && error.status === 404)
+          onRevoked(source);
+        else setError(message(error));
       },
     );
     return () => controller.abort();
-  }, [api, source, page, target, query, retry, shown, answered]);
+  }, [api, source, page, target, query, retry, shown, answered, search]);
   // Going back to the matches or asking for another game leaves this request behind, so a late
   // answer never replaces what the player chose since.
   useEffect(() => {
@@ -124,19 +148,17 @@ export function References({
     return () => controller.abort();
   }, [api, source, wanted, shown]);
 
-  function choose(id?: string) {
-    setSource(id);
-    setPage(1);
-    setWanted(undefined);
-    setError("");
-  }
-
   if (!collection)
     return (
       <section className="cloudPane" aria-label="Zobrist Cloud">
         <div className="bar">
           <h2>Zobrist Cloud</h2>
         </div>
+        {revoked && (
+          <p className="notice" role="alert">
+            This collection is no longer available.
+          </p>
+        )}
         {collections.length > 0 && (
           <p className="notice">
             Choose a collection. Zobrist Cloud receives this position when one
@@ -203,37 +225,18 @@ export function References({
               )}
             </>
           ) : (
-            <>
-              <IconButton
-                name="Back to collections"
-                icon={ArrowLeft}
-                onClick={() => {
-                  setLine([]);
-                  choose();
-                }}
-              />
-              <label className="source">
-                <Database />
-                <select
-                  aria-label="Reference collection"
-                  value={collection.id}
-                  disabled={opening}
-                  onChange={(event) => choose(event.target.value)}
-                >
-                  {collections.map((item) => (
-                    <option
-                      key={item.id}
-                      value={item.id}
-                      disabled={isPlanned(item)}
-                    >
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
+            <IconButton
+              name="Back to collections"
+              icon={ArrowLeft}
+              onClick={() => choose()}
+            />
           )}
+          <h2 className="truncate" title={collection.name}>
+            {collection.name}
+          </h2>
+          <CloudInfo collection={collection} />
         </div>
+        <CloudCredit collection={collection} compact />
         <div
           data-current={!opened && line.length === 0 ? true : undefined}
           className="diagram"
@@ -361,7 +364,6 @@ export function References({
           )
         )}
       </div>
-      <CloudCredit collection={collection} />
     </section>
   );
 }

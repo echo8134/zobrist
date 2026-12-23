@@ -1,7 +1,15 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { CloudButton } from "../controls/CloudCatalog";
 import { Analyses, type Editor } from "./Analyses";
-import { type Analysis, ApiError, type Client, type Library } from "./api";
+import {
+  type Analysis,
+  ApiError,
+  type Client,
+  type Library,
+  type User,
+} from "./api";
+import type { CloudPanel } from "./References";
 
 const hooks = vi.hoisted(() => ({
   cells: [] as { value: unknown }[],
@@ -73,6 +81,8 @@ type Part = ReactElement<{
   picture?: { place: number[] };
   focused?: boolean;
   panel?: { content: ReactNode };
+  active?: boolean;
+  split?: Parameters<typeof CloudButton>[0]["split"];
   "aria-label"?: string;
   "aria-current"?: string | boolean;
   "aria-expanded"?: boolean;
@@ -84,6 +94,11 @@ const saved: Analysis = {
   version: 2,
   pgn: "1. e4 e5 2. Nf3 Nc6 *",
 };
+const grants: User["collections"] = [
+  { id: "blitz", name: "Blitz" },
+  { id: "archive", name: "Zobrist Complete" },
+  { id: "soon", name: "Club (Planned)" },
+];
 const analyses = vi.fn<() => Promise<Library>>();
 const analysis = vi.fn<(id: string) => Promise<Analysis>>();
 const editAnalysis = vi.fn(async (pgn: string, place: number[]) => ({
@@ -100,6 +115,9 @@ const documentKeys = new Set<(event: object) => void>();
 let page: ReactNode;
 let editor: Editor | undefined;
 let focus: string | undefined;
+let collections: User["collections"];
+/** What the Cloud panel was given last, or nothing while the page has no panel. */
+let panel: CloudPanel | undefined;
 
 function edit(next?: Editor) {
   editor = next;
@@ -129,13 +147,18 @@ function draw() {
   for (let drawings = 0; drawings < 20; drawings++) {
     hooks.changed = false;
     hooks.next = 0;
+    panel = undefined;
     page = Analyses({
       api,
       editor,
       edit,
       shown: true,
       onPending,
-      cloud: (_, shown) => (shown ? "Cloud listens" : "Cloud rests"),
+      collections,
+      cloud: (view) => {
+        panel = view;
+        return view.shown ? "Cloud listens" : "Cloud rests";
+      },
       account: <button type="submit">Sign out</button>,
       theme: "System",
       setTheme,
@@ -201,6 +224,34 @@ const alerts = () =>
 const workspace = (behind = false) =>
   parts(page, behind).find(({ props }) => props.picture)?.props;
 
+/** The collection that receives the position, or nothing while none may. */
+const searching = () => (panel?.shown ? panel.search?.collection : undefined);
+
+function cloudButton() {
+  const found = parts(page).find(({ type }) => type === CloudButton);
+  if (!found) throw new Error("Cloud button");
+  return found.props;
+}
+
+const cloudEntries = () =>
+  (cloudButton().split?.entries ?? []).flatMap((entry) =>
+    "run" in entry ? [entry] : [],
+  );
+
+async function clickCloud() {
+  const { disabled, onClick, split } = cloudButton();
+  expect([disabled, split?.opensMenu]).toEqual([false, false]);
+  onClick?.({});
+  await settle();
+}
+
+async function pickCollection(name: string) {
+  const entry = cloudEntries().find((each) => each.name === name);
+  expect(entry?.disabled).toBe(false);
+  entry?.run();
+  await settle();
+}
+
 function pressKey(key: string) {
   const event = { key, preventDefault: vi.fn(), stopPropagation: vi.fn() };
   for (const listeners of [keys, documentKeys]) {
@@ -233,6 +284,7 @@ beforeEach(() => {
   documentKeys.clear();
   focus = undefined;
   editor = { title: "", pgn: "*" };
+  collections = grants;
   analyses.mockReset().mockResolvedValue({ items: [saved] });
   analysis.mockReset().mockResolvedValue(saved);
   editAnalysis.mockClear();
@@ -500,6 +552,206 @@ test("a new analysis leaves the page only after the player gives up the draft", 
   await press("New analysis");
   expect(headings()).toEqual([]);
   expect(editor).toEqual({ title: "", pgn: "*" });
+});
+
+test("one click on Cloud searches the position in Zobrist Complete and the next one closes the panel", async () => {
+  draw();
+  expect(cloudButton().disabled).toBe(true);
+  await settle();
+  expect(panel).toMatchObject({ shown: false, search: undefined });
+  expect(cloudButton().active).toBe(false);
+  expect(cloudButton().split?.title).toBe(
+    "Search this position in Zobrist Complete",
+  );
+  await clickCloud();
+  expect(panel).toMatchObject({
+    boardFen: "after the move",
+    shown: true,
+    search: { collection: "archive" },
+    revoked: false,
+  });
+  expect(cloudButton().active).toBe(true);
+  expect(cloudButton().split?.title).toBe("Close Zobrist Cloud");
+  await clickCloud();
+  expect(cloudButton().active).toBe(false);
+  expect(searching()).toBeUndefined();
+});
+
+test("the arrow lists the grants in server order, sends nothing, and a pick searches and is remembered", async () => {
+  await settle();
+  const listed = () =>
+    cloudEntries().map(({ name, checked, disabled }) => [
+      name,
+      checked,
+      disabled,
+    ]);
+  expect(listed()).toEqual([
+    ["Blitz", false, false],
+    ["Zobrist Complete", true, false],
+    ["Club (Planned)", false, true],
+  ]);
+  cloudButton().split?.onOpen();
+  await settle();
+  expect(panel).toMatchObject({ shown: false, search: undefined });
+
+  await pickCollection("Blitz");
+  expect(searching()).toBe("blitz");
+  expect(listed()).toEqual([
+    ["Blitz", true, false],
+    ["Zobrist Complete", false, false],
+    ["Club (Planned)", false, true],
+  ]);
+  const first = panel?.search;
+  cloudButton().split?.onOpen();
+  await settle();
+  expect(panel?.search).toBe(first);
+  await pickCollection("Blitz");
+  expect(searching()).toBe("blitz");
+  expect(panel?.search).not.toBe(first);
+
+  await clickCloud();
+  expect(cloudButton().split?.title).toBe("Search this position in Blitz");
+  await clickCloud();
+  expect(searching()).toBe("blitz");
+
+  panel?.choose();
+  await settle();
+  expect(panel).toMatchObject({
+    shown: true,
+    search: undefined,
+    revoked: false,
+  });
+  expect(cloudEntries().map(({ checked }) => checked)).toEqual([
+    false,
+    false,
+    false,
+  ]);
+});
+
+test("Cloud takes the only playable collection and asks when there are several", async () => {
+  collections = [
+    { id: "archive", name: "Zobrist Complete (Planned)" },
+    { id: "rapid", name: "Rapid" },
+  ];
+  await settle();
+  expect(cloudButton().split).toMatchObject({
+    title: "Search this position in Rapid",
+    opensMenu: false,
+  });
+
+  collections = [
+    { id: "blitz", name: "Blitz" },
+    { id: "rapid", name: "Rapid" },
+  ];
+  await settle();
+  expect(cloudButton().split).toMatchObject({
+    title: "Choose a Zobrist Cloud collection to search",
+    opensMenu: true,
+  });
+  await choose("View", "Cloud");
+  expect(panel).toMatchObject({
+    shown: true,
+    search: undefined,
+    revoked: false,
+  });
+  panel?.choose("rapid");
+  await settle();
+  expect(searching()).toBe("rapid");
+});
+
+test("an account without collections is told so and never searches", async () => {
+  collections = [];
+  await settle();
+  expect(cloudEntries().map(({ name, disabled }) => [name, disabled])).toEqual([
+    ["No Zobrist Cloud collections are available", true],
+  ]);
+  await clickCloud();
+  expect(panel).toMatchObject({ shown: true, search: undefined });
+});
+
+test("a revoked choice asks again, and a grant that returns does not resume the search", async () => {
+  await settle();
+  await pickCollection("Blitz");
+  collections = grants.slice(1);
+  await settle();
+  expect(panel).toMatchObject({
+    shown: true,
+    search: undefined,
+    revoked: true,
+  });
+  expect(cloudEntries().map(({ name, checked }) => [name, checked])).toEqual([
+    ["Zobrist Complete", false],
+    ["Club (Planned)", false],
+  ]);
+
+  collections = grants;
+  await settle();
+  expect(panel).toMatchObject({
+    shown: true,
+    search: undefined,
+    revoked: false,
+  });
+
+  collections = grants.slice(1);
+  await settle();
+  await clickCloud();
+  expect(cloudButton().split).toMatchObject({
+    title: "Choose a Zobrist Cloud collection to search",
+    opensMenu: true,
+  });
+  await choose("View", "Cloud");
+  expect(panel).toMatchObject({
+    shown: true,
+    search: undefined,
+    revoked: true,
+  });
+  await pickCollection("Zobrist Complete");
+  expect(searching()).toBe("archive");
+  expect(panel?.revoked).toBe(false);
+});
+
+test("a search stays with its board, and pages, PGN text or another game never start one", async () => {
+  await settle();
+  await pickCollection("Blitz");
+  const search = panel?.search;
+  for (const name of ["My analyses", "User", "Settings"]) {
+    await press(name);
+    expect(searching()).toBeUndefined();
+    expect(panel?.search).toBe(search);
+  }
+  await press("New game");
+  expect(panel?.shown).toBe(true);
+  expect(panel?.search).toBe(search);
+
+  await press("PGN");
+  expect(panel).toBeUndefined();
+  expect(cloudButton().disabled).toBe(true);
+  expect(cloudEntries().map(({ disabled }) => disabled)).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  await press("PGN");
+  expect(panel).toMatchObject({
+    shown: true,
+    search: undefined,
+    revoked: false,
+  });
+  await clickCloud();
+  expect(cloudButton().split?.title).toBe("Search this position in Blitz");
+
+  await press("New analysis");
+  expect(panel).toMatchObject({ shown: false, search: undefined });
+  expect(cloudButton().split?.title).toBe(
+    "Search this position in Zobrist Complete",
+  );
+  await pickCollection("Blitz");
+  await press("My analyses");
+  await press("Cup v2");
+  expect(panel).toMatchObject({ shown: false, search: undefined });
+  expect(cloudButton().split?.title).toBe(
+    "Search this position in Zobrist Complete",
+  );
 });
 
 test("navigation over the board keeps move keys from Cloud without ending its search", async () => {

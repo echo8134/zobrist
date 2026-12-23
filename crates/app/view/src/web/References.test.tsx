@@ -48,6 +48,7 @@ vi.mock("react", async (original) => {
       ];
     },
     useRef: (current: unknown) => ({ current }),
+    useId: () => "scope",
     useEffect,
     useLayoutEffect: useEffect,
   };
@@ -218,6 +219,22 @@ const collections = [
   { id: "soon", name: "Club (Planned)" },
   { id: "blitz", name: "Blitz", description: "Three minutes each." },
 ];
+let granted = collections;
+let search: { collection: string } | undefined;
+let revoked = false;
+
+/** The analysis around the panel makes a new search of every choice. */
+function choose(collection?: string) {
+  search = collection ? { collection } : undefined;
+  revoked = false;
+}
+
+/** It also ends the search in a collection that the account lost. */
+const onRevoked = vi.fn((id: string) => {
+  granted = granted.filter((item) => item.id !== id);
+  search = undefined;
+  revoked = true;
+});
 
 function draw() {
   let drawings = 0;
@@ -229,7 +246,11 @@ function draw() {
     view = expand(
       <References
         api={api}
-        collections={collections}
+        collections={granted}
+        search={search}
+        revoked={revoked}
+        choose={choose}
+        onRevoked={onRevoked}
         analyze={analyze}
         shown={visible}
         boardFen={boardFen}
@@ -390,6 +411,9 @@ beforeEach(() => {
   visible = true;
   boardFen = start.fen;
   menu = null;
+  granted = collections;
+  choose();
+  onRevoked.mockClear();
   position.mockClear();
   analyze.mockClear();
   game.mockReset().mockImplementation(async (_collection, number) => {
@@ -609,13 +633,17 @@ test("the catalog lists the granted collections in server order, and only a choi
   expect(buttons()).toEqual(["Rapid", "Club (Planned)", "Blitz"]);
   expect(position).not.toHaveBeenCalled();
   expect(disabled("Club (Planned)")).toBe(true);
-  await press("Blitz");
-  const options = all(view).filter((part) => part.type === "option");
+  const options = all(view).filter((part) => part.type === "button");
   expect(options.map((part) => [text(part), !!part.props.disabled])).toEqual([
     ["Rapid", false],
     ["Club (Planned)", true],
     ["Blitz", false],
   ]);
+  await press("Blitz");
+  expect(all(view).find(({ type }) => type === "h2")?.props.title).toBe(
+    "Blitz",
+  );
+  expect(all(view).filter(({ type }) => type === "select")).toEqual([]);
   expect(searches()).toEqual([["blitz", 1, start.fen]]);
   expect(credits()).toEqual(["Three minutes each."]);
   await press("Next page");
@@ -727,6 +755,110 @@ test("a closed panel sends nothing, forgets the game on its way and keeps its re
   expect(listed()).toBeUndefined();
   expect(texts()).not.toContain("Opening…");
   expect(game).toHaveBeenCalledOnce();
+});
+
+test("the catalog and the explanation of a collection send nothing, wherever the board goes", async () => {
+  draw();
+  boardFen = e4.fen;
+  await settle();
+  expect(position).not.toHaveBeenCalled();
+
+  await press("Blitz");
+  const focus = vi.fn();
+  button("About this collection").props.onClick?.({ currentTarget: { focus } });
+  await settle();
+  expect(focus).toHaveBeenCalledOnce();
+  expect(searches()).toEqual([["blitz", 1, e4.fen]]);
+
+  await press("Back to collections");
+  boardFen = e5.fen;
+  await settle();
+  expect(searches()).toEqual([["blitz", 1, e4.fen]]);
+});
+
+test("at 2. Nf3 the reply stands with its games, and every step of the analysis sends one search", async () => {
+  const replied: Matches = {
+    fen: knight.fen,
+    moves: [
+      { san: "Nc6", fen: afterNc6, games: 2, white: 1, draws: 1, black: 0 },
+    ],
+    games: rows,
+    total: 2,
+  };
+  boardFen = knight.fen;
+  position.mockResolvedValueOnce(replied);
+  await enter();
+  for (const name of [
+    "Play Nc6",
+    "#11 · Ada vs Ben · Cup",
+    "#12 · Cy vs ? · Open",
+  ])
+    expect(disabled(name)).toBe(false);
+  expect(searches()).toEqual([["rapid", 1, knight.fen]]);
+
+  boardFen = e5.fen;
+  await settle();
+  position.mockResolvedValueOnce(replied);
+  boardFen = knight.fen;
+  await settle();
+  const sent = [
+    ["rapid", 1, knight.fen],
+    ["rapid", 1, e5.fen],
+    ["rapid", 1, knight.fen],
+  ];
+  expect(searches()).toEqual(sent);
+
+  await open(11, "Ada vs Ben", "Cup");
+  expect(
+    game.mock.calls.map(([collection, number]) => [collection, number]),
+  ).toEqual([["rapid", 11]]);
+  expect(board()?.fen).toBe(knight.fen);
+  expect(currentMoves()).toEqual(["2. Nf3"]);
+  expect(searches()).toEqual(sent);
+});
+
+test("a new search starts again at the analysis board, also after a failure", async () => {
+  await secondPage();
+  await open(11, "Ada vs Ben", "Cup");
+  const asked = position.mock.calls.length;
+  choose("blitz");
+  await settle();
+  expect(listed()).toBeUndefined();
+  expect(currentMoves()).toEqual([]);
+  expect(board()?.fen).toBe(start.fen);
+  expect(position).toHaveBeenCalledTimes(asked + 1);
+  expect(searches().at(-1)).toEqual(["blitz", 1, start.fen]);
+
+  position.mockRejectedValueOnce(new ApiError(500, "Cannot read collection."));
+  choose("rapid");
+  await settle();
+  expect(alerts()).toEqual(["Cannot read collection. Retry"]);
+  choose("rapid");
+  await settle();
+  expect(alerts()).toEqual([]);
+  expect(disabled("Play e4")).toBe(false);
+  expect(searches().slice(asked + 1)).toEqual([
+    ["rapid", 1, start.fen],
+    ["rapid", 1, start.fen],
+  ]);
+});
+
+test("a collection the account lost says so and waits for another choice", async () => {
+  position.mockRejectedValueOnce(new ApiError(404, "Collection not found."));
+  await enter();
+  expect(onRevoked.mock.calls).toEqual([["rapid"]]);
+  expect(alerts()).toEqual(["This collection is no longer available."]);
+  expect(buttons()).toEqual(["Club (Planned)", "Blitz"]);
+  boardFen = e4.fen;
+  await settle();
+  expect(searches()).toEqual([["rapid", 1, start.fen]]);
+
+  await press("Blitz");
+  expect(alerts()).toEqual([]);
+  expect(searches()).toEqual([
+    ["rapid", 1, start.fen],
+    ["blitz", 1, e4.fen],
+  ]);
 });
 
 test("without a position on the analysis board nothing is searched", async () => {

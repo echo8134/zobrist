@@ -107,7 +107,6 @@ select {
 .top,
 :where(.top) nav,
 :where(.top) nav button,
-.source,
 .history,
 .pager,
 .bar,
@@ -299,17 +298,6 @@ select {
 }
 .game .primary {
   margin-left: auto;
-}
-.source {
-  flex: 1;
-  min-width: 0;
-  color: var(--accent);
-}
-.source select {
-  flex: 1;
-  max-width: 25rem;
-  color: var(--text-color);
-  font-weight: var(--analysis-main-weight);
 }
 .pager {
   white-space: nowrap;
@@ -600,7 +588,6 @@ pre {
   .top .brand {
     display: none;
   }
-  .source svg,
   .history svg {
     display: none;
   }
