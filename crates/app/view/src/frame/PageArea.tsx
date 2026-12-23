@@ -25,6 +25,7 @@ import formStyles from "../controls/CollectionPage.module.css";
 import { opensGameInBackground } from "../controls/GameRows";
 import { IconButton } from "../controls/IconButton";
 import { ask } from "../ipc";
+import { Assistant } from "./Assistant";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
@@ -51,6 +52,8 @@ const {
 const { toolbar, button, line, refusal } = formStyles;
 
 const version = ask({ type: "Version" });
+// The request can fail before a page that shows the version is open to handle it.
+version.catch(() => {});
 
 function VersionLine() {
   return <p className={versionLine}>zobrist {use(version).version}</p>;
@@ -535,6 +538,8 @@ export function PageArea({
         />
       ) : page === "Settings" ? (
         <Settings onAccountChange={() => onAccountChange?.()} />
+      ) : page === "Assistant" ? (
+        <Assistant version={version} />
       ) : repertoire && shown ? (
         <shown.component.page.view
           app={{

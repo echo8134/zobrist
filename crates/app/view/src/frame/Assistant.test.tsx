@@ -1,0 +1,293 @@
+import {
+  Children,
+  type EffectCallback,
+  isValidElement,
+  type ReactNode,
+} from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Assistant } from "./Assistant";
+
+// Static rendering keeps no state, so the page finds its state and refs here on the next render.
+const kept = vi.hoisted(() => ({
+  values: [] as unknown[],
+  next: 0,
+  effects: [] as EffectCallback[],
+}));
+vi.mock("react", async (original) => {
+  const slot = (initial: unknown) => {
+    const index = kept.next++;
+    if (index === kept.values.length) kept.values.push(initial);
+    return index;
+  };
+  return {
+    ...(await original<typeof import("react")>()),
+    useState(initial: unknown) {
+      const index = slot(initial);
+      return [
+        kept.values[index],
+        (value: unknown) => {
+          kept.values[index] = value;
+        },
+      ];
+    },
+    useRef: (initial: unknown) => kept.values[slot({ current: initial })],
+    useEffect: (run: EffectCallback) => kept.effects.push(run),
+  };
+});
+
+class Item {
+  constructor(readonly data: { "text/plain": Blob }) {}
+}
+const write = vi.fn<(items: Item[]) => Promise<void>>();
+const previewField = { focus: vi.fn(), select: vi.fn() };
+
+type Control = {
+  children?: ReactNode;
+  ref?: { current: unknown };
+  value?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  readOnly?: boolean;
+  autoComplete?: string;
+  spellCheck?: boolean;
+  onChange?: (event: {
+    currentTarget: { value?: string; checked?: boolean };
+  }) => void;
+  onClick?: () => Promise<void>;
+};
+
+let versionAnswer: Promise<{ version: string }>;
+
+function show() {
+  let message: Control = {};
+  let details: Control = {};
+  let preview: Control = {};
+  let button: Control = {};
+  const collect = (node: ReactNode) => {
+    if (!isValidElement<Control>(node)) return;
+    const { props } = node;
+    if (node.type === "textarea" && props.readOnly) preview = props;
+    else if (node.type === "textarea") message = props;
+    if (node.type === "input") details = props;
+    if (node.type === "button") button = props;
+    for (const child of Children.toArray(props.children)) collect(child);
+  };
+  function Page() {
+    const page = Assistant({ version: versionAnswer });
+    collect(page);
+    return page;
+  }
+  kept.next = 0;
+  kept.effects.length = 0;
+  const markup = renderToStaticMarkup(<Page />);
+  if (preview.ref) preview.ref.current = previewField;
+  return { markup, message, details, preview, button };
+}
+
+async function openPage(answer: Promise<{ version: string }>) {
+  kept.values.length = 0;
+  versionAnswer = answer;
+  show();
+  for (const effect of kept.effects) effect();
+  await Promise.resolve();
+}
+
+const typeMessage = (value: string) =>
+  show().message.onChange?.({ currentTarget: { value } });
+const includeDetails = (checked: boolean) =>
+  show().details.onChange?.({ currentTarget: { checked } });
+const pressCopy = () => {
+  const { button } = show();
+  if (button.disabled || !button.onClick)
+    throw new Error("Copy feedback is not available");
+  return button.onClick();
+};
+const pressCopyOf = (message: string) => {
+  typeMessage(message);
+  return pressCopy();
+};
+const clipboardText = () => write.mock.lastCall?.[0][0]?.data["text/plain"];
+const alertText = (markup: string) =>
+  markup.match(/<p role="alert"[^>]*>([^<]+)<\/p>/)?.[1];
+
+const success =
+  "Copied to your clipboard. Paste it where you want to share it.";
+const failure =
+  "Could not copy your feedback to the clipboard. The preview is selected. Copy it with your usual keyboard shortcut.";
+const technicalDetails =
+  "\n\nTechnical details\nApp: Zobrist desktop\nVersion: 1.2.3";
+
+beforeEach(async () => {
+  write.mockReset().mockResolvedValue(undefined);
+  previewField.focus.mockReset();
+  previewField.select.mockReset();
+  vi.stubGlobal("navigator", { clipboard: { write } });
+  vi.stubGlobal("ClipboardItem", Item);
+  await openPage(Promise.resolve({ version: "1.2.3" }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+test("the form starts empty, names the clipboard as its only destination and warns against sensitive entries", () => {
+  const { markup, message, details, preview } = show();
+  expect(message.value).toBe("");
+  expect(details.checked).toBe(false);
+  expect(details.disabled).toBe(false);
+  expect(markup).toContain(">Adds only the app name and version.</p>");
+  for (const field of [message, preview]) {
+    expect(field.autoComplete).toBe("off");
+    expect(field.spellCheck).toBe(false);
+  }
+  expect(preview.value).toBe("");
+  expect(markup).toContain(
+    "Copying puts it on your clipboard only. You choose where to paste it, and Zobrist sends nothing.",
+  );
+  const warning = markup.match(/<textarea[^>]*aria-describedby="([^"]+)"/)?.[1];
+  expect(warning).toBeDefined();
+  expect(markup.split(`<p id="${warning}"`)[1]).toMatch(
+    /^[^>]*>Leave out passwords, access codes, private games and anything else you would not share\.<\/p>/,
+  );
+});
+
+test("technical details wait for the version", () => {
+  kept.values.length = 0;
+  expect(show().details.disabled).toBe(true);
+});
+
+test("a failed version request leaves technical details unavailable and the message ready to copy", async () => {
+  await openPage(Promise.reject(new Error("No answer")));
+  const { markup, details } = show();
+  expect(details.disabled).toBe(true);
+  expect(details.checked).toBe(false);
+  expect(markup).toContain(
+    ">Technical details are unavailable. You can still copy your message.</p>",
+  );
+  await pressCopyOf("The clock stops.");
+  expect(show().preview.value).toBe("The clock stops.");
+  expect(await clipboardText()?.text()).toBe("The clock stops.");
+  expect(show().markup).toContain(success);
+});
+
+test("a blank message cannot be copied, with or without technical details", () => {
+  for (const checked of [false, true]) {
+    includeDetails(checked);
+    for (const blank of ["", "  \n\t "]) {
+      typeMessage(blank);
+      expect(show().button.disabled).toBe(true);
+      expect(show().preview.value).toBe("");
+    }
+  }
+  typeMessage("The clock stops.");
+  expect(show().button.disabled).toBe(false);
+});
+
+test("technical details turn on and off again and add only the app and its version", () => {
+  typeMessage("The clock stops.");
+  expect(show().preview.value).toBe("The clock stops.");
+  includeDetails(true);
+  expect(show().details.checked).toBe(true);
+  expect(show().preview.value).toBe(`The clock stops.${technicalDetails}`);
+  includeDetails(false);
+  expect(show().details.checked).toBe(false);
+  expect(show().preview.value).toBe("The clock stops.");
+});
+
+test.each([
+  [false, "  Line one\n\nLíne <two> & ♞ \n"],
+  [true, `  Line one\n\nLíne <two> & ♞ \n${technicalDetails}`],
+])(
+  "Copy feedback writes exactly the preview when technical details are %s",
+  async (checked, expected) => {
+    typeMessage("  Line one\n\nLíne <two> & ♞ \n");
+    includeDetails(checked);
+    expect(write).not.toHaveBeenCalled();
+    expect(show().markup).not.toContain(success);
+    await pressCopy();
+    expect(write).toHaveBeenCalledOnce();
+    expect(show().preview.value).toBe(expected);
+    expect(clipboardText()?.type).toBe("text/plain");
+    expect(await clipboardText()?.text()).toBe(expected);
+    const { markup } = show();
+    expect(markup).toContain(`>${success}</p>`);
+    expect(alertText(markup)).toBeUndefined();
+    expect(previewField.select).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  ["denied", () => write.mockRejectedValueOnce(new Error("Permission denied"))],
+  ["missing", () => vi.stubGlobal("navigator", {})],
+])(
+  "a %s clipboard selects the preview for a manual copy, and a retry can succeed",
+  async (_, refuse) => {
+    refuse();
+    await pressCopyOf("The clock stops.");
+    const { markup, preview } = show();
+    expect(alertText(markup)).toBe(failure);
+    expect(markup).not.toContain(success);
+    expect(preview.value).toBe("The clock stops.");
+    expect(previewField.focus).toHaveBeenCalledOnce();
+    expect(previewField.select).toHaveBeenCalledOnce();
+
+    vi.stubGlobal("navigator", { clipboard: { write } });
+    await pressCopy();
+    expect(show().markup).toContain(success);
+    expect(alertText(show().markup)).toBeUndefined();
+    expect(await clipboardText()?.text()).toBe("The clock stops.");
+  },
+);
+
+test("editing the message or its details removes the last result", async () => {
+  for (const edit of [
+    () => typeMessage("The clock stops at move 40."),
+    () => includeDetails(true),
+    () => includeDetails(false),
+  ]) {
+    await pressCopyOf("The clock stops.");
+    expect(show().markup).toContain(success);
+    edit();
+    expect(show().markup).not.toContain(success);
+
+    write.mockRejectedValueOnce(new Error("Permission denied"));
+    await pressCopyOf("The clock stops.");
+    expect(alertText(show().markup)).toBe(failure);
+    edit();
+    expect(alertText(show().markup)).toBeUndefined();
+  }
+});
+
+test("a clipboard answer that arrives after an edit is ignored", async () => {
+  for (const fails of [false, true]) {
+    let answer = () => {};
+    write.mockReturnValueOnce(
+      new Promise<void>((resolve, reject) => {
+        answer = () =>
+          fails ? reject(new Error("Permission denied")) : resolve();
+      }),
+    );
+    const copying = pressCopyOf("The clock stops.");
+    typeMessage("The clock stops at move 40.");
+    answer();
+    await copying;
+    expect(show().markup).not.toContain(success);
+    expect(alertText(show().markup)).toBeUndefined();
+    expect(previewField.focus).not.toHaveBeenCalled();
+    expect(previewField.select).not.toHaveBeenCalled();
+  }
+});
+
+test("a late refusal cannot replace a newer copy", async () => {
+  let refuse = () => {};
+  write.mockReturnValueOnce(
+    new Promise<void>((_, reject) => {
+      refuse = () => reject(new Error("Permission denied"));
+    }),
+  );
+  const first = pressCopyOf("The clock stops.");
+  await pressCopy();
+  refuse();
+  await first;
+  expect(show().markup).toContain(success);
+  expect(alertText(show().markup)).toBeUndefined();
+  expect(previewField.select).not.toHaveBeenCalled();
+});
