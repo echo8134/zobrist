@@ -164,6 +164,9 @@ struct Part {
 
 #[derive(Debug, Default)]
 struct Indexes {
+    position_pages: query::PositionPages,
+    #[cfg(test)]
+    bytes_read: AtomicU64,
     dictionary: OnceLock<codec::Dictionary>,
     pages: OnceLock<Vec<codec::Location>>,
     games: Mutex<Vec<codec::Location>>,
@@ -308,6 +311,8 @@ impl Database {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(BufReader::new(PartReader {
+            #[cfg(test)]
+            bytes_read: &self.indexes.bytes_read,
             file: &self.file,
             start: part.offset,
             next: part.offset + skip,
@@ -317,6 +322,8 @@ impl Database {
 }
 
 struct PartReader<'file> {
+    #[cfg(test)]
+    bytes_read: &'file AtomicU64,
     file: &'file Mutex<File>,
     start: u64,
     next: u64,
@@ -334,6 +341,8 @@ impl Read for PartReader<'_> {
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         file.seek(SeekFrom::Start(self.next))?;
         let count = file.read(&mut buffer[..limit])?;
+        #[cfg(test)]
+        self.bytes_read.fetch_add(count as u64, Ordering::Relaxed);
         self.next += count as u64;
         Ok(count)
     }
