@@ -992,7 +992,6 @@ describe("board appearance", () => {
           "aria-current",
           "true",
         );
-        // The driver types the result as an element, though the script returns text.
         return JSON.parse(
           String(
             await app.execute<string, []>(`

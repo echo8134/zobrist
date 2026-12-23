@@ -124,7 +124,6 @@
   padding: var(--page-content-gap) var(--page-content-inset);
 }
 
-/* The categories continue the icon bar, with a line beside them down to the end of the page. */
 .settings {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -374,7 +373,7 @@
   align-items: center;
   gap: var(--files-toolbar-gap) var(--collection-gap);
 }
-.themeOwn div {
+.themeOwn > :first-child {
   flex: 1 1 var(--collection-width);
   min-width: 0;
 }
@@ -417,7 +416,7 @@
     linear-gradient(var(--faint) 0 0),
     linear-gradient(var(--analysis-accent) 0 0),
     linear-gradient(var(--faint) 0 0),
-    linear-gradient(var(--top-bar-background-color) 0 0);
+    linear-gradient(to bottom, var(--top-bar-background-color) 0 0);
   background-position:
     6% 35%,
     6% 52%,
@@ -464,28 +463,23 @@ body:has(.themeEditor:modal) .area {
   gap: var(--list-gap-above);
   margin-bottom: var(--list-gap-above);
 }
-.themeDraft > * {
-  flex: 1 1 200px;
-  min-width: 0;
-}
 .themePreview {
   display: grid;
+  flex: 1 1 200px;
+  min-width: 0;
   align-content: start;
   justify-items: start;
   gap: var(--tab-strip-gap);
-  padding-bottom: var(--files-toolbar-gap);
+  padding: 0 var(--files-toolbar-gap) var(--files-toolbar-gap);
   overflow: hidden;
   border: 1px solid var(--analysis-line);
   border-radius: var(--field-corner-radius);
   background: var(--background-color);
   color: var(--text-color);
 }
-.themePreview > * {
-  margin-inline: var(--files-toolbar-gap);
-}
 .themePreview > :first-child {
   justify-self: stretch;
-  margin: 0 0 var(--tab-strip-gap);
+  margin: 0 calc(-1 * var(--files-toolbar-gap)) var(--tab-strip-gap);
   padding: var(--tab-strip-gap) var(--files-toolbar-gap);
   border-bottom: 1px solid var(--top-bar-line-color);
   background: var(--top-bar-background-color);
@@ -502,6 +496,8 @@ body:has(.themeEditor:modal) .area {
 }
 .themeFields {
   display: grid;
+  flex: 1 1 200px;
+  min-width: 0;
   align-content: start;
   gap: var(--files-toolbar-gap);
 }
