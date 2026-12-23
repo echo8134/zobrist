@@ -579,7 +579,7 @@ pre {
   .game .moves {
     max-height: clamp(6rem, calc(100dvh - min(100vw, 55svh) - 280px), 30dvh);
   }
-  .draft :is(input, textarea) {
+  :is(.draft, .page search) :is(input, textarea) {
     font-size: 16px;
   }
   .pgn textarea {
@@ -649,6 +649,18 @@ pre {
 }
 .page:focus {
   outline: none;
+}
+.page search {
+  display: grid;
+  align-items: center;
+  gap: var(--gap);
+  min-width: 0;
+  margin-left: auto;
+}
+.page search:has(input) {
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  max-width: 18rem;
 }
 .account,
 .themes label {
