@@ -228,7 +228,23 @@ enum DatabaseGameColumn {
 
 impl DatabaseGameQuery {
     pub(super) fn list(self, path: &Path) -> io::Result<Response> {
+        let extra = &self.extra;
+        let texts = |texts: &[&str]| {
+            let texts = texts.iter().map(|text| text.trim());
+            let texts = texts.filter(|text| !text.is_empty());
+            texts.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let player = self.player.as_deref().unwrap_or_default();
+        let mut players = texts(&[player, &extra.opponent, &extra.white, &extra.black]);
+        players.extend(extra.players.iter().cloned());
+        let mut events = texts(&[self.event.as_deref().unwrap_or_default()]);
+        events.extend(extra.tournament.clone());
+        // The store finds these games without reading the rows of most others.
         let query = GameQuery {
+            players,
+            events,
+            years: year_range(extra.since, extra.until)?,
+            results: extra.results.clone(),
             sort: match self.sort {
                 DatabaseGameColumn::Number => GameColumn::Number,
                 DatabaseGameColumn::White => GameColumn::White,
@@ -238,14 +254,15 @@ impl DatabaseGameQuery {
                 DatabaseGameColumn::Event => GameColumn::Event,
             },
             descending: self.descending,
-            ..GameQuery::default()
         };
         let mut database = open_database(path)?;
-        // Without a filter the store reads only the rows of the page.
-        let list = if self.player.is_none()
-            && self.event.is_none()
-            && self.extra == HeaderFilters::default()
-        {
+        let known_to_store = HeaderFilters {
+            since: extra.since,
+            until: extra.until,
+            results: extra.results.clone(),
+            ..HeaderFilters::default()
+        };
+        let list = if *extra == known_to_store {
             database.query(&query, Some(self.page))
         } else {
             let page = self.page;

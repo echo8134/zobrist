@@ -741,10 +741,10 @@ fn game_lists_agree_with_and_without_an_index() {
             .flat_map(|order| filters.map(|filter| (order, filter)))
         {
             let query = GameQuery {
-                player: player.map(str::to_owned),
-                event: event.map(str::to_owned),
-                year: year.map(str::to_owned),
-                result: result.map(str::to_owned),
+                players: player.map(str::to_owned).into_iter().collect(),
+                events: event.map(str::to_owned).into_iter().collect(),
+                years: year.and_then(pgn_year).map(|year| year..=year),
+                results: result.map(str::to_owned).into_iter().collect(),
                 sort,
                 descending,
             };
@@ -798,6 +798,100 @@ fn game_lists_agree_with_and_without_an_index() {
             }
         }
     }
+}
+
+#[test]
+fn combined_filters_agree_with_and_without_an_index() {
+    let directory = Directory::new("filters").unwrap();
+    let path = directory.0.join("games");
+    let mut games = varied_games(700).unwrap();
+    // Known years, and unknown ones that sort before, between and behind them.
+    let dates = [
+        "1997",
+        "2004.01.09",
+        "2003.02.??",
+        "1",
+        "2000-01-01",
+        "x",
+        "199?.??.??",
+        "9999",
+    ];
+    for (index, game) in games
+        .iter_mut()
+        .enumerate()
+        .filter(|(index, _)| index % 2 == 0)
+    {
+        let tags = vec![
+            tag(
+                "White",
+                ["\u{212a}arpov", "KARPOV", "\u{130}var", "Karp"][index / 2 % 4],
+            ),
+            tag("Black", "Åsa"),
+            tag("Date", dates[index / 8 % 8]),
+        ];
+        *game = GameBuilder::new(tags, Chess::new()).finish(game.result());
+    }
+    grow(&path, &games, 650).unwrap();
+    let mut plain = without_index(&path).unwrap();
+    let mut database = Database::open(&path).unwrap();
+    let texts = |texts: &[&str]| {
+        texts
+            .iter()
+            .map(|text| (*text).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut matches = 0;
+    for players in [
+        &[][..],
+        &["karpov"],
+        &["KARP", "åsa"],
+        &["asa", "i"],
+        &["player 3", "bo"],
+    ] {
+        for events in [&[][..], &["and", "BREAK"]] {
+            for years in [None, Some(1998..=2003), Some(2003..=9999)] {
+                for results in [&[][..], &["1-0", "*"], &["won"]] {
+                    for sort in [
+                        GameColumn::Number,
+                        GameColumn::White,
+                        GameColumn::Result,
+                        GameColumn::Date,
+                    ] {
+                        for descending in [false, true] {
+                            let query = GameQuery {
+                                players: texts(players),
+                                events: texts(events),
+                                years: years.clone(),
+                                results: texts(results),
+                                sort,
+                                descending,
+                            };
+                            let rated = |row: &PgnGameRow| row.white_elo.is_none();
+                            for page in [None, Some(1), Some(3)] {
+                                let page = page.and_then(NonZeroUsize::new);
+                                let expected = plain.query(&query, page).unwrap();
+                                let found = database.query(&query, page).unwrap();
+                                assert_eq!(found.total, expected.total, "{query:?} {page:?}");
+                                assert_eq!(found.rows, expected.rows, "{query:?} {page:?}");
+                                matches += found.rows.len();
+                                let expected = plain.query_filtered(&query, page, rated).unwrap();
+                                let found = database.query_filtered(&query, page, rated).unwrap();
+                                assert_eq!(found.total, expected.total, "{query:?} {page:?}");
+                                assert_eq!(found.rows, expected.rows, "{query:?} {page:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(matches > 10_000, "{matches}");
+    // The Kelvin sign is a K for a search that ignores case.
+    let karpov = GameQuery {
+        players: texts(&["karpov"]),
+        ..GameQuery::default()
+    };
+    assert_eq!(database.query(&karpov, None).unwrap().total, 176);
 }
 
 #[test]
@@ -890,7 +984,7 @@ fn damage_never_changes_an_answer() {
     let targets = ["e4", "d4", "d4 d5", "e4 e5 Nf3"].map(|moves| after(moves).unwrap());
     let years = 2000..=2002;
     let by_name = GameQuery {
-        player: Some("er 5".to_owned()),
+        players: vec!["er 5".to_owned()],
         ..GameQuery::default()
     };
     let answers = |database: &Database| {

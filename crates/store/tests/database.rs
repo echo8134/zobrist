@@ -1814,7 +1814,7 @@ fn pages_sorted_headers_across_the_collection_and_reports_the_full_total() {
         );
     }
     let query = GameQuery {
-        player: Some("OË".into()),
+        players: vec!["OË".into()],
         ..query
     };
     let result = database.query(&query, NonZeroUsize::new(3)).unwrap();
@@ -1874,7 +1874,7 @@ fn a_search_ignores_accents_and_takes_special_letters_as_plain_ones() {
         ("karpov", vec![]),
     ] {
         let query = GameQuery {
-            player: Some(find.into()),
+            players: vec![find.into()],
             ..GameQuery::default()
         };
         let list = database.query(&query, None).unwrap();
@@ -1896,7 +1896,7 @@ fn a_search_ignores_accents_and_takes_special_letters_as_plain_ones() {
         assert_eq!(found, expected, "{find}");
     }
     let event = GameQuery {
-        event: Some("cesky oeuvre".into()),
+        events: vec!["cesky oeuvre".into()],
         ..GameQuery::default()
     };
     assert_eq!(database.query(&event, None).unwrap().total, 16);

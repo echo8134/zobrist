@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::sync::atomic::AtomicBool;
@@ -15,7 +16,7 @@ use zobrist_core::pgn::{self, Entry};
 use zobrist_engine::GameAnalyser;
 use zobrist_store::{
     Database, DatabaseWriter, GameColumn, GameQuery, ImportError, Novelty, OpenError, PendingWrite,
-    PgnGameRow, PgnReport, add_pgn_games, build_reference, import_pgn, problem_line,
+    PgnGameRow, PgnReport, add_pgn_games, build_reference, import_pgn, pgn_year, problem_line,
     read_pgn_entries, replace_pgn_game, upgrade_database,
 };
 
@@ -262,10 +263,13 @@ fn main() -> ExitCode {
                 page,
             } => {
                 let query = GameQuery {
-                    player,
-                    event,
-                    year,
-                    result,
+                    players: player.into_iter().collect(),
+                    events: event.into_iter().collect(),
+                    // Other texts than a year match no game.
+                    years: year.map(|year| {
+                        pgn_year(&year).map_or(RangeInclusive::new(1, 0), |year| year..=year)
+                    }),
+                    results: result.into_iter().collect(),
                     sort,
                     descending,
                 };
