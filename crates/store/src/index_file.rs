@@ -786,6 +786,12 @@ impl Database {
         }
     }
 
+    /// Whether searches use a position index.
+    #[must_use]
+    pub fn has_position_index(&self) -> bool {
+        self.index.is_some()
+    }
+
     fn block_locations(&self) -> io::Result<Vec<Location>> {
         let mut decoder = Decoder::new(self, 0, Location::default())?;
         let mut locations = Vec::new();
@@ -962,8 +968,13 @@ impl IndexFile {
         let directories = blocks
             .checked_add(buckets)
             .and_then(|count| count.checked_mul(8));
+        let offsets = values.div_ceil(VALUE_STRIDE);
+        let offsets = offsets * 8 + offsets.div_ceil(GROUP as u64) * 4;
         if !buckets.is_power_of_two()
             || buckets < PARTITIONS as u64
+            || values_offset
+                .checked_add(offsets)
+                .is_none_or(|end| end > directory_offset)
             || directories.and_then(|length| directory_offset.checked_add(length)) != Some(end)
         {
             return Err(damaged());
@@ -999,7 +1010,7 @@ impl IndexFile {
     fn bytes(&self, offset: u64, length: usize) -> io::Result<Vec<u8>> {
         #[cfg(test)]
         static BYTES_READ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let mut reader = PartReader {
+        let reader = PartReader {
             #[cfg(test)]
             bytes_read: &BYTES_READ,
             #[cfg(not(unix))]
@@ -1011,12 +1022,10 @@ impl IndexFile {
             end: self.length,
             later: &[],
         };
-        if offset > self.length || length as u64 > self.length - offset {
+        if offset > self.length {
             return Err(damaged());
         }
-        let mut bytes = vec![0; length];
-        reader.read_exact(&mut bytes)?;
-        Ok(bytes)
+        reader.read_vec(length as u64)
     }
 
     fn block(&self, block: u64) -> io::Result<Vec<u8>> {
@@ -1127,8 +1136,7 @@ impl IndexFile {
             self.values_length
         };
         let length = end.checked_sub(start).ok_or_else(damaged)?;
-        let mut bytes = vec![0; usize::try_from(length).map_err(|_| damaged())?];
-        database.part_reader(4, start)?.read_exact(&mut bytes)?;
+        let bytes = database.part_reader(4, start)?.read_vec(length)?;
         let mut rest = bytes.as_slice();
         let mut value = rest;
         for _ in 0..=number % VALUE_STRIDE {
@@ -1458,8 +1466,11 @@ impl<'a> StoredCards<'a> {
             }
         }
         self.next += 1;
-        self.location.move_index += self.moves;
-        self.location.starts += self.start_bytes;
+        let Location {
+            move_index, starts, ..
+        } = &mut self.location;
+        *move_index = move_index.checked_add(self.moves).ok_or_else(damaged)?;
+        *starts = starts.checked_add(self.start_bytes).ok_or_else(damaged)?;
         Ok(())
     }
 
@@ -1623,6 +1634,113 @@ mod tests {
         let together = bytes_read() - before;
         assert!(together < 200_000, "{together} bytes read");
         assert!(database.parts[1].length > 300_000);
+        Ok(())
+    }
+
+    #[test]
+    fn lengths_in_an_index_are_checked_before_memory_is_set_aside() -> Result<(), Box<dyn Error>> {
+        let name = format!("zobrist-index-lengths-{}", process::id());
+        let directory = StagingDirectory::beside(&env::temp_dir().join(name))?;
+        let path = directory.0.join("games");
+        let tag = |name: &str, value: &str| Tag {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        };
+        let mut tags = vec![tag("White", "Anderssen, Adolf")];
+        // One more tag value than the first entry of their table covers.
+        tags.extend((0..VALUE_STRIDE).map(|number| tag("Note", &number.to_string())));
+        let mut game = GameBuilder::new(tags, Chess::new());
+        game.play("a3".parse()?).map_err(|_| "Illegal move")?;
+        let target = game.position().clone();
+        let game = game.finish(Outcome::Unknown);
+        let mut writer = DatabaseWriter::create(&path)?;
+        writer.push(&game)?;
+        writer.finish()?;
+        let index = position_index_path(&path);
+        let mut database = Database::open(&path)?;
+        database.write_position_index(&index, &PendingWrite::default())?;
+        assert!(database.use_position_index(&index)?);
+        let file = database.index.clone().ok_or("No index")?;
+        let sound = fs::read(&index)?;
+        let changed = |start: usize, end: usize, change: &dyn Fn(&mut [u8])| {
+            let mut bytes = sound.clone();
+            change(&mut bytes[start..end]);
+            let checksum = crc32fast::hash(&bytes[start..end]).to_le_bytes();
+            bytes[end..end + 4].copy_from_slice(&checksum);
+            fs::write(&index, bytes)?;
+            let mut database = Database::open(&path)?;
+            let usable = database.use_position_index(&index)?;
+            Ok::<_, Box<dyn Error>>(usable.then_some(database))
+        };
+
+        // The card starts behind four offsets with its flags and its number of moves, which here
+        // takes in the start of the name. The nine bytes left of it follow as the name.
+        let card = usize::try_from(file.blocks[0])?;
+        let next = usize::try_from(file.blocks[1])? - 4;
+        let database = changed(card, next, &|block| {
+            block[33..41].copy_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02]);
+            block[41] = 10;
+        })?
+        .ok_or("Refused")?;
+        let page = NonZeroUsize::MIN;
+        let sources = slice::from_ref(&database);
+        let found = Database::compare_position(sources, &target, None, None, page)?;
+        assert_eq!(found.total, 1);
+        assert_eq!(found.rows[0].row.white, "Anderssen, Adolf");
+
+        // The second entry of the table of tag values says where the first 32 of them end.
+        let values = usize::try_from(file.values_offset)?;
+        let mut database = changed(values, values + 16, &|table| {
+            table[8..].copy_from_slice(&(1_u64 << 50).to_le_bytes());
+        })?
+        .ok_or("Refused")?;
+        let stored = database.game(NonZeroU64::MIN)?.ok_or("No game")?;
+        assert_eq!(stored, game);
+
+        // The footer holds the number of tag values. The table has two entries.
+        let footer = usize::try_from(fs::metadata(&index)?.len())? - FOOTER;
+        let refused = changed(footer, footer + FOOTER - 4, &|footer| {
+            footer[108..116].copy_from_slice(&u64::MAX.to_le_bytes());
+        })?;
+        assert!(refused.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_of_games_out_of_order_is_still_searched() -> Result<(), Box<dyn Error>> {
+        let name = format!("zobrist-index-order-{}", process::id());
+        let directory = StagingDirectory::beside(&env::temp_dir().join(name))?;
+        let path = directory.0.join("games");
+        let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+        let mut writer = DatabaseWriter::create(&path)?;
+        for _ in 0..COMMON_GAMES {
+            writer.push(&game)?;
+        }
+        writer.finish()?;
+        let index = position_index_path(&path);
+        let mut database = Database::open(&path)?;
+        database.write_position_index(&index, &PendingWrite::default())?;
+        assert!(database.use_position_index(&index)?);
+        let file = database.index.clone().ok_or("No index")?;
+        let Games::Common(list) = file.find(&Chess::new())? else {
+            return Err("No list".into());
+        };
+        let mut bytes = fs::read(&index)?;
+        let start = usize::try_from(list.games)?;
+        let end = start + COMMON_GAMES * 5;
+        // Swap the numbers of the first and the last game.
+        for byte in 0..3 {
+            bytes.swap(start + byte, end - 5 + byte);
+        }
+        let checksum = crc32fast::hash(&bytes[start..end]).to_le_bytes();
+        bytes[end..end + 4].copy_from_slice(&checksum);
+        fs::write(&index, bytes)?;
+        assert!(database.use_position_index(&index)?);
+        // Two sources make the search replay the games of the list one after the other.
+        let sources = [database.clone(), database.clone()];
+        let page = NonZeroUsize::MIN;
+        let found = Database::compare_position(&sources, &Chess::new(), None, None, page)?;
+        assert_eq!(found.total, 2 * COMMON_GAMES);
         Ok(())
     }
 

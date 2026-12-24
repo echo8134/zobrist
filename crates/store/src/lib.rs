@@ -586,6 +586,20 @@ impl PartReader<'_> {
     }
 }
 
+impl PartReader<'_> {
+    /// Reads the next bytes. A stored length can be wrong, so this sets memory aside only for
+    /// bytes that are there.
+    fn read_vec(mut self, length: u64) -> io::Result<Vec<u8>> {
+        if length > self.end - self.next {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let length = usize::try_from(length).map_err(|_| io::ErrorKind::InvalidData)?;
+        let mut bytes = vec![0; length];
+        self.read_exact(&mut bytes)?;
+        Ok(bytes)
+    }
+}
+
 impl Read for PartReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         while self.next == self.end {
