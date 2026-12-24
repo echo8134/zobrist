@@ -426,8 +426,19 @@ export function useTiles(
     ...leaving.map((ghost) => ({ ...ghost, leaves: true })),
   ];
 
+  const evaluation = tiling.tiles.find(
+    ({ kind }) => kind === "Evaluation graph",
+  );
+
   return {
     comparing,
+    showEvaluation: evaluation
+      ? () => {
+          if (maximized && maximized !== evaluation) focusTile(null);
+        }
+      : mayAdd(tiling, "Evaluation graph")
+        ? () => void add("Evaluation graph")
+        : undefined,
     restore: maximized ? () => focusTile(null) : undefined,
     analysis: {
       targets: tiling.tiles

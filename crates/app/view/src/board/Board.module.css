@@ -13,6 +13,11 @@
   isolation: isolate;
 }
 
+/* The arrows of the repertoire take this colour. Drawings of the player bring their own. */
+.ground :global(.cg-shapes) {
+  color: var(--board-repertoire);
+}
+
 .repertoireHint {
   position: absolute;
   width: 12.5%;

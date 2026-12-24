@@ -38,6 +38,7 @@ export const viewEntries = [
   "Board",
   "Notation",
   "Engine",
+  "Evaluation graph",
   "Comments",
   "Endgame tablebase",
   "---",

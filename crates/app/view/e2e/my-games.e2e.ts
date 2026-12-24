@@ -212,7 +212,7 @@ describe("My games", () => {
         await app.setWindowSize(1280, 800);
         await expect(main(app).$("h1")).toHaveText("My games");
         await expect(main(app).$('p[role="status"]')).toHaveText(
-          "No collections here yet. In Files, open the menu of a database and choose Use as, then My games, or add a tag that shows in My games. Import brings in your Lichess games or public Chess.com games.",
+          "No collections here yet. Import your games, or open the menu of a database in Files and choose Use as, then My games, or add a tag that shows in My games.",
         );
         await expect(main(app).$("p=Coming soon")).not.toExist();
         await expect(rows(app)).toBeElementsArrayOfSize(0);
@@ -231,6 +231,15 @@ describe("My games", () => {
         await app.saveScreenshot(join(screenshots, "my-games-empty.png"));
         await app.keys("Escape");
         await expect(menu).not.toExist();
+        for (const service of ["Lichess", "Chess.com"]) {
+          await main(app).$(`button=Import from ${service}`).click();
+          const panel = main(app).$(
+            `section[aria-label="Import from ${service}"]`,
+          );
+          await expect(panel).toBeDisplayed();
+          await panel.$("button=Close").click();
+          await expect(panel).not.toExist();
+        }
         await expect(
           app.$$('nav [aria-label="My games"]'),
         ).toBeElementsArrayOfSize(1);

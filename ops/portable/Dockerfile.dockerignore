@@ -1,6 +1,7 @@
 **
 !Cargo.toml
 !Cargo.lock
+!rust-toolchain.toml
 !crates/core/Cargo.toml
 !crates/core/src/**/*.rs
 !crates/store/Cargo.toml
@@ -8,11 +9,14 @@
 !crates/server/Cargo.toml
 !crates/server/src/**/*.rs
 
+!crates/engine/Cargo.toml
+!crates/engine/src/**/*.rs
+!crates/browser/Cargo.toml
+!crates/browser/src/**/*.rs
+
 # Cargo also discovers the other workspace members and their targets.
 !crates/cli/Cargo.toml
 !crates/cli/src/main.rs
-!crates/engine/Cargo.toml
-!crates/engine/src/lib.rs
 !crates/online/Cargo.toml
 !crates/online/src/lib.rs
 !crates/app/Cargo.toml
@@ -31,5 +35,6 @@
 !crates/app/view/src/**/*.tsx
 !crates/app/view/src/web/google-Dark.png
 !crates/app/view/src/web/google-Light.png
+!crates/app/view/src/web/stockfish/*
 !crates/app/view/public/pieces/*/*.svg
 !crates/app/view/public/pieces/*/LICENSE.txt

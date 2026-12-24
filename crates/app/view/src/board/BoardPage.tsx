@@ -27,7 +27,10 @@ import type { MoveSquares } from "../generated/MoveSquares";
 import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
 import styles from "./BoardPage.module.css";
-import { BoardAppearanceDialog } from "./BoardSettings";
+import {
+  BoardAppearanceDialog,
+  useHighlightedRepertoire,
+} from "./BoardSettings";
 import { takesKeys, useLeaveField } from "./fields";
 import { GameBoard } from "./GameBoard";
 import { GameDataForm } from "./GameDataForm";
@@ -104,6 +107,8 @@ export type Tiles = {
   comparing: boolean;
   restore: (() => void) | undefined;
   databases: DatabaseControls;
+  /** Shows the tile that analyses the game, unless the page has no room for it. */
+  showEvaluation: (() => void) | undefined;
   analysis: {
     targets: { tile: object; reveal: () => void; close: () => void }[];
     add: (() => object | undefined) | undefined;
@@ -249,6 +254,8 @@ export function BoardPage({
   const DatabaseTools = databases?.databaseTools;
   const RepertoireHints = databases?.repertoireHints;
   const [repertoireMoves, setRepertoireMoves] = useState<MoveSquares[]>([]);
+  const highlighted = useHighlightedRepertoire();
+  const showsRepertoire = tab.repertoireHints ?? highlighted;
   const engine = faces.find(({ beside }) => beside.analysisTools);
   const AnalysisTools = engine?.beside.analysisTools;
   const { targets, add } = tiles.analysis;
@@ -296,7 +303,7 @@ export function BoardPage({
       onAppearance={() => setAppearanceOpen(true)}
       onMove={onMove}
       onShapes={onShapes}
-      repertoire={tab.repertoireHints && !panel ? repertoireMoves : undefined}
+      repertoire={showsRepertoire && !panel ? repertoireMoves : undefined}
     />
   );
   // Setup and paste temporarily cover the tiles. Keep running tasks mounted underneath.
@@ -466,14 +473,18 @@ export function BoardPage({
               <>
                 <DatabaseTools {...tiles.databases} />
                 <IconButton
-                  name="Repertoire hints"
+                  name="Repertoire moves"
                   icon={BookOpen}
-                  pressed={!!tab.repertoireHints}
+                  pressed={showsRepertoire}
                   onClick={() =>
-                    change({ type: "toggleRepertoireHints", game: tab.game })
+                    change({
+                      type: "setRepertoireHints",
+                      game: tab.game,
+                      shown: !showsRepertoire,
+                    })
                   }
                 />
-                {tab.repertoireHints && RepertoireHints && (
+                {showsRepertoire && RepertoireHints && (
                   <RepertoireHints game={game} onMoves={setRepertoireMoves} />
                 )}
               </>

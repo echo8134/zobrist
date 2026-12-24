@@ -827,9 +827,16 @@ describe("board appearance", () => {
           await app
             .$$(`${form} fieldset`)
             .map((group) => group.getComputedLabel()),
-        ).toEqual(["Board colours", "Piece set", "Size and coordinates"]);
+        ).toEqual([
+          "Board colours",
+          "Piece set",
+          "Size and coordinates",
+          "Opening repertoire",
+        ]);
+        const size = app.$(`${form} fieldset:nth-of-type(3)`);
+        await expect(size.$('input[type="range"]')).toBeDisplayed();
+        await expect(size.$('input[type="checkbox"]')).toBeDisplayed();
         const last = app.$(`${form} fieldset:last-of-type`);
-        await expect(last.$('input[type="range"]')).toBeDisplayed();
         await expect(last.$('input[type="checkbox"]')).toBeDisplayed();
       };
       await openBoard(app, 1);

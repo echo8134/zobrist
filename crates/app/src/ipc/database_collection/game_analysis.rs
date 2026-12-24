@@ -11,9 +11,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use shakmaty::Color;
 use ts_rs::TS;
-use zobrist_core::editor::{GameEditor, MoveSymbol};
+use zobrist_core::editor::{GameEditor, MoveSymbol, PlayError};
 use zobrist_core::game::Game;
-use zobrist_engine::{GameAnalyser, Mistake};
+use zobrist_engine::{AnalysedGame, GameAnalyser, Mistake};
 use zobrist_store::{DatabaseWriter, Novelty, PendingWrite, PgnGameRow};
 
 use super::{RunningWrite, database_error, open_database, selection};
@@ -88,7 +88,7 @@ struct AnalysedRow {
 
 /// What the engine found out about the two sides of a game.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-struct Evaluated {
+pub struct Evaluated {
     /// Centipawns lost per move on average. A side without a move has no loss.
     white_loss: Option<u32>,
     black_loss: Option<u32>,
@@ -107,6 +107,16 @@ struct MistakeCount {
     blunders: usize,
     mistakes: usize,
     dubious: usize,
+}
+
+impl Evaluated {
+    pub(in crate::ipc) fn of(analysed: &AnalysedGame, with_mistakes: bool) -> Self {
+        Self {
+            white_loss: analysed.white_loss,
+            black_loss: analysed.black_loss,
+            mistakes: with_mistakes.then(|| Mistakes::count(&analysed.mistakes)),
+        }
+    }
 }
 
 impl Mistakes {
@@ -457,17 +467,13 @@ impl GamesToAnalyse {
                 state.reach(done, thinking_time);
             })?;
             let Some(analysed) = analysed else { break };
-            let mut game = analysed.game;
+            let evaluated = Evaluated::of(&analysed, work.mark_mistakes);
+            let mut editor = GameEditor::new(analysed.game);
             if work.mark_mistakes {
-                game = marked(game, &analysed.mistakes)?;
+                mark_mistakes(&mut editor, &analysed.mistakes)
+                    .map_err(|_| io::Error::other("A mistake could not be marked."))?;
             }
-            let evaluated = Evaluated {
-                white_loss: analysed.white_loss,
-                black_loss: analysed.black_loss,
-                mistakes: work
-                    .mark_mistakes
-                    .then(|| Mistakes::count(&analysed.mistakes)),
-            };
+            let game = editor.into_game();
             task.finish(*number, &game, Some(evaluated), opening);
             finished.push(game);
         }
@@ -475,19 +481,19 @@ impl GamesToAnalyse {
     }
 }
 
-fn marked(game: Game, mistakes: &[Mistake]) -> io::Result<Game> {
-    let mut editor = GameEditor::new(game);
-    for mistake in mistakes {
-        editor
-            .mark_mistake(
-                mistake.ply,
-                mistake.symbol,
-                &mistake.better,
-                mistake.evaluation,
-            )
-            .map_err(|_| io::Error::other("A mistake could not be marked."))?;
-    }
-    Ok(editor.into_game())
+/// Gives each mistake its symbol and the better line.
+pub(in crate::ipc) fn mark_mistakes(
+    editor: &mut GameEditor,
+    mistakes: &[Mistake],
+) -> Result<(), PlayError> {
+    mistakes.iter().try_for_each(|mistake| {
+        editor.mark_mistake(
+            mistake.ply,
+            mistake.symbol,
+            &mistake.better,
+            mistake.evaluation,
+        )
+    })
 }
 
 #[cfg(all(test, unix))]

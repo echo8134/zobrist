@@ -157,9 +157,26 @@ describe("recent PGN files in Files", () => {
 
     await withDesktopApp(join(work.path, "data"), async (app) => {
       await expect(app.$("main:not([hidden]) h1")).toHaveText("Files");
+      for (const [button, picker] of [
+        ["Open a file…", "PickCollectionFile"],
+        ["Create a database…", "PickNewDatabasePath"],
+      ] as const) {
+        await answerNextPicker(picker, null, app);
+        await app.$("main:not([hidden])").$(`button=${button}`).click();
+        await app.waitUntil(() =>
+          app.execute<boolean, []>("return Boolean(window.pickerRequest)"),
+        );
+      }
       await showRecent(app);
       await expect(recent(app).$("h2")).toHaveText("Recent files");
       await expect(recent(app).$("p")).toHaveText("No recent files yet.");
+      // Without an open board, the panel starts where the page does.
+      expect(await recent(app).getLocation("x")).toBe(
+        await app
+          .$("main:not([hidden])")
+          .$('.//h2[.="Open a file to get started"]/..')
+          .getLocation("x"),
+      );
       await app.$("nav").$("aria/Files").click();
       // The path appears before the file is open. The game row does not.
       for (const [path, white] of [

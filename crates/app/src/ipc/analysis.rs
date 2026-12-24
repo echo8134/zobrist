@@ -3,6 +3,9 @@
 mod cloud;
 use cloud::CloudEngine;
 pub use cloud::{CloudAnswer, CloudLookup, CloudVariation};
+mod review;
+use review::ReviewSlot;
+pub use review::{GameReview, ReviewAction};
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -41,6 +44,13 @@ pub enum AnalysisRequest {
     },
     /// Keep the exact continuation selected in the engine panel.
     AddEngineVariation(EngineVariation),
+    /// Send the default engine through the main line of an open game.
+    ReviewGame {
+        /// The open game's number.
+        game: usize,
+        /// The operation for its run.
+        action: ReviewAction,
+    },
 }
 
 mod line_count {
@@ -182,6 +192,7 @@ fn search_position(editor: &GameEditor) -> EnginePosition {
 pub(super) struct BoardAnalysis {
     // Match the page's ten-tile limit. A slow handshake must not block a neighbouring search.
     tiles: [Mutex<TileAnalysis>; 10],
+    review: ReviewSlot,
 }
 
 impl BoardAnalysis {
@@ -217,6 +228,7 @@ pub(super) fn close(board: &BoardAnalysis) {
         // An already dispatched Start can still hold a reference to this closed board.
         analysis.stop(usize::MAX);
     }
+    board.review.close();
 }
 
 impl AnalysisRequest {
@@ -231,10 +243,9 @@ impl AnalysisRequest {
                 action,
                 line_count,
             } => (game, tile, generation, engine, action, line_count),
-            Self::AddEngineVariation(row) => {
-                let games = games.games.clone();
-                let answer = spawn_blocking(move || row.insert(&games)).await?;
-                return Ok(Response::AddEngineVariation { answer });
+            Self::AddEngineVariation(row) => return row.answer(games).await,
+            Self::ReviewGame { game, action } => {
+                return review::answer(action, game, games, directory).await;
             }
         };
         let target = games.games.lock().await.open_games.get(&game).map(|open| {
@@ -324,6 +335,12 @@ impl AnalysisRequest {
 }
 
 impl EngineVariation {
+    async fn answer(self, games: &SharedGames) -> tauri::Result<Response> {
+        let games = games.games.clone();
+        let answer = spawn_blocking(move || self.insert(&games)).await?;
+        Ok(Response::AddEngineVariation { answer })
+    }
+
     fn insert(self, games: &tauri::async_runtime::Mutex<super::Games>) -> VariationAnswer {
         let Ok(moves) = self
             .moves

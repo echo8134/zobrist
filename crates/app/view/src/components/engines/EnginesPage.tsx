@@ -452,6 +452,7 @@ const variants = {
   Universal: "CPU · Universal",
   Dnnl: "CPU · DNNL",
   Cuda12: "GPU · CUDA 12",
+  Metal: "GPU · Metal",
 };
 
 const ratingList = {
@@ -601,12 +602,12 @@ function CatalogEntry({
   const action =
     retry === engine ? "Retry" : installed?.update ? "Update" : "Install";
   const rated = ratingOf(project);
-  const Hardware = cuda ? Gpu : Cpu;
+  const Hardware = cuda || build?.variant === "Metal" ? Gpu : Cpu;
   const controls = (
     <div className={actions}>
       {!build ? (
         <span>
-          {leela && "Available for Windows x64. "}No package for{" "}
+          {leela && "Available for Windows x64 and macOS. "}No package for{" "}
           {project.platform}. Use Add engine…
         </span>
       ) : download ? (
@@ -719,9 +720,11 @@ function CatalogEntry({
           <p>
             {stockfish
               ? "The universal build selects CPU instructions at startup. Zobrist selects the package for your operating system and processor."
-              : leela
-                ? "The CPU build uses oneDNN. Choose CUDA 12 only for a compatible NVIDIA GPU. Both Windows packages include the neural network and runtime libraries."
-                : "Runs on the CPU. Zobrist selects the package for your operating system and processor."}
+              : build?.variant === "Metal"
+                ? "Uses the graphics processor of your Mac through Metal. The neural network is downloaded with it. This is the project's last release with a build for macOS."
+                : leela
+                  ? "The CPU build uses oneDNN. Choose CUDA 12 only for a compatible NVIDIA GPU. Both Windows packages include the neural network and runtime libraries."
+                  : "Runs on the CPU. Zobrist selects the package for your operating system and processor."}
           </p>
           <p>
             Downloads come directly from the project. Zobrist checks the package

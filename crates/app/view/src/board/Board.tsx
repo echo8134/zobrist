@@ -36,6 +36,7 @@ import type { PositionSetup } from "./positionSetup";
 import type { Move, Shapes } from "./tabs";
 
 const { board, framedBoard, ground, repertoireHint } = styles;
+const repertoireBrush = "repertoire";
 
 function useChessground() {
   const api = useRef<Api>(null);
@@ -145,6 +146,7 @@ type BoardPicture = Shapes &
 
 type Props = {
   picture: BoardPicture;
+  /** The moves to highlight, or nothing where the board does not show the repertoire. */
   repertoire: MoveSquares[] | undefined;
   bottomSide: Side;
   focused: boolean;
@@ -385,6 +387,13 @@ export function Board({
         ...drawn,
         trustAllEvents: true,
       });
+      // The stylesheet of the board gives its layer of shapes the colour of the repertoire.
+      groundApi.current.state.drawable.brushes[repertoireBrush] = {
+        key: repertoireBrush,
+        color: "currentColor",
+        opacity: 1,
+        lineWidth: 10,
+      };
     } else {
       groundApi.current.set(drawn);
     }
@@ -440,6 +449,18 @@ export function Board({
     setup,
     groundApi,
   ]);
+
+  // The board component keeps automatic shapes apart from the drawings, so the arrows of the
+  // repertoire never reach the game.
+  useLayoutEffect(() => {
+    groundApi.current?.setAutoShapes(
+      (repertoire ?? []).map(({ from, to }) => ({
+        orig: from as Key,
+        dest: to as Key,
+        brush: repertoireBrush,
+      })),
+    );
+  }, [repertoire, groundApi]);
 
   let hint = null;
   if (

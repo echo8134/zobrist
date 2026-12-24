@@ -705,6 +705,10 @@ pre {
   padding-inline: calc(var(--gap) / 2);
   border-bottom: var(--rule);
 }
+.editor > .bar > .actionButton[aria-pressed="true"] {
+  color: var(--analysis-accent);
+  background: var(--analysis-tint);
+}
 .editor > .bar {
   grid-column: 1;
   justify-content: start;
