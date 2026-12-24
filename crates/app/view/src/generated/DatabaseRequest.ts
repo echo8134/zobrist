@@ -35,6 +35,14 @@ path: string,
 /**
  * Original game number.
  */
+number: number, } | { "type": "PreviewPgnGame", 
+/**
+ * The path of the file.
+ */
+path: string, 
+/**
+ * The number of the game in the file, counting from 1.
+ */
 number: number, } | { "type": "UseDatabaseGames", 
 /**
  * Collection containing the games. It stays unchanged.
