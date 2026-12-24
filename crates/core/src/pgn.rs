@@ -13,7 +13,12 @@ use std::str;
 
 use pgn_reader::{Nag as RawNag, RawComment, RawTag, Reader, SanPlus, Skip, Visitor};
 use shakmaty::fen::Fen;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Outcome, Position};
+use shakmaty::san::San;
+use shakmaty::uci::UciMove;
+use shakmaty::{
+    CastlingMode, Chess, Color, EnPassantMode, Outcome, Position, PositionError, Role, Setup,
+    Square,
+};
 
 use crate::game::{
     AnnotationSymbol, Game, GameBuilder, MAX_GAME_SIZE, MAX_VARIATION_DEPTH, MainLine, MoveError,
@@ -130,27 +135,27 @@ fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io:
 /// The caller separates consecutive games with a blank line. Returns an error if the tags
 /// cannot reproduce the starting position, or the reader cannot retain the tags or comments.
 pub fn write_game(game: &Game, mut output: impl Write) -> io::Result<()> {
-    let start = match start_position(game.tags()) {
-        Some(start) => start,
-        // The reader retains an invalid FEN with its empty game and skips all move text.
-        None if matches!(game.main_line(), MainLine::Empty { comments } if comments.is_empty()) => {
-            Chess::default()
-        }
-        None => {
-            return Err(io::Error::new(
+    let actual = game.start_position();
+    // A game whose FEN tag was refused is stored without moves and with the standard position.
+    // Earlier versions also refused the tags that `start_position` corrects now.
+    let refused_fen = matches!(game.main_line(), MainLine::Empty { comments } if comments.is_empty())
+        && actual.to_setup(EnPassantMode::Always) == Setup::initial()
+        && !matches!(written_position(game.tags()), Some(Ok(_)));
+    if !refused_fen {
+        let start = start_position(game.tags()).ok_or_else(|| {
+            io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid FEN would discard the move text",
+            )
+        })?;
+        if start.to_setup(EnPassantMode::Always) != actual.to_setup(EnPassantMode::Always)
+            || start.castles().mode() != actual.castles().mode()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "PGN tags do not give the game's starting position",
             ));
         }
-    };
-    let actual = game.start_position();
-    if start.to_setup(EnPassantMode::Always) != actual.to_setup(EnPassantMode::Always)
-        || start.castles().mode() != actual.castles().mode()
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "PGN tags do not give the game's starting position",
-        ));
     }
 
     for (index, tag) in game.tags().iter().enumerate() {
@@ -317,7 +322,8 @@ pub enum Reason {
     VariationWithoutMove,
     /// A variation is nested inside more than [`MAX_VARIATION_DEPTH`] others.
     VariationTooDeep,
-    /// The `FEN` tag cannot be read or is not a legal position. The game starts from the
+    /// The `FEN` tag cannot be read or is not a legal position. Castling rights and an en passant
+    /// square that the board rules out are left out instead. The game starts from the
     /// standard position and keeps no moves. The tag stays in the tag list as written.
     InvalidFen,
     /// A tag line is longer than the reader accepts, or the source ends inside it. The game
@@ -596,7 +602,11 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
         let Some(builder) = self.unfrozen_builder() else {
             return ControlFlow::Continue(());
         };
-        if let Err(error) = builder.play(san_plus.san) {
+        let played = match builder.play(san_plus.san) {
+            Err(MoveError::IllegalMove) => builder.play(as_meant(san_plus.san, builder.position())),
+            played => played,
+        };
+        if let Err(error) = played {
             let position = builder.position();
             let move_text = MoveText {
                 text: san_plus.to_string(),
@@ -692,12 +702,58 @@ fn result_tag(tags: &[Tag]) -> Option<Outcome> {
 }
 
 fn start_position(tags: &[Tag]) -> Option<Chess> {
+    written_position(tags)?
+        .or_else(PositionError::ignore_invalid_castling_rights)
+        .or_else(PositionError::ignore_invalid_ep_square)
+        .ok()
+}
+
+/// The start position exactly as the tags give it. `None` when the `FEN` tag cannot be read.
+fn written_position(tags: &[Tag]) -> Option<Result<Chess, PositionError<Chess>>> {
     let Some(fen_tag) = tags.iter().find(|tag| tag.name == "FEN") else {
-        return Some(Chess::default());
+        return Some(Ok(Chess::default()));
     };
     let fen = Fen::from_ascii(fen_tag.value.as_bytes()).ok()?;
     let mode = CastlingMode::detect(fen.as_setup());
-    fen.into_position(mode).ok()
+    Some(fen.into_position(mode))
+}
+
+/// The notation of a move that some programs write without the letter of its piece, as in
+/// `g1f3`, or with a missing or extra capture mark. A pawn move without a file stays as written,
+/// because `d5` names no capture.
+fn as_meant(san: San, position: &Chess) -> San {
+    match san {
+        San::Normal {
+            role: Role::Pawn,
+            file: Some(file),
+            rank: Some(rank),
+            to,
+            promotion,
+            ..
+        } => UciMove::Normal {
+            from: Square::from_coords(file, rank),
+            to,
+            promotion,
+        }
+        .to_move(position)
+        .map_or(san, |named| San::from_move(position, named)),
+        San::Normal {
+            role,
+            file,
+            rank,
+            capture,
+            to,
+            promotion,
+        } if role != Role::Pawn || file.is_some() => San::Normal {
+            role,
+            file,
+            rank,
+            capture: !capture,
+            to,
+            promotion,
+        },
+        San::Normal { .. } | San::Castle(_) | San::Put { .. } | San::Null => san,
+    }
 }
 
 fn decode_utf8_or_latin1(bytes: &[u8]) -> String {
