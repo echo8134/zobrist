@@ -51,7 +51,10 @@ export const config: WebdriverIO.Config = {
           )
           .waitForDisplayed();
         const boards = () => browser.$$("header [data-board-tab]");
-        const discard = () => browser.$("header").$("button=Close");
+        const discard = () =>
+          browser
+            .$('dialog[aria-labelledby="close-message"]')
+            .$("button=Discard");
         for (let count = await boards().length; count > 0; count--) {
           await browser
             .$('header [data-board-tab] + button[aria-label^="Close "]')

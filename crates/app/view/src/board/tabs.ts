@@ -122,8 +122,10 @@ export type Shown = {
   views?: readonly View[] | undefined;
   /** Late replies must never find another picker or list under the original identity. */
   lastViewId?: number;
-  /** The tab that asks whether to close it with the changes of its game. */
+  /** The tab whose close asks what to do with the changes of its game. */
   asksToClose?: Tab["game"];
+  /** The tab that closes once its open save form has saved its game. */
+  closesAfterSave?: Tab["game"];
 };
 
 export type Move = { from: string; to: string; promotion: Promotion | null };
@@ -180,6 +182,7 @@ export type Change =
   | ({ type: "updateGameFile" } & ChangedGameFile)
   | { type: "refuseSave"; game: number; refusal: SaveRefusal }
   | { type: "askToClose"; game: number }
+  | { type: "closeAfterSave"; game: number }
   | { type: "keepTab" }
   | { type: "closeTab"; game: number }
   | {
@@ -570,7 +573,21 @@ function withoutQuestionOf(shown: Shown, game: number | undefined): Shown {
   return rest;
 }
 
+function withoutCloseAfterSave(shown: Shown): Shown {
+  if (shown.closesAfterSave === undefined) return shown;
+  const { closesAfterSave: _, ...rest } = shown;
+  return rest;
+}
+
 export function apply(shown: Shown, change: Change): Shown {
+  const next = withChange(shown, change);
+  const tab = next.tabs.find(({ game }) => game === next.closesAfterSave);
+  // The save form closes after a save and after a cancel. Only a save leaves no changes.
+  const waits = tab && (tab.gameData === "openToSave" || !tab.picture.unsaved);
+  return waits ? next : withoutCloseAfterSave(next);
+}
+
+function withChange(shown: Shown, change: Change): Shown {
   if (change.type === "drawPicture" || change.type === "drawPlace") {
     const current = shown.tabs.find((tab) => tab.game === change.game);
     if (
@@ -854,15 +871,24 @@ export function apply(shown: Shown, change: Change): Shown {
         };
       });
     case "refuseSave":
-      return withChangedTab(shown, change.game, (tab) => ({
-        ...tab,
-        refusedSave: change.refusal,
-        saveWarning: undefined,
-      }));
+      return withChangedTab(
+        shown.closesAfterSave === change.game
+          ? withoutCloseAfterSave(shown)
+          : shown,
+        change.game,
+        (tab) => ({
+          ...tab,
+          refusedSave: change.refusal,
+          saveWarning: undefined,
+        }),
+      );
     case "askToClose":
-      return { ...shown, asksToClose: change.game };
+      // A late close must not put another game under the answer that the player is about to give.
+      return { ...shown, asksToClose: shown.asksToClose ?? change.game };
+    case "closeAfterSave":
+      return { ...shown, closesAfterSave: change.game };
     case "keepTab":
-      return withoutQuestionOf(shown, shown.asksToClose);
+      return withoutCloseAfterSave(withoutQuestionOf(shown, shown.asksToClose));
     case "closeTab":
       return closeView(shown, { board: change.game });
     case "openDocument": {

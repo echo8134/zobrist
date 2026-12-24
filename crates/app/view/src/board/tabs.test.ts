@@ -2898,6 +2898,65 @@ test("the question ends with Keep, with the close of its tab, and when its game 
   ).toBe(7);
 });
 
+function twoChangedTabs() {
+  return tabState({
+    tabs: [7, 8].map((game) => ({
+      game,
+      picture: changedWithoutFile,
+      bottomSide: "white",
+      gameData: "closed",
+    })),
+    page: "Home",
+    shownTab: 7,
+  });
+}
+
+test("a close request for another game leaves the open question with its own game", () => {
+  const { change, shown } = twoChangedTabs();
+  change({ type: "askToClose", game: 7 });
+  change({ type: "askToClose", game: 8 });
+  expect(shown().asksToClose).toBe(7);
+});
+
+test("a tab closes after a save only when its own save form made that save", () => {
+  const { change, shown } = twoChangedTabs();
+  change({ type: "setGameData", game: 7, gameData: "openToSave" });
+  change({ type: "closeAfterSave", game: 7 });
+  expect(shown().closesAfterSave).toBe(7);
+
+  change({ type: "drawPicture", game: 7, picture: savedInFile });
+  change({ type: "setGameData", game: 7, gameData: "closed" });
+
+  expect(shown().closesAfterSave).toBe(7);
+  // When nothing closed the tab, a new edit starts over.
+  change({ type: "drawPicture", game: 7, picture: changedFromFile });
+  expect(shown()).not.toHaveProperty("closesAfterSave");
+});
+
+test.each<[string, Change]>([
+  [
+    "the save form is cancelled",
+    { type: "setGameData", game: 7, gameData: "closed" },
+  ],
+  [
+    "the save is refused",
+    {
+      type: "refuseSave",
+      game: 7,
+      refusal: { type: "Refusal", reason: "cannotWrite", system: null },
+    },
+  ],
+  ["another tab takes the focus", { type: "showTab", game: 8 }],
+  ["the tab closes", { type: "closeTab", game: 7 }],
+  ["the player keeps the tab", { type: "keepTab" }],
+])("a tab no longer closes after a save once %s", (_, ending) => {
+  const { change, shown } = twoChangedTabs();
+  change({ type: "setGameData", game: 7, gameData: "openToSave" });
+  change({ type: "closeAfterSave", game: 7 });
+  change(ending);
+  expect(shown()).not.toHaveProperty("closesAfterSave");
+});
+
 test("only a fresh board offers starting actions and replay leaves them hidden", async () => {
   const { change, shown } = tabState({
     tabs: [],

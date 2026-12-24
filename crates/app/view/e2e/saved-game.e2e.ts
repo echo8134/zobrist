@@ -8,7 +8,9 @@ import {
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool, fromMiddleOfBoard, showBoardTile } from "./board";
-import { pick } from "./file-picker";
+import { answerNextPicker, pick } from "./file-picker";
+import { nativeKey } from "./native-key";
+import { nativeClick } from "./native-pointer";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -37,6 +39,9 @@ const tool = (name: string) =>
 const refusedSave = () => browser.$('main:not([hidden]) > [role="alert"]');
 const form = () => browser.$("dialog:modal form");
 const confirmSave = () => form().$("aria/Save").click();
+const question = () => browser.$('dialog[aria-labelledby="close-message"]');
+const answer = (name: "Cancel" | "Discard" | "Save") =>
+  question().$(`button=${name}`);
 const commentField = () =>
   browser.$("main section[aria-label=Comments]").$("aria/Comment");
 
@@ -398,38 +403,48 @@ describe("the games of a file in tabs", () => {
     await expect(dot(4)).toExist();
     expect(await tab(4).getSize()).toEqual({ width: 160, height: 28 });
 
-    await closeButton(4).click();
+    await nativeClick(browser, closeButton(4));
 
+    await expect(question().$("h2")).toHaveText("Save changes to New game?");
+    await expect(browser.$$("dialog:modal")).toBeElementsArrayOfSize(1);
+    expect(
+      await question()
+        .$$("button")
+        .map((button) => button.getText()),
+    ).toEqual(["Cancel", "Discard", "Save"]);
+    expect(
+      await browser.execute(`
+        const { left, right, top, bottom } = document.querySelector("dialog:modal").getBoundingClientRect();
+        return [left + right - innerWidth, top + bottom - innerHeight].every((offset) => Math.abs(offset) <= 2);
+      `),
+    ).toBe(true);
     await expect(tabs()).toBeElementsArrayOfSize(4);
-    await expect(tab(4)).toHaveText("Close without saving?");
-    await expect(tab(4)).toHaveAttribute("aria-label", "New game, not saved");
-    expect(await tab(4).getSize()).toEqual({ width: 280, height: 28 });
-    expect((await tab(4).getCSSProperty("font-size")).value).toBe("12px");
-    await expect(closeButton(4)).not.toExist();
-    const close = browser.$("header").$("aria/Close");
-    const keep = browser.$("header").$("aria/Keep");
-    await expect(close).toHaveText("Close");
-    await expect(keep).toHaveText("Keep");
-    expect(await close.getSize("height")).toBe(20);
-    expect(await keep.getSize("height")).toBe(20);
-    // The question ends before the two buttons, and they stand inside the tab.
-    const question = tab(4).$("span:not(:empty)");
-    const questionRight =
-      (await question.getLocation("x")) + (await question.getSize("width"));
-    expect(questionRight).toBeLessThan(await close.getLocation("x"));
-    const tabRight = (await tab(4).getLocation("x")) + 280;
-    const keepRight =
-      (await keep.getLocation("x")) + (await keep.getSize("width"));
-    expect(tabRight - keepRight).toBe(4);
-
-    await keep.click();
-
     await expect(tab(4)).toHaveText("New game");
-    expect(await tab(4).getSize("width")).toBe(160);
+    await browser.saveScreenshot(`${screenshots}/close-question.png`);
+
+    await expect(answer("Cancel")).toBeFocused();
+    for (const [key, name] of [
+      ["tab", "Discard"],
+      ["tab", "Save"],
+      ["tab", "Cancel"],
+      ["shift-tab", "Save"],
+    ] as const) {
+      nativeKey(key);
+      await expect(answer(name)).toBeFocused();
+    }
+    nativeKey("escape");
+    await expect(question()).not.toExist();
+    expect(await notation()).toBe("1. [e4]");
+
+    await nativeClick(browser, closeButton(4));
+    await nativeClick(browser, answer("Cancel"));
+    await expect(question()).not.toExist();
+    await expect(tabs()).toBeElementsArrayOfSize(4);
+    expect(await notation()).toBe("1. [e4]");
     await expect(dot(4)).toExist();
 
-    await closeButton(4).click();
-    await browser.$("header").$("aria/Close").click();
+    await nativeClick(browser, closeButton(4));
+    await nativeClick(browser, answer("Discard"));
 
     await expect(tabs()).toBeElementsArrayOfSize(3);
     await expect(tab(3)).toHaveAttribute("aria-selected", "true");
@@ -460,25 +475,39 @@ describe("the games of a file in tabs", () => {
       });
     `);
 
-    await expect(tab(1)).toHaveText("Close without saving?");
+    await expect(question().$("h2")).toHaveText(
+      "Save changes to Epsilon - Delta?",
+    );
     await expect(tabs()).toBeElementsArrayOfSize(2);
-    await browser.$("header").$("aria/Keep").click();
+    await answer("Cancel").click();
     await expect(tab(1)).toHaveText("Epsilon - Delta");
     await expect(dot(1)).toExist();
   });
 
-  it("ends the question when the game is saved while the tab asks", async () => {
+  it("keeps a new game open when its save is cancelled, also after a later save", async () => {
     await browser.$("header").$("aria/New board").click();
     await expect(tab(3)).toHaveAttribute("aria-selected", "true");
     await playMove("d2", "d4");
     await closeButton(3).click();
-    await expect(tab(3)).toHaveText("Close without saving?");
+    await answer("Save").click();
+    await expect(form().$("aria/Save")).toBeEnabled();
+    await answerNextPicker("PickPgnPath", null);
+    await form().$("button=New PGN…").click();
+    await browser.waitUntil(async () =>
+      Boolean(await browser.execute("return window.pickerRequest")),
+    );
+    await expect(form().$("button=Cancel")).toBeEnabled();
+    await form().$("button=Cancel").click();
+    await expect(form()).not.toExist();
+    await expect(tab(3)).toHaveAttribute("aria-selected", "true");
+    await expect(dot(3)).toExist();
+    expect(await notation()).toBe("1. [d4]");
 
     await browser.keys(["Control", "s"]);
 
     await confirmSave();
-    await expect(tab(3)).toHaveText("New game");
     await expect(dot(3)).not.toExist();
+    await expect(tabs()).toBeElementsArrayOfSize(3);
     await closeButton(3).click();
     await expect(tabs()).toBeElementsArrayOfSize(2);
   });
@@ -542,5 +571,59 @@ describe("the games of a file in tabs", () => {
     await expect(rows()).toBeElementsArrayOfSize(2);
     expect(readFileSync(path, "utf8")).toBe(`${newGame}\n${newGame}`);
     await browser.saveScreenshot(`${screenshots}/save-as-new-double-click.png`);
+  });
+
+  it("closes only the game that the question saved, and not after a failed save", async () => {
+    const path = `${work}/close.pgn`;
+    writeFileSync(path, "1. e4 *\n");
+    await showFilesPage();
+    await pick("File", path);
+    await expect(rows()).toBeElementsArrayOfSize(1);
+    const before = await tabs().length;
+    const edited = before + 1;
+    await rows()[0]?.click();
+    await expect(tabs()).toBeElementsArrayOfSize(edited);
+    await browser.$("main section[aria-label=Notation]").$("button=e4").click();
+    await expect(
+      browser.$("main section[aria-label=Notation] [aria-current]"),
+    ).toHaveText("e4");
+    await playMove("e7", "e5");
+    await expect(dot(edited)).toExist();
+
+    // Another program puts a game before this one, so the game cannot be replaced.
+    const changedOutside = '[White "Outside"]\n\n1. d4 *\n\n1. e4 *\n';
+    writeFileSync(path, changedOutside);
+    await tab(1).click();
+    await expect(tab(1)).toHaveAttribute("aria-selected", "true");
+    await closeButton(edited).click();
+    await answer("Save").click();
+    await expect(refusedSave()).toHaveText(
+      "The file changed since this game was opened. Save it as a new game.",
+    );
+    await expect(question()).not.toExist();
+    await expect(tab(edited)).toHaveAttribute("aria-selected", "true");
+    await expect(dot(edited)).toExist();
+    expect(await notation()).toBe("1. e4 [e5]");
+    expect(readFileSync(path, "utf8")).toBe(changedOutside);
+
+    await tool("Save as new game").click();
+    await confirmSave();
+    await expect(dot(edited)).not.toExist();
+    await expect(tabs()).toBeElementsArrayOfSize(edited);
+
+    await playMove("g1", "f3");
+    await expect(dot(edited)).toExist();
+    await browser.keys(["Control", "w"]);
+    await answer("Save").click();
+    await expect(tabs()).toBeElementsArrayOfSize(before);
+    expect(readFileSync(path, "utf8")).toBe(
+      `${changedOutside}\n1. e4 e5 2. Nf3 *\n`,
+    );
+
+    await showFilesPage(path);
+    await expect(rows()).toBeElementsArrayOfSize(3);
+    await rows()[2]?.click();
+    await expect(tabs()).toBeElementsArrayOfSize(edited);
+    expect(await notation()).toBe("1. e4 e5 2. Nf3");
   });
 });

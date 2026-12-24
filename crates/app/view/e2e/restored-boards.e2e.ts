@@ -405,7 +405,10 @@ describe("boards after quitting and starting zobrist", function () {
         const header = app.$("header");
         for (const name of ["New game", "Gamma - Delta"]) {
           await header.$(`aria/Close ${name}`).click();
-          await header.$("button=Close").click();
+          await app
+            .$('dialog[aria-labelledby="close-message"]')
+            .$("button=Discard")
+            .click();
         }
         await expectLibrary(app);
         await waitForSession(app, session, { boards: [], selected: null });
@@ -587,7 +590,10 @@ describe("boards after quitting and starting zobrist", function () {
 
       const header = app.$("header");
       await header.$("aria/Close New game").click();
-      await header.$("button=Close").click();
+      await app
+        .$('dialog[aria-labelledby="close-message"]')
+        .$("button=Discard")
+        .click();
       await header.$("aria/Close Gamma - Delta").click();
       await header.$("aria/Close Alpha - Beta").click();
       await expect(tabs(app)).toBeElementsArrayOfSize(0);

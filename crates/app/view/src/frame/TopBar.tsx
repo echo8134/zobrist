@@ -22,7 +22,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -64,11 +63,9 @@ const {
   tabStrip,
   tabList,
   closableTab,
-  asking,
   tabButton,
   dot,
   closeButton,
-  answers,
   tabLabel,
   leftHalf,
   rightHalf,
@@ -78,7 +75,6 @@ const {
   feedbackDialog,
 } = styles;
 
-const question = "Close without saving?";
 const openSplit = "Open in split view";
 
 function sideName(pair: Pair, first: boolean) {
@@ -230,8 +226,6 @@ type Props = {
   onOpenTab: () => void;
   onOpenFiles: () => void;
   onBeforeTabPress: () => void;
-  onCloseWithoutSaving: (tab: number) => void;
-  onKeepTab: () => void;
 };
 
 export function TopBar({
@@ -248,8 +242,6 @@ export function TopBar({
   onOpenTab,
   onOpenFiles,
   onBeforeTabPress,
-  onCloseWithoutSaving,
-  onKeepTab,
 }: Props) {
   const { asksToClose, preview } = shown;
   const focus = focusOf(shown);
@@ -258,7 +250,6 @@ export function TopBar({
   const splitName = pairInView ? "Manage split view" : openSplit;
   const splitButton = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLDialogElement>(null);
-  const questionId = useId();
   const selected = useRef<HTMLDivElement>(null);
   const marked: TabKey | undefined =
     asksToClose === undefined ? focus : { board: asksToClose };
@@ -326,7 +317,6 @@ export function TopBar({
         : [{ key: entry }],
   );
   const tabsInStrip = halves.map(({ key, half, pair }, place) => {
-    const asks = "board" in key && key.board === asksToClose;
     /** One tab of the strip. A pair is two of them without a gap. */
     const frame = (id: string, content: ReactNode) => (
       <div
@@ -336,7 +326,6 @@ export function TopBar({
           half === "left" && leftHalf,
           half === "right" && rightHalf,
           pair && pair === pairInView && inView,
-          asks && asking,
         ]
           .filter(Boolean)
           .join(" ")}
@@ -433,36 +422,13 @@ export function TopBar({
               ? `${title} · Drag to either side`
               : title
           }
-          {...(!asks && gestures(key, pair))}
+          {...gestures(key, pair)}
           onClick={() => change({ type: "showTab", game: tab.game })}
         >
           {unsaved && <span className={dot} />}
-          {asks ? (
-            <span id={questionId}>{question}</span>
-          ) : (
-            <span className={tabLabel}>{title}</span>
-          )}
+          <span className={tabLabel}>{title}</span>
         </button>
-        {asks ? (
-          <div className={answers}>
-            <button
-              type="button"
-              aria-describedby={questionId}
-              onClick={() => onCloseWithoutSaving(tab.game)}
-            >
-              Close
-            </button>
-            <button
-              type="button"
-              aria-describedby={questionId}
-              onClick={onKeepTab}
-            >
-              Keep
-            </button>
-          </div>
-        ) : (
-          close(title)
-        )}
+        {close(title)}
       </>,
     );
   });

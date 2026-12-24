@@ -750,11 +750,13 @@ describe("split tabs and the sidebar preview", function () {
       const closeBoard = app.$(
         'header [data-half="right"]:has(> [data-board-tab]) > [aria-label^="Close "]',
       );
-      await closeBoard.click();
-      await app.$("header").$("button=Keep").click();
+      const question = app.$('dialog[aria-labelledby="close-message"]');
+      await nativeClick(app, closeBoard);
+      await question.$("button=Cancel").click();
       await expectStrip(app, ["Files | Events", "Engines | New game"]);
-      await closeBoard.click();
-      await app.$("header").$("button=Close").click();
+      await expect(pane(app, "Right").$(currentMove)).toHaveText("d4");
+      await app.$("aria/Close right view").click();
+      await question.$("button=Discard").click();
       await expectStrip(app, ["Files | Events", "Engines"]);
       await expect(divider(app)).not.toExist();
       await expect(heading(app)).toHaveText("Engines");

@@ -169,3 +169,29 @@
 .waiting::backdrop {
   background: transparent;
 }
+
+.closeQuestion {
+  width: min(var(--dialog-width), 90vw);
+  padding: var(--game-data-padding);
+  border: 1px solid var(--game-data-line-color);
+  border-radius: var(--entry-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+}
+
+.closeQuestion::backdrop {
+  background: color-mix(in srgb, var(--text-color) 25%, transparent);
+}
+
+.closeQuestion h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--collection-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.closeAnswers {
+  display: flex;
+  justify-content: end;
+  gap: var(--game-data-gap);
+}

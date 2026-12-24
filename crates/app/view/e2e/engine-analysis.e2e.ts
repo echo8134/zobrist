@@ -370,7 +370,10 @@ describe("the default engine on the board", () => {
         await session
           .$("header [role=tab][data-board-tab][aria-selected=true] + button")
           .click();
-        await session.$("header").$("button=Close").click();
+        await session
+          .$('dialog[aria-labelledby="close-message"]')
+          .$("button=Discard")
+          .click();
         await expectExit(onePid);
         await control("Start engine").click();
         await session.waitUntil(() =>

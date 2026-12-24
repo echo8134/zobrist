@@ -99,8 +99,6 @@ function stripCommands(shown: Shown) {
     onOpenTab: vi.fn(),
     onOpenFiles: vi.fn(),
     onBeforeTabPress: vi.fn(),
-    onCloseWithoutSaving: vi.fn(),
-    onKeepTab: vi.fn(),
   };
 }
 
@@ -255,6 +253,19 @@ test("tab titles have no icons and keep their preview, close and unsaved control
   expect(bar).toContain('aria-label="Close League"');
   expect(bar).toContain('aria-label="New game, not saved"');
   expect(bar).toContain('aria-label="Close New game"');
+});
+
+test("a tab keeps its title and close control while its game asks to be saved", () => {
+  const picture = { tags: [], unsaved: true } as unknown as Tab["picture"];
+  const bar = render({
+    ...start,
+    tabs: [{ game: 1, picture, bottomSide: "white", gameData: "closed" }],
+    shownTab: 1,
+    asksToClose: 1,
+  });
+  expect(bar).toContain('aria-label="New game, not saved"');
+  expect(bar).toContain('aria-label="Close New game"');
+  expect(bar).not.toContain("Close without saving?");
 });
 
 test("two views of a file show its path and select the focused copy", () => {

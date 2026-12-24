@@ -15,8 +15,6 @@ import {
   apply,
   type Change,
   canGoBack,
-  closeOrAsk,
-  closeTab,
   documentKey,
   focusOf,
   openTab,
@@ -337,7 +335,13 @@ export function Frame() {
     }),
     [change, app, hasDraft],
   );
-  const { edit, prompt, afterSave } = usePaneChanges(newest, boards, hasDraft);
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  const {
+    edit,
+    prompt,
+    close: closeBoard,
+    afterSave,
+  } = usePaneChanges(newest, boards, hasDraft, restoreFocus);
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
     if (restoring.current !== undefined) return;
@@ -436,7 +440,6 @@ export function Frame() {
     };
   }, [change, hasDraft, restore, session, tell]);
 
-  const restoreFocus = useRef<HTMLElement | null>(null);
   const rememberFocus = useCallback(() => {
     if (newest.current.asksToClose !== undefined) return;
     const field = document.activeElement;
@@ -457,9 +460,9 @@ export function Frame() {
       const board = document.querySelector(`main[data-game="${game}"]`);
       if (!board?.contains(restoreFocus.current)) restoreFocus.current = null;
       restoreFocus.current?.blur();
-      void closeOrAsk(game, boards.now, change, () => hasDraft(game));
+      closeBoard(game);
     },
-    [boards, change, hasDraft],
+    [change, closeBoard],
   );
 
   useLayoutEffect(() => {
@@ -534,14 +537,7 @@ export function Frame() {
       </main>
     );
   }
-  const {
-    tabs,
-    page,
-    shownTab,
-    asksToClose,
-    documents = [],
-    pages: pageTabs = [],
-  } = shown;
+  const { tabs, page, shownTab, documents = [], pages: pageTabs = [] } = shown;
   const focus = focusOf(shown);
   const pair = activePair(shown);
   const share = pair?.share ?? 50;
@@ -746,13 +742,6 @@ export function Frame() {
             ?.focus();
         }}
         onBeforeTabPress={rememberFocus}
-        onCloseWithoutSaving={(game) => closeTab(game, change)}
-        onKeepTab={() => {
-          change({ type: "keepTab" });
-          if (asksToClose === shownTab)
-            restoreFocus.current?.focus({ preventScroll: true });
-          restoreFocus.current = null;
-        }}
       />
       <IconBar
         open={iconBarOpen}
