@@ -272,7 +272,7 @@ test("a card shows an Elo rating only for the exact release that a rating list t
   );
   expect(rated).toContain("<dt>List</dt><dd>CCRL 40/15, 24 December 2026</dd>");
   expect(rated).toContain(
-    "<dt>Tested</dt><dd>Stockfish 19 64-bit, 1,759 games</dd>",
+    "<dt>Tested</dt><dd>Stockfish 19 64-bit, 1,805 games</dd>",
   );
   expect(rated).toContain(
     "<dt>Conditions</dt><dd>40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.</dd>",
@@ -378,7 +378,7 @@ test("the extra engines run from the highest rating to the lowest with unrated r
   const reversed = renderExtras(offers.toReversed());
   expect(names(reversed)).toHaveLength(offers.length);
   expect(ratings(reversed)).toEqual([
-    3620, 3617, 3612, 3611, 3610, 3610, 3608, 3607, 3607,
+    3620, 3616, 3612, 3611, 3610, 3609, 3608, 3607, 3607, 3600,
   ]);
   const untested = offers.map((offer) =>
     offer.engine === "Reckless" ? { ...offer, version: "0.10.0" } : offer,
