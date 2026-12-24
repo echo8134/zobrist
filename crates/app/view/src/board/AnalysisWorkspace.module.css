@@ -91,7 +91,7 @@
 
 /* A phone held sideways: the host tells how high the board can be, and the board stays in view
    while the parts beside it scroll. */
-@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+@media (min-aspect-ratio: 8 / 5) and (max-height: 500px) and (pointer: coarse) {
   .tiles,
   .tiles[data-panel],
   .tiles[data-engine],

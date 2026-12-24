@@ -409,7 +409,7 @@
 }
 
 /* A phone held sideways is too low for rows above and below the board, so they stand beside it. */
-@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+@media (min-aspect-ratio: 8 / 5) and (max-height: 500px) and (pointer: coarse) {
   .tileBoard .withPlayers:has(.playerRow) {
     --control-height: 0px;
     --beside-board: calc(3 * var(--player-control-width) + var(--tile-gap));
