@@ -763,6 +763,9 @@ const MARKED_TAG_LINE: &str = "\u{feff}[";
 /// start of a game, before it skips whitespace, so a mark after an empty line would hide the
 /// tag line behind it. A file joined without a final line break puts the mark at the end of the
 /// last line of move text, and the line break makes the tag line behind it start a line.
+///
+/// Also ends the source with a line break behind an annotation symbol like `$1`, because
+/// pgn-reader drops a symbol that no other byte follows.
 struct WithoutByteOrderMarks<'trail, R> {
     source: R,
     trail: &'trail RefCell<Trail>,
@@ -770,6 +773,8 @@ struct WithoutByteOrderMarks<'trail, R> {
     start: usize,
     end: usize,
     at_line_start: bool,
+    /// The bytes since the last `$` are all digits.
+    in_symbol: bool,
     source_done: bool,
 }
 
@@ -782,6 +787,7 @@ impl<'trail, R: Read> WithoutByteOrderMarks<'trail, R> {
             start: 0,
             end: 0,
             at_line_start: true,
+            in_symbol: false,
             source_done: false,
         }
     }
@@ -814,7 +820,12 @@ impl<R: Read> Read for WithoutByteOrderMarks<'_, R> {
                 continue;
             }
             if window.is_empty() {
-                return Ok(0);
+                if !mem::take(&mut self.in_symbol) {
+                    return Ok(0);
+                }
+                out[0] = b'\n';
+                self.trail.borrow_mut().hand(b"\n");
+                return Ok(1);
             }
             if window.starts_with(mark) {
                 self.start += 3;
@@ -827,6 +838,7 @@ impl<R: Read> Read for WithoutByteOrderMarks<'_, R> {
                 trail.hand(b"\n");
                 trail.skip(2);
                 self.at_line_start = true;
+                self.in_symbol = false;
                 return Ok(1);
             }
             let limit = window.len().min(out.len());
@@ -835,6 +847,9 @@ impl<R: Read> Read for WithoutByteOrderMarks<'_, R> {
             out[..stop].copy_from_slice(&window[..stop]);
             self.trail.borrow_mut().hand(&window[..stop]);
             self.at_line_start = window[stop - 1] == b'\n';
+            if let Some(byte) = window[..stop].iter().rfind(|byte| !byte.is_ascii_digit()) {
+                self.in_symbol = *byte == b'$';
+            }
             self.start += stop;
             return Ok(stop);
         }

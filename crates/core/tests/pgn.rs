@@ -250,6 +250,20 @@ fn reads_null_moves_written_as_dashes_and_as_z0() {
 }
 
 #[test]
+fn reads_a_symbol_that_ends_the_source() {
+    for source in ["1. e4 e5 $16", "1. e4 e5 $16\n"] {
+        let entries = read(source.as_bytes()).unwrap();
+        let (game, problem) = split(&entries[0]).unwrap();
+
+        assert_eq!(problem, None);
+        assert_eq!(notation(game), ["e4", "e5"]);
+        let last = game.steps().last().unwrap();
+        assert_eq!(last.node().annotation_symbols(), [AnnotationSymbol(16)]);
+        assert_eq!(ranges(source.as_bytes()).unwrap(), [Some(0..12)]);
+    }
+}
+
+#[test]
 fn reads_nested_variations_with_comments_and_symbols() {
     let entries =
         read(b"1. e4 e5 (1... c5 {Sicilian} 2. Nf3 (2. c3 $6) d6 !?) (1... e6) 2. Nf3 $1 *\n")
