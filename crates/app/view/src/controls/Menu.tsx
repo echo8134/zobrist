@@ -12,6 +12,8 @@ export type MenuAction = {
   shortcut?: string;
   checked?: boolean;
   disabled: boolean;
+  /** The menu stays open after this entry, so that several can be chosen. */
+  staysOpen?: boolean;
   run: () => void;
 };
 
@@ -261,7 +263,7 @@ export function Menu({
                   placement.onSubmenu?.(null);
               }}
               onClick={() => {
-                onClose("dismiss");
+                if (!entry.staysOpen) onClose("dismiss");
                 entry.run();
               }}
             >
