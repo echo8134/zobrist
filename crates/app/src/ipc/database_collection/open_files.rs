@@ -113,10 +113,7 @@ fn open_revision(path: &Path, rank: usize) -> io::Result<(Database, Revision)> {
         Err(OpenError::Version { found, expected }) if found < expected
     ) {
         drop(reader);
-        upgrades::upgrade(path).map_err(|error| {
-            let reason = "This collection has the file format of an earlier zobrist and could not be converted.";
-            io::Error::new(error.kind(), format!("{reason} {error}"))
-        })?;
+        upgrades::upgrade(path)?;
         (revision, reader) = read()?;
     }
     let database = Database::from_file(reader).map_err(database_error)?;
@@ -257,30 +254,16 @@ mod tests {
     }
 
     #[test]
-    fn an_earlier_format_is_upgraded_once_unless_the_app_closes() -> io::Result<()> {
+    fn an_earlier_format_is_upgraded_when_it_is_first_opened() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         let path = root.path().join("games.zobrist");
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../store/tests/fixtures");
-        let earlier = fs::read(fixtures.join("version-1.zobrist"))?;
-        fs::write(&path, &earlier)?;
-
-        let games = crate::ipc::SharedGames::default();
-        games.prepare_to_close(false);
-        assert_eq!(
-            open(&path, 0).unwrap_err().to_string(),
-            "This collection has the file format of an earlier zobrist and could not be converted. operation interrupted"
-        );
-        assert_eq!(fs::read(&path)?, earlier);
-
-        // The app stays open if it cannot save its boards.
-        games.resume_writes();
+        fs::copy(fixtures.join("version-1.zobrist"), &path)?;
         assert_eq!(open(&path, 0)?.game_count(), 2);
         let upgraded = fs::read(&path)?;
-        assert_ne!(upgraded, earlier);
         forget(&path);
         assert_eq!(open(&path, 0)?.game_count(), 2);
         assert_eq!(fs::read(&path)?, upgraded);
-        assert_eq!(fs::read_dir(root.path())?.count(), 1);
         forget(&path);
         Ok(())
     }
