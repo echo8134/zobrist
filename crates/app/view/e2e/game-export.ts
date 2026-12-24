@@ -1,8 +1,31 @@
 import { once } from "node:events";
-import { createServer } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { text } from "node:stream/consumers";
 
 const portVariable = "ZOBRIST_TEST_EXPORT_PORT";
+
+/**
+ * Files asks for the public list of tournaments by itself, whatever a test does. Only that one
+ * request passes unrecorded, and only while it says nothing about the player.
+ */
+export function refuseTournamentList(
+  request: IncomingMessage,
+  response: ServerResponse,
+) {
+  if (
+    request.method !== "GET" ||
+    request.url !== "/api/broadcast/top" ||
+    request.headers.authorization !== undefined ||
+    request.headers.cookie !== undefined
+  )
+    return false;
+  response.writeHead(404).end();
+  return true;
+}
 
 type PlayerReply = "games" | "empty" | "refused" | "hold";
 
@@ -200,11 +223,7 @@ export async function startGameExports() {
 
     const path = request.url ?? "/";
     const url = new URL(path, "http://127.0.0.1");
-    // Files asks for the public list of tournaments by itself, whatever a test does.
-    if (path === "/api/broadcast/top") {
-      response.writeHead(404).end();
-      return;
-    }
+    if (refuseTournamentList(request, response)) return;
     requests.push(path);
     if (url.pathname.startsWith("/api/study/")) {
       if (

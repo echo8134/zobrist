@@ -15,6 +15,7 @@ import { expect } from "@wdio/globals";
 import { chooseBoardTool, play, reload, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
+import { refuseTournamentList } from "./game-export";
 import { removeFolder } from "./remove-folder";
 import { choose, menu, title } from "./tiles";
 
@@ -58,11 +59,7 @@ async function onBoard(
   const program = join(work, "local");
   const requests: ServerResponse[] = [];
   const server = createServer(async (request, response) => {
-    // Files asks for the public list of tournaments by itself, whatever a test does.
-    if (request.url === "/api/broadcast/top") {
-      response.writeHead(404).end();
-      return;
-    }
+    if (refuseTournamentList(request, response)) return;
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const fields = url.searchParams;
     const lichess =
