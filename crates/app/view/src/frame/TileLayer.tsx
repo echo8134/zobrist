@@ -446,7 +446,6 @@ export function useTiles(
   );
 
   return {
-    comparing,
     showEvaluation: evaluation
       ? () => {
           if (maximized && maximized !== evaluation) focusTile(null);

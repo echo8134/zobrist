@@ -1,7 +1,7 @@
-import type { DatabaseGame } from "../../generated/DatabaseGame";
-import type { GameResult } from "../../generated/GameResult";
-import type { NotationMove } from "../../generated/NotationMove";
-import type { Paper } from "../../generated/Paper";
+import type { DatabaseGame } from "../generated/DatabaseGame";
+import type { GameResult } from "../generated/GameResult";
+import type { NotationMove } from "../generated/NotationMove";
+import type { Paper } from "../generated/Paper";
 
 /** Millimetres. */
 export const papers: Record<Paper, { width: number; height: number }> = {

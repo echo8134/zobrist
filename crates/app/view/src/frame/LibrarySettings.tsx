@@ -30,6 +30,7 @@ export function LibrarySettings({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const locationsLegend = useId();
+  const dataLegend = useId();
   const importLegend = useId();
   const selected = profiles?.find(
     (profile) => profile.identifier === identifier,
@@ -140,6 +141,28 @@ export function LibrarySettings({
           </fieldset>
         )}
       </fieldset>
+      {location && (
+        <fieldset disabled={busy} aria-labelledby={dataLegend}>
+          <legend id={dataLegend}>App data</legend>
+          <p>
+            Open boards, file lists, earlier states and training progress. To
+            back up, close Zobrist and copy this folder. Your games and
+            databases are in their own folders, so copy those too.
+          </p>
+          <div className={folderPath}>{location.data}</div>
+          <div className={folderRow}>
+            <button
+              type="button"
+              className="actionButton"
+              onClick={() => run("OpenData")}
+            >
+              <FolderSymlink aria-hidden="true" />
+              Open data folder
+            </button>
+          </div>
+          <p>This folder can hold your sign-ins. Keep copies private.</p>
+        </fieldset>
+      )}
       <fieldset disabled={busy || !location} aria-labelledby={importLegend}>
         <legend id={importLegend}>Profile import</legend>
         <p>

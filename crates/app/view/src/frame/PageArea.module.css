@@ -576,7 +576,7 @@ body:has(.themeEditor:modal) .area {
 .library > fieldset {
   margin-top: var(--list-gap-above);
 }
-.library > fieldset:first-of-type {
+.library > fieldset:not(:last-of-type) {
   padding-bottom: var(--list-gap-above);
   border-bottom: 1px solid var(--list-line-color);
 }

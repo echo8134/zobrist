@@ -50,6 +50,8 @@ pub enum LibraryAction {
     Default,
     /// Open the library or one of its subfolders.
     Open(Option<LibraryFolder>),
+    /// Open the folder with the app's own data.
+    OpenData,
     /// Look for previous installations on request.
     PreviousProfiles,
     /// Add missing database and PGN registrations.
@@ -84,6 +86,8 @@ pub enum LibraryResult {
         custom: bool,
         /// The chosen folder could not be used.
         warning: Option<String>,
+        /// Where the app keeps its own data, even when the library is unavailable.
+        data: PathBuf,
     },
     /// Candidate sources, excluding the current profile.
     Sources {
@@ -216,6 +220,7 @@ fn location(directory: &Path) -> LibraryResult {
         folder,
         custom,
         warning,
+        data: directory.to_owned(),
     }
 }
 
@@ -282,6 +287,11 @@ impl LibraryAction {
             Self::Open(folder) => {
                 let path = destination(directory, folder)?;
                 open::that_detached(path).map_err(|_| io::Error::other(UNAVAILABLE))?;
+                location(directory)
+            }
+            Self::OpenData => {
+                open::that_detached(directory)
+                    .map_err(|_| io::Error::other("Could not open the file manager."))?;
                 location(directory)
             }
             Self::PreviousProfiles => LibraryResult::Sources {
@@ -544,6 +554,28 @@ mod tests {
         assert_eq!(configured(&directory)?, Some(visible));
         choose(&directory, None)?;
         assert_eq!(configured(&directory)?, None);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn the_data_folder_stays_known_while_the_library_is_unavailable() -> io::Result<()> {
+        let root = fixture("data-folder")?;
+        let directory = root.join(NIGHTLY);
+        let visible = root.join("My games");
+        fs::create_dir(&visible)?;
+        choose(&directory, Some(&visible))?;
+        fs::remove_dir(&visible)?;
+        assert_eq!(
+            json!(location(&directory)),
+            json!({
+                "type": "Location",
+                "profile": "io.github.echo8134.zobrist.nightly",
+                "folder": visible,
+                "custom": true,
+                "warning": "Library folder unavailable. Reconnect it or choose a folder in Settings.",
+                "data": root.join("io.github.echo8134.zobrist.nightly"),
+            })
+        );
         fs::remove_dir_all(root)
     }
 

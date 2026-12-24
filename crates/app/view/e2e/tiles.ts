@@ -20,11 +20,19 @@ export const boardMenuTitles = (app: WebdriverIO.Browser = browser) =>
       const label = await button.getAttribute("aria-label");
       return label?.endsWith(" options") ? label : button.getText();
     });
+/** Save, Undo or Redo in the bar above the tiles. */
+export const boardAction = (
+  name: "Save" | "Undo" | "Redo",
+  app: WebdriverIO.Browser = browser,
+) =>
+  app.$(`main:not([hidden]) > div:has(> output) button[aria-label="${name}"]`);
 export const boardMenus = [
   "Game",
   "Edit",
   "View",
   "Layout",
+  "Analysis",
+  "Training",
   "Engine options",
   "Database options",
   "Cloud options",
@@ -34,6 +42,7 @@ export const menu = (app: WebdriverIO.Browser = browser) =>
 export const viewEntries = [
   "Turn the board",
   "Board appearance…",
+  "Fold variations",
   "---",
   "Board",
   "Notation",
