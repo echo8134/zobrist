@@ -76,6 +76,7 @@ type Part = ReactElement<{
   onClick?: (event: object) => void;
   onChange?: (event: object) => void;
   onKeyDown?: (event: object) => void;
+  onSubmit?: (event: object) => void;
   run?: () => void;
   entries?: { name?: string; run?: () => void }[];
   picture?: { place: number[] };
@@ -105,7 +106,8 @@ const editAnalysis = vi.fn(async (pgn: string, place: number[]) => ({
   pgn,
   picture: { place, fen: "after the move", comment: "" },
 }));
-const api = { analyses, analysis, editAnalysis } as unknown as Client;
+const save = vi.fn<() => Promise<Analysis>>();
+const api = { analyses, analysis, editAnalysis, save } as unknown as Client;
 const setTheme = vi.fn();
 const confirm = vi.fn<() => boolean>();
 const onPending = () => {};
@@ -325,6 +327,27 @@ test("My analyses refreshes its list and opens a saved analysis on the board", a
   expect(headings()).toEqual([]);
   expect(editor).toEqual({ current: saved, title: "Cup", pgn: saved.pgn });
   expect(workspace()?.focused).toBe(true);
+});
+
+test("a refused save says so between the title and the board", async () => {
+  editor = { title: "Mine", pgn: "1. d4 *" };
+  save.mockRejectedValue(
+    new ApiError(413, "Your storage is full. This version was not saved."),
+  );
+  await settle();
+  const form = parts(page).find(({ props }) => props.onSubmit);
+  form?.props.onSubmit?.({ preventDefault: () => {} });
+  await settle();
+  const order = parts(page).flatMap((part) => {
+    if (part.props.onSubmit) return ["title"];
+    if (part.props.role === "alert") return [text(part)];
+    return part.props.picture ? ["board"] : [];
+  });
+  expect(order).toEqual([
+    "title",
+    "Your storage is full. This version was not saved.",
+    "board",
+  ]);
 });
 
 test("a saved analysis that cannot open says so in the list and leaves the draft alone", async () => {
