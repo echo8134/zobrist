@@ -61,7 +61,7 @@ impl FromStr for GameColumn {
 }
 
 /// All supplied filters must match the same game.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct GameQuery {
     /// Case-insensitive substring of either player's name.
     pub player: Option<String>,

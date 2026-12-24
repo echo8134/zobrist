@@ -323,6 +323,10 @@ impl SharedGames {
         } else {
             tasks.running.first().map(|(kind, _)| kind.close_message())
         };
+        if message.is_none() {
+            // Nobody waits for an index, and a later search starts it again.
+            super::database_collection::stop_position_index();
+        }
         Response::PrepareToClose { message }
     }
 

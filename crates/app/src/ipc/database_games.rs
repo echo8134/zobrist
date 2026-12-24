@@ -14,7 +14,8 @@ use zobrist_core::game::{Game, MainLine, Move};
 use zobrist_store::{Database, GameColumn, GameQuery, pgn_year};
 
 use super::database_collection::{
-    database_error, open_comparison, open_database, open_source, with_position_source,
+    database_error, open_comparison, open_database, open_source, request_index,
+    with_position_source,
 };
 use super::{
     FirstStep, GameFileRefusal, GamePicture, GameRow, GameSource, Games, MoveSquares, OpenGame,
@@ -103,12 +104,20 @@ impl DatabaseGameQuery {
             },
             descending: self.descending,
         };
+        let first_games = GameQuery {
+            descending: query.descending,
+            ..GameQuery::default()
+        };
+        let reads_all_games = self.extra.is_some() || query != first_games;
         let mut database = open_database(path)?;
         let list = match self.extra {
             Some(extra) => database.query_filtered(&query, Some(self.page), extra.predicate()?),
             None => database.query(&query, Some(self.page)),
         }
         .map_err(database_error)?;
+        if reads_all_games {
+            request_index(path);
+        }
         Ok(Response::ListDatabaseGames {
             rows: list.rows.into_iter().map(Into::into).collect(),
             total: list.total,
@@ -485,6 +494,9 @@ impl DatabaseComparisonQuery {
                     |index| years[index].as_ref(),
                 )
                 .map_err(database_error)?;
+                for path in &self.paths {
+                    request_index(path);
+                }
                 Ok(Response::CompareDatabasePosition {
                     answer: DatabaseComparisonAnswer::Matches {
                         moves: matches
@@ -577,6 +589,7 @@ impl DatabaseGameTarget {
                 reason: GameFileRefusal::NoSuchGame,
                 system: None,
             })?;
+        request_index(&self.path);
         if self.path.canonicalize().as_ref().ok() != Some(&resolved) {
             return Err(OpenGameAnswer::Refusal {
                 reason: GameFileRefusal::FileChanged,
@@ -733,10 +746,13 @@ impl DatabaseVariation {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, process};
+    use std::time::{Duration, Instant};
+    use std::{env, fs, process, thread};
 
     use serde_json::json;
-    use zobrist_store::import_pgn;
+    use shakmaty::Outcome;
+    use zobrist_core::game::GameBuilder;
+    use zobrist_store::{DatabaseWriter, import_pgn, position_index_path};
 
     use super::*;
     use crate::ipc::{Request, SaveHistory};
@@ -797,6 +813,82 @@ mod tests {
             "answer": {"type": "Refused", "reason": "File unavailable"}})
         );
         fs::remove_dir_all(directory)
+    }
+
+    fn large_collection(path: &Path) -> io::Result<()> {
+        let mut writer = DatabaseWriter::create(path)?;
+        let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+        for _ in 0..50_000 {
+            writer.push(&game)?;
+        }
+        writer.finish()
+    }
+
+    /// Repeats the work until these collections have an index, since only one is written at a time.
+    fn repeat_until_indexed(paths: &[PathBuf], mut work: impl FnMut()) -> io::Result<()> {
+        let started = Instant::now();
+        let missing = || {
+            let index = |path: &PathBuf| position_index_path(path).exists();
+            !paths.iter().all(index) && started.elapsed() < Duration::from_mins(1)
+        };
+        while missing() {
+            work();
+            thread::sleep(Duration::from_millis(10));
+        }
+        for path in paths {
+            let mut database = Database::open(path).unwrap();
+            assert!(database.use_position_index(&position_index_path(path))?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn comparing_large_collections_prepares_their_indexes() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let paths = ["one", "two"].map(|name| directory.path().join(name));
+        for path in &paths {
+            large_collection(path)?;
+        }
+        let mut games = Games::default();
+        let game = games.open_pgn("*").unwrap().game;
+        let mut compare = || {
+            json!(
+                games.answer(
+                    serde_json::from_value(json!({
+                        "type": "CompareDatabasePosition", "game": game, "revision": 0,
+                        "paths": paths, "source": null, "san": null, "page": 1
+                    }))
+                    .unwrap()
+                )
+            )
+        };
+        let expected = compare();
+        assert_eq!(expected["answer"]["total"], 100_000);
+        repeat_until_indexed(&paths, || assert_eq!(compare(), expected))
+    }
+
+    #[test]
+    fn filtering_a_list_or_opening_a_game_prepares_the_index() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let [filtered, opened] = ["filtered", "opened"].map(|name| directory.path().join(name));
+        large_collection(&filtered)?;
+        large_collection(&opened)?;
+        repeat_until_indexed(std::slice::from_ref(&filtered), || {
+            let query: DatabaseGameQuery = serde_json::from_value(json!({
+                "player": null, "event": null, "year": null, "result": "*",
+                "sort": "Number", "descending": false, "page": 500
+            }))
+            .unwrap();
+            let Response::ListDatabaseGames { rows, total } = query.list(&filtered).unwrap() else {
+                unreachable!("a list answers with a list");
+            };
+            assert_eq!((rows.len(), total), (100, 50_000));
+        })?;
+        repeat_until_indexed(std::slice::from_ref(&opened), || {
+            let target = json!({"path": opened, "number": 50_000});
+            let target: DatabaseGameTarget = serde_json::from_value(target).unwrap();
+            assert!(target.read().is_ok());
+        })
     }
 
     #[test]
