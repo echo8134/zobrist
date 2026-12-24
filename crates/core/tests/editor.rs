@@ -1470,6 +1470,22 @@ fn a_line_that_the_player_already_had_is_not_taken_back() -> io::Result<()> {
 }
 
 #[test]
+fn the_same_move_after_other_moves_keeps_its_own_judgement() -> io::Result<()> {
+    let mut editor = open("1. e4 (1. d4 d5 2. Nf3 Nc6 $2) 1... e5 2. Nf3 Nc6 *")?;
+    let better = ["g8f6"].map(|text| text.parse().unwrap());
+    editor
+        .mark_mistake(3, MoveSymbol::Mistake, &better, None)
+        .unwrap();
+    editor.promote_at(&Place(vec![1])).unwrap();
+    editor.take_back_mistakes();
+    assert_state(
+        &editor,
+        &[],
+        "1. d4 (1. e4 e5 2. Nf3 Nc6 $2 (2... Nf6)) 1... d5 2. Nf3 Nc6 $2 *\n",
+    )
+}
+
+#[test]
 fn several_changes_are_one_undo_step_or_none() -> io::Result<()> {
     let mut editor = open("1. e4 e5 *")?;
     let judge = |editor: &mut GameEditor, moves: usize| {

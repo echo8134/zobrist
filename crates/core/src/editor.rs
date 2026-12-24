@@ -285,8 +285,8 @@ struct EditorState {
 /// What [`GameEditor::mark_mistake`] added to a game.
 #[derive(Clone, Debug)]
 struct MarkedMistake {
-    ply: usize,
-    played: Move,
+    /// The main line up to the marked move, because another line can have the same move there.
+    moves: Vec<Move>,
     /// Absent if the move already had a judgement.
     symbol: Option<MoveSymbol>,
     better: Vec<shakmaty::Move>,
@@ -679,10 +679,10 @@ impl GameEditor {
         let played = Place(vec![0; ply + 1]);
         let node = EditorState::node_at(&mut next.game, &played).map_err(refused)?;
         let judged = |&glyph: &AnnotationSymbol| MoveSymbol::from_glyph(glyph).is_some();
+        let unjudged = !node.annotation_symbols.iter().any(judged);
         let mut marked = MarkedMistake {
-            ply,
-            played: node.played(),
-            symbol: (!node.annotation_symbols.iter().any(judged)).then_some(symbol),
+            moves: next.main_line_start(ply + 1),
+            symbol: unjudged.then_some(symbol),
             better: Vec::new(),
             known: 0,
             evaluation,
@@ -907,27 +907,34 @@ impl EditorState {
         next.choice_of(chess_move).ok()
     }
 
+    fn main_line_start(&self, length: usize) -> Vec<Move> {
+        match &self.game.main_line {
+            MainLine::Empty { .. } => Vec::new(),
+            MainLine::Moves(line) => line.nodes().take(length).map(Node::played).collect(),
+        }
+    }
+
     fn take_back(&mut self, marked: &MarkedMistake) {
-        let Ok(node) = Self::node_at(&mut self.game, &Place(vec![0; marked.ply + 1])) else {
-            return;
-        };
-        if node.played() != marked.played {
+        if self.main_line_start(marked.moves.len()) != marked.moves {
             return;
         }
-        if let Some(symbol) = marked.symbol {
+        let ply = marked.moves.len() - 1;
+        if let Some(symbol) = marked.symbol
+            && let Ok(node) = Self::node_at(&mut self.game, &Place(vec![0; ply + 1]))
+        {
             node.annotation_symbols
                 .retain(|&glyph| glyph != AnnotationSymbol(symbol as u8));
         }
-        let mut last = Place(vec![0; marked.ply]);
+        let mut last = Place(vec![0; ply]);
         for &chess_move in &marked.better {
             let Some(choice) = self.choice_of(&last, chess_move) else {
                 break;
             };
             last.0.push(choice);
         }
-        while last.0.len() > marked.ply + marked.known {
+        while last.0.len() > ply + marked.known {
             let mut comments = Vec::new();
-            if last.0.len() == marked.ply + 1
+            if last.0.len() == ply + 1
                 && let Some(evaluation) = marked.evaluation
             {
                 crate::comment::set_evaluation(&mut comments, evaluation);
