@@ -14,7 +14,7 @@ use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_engine::{Engine, Line, LineCount, Position as EnginePosition, numbered_moves};
 
-use super::{GamePicture, Response, SharedGames, engines::default_program};
+use super::{GamePicture, Response, SharedGames, engines::program_to_start};
 
 /// A request about a board's engine, answered through the desktop command.
 #[derive(Deserialize, TS)]
@@ -29,6 +29,9 @@ pub enum AnalysisRequest {
         tile: Option<u8>,
         /// Identifies the run even when a stop overtakes its start.
         generation: usize,
+        /// The registered program that Start runs. Without it, the default runs.
+        #[ts(optional)]
+        engine: Option<PathBuf>,
         /// Number of principal variations requested by the player.
         #[serde(with = "line_count")]
         #[ts(as = "u8")]
@@ -219,14 +222,15 @@ pub(super) fn close(board: &BoardAnalysis) {
 impl AnalysisRequest {
     /// Snapshot the editor before doing file or process work on a blocking thread.
     pub async fn answer(self, games: &SharedGames, directory: PathBuf) -> tauri::Result<Response> {
-        let (game, tile, generation, action, line_count) = match self {
+        let (game, tile, generation, engine, action, line_count) = match self {
             Self::Analysis {
                 game,
                 tile,
                 generation,
+                engine,
                 action,
                 line_count,
-            } => (game, tile, generation, action, line_count),
+            } => (game, tile, generation, engine, action, line_count),
             Self::AddEngineVariation(row) => {
                 let games = games.games.clone();
                 let answer = spawn_blocking(move || row.insert(&games)).await?;
@@ -264,7 +268,7 @@ impl AnalysisRequest {
                 AnalysisAction::Start if generation > analysis.generation => {
                     analysis.stop(generation);
                     analysis.run = Some(
-                        default_program(&directory)
+                        program_to_start(&directory, engine.as_deref())
                             .and_then(|(path, values)| {
                                 Engine::start_with_options(
                                     &path,
@@ -489,6 +493,62 @@ mod tests {
     }
 
     #[test]
+    fn a_start_runs_the_chosen_program_and_leaves_the_default_alone() -> io::Result<()> {
+        let _starting = ENGINE_START
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let directory = tempfile::tempdir()?;
+        let default = register_engine(directory.path())?.canonicalize()?;
+        let other = register_engine(&directory.path().join("other"))?.canonicalize()?;
+        EngineAction::Register {
+            path: other.clone(),
+        }
+        .apply(directory.path())?;
+        let games = SharedGames::default();
+        let Response::NewGame { game, .. } =
+            block_on(games.answer(Request::NewGame)).map_err(io::Error::other)?
+        else {
+            unreachable!()
+        };
+        let start = |generation: usize, engine: &Path| -> io::Result<AnalysisState> {
+            let request: AnalysisRequest = serde_json::from_value(
+                json!({"type":"Analysis", "game":game, "generation":generation, "action":"Start",
+                    "line_count":2, "engine":engine}),
+            )?;
+            let Response::Analysis { snapshot } =
+                block_on(request.answer(&games, directory.path().to_owned()))
+                    .map_err(io::Error::other)?
+            else {
+                unreachable!()
+            };
+            Ok(snapshot.state)
+        };
+        let started = |program: &Path| {
+            program
+                .with_file_name(format!(
+                    "{}.commands",
+                    program.file_name().unwrap().to_string_lossy()
+                ))
+                .exists()
+        };
+        assert!(matches!(start(1, &other)?, AnalysisState::Searching { .. }));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !started(&other) {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!started(&default));
+        assert_eq!(program_to_start(directory.path(), None)?.0, default);
+        assert_eq!(
+            start(2, &directory.path().join("unknown"))?,
+            AnalysisState::Failed {
+                message: "This engine is no longer registered.".to_owned()
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
     fn analysis_requests_refuse_counts_outside_one_to_five() {
         for count in [0, 6] {
             let request = serde_json::json!({"type":"Analysis","game":1,"generation":1,
@@ -556,14 +616,14 @@ mod tests {
         let program = register_engine(&source)?;
         let original = fs::read(&program)?;
         assert_eq!(
-            default_program(&source)?,
+            program_to_start(&source, None)?,
             (program.canonicalize()?, std::collections::BTreeMap::new())
         );
         let entries = EngineAction::Install {
             path: program.clone(),
         }
         .apply(&data)?;
-        let (copy, values) = default_program(&data)?;
+        let (copy, values) = program_to_start(&data, None)?;
         assert_eq!(values.len(), 0);
         assert_eq!(
             copy,
@@ -655,7 +715,7 @@ mod tests {
             path: second.clone(),
         }
         .apply(&work)?;
-        assert_eq!(default_program(&work)?.1["Threads"], "4");
+        assert_eq!(program_to_start(&work, None)?.1["Threads"], "4");
         save(&second, json!({"Threads":"1"}))?;
         assert_eq!(fs::read(&catalog)?, b"{}");
         fs::remove_file(&second)?;

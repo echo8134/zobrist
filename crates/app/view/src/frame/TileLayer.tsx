@@ -284,8 +284,8 @@ export function useTiles(
     setLeaving(leaving.filter(({ tile }) => !names.includes(tile.name)));
     change(next);
   }
-  function add(kind: TileKind, manual = false) {
-    const next = addTile(tiling, kind, drawn, manual);
+  function add(kind: TileKind) {
+    const next = addTile(tiling, kind, drawn);
     const tile = next.tiles.at(-1);
     if (tile && kind === "Engine") requestedTasks.current.add(tile);
     open(next);
@@ -431,7 +431,7 @@ export function useTiles(
     restore: maximized ? () => focusTile(null) : undefined,
     analysis: {
       targets: tiling.tiles
-        .filter((tile) => tile.kind === "Engine" && !tile.manual)
+        .filter((tile) => tile.kind === "Engine")
         .map((tile) => ({
           tile,
           reveal: () => {
@@ -439,9 +439,7 @@ export function useTiles(
           },
           close: () => close(tile),
         })),
-      add: mayAdd(tiling, "Engine")
-        ? (manual) => add("Engine", manual)
-        : undefined,
+      add: mayAdd(tiling, "Engine") ? () => add("Engine") : undefined,
     },
     databases: {
       comparisonTarget: comparisonTile,
@@ -472,9 +470,7 @@ export function useTiles(
       ...kindNames
         .filter((kind) => kind === "Engine" || kinds[kind].limit === 1)
         .map((kind) => {
-          const open = tiling.tiles.find(
-            (tile) => tile.kind === kind && !tile.manual,
-          );
+          const open = tiling.tiles.find((tile) => tile.kind === kind);
           return {
             name: kind,
             checked: open !== undefined,

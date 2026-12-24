@@ -17,7 +17,7 @@ use zobrist_engine::{GameAnalyser, Mistake};
 use zobrist_store::{DatabaseWriter, Novelty, PendingWrite, PgnGameRow};
 
 use super::{RunningWrite, database_error, open_database, selection};
-use crate::ipc::{Response, engines::default_program};
+use crate::ipc::{Response, engines::program_to_start};
 
 /// The games the player selected, and what to find out about them.
 #[derive(Deserialize, TS)]
@@ -361,7 +361,7 @@ impl GamesToAnalyse {
         }
         let games = selection::selected(&self.path, &self.numbers)?;
         let engine = match self.engine {
-            Some(work) => Some((default_program(directory)?, work)),
+            Some(work) => Some((program_to_start(directory, None)?, work)),
             None if self.reference.is_some() => None,
             None => {
                 return Err(io::Error::new(

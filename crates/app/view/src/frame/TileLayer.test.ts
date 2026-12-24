@@ -48,7 +48,7 @@ function render(identity: object, compare: boolean, ...actions: string[]) {
     const tiles = useTiles(vi.fn(), identity, compare, startComparison);
     const step = useRef(0);
     const action = actions[step.current++];
-    if (action === "Extra engine") tiles.analysis.add?.(true);
+    if (action === "Extra engine") tiles.analysis.add?.();
     else if (action === "Close comparison") tiles.databases.closeComparison?.();
     else if (action) {
       const entry = [...tiles.view, ...tiles.layout].find(
@@ -244,7 +244,7 @@ test("an extra engine survives closing the original and a layout copy starts nei
   expect(remaining).toContain('aria-label="Engine 2"');
 });
 
-test("the saved layout keeps an extra engine independent after closing the original", () => {
+test("the saved layout keeps an extra engine idle after closing the original, and View closes it", () => {
   render(
     newBoard(),
     false,
@@ -254,13 +254,11 @@ test("the saved layout keeps an extra engine independent after closing the origi
     "Save as default layout",
   );
   const restored = newBoard();
-  expect(render(restored, false)).toContain("Idle engine");
-  const both = render(restored, false, "Engine");
-  expect(both).toContain('aria-label="Engine"');
-  expect(both).toContain('aria-label="Engine 2"');
-  expect(both.match(/Idle engine/g)).toHaveLength(1);
-  expect(both.match(/Start requested/g)).toHaveLength(1);
-  const remaining = render(restored, false, "Engine");
-  expect(remaining).not.toContain('aria-label="Engine"');
-  expect(remaining).toContain('aria-label="Engine 2"');
+  const extra = render(restored, false);
+  expect(extra).not.toContain('aria-label="Engine"');
+  expect(extra).toContain('aria-label="Engine 2"');
+  expect(extra).toContain("Idle engine");
+  expect(render(restored, false, "Engine")).not.toContain(
+    'aria-label="Engine 2"',
+  );
 });

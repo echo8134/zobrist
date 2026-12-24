@@ -29,6 +29,10 @@ export const cloudEngines = {
 >;
 const order: readonly CloudEngine[] = ["Lichess", "ChessDB"];
 
+export function isCloudEngine(engine: string): engine is CloudEngine {
+  return order.some((service) => service === engine);
+}
+
 export function cloudDisclosure(engine: CloudEngine) {
   return `Automatically sends each position (FEN) on this board to ${engine} until stopped or closed.`;
 }

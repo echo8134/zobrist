@@ -1,0 +1,134 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { AnalysisTarget } from "../../component";
+import type { MenuAction, MenuEntries } from "../../controls/Menu";
+import { chosenEngines, EngineTools } from "./EnginesPage";
+import { preferCloud } from "./LichessCloud";
+
+const ask = vi.hoisted(() => vi.fn());
+vi.mock("../../ipc", () => ({ ask }));
+const toolbar = vi.hoisted(() => vi.fn());
+vi.mock("../../controls/ToolbarButton", () => ({ ToolbarButton: toolbar }));
+const stockfish = "/programs/stockfish";
+const leela = "/programs/lc0";
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  useSyncExternalStore: (_: unknown, current: () => object) =>
+    "removed" in current()
+      ? current()
+      : {
+          entries: [
+            {
+              name: "stockfish",
+              path: "/programs/stockfish",
+              is_default: true,
+            },
+            { name: "lc0", path: "/programs/lc0", is_default: false },
+          ],
+          error: "",
+        },
+}));
+
+beforeEach(() => preferCloud(undefined));
+afterEach(() => {
+  vi.resetAllMocks();
+});
+
+function target(engine: string, running: boolean) {
+  return {
+    tile: {},
+    control: { engine, running, start: vi.fn() },
+    reveal: vi.fn(),
+    close: vi.fn(),
+  } satisfies AnalysisTarget;
+}
+
+function board(targets: AnalysisTarget[], add?: () => object) {
+  renderToStaticMarkup(createElement(EngineTools, { targets, add }));
+  const [properties] = toolbar.mock.lastCall ?? [];
+  const { active, run, entries } = properties as {
+    active: boolean;
+    run: (() => void) | undefined;
+    entries: MenuEntries;
+  };
+  const actions = entries.filter(
+    (entry): entry is MenuAction => "run" in entry,
+  );
+  const entry = (name: string) => {
+    const found = actions.find((action) => action.name === name);
+    if (!found) throw Error(`No entry ${name}`);
+    return found;
+  };
+  return { active, run, entry, names: actions.map(({ name }) => name) };
+}
+
+test("a click on an engine opens it in a new tile and leaves the default alone", () => {
+  const tile = {};
+  const add = vi.fn(() => tile);
+  const running = target(stockfish, true);
+  const { entry } = board([running], add);
+  expect(entry("Stockfish").checked).toBe(true);
+  expect(entry("Stockfish").shortcut).toBe("Default");
+  expect(entry("Leela Chess Zero").checked).toBe(false);
+  entry("Leela Chess Zero").run();
+  expect(add).toHaveBeenCalledOnce();
+  expect(chosenEngines.get(tile)).toBe(leela);
+  expect(running.close).not.toHaveBeenCalled();
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("a click on a running engine closes only its tile", () => {
+  const local = target(stockfish, true);
+  const cloud = target("Lichess", true);
+  const add = vi.fn(() => ({}));
+  const { entry } = board([local, cloud], add);
+  expect(entry("Lichess Engine").checked).toBe(true);
+  entry("Lichess Engine").run();
+  expect(cloud.close).toHaveBeenCalledOnce();
+  expect(local.close).not.toHaveBeenCalled();
+  expect(add).not.toHaveBeenCalled();
+});
+
+test("a stopped tile takes the chosen engine before another tile opens", () => {
+  const first = target(leela, false);
+  const second = target("ChessDB", false);
+  const { entry } = board(
+    [first, second],
+    vi.fn(() => ({})),
+  );
+  entry("ChessDB").run();
+  expect(second.control.start).toHaveBeenCalledExactlyOnceWith("ChessDB");
+  entry("Stockfish").run();
+  expect(first.reveal).toHaveBeenCalledOnce();
+  expect(first.control.start).toHaveBeenCalledExactlyOnceWith(stockfish);
+});
+
+test("the button turns the default engine on and off, whatever else runs", () => {
+  const cloud = target("ChessDB", true);
+  const tile = {};
+  const add = vi.fn(() => tile);
+  const off = board([cloud], add);
+  expect(off.active).toBe(false);
+  off.run?.();
+  expect(add).toHaveBeenCalledOnce();
+  expect(chosenEngines.get(tile)).toBe(stockfish);
+  expect(cloud.close).not.toHaveBeenCalled();
+  const local = target(stockfish, true);
+  const on = board([cloud, local], add);
+  expect(on.active).toBe(true);
+  on.run?.();
+  expect(local.close).toHaveBeenCalledOnce();
+  expect(cloud.close).not.toHaveBeenCalled();
+});
+
+test("a full board can still close engines but opens no other", () => {
+  const running = target(stockfish, true);
+  const { entry, run, names } = board([running]);
+  expect(entry("Stockfish").disabled).toBe(false);
+  expect(entry("ChessDB").disabled).toBe(true);
+  expect(run).toBeDefined();
+  expect(names).not.toContain("Add engine tile");
+  preferCloud("ChessDB");
+  expect(board([running]).run).toBeUndefined();
+});

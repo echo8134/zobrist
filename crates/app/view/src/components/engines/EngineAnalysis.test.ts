@@ -100,7 +100,7 @@ test("a download leaves analysis available on the board and toolbar", () => {
   );
   expect(tile).toContain('aria-label="Start engine">');
   const toolbar = renderToStaticMarkup(
-    createElement(EngineTools, { running: false, toggle: vi.fn() }),
+    createElement(EngineTools, { targets: [], add: vi.fn() }),
   );
   expect(toolbar).toContain('aria-pressed="false">');
 });
@@ -579,7 +579,7 @@ test.each([true, false])(
       .mockReturnValueOnce({ entries: [], error: "" })
       .mockReturnValueOnce(cloudChoice(preferred ? "Lichess" : undefined));
     const toolbar = renderToStaticMarkup(
-      createElement(EngineTools, { running: false, toggle: vi.fn() }),
+      createElement(EngineTools, { targets: [], add: vi.fn() }),
     );
     expect(toolbar).toContain("lucide-cpu");
     expect(toolbar).not.toContain("lucide-cloud");
@@ -892,7 +892,7 @@ test("the main button can reopen the tile while the first inventory read is pend
     error: "",
   });
   const button = renderToStaticMarkup(
-    createElement(EngineTools, { running: false, toggle: vi.fn() }),
+    createElement(EngineTools, { targets: [], add: vi.fn() }),
   );
   expect(button).toContain('aria-pressed="false">');
   expect(ask).not.toHaveBeenCalled();
@@ -934,10 +934,7 @@ test("opening Lichess Engine explicitly starts analysis without a local default 
     expect(markup).not.toContain("Set up an engine");
     expect(publish).toHaveBeenCalledExactlyOnceWith(
       tile,
-      expect.objectContaining({
-        current: true,
-        running: true,
-      }),
+      expect.objectContaining({ engine: "Lichess", running: true }),
     );
     expect(ask).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(400);
@@ -993,7 +990,7 @@ test("opening ChessDB shows its one line count and sends the position only to Ch
     expect(markup).not.toContain("local-uci");
     expect(publish).toHaveBeenCalledExactlyOnceWith(
       tile,
-      expect.objectContaining({ current: true, running: true }),
+      expect.objectContaining({ engine: "ChessDB", running: true }),
     );
     expect(ask).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(400);
@@ -1097,11 +1094,11 @@ test("removing the running cloud engine stops its tile and starts nothing else",
     expect(publish).toHaveBeenNthCalledWith(
       1,
       tile,
-      expect.objectContaining({ current: true, running: true }),
+      expect.objectContaining({ engine: "ChessDB", running: true }),
     );
     expect(publish).toHaveBeenLastCalledWith(
       tile,
-      expect.objectContaining({ current: false, running: false }),
+      expect.objectContaining({ engine: engine.path, running: false }),
     );
     expect(markup).toContain("local-uci</h2>");
     expect(markup).toContain('aria-label="Start engine"');
@@ -1273,7 +1270,7 @@ test.each([false, true])(
       );
       expect(publish).toHaveBeenLastCalledWith(
         tile,
-        expect.objectContaining({ current: !cloud, running: true }),
+        expect.objectContaining({ engine: local.path, running: true }),
       );
       expect(markup).toContain('aria-label="Show Lichess line"');
       expect(markup).toContain('aria-pressed="false"');

@@ -146,6 +146,16 @@ async function requestFor(
   return response;
 }
 
+async function makeDefault(
+  app: WebdriverIO.Browser,
+  service: "Lichess" | "ChessDB",
+) {
+  await app.$("nav").$("aria/Engines").click();
+  await cloudRow(app, service).$("button=Make default").click();
+  await expect(cloudRow(app, service).$("span=Default")).toBeDisplayed();
+  await app.$("header [role=tab][data-board-tab]").click();
+}
+
 describe("stored Lichess analysis", () => {
   it("remembers Lichess Engine without a local engine and leaves restored boards idle", async () => {
     await onBoard(async (app, requests) => {
@@ -153,7 +163,8 @@ describe("stored Lichess analysis", () => {
       const first = menu(app).$("button");
       await expect(first).toHaveAttribute("aria-label", "Lichess Engine");
       await expect(first.$("svg.lucide-cloud")).toExist();
-      await first.click();
+      await app.keys("Escape");
+      await makeDefault(app, "Lichess");
       await expect(toolbar(app, "Start").$("svg.lucide-cpu")).toExist();
       await expect(cloud(app).$("aria/Start engine")).toBeEnabled();
       await expect(cloud(app)).toHaveText(
@@ -226,6 +237,10 @@ describe("stored Lichess analysis", () => {
         await title("Engine options", app).click();
         const first = menu(app).$("button");
         await expect(first).toHaveAttribute("aria-checked", String(checked));
+        await expect(menu(app).$("aria/local")).toHaveAttribute(
+          "aria-checked",
+          "true",
+        );
         expect(
           await app.execute(`
           const [cloud, , local] = document.querySelectorAll('[role="menu"][aria-label="Engine options"] button');
@@ -238,21 +253,14 @@ describe("stored Lichess analysis", () => {
             label(cloud).right < cloud.querySelector(".lucide-cloud").getBoundingClientRect().left;
         `),
         ).toBe(true);
-        await first.click();
+        if (checked) await app.keys("Escape");
+        else await first.click();
       }
-      await expect(toolbar(app, "Start")).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      );
       await expect(local(app).$("aria/Stop engine")).toBeEnabled();
-      expect(requests).toHaveLength(0);
-      await toolbar(app, "Start").click();
       (await requestFor(app, requests, opening)).writeHead(404).end();
       await expect(cloud(app)).toHaveText(
         expect.stringContaining("No stored evaluation"),
       );
-      await choose("Engine options", "local", app);
-      await expect(cloud(app).$("aria/Stop engine")).toBeEnabled();
       await expect(toolbar(app, "Stop")).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -262,7 +270,6 @@ describe("stored Lichess analysis", () => {
       await expect(local(app)).not.toExist();
       await expect(cloud(app).$("aria/Stop engine")).toBeEnabled();
       await choose("Engine options", "Lichess Engine", app);
-      await toolbar(app, "Stop").click();
       await expect(cloud(app)).not.toExist();
       await expect(toolbar(app, "Start")).toHaveAttribute(
         "aria-pressed",
@@ -450,9 +457,8 @@ describe("stored Lichess analysis", () => {
         if (!Array.isArray(ids)) throw Error("Missing desktop callbacks");
         return ids;
       }
-      await choose("Engine options", "Lichess Engine", app);
       const before = await callbacks();
-      await cloud(app).$("aria/Start engine").click();
+      await choose("Engine options", "Lichess Engine", app);
       const response = await requestFor(app, requests, opening);
       const pending = (await callbacks()).filter((id) => !before.includes(id));
       expect(pending.length).toBeGreaterThan(0);
@@ -487,7 +493,6 @@ describe("stored Lichess analysis", () => {
     await onBoard(async (app, requests) => {
       await local(app).$("aria/Stop engine").click();
       await choose("Engine options", "Lichess Engine", app);
-      await cloud(app).$("aria/Start engine").click();
       (await requestFor(app, requests, opening)).writeHead(404).end();
       const miss = expect.stringContaining(
         "No stored evaluation for this position.",
@@ -499,8 +504,6 @@ describe("stored Lichess analysis", () => {
       await expect(cloud(app)).toHaveText(miss);
       await cloud(app).$("aria/Stop engine").click();
       await choose("Engine options", "local", app);
-      await expect(local(app).$("aria/Start engine")).toBeEnabled();
-      await local(app).$("aria/Start engine").click();
       await expect(local(app).$("li strong")).toHaveText("+0.34");
       expect(requests).toHaveLength(1);
     }, true);
@@ -509,7 +512,6 @@ describe("stored Lichess analysis", () => {
   it("reports a lost connection without retrying", async () => {
     await onBoard(async (app, requests) => {
       await choose("Engine options", "Lichess Engine", app);
-      await cloud(app).$("aria/Start engine").click();
       (await requestFor(app, requests, opening)).destroy();
       await expect(cloud(app).$('[role="alert"]')).toHaveText(
         expect.stringContaining("Lichess Cloud is unavailable."),
@@ -523,13 +525,12 @@ describe("stored Lichess analysis", () => {
   it("observes the Lichess cooldown even after changing boards", async () => {
     await onBoard(async (app, requests) => {
       await choose("Engine options", "Lichess Engine", app);
-      await cloud(app).$("aria/Start engine").click();
       (await requestFor(app, requests, opening)).writeHead(429).end();
       const paused = expect.stringContaining("Wait at least a minute.");
       await expect(cloud(app)).toHaveText(paused);
       await app.$("header").$("aria/New board").click();
-      await expect(cloud(app).$("aria/Start engine")).toBeEnabled();
-      await cloud(app).$("aria/Start engine").click();
+      await expect(local(app).$("aria/Add engine…")).toBeEnabled();
+      await choose("Engine options", "Lichess Engine", app);
       await expect(cloud(app)).toHaveText(paused);
       expect(requests).toHaveLength(1);
     });
@@ -539,7 +540,7 @@ describe("stored Lichess analysis", () => {
 describe("stored ChessDB analysis", () => {
   it("shows the stored line for Black, adds it to the notation and reports a position without a result", async () => {
     await onBoard(async (app, requests) => {
-      await choose("Engine options", "ChessDB", app);
+      await makeDefault(app, "ChessDB");
       await expect(chessdb(app).$("aria/Start engine")).toBeEnabled();
       await expect(chessdb(app)).toHaveText(
         expect.stringContaining(
@@ -589,7 +590,6 @@ describe("stored ChessDB analysis", () => {
       await app.$("main:not([hidden])").$("aria/FEN").setValue(kingTakesQueen);
       await app.$("main:not([hidden])").$("aria/Use position").click();
       await choose("Engine options", "ChessDB", app);
-      await chessdb(app).$("aria/Start engine").click();
       (await requestFor(app, requests, kingTakesQueen, 1, "ChessDB")).end(
         "score:0,depth:0,pv:e8d7",
       );
@@ -609,12 +609,10 @@ describe("stored ChessDB analysis", () => {
   it("ignores a late ChessDB answer after the board changes to Lichess", async () => {
     await onBoard(async (app, requests) => {
       await choose("Engine options", "ChessDB", app);
-      await chessdb(app).$("aria/Start engine").click();
       const late = await requestFor(app, requests, opening, 1, "ChessDB");
       await chessdb(app).$("aria/Stop engine").click();
       await choose("Engine options", "Lichess Engine", app);
       await expect(chessdb(app)).not.toExist();
-      await cloud(app).$("aria/Start engine").click();
       const current = await requestFor(app, requests, opening, 2);
       late.end("score:31,depth:40,pv:e2e4|e7e5");
       await app.pause(550);
@@ -634,7 +632,7 @@ describe("stored ChessDB analysis", () => {
   it("keeps a removed ChessDB out of the menu after a restart until it is added back", async () => {
     await onBoard(async (app, requests) => {
       await choose("Layout", "Save as default layout", app);
-      await choose("Engine options", "ChessDB", app);
+      await makeDefault(app, "ChessDB");
       await chessdb(app).$("aria/Start engine").click();
       (await requestFor(app, requests, opening, 1, "ChessDB")).end("unknown");
       await expect(chessdb(app)).toHaveText(
@@ -666,10 +664,8 @@ describe("stored ChessDB analysis", () => {
         "Lichess Engine",
       );
       await expect(menu(app).$("aria/ChessDB")).not.toExist();
-      await menu(app).$("button").click();
-      await app.pause(550);
       expect(requests).toHaveLength(1);
-      await cloud(app).$("aria/Start engine").click();
+      await menu(app).$("button").click();
       (await requestFor(app, requests, opening, 2)).writeHead(404).end();
       await expect(cloud(app)).toHaveText(
         expect.stringContaining("No stored evaluation for this position."),
@@ -682,7 +678,9 @@ describe("stored ChessDB analysis", () => {
       await expect(
         app.$("main:not([hidden])").$("button=Add ChessDB"),
       ).not.toExist();
-      await expect(cloudRow(app, "Lichess").$("span=Default")).toBeDisplayed();
+      await expect(
+        cloudRow(app, "Lichess").$("button=Make default"),
+      ).toBeDisplayed();
       await cloudRow(app, "ChessDB").$("button=Make default").click();
       await expect(cloudRow(app, "ChessDB").$("span=Default")).toBeDisplayed();
       await app.$("header").$("aria/New board").click();

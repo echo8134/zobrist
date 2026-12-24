@@ -1420,7 +1420,7 @@ mod tests {
         let path = folder.join(package.program);
         fs::write(&path, "changed")?;
         fs::write(profile.join("engines.json"), serde_json::to_vec(&[&path])?)?;
-        assert!(engines::default_program(&profile).is_err());
+        assert!(engines::program_to_start(&profile, None).is_err());
         fs::remove_dir_all(work)
     }
 
@@ -1950,7 +1950,9 @@ mod tests {
         assert!(!work.join("engines.json").exists());
         fs::write(work.join("engines.json"), serde_json::to_vec(&[&path])?)?;
         assert_eq!(
-            engines::default_program(&work).unwrap_err().to_string(),
+            engines::program_to_start(&work, None)
+                .unwrap_err()
+                .to_string(),
             CORRUPT
         );
         let test = EngineAction::Test { path: path.clone() }.apply(&work)?;
