@@ -33,7 +33,7 @@ jobs:
       # The merge of the pull request into its base, and with it that base as the first parent.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
@@ -44,7 +44,7 @@ jobs:
         run: |
           install="sudo NEEDRESTART_SUSPEND=1 apt-get install --yes --no-install-recommends valgrind strace"
           $install || { sudo apt-get update && $install; }
-      - run: scripts/check-speed.py measure HEAD^1 costs.json
+      - run: scripts/check-speed.py measure HEAD^2^ costs.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: costs

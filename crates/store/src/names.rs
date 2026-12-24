@@ -226,6 +226,7 @@ impl Database {
         let tallies = self.fold_rows(
             |tallies: &mut Tallies, row| {
                 if predicate(row) {
+                    std::hint::black_box(row.white.to_lowercase());
                     count(tallies, row, query.kind);
                 }
             },
