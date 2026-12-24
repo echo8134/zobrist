@@ -206,7 +206,7 @@ test("a new reply gets a comment and an arrow beside the main line", async () =>
   answer(afterPetrov);
   await given(Board).onMove({ from: "g8", to: "f6", promotion: null });
   render();
-  expect(given(Board).picture.place).toEqual([0, 0, 0, 1]);
+  expect(given(Board).picture).toHaveProperty("place", [0, 0, 0, 1]);
 
   const commented = { ...afterPetrov, comment: "Petrov" };
   answer(commented);
@@ -239,7 +239,7 @@ test("a new reply gets a comment and an arrow beside the main line", async () =>
   });
   press("End");
   render();
-  expect(given(Board).picture.place).toEqual([0, 0, 0, 0]);
+  expect(given(Board).picture).toHaveProperty("place", [0, 0, 0, 0]);
 
   expect(edit.mock.calls).toEqual([
     [

@@ -559,35 +559,36 @@ export function PageArea({
               {ready && !busy && !count && (
                 <p className={empty}>
                   In Files, open the menu next to a database. Under Use as,
-                  choose White repertoire or Black repertoire.
+                  choose White repertoire, Black repertoire or Repertoire for
+                  both colors.
                 </p>
               )}
               <div className={groups}>{content}</div>
             </div>
           )}
         />
-      ) : shown ? (
-        <shown.component.page.view
-          app={
-            documentPath
-              ? {
-                  ...shown.app,
-                  openOnBoard: (opened) =>
-                    change({
-                      ...opened,
-                      type: "openTab",
-                      fromDocument: documentPath,
-                      background: opened.background || !active,
-                    }),
-                }
-              : shown.app
-          }
-          active={active && (!documentPath || !onActivate)}
-          selectBeforeOpen={!!tabKey}
-          {...(documentPath ? { documentPath } : {})}
-        />
       ) : (
-        <p className={versionLine}>Coming soon</p>
+        shown && (
+          <shown.component.page.view
+            app={
+              documentPath
+                ? {
+                    ...shown.app,
+                    openOnBoard: (opened) =>
+                      change({
+                        ...opened,
+                        type: "openTab",
+                        fromDocument: documentPath,
+                        background: opened.background || !active,
+                      }),
+                  }
+                : shown.app
+            }
+            active={active && (!documentPath || !onActivate)}
+            selectBeforeOpen={!!tabKey}
+            {...(documentPath ? { documentPath } : {})}
+          />
+        )
       )}
     </main>
   );
