@@ -637,7 +637,7 @@ impl GameEditor {
         ply: usize,
         symbol: MoveSymbol,
         better: &[UciMove],
-        evaluation: Evaluation,
+        evaluation: Option<Evaluation>,
     ) -> Result<(), PlayError> {
         let refused = |_| PlayError::IllegalMove;
         let mut before = Self::new(self.game().clone());
@@ -657,7 +657,9 @@ impl GameEditor {
                 .to_move(&next.position)
                 .map_err(|_| PlayError::IllegalMove)?;
             next.play(chess_move)?;
-            if index == 0 {
+            if index == 0
+                && let Some(evaluation) = evaluation
+            {
                 let first = EditorState::node_at(&mut next.game, &next.place).map_err(refused)?;
                 crate::comment::set_evaluation(&mut first.comments_after, evaluation);
             }

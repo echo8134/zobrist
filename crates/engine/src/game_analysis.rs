@@ -47,8 +47,8 @@ pub struct Mistake {
     pub symbol: MoveSymbol,
     /// The start of the engine's line instead of the move. It has at least one move.
     pub better: Vec<UciMove>,
-    /// The evaluation of the better line.
-    pub evaluation: Evaluation,
+    /// The evaluation after the first move of the better line. Absent if that move mates.
+    pub evaluation: Option<Evaluation>,
 }
 
 impl GameAnalyser {
@@ -125,7 +125,7 @@ impl GameAnalyser {
                         side,
                         symbol,
                         better,
-                        evaluation,
+                        evaluation: after_first_move(evaluation),
                     });
                 }
             }
@@ -274,6 +274,16 @@ fn judgement(side: Color, before: Verdict, after: Verdict) -> Option<MoveSymbol>
         lost if lost >= 0.2 => Some(MoveSymbol::Mistake),
         lost if lost >= 0.1 => Some(MoveSymbol::Dubious),
         _ => None,
+    }
+}
+
+/// The evaluation of a better line once its first move is played. A mate can only be the side's
+/// own, because a side that is being mated has nothing more to lose.
+fn after_first_move(before: Evaluation) -> Option<Evaluation> {
+    match before {
+        Evaluation::Mate(1 | -1) => None,
+        Evaluation::Mate(moves) => Some(Evaluation::Mate(moves - moves.signum())),
+        Evaluation::Centipawns(_) => Some(before),
     }
 }
 

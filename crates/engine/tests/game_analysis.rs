@@ -11,6 +11,7 @@ use std::{
 };
 
 use shakmaty::Color;
+use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::MoveSymbol;
 use zobrist_core::pgn::{Entry, read_games, write_game};
 use zobrist_engine::{AnalysedGame, GameAnalyser};
@@ -278,7 +279,9 @@ fn judges_moves_by_the_chances_they_cost_and_tells_the_better_line() -> io::Resu
         .iter()
         .map(|mistake| {
             let better: Vec<_> = mistake.better.iter().map(ToString::to_string).collect();
-            let evaluation = mistake.evaluation.to_string();
+            let evaluation = mistake
+                .evaluation
+                .map_or("-".to_owned(), |value| value.to_string());
             (
                 mistake.ply,
                 mistake.side,
@@ -305,5 +308,29 @@ fn judges_moves_by_the_chances_they_cost_and_tells_the_better_line() -> io::Resu
     });
     assert_eq!(mistakes, expected);
     assert!(!pgn(&analysed)?.contains('$'));
+    Ok(())
+}
+
+#[test]
+fn a_missed_mate_counts_from_after_its_first_move() -> io::Result<()> {
+    let scores = [
+        "cp 0 pv e2e4",
+        "cp 0 pv e7e5",
+        "mate 2 pv d1h5 b8c6",
+        "cp 0 pv b8c6",
+        "cp 0 pv d1h5",
+        "cp 0 pv g8f6",
+        "mate 1 pv h5f7",
+        "cp 0 pv f6h5",
+    ];
+    let mut fixture = Fixture::start("missed-mate", "id name Engine", &scores)?;
+    let analysed = fixture.analyse("1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Nf3 *")?;
+    let mates: Vec<_> = analysed
+        .mistakes
+        .iter()
+        .map(|mistake| (mistake.ply, mistake.evaluation))
+        .collect();
+    // The second one ends the game, so its position has no evaluation.
+    assert_eq!(mates, [(2, Some(Evaluation::Mate(1))), (6, None)]);
     Ok(())
 }

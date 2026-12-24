@@ -1370,7 +1370,7 @@ fn a_mistake_gets_its_symbol_and_the_better_line_in_one_step() -> io::Result<()>
             .collect()
     };
     editor.go_to(Place(vec![0, 1])).unwrap();
-    let evaluation = Evaluation::Centipawns(-20);
+    let evaluation = Some(Evaluation::Centipawns(-20));
     for _ in 0..2 {
         let better = line("c7c5 g1f3");
         editor
@@ -1386,7 +1386,7 @@ fn a_mistake_gets_its_symbol_and_the_better_line_in_one_step() -> io::Result<()>
     assert!(!editor.can_undo());
 
     // The player's own judgement stays.
-    let mate = Evaluation::Mate(3);
+    let mate = Some(Evaluation::Mate(3));
     editor
         .mark_mistake(2, MoveSymbol::Blunder, &line("d1h5"), mate)
         .unwrap();
