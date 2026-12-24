@@ -60,6 +60,10 @@ pub enum CollectionRequest {
         /// The pending collection's path.
         destination: PathBuf,
     },
+    /// Read the latest analysis of selected games, running or ended.
+    PollGameAnalysis,
+    /// End the analysis of selected games and keep the finished ones.
+    StopGameAnalysis,
     /// Choose a CBH or 2CBH header and keep its companion files in place.
     PickChessBaseSource,
     /// Stop a pending CBH or 2CBH import without affecting other tasks.
@@ -350,6 +354,8 @@ impl CollectionRequest {
             Self::CancelDatabaseImport { destination } => Ok(Response::CancelDatabaseImport {
                 abandoned: games().cancel_database_import(&destination),
             }),
+            Self::PollGameAnalysis => Ok(games().poll_game_analysis()),
+            Self::StopGameAnalysis => Ok(games().stop_game_analysis()),
             Self::PickChessBaseSource => Ok(Response::PickChessBaseSource {
                 path: picker_path(
                     file_dialog()

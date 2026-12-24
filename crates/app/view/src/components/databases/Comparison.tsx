@@ -750,6 +750,9 @@ export function Comparison({
                 card={cards[collection] ?? blankCard}
                 saveCard={(card) => saveCard(collection, card)}
                 created={() => databaseCreated(app)}
+                openDatabase={(path, title) =>
+                  app.tell("openDatabase", { path, title, background: false })
+                }
                 busy={busy || activity !== "Ready"}
                 open={(number, order, position, total, background) =>
                   void open(
