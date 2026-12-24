@@ -88,6 +88,9 @@ pub enum CollectionRequest {
         /// The PGN to convert. It names the suggested database and never its folder.
         #[ts(optional)]
         source: Option<PathBuf>,
+        /// The name to suggest without its ending, unless a source gives one.
+        #[ts(optional)]
+        name: Option<String>,
     },
     /// Open the print dialog of the system for the pages that the window shows.
     PrintPages {
@@ -353,7 +356,7 @@ impl CollectionRequest {
             }),
             Self::PickCollectionFile => CollectionFile::pick(window),
             Self::PickDatabasePath => Ok(Response::PickDatabasePath {
-                path: pick_database(window, None)?,
+                path: picker_path(database_dialog(window).blocking_pick_file())?,
             }),
             Self::PickDatabaseSource => Ok(Response::PickDatabaseSource {
                 path: pick_database_source(window)?,
@@ -377,15 +380,27 @@ impl CollectionRequest {
             Self::CancelChessBaseImport { destination } => Ok(Response::CancelChessBaseImport {
                 running: games().cancel_chess_base_import(&destination),
             }),
-            Self::PickNewDatabasePath { backup, source } => Ok(Response::PickNewDatabasePath {
-                path: match source {
-                    Some(source) => pick_conversion(window, &data_directory()?, &source)?,
-                    None if backup == Some(true) => {
-                        pick_database(window, Some(LibraryFolder::Backups))?
-                    }
-                    None => pick_database(window, Some(LibraryFolder::Databases))?,
-                },
-            }),
+            Self::PickNewDatabasePath {
+                backup,
+                source,
+                name,
+            } => {
+                let directory = data_directory()?;
+                Ok(Response::PickNewDatabasePath {
+                    path: match source {
+                        Some(source) => pick_conversion(window, &directory, &source)?,
+                        None => {
+                            let folder = if backup == Some(true) {
+                                LibraryFolder::Backups
+                            } else {
+                                LibraryFolder::Databases
+                            };
+                            let name = name.as_deref().unwrap_or("Collection");
+                            pick_new_database(window, folder.destination(&directory), name)?
+                        }
+                    },
+                })
+            }
             Self::PrintPages { paper } => super::printing::print(window, paper),
             Self::GetFileCollection => Ok(Response::GetFileCollection {
                 collection: FileCollection::load(&data_directory()?, false),
@@ -613,20 +628,34 @@ fn pick_conversion(
     picker_path(dialog.blocking_save_file())
 }
 
-fn pick_database(
+/// The file name for a database that the player named. It is not taken in the folder.
+fn new_database_name(folder: Option<&Path>, name: &str) -> String {
+    // Windows refuses these characters, and a slash would lead into another folder.
+    let name = name.replace(
+        |letter: char| letter.is_control() || r#"<>:"/\|?*"#.contains(letter),
+        "-",
+    );
+    let taken = |name: &str| folder.is_some_and(|folder| folder.join(name).exists());
+    let mut suggestion = format!("{name}.zobrist");
+    let mut number = 2;
+    while taken(&suggestion) {
+        suggestion = format!("{name} {number}.zobrist");
+        number += 1;
+    }
+    suggestion
+}
+
+fn pick_new_database(
     window: &Window,
-    destination: Option<LibraryFolder>,
+    folder: Option<PathBuf>,
+    name: &str,
 ) -> io::Result<Option<PathBuf>> {
-    let dialog = database_dialog(window);
-    picker_path(match destination {
-        Some(folder) => save_dialog(
-            dialog.set_file_name("Collection.zobrist"),
-            None,
-            window,
-            folder,
-        ),
-        None => dialog.blocking_pick_file(),
-    })
+    let mut dialog =
+        database_dialog(window).set_file_name(new_database_name(folder.as_deref(), name));
+    if let Some(folder) = folder {
+        dialog = dialog.set_directory(folder);
+    }
+    picker_path(dialog.blocking_save_file())
 }
 
 fn save_dialog(
@@ -1064,23 +1093,42 @@ mod tests {
         let path = env::temp_dir().join("Example-Lines.pgn");
         assert!(matches!(
             serde_json::from_value(json!({"type":"PickNewDatabasePath","source":path}))?,
-            CollectionRequest::PickNewDatabasePath { backup: None, source: Some(source) } if source == path
+            CollectionRequest::PickNewDatabasePath { backup: None, source: Some(source), name: None } if source == path
         ));
         assert!(matches!(
             serde_json::from_value(json!({"type":"PickNewDatabasePath"}))?,
             CollectionRequest::PickNewDatabasePath {
                 backup: None,
-                source: None
+                source: None,
+                name: None
             }
         ));
         assert!(matches!(
-            serde_json::from_value(json!({"type":"PickNewDatabasePath","backup":true}))?,
+            serde_json::from_value(json!({"type":"PickNewDatabasePath","backup":true,"name":"Lines backup 2026-12-24"}))?,
             CollectionRequest::PickNewDatabasePath {
                 backup: Some(true),
-                source: None
-            }
+                source: None,
+                name: Some(name)
+            } if name == "Lines backup 2026-12-24"
         ));
         Ok(())
+    }
+
+    #[test]
+    fn a_new_database_suggests_a_name_that_is_not_taken() -> io::Result<()> {
+        let folder = env::temp_dir().join(format!("zobrist-new-database-{}", process::id()));
+        fs::create_dir(&folder)?;
+        let suggest = |name| new_database_name(Some(&folder), name);
+        assert_eq!(suggest("Lines copy"), "Lines copy.zobrist");
+        fs::write(folder.join("Lines copy.zobrist"), "")?;
+        assert_eq!(suggest("Lines copy"), "Lines copy 2.zobrist");
+        fs::write(folder.join("Lines copy 2.zobrist"), "")?;
+        assert_eq!(suggest("Lines copy"), "Lines copy 3.zobrist");
+        assert_eq!(
+            new_database_name(None, "1.e4 / 1.d4: main? copy"),
+            "1.e4 - 1.d4- main- copy.zobrist"
+        );
+        fs::remove_dir_all(folder)
     }
 
     #[test]

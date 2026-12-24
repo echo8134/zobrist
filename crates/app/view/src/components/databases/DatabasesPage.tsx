@@ -422,11 +422,12 @@ export function DatabasesPage({
   const [archive, setArchive] = useState<Archive | null>(null);
   const [training, train] = useState<string>();
 
-  function compose(sources: string[], backup = false) {
+  function compose(sources: string[], name?: string, backup = false) {
     run(async () => {
       const { path: destination } = await ask({
         type: "PickNewDatabasePath",
         backup,
+        ...(name && { name }),
       });
       if (!destination) return;
       keep({
