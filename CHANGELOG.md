@@ -7,6 +7,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/echo8134/zobrist/compare/v0.3.0...v0.4.0) - 2026-12-24
+
+### Added
+
+- show the new move of each analysed game ([#459](https://github.com/echo8134/zobrist/pull/459))
+- find the first new move of each game ([#452](https://github.com/echo8134/zobrist/pull/452))
+- analyse selected games with your engine ([#450](https://github.com/echo8134/zobrist/pull/450))
+- analyse the games of a database with a local engine ([#444](https://github.com/echo8134/zobrist/pull/444))
+- save games at once and keep the search index in the collection file ([#423](https://github.com/echo8134/zobrist/pull/423))
+- *(store)* find any position in a large database within milliseconds ([#397](https://github.com/echo8134/zobrist/pull/397))
+- *(app)* explore games, analyse positions and follow live chess in the full app
+- mark mistakes and show better moves in analysed games ([#461](https://github.com/echo8134/zobrist/pull/461))
+- *(notation)* view and edit the time left and time spent on each move ([#276](https://github.com/echo8134/zobrist/pull/276))
+- *(desktop)* search large databases without a wait, also after a restart ([#404](https://github.com/echo8134/zobrist/pull/404))
+- *(store)* search several databases at once without a wait ([#414](https://github.com/echo8134/zobrist/pull/414))
+- *(desktop)* see which moves were played from the current position
+- *(desktop)* customise the window, browse engines and copy lines from matching games ([#310](https://github.com/echo8134/zobrist/pull/310))
+- *(app)* start the engine with its pane and choose how many lines it shows ([#187](https://github.com/echo8134/zobrist/pull/187))
+- *(desktop)* manage sign-in and import public Chess.com games in My games ([#372](https://github.com/echo8134/zobrist/pull/372))
+- print selected games with a preview of the pages ([#454](https://github.com/echo8134/zobrist/pull/454))
+- show a note after an import only when it had problems ([#449](https://github.com/echo8134/zobrist/pull/449))
+- choose the columns of a game list at the cursor ([#446](https://github.com/echo8134/zobrist/pull/446))
+- *(desktop)* offer to save an edited game before closing its tab ([#389](https://github.com/echo8134/zobrist/pull/389))
+- *(desktop)* separate sign-in from public Chess.com imports ([#390](https://github.com/echo8134/zobrist/pull/390))
+- *(desktop)* copy, export or train from selected games ([#375](https://github.com/echo8134/zobrist/pull/375))
+- *(desktop)* open and convert a PGN from its folder in Files ([#373](https://github.com/echo8134/zobrist/pull/373))
+- *(desktop)* record optional local navigation steps for feedback ([#378](https://github.com/echo8134/zobrist/pull/378))
+- *(web)* search the current position from Cloud and choose collections with the arrow ([#377](https://github.com/echo8134/zobrist/pull/377))
+- *(web)* find saved analyses by title ([#365](https://github.com/echo8134/zobrist/pull/365))
+- *(app)* compare ten open-source engines and tune analysis memory ([#371](https://github.com/echo8134/zobrist/pull/371))
+- *(desktop)* preview app colours and group board and library settings ([#368](https://github.com/echo8134/zobrist/pull/368))
+- *(desktop)* prepare and copy beta feedback in Assistant ([#367](https://github.com/echo8134/zobrist/pull/367))
+- *(desktop)* choose Lichess and reach engine options from Cloud ([#370](https://github.com/echo8134/zobrist/pull/370))
+- *(desktop)* search a position with one click on Cloud ([#352](https://github.com/echo8134/zobrist/pull/352))
+- *(web)* open saved analyses, User and Settings from the sidebar ([#353](https://github.com/echo8134/zobrist/pull/353))
+- *(desktop)* explain a Cloud collection beside its name ([#349](https://github.com/echo8134/zobrist/pull/349))
+- *(desktop)* see matching games below the moves on the board ([#346](https://github.com/echo8134/zobrist/pull/346))
+- *(web)* search Cloud beside the board without leaving your analysis ([#341](https://github.com/echo8134/zobrist/pull/341))
+- *(desktop)* search Cloud beside the board without leaving analysis ([#340](https://github.com/echo8134/zobrist/pull/340))
+- *(web)* analyze a game from the selected move on the desktop board ([#336](https://github.com/echo8134/zobrist/pull/336))
+- *(web)* step between matching games with the desktop board controls ([#322](https://github.com/echo8134/zobrist/pull/322))
+- *(web)* step through reference games with the desktop keys ([#320](https://github.com/echo8134/zobrist/pull/320))
+- *(web)* sign in with Google or a personal access code from one card ([#317](https://github.com/echo8134/zobrist/pull/317))
+- *(web)* play through your first game and download Zobrist before signing in ([#313](https://github.com/echo8134/zobrist/pull/313))
+- *(board)* see both players’ times, titles, flags and ratings beside the board ([#302](https://github.com/echo8134/zobrist/pull/302))
+- *(files)* search all your Lichess studies from a list of ten ([#287](https://github.com/echo8134/zobrist/pull/287))
+- *(desktop)* explore six sample collections in a separate demo profile ([#286](https://github.com/echo8134/zobrist/pull/286))
+- *(app)* show the notation, the engine and the other panes as tiles ([#198](https://github.com/echo8134/zobrist/pull/198))
+- *(app)* show a board tab as tiles with the real board in its tile ([#196](https://github.com/echo8134/zobrist/pull/196))
+- *(app)* arrange empty tiles on the new page Tiles ([#191](https://github.com/echo8134/zobrist/pull/191))
+- *(app)* right-click a move for its variation tools and its symbols ([#186](https://github.com/echo8134/zobrist/pull/186))
+- *(app)* switch on an empty pane for databases beside the board ([#185](https://github.com/echo8134/zobrist/pull/185))
+- *(app)* switch the panes beside the board on and off in View ([#181](https://github.com/echo8134/zobrist/pull/181))
+- *(app)* find every tool of the board page in the menus Game, Edit, and View ([#177](https://github.com/echo8134/zobrist/pull/177))
+
+### Fixed
+
+- read moves in long notation, figurines and German letters, and report unreadable ones ([#443](https://github.com/echo8134/zobrist/pull/443))
+- read games to the end when a capture mark is missing or a FEN tag has wrong castling rights ([#437](https://github.com/echo8134/zobrist/pull/437))
+- limit the size of one game ([#433](https://github.com/echo8134/zobrist/pull/433))
+- *(core)* keep the result of a game whose moves end without one ([#431](https://github.com/echo8134/zobrist/pull/431))
+- *(core)* keep a move symbol that ends a PGN ([#413](https://github.com/echo8134/zobrist/pull/413))
+- convert large databases with a quarter of the memory ([#462](https://github.com/echo8134/zobrist/pull/462))
+- answer every position search when many arrive at once ([#428](https://github.com/echo8134/zobrist/pull/428))
+- *(store)* keep searching when a position index holds impossible lengths ([#408](https://github.com/echo8134/zobrist/pull/408))
+- *(store)* clean up unfinished files after a crash ([#421](https://github.com/echo8134/zobrist/pull/421))
+- *(store)* answer at once when a database has no game with that number ([#416](https://github.com/echo8134/zobrist/pull/416))
+- *(engine)* keep analyzing when an engine writes text that is not UTF-8 ([#407](https://github.com/echo8134/zobrist/pull/407))
+- *(app)* say how to withdraw the Lichess access when the account cannot be saved ([#210](https://github.com/echo8134/zobrist/pull/210))
+- *(app)* say how to withdraw the Lichess access when Connect stops halfway ([#203](https://github.com/echo8134/zobrist/pull/203))
+- show the games of a collection once its conversion is done ([#448](https://github.com/echo8134/zobrist/pull/448))
+- *(desktop)* keep tabs within reach when the window narrows ([#369](https://github.com/echo8134/zobrist/pull/369))
+- *(desktop)* save converted databases in the Databases folder ([#447](https://github.com/echo8134/zobrist/pull/447))
+- *(desktop)* align engine headings and keep engine options in their own menu ([#388](https://github.com/echo8134/zobrist/pull/388))
+- *(web)* explain how to retry a failed analysis save ([#325](https://github.com/echo8134/zobrist/pull/325))
+- *(desktop)* open only games that still match your selected continuation
+- *(app)* keep User and Settings in the icon bar when Home lists many recent files ([#208](https://github.com/echo8134/zobrist/pull/208))
+
+### Performance
+
+- *(store)* open a database with added games without reading all its tags ([#424](https://github.com/echo8134/zobrist/pull/424))
+- *(store)* check a line for novelties without replaying the database ([#418](https://github.com/echo8134/zobrist/pull/418))
+- *(store)* open large databases on all cores ([#417](https://github.com/echo8134/zobrist/pull/417))
+- *(store)* save a game to a large database in under a second ([#403](https://github.com/echo8134/zobrist/pull/403))
+- *(store)* filter, sort and open games of large databases without a wait ([#401](https://github.com/echo8134/zobrist/pull/401))
+- *(store)* wait less for the first position search in a collection ([#386](https://github.com/echo8134/zobrist/pull/386))
+- *(store)* prepare large collections for faster position searches ([#356](https://github.com/echo8134/zobrist/pull/356))
+- *(store)* speed up repeat visits to the same position ([#351](https://github.com/echo8134/zobrist/pull/351))
+
 ## [0.3.0](https://github.com/echo8134/zobrist/compare/v0.2.0...v0.3.0) - 2026-12-07
 
 ### Added
