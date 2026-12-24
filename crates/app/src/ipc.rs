@@ -1156,9 +1156,9 @@ pub enum Response {
     AddDatabase {
         /// Names and locations after registration.
         entries: Vec<DatabaseEntry>,
-        /// The verified number of games in the database.
-        #[ts(type = "number")]
-        games: u64,
+        /// The verified number of games, or none while an earlier format is being converted.
+        #[ts(type = "number | null")]
+        games: Option<u64>,
     },
     /// The published and registered PGN import.
     ImportDatabase(DatabaseImport),
@@ -1181,9 +1181,9 @@ pub enum Response {
     },
     /// The result of opening the selected native database.
     InspectDatabase {
-        /// The verified number of games in the database.
-        #[ts(type = "number")]
-        games: u64,
+        /// The verified number of games, or none while an earlier format is being converted.
+        #[ts(type = "number | null")]
+        games: Option<u64>,
     },
     /// The file manager received the selected location.
     RevealDatabase,
