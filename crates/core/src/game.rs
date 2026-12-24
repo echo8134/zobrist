@@ -447,6 +447,11 @@ impl GameBuilder {
     /// move of the line.
     pub fn comment(&mut self, text: String) {
         self.size += mem::size_of::<String>() + text.len();
+        self.attach_comment(text);
+    }
+
+    /// Places a comment that the size already counts.
+    fn attach_comment(&mut self, text: String) {
         let line = self.innermost();
         match line.last_node() {
             Some(last) if last.variations.is_empty() => last.comments_after.push(text),
@@ -502,7 +507,7 @@ impl GameBuilder {
             }
             Err(comments) => {
                 for comment in comments {
-                    self.comment(comment);
+                    self.attach_comment(comment);
                 }
             }
         }
