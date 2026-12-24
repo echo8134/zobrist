@@ -21,6 +21,7 @@ const GAMES: &[u8] = include_bytes!("../../demo/reference.pgn");
 
 struct Collection {
     path: PathBuf,
+    twin: Database,
     /// Sound indexes of the whole collection and of its first games.
     indexes: [Vec<u8>; 2],
     targets: Vec<Chess>,
@@ -65,6 +66,7 @@ fn collection() -> Collection {
         );
     }
     Collection {
+        twin: Database::open(&path).expect("a sound database"),
         path,
         indexes,
         targets,
@@ -96,13 +98,17 @@ fn check(bytes: &[u8], collection: &Collection) {
         let game = database.game(number);
         assert!(matches!(game, Ok(_) | Err(OpenError::Damaged)));
     }
+    // The second collection has the same games and no index.
+    let pair = [database, collection.twin.clone()];
     for target in &collection.targets {
         for years in [None, Some(&(1990..=2024))] {
             for san in [None, Some("e4")] {
-                let sources = std::slice::from_ref(&database);
-                let answer =
-                    Database::compare_position_filtered(sources, target, None, san, page, years);
-                assert!(matches!(answer, Ok(_) | Err(OpenError::Damaged)));
+                for sources in [&pair[..1], &pair] {
+                    let answer = Database::compare_position_filtered(
+                        sources, target, None, san, page, years,
+                    );
+                    assert!(matches!(answer, Ok(_) | Err(OpenError::Damaged)));
+                }
             }
         }
     }

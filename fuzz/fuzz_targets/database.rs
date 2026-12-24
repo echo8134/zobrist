@@ -8,6 +8,7 @@ use std::fmt::Debug;
 use std::fs;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
+use std::slice;
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
 use shakmaty::{Chess, Outcome};
@@ -40,14 +41,13 @@ fn targets(games: &[Game]) -> Vec<Chess> {
     targets
 }
 
-fn answers(database: &Database, targets: &[Chess]) -> impl Debug + PartialEq + use<> {
+fn answers(sources: &[Database], targets: &[Chess]) -> impl Debug + PartialEq + use<> {
     let years = 1990..=2024;
     let mut answers = Vec::new();
     for target in targets {
         for page in [NonZeroUsize::MIN, NonZeroUsize::MAX] {
             for years in [None, Some(&years)] {
                 for san in [None, Some("e4")] {
-                    let sources = std::slice::from_ref(database);
                     let answer = Database::compare_position_filtered(
                         sources, target, None, san, page, years,
                     );
@@ -87,6 +87,11 @@ fn check_numbers(database: &mut Database, games: &[Game], whole: bool) {
     } else {
         !matches!(beyond, Ok(Some(_)))
     });
+}
+
+/// Two collections with the same games, which a search has to recognize as copies.
+fn open_twice(path: &Path) -> [Database; 2] {
+    [(); 2].map(|()| Database::open(path).expect("a file that was opened before"))
 }
 
 fn read_all(path: &Path) -> Vec<Game> {
@@ -141,7 +146,8 @@ fn check(bytes: &[u8], directory: &Path) {
         .games()
         .is_ok_and(|mut stored| stored.all(|game| game.map(|game| games.push(game)).is_ok()));
     let targets = targets(&games);
-    let scanned = answers(&database, &targets);
+    let scanned = answers(slice::from_ref(&database), &targets);
+    let together = answers(&open_twice(&path), &targets);
     check_numbers(&mut database, &games, whole);
     let line: Vec<_> = games
         .iter()
@@ -157,7 +163,7 @@ fn check(bytes: &[u8], directory: &Path) {
     if let Ok(prepared) = Database::open_for_position_search(&path)
         && whole
     {
-        assert_eq!(answers(&prepared, &targets), scanned);
+        assert_eq!(answers(slice::from_ref(&prepared), &targets), scanned);
     }
     if !whole {
         assert!(append_database_game(&path, &pending()).is_err());
@@ -175,7 +181,15 @@ fn check(bytes: &[u8], directory: &Path) {
             .use_position_index(&index)
             .expect("the index can be read")
     );
-    assert_eq!(answers(&database, &targets), scanned);
+    assert_eq!(answers(slice::from_ref(&database), &targets), scanned);
+    write(&path, bytes);
+    let mut pair = open_twice(&path);
+    assert!(
+        pair[0]
+            .use_position_index(&index)
+            .expect("the index can be read")
+    );
+    assert_eq!(answers(&pair, &targets), together);
     check_numbers(&mut database, &games, whole);
     let again = database
         .query(&sorted, None)
