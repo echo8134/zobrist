@@ -274,6 +274,20 @@ impl ComparisonMove {
         }
     }
 
+    /// Adds the counts of the same move in other games of these sources.
+    fn add(&mut self, other: Self) {
+        for (cell, more) in self.cells.iter_mut().zip(other.cells) {
+            let (Some(row), Some(more)) = (&mut *cell, &more) else {
+                *cell = cell.take().or(more);
+                continue;
+            };
+            row.games += more.games;
+            row.white_wins += more.white_wins;
+            row.draws += more.draws;
+            row.black_wins += more.black_wins;
+        }
+    }
+
     fn order(&self) -> (Reverse<usize>, &str) {
         (
             Reverse(self.cells.iter().flatten().map(|cell| cell.games).sum()),
@@ -396,11 +410,8 @@ impl Database {
         if let [database] = sources
             && source.is_none()
             && san.is_none()
-            && let Some(summary) = database
-                .positions
-                .openings()
-                .and_then(|book| book.entries.get(target))
             && years(0).is_none()
+            && let Some(summary) = database.openings()?.and_then(|book| book.get(target))
         {
             return database.opening_page(summary, target, offset);
         }
@@ -665,13 +676,16 @@ fn count_move<'a>(
     row.san.as_str()
 }
 
+/// Complete counts for positions that a sample of the games suggests are common.
 #[derive(Default, Debug)]
 pub(super) struct Book {
-    entries: HashMap<Chess, Summary>,
+    entries: HashMap<Chess, usize>,
+    // Absent where the collection exceeds a limit. A partial summary would silently undercount.
+    summaries: Vec<Option<Summary>>,
     retained: usize,
 }
-#[derive(Default, Debug)]
-struct Summary {
+#[derive(Clone, Default, Debug)]
+pub(super) struct Summary {
     // (zero-based match rank, zero-based game number), both in file order.
     checkpoints: Vec<(usize, u64)>,
     last: Option<u64>,
@@ -693,16 +707,28 @@ impl Book {
             let number =
                 from + ((bucket + 17).wrapping_mul(11_400_714_819_323_198_485) >> 32) % (to - from);
             crate::codec::sample_opening(database, number, |board| {
-                if book.entries.len() < 1024 && !selected.insert(board.clone()) {
-                    book.entries.entry(board.clone()).or_default();
+                let next = book.entries.len();
+                if next < 1024 && !selected.insert(board.clone()) {
+                    book.entries.entry(board.clone()).or_insert(next);
                 }
             })?;
         }
+        book.summaries = book.summaries().into_iter().map(Some).collect();
         Ok(book)
     }
 
+    fn get(&self, position: &Chess) -> Option<&Summary> {
+        self.summaries[*self.entries.get(position)?].as_ref()
+    }
+
+    /// Empty counts for a run of games. Pass them to [`Self::append`] in file order.
+    pub(super) fn summaries(&self) -> Vec<Summary> {
+        vec![Summary::default(); self.entries.len()]
+    }
+
     pub(super) fn record(
-        &mut self,
+        &self,
+        summaries: &mut [Summary],
         number: u64,
         position: &Chess,
         next: Option<Move>,
@@ -711,39 +737,64 @@ impl Book {
         if crate::positions::home_pawns(position).count_ones() < 12 {
             return;
         }
-        let Some(summary) = self.entries.get_mut(position) else {
+        let Some(&entry) = self.entries.get(position) else {
             return;
         };
+        let summary = &mut summaries[entry];
         if summary.last == Some(number) {
             return;
         }
         if summary.total.is_multiple_of(PAGE_SIZE)
             || summary.last.is_none_or(|last| number - last >= 2048)
         {
-            let marks = &mut summary.checkpoints;
-            if marks.len() == marks.capacity() {
-                let more = marks.capacity().clamp(16, 16384);
-                if self.retained + more > 64 * 1024 * 1024 / size_of::<(usize, u64)>()
-                    || marks.try_reserve_exact(more).is_err()
-                {
-                    self.retained -= marks.capacity();
-                    // A partial summary would silently undercount. Fall back to replay.
-                    self.entries.remove(position);
-                    return;
-                }
-                self.retained += marks.capacity() - marks.len();
-            }
-            marks.push((summary.total, number));
+            summary.checkpoints.push((summary.total, number));
         }
         summary.last = Some(number);
         summary.total += 1;
         if let Some(played) = next {
-            if summary.moves.len() == 128 && !summary.moves.contains_key(&played) {
-                self.retained -= summary.checkpoints.capacity();
-                self.entries.remove(position);
-                return;
-            }
             count_move(&mut summary.moves, played, position, 0, 1, result);
+        }
+    }
+
+    /// Adds the counts of the games that follow those already in the book.
+    pub(super) fn append(&mut self, summaries: Vec<Summary>) {
+        for (entry, more) in self.summaries.iter_mut().zip(summaries) {
+            let Some(summary) = entry else {
+                continue;
+            };
+            let marks = &mut summary.checkpoints;
+            if marks.capacity() - marks.len() < more.checkpoints.len() {
+                let room = more
+                    .checkpoints
+                    .len()
+                    .max(marks.capacity().clamp(16, 16384));
+                let limit = 64 * 1024 * 1024 / size_of::<(usize, u64)>();
+                let before = marks.capacity();
+                if self.retained + room > limit || marks.try_reserve_exact(room).is_err() {
+                    self.retained -= before;
+                    *entry = None;
+                    continue;
+                }
+                self.retained += marks.capacity() - before;
+            }
+            marks.extend(
+                more.checkpoints
+                    .into_iter()
+                    .map(|(rank, number)| (summary.total + rank, number)),
+            );
+            summary.last = more.last.or(summary.last);
+            summary.total += more.total;
+            for (played, row) in more.moves {
+                if let Some(known) = summary.moves.get_mut(&played) {
+                    known.add(row);
+                } else {
+                    summary.moves.insert(played, row);
+                }
+            }
+            if summary.moves.len() > 128 {
+                self.retained -= summary.checkpoints.capacity();
+                *entry = None;
+            }
         }
     }
 }
@@ -762,22 +813,21 @@ impl Database {
         let mut line = Vec::new();
 
         if offset < total {
-            let mut marks = summary.checkpoints[summary
+            // The last checkpoint at or before the page. The matches up to the page are skipped.
+            let nearest = summary
                 .checkpoints
-                .partition_point(|(rank, _)| *rank < offset)..]
-                .iter()
-                .peekable();
-            let start = marks.next().ok_or(OpenError::Damaged)?.1;
+                .partition_point(|(rank, _)| *rank <= offset)
+                .checked_sub(1)
+                .ok_or(OpenError::Damaged)?;
+            let mut marks = summary.checkpoints[nearest..].iter().peekable();
+            let (mut rank, start) = summary.checkpoints[nearest];
             let mut next = start - start % POSITION_STRIDE;
             let mut decoder = self.decoder_at(next)?;
             let mut number = start;
 
             while number < self.game_count() {
-                if marks
-                    .peek()
-                    .is_some_and(|(rank, _)| *rank == offset + rows.len())
-                {
-                    number = marks.next().ok_or(OpenError::Damaged)?.1;
+                if let Some((_, marked)) = marks.next_if(|(marked, _)| *marked == rank) {
+                    number = *marked;
                 }
                 if number - next >= POSITION_STRIDE {
                     next = number - number % POSITION_STRIDE;
@@ -788,10 +838,13 @@ impl Database {
                 }
 
                 let record = decoder
-                    .next_position(target, &mut line, None, true, None)?
+                    .next_position(target, &mut line, rank >= offset, None)?
                     .ok_or(OpenError::Damaged)?;
                 next = number + 1;
-                if let Some(found) = record.found {
+                rank += usize::from(record.found.is_some());
+                if let Some(found) = record.found
+                    && rank > offset
+                {
                     let san = found
                         .next
                         .map(|played| {

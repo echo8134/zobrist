@@ -4,11 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::ops::{Range, RangeInclusive};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::thread;
 
 use shakmaty::{Chess, EnPassantMode, Outcome, Position, zobrist::Zobrist64};
 use zobrist_core::game::Move;
 
-use crate::codec::{Occurrence, PositionRecord};
+use crate::codec::{Decoder, Location, Occurrence, PositionRecord};
+use crate::query::{Book, Summary};
 use crate::{Database, OpenError, POSITION_STRIDE};
 
 const BUDGET: usize = 64 * 1024 * 1024;
@@ -17,6 +19,7 @@ const BUDGET: usize = 64 * 1024 * 1024;
 const BITS: usize = 1536;
 const PARTITION: usize = BITS / 8;
 const TILE: usize = 32;
+const TILE_GAMES: usize = 64 * TILE;
 const PAWN_BYTES: usize = 5;
 const MAX_REPERTOIRE_POSITIONS: usize = 100_000;
 
@@ -49,7 +52,7 @@ struct Signatures {
     width: usize,
     bytes: Vec<u8>,
     matrix: Vec<u64>,
-    openings: Option<crate::query::Book>,
+    openings: Option<Book>,
 }
 
 pub(super) fn too_large() -> io::Error {
@@ -71,12 +74,6 @@ fn matrix_words(games: u64) -> io::Result<usize> {
     Ok(words)
 }
 
-impl PositionIndex {
-    pub(super) fn openings(&self) -> Option<&crate::query::Book> {
-        self.ready.get()?.openings.as_ref()
-    }
-}
-
 impl Signatures {
     fn new(database: &Database) -> Result<Self, OpenError> {
         let games = usize::try_from(database.game_count()).unwrap_or(usize::MAX);
@@ -93,7 +90,7 @@ impl Signatures {
                 width: PAWN_BYTES,
                 bytes,
                 matrix,
-                openings: Some(crate::query::Book::sample(database)?),
+                openings: Some(Book::sample(database)?),
             });
         }
         let count = games.min(BUDGET / PAWN_BYTES);
@@ -108,6 +105,71 @@ impl Signatures {
             matrix: Vec::new(),
             openings: None,
         })
+    }
+
+    /// Validates every main line and fills the filters on all cores.
+    fn fill(&mut self, database: &Database, locations: &[Location]) -> Result<(), OpenError> {
+        let threads = thread::available_parallelism().map_or(1, usize::from);
+        let games = usize::try_from(database.game_count()).map_err(|_| OpenError::Damaged)?;
+        // Several spans per thread even out games of different lengths and cores of different
+        // speeds. Their number stays bounded because each one keeps its own opening counts.
+        let tiles = games.div_ceil(TILE_GAMES).div_ceil(8 * threads).max(4);
+        let width = self.width;
+        let mut bytes = self.bytes.chunks_mut(tiles * TILE_GAMES * width);
+        let mut matrix = self.matrix.chunks_mut(tiles * BITS * TILE);
+        let spans: Vec<_> = (0..games)
+            .step_by(tiles * TILE_GAMES)
+            .map(|first| Span {
+                first: first as u64,
+                end: games.min(first + tiles * TILE_GAMES) as u64,
+                bytes: bytes.next().unwrap_or_default(),
+                matrix: matrix.next().unwrap_or_default(),
+            })
+            .collect();
+        let threads = threads.min(spans.len());
+        let spans = Mutex::new(spans.into_iter());
+        let book = self.openings.as_ref();
+        let work = || {
+            let mut counted = Vec::new();
+            loop {
+                let span = spans.lock().unwrap_or_else(PoisonError::into_inner).next();
+                let Some(span) = span else {
+                    return Ok(counted);
+                };
+                let first = span.first;
+                match span.replay(database, locations, width, book) {
+                    Ok(summaries) => counted.push((first, summaries)),
+                    Err(error) => {
+                        // One damaged game refuses the collection. Leave nothing for the others.
+                        spans
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .by_ref()
+                            .for_each(drop);
+                        return Err(error);
+                    }
+                }
+            }
+        };
+        let mut counted = thread::scope(|scope| {
+            let others: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
+            let mut counted = work()?;
+            for other in others {
+                counted.extend(
+                    other
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
+                );
+            }
+            Ok::<_, OpenError>(counted)
+        })?;
+        counted.sort_unstable_by_key(|(first, _)| *first);
+        if let Some(book) = &mut self.openings {
+            for (_, summaries) in counted {
+                book.append(summaries);
+            }
+        }
+        Ok(())
     }
 
     fn candidates(&self, target: &Chess, count: u64) -> Box<dyn Iterator<Item = u64> + '_> {
@@ -205,18 +267,62 @@ fn probes(hash: Zobrist64, bytes: usize) -> [usize; 4] {
     })
 }
 
+/// A run of whole tiles that one thread replays, with its share of the filters.
+struct Span<'a> {
+    first: u64,
+    end: u64,
+    bytes: &'a mut [u8],
+    matrix: &'a mut [u64],
+}
+
 pub(super) struct Signature<'a> {
     bytes: &'a mut [u8],
-    book: Option<(&'a mut crate::query::Book, u64)>,
+    book: Option<(&'a Book, &'a mut [Summary], u64)>,
     stripe: Option<(&'a mut [u64], u64)>,
     previous: u16,
     next_hash: Option<Zobrist64>,
 }
 
+impl Span<'_> {
+    fn replay(
+        self,
+        database: &Database,
+        locations: &[Location],
+        width: usize,
+        book: Option<&Book>,
+    ) -> Result<Vec<Summary>, OpenError> {
+        let mut summaries = book.map_or_default(Book::summaries);
+        let block =
+            usize::try_from(self.first / POSITION_STRIDE).map_err(|_| OpenError::Damaged)?;
+        let location = *locations.get(block).ok_or(OpenError::Damaged)?;
+        let mut decoder = Decoder::new(database, self.first, location)?;
+        let mut games = self.bytes.chunks_exact_mut(width);
+        for number in self.first..self.end {
+            let stripe = if self.matrix.is_empty() {
+                None
+            } else {
+                let block =
+                    usize::try_from((number - self.first) / 64).map_err(|_| OpenError::Damaged)?;
+                let start = block / TILE * BITS * TILE + block % TILE;
+                Some((&mut self.matrix[start..], 1 << (number % 64)))
+            };
+            let mut signature = Signature {
+                bytes: games.next().unwrap_or_default(),
+                book: book.map(|book| (book, summaries.as_mut_slice(), number)),
+                stripe,
+                previous: u16::MAX,
+                next_hash: None,
+            };
+            decoder.sign_main_line(&mut signature)?;
+        }
+        Ok(summaries)
+    }
+}
+
 impl Signature<'_> {
     pub(super) fn add(&mut self, position: &Chess, next: Option<Move>, result: Outcome) {
-        if let Some((book, number)) = &mut self.book {
-            book.record(*number, position, next, result);
+        if let Some((book, summaries, number)) = &mut self.book {
+            book.record(summaries, *number, position, next, result);
         }
         if self.bytes.is_empty() {
             return;
@@ -366,6 +472,38 @@ impl Database {
         Ok(matches)
     }
 
+    /// Counts of common openings, if this handle was opened for frequent searches.
+    pub(super) fn openings(&self) -> Result<Option<&Book>, OpenError> {
+        Ok(self.signatures()?.openings.as_ref())
+    }
+
+    /// The filters of this collection, prepared once for all clones by the first caller.
+    fn signatures(&self) -> Result<&Signatures, OpenError> {
+        let index = &self.positions;
+        if let Some(signatures) = index.ready.get() {
+            return Ok(signatures);
+        }
+        let _guard = index.build.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(signatures) = index.ready.get() {
+            return Ok(signatures);
+        }
+        // Finding where the games start takes a fraction of the time that replaying them does.
+        let mut decoder = self.decoder()?;
+        let mut locations = Vec::new();
+        for number in 0..self.game_count() {
+            if number.is_multiple_of(POSITION_STRIDE) {
+                locations.push(decoder.location());
+            }
+            decoder.skip_position()?;
+        }
+        decoder.check_main_lines_end()?;
+        // Publish only after every main line has been validated.
+        let mut signatures = Signatures::new(self)?;
+        signatures.fill(self, &locations)?;
+        self.finish_move_validation(locations, decoder.saw_annotations());
+        Ok(index.ready.get_or_init(|| signatures))
+    }
+
     pub(super) fn visit_positions(
         &self,
         target: &Chess,
@@ -376,62 +514,7 @@ impl Database {
         let mut line = Vec::new();
         let mut matches = 0;
         let keep_tags = |row| tag_rows.is_none_or(|page| page.contains(&row));
-        let index = &self.positions;
-        if index.ready.get().is_none() {
-            let _guard = index.build.lock().unwrap_or_else(PoisonError::into_inner);
-            if index.ready.get().is_none() {
-                // Answer the first query during construction. Publish only after all
-                // main lines and part boundaries have been validated successfully.
-                let mut signatures = Signatures::new(self)?;
-                let mut games = signatures.bytes.chunks_exact_mut(signatures.width);
-                let mut decoder = self.decoder()?;
-                let blocks = usize::try_from(self.game_count().div_ceil(POSITION_STRIDE))
-                    .map_err(|_| OpenError::Damaged)?;
-                let mut locations = Vec::with_capacity(blocks);
-                for number in 0..self.game_count() {
-                    if number.is_multiple_of(POSITION_STRIDE) {
-                        locations.push(decoder.location());
-                    }
-                    let mut signature = Signature {
-                        bytes: games.next().unwrap_or_default(),
-                        book: signatures.openings.as_mut().map(|book| (book, number)),
-                        stripe: if signatures.matrix.is_empty() {
-                            None
-                        } else {
-                            let block =
-                                usize::try_from(number / 64).map_err(|_| OpenError::Damaged)?;
-                            let start = block / TILE * BITS * TILE + block % TILE;
-                            Some((&mut signatures.matrix[start..], 1u64 << (number % 64)))
-                        },
-                        previous: u16::MAX,
-                        next_hash: None,
-                    };
-                    let record = decoder
-                        .next_position(
-                            target,
-                            &mut line,
-                            Some(&mut signature),
-                            keep_tags(matches),
-                            years,
-                        )?
-                        .ok_or(OpenError::Damaged)?;
-                    if let Some(found) = &record.found {
-                        visit(number + 1, &record, found, &line);
-                        matches += 1;
-                    }
-                }
-                if decoder
-                    .next_position(target, &mut line, None, false, years)?
-                    .is_some()
-                {
-                    return Err(OpenError::Damaged);
-                }
-                self.finish_move_validation(locations, decoder.saw_annotations());
-                index.ready.get_or_init(|| signatures);
-                return Ok(());
-            }
-        }
-        let signatures = index.ready.get().ok_or(OpenError::Damaged)?;
+        let signatures = self.signatures()?;
         let mut decoder = self.decoder()?;
         let mut next = 0;
         let probe_moves = !signatures.matrix.is_empty() && *target != Chess::new();
@@ -447,7 +530,7 @@ impl Database {
                 decoder.skip_position()?;
             }
             let record = decoder
-                .next_position(target, &mut line, None, keep_tags(matches), years)?
+                .next_position(target, &mut line, keep_tags(matches), years)?
                 .ok_or(OpenError::Damaged)?;
             if let Some(found) = &record.found {
                 visit(number + 1, &record, found, &line);
