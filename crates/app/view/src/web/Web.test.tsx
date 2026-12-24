@@ -7,16 +7,20 @@ import { Navigation, References, Results } from "./References";
 
 const current = { id: "cup", title: "Cup", version: 3, pgn: "1. e4 *" };
 
-test("Google sign-in is optional and its form never submits a personal code", () => {
+test("sign-in with Google or email is optional and never submits a personal code", () => {
   const codeOnly = renderToStaticMarkup(
     <Login google={false} error="" signIn={vi.fn()} />,
   );
   expect(codeOnly).toContain("Use an access code</button>");
   expect(codeOnly).not.toContain("/auth/google");
   expect(codeOnly).not.toContain("Sign in with Google");
+  expect(codeOnly).not.toContain("/auth/email");
   const both = renderToStaticMarkup(<Login google error="" signIn={vi.fn()} />);
   expect(both).toMatch(
     /<form action="\/auth\/google" method="post"><button type="submit"[^>]*><picture>.*<img[^>]* alt="Sign in with Google"[^>]*\/><\/picture><\/button><\/form>/,
+  );
+  expect(both).toMatch(
+    /<form action="\/auth\/email" method="post"><button type="submit"[^>]*>Continue with email<\/button><\/form>/,
   );
   expect(both).toContain("Use an access code</button>");
 });
@@ -29,7 +33,7 @@ test("the signed-out card names Zobrist and asks for a code only on request", ()
     expect(card).toContain('<h1 class="brand">Zobrist</h1>');
     expect(card).not.toContain("<input");
     expect(card).not.toContain("Personal access code");
-    expect(card.match(/<button/g)).toHaveLength(google ? 2 : 1);
+    expect(card.match(/<button/g)).toHaveLength(google ? 3 : 1);
   }
 });
 
@@ -43,6 +47,7 @@ test("the revealed code field is masked, labelled and submitted with Sign in", (
   expect(page).toMatch(/<button[^>]*type="submit"[^>]*>Sign in<\/button>/);
   expect(page).toContain("Enter the access code for the same account.");
   expect(page).not.toContain("/auth/google");
+  expect(page).not.toContain("/auth/email");
   expect(page).not.toContain("Use an access code");
 });
 
@@ -68,6 +73,12 @@ test("after expiry, signing in again keeps the tab with unsaved edits open", () 
   );
   expect(page).toContain(
     '<form rel="noopener" action="/auth/google" method="post" target="_blank">',
+  );
+  expect(page).toContain(
+    '<form rel="noopener" action="/auth/email" method="post" target="_blank">',
+  );
+  expect(page).toContain(
+    "Sign in with the same account in the new tab, then return here.",
   );
   expect(page).toContain("Continue in this tab");
   expect(page).not.toContain("Personal access code");
@@ -218,16 +229,18 @@ test("an active session offers a deliberate return instead of another sign-in", 
   const page = renderToStaticMarkup(
     <Login google resume error="" signIn={vi.fn()} />,
   );
+  expect(page).toContain("This browser is already signed in.");
   expect(page).toContain("Continue existing session");
   expect(page).not.toContain("/auth/google");
+  expect(page).not.toContain("/auth/email");
   expect(page).not.toContain("Personal access code");
 });
 
 test.each([
-  ["cancelled", "Google sign-in was cancelled."],
-  ["denied", "Google sign-in was denied."],
-  ["failed", "Google sign-in failed. Try again."],
-  ["untrusted text", "Google sign-in failed. Try again."],
+  ["cancelled", "Sign-in was cancelled."],
+  ["denied", "Sign-in was denied."],
+  ["failed", "Sign-in failed. Try again."],
+  ["untrusted text", "Sign-in failed. Try again."],
 ])("the login page shows only a fixed message for %s", (result, expected) => {
   const page = renderToStaticMarkup(
     <Login google error={loginMessage(result)} signIn={vi.fn()} />,

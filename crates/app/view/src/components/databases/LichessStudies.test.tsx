@@ -33,19 +33,18 @@ function training(count: number, names: Record<number, string> = {}) {
   });
 }
 
-function Files({ search }: { search: string }) {
+function Files() {
   return useLichessStudies({
     active: true,
-    search,
     busy: false,
     onImport: vi.fn(),
   });
 }
 
-function openGroup(studies: LichessStudy[], search = "", title = "") {
+function openGroup(studies: LichessStudy[], title = "") {
   shown.answers = [{ name: "RookExample" }, { kind: "Ready", studies }];
   shown.title = title;
-  const markup = renderToStaticMarkup(<Files search={search} />);
+  const markup = renderToStaticMarkup(<Files />);
   return {
     markup,
     imports: [...markup.matchAll(/aria-label="Import ([^"]*)"/g)].map(
@@ -101,16 +100,16 @@ test("opening the group shows the first ten studies in Lichess order and counts 
 
 test("the group search finds the last of 200 studies in any capitalization", () => {
   const studies = training(200, { 200: "Zwischenzug puzzles" });
-  const { imports, count, markup } = openGroup(studies, "", " zWISCHENZUG ");
+  const { imports, count, markup } = openGroup(studies, " zWISCHENZUG ");
   expect(imports).toEqual(["Zwischenzug puzzles"]);
   expect(count).toBe("1");
   expect(markup).toContain('value=" zWISCHENZUG "');
   expect(markup).not.toContain("Showing");
 });
 
-test("both searches find a study without its accents", () => {
+test("the group search finds a study without its accents", () => {
   const studies = training(3, { 2: "Grünfeld für Søren" });
-  expect(openGroup(studies, "grunfeld", "soren").imports).toEqual([
+  expect(openGroup(studies, "grunfeld fur soren").imports).toEqual([
     "Grünfeld für Søren",
   ]);
 });
@@ -121,34 +120,23 @@ test("a title shared by rows 10 and 11 carries an ID before and after the search
   expect(before.imports.at(-1)).toBe("Rook endings (Study010)");
   expect(before.markup).toContain("<small>Study010</small>");
   expect(before.markup).not.toContain("Study011");
-  const found = openGroup(studies, "", "ROOK");
+  const found = openGroup(studies, "ROOK");
   expect(found.imports).toEqual([
     "Rook endings (Study010)",
     "Rook endings (Study011)",
   ]);
-  const missing = openGroup(studies, "", "Najdorf");
+  const missing = openGroup(studies, "Najdorf");
   expect(missing.imports).toEqual([]);
   expect(missing.count).toBe("0");
   expect(missing.markup).toContain("No matching studies.");
 });
 
-test("the Files search and the group search narrow together without a row limit", () => {
+test("the group search has no row limit until it is cleared", () => {
   const studies = training(200);
-  const files = openGroup(studies, " Training 1 ");
-  expect(files.imports).toHaveLength(111);
-  expect(files.count).toBe("111");
-  const both = openGroup(studies, "training 1", "9");
-  expect(both.imports).toEqual([
-    "Training 19",
-    ...[109, 119, 129, 139, 149, 159, 169, 179, 189].map(
-      (row) => `Training ${row}`,
-    ),
-    ...[190, 191, 192, 193, 194, 195, 196, 197, 198, 199].map(
-      (row) => `Training ${row}`,
-    ),
-  ]);
-  expect(both.count).toBe("20");
-  const cleared = openGroup(studies, "  ", "  ");
+  const found = openGroup(studies, " Training 1 ");
+  expect(found.imports).toHaveLength(111);
+  expect(found.count).toBe("111");
+  const cleared = openGroup(studies, "  ");
   expect(cleared.imports).toHaveLength(10);
   expect(cleared.count).toBe("200");
 });

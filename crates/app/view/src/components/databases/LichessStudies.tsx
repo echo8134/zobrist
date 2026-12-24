@@ -13,7 +13,6 @@ const { library, groups, open, studySearch, studyTools } = page;
 const shortList = 10;
 
 type Props = {
-  search: string;
   busy: boolean;
   onImport: (name: string, id: string) => void;
 };
@@ -74,12 +73,7 @@ type Listing =
   | { kind: "Error"; message: string }
   | { kind: "Ready"; studies: LichessStudy[] };
 
-function StudyGroup({
-  name,
-  search,
-  busy,
-  onImport,
-}: Props & { name: string }) {
+function StudyGroup({ name, busy, onImport }: Props & { name: string }) {
   const [listing, setListing] = useState<Listing>();
   const [title, setTitle] = useState("");
   async function load() {
@@ -91,21 +85,18 @@ function StudyGroup({
       setListing({ kind: "Error", message: errorText(cause) });
     }
   }
-  const term = searchText(search.trim());
-  const titleTerm = searchText(title.trim());
+  const term = searchText(title.trim());
   const visible =
     listing?.kind === "Ready"
       ? listing.studies.filter((study) => {
-          const name = searchText(study.name);
-          return name.includes(term) && name.includes(titleTerm);
+          return searchText(study.name).includes(term);
         })
       : null;
-  const limit = term || titleTerm ? undefined : shortList;
+  const limit = term ? undefined : shortList;
   return (
     <FileGroup
       label="My Lichess Studies"
       count={visible?.length ?? null}
-      searching={!!term && !!listing}
       onExpand={() => {
         if (!listing) void load();
       }}
@@ -148,7 +139,7 @@ function StudyGroup({
           <p className={line} role="status">
             {visible.length
               ? "Choose a study to import all chapters into a new database."
-              : term || titleTerm
+              : term
                 ? "No matching studies."
                 : "You have no studies on Lichess."}
             {limit !== undefined &&

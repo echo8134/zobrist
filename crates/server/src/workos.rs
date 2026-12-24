@@ -38,7 +38,33 @@ struct Browsers {
     sessions: HashMap<String, Session>,
 }
 
+#[derive(Clone, Copy)]
+enum Method {
+    Google,
+    /// The page of `WorkOS` that asks for an email address. It can offer Google too.
+    Email,
+}
+
+impl Method {
+    fn provider(self) -> &'static str {
+        match self {
+            Self::Google => "GoogleOAuth",
+            Self::Email => "authkit",
+        }
+    }
+
+    fn accepts(self, method: &str, profile: &Profile) -> bool {
+        match self {
+            Self::Google => method == "GoogleOAuth",
+            Self::Email => {
+                matches!(method, "Password" | "MagicAuth" | "GoogleOAuth") && profile.email_verified
+            }
+        }
+    }
+}
+
 struct Attempt {
+    method: Method,
     state: String,
     verifier: String,
     expires: u64,
@@ -137,7 +163,8 @@ pub(super) fn routes(
     let routes = if let Some(workos) = workos {
         let routes = Router::new()
             .route("/auth/session", get(session))
-            .route("/auth/google", post(start))
+            .route("/auth/google", post(start).layer(Extension(Method::Google)))
+            .route("/auth/email", post(start).layer(Extension(Method::Email)))
             .route("/auth/callback", get(callback).layer(Extension(exchange)))
             .route("/auth/logout", post(logout))
             .with_state(workos.clone());
@@ -193,7 +220,11 @@ impl WorkOs {
     }
 }
 
-async fn start(State(workos): State<Arc<WorkOs>>, headers: HeaderMap) -> Result<Response, Failure> {
+async fn start(
+    State(workos): State<Arc<WorkOs>>,
+    Extension(method): Extension<Method>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
     const LIFETIME: u64 = 600;
     let id = random()?;
     let state = random()?;
@@ -208,7 +239,7 @@ async fn start(State(workos): State<Arc<WorkOs>>, headers: HeaderMap) -> Result<
             &format!("{}/auth/callback", workos.origin.as_str()),
         ),
         ("response_type", "code"),
-        ("provider", "GoogleOAuth"),
+        ("provider", method.provider()),
         ("state", &state),
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
@@ -226,6 +257,7 @@ async fn start(State(workos): State<Arc<WorkOs>>, headers: HeaderMap) -> Result<
     browsers.pending.insert(
         id.clone(),
         Attempt {
+            method,
             state,
             verifier,
             expires: now() + LIFETIME,
@@ -270,9 +302,10 @@ async fn callback(
         "code_verifier":attempt.verifier,
     });
     let service = workos.clone();
-    let session = spawn_blocking(move || service.session_from_exchange(&exchange(&request)?))
-        .await
-        .map_err(|_| Failure::Failed)??;
+    let session =
+        spawn_blocking(move || service.session_from_exchange(attempt.method, &exchange(&request)?))
+            .await
+            .map_err(|_| Failure::Failed)??;
     let lifetime = session.expires.saturating_sub(now());
     let id = random()?;
     let mut browsers = workos.browsers()?;
@@ -327,6 +360,8 @@ struct AuthenticationResponse {
 struct Profile {
     id: String,
     email: String,
+    #[serde(default)]
+    email_verified: bool,
     first_name: Option<String>,
     last_name: Option<String>,
 }
@@ -340,7 +375,7 @@ struct Claims {
 }
 
 impl WorkOs {
-    fn session_from_exchange(&self, bytes: &[u8]) -> Result<Session, Failure> {
+    fn session_from_exchange(&self, method: Method, bytes: &[u8]) -> Result<Session, Failure> {
         let response: AuthenticationResponse =
             serde_json::from_slice(bytes).map_err(|_| Failure::Failed)?;
         let mut parts = response.access_token.split('.');
@@ -357,7 +392,9 @@ impl WorkOs {
         if header.is_empty()
             || signature.is_empty()
             || response.impersonator.is_some()
-            || response.authentication_method.as_deref() != Some("GoogleOAuth")
+            || !response
+                .authentication_method
+                .is_some_and(|used| method.accepts(&used, &profile))
             || claims.client_id != self.client_id
             || claims.sub != profile.id
             || !provider_id(&claims.sub, "user_")
@@ -374,7 +411,12 @@ impl WorkOs {
         let name = name.trim();
         let user = User {
             id: account_id(&self.client_id, &profile.id),
-            name: if name.is_empty() { "Google" } else { name }.to_owned(),
+            name: if name.is_empty() {
+                &profile.email
+            } else {
+                name
+            }
+            .to_owned(),
             collections: self.collections.clone(),
         };
         self.storage

@@ -117,7 +117,7 @@ file with `zobrist database create` and add the same entry to its
 ## Accounts and storage
 
 Every account has a folder of its own under `preview.json.analyses/`. It holds
-the saved analyses and, once the account signed in with Google or an
+the saved analyses and, once the account signed in through WorkOS or an
 administrator changed it, `account.json` with its ID, name, email address, state
 and storage limit. Email addresses are personal data, so treat the folder and
 its backups accordingly. These optional members of `preview.json` decide how
@@ -127,7 +127,7 @@ accounts start:
 | --- | --- | --- |
 | `administrator` in an entry of `users` | This account may use `/api/admin/accounts` | `false` |
 | `administrators` in `workos` | List of WorkOS user IDs with the same right | nobody |
-| `signUp` | `approval` lets a new Google account wait for an administrator. `open` starts it at once while the server has room | `approval` |
+| `signUp` | `approval` lets a new Google or email account wait for an administrator. `open` starts it at once while the server has room | `approval` |
 | `storage` | `totalBytes` for all accounts together and `accountBytes` for a new one | 10 GiB and 1 GiB |
 
 Accounts in `users` and administrators start active. Every version of an

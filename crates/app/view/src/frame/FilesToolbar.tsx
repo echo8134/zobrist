@@ -4,19 +4,15 @@ import {
   CloudDownload,
   Database,
   FilePlus2,
-  Files,
-  FileText,
   Folder,
   FolderOpen,
   FolderSymlink,
   Grid2X2Plus,
   History,
   Link2,
-  Search,
-  Star,
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { type FileKind, type FileListing, fileKinds } from "../component";
+import type { FileListing } from "../component";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { ask, errorText } from "../ipc";
 import styles from "./FilesToolbar.module.css";
@@ -25,54 +21,34 @@ const {
   bar,
   trigger,
   primary,
-  divider,
-  field,
   popup,
-  number,
+  folder,
   folderError: notice,
   downloads,
   close,
 } = styles;
-const icons = {
-  "All files": Files,
-  Favorites: Star,
-  Databases: Database,
-  "PGN files": FileText,
-  Folders: Folder,
-};
-
 export type Panel = "paste" | "link" | "recent";
 
 export function FilesToolbar({
   databases,
   pgn,
-  kind,
-  filter,
-  search,
-  query,
   show,
   setup,
 }: {
   databases: FileListing;
   pgn: FileListing;
-  kind: FileKind;
-  filter: (kind: FileKind) => void;
-  search: string;
-  query: (value: string) => void;
   show: (panel: Panel) => void;
   setup: () => void;
 }) {
   const titles = useRef<HTMLDivElement>(null);
-  const searchButton = useRef<HTMLButtonElement>(null);
-  const searchId = useId();
+  const toolbar = useRef<HTMLDivElement>(null);
   const downloadButton = useRef<HTMLButtonElement>(null);
   const downloadDialog = useRef<HTMLDialogElement>(null);
   const downloadTitle = useId();
-  const [expanded, setExpanded] = useState(!!search);
   const [folderError, setFolderError] = useState("");
   const [menu, setMenu] = useState<string>();
   const reveal = (action: () => void) => () => {
-    searchButton.current?.closest("main")?.scrollTo(0, 0);
+    toolbar.current?.closest("main")?.scrollTo(0, 0);
     action();
   };
   const open: MenuEntries = [
@@ -128,15 +104,7 @@ export function FilesToolbar({
       run: setup,
     },
   ];
-  const kinds: MenuEntries = fileKinds.map((name) => ({
-    name,
-    icon: icons[name],
-    checked: name === kind,
-    disabled: false,
-    run: reveal(() => filter(name)),
-  }));
-
-  function dropdown(label: string, entries: MenuEntries, count?: number) {
+  function dropdown(label: string, entries: MenuEntries) {
     const current = label === menu;
     return (
       <div className={popup} ref={current ? titles : undefined}>
@@ -149,7 +117,6 @@ export function FilesToolbar({
         >
           {label === "Open" && <FolderOpen aria-hidden="true" />}
           {label}
-          {count !== undefined && <span className={number}>{count}</span>}
           <ChevronDown aria-hidden="true" />
         </button>
         {current && (
@@ -172,66 +139,15 @@ export function FilesToolbar({
       </div>
     );
   }
-  function closeSearch() {
-    query("");
-    setExpanded(false);
-    searchButton.current?.focus();
-  }
   return (
-    <div
-      role="toolbar"
-      aria-label="Files"
-      className={bar}
-      data-searching={expanded}
-    >
+    <div role="toolbar" aria-label="Files" className={bar} ref={toolbar}>
       {dropdown("Open", open)}
       {dropdown("New", create)}
-      <span className={divider} />
-      <search
-        onBlur={(event) => {
-          if (!search && !event.currentTarget.contains(event.relatedTarget))
-            setExpanded(false);
-        }}
-      >
-        <div className={field}>
-          <button
-            type="button"
-            ref={searchButton}
-            aria-label="Search files"
-            title="Search files"
-            aria-expanded={expanded}
-            aria-controls={expanded ? searchId : undefined}
-            className={trigger}
-            onClick={() => (expanded ? closeSearch() : setExpanded(true))}
-          >
-            <Search aria-hidden="true" />
-          </button>
-          {expanded && (
-            <input
-              id={searchId}
-              type="search"
-              aria-label="Search files"
-              placeholder="Search files"
-              autoComplete="off"
-              ref={focusSearch}
-              value={search}
-              onChange={(event) => query(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  closeSearch();
-                }
-              }}
-            />
-          )}
-        </div>
-        {dropdown(kind, kinds, databases.count + pgn.count)}
-      </search>
       <button
         type="button"
         aria-label="Open library folder"
         title="Open library folder"
-        className={trigger}
+        className={`${trigger} ${folder}`}
         onClick={async () => {
           setFolderError("");
           try {
@@ -283,8 +199,4 @@ export function FilesToolbar({
       )}
     </div>
   );
-}
-
-function focusSearch(field: HTMLInputElement | null) {
-  field?.focus();
 }

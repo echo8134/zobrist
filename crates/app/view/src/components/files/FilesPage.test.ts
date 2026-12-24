@@ -2,7 +2,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { PageApp } from "../../component";
-import type { CollectionEntry } from "../../generated/CollectionEntry";
 import type { GamePicture } from "../../generated/GamePicture";
 import type { Response } from "../../generated/Response";
 import { ask } from "../../ipc";
@@ -229,36 +228,6 @@ test("the unified picker and a listed PGN open independent documents, refreshed 
   expect(renderPage()).toContain("Next.pgn");
   expect(renderPage()).not.toContain("PGN games");
   expect(renderPage()).not.toContain("Search collection");
-  const filtered = renderToStaticMarkup(
-    createElement(files.page.view, { app, fileFilter: "next" }),
-  );
-  expect(filtered).toContain("Next.pgn");
-  expect(filtered).not.toContain("First.pgn");
-  expect(filtered).not.toContain(">/games/Next.pgn<");
-  const onlyFolders = renderToStaticMarkup(
-    createElement(files.page.view, {
-      app,
-      fileKind: "Folders",
-      renderFiles: ({ count, content }) => {
-        expect(count).toBe(0);
-        return content;
-      },
-    }),
-  );
-  expect(onlyFolders).not.toContain("Next.pgn");
-  const pgn = renderToStaticMarkup(
-    createElement(files.page.view, {
-      app,
-      fileKind: "PGN files",
-      fileFilter: "next",
-      renderFiles: ({ count, content }) => {
-        expect(count).toBe(1);
-        return content;
-      },
-    }),
-  );
-  expect(pgn).toContain("Next.pgn");
-  expect(pgn).not.toContain("First.pgn");
   expect(renderPage(first.path)).toContain("Club 10");
   expect(renderPage(next.path)).toContain("This PGN is empty");
   vi.mocked(ask).mockResolvedValueOnce({
@@ -301,7 +270,7 @@ test("searches for games and files ignore accents", () => {
     name: "Mu\u0308ller.pgn",
   } as const;
   for (const search of ["muller", "MÜLLER"])
-    expect(collectionEntries([file], new Map(), search, "")).toEqual([file]);
+    expect(collectionEntries([file], search, "")).toEqual([file]);
 });
 
 test("a late list read cannot replace a newer PGN or take focus from another file", async () => {
@@ -553,32 +522,15 @@ test("a natural sort leaves equal rows in file order and the original list untou
   expect(games.map((row) => row.number)).toEqual([1, 2, 3]);
 });
 
-test("search keeps the ancestors of a match in an expanded folder, excluding siblings", () => {
+test("files and folders keep their order until the player sorts them by name", () => {
   const root = { kind: "Folder", path: "/league", name: "league" } as const;
-  const child = { kind: "Folder", path: "/league/club", name: "club" } as const;
-  const final = {
-    kind: "File",
-    path: "/league/club/final.pgn",
-    name: "final.pgn",
-  } as const;
   const other = {
     kind: "File",
     path: "/other.pgn",
     name: "other.pgn",
   } as const;
-  const expanded = new Map<string, CollectionEntry[]>([
-    [root.path, [child]],
-    [child.path, [final]],
-  ]);
-  expect(collectionEntries([other, root], expanded, "FINAL", "")).toEqual([
-    root,
-  ]);
-  expect(collectionEntries([other, root], new Map(), "final", "")).toEqual([]);
-  expect(collectionEntries([other, root], expanded, "", "")).toEqual([
-    other,
-    root,
-  ]);
-  expect(collectionEntries([other, root], expanded, "", "ascending")).toEqual([
+  expect(collectionEntries([other, root], "", "")).toEqual([other, root]);
+  expect(collectionEntries([other, root], "", "ascending")).toEqual([
     root,
     other,
   ]);
