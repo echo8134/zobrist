@@ -95,7 +95,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, bundle: target/release/bundle/appimage/*.AppImage }
+          # The AppImage takes libraries from this system and starts on none with an older glibc. So
+          # this names the oldest Ubuntu that players use, never the latest.
+          - { os: ubuntu-24.04, bundle: target/release/bundle/appimage/*.AppImage }
           # One file for Apple Silicon and Intel.
           - os: macos-latest
             bundle: target/universal-apple-darwin/release/bundle/dmg/*.dmg
