@@ -39,11 +39,13 @@ import { ask, errorText } from "../../ipc";
 import { EarlierStates, FileConfirmation } from "./EarlierStates";
 import view from "./FilesPage.module.css";
 import {
+  ChosenGameActions,
   firstView,
   GameFilters,
   GameList,
   GamePages,
   gamesInView,
+  useChosenGames,
 } from "./GameList";
 import { fileWasOpened } from "./RecentFiles";
 
@@ -694,9 +696,21 @@ export function PgnDocument({
     () => gamesInView(rows ?? [], { search: words, result, sort, descending }),
     [rows, words, result, sort, descending],
   );
-  if (!tab || !selected) return null;
-  const folder = selected.kind === "Folder" ? selected.children : undefined;
   const version = file?.version;
+  const chosen = useChosenGames({
+    path,
+    version,
+    matches,
+    query: gameView,
+    report: ({ done = "", failure }) => {
+      setDone(done);
+      setMessage(failure);
+    },
+    created: (path) => app.tell("databaseWritten", { path }),
+  });
+  if (!tab || !selected) return null;
+  const countSelected = chosen.selection?.numbers.size ?? 0;
+  const folder = selected.kind === "Folder" ? selected.children : undefined;
   const historyFile =
     file ??
     (tab.entry.kind === "File" && selected.kind === "Unreadable"
@@ -774,6 +788,7 @@ export function PgnDocument({
               onChange={setGameView}
               onOpen={(number) => void open(number)}
             />
+            <ChosenGameActions chosen={chosen} />
             <span className={divider} />
           </>
         )}
@@ -825,7 +840,9 @@ export function PgnDocument({
         )}
         {file && (
           <>
-            <span role="status">{done}</span>
+            <span role="status">
+              {done || (countSelected > 0 && `${countSelected} selected`)}
+            </span>
             <GamePages
               matches={matches}
               query={gameView}
@@ -909,10 +926,7 @@ export function PgnDocument({
             version={version}
             previewHidden={previewHidden}
             hidePreview={hidePreview}
-            report={(outcome) => {
-              if ("done" in outcome) setDone(outcome.done);
-              else setMessage(outcome.failure);
-            }}
+            chosen={chosen}
             selectBeforeOpen={selectBeforeOpen}
             empty={file.rows.length === 0}
             matches={matches}

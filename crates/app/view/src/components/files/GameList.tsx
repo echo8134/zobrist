@@ -2,12 +2,15 @@ import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import styles from "../../controls/CollectionPage.module.css";
 import page from "../../controls/DocumentPage.module.css";
+import { GameActions, runGameAction } from "../../controls/GameActions";
 import { GamePreview } from "../../controls/GamePreview";
 import {
   basicColumns,
   copyRows,
+  type GameAction,
   GameRows,
   type GameSelection,
+  gameEntries,
   gamesFor,
 } from "../../controls/GameRows";
 import { searchText } from "../../controls/searchText";
@@ -197,15 +200,102 @@ export function GamePages({ matches, query, onChange }: ViewProps) {
   );
 }
 
+const fileActions = ["Copy", "Export", "Train"] as const;
+
+/** The games chosen on this page of the list, and what the player can do with them. */
+export function useChosenGames({
+  path,
+  version,
+  matches,
+  query,
+  report,
+  created,
+}: Omit<ViewProps, "onChange"> & {
+  path: string;
+  /** The version of the file that the rows come from. */
+  version: string | undefined;
+  /** Tells what happened to the chosen games, or why nothing did. */
+  report: (outcome: { done?: string; failure?: string }) => void;
+  /** Announces a new collection that Rust has saved and registered. */
+  created: (path: string) => void;
+}) {
+  const { page, visible } = pageOf(matches, query);
+  const [picked, setPicked] = useState<{
+    matches: GameRow[];
+    page: number;
+    selection: GameSelection;
+  }>();
+  const selection =
+    picked?.matches === matches && picked.page === page
+      ? picked.selection
+      : undefined;
+  async function run(work: () => Promise<string | undefined>) {
+    report({});
+    try {
+      const done = await work();
+      if (done) report({ done });
+    } catch (error) {
+      report({ failure: errorText(error) });
+    }
+  }
+  const act = (number: number, action: GameAction) =>
+    run(async () => {
+      const possible = fileActions.find((known) => known === action);
+      if (version === undefined || !possible) return;
+      const numbers = gamesFor(visible, selection, number).map(
+        (row) => row.number,
+      );
+      return runGameAction(
+        { path, pgn_version: version, numbers },
+        possible,
+        created,
+      );
+    });
+  return {
+    selection,
+    select: (next: GameSelection) =>
+      setPicked({ matches, page, selection: next }),
+    copy: (number: number) =>
+      void run(() =>
+        copyRows(gamesFor(visible, selection, number), basicColumns),
+      ),
+    act: (number: number, action: GameAction) => void act(number, action),
+    actions: fileActions,
+  };
+}
+
+/** Stands in the bar after the filters. */
+export function ChosenGameActions({
+  chosen: { selection, act, copy, actions },
+}: {
+  chosen: ReturnType<typeof useChosenGames>;
+}) {
+  const current = selection?.current;
+  return (
+    <GameActions
+      disabled={!current}
+      entries={
+        current
+          ? gameEntries({
+              selected: true,
+              actions,
+              act: (action) => act(current, action),
+              copy: () => copy(current),
+            })
+          : []
+      }
+    />
+  );
+}
+
 type Props = ViewProps & {
   path: string;
   /** The version of the file that the rows come from. */
   version: string | undefined;
+  chosen: ReturnType<typeof useChosenGames>;
   empty: boolean;
   previewHidden: boolean;
   hidePreview: (hidden: boolean) => void;
-  /** Tells what happened to the selected games, or why nothing did. */
-  report: (outcome: { done: string } | { failure: string }) => void;
   onOpen: (number: number, background?: boolean) => void;
   onDelete: ((row: GameRow) => void) | undefined;
   deleting: boolean;
@@ -215,9 +305,9 @@ type Props = ViewProps & {
 export function GameList({
   path,
   version,
+  chosen,
   previewHidden,
   hidePreview,
-  report,
   empty,
   matches,
   query,
@@ -230,31 +320,11 @@ export function GameList({
   const { sort, descending } = query;
   const { page, visible } = pageOf(matches, query);
   const table = useRef<HTMLDivElement>(null);
-  const [picked, setPicked] = useState<{
-    matches: GameRow[];
-    page: number;
-    selection: GameSelection;
-  }>();
-  const selection =
-    picked?.matches === matches && picked.page === page
-      ? picked.selection
-      : undefined;
+  const { selection } = chosen;
   // Keep the pointer over the same cell between the two clicks of a double-click.
   const preview =
     !previewHidden &&
     (visible.find((row) => row.number === selection?.current) ?? visible[0]);
-  async function copy(number: number) {
-    try {
-      report({
-        done: await copyRows(
-          gamesFor(visible, selection, number),
-          basicColumns,
-        ),
-      });
-    } catch (error) {
-      report({ failure: errorText(error) });
-    }
-  }
   const shownPage = useRef(page);
   useLayoutEffect(() => {
     if (shownPage.current === page) return;
@@ -325,10 +395,7 @@ export function GameList({
                 rows={visible}
                 open={onOpen}
                 browse={{
-                  selection,
-                  select: (next) =>
-                    setPicked({ matches, page, selection: next }),
-                  copy: (number) => void copy(number),
+                  ...chosen,
                   showPreview: () => hidePreview(false),
                 }}
                 renderEvent={(row) => (
