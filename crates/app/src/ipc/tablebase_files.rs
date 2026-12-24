@@ -73,9 +73,12 @@ impl TablebaseFilesAction {
             Self::Download => {
                 let write = write.ok_or(ErrorKind::InvalidInput)?;
                 let folder = directory.join("tablebases");
-                if tablebase_download::download(&folder, write.permission(), |name, consume| {
-                    zobrist_online::fetch_table(name, |input| consume(input))
-                })? {
+                if tablebase_download::download(
+                    &folder,
+                    tablebase_download::offered(),
+                    write.permission(),
+                    |name, consume| zobrist_online::fetch_table(name, |input| consume(input)),
+                )? {
                     choose(directory, &folder)?;
                 }
             }
@@ -485,7 +488,7 @@ mod tests {
                 files: 0,
                 max_pieces: 0,
                 warning: None,
-                download_bytes: 25_824,
+                download_bytes: tablebase_download::bytes(),
             }
         );
         choose(&work, &tables)?;
@@ -496,7 +499,7 @@ mod tests {
                 files: 4,
                 max_pieces: 3,
                 warning: None,
-                download_bytes: 25_824,
+                download_bytes: tablebase_download::bytes(),
             }
         );
         assert_eq!(

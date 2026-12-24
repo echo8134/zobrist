@@ -19,7 +19,7 @@ pub(super) fn received() -> u32 {
     RECEIVED.load(Ordering::Relaxed)
 }
 
-struct Table {
+pub(super) struct Table {
     name: &'static str,
     bytes: u32,
     digest: &'static str,
@@ -36,9 +36,13 @@ fn listed() -> impl Iterator<Item = Table> {
     })
 }
 
+fn has_three_pieces(table: &Table) -> bool {
+    table.name.len() == "KQvK.rtbw".len()
+}
+
 /// The window tests serve only the 3-piece tables.
-fn offered() -> impl Iterator<Item = Table> {
-    listed().filter(|table| !cfg!(feature = "webdriver") || table.name.len() == "KQvK.rtbw".len())
+pub(super) fn offered() -> impl Iterator<Item = Table> {
+    listed().filter(|table| !cfg!(feature = "webdriver") || has_three_pieces(table))
 }
 
 /// The size of the whole download.
@@ -114,16 +118,17 @@ fn explain(table: &Table, error: &io::Error) -> io::Error {
     })
 }
 
-/// Fills the folder with every offered table. Answers false after a cancellation, which leaves
+/// Fills the folder with the tables. Answers false after a cancellation, which leaves
 /// no table behind. Any other failure keeps the finished tables for the next attempt.
 pub(super) fn download(
     folder: &Path,
+    mut tables: impl Iterator<Item = Table>,
     task: &PendingWrite,
     fetch: impl Fn(&str, Consume<'_>) -> io::Result<()>,
 ) -> io::Result<bool> {
     RECEIVED.store(0, Ordering::Relaxed);
     fs::create_dir_all(folder)?;
-    let result = offered()
+    let result = tables
         .try_for_each(|table| {
             table
                 .provide(folder, task, &fetch)
@@ -176,7 +181,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "webdriver")]
     fn a_retry_keeps_finished_tables_and_replaces_damaged_ones() -> io::Result<()> {
         let work = tempfile::tempdir()?;
         let folder = work.path().join("tablebases");
@@ -189,9 +193,14 @@ mod tests {
             serve(name, consume)
         };
         assert_eq!(
-            download(&folder, &PendingWrite::default(), failing)
-                .unwrap_err()
-                .to_string(),
+            download(
+                &folder,
+                listed().filter(has_three_pieces),
+                &PendingWrite::default(),
+                failing
+            )
+            .unwrap_err()
+            .to_string(),
             "Could not download KNvK.rtbz. Check your connection and retry. Finished files are kept."
         );
         assert_eq!(names(&folder)?, ["KNvK.rtbw", "KPvK.rtbw", "KPvK.rtbz"]);
@@ -202,11 +211,16 @@ mod tests {
             asked.borrow_mut().push(name.to_owned());
             serve(name, consume)
         };
-        assert!(download(&folder, &PendingWrite::default(), recording)?);
+        assert!(download(
+            &folder,
+            listed().filter(has_three_pieces),
+            &PendingWrite::default(),
+            recording
+        )?);
         assert_eq!(asked.borrow().len(), 8);
         assert_eq!(asked.borrow()[..2], ["KPvK.rtbz", "KNvK.rtbz"]);
         assert_eq!(names(&folder)?.len(), 10);
-        assert_eq!(received(), bytes());
+        assert_eq!(received(), 25_824);
         assert_eq!(
             fs::read(folder.join("KPvK.rtbz"))?,
             fs::read(fixture("KPvK.rtbz"))?
@@ -215,7 +229,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "webdriver")]
     fn a_cancelled_download_leaves_no_table_and_no_foreign_file_is_touched() -> io::Result<()> {
         let work = tempfile::tempdir()?;
         let folder = work.path().join("tablebases");
@@ -228,7 +241,12 @@ mod tests {
             }
             serve(name, consume)
         };
-        assert!(!download(&folder, &task, cancelled_at_the_third)?);
+        assert!(!download(
+            &folder,
+            listed().filter(has_three_pieces),
+            &task,
+            cancelled_at_the_third
+        )?);
         assert_eq!(names(&folder)?, ["notes.txt"]);
         Ok(())
     }
@@ -237,7 +255,7 @@ mod tests {
     fn a_table_with_other_content_is_refused() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let foreign = |_: &str, consume: Consume<'_>| consume(&mut [0u8; 7824].as_slice());
-        assert!(download(folder.path(), &PendingWrite::default(), foreign).is_err());
+        assert!(download(folder.path(), listed(), &PendingWrite::default(), foreign).is_err());
         assert!(!folder.path().join("KPvK.rtbw").exists());
         Ok(())
     }
