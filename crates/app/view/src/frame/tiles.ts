@@ -666,29 +666,40 @@ export function tileMoves(
   return moves;
 }
 
-/** Each edge takes the nearest third of its tile. Leave the middle free to cancel. */
+/**
+ * The move to the nearest edge that the tile under the pointer offers. A gap belongs to the
+ * nearer tile. Only the moving tile itself offers none, so a drop there leaves it in place.
+ */
 export function tileMoveAt(
   moves: readonly TileMove[],
   drawn: Arrangement,
   x: number,
   y: number,
 ) {
-  for (const [target, rectangle] of Object.entries(drawn.rectangles)) {
-    const across = (x - rectangle.x) / rectangle.width;
-    const down = (y - rectangle.y) / rectangle.height;
-    const distance = Math.min(across, 1 - across, down, 1 - down);
-    if (distance < 0 || distance > 1 / 3) continue;
-    const side =
-      distance === across
-        ? "left"
-        : distance === 1 - across
-          ? "right"
-          : distance === down
-            ? "above"
-            : "below";
-    return moves.find((move) => move.target === target && move.side === side);
-  }
-  return undefined;
+  const outside = ([, { x: left, y: top, width, height }]: [
+    string,
+    Rectangle,
+  ]) =>
+    Math.hypot(
+      Math.max(left - x, 0, x - left - width),
+      Math.max(top - y, 0, y - top - height),
+    );
+  const [nearest] = Object.entries(drawn.rectangles).toSorted(
+    (one, other) => outside(one) - outside(other),
+  );
+  if (!nearest) return undefined;
+  const [target, rectangle] = nearest;
+  const across = (x - rectangle.x) / rectangle.width;
+  const down = (y - rectangle.y) / rectangle.height;
+  const distances = {
+    left: across,
+    right: 1 - across,
+    above: down,
+    below: 1 - down,
+  };
+  return moves
+    .filter((move) => move.target === target)
+    .toSorted((one, other) => distances[one.side] - distances[other.side])[0];
 }
 
 function withShares(
