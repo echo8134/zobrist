@@ -9,10 +9,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use shakmaty::Color;
 use ts_rs::TS;
-use zobrist_core::editor::GameEditor;
+use zobrist_core::editor::{GameEditor, MoveSymbol};
 use zobrist_core::game::Game;
-use zobrist_engine::GameAnalyser;
+use zobrist_engine::{GameAnalyser, Mistake};
 use zobrist_store::{Novelty, PgnGameRow};
 
 use super::{RunningWrite, database_error, open_database, selection};
@@ -28,12 +29,20 @@ pub struct GamesToAnalyse {
     numbers: Vec<NonZeroU64>,
     /// The new collection for the analysed games.
     destination: PathBuf,
-    /// Thinking time of the default engine for each position in milliseconds. Without it no
-    /// engine is needed.
-    #[ts(type = "number | null")]
-    thinking_time: Option<NonZeroU32>,
+    /// The part of the default engine. Without it no engine is needed.
+    engine: Option<EngineTask>,
     /// The collection whose earlier games tell which move was new, if the player asks for it.
     reference: Option<PathBuf>,
+}
+
+/// What the default engine does with each game.
+#[derive(Clone, Copy, Deserialize, TS)]
+struct EngineTask {
+    /// Thinking time for each position in milliseconds.
+    #[ts(type = "number")]
+    thinking_time: NonZeroU32,
+    /// Whether mistakes get a symbol and the better line.
+    mark_mistakes: bool,
 }
 
 /// The latest analysis of this session, while it runs and after its end.
@@ -65,17 +74,59 @@ impl GameAnalysis {
     }
 }
 
-/// Centipawns lost per move on average. A side without a move has no loss.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 struct AnalysedRow {
     #[ts(type = "number")]
     number: NonZeroU64,
     white: String,
     black: String,
-    white_loss: Option<u32>,
-    black_loss: Option<u32>,
+    /// Absent if no engine evaluated the game.
+    evaluated: Option<Evaluated>,
     /// Absent if there was no reference.
     opening: Option<Opening>,
+}
+
+/// What the engine found out about the two sides of a game.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+struct Evaluated {
+    /// Centipawns lost per move on average. A side without a move has no loss.
+    white_loss: Option<u32>,
+    black_loss: Option<u32>,
+    /// Absent if the player did not ask for them.
+    mistakes: Option<Mistakes>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+struct Mistakes {
+    white: MistakeCount,
+    black: MistakeCount,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+struct MistakeCount {
+    blunders: usize,
+    mistakes: usize,
+    dubious: usize,
+}
+
+impl Mistakes {
+    fn count(found: &[Mistake]) -> Self {
+        let of = |side, symbol| {
+            found
+                .iter()
+                .filter(|mistake| mistake.side == side && mistake.symbol == symbol)
+                .count()
+        };
+        let count = |side| MistakeCount {
+            blunders: of(side, MoveSymbol::Blunder),
+            mistakes: of(side, MoveSymbol::Mistake),
+            dubious: of(side, MoveSymbol::Dubious),
+        };
+        Self {
+            white: count(Color::White),
+            black: count(Color::Black),
+        }
+    }
 }
 
 /// Where a game left the earlier games of the reference.
@@ -187,7 +238,7 @@ impl GameAnalysisTask {
         &self,
         number: NonZeroU64,
         game: &Game,
-        [white_loss, black_loss]: [Option<u32>; 2],
+        evaluated: Option<Evaluated>,
         opening: Option<Opening>,
     ) {
         let row = PgnGameRow::new(number.get(), game);
@@ -195,8 +246,7 @@ impl GameAnalysisTask {
             number,
             white: row.white,
             black: row.black,
-            white_loss,
-            black_loss,
+            evaluated,
             opening,
         });
     }
@@ -243,11 +293,8 @@ impl GamesToAnalyse {
         // The engine may work for hours. A name that cannot be used must show before that.
         selection::check_new_collection(&self.destination)?;
         let games = selection::selected(&self.path, &self.numbers)?;
-        let engine = match self.thinking_time {
-            Some(time) => Some((
-                default_program(directory)?,
-                Duration::from_millis(time.get().into()),
-            )),
+        let engine = match self.engine {
+            Some(work) => Some((default_program(directory)?, work)),
             None if self.reference.is_some() => None,
             None => {
                 return Err(io::Error::new(
@@ -260,19 +307,12 @@ impl GamesToAnalyse {
             return Ok(AnalysisEnd::Stopped);
         };
         let mut finished = Vec::new();
-        let failure = if let Some(((program, options), thinking_time)) = engine {
-            self.evaluate(
-                &program,
-                &options,
-                thinking_time,
-                games,
-                task,
-                &mut finished,
-            )
-            .err()
+        let failure = if let Some(((program, options), work)) = engine {
+            self.evaluate(&program, &options, work, games, task, &mut finished)
+                .err()
         } else {
             for (number, (opening, game)) in self.numbers.iter().zip(games) {
-                task.finish(*number, &game, [None; 2], opening);
+                task.finish(*number, &game, None, opening);
                 finished.push(game);
             }
             None
@@ -320,11 +360,12 @@ impl GamesToAnalyse {
         &self,
         program: &Path,
         options: &BTreeMap<String, String>,
-        thinking_time: Duration,
+        work: EngineTask,
         games: Vec<ComparedGame>,
         task: &GameAnalysisTask,
         finished: &mut Vec<Game>,
     ) -> io::Result<()> {
+        let thinking_time = Duration::from_millis(work.thinking_time.get().into());
         // The engine sees the position before each move and the one after the last.
         let positions = |(_, game): &ComparedGame| match game.counts().main_line_moves {
             0 => 0,
@@ -343,12 +384,37 @@ impl GamesToAnalyse {
                 state.reach(done, thinking_time);
             })?;
             let Some(analysed) = analysed else { break };
-            let losses = [analysed.white_loss, analysed.black_loss];
-            task.finish(*number, &analysed.game, losses, opening);
-            finished.push(analysed.game);
+            let mut game = analysed.game;
+            if work.mark_mistakes {
+                game = marked(game, &analysed.mistakes)?;
+            }
+            let evaluated = Evaluated {
+                white_loss: analysed.white_loss,
+                black_loss: analysed.black_loss,
+                mistakes: work
+                    .mark_mistakes
+                    .then(|| Mistakes::count(&analysed.mistakes)),
+            };
+            task.finish(*number, &game, Some(evaluated), opening);
+            finished.push(game);
         }
         Ok(())
     }
+}
+
+fn marked(game: Game, mistakes: &[Mistake]) -> io::Result<Game> {
+    let mut editor = GameEditor::new(game);
+    for mistake in mistakes {
+        editor
+            .mark_mistake(
+                mistake.ply,
+                mistake.symbol,
+                &mistake.better,
+                mistake.evaluation,
+            )
+            .map_err(|_| io::Error::other("A mistake could not be marked."))?;
+    }
+    Ok(editor.into_game())
 }
 
 #[cfg(all(test, unix))]
@@ -433,7 +499,8 @@ done
         ) -> io::Result<Value> {
             let request = json!({
                 "type":"AnalyseDatabaseGames","path":self.file("Club.zobrist"),"numbers":numbers,
-                "destination":self.file(destination),"thinking_time":20,"reference":null
+                "destination":self.file(destination),"reference":null,
+                "engine":{"thinking_time":20,"mark_mistakes":false}
             });
             self.run_after(&request, work)
         }
@@ -504,8 +571,10 @@ done
                 "source":club.file("Club.zobrist"),"destination":club.file("Analysed.zobrist"),
                 "games":2,"comparing":false,"positions":5,"done":5,"seconds_left":0,
                 "finished":[
-                    {"number":2,"white":"Cora","black":"Dan","white_loss":0,"black_loss":null,"opening":null},
-                    {"number":1,"white":"Ada","black":"Ben","white_loss":0,"black_loss":0,"opening":null},
+                    {"number":2,"white":"Cora","black":"Dan","opening":null,
+                        "evaluated":{"white_loss":0,"black_loss":null,"mistakes":null}},
+                    {"number":1,"white":"Ada","black":"Ben","opening":null,
+                        "evaluated":{"white_loss":0,"black_loss":0,"mistakes":null}},
                 ],
                 "end":{"type":"Saved","failure":null}
             })
@@ -519,6 +588,61 @@ done
             "Analysed.zobrist"
         );
         assert_eq!(fs::read(club.file("Club.zobrist"))?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn marks_mistakes_and_counts_them_for_each_side() -> io::Result<()> {
+        let club = Club::new()?;
+        let club = club.with_engine()?;
+        // Black throws away three pawns, and White gives them back.
+        let engine = ENGINE.replace(
+            "position*) score=0 ;;",
+            "'position startpos moves e2e4 e7e5') score=300; line='g1f3 b8c6' ;;
+      position*) score=0; line='c7c5 g1f3' ;;",
+        );
+        let engine = engine
+            .replace(
+                "moves e2e4') score=-200 ;;",
+                "moves e2e4') score=0; line='c7c5 g1f3' ;;",
+            )
+            .replace("pv e2e4\"", "pv $line\"");
+        fs::write(club.file("engine"), engine)?;
+        let games = club.file("Games.pgn");
+        fs::write(
+            &games,
+            "[White \"Ada\"]\n[Black \"Ben\"]\n\n1. e4 e5 2. a3 *\n",
+        )?;
+        let import: DatabaseRequest = serde_json::from_value(json!({
+            "type":"ImportDatabase","source":games,"destination":club.file("Games.zobrist")
+        }))?;
+        import.apply(club.directory.path(), None)?;
+        let request = json!({
+            "type":"AnalyseDatabaseGames","path":club.file("Games.zobrist"),"numbers":[1],
+            "destination":club.file("Marked.zobrist"),"reference":null,
+            "engine":{"thinking_time":20,"mark_mistakes":true}
+        });
+        let analysis = club.run_after(&request, || ())?;
+        assert_eq!(
+            analysis["finished"][0]["evaluated"],
+            json!({"white_loss":150,"black_loss":300,"mistakes":{
+                "white":{"blunders":1,"mistakes":0,"dubious":0},
+                "black":{"blunders":1,"mistakes":0,"dubious":0}
+            }})
+        );
+        let mut database =
+            Database::open(&club.file("Marked.zobrist")).map_err(io::Error::other)?;
+        let game = database.game(NonZeroU64::MIN).unwrap().unwrap();
+        let mut text = Vec::new();
+        zobrist_core::pgn::write_game(&game, &mut text)?;
+        let text = String::from_utf8(text).unwrap().replace('\n', " ");
+        assert!(
+            text.contains(
+                "1... e5 $4 {[%eval 3.00]} (1... c5 {[%eval 0.00]} 2. Nf3) \
+                 2. a3 $4 {[%eval 0.00]} (2. Nf3 {[%eval 3.00]} 2... Nc6) *"
+            ),
+            "{text}"
+        );
         Ok(())
     }
 
@@ -546,7 +670,7 @@ done
         import.apply(club.directory.path(), None)?;
         let request = json!({
             "type":"AnalyseDatabaseGames","path":club.file("Old.zobrist"),"numbers":[3, 1, 2, 4, 5],
-            "destination":club.file("New.zobrist"),"thinking_time":null,
+            "destination":club.file("New.zobrist"),"engine":null,
             "reference":club.file("Old.zobrist")
         });
         let analysis = club.run_after(&request, || ())?;
@@ -569,7 +693,7 @@ done
                 json!({"type":"Undated"}),
             ]
         );
-        assert_eq!(analysis["finished"][0]["white_loss"], Value::Null);
+        assert_eq!(analysis["finished"][0]["evaluated"], Value::Null);
         assert_eq!(analysis["end"], json!({"type":"Saved","failure":null}));
         let mut database = Database::open(&club.file("New.zobrist")).map_err(io::Error::other)?;
         let marked = database.game(NonZeroU64::new(2).unwrap()).unwrap().unwrap();
@@ -591,7 +715,7 @@ done
             path: path.clone(),
             numbers: vec![NonZeroU64::MIN],
             destination: club.file("New.zobrist"),
-            thinking_time: None,
+            engine: None,
             reference: Some(path),
         };
         let games = selection::selected(&request.path, &request.numbers)?;

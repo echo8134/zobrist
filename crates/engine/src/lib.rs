@@ -2,7 +2,7 @@
 
 mod game_analysis;
 
-pub use game_analysis::{AnalysedGame, GameAnalyser};
+pub use game_analysis::{AnalysedGame, GameAnalyser, Mistake};
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};

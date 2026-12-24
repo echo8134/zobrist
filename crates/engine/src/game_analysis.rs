@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
+use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Color, KnownOutcome, Outcome, Position as _};
 use zobrist_core::comment::Evaluation;
-use zobrist_core::editor::GameEditor;
+use zobrist_core::editor::{GameEditor, MoveSymbol};
 use zobrist_core::game::{Game, Move};
 
 use super::{Event, Options, Position, Program, Report, Score, handshake};
@@ -27,10 +28,27 @@ pub struct GameAnalyser {
 pub struct AnalysedGame {
     /// The game. Everything but its evaluations is as it was before.
     pub game: Game,
+    /// The moves that spoiled the game, in order. They are not marked in the game.
+    pub mistakes: Vec<Mistake>,
     /// What White lost per move on average, in centipawns. Absent without a White move.
     pub white_loss: Option<u32>,
     /// What Black lost per move on average, in centipawns. Absent without a Black move.
     pub black_loss: Option<u32>,
+}
+
+/// A move of the main line that cost its side clearly more than the engine's choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mistake {
+    /// Number of moves before it.
+    pub ply: usize,
+    /// The side that played it.
+    pub side: Color,
+    /// [`MoveSymbol::Dubious`], [`MoveSymbol::Mistake`] or [`MoveSymbol::Blunder`].
+    pub symbol: MoveSymbol,
+    /// The start of the engine's line instead of the move. It has at least one move.
+    pub better: Vec<UciMove>,
+    /// The evaluation of the better line.
+    pub evaluation: Evaluation,
 }
 
 impl GameAnalyser {
@@ -70,9 +88,10 @@ impl GameAnalyser {
         let mut moves = Vec::new();
         let mut evaluations = Vec::new();
         let mut losses = [Vec::new(), Vec::new()];
+        let mut mistakes = Vec::new();
         let mut before = None;
         for step in game.steps() {
-            let earlier = if let Some(earlier) = before {
+            let (earlier, better) = if let Some(earlier) = before {
                 earlier
             } else {
                 let Some(start) = self.evaluate(&game, &moves, &position, stop)? else {
@@ -83,6 +102,9 @@ impl GameAnalyser {
             };
             let played = step.node().played();
             let side = position.turn();
+            let choice = better
+                .first()
+                .and_then(|coordinates| coordinates.to_move(&position).ok());
             moves.push(played);
             position = step.position_after();
             let Some(later) = self.evaluate(&game, &moves, &position, stop)? else {
@@ -90,11 +112,24 @@ impl GameAnalyser {
             };
             on_position();
             if let Move::Legal(_) = played {
-                let change = earlier.worth() - later.worth();
+                let change = earlier.worth() - later.0.worth();
                 let loss = side.fold_wb(change, -change).max(0).unsigned_abs();
                 losses[side.fold_wb(0, 1)].push(loss);
+                if let Some(choice) = choice
+                    && played != Move::Legal(choice)
+                    && let Some(evaluation) = earlier.recorded()
+                    && let Some(symbol) = judgement(side, earlier, later.0)
+                {
+                    mistakes.push(Mistake {
+                        ply: moves.len() - 1,
+                        side,
+                        symbol,
+                        better,
+                        evaluation,
+                    });
+                }
             }
-            evaluations.push(later.recorded());
+            evaluations.push(later.0.recorded());
             before = Some(later);
         }
         let [white_loss, black_loss] = losses.map(|losses| average(&losses));
@@ -102,26 +137,29 @@ impl GameAnalyser {
         editor.record_evaluations(&evaluations);
         Ok(Some(AnalysedGame {
             game: editor.into_game(),
+            mistakes,
             white_loss,
             black_loss,
         }))
     }
 
+    /// The verdict on a position and the engine's line from there, which a finished game lacks.
     fn evaluate(
         &mut self,
         game: &Game,
         moves: &[Move],
         position: &Chess,
         stop: &AtomicBool,
-    ) -> io::Result<Option<Verdict>> {
+    ) -> io::Result<Option<(Verdict, Vec<UciMove>)>> {
         if stop.load(Ordering::Acquire) {
             return Ok(None);
         }
         if let Outcome::Known(outcome) = position.outcome() {
-            return Ok(Some(match outcome {
+            let verdict = match outcome {
                 KnownOutcome::Decisive { winner } => Verdict::Mated { winner },
                 KnownOutcome::Draw => Verdict::Open(Evaluation::Centipawns(0)),
-            }));
+            };
+            return Ok(Some((verdict, Vec::new())));
         }
         let search = Position::after(game.start_position(), moves, position);
         if self.chess960.unwrap_or(false) != search.chess960 {
@@ -153,17 +191,20 @@ impl GameAnalyser {
         if !answered {
             return Ok(None);
         }
-        let line = report.lines.first_key_value().ok_or_else(|| {
+        let (_, line) = report.lines.first_key_value().ok_or_else(|| {
             io::Error::other(format!(
                 "The engine gave no evaluation for “{}”.",
                 search.command
             ))
         })?;
         let white = |value: i32| position.turn().fold_wb(value, value.saturating_neg());
-        Ok(Some(Verdict::Open(match line.1.score {
-            Score::Centipawns(value) => Evaluation::Centipawns(white(value)),
-            Score::Mate(moves) => Evaluation::Mate(white(moves)),
-        })))
+        let (evaluation, limit) = match line.score {
+            Score::Centipawns(value) => (Evaluation::Centipawns(white(value)), SHOWN_MOVES),
+            // A mate explains itself only at its end.
+            Score::Mate(moves) => (Evaluation::Mate(white(moves)), usize::MAX),
+        };
+        let better = legal_moves(&line.moves, position, limit);
+        Ok(Some((Verdict::Open(evaluation), better)))
     }
 
     fn send(&self, command: &str) -> io::Result<()> {
@@ -208,6 +249,34 @@ impl GameAnalyser {
     }
 }
 
+/// The end of a long line says little, because the engine has hardly looked at it.
+const SHOWN_MOVES: usize = 8;
+
+/// The moves of an engine's line up to the first that cannot be played.
+fn legal_moves(line: &[String], position: &Chess, limit: usize) -> Vec<UciMove> {
+    let mut position = position.clone();
+    line.iter()
+        .take(limit)
+        .map_while(|text| {
+            let coordinates: UciMove = text.parse().ok()?;
+            position.play_unchecked(coordinates.to_move(&position).ok()?);
+            Some(coordinates)
+        })
+        .collect()
+}
+
+/// Judges a move by the winning chances it cost, on a scale from -1 to 1. A pawn matters in a
+/// level game and hardly in a decided one. The curve and the limits are those of Lichess.
+fn judgement(side: Color, before: Verdict, after: Verdict) -> Option<MoveSymbol> {
+    let change = before.chances() - after.chances();
+    match side.fold_wb(change, -change) {
+        lost if lost >= 0.3 => Some(MoveSymbol::Blunder),
+        lost if lost >= 0.2 => Some(MoveSymbol::Mistake),
+        lost if lost >= 0.1 => Some(MoveSymbol::Dubious),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Verdict {
     Mated { winner: Color },
@@ -224,6 +293,11 @@ impl Verdict {
             Self::Open(Evaluation::Mate(moves)) => LIMIT * moves.signum(),
             Self::Mated { winner } => winner.fold_wb(LIMIT, -LIMIT),
         }
+    }
+
+    /// White's winning chances from -1 to 1.
+    fn chances(self) -> f64 {
+        2.0 / (1.0 + (-0.003_682_08 * f64::from(self.worth())).exp()) - 1.0
     }
 
     /// The board shows a mate, and `[%eval]` has no value for it.

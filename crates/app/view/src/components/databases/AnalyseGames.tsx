@@ -1,17 +1,18 @@
 import { LoaderCircle } from "lucide-react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import collection from "../../controls/CollectionPage.module.css";
 import type { AnalysedRow } from "../../generated/AnalysedRow";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { GameAnalysis } from "../../generated/GameAnalysis";
+import type { MistakeCount } from "../../generated/MistakeCount";
 import type { Opening } from "../../generated/Opening";
 import { ask, errorText } from "../../ipc";
 import styles from "./AnalyseGames.module.css";
 
 const { button, confirmation, confirmationActions, confirmButton } = collection;
 const { pathText, refusal, title } = collection;
-const { choices, detail, spinner, strip, position } = styles;
-const { results, resultList, loss, opening, roomy } = styles;
+const { choices, detail, part, spinner, strip, position } = styles;
+const { results, resultList, loss, mistakes, opening, roomy } = styles;
 
 const paces = [
   [200, "Quick", "0.2 seconds"],
@@ -53,28 +54,55 @@ function openingText(found: Opening) {
   }
 }
 
-function Results({ rows }: { rows: AnalysedRow[] }) {
-  const evaluated = rows.some(
-    ({ white_loss, black_loss }) => white_loss !== null || black_loss !== null,
+function MistakeCell({ count }: { count: MistakeCount }) {
+  const kinds = [
+    [count.blunders, "??", "Blunders"],
+    [count.mistakes, "?", "Mistakes"],
+    [count.dubious, "?!", "Dubious moves"],
+  ] as const;
+  const found = kinds.filter(([number]) => number > 0);
+  return (
+    <td
+      className={mistakes}
+      title={
+        found.map(([number, , name]) => `${name}: ${number}`).join(", ") ||
+        undefined
+      }
+    >
+      {found.map(([number, symbol]) => `${number}\u00a0${symbol}`).join(", ") ||
+        "none"}
+    </td>
   );
+}
+
+function Results({ rows }: { rows: AnalysedRow[] }) {
+  const evaluated = rows.some((row) => row.evaluated);
+  const marked = rows.some((row) => row.evaluated?.mistakes);
   const compared = rows.some((row) => row.opening);
   return (
     <div className={results}>
       <table className={resultList} aria-label="Analysed games">
         <thead>
           <tr>
-            <th scope="col">White</th>
-            {evaluated && (
-              <th scope="col" className={loss} title="Average centipawn loss">
-                Loss
-              </th>
-            )}
-            <th scope="col">Black</th>
-            {evaluated && (
-              <th scope="col" className={loss} title="Average centipawn loss">
-                Loss
-              </th>
-            )}
+            {(["White", "Black"] as const).map((side) => (
+              <Fragment key={side}>
+                <th scope="col">{side}</th>
+                {evaluated && (
+                  <th
+                    scope="col"
+                    className={loss}
+                    title="Average centipawn loss"
+                  >
+                    Loss
+                  </th>
+                )}
+                {marked && (
+                  <th scope="col" className={mistakes}>
+                    Mistakes
+                  </th>
+                )}
+              </Fragment>
+            ))}
             {compared && (
               <th scope="col" className={opening}>
                 New move
@@ -85,10 +113,19 @@ function Results({ rows }: { rows: AnalysedRow[] }) {
         <tbody>
           {rows.map((row) => (
             <tr key={row.number}>
-              <td>{row.white}</td>
-              {evaluated && <td className={loss}>{row.white_loss ?? "–"}</td>}
-              <td>{row.black}</td>
-              {evaluated && <td className={loss}>{row.black_loss ?? "–"}</td>}
+              {(["white", "black"] as const).map((side) => (
+                <Fragment key={side}>
+                  <td title={row[side]}>{row[side]}</td>
+                  {evaluated && (
+                    <td className={loss}>
+                      {row.evaluated?.[`${side}_loss`] ?? "–"}
+                    </td>
+                  )}
+                  {row.evaluated?.mistakes && (
+                    <MistakeCell count={row.evaluated.mistakes[side]} />
+                  )}
+                </Fragment>
+              ))}
               {row.opening && (
                 <td
                   className={row.opening.type === "New" ? opening : detail}
@@ -152,6 +189,12 @@ export function AnalysisReport({ analysis }: { analysis: GameAnalysis }) {
               of a pawn. Lower is better.
             </p>
           )}
+          {finished.some((row) => row.evaluated?.mistakes) && (
+            <p className={pathText}>
+              Mistakes are blunders (??), mistakes (?) and dubious moves (?!).
+              The notation shows the better line beside each.
+            </p>
+          )}
           {finished.some((row) => row.opening) && (
             <p className={pathText}>
               A new move leaves all games played before it. Its comment in the
@@ -192,6 +235,7 @@ export function AnalyseGames({
   const [failure, setFailure] = useState("");
   const [pace, setPace] = useState(1000);
   const [evaluate, setEvaluate] = useState(true);
+  const [markMistakes, setMarkMistakes] = useState(true);
   const [compare, setCompare] = useState(true);
   const [references, setReferences] = useState<DatabaseEntry[]>([]);
   const [reference, setReference] = useState(path);
@@ -305,7 +349,9 @@ export function AnalyseGames({
         path,
         numbers,
         destination,
-        thinking_time: evaluating ? pace : null,
+        engine: evaluating
+          ? { thinking_time: pace, mark_mistakes: markMistakes }
+          : null,
         reference: compare ? reference : null,
       });
       setAnalysis({
@@ -412,6 +458,17 @@ export function AnalyseGames({
                   <span>{duration} per position</span>
                 </label>
               ))}
+            {evaluating && (
+              <label className={part}>
+                <input
+                  type="checkbox"
+                  checked={markMistakes}
+                  onChange={() => setMarkMistakes(!markMistakes)}
+                />
+                Mark mistakes
+                <span>with the better line</span>
+              </label>
+            )}
           </fieldset>
           <fieldset className={choices}>
             <label>

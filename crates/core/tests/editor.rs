@@ -9,6 +9,7 @@ use shakmaty::Square::{
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, Role};
+use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{
     AnnotationError, EditVariationError, EditableTag, GameEditor, MoveSymbol, NoSuchPlace, Place,
     PlayError, PositionSymbol, TagError,
@@ -1357,4 +1358,45 @@ fn a_novelty_is_marked_once_beside_what_the_move_already_has() -> io::Result<()>
     assert!(editor.undo());
     assert!(!editor.can_undo());
     Ok(())
+}
+
+#[test]
+fn a_mistake_gets_its_symbol_and_the_better_line_in_one_step() -> io::Result<()> {
+    let mut editor = open("1. e4 {Centre.} e5 (1... c5 {Sharp.}) 2. Nf3 $5 *")?;
+    let line = |moves: &str| -> Vec<UciMove> {
+        moves
+            .split(' ')
+            .map(|coordinates| coordinates.parse().unwrap())
+            .collect()
+    };
+    editor.go_to(Place(vec![0, 1])).unwrap();
+    let evaluation = Evaluation::Centipawns(-20);
+    for _ in 0..2 {
+        let better = line("c7c5 g1f3");
+        editor
+            .mark_mistake(1, MoveSymbol::Mistake, &better, evaluation)
+            .unwrap();
+    }
+    assert_state(
+        &editor,
+        &[0, 1],
+        "1. e4 {Centre.} 1... e5 $2 (1... c5 {Sharp.} {[%eval -0.20]} 2. Nf3) 2. Nf3 $5 *\n",
+    )?;
+    assert!(editor.undo());
+    assert!(!editor.can_undo());
+
+    // The player's own judgement stays.
+    let mate = Evaluation::Mate(3);
+    editor
+        .mark_mistake(2, MoveSymbol::Blunder, &line("d1h5"), mate)
+        .unwrap();
+    let marked = "1. e4 {Centre.} 1... e5 (1... c5 {Sharp.}) 2. Nf3 $5 (2. Qh5 {[%eval #3]}) *\n";
+    assert_state(&editor, &[0, 1], marked)?;
+    for (ply, moves) in [(3, "b8c6"), (1, "c7c5 c7c5")] {
+        assert_eq!(
+            editor.mark_mistake(ply, MoveSymbol::Mistake, &line(moves), mate),
+            Err(PlayError::IllegalMove)
+        );
+    }
+    assert_state(&editor, &[0, 1], marked)
 }
