@@ -51,6 +51,8 @@ import type { RepertoireHints } from "./RepertoireHints";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
 import type { TablebaseAnswer } from "./TablebaseAnswer";
 import type { TablebaseFiles } from "./TablebaseFiles";
+import type { Training } from "./Training";
+import type { TrainingAnswer } from "./TrainingAnswer";
 import type { VariationAnswer } from "./VariationAnswer";
 import type { ZobristRow } from "./ZobristRow";
 
@@ -169,7 +171,15 @@ next: number | null, } | { "type": "AnswerExercise",
 /**
  * Holds the better lines only once the exercise is over.
  */
-answer: ExerciseAnswer, } | { "type": "PrintPages" } | { "type": "AnalyseDatabaseGames", 
+answer: ExerciseAnswer, } | { "type": "TrainRepertoire", 
+/**
+ * With the next question, if one is left.
+ */
+training: Training, } | { "type": "AnswerTraining", 
+/**
+ * Holds the moves of the repertoire only once the question is over.
+ */
+answer: TrainingAnswer, } | { "type": "PrintPages" } | { "type": "AnalyseDatabaseGames", 
 /**
  * The finished games and what became of them.
  */

@@ -1,0 +1,115 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "@wdio/globals";
+import { playExercise } from "./board";
+import { visitPage } from "./desktop-session";
+import { importPgn } from "./file-picker";
+import { allCollections, expectFilePickerReady } from "./library";
+import { removeFolder } from "./remove-folder";
+
+const lines = `[White "Open Game"]
+
+1. e4 e5 2. Nf3 *
+
+[White "Queen's Pawn"]
+
+1. d4 d5 *
+`;
+
+describe("the training of an opening repertoire", () => {
+  it("asks for the moves of each color and brings missed ones back", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-training-"));
+    const source = join(work, "Lines.pgn");
+    const database = join(work, "Lines.zobrist");
+    writeFileSync(source, lines);
+    const main = (app: WebdriverIO.Browser) => app.$("main:not([hidden])");
+    const panel = (app: WebdriverIO.Browser) =>
+      main(app).$('section[aria-label="Training"]');
+    const asks = async (
+      app: WebdriverIO.Browser,
+      side: string,
+      line: string,
+      left: string,
+    ) => {
+      await expect(panel(app).$(`p=${line}`)).toBeDisplayed();
+      await expect(panel(app).$("h2")).toHaveText(`${side} to move`);
+      await expect(panel(app).$(`p=${left} positions left`)).toBeDisplayed();
+    };
+    const says = (app: WebdriverIO.Browser, text: string) =>
+      expect(panel(app).$('[role="status"]')).toHaveText(text);
+    const known = (app: WebdriverIO.Browser, start: string) =>
+      expect(main(app).$('[role="status"]')).toHaveText(
+        expect.stringContaining(`${start} for now. The next one comes back on`),
+      );
+    const train = async (app: WebdriverIO.Browser, role: string) => {
+      await allCollections(app);
+      await app.$("aria/Manage Lines.zobrist").click();
+      await app.$('[role="menu"]').$("aria/Use as").click();
+      await app
+        .$('[role="menu"][aria-label="Use as"]')
+        .$(`aria/${role}`)
+        .click();
+      await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
+      await app.$("nav").$("aria/Opening repertoire").click();
+      await main(app).$("aria/Train Lines.zobrist").click();
+    };
+    const start = "The start of your repertoire.";
+    try {
+      await visitPage(work, "Files", async (app) => {
+        await expectFilePickerReady(app);
+        await importPgn(app, source, database);
+        const bytes = readFileSync(database);
+        await train(app, "White repertoire");
+        await expect(main(app).$("select")).not.toExist();
+
+        await asks(app, "White", start, "2 of 2");
+        await playExercise(app, "white", "d2", "d3");
+        await says(app, "1. d3 is not in your repertoire. Try another move.");
+        await playExercise(app, "white", "e2", "e4");
+        await says(app, "1. e4 is right. It also has 1. d4.");
+        await panel(app).$("button=Continue").click();
+
+        await asks(app, "White", "1. e4 e5", "2 of 2");
+        await panel(app).$("button=Show move").click();
+        await says(app, "Your repertoire plays 2. Nf3.");
+        await panel(app).$("button=Continue").click();
+
+        // Both were missed, so both come back, and now each right move brings the next question.
+        await asks(app, "White", start, "2 of 2");
+        await playExercise(app, "white", "e2", "e4");
+        await asks(app, "White", "1. e4 e5", "1 of 2");
+        await playExercise(app, "white", "g1", "f3");
+        await known(app, "You know all 2 positions");
+
+        await main(app).$("aria/Back to the repertoires").click();
+        await expect(main(app).$("aria/Train Lines.zobrist")).toBeDisplayed();
+        expect(readFileSync(database).equals(bytes)).toBe(true);
+      });
+      // The progress outlasts the app, and the other color has its own.
+      await visitPage(work, "Files", async (app) => {
+        await train(app, "Repertoire for both colors");
+        await asks(app, "Black", "1. e4", "2 of 4");
+        const play = (value: string) =>
+          app.execute(
+            `const select = document.querySelector("main:not([hidden]) select");
+            select.value = arguments[0];
+            select.dispatchEvent(new Event("change", { bubbles: true }));`,
+            value,
+          );
+        await play("white");
+        await known(app, "You know all 2 positions");
+        await play("black");
+        await asks(app, "Black", "1. e4", "2 of 2");
+        await playExercise(app, "black", "e7", "e5");
+        await asks(app, "Black", "1. d4", "1 of 2");
+        await playExercise(app, "black", "d7", "d5");
+        await known(app, "You know all 2 positions");
+        await play("");
+        await known(app, "You know all 4 positions");
+      });
+    } finally {
+      removeFolder(work);
+    }
+  }).timeout(60_000);
+});
