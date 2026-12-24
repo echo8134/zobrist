@@ -10,7 +10,7 @@ use ts_rs::TS;
 use zobrist_core::game::Game;
 use zobrist_store::{DatabaseWriter, PendingWrite};
 
-use crate::ipc::pgn_text;
+use crate::ipc::{DatabaseGame, pgn_text};
 
 use super::library::{self, CollectionCard};
 use super::{
@@ -58,6 +58,15 @@ pub(super) fn answer(
         }
     };
     Ok(Response::UseDatabaseGames { text })
+}
+
+pub(super) fn read(source: &Path, numbers: &[NonZeroU64]) -> io::Result<Response> {
+    let games = numbers
+        .iter()
+        .zip(selected(source, numbers)?)
+        .map(|(number, game)| DatabaseGame::read(*number, game))
+        .collect();
+    Ok(Response::ReadDatabaseGames { games })
 }
 
 /// The games with these numbers, in the order of the request.
@@ -341,6 +350,33 @@ mod tests {
         after.push("Two.pgn".to_owned());
         after.sort();
         assert_eq!(club.files()?, after);
+        assert_eq!(fs::read(&club.path)?, club.bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn reads_the_whole_games_in_the_requested_order() -> io::Result<()> {
+        let club = Club::new()?;
+        let before = club.files()?;
+        let read = |numbers: &[u64]| {
+            club.ask(json!({"type":"ReadDatabaseGames","path":club.path,"numbers":numbers}))
+        };
+        let games = read(&[5, 2])?["games"].take();
+        assert_eq!(games[0]["number"], 5);
+        assert_eq!(games[0]["notation"][0]["text"], "f4");
+        assert_eq!(games[1]["number"], 2);
+        assert_eq!(games[1]["result"], "blackWin");
+        let reply = &games[1]["notation"][1];
+        assert_eq!(reply["commentsAfter"], json!(["Main reply."]));
+        let variation = &reply["variations"][0][0];
+        assert_eq!(variation["text"], "Nf6");
+        assert_eq!(variation["symbols"], json!(["!"]));
+        assert_eq!(variation["commentsAfter"], json!(["Knight out."]));
+        assert_eq!(
+            read(&[]).unwrap_err().to_string(),
+            "Select at least one game."
+        );
+        assert_eq!(club.files()?, before);
         assert_eq!(fs::read(&club.path)?, club.bytes);
         Ok(())
     }

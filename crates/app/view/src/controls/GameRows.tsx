@@ -73,6 +73,7 @@ export function gamesFor(
 const gameActions = [
   ["Copy", "Copy game", "Copy selected games"],
   ["Export", "Export game…", "Export selected games…"],
+  ["Print", "Print game…", "Print selected games…"],
   ["Train", "Train with game…", "Train with selected games…"],
   ["Analyse", "Analyse game…", "Analyse selected games…"],
 ] as const;

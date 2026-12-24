@@ -41,7 +41,15 @@ numbers: Array<number>,
 /**
  * What to do with the games.
  */
-action: SelectionAction, } | { "type": "AnalyseDatabaseGames" } & GamesToAnalyse | { "type": "ComposeDatabase", 
+action: SelectionAction, } | { "type": "ReadDatabaseGames", 
+/**
+ * Collection containing the games.
+ */
+path: string, 
+/**
+ * Distinct original game numbers, in the order the player sees them.
+ */
+numbers: Array<number>, } | { "type": "AnalyseDatabaseGames" } & GamesToAnalyse | { "type": "ComposeDatabase", 
 /**
  * Zero, one or multiple registered inputs in the intended order.
  */

@@ -100,6 +100,14 @@ pub enum DatabaseRequest {
         /// What to do with the games.
         action: SelectionAction,
     },
+    /// Read the selected games with their whole notation. The collection stays unchanged.
+    ReadDatabaseGames {
+        /// Collection containing the games.
+        path: PathBuf,
+        /// Distinct original game numbers, in the order the player sees them.
+        #[ts(type = "Array<number>")]
+        numbers: Vec<NonZeroU64>,
+    },
     /// Let the default engine evaluate the games selected in one collection.
     AnalyseDatabaseGames(GamesToAnalyse),
     /// Create an empty, copied or merged collection at a new path.
@@ -188,6 +196,7 @@ impl DatabaseRequest {
                 numbers,
                 action,
             } => selection::answer(directory, &path, &numbers, action, write),
+            Self::ReadDatabaseGames { path, numbers } => selection::read(&path, &numbers),
             Self::AnalyseDatabaseGames(games) => games.answer(directory, write),
             Self::ComposeDatabase {
                 sources,

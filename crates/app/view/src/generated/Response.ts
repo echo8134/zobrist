@@ -17,6 +17,7 @@ import type { CollectionFile } from "./CollectionFile";
 import type { CollectionTag } from "./CollectionTag";
 import type { DatabaseComparisonAnswer } from "./DatabaseComparisonAnswer";
 import type { DatabaseEntry } from "./DatabaseEntry";
+import type { DatabaseGame } from "./DatabaseGame";
 import type { DatabaseImport } from "./DatabaseImport";
 import type { DatabaseLineAnswer } from "./DatabaseLineAnswer";
 import type { DatabaseMember } from "./DatabaseMember";
@@ -139,7 +140,11 @@ entries: Array<DatabaseEntry> | null, } | { "type": "UseDatabaseGames",
 /**
  * Full PGN to copy. Absent after an export or a new Training collection.
  */
-text: string | null, } | { "type": "AnalyseDatabaseGames", 
+text: string | null, } | { "type": "ReadDatabaseGames", 
+/**
+ * In the order of the request.
+ */
+games: Array<DatabaseGame>, } | { "type": "PrintPages" } | { "type": "AnalyseDatabaseGames", 
 /**
  * The finished games and what became of them.
  */

@@ -80,6 +80,11 @@ pub enum CollectionRequest {
         #[ts(optional)]
         source: Option<PathBuf>,
     },
+    /// Open the print dialog of the system for the pages that the window shows.
+    PrintPages {
+        /// The paper that the pages were laid out for.
+        paper: super::Paper,
+    },
     /// Load the references the player has kept.
     GetFileCollection,
     /// Recover the collection after the player chooses its last good copy.
@@ -370,6 +375,7 @@ impl CollectionRequest {
                     None => pick_database(window, Some(LibraryFolder::Databases))?,
                 },
             }),
+            Self::PrintPages { paper } => super::printing::print(window, paper),
             Self::GetFileCollection => Ok(Response::GetFileCollection {
                 collection: FileCollection::load(&data_directory()?, false),
             }),
