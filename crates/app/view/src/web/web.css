@@ -937,8 +937,15 @@ pre {
   .top button[aria-current] {
     width: min(37vw, var(--tab-width));
   }
+  /* The menus and buttons share one row from 360 pixels, and a second row holds only the versions
+     of a saved analysis. */
   .editor > .bar {
+    --position-button-padding: 0 4px;
+    --button-padding: 0 5px;
     padding: 0 4px;
     gap: 1px;
+  }
+  .history {
+    order: 1;
   }
 }
