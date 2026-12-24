@@ -624,17 +624,174 @@ fn reports_a_fen_tag_that_cannot_be_read() {
 }
 
 #[test]
-fn known_limit_a_word_that_is_not_a_move_is_skipped_without_a_report() {
-    let entries = read(b"1. e4 e5 2. Dh5 Nc6 *\n\n1. e4 e5 2. Dh5 *\n").unwrap();
+fn reads_moves_in_other_common_notations() {
+    let read_moves = |text: &str| {
+        let entries = read(text.as_bytes()).unwrap();
+        assert_eq!(entries.len(), 1, "{text}");
+        let (game, problem) = split(&entries[0]).unwrap();
+        assert_eq!(problem, None, "{text}");
+        assert_eq!(
+            ranges(text.as_bytes()).unwrap(),
+            [Some(0..text.trim_end().len() as u64)],
+            "{text}"
+        );
+        notation(game)
+    };
 
-    let (first, problem) = split(&entries[0]).unwrap();
-    assert_eq!(notation(first), ["e4", "e5"]);
     assert_eq!(
-        problem.map(|problem| problem.reason.to_string()),
-        Some("illegal move \"Nc6\" at White's move 2".to_owned())
+        read_moves("1. e2-e4 e7–e5 2. Ng1-f3 Nb8-c6 1-0\n"),
+        ["e4", "e5", "Nf3", "Nc6"]
     );
-    let (second, problem) = split(&entries[1]).unwrap();
-    assert_eq!(notation(second), ["e4", "e5"]);
+    assert_eq!(
+        read_moves("1. e2-e4 e7-e5 2. g1-f3 g8-f6 3. f1-c4 f8-c5 4. e1-g1 f6-e4"),
+        ["e4", "e5", "Nf3", "Nf6", "Bc4", "Bc5", "O-O", "Nxe4"]
+    );
+    assert_eq!(
+        read_moves("1. e4 e5 2. Sf3 Sc6 3. Lb5 a6 4. Lxc6 dxc6 5. De2 Ta7 *\n"),
+        [
+            "e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Bxc6", "dxc6", "Qe2", "Ra7"
+        ]
+    );
+    assert_eq!(
+        read_moves("1. ♙e4 ♟e5 2. ♘f3 ♞c6 3. ♗f1-b5"),
+        ["e4", "e5", "Nf3", "Nc6", "Bb5"]
+    );
+    assert_eq!(
+        read_moves("1. e4 a6 2. e5 d5 3. exd6e.p. Qxd6 *\n"),
+        ["e4", "a6", "e5", "d5", "exd6", "Qxd6"]
+    );
+    assert_eq!(
+        read_moves("1. e4 a6 2. e5 d5 3. exd6ep"),
+        ["e4", "a6", "e5", "d5", "exd6"]
+    );
+    assert_eq!(
+        read_moves("1. f3 e5 2. g4 Dh4++"),
+        ["f3", "e5", "g4", "Qh4#"]
+    );
+    assert_eq!(
+        read_moves("1. f3 e5 2. g4 Qh4#0-1\n"),
+        ["f3", "e5", "g4", "Qh4#"]
+    );
+    for promotion in [
+        "a8=Q", "a8Q", "a8q", "a8D", "a8=D", "a8(Q)", "a8♕", "a7a8q", "a7-a8=Q",
+    ] {
+        assert_eq!(
+            read_moves(&format!(
+                "[FEN \"8/P6k/8/8/8/8/8/K7 w - - 0 1\"]\n\n1. {promotion} Kg7 2. Kb2"
+            )),
+            ["a8=Q", "Kg7", "Kb2"],
+            "{promotion}"
+        );
+    }
+}
+
+#[test]
+fn reads_other_notations_the_same_from_a_source_that_hands_out_one_byte_at_a_time() {
+    let text = "[White \"Sf3 e2-e4\"]\n\n1. e2-e4 {Sf3 or e2-e4; a8Q} e5 ; Lb5\n\
+        % Sf3\n2. ♘f3 (2. Lc4 Sf6) 2... Sc6 1-0\n\n[White \"B\"]\n\n1. Cf3 *\n";
+    let (entries, result) = read_source(OneByteAtATime(text.as_bytes()));
+    result.unwrap();
+
+    assert_eq!(entries, read(text.as_bytes()).unwrap());
+    let (game, problem) = split(&entries[0]).unwrap();
+    assert_eq!(problem, None);
+    assert_eq!(game.tag("White"), Some("Sf3 e2-e4"));
+    assert_eq!(notation(game), ["e4", "e5", "Nf3", "Nc6"]);
+    assert_eq!(
+        game.steps().next().unwrap().node().comments_after(),
+        ["Sf3 or e2-e4; a8Q"]
+    );
+}
+
+#[test]
+fn leaves_a_comment_behind_a_damaged_tag_as_it_is() {
+    for text in [
+        "[Event\n%x {Sf3 Cf3} 1. e4 *\n",
+        "[Event \"A\"]\n\u{feff}%x {Sf3 Cf3} 1. e4 *\n",
+        "[Event \"A \\\u{feff}[ {\"]\n\n{Sf3 Cf3} 1. e4 *\n",
+    ] {
+        let entries = read(text.as_bytes()).unwrap();
+        assert_eq!(entries.len(), 1, "{text}");
+        let (game, problem) = split(&entries[0]).unwrap();
+        assert_eq!(problem, None, "{text}");
+        let e4 = game.steps().next().unwrap();
+        assert_eq!(e4.node().comments_before(), ["Sf3 Cf3"], "{text}");
+    }
+}
+
+fn reasons(source: &[u8]) -> io::Result<Vec<String>> {
+    let reason = |entry| match entry {
+        Entry::Game { problem, .. } => problem.map(|problem| problem.reason.to_string()),
+        Entry::StrayText { .. } => None,
+    };
+    Ok(read(source)?.into_iter().filter_map(reason).collect())
+}
+
+#[test]
+fn reports_a_word_that_looks_like_a_move_but_cannot_be_read() {
+    let source = b"1. e4 e5 2. Cf3 Nc6 *\n\n1. e4 e5 2. Nf3 Nc6 3. Bbb5x 1-0\n\n\
+        1. e4 (1. d4 e4e5Q d5) e5 *\n\n1. e4 e5 2. Nf3 Nf6 3. Bc4 Bc5 4. o-o *\n";
+
+    assert_eq!(
+        reasons(source).unwrap(),
+        [
+            "cannot read move \"Cf3\" at White's move 2",
+            "cannot read move \"Bbb5x\" at White's move 3",
+            "cannot read move \"e4e5Q\" at Black's move 1",
+            "cannot read move \"o-o\" at White's move 4",
+        ]
+    );
+    let entries = read(source).unwrap();
+    let (first, _) = split(&entries[0]).unwrap();
+    assert_eq!(notation(first), ["e4", "e5"]);
+    let (second, _) = split(&entries[1]).unwrap();
+    assert_eq!(notation(second), ["e4", "e5", "Nf3", "Nc6"]);
+    assert_eq!(
+        second.result(),
+        Outcome::Known(KnownOutcome::Decisive {
+            winner: Color::White
+        })
+    );
+}
+
+#[test]
+fn quotes_the_unreadable_move_of_the_game_that_holds_it() {
+    assert_eq!(
+        reasons(
+            b"1. e4 e5 2. Ke3 (2. Cc3 Cf6) Cg6 *\n\n1. Cf3 *\n\n1. e4 @a1 Ch6 *\n\n\
+              1. e4 e5 2. (Cg3) Cd3 *\n"
+        )
+        .unwrap(),
+        [
+            "illegal move \"Ke3\" at White's move 2",
+            "cannot read move \"Cf3\" at White's move 1",
+            "cannot read move \"@a1\" at Black's move 1",
+            "cannot read move \"Cg3\" at Black's move 1",
+        ]
+    );
+}
+
+#[test]
+fn keeps_text_between_games_that_names_a_square_as_stray_text() {
+    let entries =
+        read(b"[White \"A\"]\n\n1. e4 *\n\nSee Cf3 there\n\n[White \"B\"]\n\n1. d4 *\n").unwrap();
+
+    assert_eq!(entries.len(), 3);
+    assert_eq!(
+        entries[1],
+        Entry::StrayText {
+            after_game: 1,
+            range: 22..35
+        }
+    );
+}
+
+#[test]
+fn known_limit_a_word_that_does_not_look_like_a_move_is_skipped_without_a_report() {
+    let entries = read(b"1. e4 = e5 novelty 2. Nf3 +- *\n").unwrap();
+
+    let (game, problem) = split(&entries[0]).unwrap();
+    assert_eq!(notation(game), ["e4", "e5", "Nf3"]);
     assert_eq!(problem, None);
 }
 

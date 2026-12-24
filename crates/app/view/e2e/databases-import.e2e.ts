@@ -261,11 +261,8 @@ describe("import a PGN into a local collection", () => {
           app.$("main:not([hidden])").$("span=2 games"),
         ).toBeDisplayed();
         await expect(
-          app.$("main:not([hidden])").$("p=0 problems"),
-        ).toBeDisplayed();
-        await expect(
-          app.$('main:not([hidden]) [role="status"] span'),
-        ).toHaveText(expect.stringContaining(file));
+          app.$("main:not([hidden]) section > [role=status]"),
+        ).not.toExist();
         expect(readFileSync(source)).toEqual(contents);
       }
     });
@@ -333,8 +330,8 @@ describe("import a PGN into a local collection", () => {
         app.$("main:not([hidden])").$("span=2 games"),
       ).toBeDisplayed();
       await expect(
-        app.$("main:not([hidden])").$("p=0 problems"),
-      ).toBeDisplayed();
+        app.$("main:not([hidden]) section > [role=status]"),
+      ).not.toExist();
       const image = await app.saveScreenshot(
         join(root, "target/e2e/databases-import.png"),
       );
@@ -361,7 +358,7 @@ describe("import a PGN into a local collection", () => {
         app.$("main:not([hidden])").$("span=3 games"),
       ).toBeDisplayed();
       await expect(
-        app.$("main:not([hidden])").$("p=1 problem"),
+        app.$("main:not([hidden])").$("p=1 problem during the import"),
       ).toBeDisplayed();
       await expect(
         app.$("main:not([hidden]) [role=status] p:last-child"),
@@ -457,7 +454,7 @@ describe("import a PGN into a local collection", () => {
         app.$("main:not([hidden])").$("span=3 games"),
       ).toBeDisplayed();
       await expect(
-        app.$("main:not([hidden])").$("p=1 problem"),
+        app.$("main:not([hidden])").$("p=1 problem during the import"),
       ).toBeDisplayed();
       await expect(
         app.$("main:not([hidden]) [role=status] p:last-child"),
@@ -496,7 +493,7 @@ describe("import a PGN into a local collection", () => {
         join(collections, "Recovered.zobrist"),
       );
       await expect(
-        app.$("main:not([hidden])").$("p=1 problem"),
+        app.$("main:not([hidden])").$("p=1 problem during the import"),
       ).toBeDisplayed();
       await allCollections(app);
       await app
@@ -507,7 +504,9 @@ describe("import a PGN into a local collection", () => {
       await expect(
         app.$("main:not([hidden])").$("span=2 games"),
       ).toBeDisplayed();
-      await expect(app.$("main:not([hidden])").$("p=1 problem")).not.toExist();
+      await expect(
+        app.$("main:not([hidden])").$("p=1 problem during the import"),
+      ).not.toExist();
     });
   });
 
