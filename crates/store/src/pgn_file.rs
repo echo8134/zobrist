@@ -667,6 +667,8 @@ fn copy_separator(
     Ok(())
 }
 
+const MAX_FIELD_LENGTH: usize = 1 << 10;
+
 /// The numbered fields shown in a game list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PgnGameRow {
@@ -692,7 +694,7 @@ pub struct PgnGameRow {
 
 impl PgnGameRow {
     /// Builds the row of a game. A missing tag is `?`. A line break or a tab in a tag becomes a
-    /// space, so that every value stays in one field.
+    /// space, so that every value stays in one field, and a value ends after a kibibyte.
     #[must_use]
     pub fn new(number: u64, game: &Game) -> Self {
         Self::from_tags(number, game.tags(), game.result())
@@ -701,7 +703,7 @@ impl PgnGameRow {
     pub(super) fn from_tags(number: u64, tags: &[Tag], result: Outcome) -> Self {
         let optional = |name| {
             tags.iter().find(|tag| tag.name == name).map(|tag| {
-                tag.value
+                tag.value[..tag.value.floor_char_boundary(MAX_FIELD_LENGTH)]
                     .replace("\r\n", " ")
                     .replace(['\r', '\n', '\t'], " ")
             })

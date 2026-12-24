@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::mem;
 use std::ops::RangeInclusive;
 
 use shakmaty::fen::Fen;
@@ -9,11 +10,17 @@ use shakmaty::{
     CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, PositionError,
     Role, Setup, Square,
 };
-use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
+use zobrist_core::game::{
+    AnnotationSymbol, Game, GameBuilder, Line, MAX_GAME_SIZE, MainLine, Move, Tag,
+};
 
 use crate::{Database, PartReader, PgnGameRow, pgn_year, read_bytes};
 
 pub(super) const GAME_WIDTH: u64 = 18;
+
+/// Room beyond the limit of the PGN reader. It keeps the part that reached the limit, and a player
+/// can add to such a game before it is stored.
+const MAX_STORED_GAME_SIZE: usize = 2 * MAX_GAME_SIZE;
 
 const END_GAME: u8 = 0;
 const MAIN_MOVE: u8 = 1;
@@ -42,7 +49,7 @@ impl Texts {
     fn stored(mut part: impl BufRead, need: &impl Fn(&str) -> bool) -> io::Result<Self> {
         let mut texts = Self::default();
         while !part.fill_buf()?.is_empty() {
-            let text = read_string(&mut part)?;
+            let text = read_string(&mut part, usize::MAX)?;
             if need(&text) {
                 texts.known.insert(text.into_boxed_str(), texts.count);
             }
@@ -460,6 +467,19 @@ impl<'file> Decoder<'file> {
         self.dictionary.value(self.database, index)
     }
 
+    /// Copies a tag into its game and adds it to the size of the game.
+    fn copy_tag(&self, name: &str, index: usize, size: &mut usize) -> io::Result<Tag> {
+        let value = self.value(index)?;
+        *size += mem::size_of::<Tag>() + name.len() + value.len();
+        if *size > MAX_STORED_GAME_SIZE {
+            return Err(damaged());
+        }
+        Ok(Tag {
+            name: name.to_owned(),
+            value: value.into_owned(),
+        })
+    }
+
     fn collect_tags(
         &mut self,
         tags: Option<&mut Vec<Tag>>,
@@ -468,13 +488,11 @@ impl<'file> Decoder<'file> {
         let count = u64::from_le_bytes(read_bytes(&mut self.tags)?);
         let mut tags = tags;
         let Some(years) = years else {
+            let mut size = 0;
             for _ in 0..count {
                 let (name, index) = self.read_tag()?;
                 if let Some(output) = &mut tags {
-                    output.push(Tag {
-                        name: name.to_owned(),
-                        value: self.value(index)?.into_owned(),
-                    });
+                    output.push(self.copy_tag(name, index, &mut size)?);
                 }
             }
             return Ok(true);
@@ -496,11 +514,9 @@ impl<'file> Decoder<'file> {
             return Ok(false);
         }
         if let Some(output) = tags {
+            let mut size = 0;
             for &(name, index) in &self.pending_tags {
-                output.push(Tag {
-                    name: name.to_owned(),
-                    value: self.value(index)?.into_owned(),
-                });
+                output.push(self.copy_tag(name, index, &mut size)?);
             }
         }
         Ok(true)
@@ -759,7 +775,9 @@ fn read_start(starts: &mut impl BufRead) -> io::Result<Chess> {
         [1] => CastlingMode::Chess960,
         _ => return Err(damaged()),
     };
-    let fen: Fen = read_string(starts)?.parse().map_err(|_| damaged())?;
+    let fen: Fen = read_string(starts, usize::MAX)?
+        .parse()
+        .map_err(|_| damaged())?;
     // These two conditions can be present in a Chess that a caller supplies.
     fen.into_position(mode)
         .or_else(PositionError::ignore_too_much_material)
@@ -796,10 +814,17 @@ fn read_annotations(
                 builder.end_variation();
                 depth -= 1;
             }
-            [COMMENT] => builder.movetext_comment(read_string(annotations)?),
-            [SYMBOL] => builder
-                .annotate(AnnotationSymbol(read_bytes::<1>(annotations)?[0]))
-                .map_err(|_| damaged())?,
+            [COMMENT] => {
+                let room = MAX_STORED_GAME_SIZE.saturating_sub(builder.size());
+                builder.movetext_comment(read_string(annotations, room)?);
+                check_size(builder)?;
+            }
+            [SYMBOL] => {
+                builder
+                    .annotate(AnnotationSymbol(read_bytes::<1>(annotations)?[0]))
+                    .map_err(|_| damaged())?;
+                check_size(builder)?;
+            }
             _ => return Err(damaged()),
         }
     }
@@ -808,7 +833,15 @@ fn read_annotations(
 fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()> {
     builder
         .play_uci(coordinates(u16::from_le_bytes(read_bytes(input)?))?)
-        .map_err(|_| damaged())
+        .map_err(|_| damaged())?;
+    check_size(builder)
+}
+
+fn check_size(builder: &GameBuilder) -> io::Result<()> {
+    if builder.size() > MAX_STORED_GAME_SIZE {
+        return Err(damaged());
+    }
+    Ok(())
 }
 
 /// Steps over the instructions of one game. Reading the game checks what they mean.
@@ -914,7 +947,7 @@ fn coordinates(word: u16) -> io::Result<UciMove> {
 fn read_dictionary(mut part: impl BufRead) -> io::Result<Vec<Box<str>>> {
     let mut entries = Vec::new();
     while !part.fill_buf()?.is_empty() {
-        entries.push(read_string(&mut part)?.into_boxed_str());
+        entries.push(read_string(&mut part, usize::MAX)?.into_boxed_str());
     }
     Ok(entries)
 }
@@ -924,9 +957,12 @@ fn read_reference<'a>(part: &mut impl Read, dictionary: &'a [Box<str>]) -> io::R
     dictionary.get(index).map(AsRef::as_ref).ok_or_else(damaged)
 }
 
-fn read_string(input: &mut impl BufRead) -> io::Result<String> {
+fn read_string(input: &mut impl BufRead, most: usize) -> io::Result<String> {
     let mut remaining =
         usize::try_from(u64::from_le_bytes(read_bytes(input)?)).map_err(|_| damaged())?;
+    if remaining > most {
+        return Err(damaged());
+    }
     let mut bytes = Vec::new();
     while remaining > 0 {
         let buffer = input.fill_buf()?;
@@ -947,10 +983,14 @@ pub(super) fn damaged() -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::mem;
     use std::path::Path;
 
     use shakmaty::Chess;
+    use zobrist_core::game::GameBuilder;
 
+    use super::{COMMENT, END_GAME, MAX_STORED_GAME_SIZE, SYMBOL, read_annotations};
     use crate::Database;
 
     #[test]
@@ -982,5 +1022,34 @@ mod tests {
         assert!(dictionary.value(&database, last).is_ok());
         let missing = dictionary.value(&database, last + 1).unwrap_err();
         assert_eq!(missing.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn an_annotation_symbol_beyond_the_size_limit_is_refused() {
+        let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+        builder
+            .play_uci(shakmaty::uci::UciMove::from_ascii(b"e2e4").unwrap())
+            .unwrap();
+        let room = MAX_STORED_GAME_SIZE - builder.size() - mem::size_of::<String>();
+        builder.comment(String::from_utf8(vec![0; room]).unwrap());
+        assert_eq!(builder.size(), MAX_STORED_GAME_SIZE);
+
+        let mut annotations = &[SYMBOL, 1, END_GAME][..];
+        let result = read_annotations(&mut annotations, &mut io::empty(), &mut builder, 0);
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_comment_beyond_the_size_limit_is_refused_before_it_is_read() {
+        let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+        let length = (MAX_STORED_GAME_SIZE as u64 + 1).to_le_bytes();
+        let bytes = [&[COMMENT][..], &length, b"the text"].concat();
+        let mut annotations = bytes.as_slice();
+
+        let result = read_annotations(&mut annotations, &mut io::empty(), &mut builder, 0);
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(annotations, b"the text");
     }
 }
