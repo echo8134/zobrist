@@ -190,6 +190,10 @@ describe("the analysis of selected games", () => {
         await answerNextPicker("PickNewDatabasePath", stopped, app);
         await dialog().$("button=Analyse…").click();
         await expect(report().$$("tbody tr")).toBeElementsArrayOfSize(1);
+        await dialog().$("button=Hide").click();
+        // This tab was open before the analysis began.
+        await documentTab(app, analysed).click();
+        await main().$("button=Show analysis").click();
         await dialog().$("button=Stop").click();
         await expect(dialog().$("h2")).toHaveText("1 of 3 games analysed");
         expect(existsSync(stopped)).toBe(true);

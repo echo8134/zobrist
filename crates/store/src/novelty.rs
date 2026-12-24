@@ -35,8 +35,9 @@ pub enum Novelty {
     Undated,
 }
 
-/// Earlier games with one position. They were played before `day`, but not before the day of the
-/// slot in front of this one. So a common position needs no list of all its games.
+/// The games with one position that were played before `day`. While the games are read, a slot
+/// holds only those that the slots of earlier days do not. So a common position needs no list
+/// of all its games.
 struct Slot {
     day: u32,
     games: usize,
@@ -127,6 +128,14 @@ impl Database {
             }
         }
         decoder.check_main_lines_end()?;
+        for slots in slots {
+            let mut before = (0, None);
+            for slot in slots {
+                slot.games += before.0;
+                slot.latest = slot.latest.max(before.1);
+                before = (slot.games, slot.latest);
+            }
+        }
         Ok(true)
     }
 
@@ -138,8 +147,11 @@ impl Database {
         slots: &[Vec<Slot>],
     ) -> Result<Novelty, OpenError> {
         for (ply, &place) in line.iter().enumerate().rev() {
-            let earlier = || slots[place].iter().take_while(|slot| slot.day <= day);
-            let Some((_, Reverse(number))) = earlier().filter_map(|slot| slot.latest).max() else {
+            let slots = &slots[place];
+            let Ok(index) = slots.binary_search_by_key(&day, |slot| slot.day) else {
+                return Err(OpenError::Damaged);
+            };
+            let Some((_, Reverse(number))) = slots[index].latest else {
                 continue;
             };
             let Some(step) = game.steps().nth(ply) else {
@@ -152,7 +164,7 @@ impl Database {
             return Ok(Novelty::Move {
                 ply,
                 notation: format!("{}{dots} {}", before.fullmoves(), step.notation()),
-                earlier: earlier().map(|slot| slot.games).sum(),
+                earlier: slots[index].games,
                 latest: Box::new(PgnGameRow::new(number.get(), &latest)),
             });
         }

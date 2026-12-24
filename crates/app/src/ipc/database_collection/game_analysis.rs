@@ -435,17 +435,17 @@ done
                 "type":"AnalyseDatabaseGames","path":self.file("Club.zobrist"),"numbers":numbers,
                 "destination":self.file(destination),"thinking_time":20,"reference":null
             });
-            self.run(request)
+            self.run_after(&request, work)
         }
 
-        fn run(&self, request: Value) -> io::Result<Value> {
+        fn run_after(&self, request: &Value, work: impl FnOnce()) -> io::Result<Value> {
             let write =
                 self.games
                     .start_write(&DesktopRequest::Databases(serde_json::from_value(
                         request.clone(),
                     )?))?;
             work();
-            let request: DatabaseRequest = serde_json::from_value(request)?;
+            let request: DatabaseRequest = serde_json::from_value(request.clone())?;
             let answer = json!(request.apply(self.directory.path(), write.as_ref())?);
             Ok(answer["analysis"].clone())
         }
@@ -549,7 +549,7 @@ done
             "destination":club.file("New.zobrist"),"thinking_time":null,
             "reference":club.file("Old.zobrist")
         });
-        let analysis = club.run(request)?;
+        let analysis = club.run_after(&request, || ())?;
         let openings: Vec<_> = analysis["finished"]
             .as_array()
             .unwrap()
@@ -584,24 +584,21 @@ done
     }
 
     #[test]
-    fn a_stop_during_the_comparison_creates_nothing() -> io::Result<()> {
+    fn a_stop_during_the_comparison_leaves_no_games_to_save() -> io::Result<()> {
         let club = Club::new()?;
-        let request = json!({
-            "type":"AnalyseDatabaseGames","path":club.file("Club.zobrist"),"numbers":[1],
-            "destination":club.file("New.zobrist"),"thinking_time":null,
-            "reference":club.file("Club.zobrist")
-        });
-        let write = club
-            .games
-            .start_write(&DesktopRequest::Databases(serde_json::from_value(
-                request.clone(),
-            )?))?;
-        club.games.game_analysis().unwrap().stop();
-        let request: DatabaseRequest = serde_json::from_value(request)?;
-        let answer = json!(request.apply(club.directory.path(), write.as_ref())?);
-        assert_eq!(answer["analysis"]["end"], json!({"type":"Stopped"}));
-        assert_eq!(answer["analysis"]["comparing"], false);
-        assert!(!club.file("New.zobrist").exists());
+        let path = club.file("Club.zobrist");
+        let request = GamesToAnalyse {
+            path: path.clone(),
+            numbers: vec![NonZeroU64::MIN],
+            destination: club.file("New.zobrist"),
+            thinking_time: None,
+            reference: Some(path),
+        };
+        let games = selection::selected(&request.path, &request.numbers)?;
+        let task = GameAnalysisTask::new(&request);
+        task.stop();
+        assert!(request.compare(games, &task)?.is_none());
+        assert!(!task.picture().comparing);
         Ok(())
     }
 
