@@ -201,4 +201,50 @@ describe("local library", () => {
       removeFolder(work);
     }
   });
+
+  it("shows where the app keeps its data and opens that folder", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-app-data-"));
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    const missing = join(work, "Disconnected");
+    const opened = join(work, "opened");
+    const { PATH } = process.env;
+    try {
+      mkdirSync(profile, { recursive: true });
+      writeFileSync(
+        join(profile, "library-folder.json"),
+        JSON.stringify(missing),
+      );
+      writeFileSync(opened, "");
+      writeFileSync(
+        join(work, "xdg-open"),
+        '#!/bin/sh\nprintf "%s\\n" "$@" >> "$OPENED"\n',
+        { mode: 0o700 },
+      );
+      await visitPage(
+        work,
+        "Settings",
+        async (app) => {
+          await app
+            .$('main[data-section="Settings"]:not([hidden])')
+            .$("button=Local library")
+            .click();
+          const panel = app.$('[aria-label="Local library"]');
+          await expect(panel.$('[role="alert"]')).toHaveText(
+            "Library folder unavailable. Reconnect it or choose a folder in Settings.",
+          );
+          const data = panel.$('./fieldset[legend="App data"]');
+          await expect(data).toHaveText(expect.stringContaining(profile));
+          expect(existsSync(join(profile, "app.lock"))).toBe(true);
+          await data.$("button=Open data folder").click();
+          await app.waitUntil(
+            () => readFileSync(opened, "utf8") === `${profile}\n`,
+          );
+          expect(existsSync(missing)).toBe(false);
+        },
+        { PATH: `${work}:${PATH}`, OPENED: opened },
+      );
+    } finally {
+      removeFolder(work);
+    }
+  });
 });
