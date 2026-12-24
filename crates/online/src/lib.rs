@@ -30,7 +30,7 @@ pub use player::{
 pub use studies::{RECONNECT_STUDIES, Study, download_study, list_studies};
 pub use tablebase::{
     TablebaseDistance, TablebaseError, TablebaseMove, TablebaseOutcome, TablebaseResult,
-    lookup_tablebase,
+    fetch_table, lookup_tablebase,
 };
 
 use std::fmt;
@@ -53,6 +53,8 @@ static COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
 // ChessDB and Chess.com are other sites. A pause at one site must not stop requests to another.
 static CHESSDB_COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
 static CHESS_COM_COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
+// A table takes long to arrive, and a lookup must not wait for it.
+static TABLES_COOLDOWN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
 
 /// Why a public game could not be opened.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,6 +96,12 @@ impl fmt::Display for FetchError {
 }
 
 impl std::error::Error for FetchError {}
+
+impl From<FetchError> for std::io::Error {
+    fn from(error: FetchError) -> Self {
+        Self::other(error)
+    }
+}
 
 fn game_id(link: &str) -> Result<&str, FetchError> {
     let path = link
@@ -155,6 +163,7 @@ fn read_bounded(response: impl std::io::Read, limit: u64) -> Result<Vec<u8>, Fet
 enum Endpoint<'a> {
     Export(&'a str),
     Tablebase(&'a str),
+    Table(&'a str),
     Cloud(&'a str),
     ChessDb(&'a str),
     ChessCom(&'a str),
@@ -194,6 +203,8 @@ fn request<T, E: From<FetchError>>(
         &CHESSDB_COOLDOWN
     } else if matches!(endpoint, Endpoint::ChessCom(_)) {
         &CHESS_COM_COOLDOWN
+    } else if matches!(endpoint, Endpoint::Table(_)) {
+        &TABLES_COOLDOWN
     } else {
         &COOLDOWN
     };
@@ -219,6 +230,7 @@ fn request<T, E: From<FetchError>>(
     let client = client.build().map_err(|_| FetchError::Unavailable)?;
     let host = origin(match endpoint {
         Endpoint::Tablebase(_) => "https://tablebase.lichess.org",
+        Endpoint::Table(_) => "https://tablebase.lichess.ovh",
         Endpoint::Explorer(..) | Endpoint::MasterGame(..) => "https://explorer.lichess.org",
         Endpoint::ChessDb(_) => "https://www.chessdb.cn",
         Endpoint::ChessCom(_) => "https://api.chess.com",
@@ -230,7 +242,9 @@ fn request<T, E: From<FetchError>>(
         | Endpoint::Export(_) => LICHESS,
     })?;
     let request = match endpoint {
-        Endpoint::Export(path) | Endpoint::ChessCom(path) => client.get(format!("{host}{path}")),
+        Endpoint::Export(path) | Endpoint::ChessCom(path) | Endpoint::Table(path) => {
+            client.get(format!("{host}{path}"))
+        }
         Endpoint::Studies(path, token) => client
             .get(format!("{host}/api/study/{path}"))
             .bearer_auth(token),

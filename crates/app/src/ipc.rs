@@ -21,6 +21,7 @@ mod pgn_file;
 mod printing;
 mod session;
 mod tablebase;
+mod tablebase_download;
 mod tablebase_files;
 mod workos;
 
@@ -1148,6 +1149,16 @@ pub enum Response {
     PollEngineDownload {
         /// Bytes received, up to the pinned file size.
         received: u32,
+    },
+    /// Whether cancellation came before the last table.
+    CancelTablebaseDownload {
+        /// True while the download could still be abandoned.
+        abandoned: bool,
+    },
+    /// Progress of the tablebase download.
+    PollTablebaseDownload {
+        /// Bytes received, or nothing while no download runs.
+        received: Option<u32>,
     },
     /// The path the player chose, or nothing after cancellation.
     PickPgnPath {

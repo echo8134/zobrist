@@ -479,7 +479,15 @@ abandoned: boolean, } | { "type": "PollEngineDownload",
 /**
  * Bytes received, up to the pinned file size.
  */
-received: number, } | { "type": "PickPgnPath", 
+received: number, } | { "type": "CancelTablebaseDownload", 
+/**
+ * True while the download could still be abandoned.
+ */
+abandoned: boolean, } | { "type": "PollTablebaseDownload", 
+/**
+ * Bytes received, or nothing while no download runs.
+ */
+received: number | null, } | { "type": "PickPgnPath", 
 /**
  * The absolute path returned by the system.
  */
