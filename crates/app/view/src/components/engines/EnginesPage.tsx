@@ -41,10 +41,8 @@ import cinderLogo from "./cinder.png";
 import { EngineSettings } from "./EngineSettings";
 import styles from "./EnginesPage.module.css";
 import {
-  cloudDisclosure,
   cloudEngines,
   order as cloudServices,
-  preferCloud,
   removeCloud,
   restoreCloud,
   useCloudEngines,
@@ -125,11 +123,6 @@ function subscribe(notify: () => void) {
   return () => {
     listeners.delete(notify);
   };
-}
-
-async function chooseLocal(path: string, isDefault: boolean) {
-  if (isDefault || (await change({ type: "SetDefault", path })))
-    preferCloud(undefined);
 }
 
 // Start reads the default asynchronously and returns only the engine's UCI name.
@@ -297,8 +290,8 @@ export function EngineTools({
     inspect,
     dialog,
   } = useEngineSettings();
-  const { preferred, available } = useCloudEngines();
-  const defaultKey = preferred ?? selected?.path;
+  const { available } = useCloudEngines();
+  const defaultKey = selected?.path;
   const runs = (engine: string | undefined) =>
     targets.filter(
       ({ control }) => control?.running && control.engine === engine,
@@ -384,19 +377,11 @@ export function EngineTools({
     <ToolbarButton
       icon={Cpu}
       label={label}
-      title={
-        preferred && !running
-          ? `Start ${cloudEngines[preferred].name}. ${cloudDisclosure(preferred)}`
-          : label
-      }
+      title={label}
       active={running}
       run={
         !possible ||
-        (!preferred &&
-          !running &&
-          pending !== undefined &&
-          !loading &&
-          startBlocked)
+        (!running && pending !== undefined && !loading && startBlocked)
           ? undefined
           : () => switchEngine(defaultKey)
       }
@@ -1001,13 +986,9 @@ const freeServices: Record<CloudEngine, boolean> = {
 function CloudEngineRow({
   service,
   on,
-  preferred,
-  busy,
 }: {
   service: CloudEngine;
   on: boolean;
-  preferred: boolean;
-  busy: boolean;
 }) {
   const information = useRef<HTMLDialogElement>(null);
   const { name, about: paragraphs } = cloudEngines[service];
@@ -1022,18 +1003,6 @@ function CloudEngineRow({
           stored analysis.
         </p>
       </div>
-      {preferred ? (
-        <span className={defaultEngine}>Default</span>
-      ) : (
-        <button
-          type="button"
-          aria-describedby={label}
-          disabled={busy || !on}
-          onClick={() => preferCloud(service)}
-        >
-          Make default
-        </button>
-      )}
       <button
         type="button"
         className={gear}
@@ -1094,7 +1063,7 @@ export function EnginesPage({
     point: MenuPoint;
     trigger: HTMLButtonElement;
   }>();
-  const { preferred, removed } = useCloudEngines();
+  const { removed } = useCloudEngines();
   const testing =
     typeof pending === "object" && pending.type === "Test"
       ? pending.path
@@ -1130,7 +1099,6 @@ export function EnginesPage({
       {entries && entries.length > 0 && (
         <ul className={engines}>
           {entries.map(({ name, path, installed, test, is_default }, index) => {
-            const chosen = is_default && !preferred;
             const confirming = removing === path;
             const project = state.offers?.find(
               (item) => item.installed?.path === path,
@@ -1139,7 +1107,7 @@ export function EnginesPage({
             return (
               <li
                 key={path}
-                data-default={chosen}
+                data-default={is_default}
                 onKeyDown={(event) => {
                   if (confirming && event.key === "Escape") {
                     event.preventDefault();
@@ -1208,14 +1176,14 @@ export function EnginesPage({
                   </>
                 ) : (
                   <>
-                    {chosen ? (
+                    {is_default ? (
                       <span className={defaultEngine}>Default</span>
                     ) : (
                       <button
                         type="button"
                         disabled={busy}
                         aria-describedby={`engine-${index}`}
-                        onClick={() => chooseLocal(path, is_default)}
+                        onClick={() => change({ type: "SetDefault", path })}
                       >
                         Make default
                       </button>
@@ -1301,10 +1269,6 @@ export function EnginesPage({
               key={service}
               service={service}
               on={!removed.includes(service)}
-              preferred={preferred === service}
-              busy={
-                typeof pending === "object" && pending.type === "SetDefault"
-              }
             />
           ))}
         </div>

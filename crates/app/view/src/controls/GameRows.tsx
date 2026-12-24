@@ -127,17 +127,18 @@ export function gameEntries({
 
 /** A column after the number, which every list shows because its cell opens the game. */
 export type GameColumn = Exclude<keyof GameRow, "number">;
-export const basicColumns: readonly GameColumn[] = [
+export const basicColumns = [
   "white",
   "black",
   "result",
   "date",
   "event",
-];
+] as const satisfies readonly GameColumn[];
 
 type Props = {
   rows: GameRow[];
-  renderEvent?: (row: GameRow) => ReactNode;
+  /** Draws the last column, which can hold more than its text. */
+  renderLast?: (row: GameRow, text: string) => ReactNode;
   columns?: readonly GameColumn[];
   /** A last column that the games themselves do not hold. */
   lastColumn?: ((number: number) => string) | undefined;
@@ -266,7 +267,7 @@ export function GameLine({
 export function GameRows({
   rows,
   open,
-  renderEvent,
+  renderLast,
   columns = basicColumns,
   lastColumn,
   inactive,
@@ -367,8 +368,8 @@ export function GameRows({
           </td>
           {columns.map((column) => (
             <td key={column}>
-              {column === "event" && renderEvent
-                ? renderEvent(row)
+              {column === columns.at(-1) && renderLast
+                ? renderLast(row, row[column] ?? "–")
                 : (row[column] ?? "–")}
             </td>
           ))}
