@@ -56,6 +56,7 @@ mod pgn_history;
 mod positions;
 mod query;
 mod reference;
+mod shared_games;
 
 pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
@@ -91,7 +92,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 
 use crc32fast::Hasher;
 use zobrist_core::game::Game;
@@ -177,6 +178,7 @@ struct Indexes {
     pages: OnceLock<Vec<codec::Location>>,
     games: Mutex<Vec<codec::Location>>,
     main_lines: OnceLock<Vec<codec::Location>>,
+    shared_games: Mutex<Option<Arc<shared_games::SharedGames>>>,
 }
 
 /// An open database whose header, part table and part checksums have been verified.
@@ -233,17 +235,12 @@ impl Database {
         let mut parts = [Part::default(); PARTS];
         let mut entries = table.as_slice();
         let mut next = FIRST_PART;
-        file.seek(SeekFrom::Start(next))?;
         for (kind, part) in (1_u32..).zip(&mut parts) {
             let stored_kind = u32::from_le_bytes(read_bytes(&mut entries)?);
             let offset = u64::from_le_bytes(read_bytes(&mut entries)?);
             let length = u64::from_le_bytes(read_bytes(&mut entries)?);
             let checksum = u32::from_le_bytes(read_bytes(&mut entries)?);
             if stored_kind != kind || offset != next || length > table_offset - next {
-                return Err(OpenError::Damaged);
-            }
-            let measured = copy_with_checksum((&mut file).take(length), io::sink())?;
-            if measured != (length, checksum) {
                 return Err(OpenError::Damaged);
             }
             *part = Part {
@@ -256,13 +253,45 @@ impl Database {
         if next != table_offset || !parts[0].length.is_multiple_of(codec::GAME_WIDTH) {
             return Err(OpenError::Damaged);
         }
-        Ok(Self {
+        let database = Self {
             file: Arc::new(file),
             parts,
             indexes: Arc::default(),
             positions: Arc::default(),
             index: None,
-        })
+        };
+        database.verify_parts()?;
+        Ok(database)
+    }
+
+    /// Reads every part on several cores and compares its checksum with the stored one.
+    fn verify_parts(&self) -> Result<(), OpenError> {
+        const PIECE: u64 = 8 * 1024 * 1024;
+        let mut pieces = Vec::new();
+        for (part, stored) in self.parts.iter().enumerate() {
+            pieces.extend((0..stored.length.div_ceil(PIECE)).map(|piece| (part, piece * PIECE)));
+        }
+        let mut measured = [const { None }; PARTS];
+        index_file::in_order(
+            pieces.len(),
+            |job| {
+                let (part, skip) = pieces[job];
+                let source = self.part_reader(part, skip)?.take(PIECE);
+                let (length, checksum) = copy_with_checksum(source, io::sink())?;
+                Ok((part, Hasher::new_with_initial_len(checksum, length), length))
+            },
+            |(part, checksum, length)| {
+                let (joined, total) = measured[part].get_or_insert_with(|| (Hasher::new(), 0));
+                joined.combine(&checksum);
+                *total += length;
+                Ok(())
+            },
+        )?;
+        let intact = self.parts.iter().zip(measured).all(|(stored, measured)| {
+            let (checksum, length) = measured.unwrap_or_default();
+            (length, checksum.finalize()) == (stored.length, stored.checksum)
+        });
+        intact.then_some(()).ok_or(OpenError::Damaged)
     }
 
     /// The number of games in the segment.
@@ -401,7 +430,8 @@ fn copy_with_checksum(mut source: impl Read, mut target: impl Write) -> io::Resu
     }
 }
 
-struct StagingDirectory(PathBuf, Once);
+/// A folder for unfinished files, with the lock that says its program still runs.
+struct StagingDirectory(PathBuf, Once, Mutex<Option<File>>);
 
 impl StagingDirectory {
     fn beside(target: &Path) -> io::Result<Self> {
@@ -423,15 +453,51 @@ impl StagingDirectory {
             }
             let path = parent.join(temporary);
             match directory.create(&path) {
-                Ok(()) => return Ok(Self(path, Once::new())),
+                Ok(()) => return Ok(Self(path, Once::new(), Mutex::default())),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         }
     }
 
+    /// Tells other programs that this folder is in use until it is removed. Without support for
+    /// locks it stays unmarked, and nobody else removes it.
+    fn claim(&self) {
+        let unlocked = self.0.join("new-lock");
+        // Nobody may see the lock file before it is locked.
+        if let Ok(lock) = File::create_new(&unlocked)
+            && lock.try_lock().is_ok()
+            && fs::rename(unlocked, self.0.join("lock")).is_ok()
+        {
+            *self.2.lock().unwrap_or_else(PoisonError::into_inner) = Some(lock);
+        }
+    }
+
+    /// Removes the folders beside the target whose programs were killed before they finished.
+    fn sweep(target: &Path) {
+        let entries = target.parent().and_then(|parent| fs::read_dir(parent).ok());
+        for entry in entries.into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let numbers = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(".zobrist-")?.split_once('-'));
+            if let Some((process, number)) = numbers
+                && process.parse::<u32>().is_ok()
+                && number.parse::<u64>().is_ok()
+                // Network folders lock only files that are open for writing.
+                && let Ok(lock) = File::options().write(true).open(entry.path().join("lock"))
+                && lock.try_lock().is_ok()
+            {
+                drop(lock);
+                fs::remove_dir_all(entry.path()).ok();
+            }
+        }
+    }
+
     fn remove(&self) {
         self.1.call_once(|| {
+            // Windows removes no folder with an open file in it.
+            drop(self.2.lock().unwrap_or_else(PoisonError::into_inner).take());
             fs::remove_dir_all(&self.0).ok();
         });
     }

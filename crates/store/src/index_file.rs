@@ -54,7 +54,7 @@ use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 #[cfg(not(unix))]
 use std::sync::Mutex;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use crc32fast::Hasher;
@@ -88,7 +88,7 @@ const UNKNOWN_YEAR: u16 = 0x3fff;
 const LIST_COUNTS: usize = 18;
 // Holds the counts of any list and its first group, so that a common position takes one read.
 const LIST_START: usize = 8192;
-const READERS: usize = 8;
+pub(super) const READERS: usize = 8;
 // Replaying this many games takes a few hundredths of a second.
 const ADDED_GAMES: u64 = 10_000;
 
@@ -217,7 +217,7 @@ fn unseal(bytes: &[u8]) -> io::Result<&[u8]> {
 
 /// Runs jobs on several cores and hands over their results in order. Only as many results as
 /// there are threads are in memory at any time.
-fn in_order<T: Send>(
+pub(super) fn in_order<T: Send>(
     jobs: usize,
     work: impl Fn(usize) -> io::Result<T> + Sync,
     mut take: impl FnMut(T) -> io::Result<()>,
@@ -754,19 +754,22 @@ impl Database {
     /// that it lacks. Write a new index if this returns false. Damage found during a later search
     /// makes that search scan the games instead.
     pub fn use_position_index(&mut self, path: &Path) -> io::Result<bool> {
-        let index = File::open(path).and_then(|file| {
-            let index = IndexFile::read(file, self)?;
+        let indexed = File::open(path).and_then(|file| {
+            let index = Arc::new(IndexFile::read(file, self)?);
+            // With its index the copy checks the added games without reading all tag values.
+            let mut indexed = self.clone();
+            indexed.index = Some(Arc::clone(&index));
             if index.games < self.game_count() {
-                let mut decoder = Decoder::for_few_games(self, index.games, index.end)?;
+                let mut decoder = Decoder::for_few_games(&indexed, index.games, index.end)?;
                 for _ in index.games..self.game_count() {
                     decoder.inspect_main_line(|_, _| ())?;
                 }
             }
-            Ok(index)
+            Ok(indexed)
         });
-        match index {
-            Ok(index) => {
-                self.index = Some(index.into());
+        match indexed {
+            Ok(indexed) => {
+                *self = indexed;
                 Ok(true)
             }
             Err(error)
@@ -781,6 +784,12 @@ impl Database {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Whether searches use a position index.
+    #[must_use]
+    pub fn has_position_index(&self) -> bool {
+        self.index.is_some()
     }
 
     fn block_locations(&self) -> io::Result<Vec<Location>> {
@@ -1210,14 +1219,7 @@ impl IndexFile {
         let mut games = Vec::new();
         match self.find(target)? {
             Games::Candidates(candidates) => games = candidates,
-            Games::Common(list) => {
-                for rank in (0..list.count).step_by(SCAN) {
-                    self.visit_listed(&list, rank, SCAN, |game| {
-                        games.push(game.number);
-                        Ok(())
-                    })?;
-                }
-            }
+            Games::Common(list) => self.visit_all(&list, |game| games.push(game.number))?,
         }
         Ok(games)
     }
@@ -1291,24 +1293,27 @@ impl IndexFile {
     }
 
     /// The games at these ranks among those that match the years and, if any, the next moves.
+    /// The `hidden` numbers, in ascending order, have no rank.
     pub(super) fn page(
         &self,
         list: &List,
         runs: &[Run],
         selected: Option<&[bool]>,
         years: Option<&RangeInclusive<u16>>,
+        hidden: &[u64],
         wanted: Range<usize>,
     ) -> io::Result<Vec<ListedGame>> {
         let mut page = Vec::with_capacity(wanted.len());
-        if selected.is_none() && years.is_none() {
-            if wanted.start < list.count {
-                self.visit_listed(list, wanted.start, wanted.len(), |game| {
-                    if page.len() < wanted.len() {
-                        page.push(game);
-                    }
-                    Ok(())
-                })?;
-            }
+        if wanted.start >= list.count {
+            return Ok(page);
+        }
+        if selected.is_none() && years.is_none() && hidden.is_empty() {
+            self.visit_listed(list, wanted.start, wanted.len(), |game| {
+                if page.len() < wanted.len() {
+                    page.push(game);
+                }
+                Ok(())
+            })?;
             return Ok(page);
         }
         let years = years
@@ -1317,7 +1322,7 @@ impl IndexFile {
         let mut rank = 0;
         for run in runs {
             let end = rank + run.matching(selected);
-            if end <= wanted.start {
+            if hidden.is_empty() && end <= wanted.start {
                 rank = end;
                 continue;
             }
@@ -1334,6 +1339,9 @@ impl IndexFile {
                     {
                         return Ok(());
                     }
+                    if hidden.binary_search(&(game.number + 1)).is_ok() {
+                        return Ok(());
+                    }
                     if wanted.contains(&rank) {
                         page.push(game);
                     }
@@ -1343,6 +1351,21 @@ impl IndexFile {
             }
         }
         Ok(page)
+    }
+
+    /// Visits every game of a list in ascending order.
+    pub(super) fn visit_all(
+        &self,
+        list: &List,
+        mut visit: impl FnMut(ListedGame),
+    ) -> io::Result<()> {
+        for rank in (0..list.count).step_by(SCAN) {
+            self.visit_listed(list, rank, SCAN, |game| {
+                visit(game);
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     /// Visits about as many games of a list as wanted, from this rank to the end of a group.
@@ -1604,6 +1627,39 @@ mod tests {
         let together = bytes_read() - before;
         assert!(together < 200_000, "{together} bytes read");
         assert!(database.parts[1].length > 300_000);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_that_lacks_added_games_leaves_the_other_tag_values_alone()
+    -> Result<(), Box<dyn Error>> {
+        let name = format!("zobrist-index-added-{}", process::id());
+        let directory = StagingDirectory::beside(&env::temp_dir().join(name))?;
+        let path = directory.0.join("games");
+        let game = |site: String| {
+            let name = "Site".to_owned();
+            GameBuilder::new(vec![Tag { name, value: site }], Chess::new()).finish(Outcome::Unknown)
+        };
+        let mut writer = DatabaseWriter::create(&path)?;
+        for number in 0..200 {
+            writer.push(&game(format!("{number:02000}")))?;
+        }
+        writer.finish()?;
+        let index = position_index_path(&path);
+        Database::open(&path)?.write_position_index(&index, &PendingWrite::default())?;
+        crate::append_database_game(&path, &game("Added".to_owned()))?;
+
+        let mut database = Database::open(&path)?;
+        let bytes_read = || database.indexes.bytes_read.load(Ordering::Relaxed);
+        let before = bytes_read();
+        assert!(database.clone().use_position_index(&index)?);
+        let checked = bytes_read() - before;
+        assert!(checked < 50_000, "{checked} bytes read");
+        assert!(database.parts[4].length > 400_000);
+
+        assert!(database.use_position_index(&index)?);
+        let added = database.game(NonZeroU64::new(201).unwrap())?;
+        assert_eq!(added.unwrap().tags()[0].value, "Added");
         Ok(())
     }
 }
