@@ -65,11 +65,9 @@ impl CloudAnswer {
                 for (score, moves) in evaluation.into_lines() {
                     let evaluation = match score {
                         CloudScore::Centipawns(value) => {
-                            AnalysisLine::evaluation(Score::Centipawns(value), Color::White)
+                            Score::Centipawns(value).for_white(Color::White)
                         }
-                        CloudScore::Mate(value) => {
-                            AnalysisLine::evaluation(Score::Mate(value.get()), Color::White)
-                        }
+                        CloudScore::Mate(value) => Score::Mate(value.get()).for_white(Color::White),
                         CloudScore::Tablebase(outcome) => match outcome {
                             TablebaseOutcome::Win => "White wins",
                             TablebaseOutcome::Loss => "Black wins",
