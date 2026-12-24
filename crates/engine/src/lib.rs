@@ -2,9 +2,11 @@
 
 mod exchange;
 mod game_analysis;
+mod move_grades;
 
 pub use exchange::Conversation;
 pub use game_analysis::{AnalysedGame, GameAnalyser, Mistake};
+pub use move_grades::{MoveGrade, grade_moves};
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
@@ -221,9 +223,24 @@ impl Position {
     }
 }
 
-/// Number of principal variations requested for a position, from one to five.
+/// Number of principal variations requested for a position. A player chooses one to five.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LineCount(u8);
+
+impl LineCount {
+    const MOST_SHOWN: Self = Self(5);
+
+    /// One line for each legal move. A position without a move still counts one.
+    #[must_use]
+    pub fn for_every_move(position: &Chess) -> Self {
+        // No chess position has more than 218 legal moves.
+        Self(
+            u8::try_from(position.legal_moves().len())
+                .unwrap_or(u8::MAX)
+                .max(1),
+        )
+    }
+}
 
 impl TryFrom<u8> for LineCount {
     type Error = &'static str;
@@ -261,8 +278,10 @@ pub struct Snapshot {
     pub hash: Option<i32>,
     /// Line count after applying the program's limit.
     pub line_count: LineCount,
-    /// Largest line count available for this engine.
+    /// Largest line count that a player can choose for this engine.
     pub maximum_lines: LineCount,
+    /// Whether the engine ended this search by itself.
+    pub finished: bool,
     /// The scored variations received so far, in rank order.
     pub lines: Vec<Line>,
 }
@@ -499,11 +518,35 @@ impl Engine {
         values: BTreeMap<String, String>,
         share: Option<Share>,
     ) -> io::Result<Self> {
+        let analysis = Analysis::new(path, revision, position, line_count);
+        Self::launch(path, analysis, values, share)
+    }
+
+    /// Start an engine that thinks this long at most about each position and then waits for the
+    /// next one.
+    pub fn start_with_limit(
+        path: &Path,
+        revision: usize,
+        position: Position,
+        line_count: LineCount,
+        values: BTreeMap<String, String>,
+        share: Option<Share>,
+        thinking_time: Duration,
+    ) -> io::Result<Self> {
+        let mut analysis = Analysis::new(path, revision, position, line_count);
+        analysis.thinking_time = Some(thinking_time);
+        Self::launch(path, analysis, values, share)
+    }
+
+    fn launch(
+        path: &Path,
+        analysis: Analysis,
+        values: BTreeMap<String, String>,
+        share: Option<Share>,
+    ) -> io::Result<Self> {
         let mut program = Program::launch(path)?;
         let events = program.events.clone();
-        let analysis = Arc::new(Mutex::new(Analysis::new(
-            path, revision, position, line_count,
-        )));
+        let analysis = Arc::new(Mutex::new(analysis));
         let shared = Arc::clone(&analysis);
         let worker = thread::spawn(move || {
             match run(&shared, &program.receive, &program.write, values, share) {
@@ -628,7 +671,7 @@ impl Options {
             .filter(|option| option.min.is_some_and(|minimum| minimum <= 1))
             .and_then(|option| option.max)
             .unwrap_or(1)
-            .clamp(1, 5);
+            .clamp(1, i32::from(u8::MAX));
         let supports_chess960 = self
             .0
             .get("uci_chess960")
@@ -656,14 +699,6 @@ impl Options {
             {
                 values.insert(option.name.clone(), value);
             }
-        }
-        // Engines keep the chances to themselves unless asked.
-        if let Some(option) = self.0.get("uci_showwdl")
-            && !values
-                .keys()
-                .any(|name| name.eq_ignore_ascii_case(&option.name))
-        {
-            values.insert(option.name.clone(), "true".to_owned());
         }
         values
     }
@@ -874,6 +909,9 @@ impl EngineOption {
         if name == "multipv" {
             return Some("Choose the number of lines in the analysis pane.");
         }
+        if name == "ucishowwdl" {
+            return Some("Choose Show win probability in the menu of the engine tile.");
+        }
         if name == "ponder" {
             return Some("Pondering is disabled during board analysis.");
         }
@@ -883,9 +921,7 @@ impl EngineOption {
         if mentions(&["variant", "chess960", "fischerandom", "fischerrandom"]) {
             return Some("The board determines the game rules.");
         }
-        if name.starts_with("uci")
-            && !matches!(name.as_str(), "ucilimitstrength" | "ucielo" | "ucishowwdl")
-        {
+        if name.starts_with("uci") && !matches!(name.as_str(), "ucilimitstrength" | "ucielo") {
             return Some("The app manages this UCI setting.");
         }
         if mentions(&[
@@ -1052,16 +1088,28 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_the_chances_unless_the_player_turned_them_off() {
-        let mut options = Options::default();
-        options.observe("option name UCI_ShowWDL type check default false");
-        let commands = |values| options.commands(&options.with_share(values, None));
+    fn asks_for_the_chances_and_leaves_an_earlier_setting_out() {
+        let position = Position {
+            command: "position startpos".into(),
+            chess960: false,
+        };
+        let mut analysis = Analysis::new(Path::new("local"), 1, position, LineCount(1));
+        let values = BTreeMap::from([("UCI_ShowWDL".to_owned(), "false".to_owned())]);
+        let mut exchange = Exchange::new(values, None);
+        let option = "option name UCI_ShowWDL type check default false";
         assert_eq!(
-            commands(BTreeMap::new()),
+            exchange.receive(option, &mut analysis),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            exchange.receive("uciok", &mut analysis),
             ["setoption name UCI_ShowWDL value true"]
         );
-        let off = BTreeMap::from([("UCI_ShowWDL".to_owned(), "false".to_owned())]);
-        assert_eq!(commands(off), Vec::<String>::new());
+        let mut exchange = Exchange::new(BTreeMap::new(), None);
+        assert_eq!(
+            exchange.receive("uciok", &mut analysis),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -1188,6 +1236,7 @@ mod tests {
                 hash: None,
                 line_count: LineCount(2),
                 maximum_lines: LineCount(5),
+                finished: false,
                 lines: vec![]
             })
         );

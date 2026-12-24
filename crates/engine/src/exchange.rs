@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 use super::{Chances, Line, LineCount, Options, Position, Score, Share, Snapshot, identification};
 
@@ -20,6 +21,8 @@ pub(super) struct Analysis {
     pub(super) threads: Option<i32>,
     pub(super) hash: Option<i32>,
     pub(super) report: Result<Report, String>,
+    /// How long each search may take. Without a limit it goes on until the next one.
+    pub(super) thinking_time: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -28,6 +31,8 @@ pub(super) struct Report {
     pub(super) nodes: Option<u64>,
     pub(super) nodes_per_second: Option<u64>,
     pub(super) lines: BTreeMap<usize, Line>,
+    /// The program ended the search by itself.
+    pub(super) finished: bool,
 }
 
 impl Analysis {
@@ -55,10 +60,11 @@ impl Analysis {
                 position,
                 line_count,
             }),
-            maximum_lines: LineCount(5),
+            maximum_lines: LineCount(u8::MAX),
             threads: None,
             hash: None,
             report: Ok(Report::default()),
+            thinking_time: None,
         }
     }
 
@@ -100,7 +106,8 @@ impl Analysis {
             threads: self.threads,
             hash: self.hash,
             line_count,
-            maximum_lines: self.maximum_lines,
+            maximum_lines: self.maximum_lines.min(LineCount::MOST_SHOWN),
+            finished: report.finished,
             lines: report.lines.values().cloned().collect(),
         })
     }
@@ -273,7 +280,10 @@ impl Exchange {
             self.phase = Phase::Search(analysis.search_number);
             return Ok(vec![
                 search.position.command.clone(),
-                "go infinite".to_owned(),
+                analysis.thinking_time.map_or_else(
+                    || "go infinite".to_owned(),
+                    |limit| format!("go movetime {}", limit.as_millis()),
+                ),
             ]);
         }
         commands.push("isready".to_owned());
@@ -298,13 +308,25 @@ impl Exchange {
                 let values = self.options.with_share(values, self.share);
                 analysis.threads = self.options.number("threads", &values);
                 analysis.hash = self.options.number("hash", &values);
-                return self.options.commands(&values);
+                let mut commands = self.options.commands(&values);
+                // Engines keep the chances to themselves unless asked.
+                if let Some(option) = self.options.0.get("uci_showwdl") {
+                    commands.push(format!("setoption name {} value true", option.name));
+                }
+                return commands;
             }
             (Phase::Identify, _) => self.options.observe(line),
             (Phase::Ready, Some("readyok")) | (Phase::Stop, Some("bestmove")) => {
                 self.phase = Phase::Start;
             }
-            (Phase::Search(number), Some("bestmove")) => self.phase = Phase::Finished(number),
+            (Phase::Search(number), Some("bestmove")) => {
+                self.phase = Phase::Finished(number);
+                if analysis.search_number == number
+                    && let Ok(report) = &mut analysis.report
+                {
+                    report.finished = true;
+                }
+            }
             (Phase::Search(number), Some("info")) => {
                 if analysis.search_number == number
                     && let Ok(report) = &mut analysis.report

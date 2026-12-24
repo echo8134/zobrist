@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@wdio/globals";
@@ -16,6 +23,21 @@ import {
 import { nativeClick, nativePointer } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { choose, inWindow, tile, tiles } from "./tiles";
+
+/** Rates 1. e4 best and 1. e3 as dubious. */
+const engine = `#!/bin/sh
+echo $$ > "$0.pid"
+while read -r command; do
+  case "$command" in
+    uci) echo 'option name MultiPV type spin default 1 min 1 max 256'; echo uciok ;;
+    isready) echo readyok ;;
+    go*) echo 'info depth 9 multipv 1 score cp 30 pv e2e4'
+      echo 'info depth 9 multipv 2 score cp -50 pv e2e3'
+      echo 'bestmove e2e4' ;;
+    quit) rm "$0.pid"; exit ;;
+  esac
+done
+`;
 
 describe("the board's position in a collection", () => {
   let directory: string;
@@ -199,6 +221,58 @@ describe("the board's position in a collection", () => {
       await expect(await setting(app)).toBeChecked();
       await newBoard(app);
       await shown(app, ...openings);
+    });
+  });
+
+  it("colors the squares of a held piece by the engine and by the repertoire", async () => {
+    const profile = join(
+      directory,
+      "data",
+      "io.github.echo8134.zobrist.nightly",
+    );
+    const program = join(directory, "Tester");
+    writeFileSync(program, engine, { mode: 0o700 });
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(join(profile, "engines.json"), JSON.stringify([program]));
+    await onCollection(async (app) => {
+      const colors = (...expected: string[]) =>
+        app.waitUntil(
+          async () =>
+            String(
+              await app.execute(`
+                return Array.from(document.querySelectorAll("main[data-game] square.live-move"))
+                  .filter(square => square.style.display !== "none")
+                  .map(square => square.cgKey + " " + Array.from(square.classList)
+                    .filter(name => name.startsWith("live-") && name !== "live-move").join(" "))
+                  .sort().join();
+              `),
+            ) === expected.join(),
+          { timeoutMsg: `Expected the colors ${expected.join() || "to go"}` },
+        );
+      const toggle = async () => {
+        await app.$("nav").$("aria/Settings").click();
+        await app
+          .$(
+            '//main//label[normalize-space(text())="Colour the squares of a held piece"]/input',
+          )
+          .click();
+      };
+      await useAs(app, "White repertoire");
+      await toggle();
+      await app.$("header").$("aria/New board").click();
+      await expect(app.$('button[aria-label="Repertoire moves"]')).toExist();
+      await dragThrough(app, ["e2", "e3", "e4"], (square) =>
+        square === "e3"
+          ? colors("e3 live-dubious live-over", "e4 live-best live-repertoire")
+          : colors("e3 live-dubious", "e4 live-best live-repertoire live-over"),
+      );
+      await expectMove(app, "e4");
+      await colors();
+      expect(existsSync(`${program}.pid`)).toBe(true);
+      await toggle();
+      await app.waitUntil(() => !existsSync(`${program}.pid`), {
+        timeoutMsg: "Expected the engine to end with the setting",
+      });
     });
   });
 
