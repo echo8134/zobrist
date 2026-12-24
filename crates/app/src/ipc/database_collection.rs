@@ -15,8 +15,8 @@ pub use exercises::{
     BetterLine, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition, ExerciseQuery,
     ExerciseQuestion,
 };
-pub use game_analysis::{GameAnalysis, GamesToAnalyse};
-pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination};
+pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
+pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use selection::SelectionAction;
 

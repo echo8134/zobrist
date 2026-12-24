@@ -56,6 +56,8 @@ pub enum EngineVariant {
     Cuda12,
     /// CPU build for the current platform.
     Cpu,
+    /// Apple's Metal backend.
+    Metal,
 }
 
 /// The reviewed release and compatible downloads for the current host.
@@ -102,6 +104,15 @@ struct Package {
     digest: &'static str,
     program: &'static str,
     files: &'static [Member],
+    /// The archive that holds the network, when the build itself comes without one.
+    network: Option<NetworkArchive>,
+}
+
+#[derive(Clone, Copy)]
+struct NetworkArchive {
+    file: &'static str,
+    bytes: u32,
+    digest: &'static str,
 }
 
 struct Member {
@@ -145,6 +156,7 @@ const PACKAGES: &[Package] = &[
             bytes: 100_531_200,
             digest: "bb6599ef38b7a4ae79200a601c40e81a854219a49dba78b1110e7eb4620609bf",
         }],
+        network: None,
     },
     Package {
         engine: CatalogEngine::Stockfish,
@@ -161,6 +173,7 @@ const PACKAGES: &[Package] = &[
             bytes: 103_153_472,
             digest: "0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19",
         }],
+        network: None,
     },
     Package {
         engine: CatalogEngine::Stockfish,
@@ -177,6 +190,7 @@ const PACKAGES: &[Package] = &[
             bytes: 105_458_632,
             digest: "8eed61129d1493c5d1f2fd9323f0c54c47ac49319911fbde18c6b9c87e8b13c5",
         }],
+        network: None,
     },
     Package {
         engine: CatalogEngine::Stockfish,
@@ -193,6 +207,7 @@ const PACKAGES: &[Package] = &[
             bytes: 100_303_360,
             digest: "3b5881df3d6f92817cf6664a6a18a473b50d424c71a1247fe4268090db281413",
         }],
+        network: None,
     },
     Package {
         engine: CatalogEngine::Stockfish,
@@ -209,6 +224,7 @@ const PACKAGES: &[Package] = &[
             bytes: 103_046_300,
             digest: "45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0",
         }],
+        network: None,
     },
     Package {
         engine: CatalogEngine::Lc0,
@@ -247,6 +263,7 @@ const PACKAGES: &[Package] = &[
                 digest: "63dc4f158fd76940ec018b42f83d92d8ceec70043b1ac2a8455fb0d67e1feebf",
             },
         ],
+        network: None,
     },
     Package {
         engine: CatalogEngine::Lc0,
@@ -295,6 +312,36 @@ const PACKAGES: &[Package] = &[
                 digest: "63dc4f158fd76940ec018b42f83d92d8ceec70043b1ac2a8455fb0d67e1feebf",
             },
         ],
+        network: None,
+    },
+    // The project's last release with a macOS build. It comes without a network.
+    Package {
+        engine: CatalogEngine::Lc0,
+        version: "0.32.0",
+        variant: EngineVariant::Metal,
+        os: "macos",
+        arch: "universal",
+        file: "lc0-v0.32.0-macos_12.6.1",
+        bytes: 5_042_416,
+        digest: "2d276ad784fc0a9a00dc6e0a71d0340fb8805acf27a1874c769f3d8e7c60c81e",
+        program: "lc0-v0.32.0-macos_12.6.1",
+        files: &[
+            Member {
+                name: "lc0-v0.32.0-macos_12.6.1",
+                bytes: 5_042_416,
+                digest: "2d276ad784fc0a9a00dc6e0a71d0340fb8805acf27a1874c769f3d8e7c60c81e",
+            },
+            Member {
+                name: "791556.pb.gz",
+                bytes: 18_648_209,
+                digest: "b1c7047582a8ad37620849bf328935cb46f2ccbbecb7f2696c30c6b913ed690d",
+            },
+        ],
+        network: Some(NetworkArchive {
+            file: "lc0-v0.32.0-windows-cpu-dnnl.zip",
+            bytes: 24_001_721,
+            digest: "3e0d20b65db3b5e329aac987ee4cf4a7fffe37acb9895a97c95b5d3b6ce659f4",
+        }),
     },
     Package::standalone(
         CatalogEngine::Reckless,
@@ -695,8 +742,13 @@ impl CatalogEngine {
     }
 
     fn version(self) -> &'static str {
+        self.version_on(std::env::consts::OS)
+    }
+
+    fn version_on(self, os: &str) -> &'static str {
         match self {
             Self::Stockfish => "19",
+            Self::Lc0 if os == "macos" => "0.32.0",
             Self::Lc0 => "0.32.1",
             Self::Reckless => "0.9.0",
             Self::PlentyChess | Self::Stormphrax => "8.0.0",
@@ -710,12 +762,9 @@ impl CatalogEngine {
         }
     }
 
-    fn source(self, operation: &str) -> String {
+    fn source(self, operation: &str, version: &str) -> String {
         let (_, repository, prefix) = self.project();
-        format!(
-            "https://github.com/{repository}/releases/{operation}/{prefix}{}",
-            self.version()
-        )
+        format!("https://github.com/{repository}/releases/{operation}/{prefix}{version}")
     }
 
     fn compatible(self) -> impl Iterator<Item = &'static Package> {
@@ -830,12 +879,12 @@ pub(super) fn offers(directory: &Path, entries: &[EngineEntry]) -> Vec<EngineOff
                 name: engine.project().0,
                 version: engine.version(),
                 platform: format!("{os} {arch}"),
-                source: engine.source("tag"),
+                source: engine.source("tag", engine.version()),
                 builds: engine
                     .compatible()
                     .map(|package| EngineBuild {
                         variant: package.variant,
-                        bytes: package.bytes,
+                        bytes: package.download_bytes(),
                     })
                     .collect(),
                 installed,
@@ -922,14 +971,15 @@ fn verified_copy(
         if count == 0 {
             break;
         }
-        total += u32::try_from(count).map_err(io::Error::other)?;
+        let count_bytes = u32::try_from(count).map_err(io::Error::other)?;
+        total += count_bytes;
         if total > bytes {
             return Err(io::Error::other(CORRUPT));
         }
         digest.update(&buffer[..count]);
         output.write_all(&buffer[..count])?;
         if task.is_some() {
-            RECEIVED.store(total, Ordering::Relaxed);
+            RECEIVED.fetch_add(count_bytes, Ordering::Relaxed);
         }
     }
     if total != bytes || hex::encode(digest.finalize()) != expected {
@@ -958,6 +1008,18 @@ impl Member {
     }
 }
 
+fn extract_zip(archive: File, members: &[Member], directory: &Path) -> io::Result<()> {
+    let mut input = zip::ZipArchive::new(archive)?;
+    for member in members {
+        let entry = input.by_name(member.name)?;
+        if !entry.is_file() || entry.is_symlink() || entry.size() != u64::from(member.bytes) {
+            return Err(io::Error::other(CORRUPT));
+        }
+        member.extract(directory, entry)?;
+    }
+    Ok(())
+}
+
 impl Package {
     const fn standalone(
         engine: CatalogEngine,
@@ -977,6 +1039,7 @@ impl Package {
             digest: program.digest,
             program: program.name,
             files: std::slice::from_ref(program),
+            network: None,
         }
     }
 
@@ -993,8 +1056,12 @@ impl Package {
         self.supports(std::env::consts::OS, std::env::consts::ARCH, x86_64_v3())
     }
 
-    fn address(&self) -> String {
-        format!("{}/{}", self.engine.source("download"), self.file)
+    fn address(&self, file: &str) -> String {
+        format!("{}/{file}", self.engine.source("download", self.version))
+    }
+
+    fn download_bytes(&self) -> u32 {
+        self.bytes + self.network.map_or(0, |network| network.bytes)
     }
 
     fn folder(&self) -> String {
@@ -1017,24 +1084,19 @@ impl Package {
         Ok(())
     }
 
-    fn unpack(&self, archive: File, directory: &Path) -> io::Result<()> {
-        if let [program] = self.files
+    fn unpack(&self, archive: File, network: Option<File>, directory: &Path) -> io::Result<()> {
+        if let [program, rest @ ..] = self.files
             && program.name == self.file
         {
             program.extract(directory, archive)?;
+            if let Some(network) = network {
+                extract_zip(network, rest, directory)?;
+            }
         } else if Path::new(self.file)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
         {
-            let mut input = zip::ZipArchive::new(archive)?;
-            for member in self.files {
-                let entry = input.by_name(member.name)?;
-                if !entry.is_file() || entry.is_symlink() || entry.size() != u64::from(member.bytes)
-                {
-                    return Err(io::Error::other(CORRUPT));
-                }
-                member.extract(directory, entry)?;
-            }
+            extract_zip(archive, self.files, directory)?;
         } else {
             let mut input = tar::Archive::new(flate2::read::GzDecoder::new(archive));
             let mut matched = 0;
@@ -1074,6 +1136,16 @@ impl Package {
         let mut archive = tempfile::tempfile()?;
         verified_copy(input, &mut archive, self.bytes, self.digest, Some(task))?;
         archive.rewind()?;
+        let network = self
+            .network
+            .map(|network| {
+                let mut file = tempfile::tempfile()?;
+                let input = request(&self.address(network.file), true)?;
+                verified_copy(input, &mut file, network.bytes, network.digest, Some(task))?;
+                file.rewind()?;
+                io::Result::Ok(file)
+            })
+            .transpose()?;
         let root = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
         if root.canonicalize()? != root {
             return Err(io::Error::other(CORRUPT));
@@ -1081,7 +1153,7 @@ impl Package {
         // After the second close a blocked network reader may still own the anonymous download.
         task.begin_publication()?;
         let stage = tempfile::tempdir_in(root)?;
-        self.unpack(archive, stage.path())?;
+        self.unpack(archive, network, stage.path())?;
         if target.try_exists()? || root.canonicalize()? != root {
             return Err(io::Error::other(
                 "The release folder changed during the download.",
@@ -1113,9 +1185,9 @@ impl Package {
                 ))
             })?;
             task.begin_publication()?;
-            RECEIVED.store(self.bytes, Ordering::Relaxed);
+            RECEIVED.store(self.download_bytes(), Ordering::Relaxed);
         } else {
-            self.publish(&folder, request(&self.address(), true)?, task)?;
+            self.publish(&folder, request(&self.address(self.file), true)?, task)?;
             self.verify(&folder)?;
         }
         let identity = zobrist_engine::test_engine(&path)?;
@@ -1477,6 +1549,7 @@ mod tests {
             files("macos", "x86_64"),
             [
                 "stockfish-macos-universal.tar.gz",
+                "lc0-v0.32.0-macos_12.6.1",
                 "pawnocchio-2.0.1-macos-x86_64"
             ]
         );
@@ -1484,6 +1557,7 @@ mod tests {
             files("macos", "aarch64"),
             [
                 "stockfish-macos-universal.tar.gz",
+                "lc0-v0.32.0-macos_12.6.1",
                 "reckless-macos",
                 "PlentyChess-8.0.0-macos-neon",
                 "pawnocchio-2.0.1-macos-aarch64-apple_m1",
@@ -1590,7 +1664,7 @@ mod tests {
             ] {
                 if !PACKAGES.iter().any(|package| {
                     package.engine == engine
-                        && package.version == engine.version()
+                        && package.version == engine.version_on(os)
                         && package.supports(os, arch, true)
                 }) {
                     gaps.push((engine.project().0, os));
@@ -1600,8 +1674,7 @@ mod tests {
         assert_eq!(
             gaps,
             [
-                // The project publishes no build for these systems.
-                ("Leela Chess Zero", "macos"),
+                // The project publishes no build for this system.
                 ("Leela Chess Zero", "linux"),
                 // The code only supports x86 processors with AVX2.
                 ("Crownd", "macos"),
@@ -1679,7 +1752,10 @@ mod tests {
                 })
             })
             .collect();
-        let addresses: Vec<_> = packages.iter().map(|package| package.address()).collect();
+        let addresses: Vec<_> = packages
+            .iter()
+            .map(|package| package.address(package.file))
+            .collect();
         assert_eq!(
             addresses,
             [
@@ -1853,13 +1929,60 @@ mod tests {
         };
         assert!(
             package
-                .unpack(build_archive(tar::EntryType::Symlink)?, &root)
+                .unpack(build_archive(tar::EntryType::Symlink)?, None, &root)
                 .is_err()
         );
         assert_eq!(root.read_dir()?.count(), 0);
-        package.unpack(build_archive(tar::EntryType::Regular)?, &root)?;
+        package.unpack(build_archive(tar::EntryType::Regular)?, None, &root)?;
         assert_eq!(root.read_dir()?.count(), 1);
         assert_eq!(fs::read(root.join("engine"))?, b"abc");
+        package.verify(&root)
+    }
+
+    #[test]
+    fn leela_for_mac_takes_only_the_network_from_the_windows_archive() -> io::Result<()> {
+        let package = PACKAGES
+            .iter()
+            .find(|package| package.engine == CatalogEngine::Lc0 && package.os == "macos")
+            .unwrap();
+        assert_eq!(
+            package.address(package.file),
+            "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-macos_12.6.1"
+        );
+        assert_eq!(
+            package.address(package.network.as_ref().unwrap().file),
+            "https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0/lc0-v0.32.0-windows-cpu-dnnl.zip"
+        );
+        assert_eq!(package.download_bytes(), 29_044_137);
+
+        let work = tempfile::tempdir()?;
+        let root = work.path().canonicalize()?;
+        let mut archive = zip::ZipWriter::new(tempfile::tempfile()?);
+        for (name, bytes) in [("lc0.exe", b"bad"), ("network.pb.gz", b"abc")] {
+            archive.start_file(name, zip::write::SimpleFileOptions::default())?;
+            archive.write_all(bytes)?;
+        }
+        let network = archive.finish()?;
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let package = Package {
+            file: "lc0-macos",
+            program: "lc0-macos",
+            files: Box::leak(Box::new(["lc0-macos", "network.pb.gz"].map(|name| {
+                Member {
+                    name,
+                    bytes: 3,
+                    digest: abc,
+                }
+            }))),
+            ..*package
+        };
+        let mut program = tempfile::tempfile()?;
+        program.write_all(b"abc")?;
+        program.rewind()?;
+        package.unpack(program, Some(network), &root)?;
+        assert_eq!(root.read_dir()?.count(), 2);
+        assert_eq!(fs::read(root.join("lc0-macos"))?, b"abc");
+        assert_eq!(fs::read(root.join("network.pb.gz"))?, b"abc");
         package.verify(&root)
     }
 
@@ -1882,6 +2005,7 @@ mod tests {
             os: "test",
             arch: "test",
             program: "test",
+            network: None,
             bytes: u32::try_from(bytes.len()).map_err(io::Error::other)?,
             digest: Box::leak(hex::encode(Sha256::digest(&bytes)).into_boxed_str()),
             files: &[Member {

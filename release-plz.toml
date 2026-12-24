@@ -28,10 +28,14 @@ git_release_enable = true
 git_release_name = "v{{ version }}"
 git_release_draft = true
 
-# The server is in no release file, and it is newer than the last tag, where release-plz looks for
-# every package that it releases. The server still takes its version from the workspace.
+# These two are in no release file, and they are newer than the last tag, where release-plz looks for
+# every package that it releases. They still take their version from the workspace.
 [[package]]
 name = "zobrist-server"
+git_only = false
+
+[[package]]
+name = "zobrist-browser"
 git_only = false
 
 [changelog]

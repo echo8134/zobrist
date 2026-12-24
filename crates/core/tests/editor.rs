@@ -1400,3 +1400,23 @@ fn a_mistake_gets_its_symbol_and_the_better_line_in_one_step() -> io::Result<()>
     }
     assert_state(&editor, &[0, 1], marked)
 }
+
+#[test]
+fn several_changes_are_one_undo_step_or_none() -> io::Result<()> {
+    let mut editor = open("1. e4 e5 *")?;
+    let judge = |editor: &mut GameEditor, moves: usize| {
+        (1..=moves).try_for_each(|length| {
+            editor.set_move_symbol_at(&Place(vec![0; length]), Some(MoveSymbol::Good))
+        })
+    };
+    assert_eq!(
+        editor.in_one_step(|editor| judge(editor, 3)),
+        Err(AnnotationError::NoMove)
+    );
+    assert!(!editor.can_undo());
+    editor.in_one_step(|editor| judge(editor, 2)).unwrap();
+    assert_state(&editor, &[], "1. e4 $1 1... e5 $1 *\n")?;
+    assert!(editor.undo());
+    assert!(!editor.can_undo());
+    assert_state(&editor, &[], "1. e4 e5 *\n")
+}

@@ -118,10 +118,6 @@
   font-size: var(--analysis-subtitle-size);
   font-weight: var(--list-head-weight);
 }
-.empty {
-  margin: 12px 0;
-  color: var(--file-line-color);
-}
 .refusal {
   color: var(--refusal-color);
 }

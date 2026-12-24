@@ -5690,6 +5690,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zobrist-browser"
+version = "0.4.0"
+dependencies = [
+ "shakmaty",
+ "wasm-bindgen",
+ "zobrist-core",
+ "zobrist-engine",
+]
+
+[[package]]
 name = "zobrist-cli"
 version = "0.4.0"
 dependencies = [

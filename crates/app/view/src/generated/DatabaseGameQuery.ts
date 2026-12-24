@@ -2,6 +2,7 @@
 import type { AnnotationFilters } from "./AnnotationFilters";
 import type { DatabaseGameColumn } from "./DatabaseGameColumn";
 import type { HeaderFilters } from "./HeaderFilters";
+import type { MaterialFilters } from "./MaterialFilters";
 
 /**
  * A filtered and sorted page of a collection, numbered from one.
@@ -10,4 +11,4 @@ export type DatabaseGameQuery = {
 /**
  * Part of the name on either side.
  */
-player: string | null, event: string | null, extra: HeaderFilters, annotations: AnnotationFilters, sort: DatabaseGameColumn, descending: boolean, page: number, };
+player: string | null, event: string | null, extra: HeaderFilters, annotations: AnnotationFilters, material: MaterialFilters, sort: DatabaseGameColumn, descending: boolean, page: number, };

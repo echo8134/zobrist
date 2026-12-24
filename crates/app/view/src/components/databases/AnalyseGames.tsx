@@ -1,5 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useState } from "react";
+import { paces, timeLeft } from "../../controls/analysisPace";
 import collection from "../../controls/CollectionPage.module.css";
 import type { AnalysedRow } from "../../generated/AnalysedRow";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
@@ -14,23 +15,9 @@ const { pathText, refusal, title } = collection;
 const { choices, detail, part, spinner, strip, position } = styles;
 const { results, resultList, loss, mistakes, opening, roomy } = styles;
 
-const paces = [
-  [200, "Quick", "0.2 seconds"],
-  [1000, "Standard", "1 second"],
-  [5000, "Thorough", "5 seconds"],
-] as const;
-
 const count = (games: number) => (games === 1 ? "1 game" : `${games} games`);
 const fileName = (path: string) =>
   path.replace(/^.*[\\/]/, "").replace(/\.zobrist$/i, "");
-
-export function timeLeft(seconds: number) {
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 1) return "less than a minute left";
-  if (minutes < 60) return `about ${minutes} min left`;
-  const hours = Math.floor(minutes / 60);
-  return `about ${hours} h ${minutes % 60} min left`;
-}
 
 function heading({ games, finished, end }: GameAnalysis) {
   if (!end) return `Analysing ${count(games)}`;

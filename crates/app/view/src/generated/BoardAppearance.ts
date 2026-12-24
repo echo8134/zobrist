@@ -9,4 +9,8 @@ export type BoardAppearance = { pieceSet: PieceSet, boardPalette: BoardPalette, 
 /**
  * Scale of the artwork relative to a square, in percent.
  */
-pieceSize: number, };
+pieceSize: number, 
+/**
+ * Whether each board shows the repertoire moves until the player decides otherwise there.
+ */
+highlightRepertoire: boolean, };

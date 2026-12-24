@@ -15,15 +15,11 @@ import {
   StartFaceTasks,
 } from "../../component";
 import { Menu } from "../../controls/Menu";
+import { searchMeasurements } from "../../controls/searchMeasurements";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import type { EngineOffer } from "../../generated/EngineOffer";
 import type { Response } from "../../generated/Response";
-import {
-  addVariation,
-  EngineAnalysis,
-  followAnalysis,
-  searchMeasurements,
-} from "./EngineAnalysis";
+import { addVariation, EngineAnalysis, followAnalysis } from "./EngineAnalysis";
 import { EnginesPage, EngineTools } from "./EnginesPage";
 import { removeCloud, restoreCloud, useCloudLookup } from "./LichessCloud";
 
@@ -188,6 +184,19 @@ test("the public catalog shows build choices and only one action for each review
   expect(current).toContain("Installed");
   expect(current).not.toContain('aria-label="Install Stockfish"');
   expect(current).toContain("No package for Linux x64");
+  const mac = render([
+    {
+      ...leela,
+      version: "0.32.0",
+      builds: [{ variant: "Metal", bytes: 29044137 }],
+      platform: "macOS ARM64",
+    },
+  ]);
+  expect(mac).toContain("GPU · Metal");
+  expect(mac).toContain("29 MB");
+  expect(mac).toContain("graphics processor of your Mac");
+  expect(mac).not.toContain("Both Windows packages");
+  expect(mac).toContain('aria-label="Install Leela Chess Zero"');
   expect(current).not.toContain('aria-label="Install Leela Chess Zero"');
   const update = render([
     {
