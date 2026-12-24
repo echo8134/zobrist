@@ -92,6 +92,11 @@ export function useHighlightedRepertoire() {
   return use(BoardSettings)?.selection?.highlightRepertoire ?? false;
 }
 
+/** Whether the squares of a held piece show how good its moves are. */
+export function useLiveAnalysis() {
+  return use(BoardSettings)?.selection?.liveAnalysis ?? false;
+}
+
 export function BoardSettingsProvider({ children }: { children: ReactNode }) {
   const loaded = use(initial);
   const [settings, setSettings] = useState(loaded);
@@ -194,6 +199,7 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
   const sizeId = useId();
   const displayLegend = useId();
   const repertoireLegend = useId();
+  const liveLegend = useId();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
 
@@ -356,6 +362,23 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
               </label>
               <p className={note}>
                 Each board has a button to show or hide them there.
+              </p>
+            </fieldset>
+            <fieldset aria-labelledby={liveLegend}>
+              <legend id={liveLegend}>Live analysis</legend>
+              <label className={checkbox}>
+                <input
+                  type="checkbox"
+                  checked={appearance.liveAnalysis}
+                  onChange={({ currentTarget: { checked } }) =>
+                    save({ ...appearance, liveAnalysis: checked })
+                  }
+                />
+                Colour the squares of a held piece
+              </label>
+              <p className={note}>
+                Your default engine rates each move, from dark green for the
+                best to red for a blunder. Moves of your repertoire are violet.
               </p>
             </fieldset>
             <details className={drawingGuide}>

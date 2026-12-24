@@ -18,6 +18,7 @@ use super::Response;
 use super::database_games::Continuation;
 use super::file_collection::{lock_collection, picker_path, publish_collection, read_list};
 use super::tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
+use super::{RunningWrite, tablebase_download};
 
 const FOLDER: &str = "tablebase-folder.json";
 
@@ -28,6 +29,8 @@ pub enum TablebaseFilesAction {
     Inspect,
     /// Show the system folder picker.
     Choose,
+    /// Download the tables for up to 5 pieces and use them.
+    Download,
     /// Stop using the files. They stay where they are.
     Forget,
 }
@@ -43,10 +46,17 @@ pub struct TablebaseFiles {
     max_pieces: usize,
     /// Why some or all of the files are of no use.
     warning: Option<String>,
+    /// The size of the tables that `Download` fetches.
+    download_bytes: u32,
 }
 
 impl TablebaseFilesAction {
-    pub(super) fn answer(self, window: &Window, directory: &Path) -> io::Result<Response> {
+    pub(super) fn answer(
+        self,
+        window: &Window,
+        directory: &Path,
+        write: Option<&RunningWrite>,
+    ) -> io::Result<Response> {
         match self {
             Self::Inspect => {}
             Self::Choose => {
@@ -57,6 +67,18 @@ impl TablebaseFilesAction {
                     dialog = dialog.set_directory(folder);
                 }
                 if let Some(folder) = picker_path(dialog.blocking_pick_folder())? {
+                    choose(directory, &folder)?;
+                }
+            }
+            Self::Download => {
+                let write = write.ok_or(ErrorKind::InvalidInput)?;
+                let folder = directory.join("tablebases");
+                if tablebase_download::download(
+                    &folder,
+                    tablebase_download::offered(),
+                    write.permission(),
+                    |name, consume| zobrist_online::fetch_table(name, |input| consume(input)),
+                )? {
                     choose(directory, &folder)?;
                 }
             }
@@ -101,6 +123,7 @@ fn inspect(directory: &Path) -> TablebaseFiles {
         files: 0,
         max_pieces: 0,
         warning,
+        download_bytes: tablebase_download::bytes(),
     };
     let folder = match chosen(directory) {
         Ok(Some(folder)) => folder,
@@ -112,6 +135,7 @@ fn inspect(directory: &Path) -> TablebaseFiles {
             files: tables.files,
             max_pieces: tables.tablebase.max_pieces(),
             warning: tables.warning(),
+            download_bytes: tablebase_download::bytes(),
             folder: Some(folder),
         },
         Err(_) => empty(
@@ -463,7 +487,8 @@ mod tests {
                 folder: None,
                 files: 0,
                 max_pieces: 0,
-                warning: None
+                warning: None,
+                download_bytes: tablebase_download::bytes(),
             }
         );
         choose(&work, &tables)?;
@@ -473,7 +498,8 @@ mod tests {
                 folder: Some(tables.clone()),
                 files: 4,
                 max_pieces: 3,
-                warning: None
+                warning: None,
+                download_bytes: tablebase_download::bytes(),
             }
         );
         assert_eq!(

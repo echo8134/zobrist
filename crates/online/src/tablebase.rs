@@ -1,4 +1,5 @@
-use std::fmt;
+use std::path::Path;
+use std::{fmt, io};
 
 use serde_json::Value;
 
@@ -215,6 +216,24 @@ fn parse_tablebase(bytes: &[u8]) -> Result<TablebaseResult, TablebaseError> {
             .filter(|distance| outcome.is_decisive() && *distance != TablebaseDistance::Mate(0)),
         moves,
     })
+}
+
+/// Reads one Syzygy file with up to 5 pieces, such as `KQvK.rtbw`, from the mirror that Lichess
+/// offers for downloads. The caller must check the content.
+pub fn fetch_table(
+    name: &str,
+    consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>,
+) -> io::Result<()> {
+    let results = Path::new(name)
+        .extension()
+        .is_some_and(|kind| kind == "rtbw");
+    let folder = if results { "3-4-5-wdl" } else { "3-4-5-dtz" };
+    request(
+        Endpoint::Table(&format!("/tables/standard/{folder}/{name}")),
+        "application/octet-stream",
+        None,
+        |mut response| consume(&mut response),
+    )
 }
 
 #[cfg(test)]
