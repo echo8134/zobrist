@@ -19,7 +19,7 @@ use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_engine::{
-    Engine, Line, LineCount, Position as EnginePosition, Step, ending, play_line,
+    Engine, Line, LineCount, Position as EnginePosition, Snapshot, Step, ending, play_line,
 };
 
 use super::{GamePicture, MoveSquares, Response, SharedGames, engines::program_to_start};
@@ -136,6 +136,24 @@ enum AnalysisState {
     Failed {
         message: String,
     },
+}
+
+impl AnalysisState {
+    fn searching(snapshot: Snapshot, position: &Chess) -> Self {
+        Self::Searching {
+            name: snapshot.name,
+            depth: snapshot.depth,
+            nodes_per_second: snapshot.nodes_per_second,
+            line_count: snapshot.line_count.into(),
+            maximum_lines: snapshot.maximum_lines.into(),
+            lines: snapshot
+                .lines
+                .into_iter()
+                .filter_map(|line| AnalysisLine::at(line, position))
+                .collect(),
+            ending: ending(position),
+        }
+    }
 }
 
 /// A complete legal variation with White-relative evaluation and numbered notation.
@@ -348,19 +366,7 @@ impl AnalysisRequest {
                     engine.set_search(revision, command, line_count);
                     match engine.snapshot() {
                         Ok(snapshot) if snapshot.revision != revision => AnalysisState::Stopped,
-                        Ok(snapshot) => AnalysisState::Searching {
-                            name: snapshot.name,
-                            depth: snapshot.depth,
-                            nodes_per_second: snapshot.nodes_per_second,
-                            line_count: snapshot.line_count.into(),
-                            maximum_lines: snapshot.maximum_lines.into(),
-                            lines: snapshot
-                                .lines
-                                .into_iter()
-                                .filter_map(|line| AnalysisLine::at(line, &position))
-                                .collect(),
-                            ending: ending(&position),
-                        },
+                        Ok(snapshot) => AnalysisState::searching(snapshot, &position),
                         Err(message) => {
                             analysis.run = Some(Err(message.clone()));
                             AnalysisState::Failed { message }
