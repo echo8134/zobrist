@@ -47,7 +47,7 @@
 }
 .table table {
   margin-top: 0;
-  min-width: 31rem;
+  min-width: calc(31rem + var(--column-change));
   user-select: none;
 }
 .table th {
@@ -75,7 +75,12 @@
 @container games (width < 600px) {
   .table table {
     min-width: 100%;
-    width: calc(23rem + var(--list-date-width) + var(--list-result-width));
+    width: calc(
+      23rem +
+      var(--column-change) +
+      var(--list-date-width) +
+      var(--list-result-width)
+    );
   }
 }
 .saved,

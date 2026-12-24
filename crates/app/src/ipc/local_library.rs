@@ -161,10 +161,16 @@ fn library_root(directory: &Path, documents: Option<&Path>) -> Option<LibraryRoo
     })
 }
 
+/// The folder for databases in an existing library.
+fn databases_folder(library: PathBuf) -> PathBuf {
+    // A library that cannot hold the folder must not prevent Save As to a different location.
+    ensure_folder(library.join("Databases")).unwrap_or(library)
+}
+
 /// Where the save dialog for a converted PGN opens.
 pub(super) fn conversion_folder(window: &Window, directory: &Path) -> io::Result<Option<PathBuf>> {
     match library_root(directory, documents(directory).as_deref()) {
-        Some(LibraryRoot::Ready(folder)) => Ok(Some(folder)),
+        Some(LibraryRoot::Ready(folder)) => Ok(Some(databases_folder(folder))),
         // The system dialog cannot open in a missing folder, so the player decides beforehand.
         Some(LibraryRoot::Missing(folder)) => {
             let create = window
@@ -178,7 +184,7 @@ pub(super) fn conversion_folder(window: &Window, directory: &Path) -> io::Result
                 ))
                 .blocking_show();
             if create {
-                ensure_folder(folder).map(Some)
+                ensure_folder(folder).map(databases_folder).map(Some)
             } else {
                 Ok(folder.parent().map(Path::to_owned))
             }
@@ -542,8 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn a_conversion_starts_in_the_library_itself_and_looking_there_creates_nothing()
-    -> io::Result<()> {
+    fn finding_the_library_creates_nothing_in_it() -> io::Result<()> {
         let root = fixture("conversion")?;
         let directory = root.join(NIGHTLY);
         let documents = root.join("Dokumente");
@@ -572,6 +577,22 @@ mod tests {
         fs::remove_dir(&custom)?;
         assert_eq!(library_root(&directory, Some(&documents)), None);
         assert!(!custom.try_exists()?);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_conversion_starts_in_databases_or_in_a_library_that_cannot_hold_it() -> io::Result<()> {
+        let root = fixture("conversion-databases")?;
+        let library = root.join("My games");
+        fs::create_dir(&library)?;
+        let databases = library.join("Databases");
+        assert_eq!(databases_folder(library.clone()), databases);
+        assert!(databases.is_dir());
+        assert_eq!(databases_folder(library.clone()), databases);
+        fs::remove_dir(&databases)?;
+        fs::write(&databases, b"a file")?;
+        assert_eq!(databases_folder(library.clone()), library);
+        assert_eq!(fs::read(&databases)?, b"a file");
         fs::remove_dir_all(root)
     }
 

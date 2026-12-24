@@ -1,15 +1,13 @@
 //! Native databases that the player has registered on this device.
 
 mod chess_base;
-mod index_files;
 pub(super) mod library;
 mod open_files;
 mod selection;
+mod upgrades;
 
-pub(super) use index_files::{
-    request as request_index, resume as resume_position_index, stop as stop_position_index,
-};
 pub(super) use open_files::with_position_source;
+pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
 pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
 pub use selection::SelectionAction;

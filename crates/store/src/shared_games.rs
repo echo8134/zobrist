@@ -11,8 +11,8 @@ use std::sync::{Arc, PoisonError, Weak};
 
 use shakmaty::{Chess, EnPassantMode, Position};
 
-use crate::codec::{self, Decoder, Dictionary, Location, PositionRecord};
-use crate::index_file::{Games, IndexFile};
+use crate::codec::{self, Dictionary, PositionRecord};
+use crate::index_file::{Covered, Games, IndexPiece};
 use crate::query::notation;
 use crate::{Database, Indexes, OpenError, PgnGameRow, pgn_year};
 
@@ -162,8 +162,7 @@ impl Database {
         hash: impl Fn(&PgnGameRow) -> Option<u64> + Sync,
     ) -> Result<Vec<(u64, u64)>, OpenError> {
         let mut found = Vec::new();
-        let mut listed = 0;
-        let mut start = Location::default();
+        let mut covered = Covered::default();
         if let Some(index) = &self.index {
             let select = |rows: &mut Vec<_>, row: &PgnGameRow| {
                 rows.extend(hash(row).map(|hash| (row.number, hash)));
@@ -172,18 +171,15 @@ impl Database {
             let take = |mut rows| indexed.append(&mut rows);
             if index.select_rows(select, take).is_ok() {
                 found = indexed;
-                listed = index.games;
-                start = index.end;
+                covered = index.covered;
             }
         }
-        if listed < self.game_count() {
-            let mut decoder = Decoder::for_few_games(self, listed, start)?;
-            for number in listed + 1.. {
-                let Some(row) = decoder.next_row(number)? else {
-                    break;
-                };
-                found.extend(hash(&row).map(|hash| (number, hash)));
-            }
+        let mut decoder = self.decoder_after(covered)?;
+        for number in covered.games + 1.. {
+            let Some(row) = decoder.next_row(number)? else {
+                break;
+            };
+            found.extend(hash(&row).map(|hash| (number, hash)));
         }
         Ok(found)
     }
@@ -219,26 +215,26 @@ impl Database {
         target: &Chess,
         san: Option<&str>,
     ) -> Result<Vec<u64>, OpenError> {
-        if let Some(index) = &self.index {
-            let listed = numbers.partition_point(|number| *number <= index.games);
-            let (listed, added) = numbers.split_at(listed);
-            if let Ok(mut found) = self.listed_with_position(index, listed, target, san) {
-                found.extend(self.replay_for_position(added, target, san)?);
-                return Ok(found);
+        let listed = self.index.as_ref().and_then(|index| {
+            let mut found = Vec::new();
+            for piece in &index.pieces {
+                let numbers = piece.covers(numbers);
+                found.extend(
+                    self.listed_with_position(piece, numbers, target, san)
+                        .ok()?,
+                );
             }
-        }
-        let mut asked = numbers.iter().copied().peekable();
-        let mut possible = Vec::new();
-        for candidate in self.position_candidates(target)? {
-            while asked.next_if(|number| *number <= candidate).is_some() {}
-            possible.extend(asked.next_if_eq(&(candidate + 1)));
-        }
-        self.replay_for_position(&possible, target, san)
+            Some((found, index.covered.games))
+        });
+        let (mut found, covered) = listed.unwrap_or_default();
+        let added = &numbers[numbers.partition_point(|number| *number <= covered)..];
+        found.extend(self.replay_for_position(added, target, san)?);
+        Ok(found)
     }
 
     fn listed_with_position(
         &self,
-        index: &IndexFile,
+        index: &IndexPiece,
         numbers: &[u64],
         target: &Chess,
         san: Option<&str>,
