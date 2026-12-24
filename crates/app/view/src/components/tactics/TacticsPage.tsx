@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { ExerciseBoard, LibraryRevision, type PageApp } from "../../component";
+import exercisePage from "../../controls/ExercisePage.module.css";
 import { IconButton } from "../../controls/IconButton";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { Exercise } from "../../generated/Exercise";
@@ -16,8 +17,8 @@ import type { ExerciseMove } from "../../generated/ExerciseMove";
 import { ask, errorText } from "../../ipc";
 import styles from "./TacticsPage.module.css";
 
-const { page, choices, exercise, board, panel, game, lines, actions, pager } =
-  styles;
+const { page, choices, exercise, board, panel, actions } = exercisePage;
+const { game, lines, pager } = styles;
 
 /** The names from Files, or paths where two databases have the same name. */
 export function databaseChoices(
