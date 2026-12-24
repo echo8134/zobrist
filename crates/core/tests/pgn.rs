@@ -51,6 +51,22 @@ fn tag(name: &str, value: &str) -> Tag {
     }
 }
 
+/// Hands out one line after the other, so that a long source need not stand in memory.
+struct Lines<'bytes>(Vec<&'bytes [u8]>);
+
+impl Read for Lines<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        while let Some(line) = self.0.last_mut() {
+            let count = line.read(buffer)?;
+            if count > 0 {
+                return Ok(count);
+            }
+            self.0.pop();
+        }
+        Ok(0)
+    }
+}
+
 struct OneByteAtATime<'bytes>(&'bytes [u8]);
 
 impl Read for OneByteAtATime<'_> {
@@ -413,6 +429,56 @@ fn reports_a_comment_one_byte_longer_than_the_limit_and_keeps_the_moves_before_i
     let (second, problem) = split(&entries[1]).unwrap();
     assert_eq!(problem, None);
     assert_eq!(notation(second), ["d4"]);
+}
+
+#[test]
+fn stops_a_game_at_the_memory_limit_and_reads_the_next_one() {
+    let source = format!(
+        "1. e4 e5 {}*\n\n1. d4 *\n",
+        "Nf3 Nf6 Ng1 Ng8 ".repeat(750_000)
+    );
+    let entries = read(source.as_bytes()).unwrap();
+
+    assert_eq!(entries.len(), 2);
+    let (first, problem) = split(&entries[0]).unwrap();
+    assert_eq!(
+        problem,
+        Some(&Problem {
+            game_number: 1,
+            reason: Reason::GameTooLong
+        })
+    );
+    assert_eq!(
+        problem.map(|problem| problem.reason.to_string()),
+        Some("game is too long to read whole".to_owned())
+    );
+    assert!((1_000_000..3_000_000).contains(&first.counts().main_line_moves));
+    let (second, problem) = split(&entries[1]).unwrap();
+    assert_eq!(problem, None);
+    assert_eq!(notation(second), ["d4"]);
+}
+
+#[test]
+fn stops_the_tags_of_a_game_at_the_memory_limit() {
+    let line = format!("[Note \"{}\"]\n", "a".repeat(60_000));
+    let lines = (0..5_000).map(|_| line.as_bytes());
+    let mut source: Box<dyn Read> = Box::new(&b"[White \"A\"]\n"[..]);
+    source = Box::new(
+        source
+            .chain(Lines(lines.collect()))
+            .chain(&b"\n1. e4 *\n"[..]),
+    );
+    let (entries, result) = read_source(source);
+
+    result.unwrap();
+    assert_eq!(entries.len(), 1);
+    let (game, problem) = split(&entries[0]).unwrap();
+    assert_eq!(
+        problem.map(|problem| &problem.reason),
+        Some(&Reason::GameTooLong)
+    );
+    assert!((4_000..5_000).contains(&game.tags().len()));
+    assert_eq!(notation(game), <[&str; 0]>::default());
 }
 
 #[test]

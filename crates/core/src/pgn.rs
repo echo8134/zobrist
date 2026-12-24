@@ -16,8 +16,8 @@ use shakmaty::fen::Fen;
 use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Outcome, Position};
 
 use crate::game::{
-    AnnotationSymbol, Game, GameBuilder, MAX_VARIATION_DEPTH, MainLine, MoveError, Steps, Tag,
-    VariationError,
+    AnnotationSymbol, Game, GameBuilder, MAX_GAME_SIZE, MAX_VARIATION_DEPTH, MainLine, MoveError,
+    Steps, Tag, VariationError,
 };
 
 /// pgn-reader's default of 255 bytes fails or not depending on where a longer tag line falls in
@@ -327,6 +327,8 @@ pub enum Reason {
     UnclosedComment,
     /// A comment holds more than a mebibyte. It is not kept.
     CommentTooLong,
+    /// The game takes more memory than [`MAX_GAME_SIZE`]. It keeps what came before that.
+    GameTooLong,
 }
 
 /// A move that failed, with its place in the game.
@@ -361,6 +363,7 @@ impl fmt::Display for Reason {
             Reason::UnclosedComment => formatter
                 .write_str("comment is not closed, the rest of the file was read as its text"),
             Reason::CommentTooLong => formatter.write_str("comment is too long to read"),
+            Reason::GameTooLong => formatter.write_str("game is too long to read whole"),
         }
     }
 }
@@ -407,13 +410,14 @@ enum Start {
 }
 
 enum Phase {
-    Tags(Vec<Tag>),
+    /// The tags so far and their size.
+    Tags(Vec<Tag>, usize),
     Moves(Box<GameBuilder>),
 }
 
 impl Default for Phase {
     fn default() -> Phase {
-        Phase::Tags(Vec::new())
+        Phase::Tags(Vec::new(), 0)
     }
 }
 
@@ -440,7 +444,7 @@ impl<F: FnMut(Entry)> Collector<F> {
     fn unfrozen_builder(&mut self) -> Option<&mut GameBuilder> {
         match &mut self.phase {
             Phase::Moves(builder) if self.problem.is_none() => Some(builder),
-            Phase::Moves(_) | Phase::Tags(_) => None,
+            Phase::Moves(_) | Phase::Tags(..) => None,
         }
     }
 
@@ -450,6 +454,16 @@ impl<F: FnMut(Entry)> Collector<F> {
                 game_number: self.games + 1,
                 reason,
             });
+        }
+    }
+
+    /// Freezes a game that takes too much memory with what it holds.
+    fn limit_size(&mut self) {
+        if self
+            .unfrozen_builder()
+            .is_some_and(|builder| builder.size() > MAX_GAME_SIZE)
+        {
+            self.record_first_problem(Reason::GameTooLong);
         }
     }
 
@@ -466,7 +480,7 @@ impl<F: FnMut(Entry)> Collector<F> {
     /// move text. After a skipped tag line the next `read_game` continues the same game.
     fn recover(&mut self, end: u64) {
         match &mut self.phase {
-            Phase::Tags(_) => self.record_first_problem(Reason::UnreadableTagLine),
+            Phase::Tags(..) => self.record_first_problem(Reason::UnreadableTagLine),
             Phase::Moves(_) => {
                 let text = decode_utf8_or_latin1(&self.comment).trim().to_owned();
                 if let Some(builder) = self.unfrozen_builder() {
@@ -503,7 +517,7 @@ impl<F: FnMut(Entry)> Collector<F> {
         };
         let builder = match mem::take(&mut self.phase) {
             Phase::Moves(builder) => *builder,
-            Phase::Tags(tags) => self.start_moves(tags),
+            Phase::Tags(tags, _) => self.start_moves(tags),
         };
         let marker = self.result.take();
         let game = builder.finish(marker.unwrap_or(Outcome::Unknown));
@@ -549,21 +563,26 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
         // pgn-reader skips empty lines between tag lines, so after a game without move text the
         // next game arrives in the same tag section. Every game of a file starts with the same
         // tag, so the name of the first tag coming back marks the next game.
-        if let Phase::Tags(tags) = &self.phase
+        if let Phase::Tags(tags, _) = &self.phase
             && tags.first().is_some_and(|first| first.name == tag.name)
         {
             self.finish(None);
             self.start = Start::Unknown;
         }
-        if let Phase::Tags(tags) = &mut self.phase {
-            tags.push(tag);
+        if let Phase::Tags(tags, size) = &mut self.phase {
+            *size += tag.size();
+            if *size <= MAX_GAME_SIZE {
+                tags.push(tag);
+            } else {
+                self.record_first_problem(Reason::GameTooLong);
+            }
         }
         ControlFlow::Continue(())
     }
 
     fn begin_movetext(&mut self, _tags: ()) -> ControlFlow<()> {
         self.phase = match mem::take(&mut self.phase) {
-            Phase::Tags(tags) => Phase::Moves(Box::new(self.start_moves(tags))),
+            Phase::Tags(tags, _) => Phase::Moves(Box::new(self.start_moves(tags))),
             moves @ Phase::Moves(_) => moves,
         };
         ControlFlow::Continue(())
@@ -586,6 +605,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
                 MoveError::AmbiguousMove => Reason::AmbiguousMove(move_text),
             });
         }
+        self.limit_size();
         ControlFlow::Continue(())
     }
 
@@ -596,6 +616,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
         {
             self.record_first_problem(Reason::AnnotationWithoutMove(symbol));
         }
+        self.limit_size();
         ControlFlow::Continue(())
     }
 
@@ -611,6 +632,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
         if let Some(builder) = self.unfrozen_builder() {
             builder.movetext_comment(text);
         }
+        self.limit_size();
         ControlFlow::Continue(())
     }
 

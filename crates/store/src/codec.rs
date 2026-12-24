@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::mem;
 use std::ops::RangeInclusive;
 
 use shakmaty::fen::Fen;
@@ -9,11 +10,17 @@ use shakmaty::{
     CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, PositionError,
     Role, Setup, Square,
 };
-use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
+use zobrist_core::game::{
+    AnnotationSymbol, Game, GameBuilder, Line, MAX_GAME_SIZE, MainLine, Move, Tag,
+};
 
 use crate::{Database, PartReader, PgnGameRow, pgn_year, read_bytes};
 
 pub(super) const GAME_WIDTH: u64 = 18;
+
+/// Room beyond the limit of the PGN reader. It keeps the part that reached the limit, and a player
+/// can add to such a game before it is stored.
+const MAX_STORED_GAME_SIZE: usize = 2 * MAX_GAME_SIZE;
 
 const END_GAME: u8 = 0;
 const MAIN_MOVE: u8 = 1;
@@ -460,6 +467,19 @@ impl<'file> Decoder<'file> {
         self.dictionary.value(self.database, index)
     }
 
+    /// Copies a tag into its game and adds it to the size of the game.
+    fn copy_tag(&self, name: &str, index: usize, size: &mut usize) -> io::Result<Tag> {
+        let value = self.value(index)?;
+        *size += mem::size_of::<Tag>() + name.len() + value.len();
+        if *size > MAX_STORED_GAME_SIZE {
+            return Err(damaged());
+        }
+        Ok(Tag {
+            name: name.to_owned(),
+            value: value.into_owned(),
+        })
+    }
+
     fn collect_tags(
         &mut self,
         tags: Option<&mut Vec<Tag>>,
@@ -468,13 +488,11 @@ impl<'file> Decoder<'file> {
         let count = u64::from_le_bytes(read_bytes(&mut self.tags)?);
         let mut tags = tags;
         let Some(years) = years else {
+            let mut size = 0;
             for _ in 0..count {
                 let (name, index) = self.read_tag()?;
                 if let Some(output) = &mut tags {
-                    output.push(Tag {
-                        name: name.to_owned(),
-                        value: self.value(index)?.into_owned(),
-                    });
+                    output.push(self.copy_tag(name, index, &mut size)?);
                 }
             }
             return Ok(true);
@@ -496,11 +514,9 @@ impl<'file> Decoder<'file> {
             return Ok(false);
         }
         if let Some(output) = tags {
+            let mut size = 0;
             for &(name, index) in &self.pending_tags {
-                output.push(Tag {
-                    name: name.to_owned(),
-                    value: self.value(index)?.into_owned(),
-                });
+                output.push(self.copy_tag(name, index, &mut size)?);
             }
         }
         Ok(true)
@@ -796,7 +812,10 @@ fn read_annotations(
                 builder.end_variation();
                 depth -= 1;
             }
-            [COMMENT] => builder.movetext_comment(read_string(annotations)?),
+            [COMMENT] => {
+                builder.movetext_comment(read_string(annotations)?);
+                check_size(builder)?;
+            }
             [SYMBOL] => builder
                 .annotate(AnnotationSymbol(read_bytes::<1>(annotations)?[0]))
                 .map_err(|_| damaged())?,
@@ -808,7 +827,15 @@ fn read_annotations(
 fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()> {
     builder
         .play_uci(coordinates(u16::from_le_bytes(read_bytes(input)?))?)
-        .map_err(|_| damaged())
+        .map_err(|_| damaged())?;
+    check_size(builder)
+}
+
+fn check_size(builder: &GameBuilder) -> io::Result<()> {
+    if builder.size() > MAX_STORED_GAME_SIZE {
+        return Err(damaged());
+    }
+    Ok(())
 }
 
 /// Steps over the instructions of one game. Reading the game checks what they mean.
