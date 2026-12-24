@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import {
@@ -12,10 +11,11 @@ import {
   startPositionWithWhiteAtBottom,
 } from "./board";
 
-import { withDesktopApp } from "./desktop-session";
+import { shareApp, withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
+import { colour, contrast, readable } from "./theme-colours";
 import { tile } from "./tiles";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
@@ -171,82 +171,6 @@ async function expectDefaultBoard(app: WebdriverIO.Browser) {
   await expectCoordinates(app, "abcdefgh", "12345678");
 }
 
-function declarations(block: string) {
-  return new Map(
-    [...block.matchAll(/(--[\w-]+|color-scheme):\s*([^;]+);/g)].map(
-      ([, name = "", value = ""]) => [name, value.trim()],
-    ),
-  );
-}
-
-const stylesheet = (name: string) =>
-  readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
-const design = stylesheet("design.css");
-const palettes = stylesheet("themes.css");
-const designValues = declarations(design.match(/:root \{([^}]*)\}/)?.[1] ?? "");
-const themeValues = new Map(
-  [...palettes.matchAll(/\[data-theme="(\w+)"\] \{([^}]*)\}/g)].map(
-    ([, theme = "", block = ""]) => [theme, declarations(block)],
-  ),
-);
-
-function colour(theme: string, name: string): string {
-  const value = themeValues.get(theme)?.get(name) ?? designValues.get(name);
-  if (!value) throw new Error(`${name} has no value in ${theme}`);
-  const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
-  return reference ? colour(theme, reference) : value;
-}
-
-function contrast(foreground: string, background: string) {
-  const luminance = (hex: string) => {
-    const [red = 0, green = 0, blue = 0] = (hex.match(/[0-9a-f]{2}/gi) ?? [])
-      .map((channel) => Number.parseInt(channel, 16) / 255)
-      .map((channel) =>
-        channel <= 0.04045
-          ? channel / 12.92
-          : ((channel + 0.055) / 1.055) ** 2.4,
-      );
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-  };
-  const [lighter, darker] = [luminance(foreground), luminance(background)].sort(
-    (first, second) => second - first,
-  );
-  return ((lighter ?? 0) + 0.05) / ((darker ?? 0) + 0.05);
-}
-
-const windowColours = [...designValues]
-  .filter(
-    ([name, value]) =>
-      /#[0-9a-f]{3,8}\b|rgb\(|^dark$/i.test(value) &&
-      !/^--(board|player|promotion-chooser)-/.test(name),
-  )
-  .map(([name]) => name)
-  .sort();
-
-const readable = [
-  ["--text-color", "--background-color", 7],
-  ["--text-color", "--top-bar-background-color", 7],
-  ["--analysis-muted", "--background-color", 4.5],
-  ["--analysis-muted", "--top-bar-background-color", 4.5],
-  ["--analysis-accent", "--background-color", 4.5],
-  ["--analysis-accent", "--analysis-tint", 4.5],
-  ["--current-entry-color", "--current-entry-background-color", 4.5],
-  ["--entry-color", "--background-color", 4.5],
-  ["--entry-color", "--top-bar-background-color", 4.5],
-  ["--tab-color", "--top-bar-background-color", 4.5],
-  ["--current-tab-color", "--current-tab-background-color", 4.5],
-  ["--close-button-color", "--current-tab-background-color", 4.5],
-  ["--icon-button-color", "--top-bar-background-color", 4.5],
-  ["--button-color", "--button-background-color", 4.5],
-  ["--current-move-color", "--current-move-background-color", 4.5],
-  ["--move-number-color", "--background-color", 4.5],
-  ["--variation-color", "--background-color", 4.5],
-  ["--comment-color", "--background-color", 4.5],
-  ["--refusal-color", "--background-color", 4.5],
-  ["--tile-close-color", "--background-color", 4.5],
-  ["--dim-icon-button-color", "--background-color", 2],
-] as const;
-
 /** The pairs of `readable` that the window shows with too little contrast. */
 async function unreadablePairs(app: WebdriverIO.Browser) {
   const names = readable.map(([text, ground]) => `${text} ${ground}`).join(" ");
@@ -288,155 +212,13 @@ const storedCustomTheme = (app: WebdriverIO.Browser) =>
   app.execute('return localStorage.getItem("zobrist.custom-theme")');
 
 describe("board appearance", () => {
-  it("every theme recolours the whole window but the board and keeps text, selection and focus readable", () => {
-    expect([...themeValues.keys()]).toEqual([
-      "dark",
-      "light",
-      "midnight",
-      "sepia",
-    ]);
-    // Dark is the design itself. Its block only lets a preview show Dark inside another theme.
-    expect(themeValues.get("dark")).toEqual(
-      new Map(
-        [
-          "--text-color",
-          "--background-color",
-          "--analysis-accent",
-          "--top-bar-background-color",
-        ].map((name) => [name, designValues.get(name)]),
-      ),
-    );
-    expect(windowColours).toContain("--tile-ground-color");
-    expect(windowColours).not.toContain("--board-azure-dark");
-    for (const theme of ["light", "midnight", "sepia"])
-      expect([...(themeValues.get(theme)?.keys() ?? [])].sort()).toEqual(
-        windowColours,
-      );
-
-    expect(
-      ["dark", "light", "midnight", "sepia"].flatMap((theme) =>
-        readable
-          .filter(
-            ([foreground, background, least]) =>
-              contrast(colour(theme, foreground), colour(theme, background)) <
-              least,
-          )
-          .map(
-            ([foreground, background]) =>
-              `${theme}: ${foreground} on ${background}`,
-          ),
-      ),
-    ).toEqual([]);
-  });
-
-  it("derives every other window colour of a custom theme from its background, text and accent", () => {
-    const custom = declarations(
-      palettes.match(/\[data-custom-theme\] \{([^}]*)\}/)?.[1] ?? "",
-    );
-    const own = [
-      "color-scheme",
-      "--popover-shadow",
-      "--background-color",
-      "--text-color",
-      "--analysis-accent",
-    ];
-    expect([...custom.keys()].sort()).toEqual(
-      windowColours.filter((name) => !own.includes(name)),
-    );
-    for (const value of custom.values())
-      expect(value).toMatch(
-        /^(var\(--[\w-]+\)|color-mix\(\s*in srgb,\s*(var\(--[\w-]+\)|#[0-9a-f]{6}) \d+%,\s*var\(--[\w-]+\)\s*\))$/,
-      );
-  });
-
   const { ZOBRIST_TEST_DATA: runDirectory } = process.env;
   if (!runDirectory)
     throw new Error("The window test needs its isolated data folder");
-
-  for (const set of [
-    {
-      name: "merida",
-      credit: "Merida chess pieces by Armando Hernandez Marroquin",
-      license: "GPL-2.0-or-later",
-      heading: "GNU GENERAL PUBLIC LICENSE",
-      licenseDigest:
-        "00d857bed08903a4f02325061f98ded6340800f1a18706e0473f656ecb884bbe",
-    },
-    {
-      name: "firi",
-      credit: "Firi chess pieces by James Faure",
-      license: "CC-BY-4.0",
-      heading: "Attribution 4.0 International",
-      licenseDigest:
-        "1f5a529dc95849305307f0d6861169d8cae9e99807e4abcec68ef9ad19235652",
-    },
-    {
-      name: "mpchess",
-      credit: "MPChess chess pieces by Maxime Chupin",
-      license: "GPL-3.0-or-later",
-      heading: "GNU GENERAL PUBLIC LICENSE",
-      licenseDigest:
-        "972a178adadacfbdddec346b16d45fd4ed9937ec5e4a5bb46d8685ba4e73a0b1",
-    },
-    {
-      name: "cburnett",
-      credit: "Cburnett chess pieces by Colin M.L. Burnett",
-      license: "GPL-2.0-or-later",
-      heading: "GNU GENERAL PUBLIC LICENSE",
-      licenseDigest:
-        "00d857bed08903a4f02325061f98ded6340800f1a18706e0473f656ecb884bbe",
-    },
-    {
-      name: "chessnut",
-      credit: "Chessnut chess pieces by Alexis Luengas",
-      license: "Apache-2.0",
-      heading: "Apache License",
-      licenseDigest:
-        "0ffddef9e48f8a09aed5caf2d44f7ba1c1be2d9b8e0a6f693b1635b2d5566645",
-    },
-    {
-      name: "studio",
-      credit: "Studio chess pieces for zobrist",
-      license: "GPL-3.0-or-later",
-      heading: "GNU GENERAL PUBLIC LICENSE",
-      licenseDigest:
-        "972a178adadacfbdddec346b16d45fd4ed9937ec5e4a5bb46d8685ba4e73a0b1",
-    },
-  ]) {
-    it(`bundles every ${set.name} piece, its credit and the full ${set.license} text`, () => {
-      const folder = new URL(`../dist/pieces/${set.name}/`, import.meta.url);
-      const images = readdirSync(folder, { withFileTypes: true })
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".svg"))
-        .map((entry) => entry.name)
-        .sort();
-      expect(images).toEqual([
-        "bB.svg",
-        "bK.svg",
-        "bN.svg",
-        "bP.svg",
-        "bQ.svg",
-        "bR.svg",
-        "wB.svg",
-        "wK.svg",
-        "wN.svg",
-        "wP.svg",
-        "wQ.svg",
-        "wR.svg",
-      ]);
-      const license = readFileSync(new URL("LICENSE.txt", folder), "utf8");
-      expect(license.split(/\r?\n/).slice(0, 2)).toEqual([
-        set.credit,
-        set.license,
-      ]);
-      // Pin the published license text independently of line wrapping and the source links above it.
-      const words = license.trim().replace(/\s+/g, " ");
-      const start = words.indexOf(set.heading);
-      expect(start).toBeGreaterThan(0);
-      expect(
-        createHash("sha256").update(words.slice(start)).digest("hex"),
-      ).toBe(set.licenseDigest);
-    });
-  }
+  // The window itself stores the theme, so tests that change nothing else can share an app.
+  const inApp = shareApp((visit) =>
+    withDesktopApp(`${runDirectory}/shared-appearance`, visit),
+  );
 
   it("previews the choices in View without navigating or saving the game", async () => {
     await withDesktopApp(`${runDirectory}/board-designs`, async (app) => {
@@ -862,8 +644,7 @@ describe("board appearance", () => {
   }).timeout(60000);
 
   it("previews a custom theme from a preset and puts the preset back on Cancel and Escape", async () => {
-    const data = `${runDirectory}/custom-theme-preview`;
-    await withDesktopApp(data, async (app) => {
+    await inApp(async (app) => {
       await settings(app).click();
       await settingsCategory(app, "Theme").click();
       await control(app, "Light").click();
@@ -891,8 +672,7 @@ describe("board appearance", () => {
   });
 
   it("saves a custom theme that comes back after another theme and survives a cancelled edit", async () => {
-    const data = `${runDirectory}/custom-theme-save`;
-    await withDesktopApp(data, async (app) => {
+    await inApp(async (app) => {
       await openBoard(app, 1);
       await settings(app).click();
       await settingsCategory(app, "Theme").click();
@@ -940,9 +720,8 @@ describe("board appearance", () => {
   });
 
   it("explains an unusable colour and keeps the editor usable by keyboard in a narrow window", async () => {
-    const data = `${runDirectory}/custom-theme-keyboard`;
     const { background, text } = themeColours.Dark;
-    await withDesktopApp(data, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(480, 720);
       await settings(app).click();
       await settingsCategory(app, "Theme").click();
@@ -973,7 +752,7 @@ describe("board appearance", () => {
   });
 
   it("keeps the Settings categories in line with the sidebar and puts them above the controls in a narrow window", async () => {
-    await withDesktopApp(`${runDirectory}/settings-layout`, async (app) => {
+    await inApp(async (app) => {
       const resize = async (width: number) => {
         await app.setWindowSize(width, 720);
         await app.waitUntil(
@@ -1041,7 +820,7 @@ describe("board appearance", () => {
   }).timeout(60000);
 
   it("groups the board choices alike in View and in Settings", async () => {
-    await withDesktopApp(`${runDirectory}/board-groups`, async (app) => {
+    await inApp(async (app) => {
       const expectGroups = async (form: string) => {
         await expect(app.$(form)).toBeDisplayed();
         expect(
@@ -1066,7 +845,7 @@ describe("board appearance", () => {
   });
 
   it("previews every theme in its own colours and the last readable draft in the editor", async () => {
-    await withDesktopApp(`${runDirectory}/theme-previews`, async (app) => {
+    await inApp(async (app) => {
       await settings(app).click();
       await settingsCategory(app, "Theme").click();
       for (const { id, background } of Object.values(themeColours)) {

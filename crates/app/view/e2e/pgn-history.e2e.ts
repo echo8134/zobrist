@@ -19,6 +19,7 @@ import { chooseBoardTool } from "./board";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
 import { documentTab } from "./library";
+import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -124,7 +125,7 @@ describe("earlier PGN states", function () {
     work = mkdtempSync(join(tmpdir(), "zobrist-history-"));
   });
   afterEach(() => {
-    rmSync(work, { recursive: true, force: true });
+    removeFolder(work);
   });
 
   it("keeps an annotated file across a restart, restores it and undoes the restore", async () => {

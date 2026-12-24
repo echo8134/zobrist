@@ -1,9 +1,10 @@
-import { rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { browser } from "@wdio/globals";
 import type { TauriCapabilities } from "@wdio/tauri-service";
+import { startOver } from "./e2e/desktop-session";
 import { startGameExports } from "./e2e/game-export";
+import { removeFolder } from "./e2e/remove-folder";
 
 let exportsServer: Server | undefined;
 
@@ -39,53 +40,14 @@ export const config: WebdriverIO.Config = {
     rootHooks: {
       async beforeAll() {
         await browser.switchToWindow("main");
-        // Reload drops dialogs, drafts and documents. Rust restores the open boards.
-        await browser.execute(
-          'localStorage.removeItem("zobrist.nightly.defaultLayout.v1"); document.documentElement.setAttribute("data-reloading", "");',
-        );
-        await browser.refresh();
-        // A restored board has no section tab until the player chooses a page.
-        await browser
-          .$(
-            'html:not([data-reloading]) header [role="tab"][aria-selected="true"]',
-          )
-          .waitForDisplayed();
-        const boards = () => browser.$$("header [data-board-tab]");
-        const discard = () =>
-          browser.$(
-            '//dialog[@aria-labelledby="close-message"]//button[normalize-space(.)="Discard"]',
-          );
-        for (let count = await boards().length; count > 0; count--) {
-          await browser
-            .$('header [data-board-tab] + button[aria-label^="Close "]')
-            .click();
-          await browser.waitUntil(
-            async () =>
-              (await boards().length) < count || (await discard().isExisting()),
-          );
-          if ((await boards().length) === count) await discard().click();
-          await browser.waitUntil(
-            async () => (await boards().length) === count - 1,
-          );
-        }
-        const files = browser.$('header [role="tab"][aria-label="Files"]');
-        await browser.waitUntil(
-          async () =>
-            (await browser.$$('header [role="tab"]').length) === 1 &&
-            (await files.getAttribute("aria-selected")) === "true" &&
-            !(await browser.$('dialog[open], [role="menu"]').isExisting()),
-          {
-            timeoutMsg:
-              "Expected only the Files tab with no open dialog or menu",
-          },
-        );
+        await startOver(browser);
       },
     },
   },
   onComplete: (_exitCode, _config, _capabilities, results) => {
     exportsServer?.close();
-    rmSync(data, { recursive: true, force: true });
-    rmSync(cache, { recursive: true, force: true });
+    removeFolder(data);
+    removeFolder(cache);
     // WebdriverIO treats an empty shard as a successful run.
     if (results.finished === 0) throw new Error("No desktop specs ran");
   },

@@ -8,7 +8,6 @@ import {
   readdirSync,
   readFileSync,
   rmdirSync,
-  rmSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -36,6 +35,7 @@ import {
   expectSelectedCollection,
   filesAction,
 } from "./library";
+import { removeFolder } from "./remove-folder";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const clean = join(root, "crates/cli/tests/fixtures/clean.pgn");
@@ -80,7 +80,7 @@ describe("import a PGN into a local collection", () => {
     mkdirSync(collections);
   });
 
-  afterEach(() => rmSync(directory, { recursive: true, force: true }));
+  afterEach(() => removeFolder(directory));
 
   function onFiles(check: (app: WebdriverIO.Browser) => Promise<void>) {
     return visitPage(directory, "Files", async (app) => {

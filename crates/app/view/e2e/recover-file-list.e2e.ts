@@ -5,7 +5,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +14,7 @@ import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
 import { documentTab } from "./library";
+import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -75,7 +75,7 @@ describe("recovery of the PGN files collection", () => {
     manualMessage = `${unreadable} Restore the list from a backup or move it aside, then reopen Files.`;
   });
   afterEach(() => {
-    rmSync(work, { recursive: true, force: true });
+    removeFolder(work);
   });
 
   it("keeps both chosen entries across restarts and preserves the damaged list on recovery", async () => {

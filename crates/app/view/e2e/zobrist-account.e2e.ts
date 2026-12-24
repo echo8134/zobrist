@@ -1,12 +1,6 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { freePort, visitPage } from "./desktop-session";
 import { nativeKey } from "./native-key";
+import { removeFolder } from "./remove-folder";
 
 const pictures = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -43,7 +38,7 @@ describe("optional Zobrist account", () => {
         expect(existsSync(join(profile, "browser-addresses"))).toBe(false);
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 
@@ -167,7 +162,7 @@ describe("optional Zobrist account", () => {
         { ZOBRIST_TEST_WORKOS_PORT: String(await freePort()) },
       );
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(60_000);
 
@@ -311,7 +306,7 @@ describe("optional Zobrist account", () => {
       );
     } finally {
       provider.close();
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 });

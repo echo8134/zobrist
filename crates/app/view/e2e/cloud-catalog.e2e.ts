@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,8 @@ import { expectMove, play, showBoardTile } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { nativeKey } from "./native-key";
-import { nativeClick } from "./native-pointer";
+import { nativeClick, resizeUnderPointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 import { listed, tile, title } from "./tiles";
 
 const code = "synthetic-preview-code-0123456789abcdef";
@@ -205,7 +206,7 @@ describe("the Cloud panel of a board", () => {
   beforeEach(() => {
     work = mkdtempSync(join(tmpdir(), "zobrist-cloud-"));
   });
-  afterEach(() => rmSync(work, { recursive: true, force: true }));
+  afterEach(() => removeFolder(work));
 
   it("searches the board position only in a chosen collection and keeps the analysis open", async () => {
     const cloud = syntheticCloud();
@@ -459,7 +460,7 @@ describe("the Cloud panel of a board", () => {
         "Search this position in Zobrist Complete",
       );
       for (const width of [640, 1280]) {
-        await app.setWindowSize(width, 800);
+        await resizeUnderPointer(app, width, 800);
         await cloudOptions(app).click();
         await expect(
           cloudMenu(app).$("button=Zobrist Complete"),

@@ -1,0 +1,651 @@
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "@wdio/globals";
+import { expectMove, play } from "./board";
+import { importFixture, shareCollections } from "./collection-games";
+import { visitPage } from "./desktop-session";
+import { expectText } from "./expect-text";
+import { answerNextPicker, importPgn, pick } from "./file-picker";
+import {
+  allCollections,
+  documentTab,
+  expectFilePickerReady,
+  expectSelectedCollection,
+} from "./library";
+import { nativeClick, nativePointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
+import { choose, inWindow, tile, tiles } from "./tiles";
+
+describe("the board's position in a collection", () => {
+  let directory: string;
+  let browse: string;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "zobrist-games-"));
+    browse = join(directory, "Browse.zobrist");
+  });
+  afterEach(() => removeFolder(directory));
+
+  const onCollection = (check: (app: WebdriverIO.Browser) => Promise<void>) =>
+    importFixture(directory, browse, check);
+  const onSharedCollection = shareCollections(false);
+
+  it("lists the assigned repertoire and lights up only the matching destination while dragging", async () => {
+    await onCollection(async (app) => {
+      await allCollections(app);
+      await app.$("aria/Manage Browse.zobrist").click();
+      await app.$('[role="menu"]').$("aria/Use as").click();
+      await app
+        .$('[role="menu"][aria-label="Use as"]')
+        .$("aria/White repertoire")
+        .click();
+      await expect(
+        app.$('section[aria-label="White repertoire"]'),
+      ).toBeDisplayed();
+      await app.$("nav").$("aria/Opening repertoire").click();
+      const page = app.$('main[data-section="Opening repertoire"]');
+      await page
+        .$('section[aria-label="White repertoire"]')
+        .$("aria/Browse.zobrist")
+        .click();
+      await expectSelectedCollection(app, browse);
+      await app.$("header").$("aria/New board").click();
+      const toggle = app.$('button[aria-label="Repertoire hints"]');
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      const hint = () => app.$("[data-repertoire-hint]");
+      await expect(hint()).not.toExist();
+      const points = await app.execute(`
+        const board = document.querySelector("main[data-game] cg-board").getBoundingClientRect();
+        return [2, 3, 4].map(rank => [
+          screenX + Math.floor(board.x + 4.5 * board.width / 8),
+          screenY + Math.floor(board.y + (8.5 - rank) * board.height / 8)
+        ].join(" ")).join(",");
+      `);
+      const [start, other, target] = String(points)
+        .split(",")
+        .map((point) => point.split(" "));
+      if (!start || !other || !target) throw new Error("Missing board squares");
+      nativePointer("move", ...start, "press", "1");
+      try {
+        nativePointer("move", ...target);
+        await expect(hint()).toBeDisplayed();
+        await expect(hint()).toHaveAttribute("data-repertoire-hint", "e4");
+        nativePointer("move", ...other);
+        await expect(hint()).not.toExist();
+        nativePointer("move", ...target);
+        await expect(hint()).toBeDisplayed();
+        await expect(hint()).toHaveAttribute("data-repertoire-hint", "e4");
+      } finally {
+        nativePointer("release", "1");
+      }
+      await expectMove(app, "e4");
+      await expect(hint()).not.toExist();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    });
+  });
+
+  it("follows a variation while the database is open and stops at close, even during the fade", async () => {
+    const source = join(directory, "Lines.pgn");
+    writeFileSync(
+      source,
+      `[Event "Line A"]
+[White "Alice"]
+[Black "Alex"]
+[Result "*"]
+
+1. Nf3 Nf6 2. g3 g6 3. Bg2 *
+
+[Event "Line B"]
+[White "Betty"]
+[Black "Ben"]
+[Result "*"]
+
+1. g3 Nf6 2. Nf3 g6 3. d4 *
+
+[Event "Variation only"]
+[White "Cara"]
+[Black "Carl"]
+[Result "*"]
+
+1. e4 (1. Nf3 Nf6 2. g3 g6 3. c4) e5 *
+`,
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, browse);
+      await expectSelectedCollection(app, browse);
+      await app.$("header").$("aria/New board").click();
+      await app.execute(`
+        const original = window.fetch;
+        const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+        window.lookups = 0;
+        window.fetch = async function(input, options) {
+          const response = original.call(window, input, options);
+          if (String(input) === endpoint && typeof options?.body === "string" &&
+              JSON.parse(options.body).request?.type === "SearchDatabasePosition") {
+            window.lookups++;
+            if (window.hold) {
+              window.hold = false;
+              await new Promise(resolve => { window.release = resolve; });
+            }
+          }
+          return response;
+        };
+      `);
+      const count = () => app.execute("return window.lookups");
+      await play(app, "e2", "e4", "e4");
+      await app.keys("ArrowLeft");
+      await expect(
+        app.$('main:not([hidden]) ol [aria-current="true"]'),
+      ).not.toExist();
+      await play(app, "g1", "f3", "Nf3");
+      await play(app, "g8", "f6", "Nf6");
+      await play(app, "g2", "g3", "g3");
+      await play(app, "g7", "g6", "g6");
+      await expectText(
+        () => app.$('main:not([hidden]) ol ol button[aria-current="true"]'),
+        "g6",
+      );
+      expect(await count()).toBe(0);
+
+      await choose("View", "Add database", app);
+      const pane = () => tile("Database", app);
+      await expect(pane().$("caption")).toHaveText(/2 games with a next move/);
+      await expect(pane().$("aria/Games after Bg2")).toHaveText("1");
+      await expect(pane().$("aria/Games after d4")).toHaveText("1");
+      await expect(
+        pane().$$('table[aria-label="Moves played"] tbody tr'),
+      ).toBeElementsArrayOfSize(2);
+      const previewed = () => pane().$('table[aria-label="Matching games"]');
+      await expect(previewed().$$("tbody tr")).toBeElementsArrayOfSize(2);
+      const handlesArrows = await app.execute(
+        `const select = arguments[0];
+         select.focus();
+         return select.dispatchEvent(new KeyboardEvent("keydown", {
+           key: "ArrowLeft", cancelable: true, bubbles: true
+         }));`,
+        await pane().$("select").getElement(),
+      );
+      expect(handlesArrows).toBe(true);
+      await play(app, "c2", "c4", "c4");
+      await expect(pane().$("p")).toHaveText("No games match this position.");
+      await expect(pane().$("tbody")).not.toExist();
+      await app.keys("ArrowLeft");
+      await expect(pane().$("aria/Games after d4")).toHaveText("1");
+      // Pause any exit animation so a slow runner cannot miss searches during the fade.
+      await app.execute(`
+        window.hold = true;
+        const style = document.createElement("style");
+        style.textContent = "section[inert] { animation-play-state: paused !important }";
+        document.head.append(style);
+      `);
+      await app.keys("ArrowLeft");
+      await expectMove(app, "g3");
+      await app.waitUntil(() => app.execute("return !!window.release"));
+      await expect(previewed()).not.toExist();
+      const before = await count();
+      await pane().moveTo();
+      await pane().$("aria/Close Database").click();
+      await expect(pane()).not.toExist();
+      await app.execute("window.release()");
+      await app.keys("ArrowRight");
+      await expectMove(app, "g6");
+      await app.keys("ArrowLeft");
+      await expectMove(app, "g3");
+      await app.execute(
+        'for (const animation of document.querySelector("section[inert]")?.getAnimations() ?? []) animation.finish()',
+      );
+      await expect(app.$("main:not([hidden]) section[inert]")).not.toExist();
+      await app.keys("ArrowRight");
+      await expectMove(app, "g6");
+      await app.keys("ArrowLeft");
+      await expectMove(app, "g3");
+      expect(await count()).toBe(before);
+      await choose("View", "Add database", app);
+      await expect(pane().$("aria/Games after g6")).toHaveText("2");
+
+      await app.keys("ArrowRight");
+      await pane().$("aria/Games after d4").click();
+      await expect(pane()).toHaveText(/d4 · 1 game/);
+      await expect(pane().$$("tbody tr")).toBeElementsArrayOfSize(1);
+      const match = pane().$('button[aria-label="Select Betty – Ben"]');
+      await expect(match).toBeDisplayed();
+      await expectMove(app, "g6");
+
+      const boards = () => app.$$("header [data-board-tab]");
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await nativeClick(app, match, "double");
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expectText(
+        () => app.$('header [data-board-tab][aria-selected="true"]'),
+        "Betty - Ben",
+      );
+      const current = () =>
+        app.$('main:not([hidden]) ol button[aria-current="true"]');
+      await expectText(() => current(), "g6");
+      await app.keys("ArrowRight");
+      await expectText(() => current(), "d4");
+    });
+  });
+
+  it("inserts the previewed moves of a transposed game as one line and leaves the collection as it was", async () => {
+    const source = join(directory, "Lines.pgn");
+    const study = join(directory, "Study.pgn");
+    writeFileSync(
+      source,
+      `[Event "Line A"]
+[White "Alice"]
+[Black "Alex"]
+[Result "*"]
+
+1. e4 e5 *
+
+[Event "Line B"]
+[White "Betty"]
+[Black "Ben"]
+[Result "*"]
+
+1. g3 Nf6 2. Nf3 g6 3. d4 d5 4. Bg2 Bg7 *
+`,
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, browse);
+      await expectSelectedCollection(app, browse);
+      const original = readFileSync(browse);
+      await app.$("header").$("aria/New board").click();
+      await play(app, "g1", "f3", "Nf3");
+      await play(app, "g8", "f6", "Nf6");
+      await play(app, "g2", "g3", "g3");
+      await play(app, "g7", "g6", "g6");
+      await play(app, "f1", "g2", "Bg2");
+      await app.keys("ArrowLeft");
+      await expectMove(app, "g6");
+      await choose("View", "Add database", app);
+
+      const pane = () => tile("Database", app);
+      const preview = () => pane().$('aside[aria-label="Game preview"]');
+      const step = () => preview().$('button[aria-current="step"]');
+      const shown = (label: string) =>
+        preview().$('nav[aria-label="Main line"]').$(`button=${label}`);
+      const insert = () => preview().$("button=Insert");
+      const notation = () => tile("Notation", app);
+      const tool = (name: string) =>
+        notation().$(`button[aria-label="${name}"]`);
+      const current = () => notation().$('ol button[aria-current="true"]');
+      const mainLine = "ol:not(ol ol) > li > span > button";
+      const sideLine = "ol ol > li > span > button";
+      const moves = (line: string) =>
+        notation()
+          .$$(line)
+          .map((move) => move.getText());
+      const boards = () => app.$$('header [role="tab"][data-board-tab]');
+      async function previewTransposition() {
+        // The tile keeps the Games tab after the board has walked.
+        await pane().$('button[aria-label="Moves"]').click();
+        await pane().$("aria/Games after d4").click();
+        await expect(pane()).toHaveText(/d4 · 1 game/);
+        await pane().$('button[aria-label="Preview Betty – Ben"]').click();
+        await expectText(() => step(), "2... g6");
+      }
+
+      await previewTransposition();
+      await expect(insert()).toBeDisabled();
+      await shown("2. Nf3").click();
+      await expectText(() => step(), "2. Nf3");
+      await expect(insert()).toBeDisabled();
+      await shown("4. Bg2").click();
+      await expectText(() => step(), "4. Bg2");
+      await expect(insert()).toBeEnabled();
+
+      // Deliver the click only after the board has walked away from the searched position.
+      await app.execute(`
+        const original = window.fetch;
+        const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+        window.fetch = function(input, options) {
+          if (String(input) === endpoint && typeof options?.body === "string" &&
+              JSON.parse(options.body).request?.type === "AddDatabaseVariation") {
+            window.fetch = original;
+            return new Promise((resolve, reject) => {
+              window.releaseInsertion = async () => {
+                try {
+                  const response = await original.call(window, input, options);
+                  const answer = await response.clone().json();
+                  resolve(response);
+                  return answer.answer.type;
+                } catch (error) { reject(error); throw error; }
+              };
+            });
+          }
+          return original.call(window, input, options);
+        };`);
+      await insert().click();
+      await app.waitUntil(async () =>
+        Boolean(
+          await app.execute("return window.releaseInsertion !== undefined"),
+        ),
+      );
+      await notation().$("ol").$("button=g3").click();
+      await expectText(() => current(), "g3");
+      expect(await app.execute("return window.releaseInsertion()")).toBe(
+        "Refused",
+      );
+      await expect(notation().$("ol ol")).not.toExist();
+      await notation().$("ol").$("button=g6").click();
+      await expectMove(app, "g6");
+      await expectText(() => current(), "g6");
+
+      await previewTransposition();
+      await shown("4. Bg2").click();
+      await expectText(() => step(), "4. Bg2");
+      await insert().click();
+      await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
+      expect(await moves(sideLine)).toEqual(["d4", "d5", "Bg2"]);
+      expect(await moves(mainLine)).toEqual(["Nf3", "Nf6", "g3", "g6", "Bg2"]);
+      await expectText(() => current(), "g6");
+      await insert().click();
+      await expect(preview().$('[role="status"]')).toHaveText(
+        "Already in notation.",
+      );
+      expect(await moves(sideLine)).toEqual(["d4", "d5", "Bg2"]);
+      expect(readFileSync(browse)).toEqual(original);
+
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await preview().$("button=Open here").click();
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expectText(
+        () =>
+          app.$('header [role="tab"][data-board-tab][aria-selected="true"]'),
+        "Betty - Ben",
+      );
+      await expectText(() => current(), "Bg2");
+      await app
+        .$('header [role="tab"][data-board-tab][aria-selected="false"]')
+        .click();
+      await expectText(() => current(), "g6");
+
+      await tool("Undo").click();
+      await expect(notation().$("ol ol")).not.toExist();
+      expect(await moves(mainLine)).toEqual(["Nf3", "Nf6", "g3", "g6", "Bg2"]);
+      await expectText(() => current(), "g6");
+      await tool("Redo").click();
+      await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
+
+      await tool("Save").click();
+      const dialog = app.$("dialog:modal");
+      await expect(dialog.$("h2")).toHaveText("Save game");
+      await answerNextPicker("PickPgnPath", study, app);
+      await dialog.$("button=New PGN…").click();
+      await expect(dialog.$("aria/Save")).toBeEnabled();
+      await dialog.$("aria/Save").click();
+      await expect(dialog).not.toExist();
+      expect(readFileSync(study, "utf8")).toContain(
+        "1. Nf3 Nf6 2. g3 g6 3. Bg2 (3. d4 d5 4. Bg2) *",
+      );
+
+      await app
+        .$(
+          'header [role="tablist"] > :nth-child(1 of :has(> [data-board-tab])) > [aria-label^="Close "]',
+        )
+        .click();
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await pick("File", study, app);
+      await expect(documentTab(app, study)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await app.$("main:not([hidden]) table tbody tr").click();
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
+      expect(await moves(sideLine)).toEqual(["d4", "d5", "Bg2"]);
+      expect(await moves(mainLine)).toEqual(["Nf3", "Nf6", "g3", "g6", "Bg2"]);
+      expect(readFileSync(browse)).toEqual(original);
+    });
+  }).timeout(60_000);
+
+  it("follows the board and distinguishes final positions, no matches and unreadable collections", async () => {
+    await onSharedCollection(async (app, browse) => {
+      await app.$("header").$("aria/New board").click();
+      await choose("View", "Add database", app);
+      const pane = tile("Database", app).$('section[aria-label="Databases"]');
+      await expect(pane.$("aria/Games after c4")).toBeDisplayed();
+      await play(app, "e2", "e4", "e4");
+      await expect(pane.$("aria/Games after e5")).toBeDisplayed();
+      await expect(
+        pane.$$('table[aria-label="Moves played"] tbody tr'),
+      ).toBeElementsArrayOfSize(1);
+      await play(app, "e7", "e5", "e5");
+      await expect(pane.$("p")).toHaveText("All matching games end here.");
+      await pane.$("button=Games").click();
+      await expect(pane.$("span=Ada - Ben")).toBeDisplayed();
+      await play(app, "g1", "f3", "Nf3");
+      await expect(pane.$("p")).toHaveText("No games match this position.");
+      const moved = join(directory, "Moved.zobrist");
+      renameSync(browse, moved);
+      await app.keys("ArrowLeft");
+      await expect(pane.$('[role="alert"]')).toHaveText(/File unavailable/);
+      renameSync(moved, browse);
+      await pane.$("button=Retry").click();
+      await expect(pane.$("span=Ada - Ben")).toBeDisplayed();
+    });
+  });
+
+  it("opens a matching game from below the moves without another lookup", async () => {
+    await onSharedCollection(async (app, _browse) => {
+      await app.$("header").$("aria/New board").click();
+      await choose("View", "Add database", app);
+      const pane = () => tile("Database", app);
+      const games = () => pane().$('table[aria-label="Matching games"]');
+      await expect(pane().$("aria/Games after c4")).toBeDisplayed();
+      await expect(games().$$("tbody tr")).toBeElementsArrayOfSize(4);
+      await app.execute(`
+        const original = window.fetch;
+        window.lookups = 0;
+        window.fetch = function(input, options) {
+          if (typeof options?.body === "string" &&
+              options.body.includes("SearchDatabasePosition")) window.lookups++;
+          return original.call(window, input, options);
+        };
+      `);
+      const count = () => app.execute("return window.lookups");
+      const boards = () => app.$$("header [data-board-tab]");
+      const opened = () =>
+        app.$('header [data-board-tab][aria-selected="true"]');
+      const current = () =>
+        app.$('main:not([hidden]) ol button[aria-current="true"]');
+      const match = () => games().$('button[aria-label="Select Ada – Ben"]');
+
+      await play(app, "e2", "e4", "e4");
+      await expect(pane().$("aria/Games after e5")).toBeDisplayed();
+      await expect(games()).toHaveText(/Ada[\s\S]*1-0[\s\S]*2024/);
+      expect(await count()).toBe(1);
+      await play(app, "e7", "e5", "e5");
+      await expect(pane().$("p")).toHaveText("All matching games end here.");
+      await expect(match()).toBeDisplayed();
+      expect(await count()).toBe(2);
+
+      await nativeClick(app, match(), "double");
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expectText(() => opened(), "Ada - Ben");
+      await expectText(() => current(), "e5");
+
+      await app.$('header [data-board-tab][aria-selected="false"]').click();
+      await app.keys("ArrowLeft");
+      await expectText(() => current(), "e4");
+      await expect(pane().$("aria/Games after e5")).toBeDisplayed();
+      await nativeClick(app, match(), "double");
+      await expect(boards()).toBeElementsArrayOfSize(3);
+      await expectText(() => opened(), "Ada - Ben");
+      await expectText(() => current(), "e4");
+    });
+  });
+
+  it("keeps a whole game in view below many moves and reaches it by keyboard", async () => {
+    const source = join(directory, "First moves.pgn");
+    const first =
+      "a3 a4 b3 b4 c3 c4 d3 d4 e3 e4 f3 f4 g3 g4 h3 h4 Na3 Nc3 Nf3 Nh3";
+    writeFileSync(
+      source,
+      first
+        .split(" ")
+        .map(
+          (move, index) =>
+            `[White "Ada ${index + 1}"]\n[Black "Ben"]\n[Result "*"]\n\n1. ${move} *\n\n`,
+        )
+        .join(""),
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, browse);
+      await app.$("header").$("aria/New board").click();
+      await choose("View", "Add database", app);
+      const pane = tile("Database", app);
+      await expect(
+        pane.$$('table[aria-label="Moves played"] tbody tr'),
+      ).toBeElementsArrayOfSize(20);
+      const games = pane.$('table[aria-label="Matching games"]');
+      await expect(games.$$("tbody tr")).toBeElementsArrayOfSize(5);
+      await expect(pane.$("span=1–5 of 20 games")).toBeDisplayed();
+      for (const [width, height] of [
+        [1280, 800],
+        [640, 720],
+      ] as const) {
+        await app.setWindowSize(width, height);
+        // Nothing has scrolled yet, so the row must fit inside every box that clips it.
+        await app.waitUntil(
+          async () =>
+            app.execute<boolean, [WebdriverIO.Element]>(
+              `const row = arguments[0].getBoundingClientRect();
+               for (let box = arguments[0].parentElement; box; box = box.parentElement) {
+                 if (getComputedStyle(box).overflowY === "visible") continue;
+                 const edge = box.getBoundingClientRect();
+                 if (row.top < edge.top - 1 || row.bottom > edge.bottom + 1) return false;
+               }
+               return row.height > 0 && row.bottom <= innerHeight + 1;`,
+              await games.$("tbody tr").getElement(),
+            ),
+          { timeoutMsg: `Expected a whole game at ${width} × ${height}` },
+        );
+      }
+      await games.$('button[aria-label="Select Ada 1 – Ben"]').click();
+      await app.keys("ArrowDown");
+      await expectText(() => games.$('tr[aria-selected="true"]'), /Ada 2/);
+      await app.keys("Enter");
+      await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+        2,
+      );
+      await expectText(
+        () => app.$('header [data-board-tab][aria-selected="true"]'),
+        "Ada 2 - Ben",
+      );
+    });
+  });
+
+  it("offers a named database and a separate comparison beside the engine", async () => {
+    await onSharedCollection(async (app, browse) => {
+      await app.$("header").$("aria/New board").click();
+      const tools = app.$(
+        'main:not([hidden]) button[aria-label="Database options"]',
+      );
+      const compare = app.$('main:not([hidden]) button[aria-label="Compare"]');
+      await expect(compare).toHaveText("");
+      await expect(compare.$("svg")).toBeDisplayed();
+      expect(
+        await app.execute(`
+        const row = document.querySelector("main:not([hidden]) output").parentElement;
+        return [...row.querySelectorAll("button")].sort((a,b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x).map(button => button.getAttribute("aria-label"));
+      `),
+      ).toEqual([
+        "Game",
+        "Edit",
+        "View",
+        "Layout",
+        "Start engine analysis",
+        "Engine options",
+        "Compare",
+        "Database options",
+        "Zobrist Cloud",
+        "Cloud options",
+        "Repertoire hints",
+      ]);
+      await tools.click();
+      const menu = app.$('[role="menu"][aria-label="Database options"]');
+      await expect(menu.$("button=Browse")).toBeEnabled();
+      await expect(
+        app.$('section[aria-label="Database comparison"]'),
+      ).not.toExist();
+      await menu.$("button=Browse").click();
+      const reference = app.$('select[aria-label="Reference database"]');
+      await expect(reference).toHaveValue(browse);
+      await tools.click();
+      await menu.$("button=Choose comparison sources…").click();
+      await expect(
+        app.$('fieldset[aria-label="Choose comparison sources"]'),
+      ).toBeDisplayed();
+      await app.keys("Escape");
+      await app
+        .$('main:not([hidden]) button[aria-label="Close comparison"]')
+        .click();
+      await expect(
+        app.$('section[aria-label="Database comparison"]'),
+      ).not.toExist();
+      await expect(reference).toHaveValue(browse);
+      await expect(
+        app.$('section[aria-label="Engine analysis"]'),
+      ).not.toExist();
+    });
+  });
+
+  it("uses the same frequency scale for 100 and 99 games at the minimum tile width", async () => {
+    const source = join(directory, "Close counts.pgn");
+    const games = (move: string) => `[Result "*"]\n\n1. ${move} *\n\n`;
+    writeFileSync(source, games("e4").repeat(100) + games("d4").repeat(99));
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, browse);
+      await app.$("header").$("aria/New board").click();
+      await choose("View", "Add database", app);
+      const database = tile("Database", app);
+      await expect(database.$("caption")).toHaveText(
+        /199 games with a next move/,
+      );
+      const { Board } = await tiles(app);
+      if (!Board) throw new Error("Missing board tile");
+      const y = Board.y + 40;
+      await app
+        .action("pointer")
+        .move({ x: Board.x + Board.width + 3, y })
+        .down()
+        .move({ x: 1200, y, duration: 100 })
+        .up()
+        .perform();
+      await app.waitUntil(async () => {
+        const { Database } = await tiles(app);
+        return Database?.width === 270;
+      });
+      const bars = await inWindow<
+        { count: string; track: number; filled: number }[]
+      >(
+        app,
+        `return Array.from(document.querySelectorAll('table[aria-label="Moves played"] tbody td:nth-child(2)'), cell => {
+          const track = cell.querySelector('span[aria-hidden]');
+          return {
+            count: cell.textContent.trim(),
+            track: track.getBoundingClientRect().width,
+            filled: track.firstElementChild.getBoundingClientRect().width,
+          };
+        })`,
+      );
+      expect(bars.map(({ count }) => count)).toEqual(["100", "99"]);
+      const [larger, smaller] = bars;
+      if (!larger || !smaller) throw new Error("Missing frequency bars");
+      expect(larger.track).toBe(smaller.track);
+      expect(larger.filled).toBeGreaterThan(smaller.filled);
+      expect(smaller.filled).toBeGreaterThan(0);
+    });
+  });
+});
