@@ -28,6 +28,16 @@ const fixture = readFileSync(
 );
 const profileFolder = "io.github.echo8134.zobrist.nightly";
 
+// Files with the same games still differ in the time of the save and the checksums over it.
+function withoutSaveTime(path: string) {
+  const bytes = readFileSync(path);
+  const state = Number(bytes.readBigUInt64LE(12));
+  return bytes
+    .fill(0, 24, 28)
+    .fill(0, state + 8, state + 16)
+    .fill(0, state + 24, state + 28);
+}
+
 const main = (app: WebdriverIO.Browser) => app.$("main:not([hidden])");
 const rows = (app: WebdriverIO.Browser) =>
   main(app).$$('ul[aria-label="My games collections"] li');
@@ -821,7 +831,9 @@ describe("My games", () => {
           "Added 1 game to Lichess KnightSample 3.",
         );
         expect(readFileSync(secondKnight)).toEqual(imported);
-        expect(readFileSync(collection("KnightSample 3"))).toEqual(removed);
+        expect(withoutSaveTime(collection("KnightSample 3"))).toEqual(
+          withoutSaveTime(knight),
+        );
         // A copy in place keeps its file number on Linux.
         writeFileSync(collection("KnightSample 3"), imported);
         await panel(app).$("button=Import games").click();
@@ -829,7 +841,9 @@ describe("My games", () => {
           "Added 1 game to Lichess KnightSample 4.",
         );
         expect(readFileSync(collection("KnightSample 3"))).toEqual(imported);
-        expect(readFileSync(collection("KnightSample 4"))).toEqual(removed);
+        expect(withoutSaveTime(collection("KnightSample 4"))).toEqual(
+          withoutSaveTime(knight),
+        );
       });
     } finally {
       await signInAs("RookExample");

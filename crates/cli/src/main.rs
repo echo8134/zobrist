@@ -5,14 +5,16 @@ use std::io::{self, BufWriter, Seek, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use zobrist_core::game::Game;
 use zobrist_core::pgn::{self, Entry};
+use zobrist_engine::GameAnalyser;
 use zobrist_store::{
-    Database, GameColumn, GameQuery, ImportError, Novelty, OpenError, PendingWrite, PgnGameRow,
-    PgnReport, add_pgn_games, build_reference, import_pgn, position_index_path, problem_line,
-    read_pgn_entries, replace_pgn_game,
+    Database, DatabaseWriter, GameColumn, GameQuery, ImportError, Novelty, OpenError, PendingWrite,
+    PgnGameRow, PgnReport, add_pgn_games, build_reference, import_pgn, problem_line,
+    read_pgn_entries, replace_pgn_game, upgrade_database,
 };
 
 /// A personal chess database.
@@ -138,13 +140,34 @@ enum DatabaseCommand {
         #[arg(required = true)]
         sources: Vec<PathBuf>,
     },
-    /// Write a position index, which lets the server find any position without reading every game.
+    /// Write a database of an earlier Zobrist version again in the current file format.
     ///
-    /// The index goes beside the database, as in `games.zobrist.positions`. It holds no games of
-    /// its own, so it can be deleted and written again at any time.
-    Index {
-        /// The database file to index.
+    /// The new file takes the place of the old one once every game has been read back from it. A
+    /// database that already has the current format stays as it is.
+    Upgrade {
+        /// The database file to upgrade.
         database: PathBuf,
+    },
+    /// Evaluate every position of the games with a local engine and write them to a new database.
+    ///
+    /// Prints one tab-separated line per finished game with its number, White, Black, the number
+    /// of moves, and how many centipawns White and Black lost per move on average. The games of
+    /// the source database do not change.
+    Analyse {
+        /// The database file to read.
+        database: PathBuf,
+        /// The database file to create.
+        destination: PathBuf,
+        /// The UCI engine program.
+        #[arg(long)]
+        engine: PathBuf,
+        /// Thinking time for each position in seconds.
+        #[arg(long, default_value = "1", value_parser = thinking_time)]
+        seconds: Duration,
+        /// The number of a game to analyse, as `list` prints it. Repeat it for several games.
+        /// Without it all games are analysed.
+        #[arg(long = "game")]
+        games: Vec<NonZeroU64>,
     },
     /// Find the first move of each game that no earlier game had played.
     ///
@@ -172,11 +195,21 @@ enum DatabaseCommand {
 
 const MAX_KEPT_PROBLEM_LINES: usize = 10_000;
 
+fn thinking_time(text: &str) -> Result<Duration, String> {
+    text.parse()
+        .ok()
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .filter(|time| time.as_millis() > 0)
+        .ok_or_else(|| "give a number of seconds, such as 0.5".to_owned())
+}
+
 enum Failure {
+    Analyse(PathBuf, io::Error),
     Read(io::Error),
     Create(PathBuf, io::Error),
     Add(PathBuf, io::Error),
     Replace(PathBuf, io::Error),
+    Upgrade(io::Error),
     Reference(PathBuf, OpenError),
     Source(String),
     Diagnostic(io::Error),
@@ -249,7 +282,17 @@ fn main() -> ExitCode {
                     });
                 exit_code(&database, result)
             }
-            DatabaseCommand::Index { database } => exit_code(&database, index(&database)),
+            DatabaseCommand::Analyse {
+                database,
+                destination,
+                engine,
+                seconds,
+                games,
+            } => exit_code(
+                &database,
+                analyse(&database, &destination, &engine, seconds, games),
+            ),
+            DatabaseCommand::Upgrade { database } => exit_code(&database, upgrade(&database)),
             DatabaseCommand::Novelties {
                 database,
                 reference,
@@ -285,6 +328,15 @@ fn exit_code(path: &Path, result: Result<usize, Failure>) -> ExitCode {
             .ok();
             ExitCode::from(2)
         }
+        Err(Failure::Analyse(engine, error)) => {
+            writeln!(
+                io::stderr(),
+                "zobrist: cannot analyse with {}: {error}",
+                engine.display()
+            )
+            .ok();
+            ExitCode::from(2)
+        }
         Err(Failure::Write(error) | Failure::Diagnostic(error)) => cannot_write_output(&error),
         Err(Failure::Add(target, error)) => {
             writeln!(
@@ -300,6 +352,15 @@ fn exit_code(path: &Path, result: Result<usize, Failure>) -> ExitCode {
                 io::stderr(),
                 "zobrist: cannot replace a game of {}: {error}",
                 target.display()
+            )
+            .ok();
+            ExitCode::from(2)
+        }
+        Err(Failure::Upgrade(error)) => {
+            writeln!(
+                io::stderr(),
+                "zobrist: cannot upgrade {}: {error}",
+                path.display()
             )
             .ok();
             ExitCode::from(2)
@@ -598,22 +659,18 @@ fn cannot_read(error: zobrist_store::OpenError) -> Failure {
 
 fn info(path: &Path) -> Result<usize, Failure> {
     let database = Database::open(path).map_err(cannot_read)?;
+    database.verify().map_err(cannot_read)?;
     writeln!(io::stdout().lock(), "games: {}", database.game_count())?;
     Ok(0)
 }
 
-fn index(path: &Path) -> Result<usize, Failure> {
-    let database = Database::open(path).map_err(cannot_read)?;
-    let target = position_index_path(path);
+fn upgrade(path: &Path) -> Result<usize, Failure> {
     let task = PendingWrite::default();
-    let written = database.write_position_index(&target, &task);
+    let upgraded = upgrade_database(path, &task);
     task.finish();
-    written.map_err(|error| Failure::Create(target, error))?;
-    writeln!(
-        io::stdout().lock(),
-        "games indexed: {}",
-        database.game_count()
-    )?;
+    upgraded.map_err(Failure::Upgrade)?;
+    let database = Database::open(path).map_err(cannot_read)?;
+    writeln!(io::stdout().lock(), "games: {}", database.game_count())?;
     Ok(0)
 }
 
@@ -669,12 +726,58 @@ fn novelties(path: &Path, reference: &Path, numbers: &[NonZeroU64]) -> Result<us
 
 fn export(path: &Path) -> Result<usize, Failure> {
     let mut database = Database::open(path).map_err(cannot_read)?;
+    // A damaged database prints no games rather than some of them.
+    database.verify().map_err(cannot_read)?;
     let mut output = PgnOutput::new(io::stdout().lock());
     for game in database.games().map_err(cannot_read)? {
         let game = game.map_err(cannot_read)?;
         output.write(&game).map_err(Failure::Write)?;
     }
     output.output.flush().map_err(Failure::Write)?;
+    Ok(0)
+}
+
+fn analyse(
+    source: &Path,
+    destination: &Path,
+    program: &Path,
+    thinking_time: Duration,
+    mut numbers: Vec<NonZeroU64>,
+) -> Result<usize, Failure> {
+    let mut database = Database::open(source).map_err(cannot_read)?;
+    let last = database.game_count();
+    if numbers.is_empty() {
+        numbers = (1..=last).filter_map(NonZeroU64::new).collect();
+    }
+    let no_game = |number| Failure::Read(io::Error::other(format!("it has no game {number}")));
+    if let Some(number) = numbers.iter().find(|number| number.get() > last) {
+        return Err(no_game(*number));
+    }
+    let cannot_create = |error| Failure::Create(destination.to_owned(), error);
+    // Refuses an existing target now and not after hours of analysis.
+    let mut writer = DatabaseWriter::create(destination).map_err(cannot_create)?;
+    let cannot_analyse = |error| Failure::Analyse(program.to_owned(), error);
+    let mut engine = GameAnalyser::start(program, thinking_time).map_err(cannot_analyse)?;
+    for number in numbers {
+        let game = database
+            .game(number)
+            .map_err(cannot_read)?
+            .ok_or_else(|| no_game(number))?;
+        let analysed = engine.analyse(game).map_err(cannot_analyse)?;
+        writer.push(&analysed.game).map_err(cannot_create)?;
+        let row = PgnGameRow::new(number.get(), &analysed.game);
+        let loss = |loss: Option<u32>| loss.map_or("-".to_owned(), |loss| loss.to_string());
+        writeln!(
+            io::stdout().lock(),
+            "{number}\t{}\t{}\t{}\t{}\t{}",
+            row.white,
+            row.black,
+            analysed.game.counts().main_line_moves,
+            loss(analysed.white_loss),
+            loss(analysed.black_loss),
+        )?;
+    }
+    writer.finish().map_err(cannot_create)?;
     Ok(0)
 }
 

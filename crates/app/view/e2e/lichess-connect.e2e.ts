@@ -277,9 +277,9 @@ describe("connecting a Lichess account", () => {
         await choose.click();
         await expectSelectedCollection(app, destination);
         const main = app.$("main:not([hidden])");
-        await expect(main.$("p=0 problems")).toBeDisplayed();
         await expect(main.$("td=Ada")).toBeDisplayed();
         await expect(main.$("td=Cara")).toBeDisplayed();
+        await expect(main.$("section > [role=status]")).not.toExist();
         await app.$("nav").$("aria/User").click();
         await app.execute(
           'arguments[0].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));',

@@ -3,9 +3,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
-use std::{fs, io};
-
-use zobrist_store::Database;
+use std::{array, fs, io};
 
 struct Directory(PathBuf);
 
@@ -44,45 +42,53 @@ fn export(database: &Path) -> io::Result<Output> {
         .output()
 }
 
+/// The bytes of a new database without the time it was saved and the checksums that cover it.
+fn without_time(database: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = fs::read(database)?;
+    let state = usize::from_le_bytes(array::from_fn(|index| bytes[12 + index]));
+    for covered in [24..28, state + 8..state + 16, state + 24..state + 28] {
+        bytes[covered].fill(0);
+    }
+    Ok(bytes)
+}
+
 #[test]
-fn index_writes_the_position_index_beside_the_database() {
-    let directory = Directory::new("index").unwrap();
+fn upgrade_replaces_an_earlier_format_once_and_keeps_every_game() {
+    let directory = Directory::new("upgrade").unwrap();
     let database = directory.0.join("clean.zobrist");
-    create(Path::new("tests/fixtures/clean.pgn"), &database).unwrap();
-    let index = |database: &Path| {
+    fs::copy("../store/tests/fixtures/version-1.zobrist", &database).unwrap();
+    let earlier = export(&database).unwrap();
+    assert_eq!(earlier.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(earlier.stderr).unwrap(),
+        format!(
+            "zobrist: cannot read {}: database version 1, which `zobrist database upgrade` converts to 2\n",
+            database.display()
+        )
+    );
+    let run = |database: &Path| {
         let mut command = command();
-        command.args(["database", "index"]).arg(database);
+        command.args(["database", "upgrade"]).arg(database);
         command.output().unwrap()
     };
-    let positions = directory.0.join("clean.zobrist.positions");
+    let mut upgraded = Vec::new();
     for _ in 0..2 {
-        let output = index(&database);
+        let output = run(&database);
         assert_eq!(output.status.code(), Some(0));
-        assert_eq!(output.stdout, b"games indexed: 2\n");
+        assert_eq!(output.stdout, b"games: 2\n");
         assert_eq!(output.stderr, b"");
-        assert!(
-            Database::open(&database)
-                .unwrap()
-                .use_position_index(&positions)
-                .unwrap()
-        );
+        upgraded.push(fs::read(&database).unwrap());
     }
-    let mut files: Vec<_> = fs::read_dir(&directory.0)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    files.sort();
-    assert_eq!(files, ["clean.zobrist", "clean.zobrist.positions"]);
+    assert_eq!(upgraded[0], upgraded[1]);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 
-    fs::remove_file(&positions).unwrap();
-    fs::create_dir(&positions).unwrap();
-    fs::write(positions.join("kept"), "").unwrap();
-    let refused = index(&database);
+    let refused = run(Path::new("tests/fixtures/clean.pgn"));
     assert_eq!(refused.status.code(), Some(2));
     assert_eq!(refused.stdout, b"");
-    let message = format!("zobrist: cannot create {}: ", positions.display());
-    assert!(refused.stderr.starts_with(message.as_bytes()));
-    assert!(positions.join("kept").exists());
+    assert_eq!(
+        refused.stderr,
+        b"zobrist: cannot upgrade tests/fixtures/clean.pgn: not a zobrist database\n"
+    );
 }
 
 #[test]
@@ -164,8 +170,11 @@ fn creates_identical_bytes_and_leaves_an_existing_target_intact() {
     let second = directory.0.join("second.zobrist");
     assert_eq!(create(input, &first).unwrap().status.code(), Some(0));
     assert_eq!(create(input, &second).unwrap().status.code(), Some(0));
-    let expected = fs::read(first).unwrap();
-    assert_eq!(fs::read(&second).unwrap(), expected);
+    let expected = fs::read(&second).unwrap();
+    assert_eq!(
+        without_time(&second).unwrap(),
+        without_time(&first).unwrap()
+    );
 
     let refused = create(Path::new("tests/fixtures/damaged.pgn"), &second).unwrap();
     assert_eq!(refused.status.code(), Some(2));
@@ -447,8 +456,8 @@ fn reference_keeps_distinct_games_and_skips_replays_in_source_order() {
     assert!(build("again.zobrist", &[&first, &second]).status.success());
     assert_eq!(build("cup.zobrist", &[&second]).status.code(), Some(2));
     assert_eq!(
-        fs::read(database).unwrap(),
-        fs::read(directory.0.join("again.zobrist")).unwrap()
+        without_time(&database).unwrap(),
+        without_time(&directory.0.join("again.zobrist")).unwrap()
     );
 }
 
@@ -495,6 +504,117 @@ fn reference_refuses_conflicts_or_incomplete_sources_before_publication() {
             "{message}"
         );
         assert!(!database.exists());
+    }
+}
+
+#[cfg(unix)]
+mod analyse {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use zobrist_store::Database;
+
+    use super::*;
+
+    /// White stands half a pawn better in every position, except after 1. e4.
+    const ENGINE: &str = r#"#!/bin/sh
+while read -r command; do
+    case "$command" in
+      uci) echo uciok ;;
+      isready) echo readyok ;;
+      'position startpos') score=50 ;;
+      'position startpos moves e2e4') score=30 ;;
+      position*) set -- ${command#*moves}; score=$((50 - $# % 2 * 100)) ;;
+      'go movetime 20') echo "info depth 5 score cp $score pv e2e4"; echo 'bestmove e2e4' ;;
+      quit) exit ;;
+    esac
+done
+"#;
+
+    fn start(name: &str) -> io::Result<(Directory, PathBuf, PathBuf)> {
+        let directory = Directory::new(name)?;
+        let pgn = directory.0.join("games.pgn");
+        fs::write(
+            &pgn,
+            "[White \"Ada\"]\n[Black \"Ben\"]\n\n1. e4 {Centre.} e5 *\n\n\
+             [White \"Cora\"]\n[Black \"Dan\"]\n\n1. d4 *\n",
+        )?;
+        let database = directory.0.join("games.zobrist");
+        assert!(create(&pgn, &database)?.status.success());
+        let engine = directory.0.join("engine");
+        fs::write(&engine, ENGINE)?;
+        fs::set_permissions(&engine, fs::Permissions::from_mode(0o700))?;
+        Ok((directory, database, engine))
+    }
+
+    fn analyse(database: &Path, engine: &Path, target: &Path, more: &[&str]) -> io::Result<Output> {
+        command()
+            .args(["database", "analyse", "--engine"])
+            .args([engine, database, target])
+            .args(if more.contains(&"--seconds") {
+                &[][..]
+            } else {
+                &["--seconds", "0.02"]
+            })
+            .args(more)
+            .output()
+    }
+
+    #[test]
+    fn writes_the_evaluated_games_to_a_new_database() {
+        let (directory, database, engine) = start("analyse").unwrap();
+        let source = fs::read(&database).unwrap();
+        let target = directory.0.join("analysed.zobrist");
+        let output = analyse(&database, &engine, &target, &[]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "1\tAda\tBen\t2\t80\t80\n2\tCora\tDan\t1\t0\t-\n"
+        );
+        assert_eq!(output.status.code(), Some(0));
+        let text = String::from_utf8(export(&target).unwrap().stdout).unwrap();
+        assert!(text.contains("1. e4 {Centre.} {[%eval -0.30]} 1... e5 {[%eval 0.50]} *"));
+        assert!(text.contains("1. d4 {[%eval 0.50]} *"));
+        assert_eq!(fs::read(&database).unwrap(), source);
+
+        let chosen = directory.0.join("chosen.zobrist");
+        let output = analyse(&database, &engine, &chosen, &["--game", "2"]).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "2\tCora\tDan\t1\t0\t-\n"
+        );
+        assert_eq!(Database::open(&chosen).unwrap().game_count(), 1);
+    }
+
+    #[test]
+    fn refuses_before_it_creates_or_replaces_a_file() {
+        let (directory, database, engine) = start("analyse-refusals").unwrap();
+        let refused = |output: io::Result<Output>, reason: &str| {
+            let output = output.unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+            let message = String::from_utf8(output.stderr).unwrap();
+            assert!(message.contains(reason), "{message}");
+        };
+        let target = directory.0.join("analysed.zobrist");
+        refused(
+            analyse(&database, &engine, &target, &["--game", "3"]),
+            "games.zobrist: it has no game 3",
+        );
+        refused(
+            analyse(&database, Path::new("/bin/true"), &target, &[]),
+            "zobrist: cannot analyse with /bin/true: ",
+        );
+        refused(
+            analyse(&database, &engine, &target, &["--seconds", "0"]),
+            "give a number of seconds, such as 0.5",
+        );
+        assert!(!target.exists());
+        fs::write(&target, "mine").unwrap();
+        refused(
+            analyse(&database, &engine, &target, &[]),
+            "zobrist: cannot create ",
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
     }
 }
 

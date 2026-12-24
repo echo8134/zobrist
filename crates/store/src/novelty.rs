@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 use shakmaty::{Chess, Position};
 use zobrist_core::game::Game;
 
-use crate::codec::{Decoder, Location};
+use crate::index_file::Covered;
 use crate::{Database, OpenError, PgnGameRow, pgn_year};
 
 /// Where a game left the games that were played before it.
@@ -91,7 +91,7 @@ impl Database {
         places: &HashMap<Chess, usize>,
         slots: &mut [Vec<Slot>],
     ) -> Result<(), OpenError> {
-        let mut decoder = Decoder::new(self, 0, Location::default())?;
+        let mut decoder = self.decoder_after(Covered::default())?;
         let mut reached = Vec::<usize>::new();
         for number in 1..=self.game_count() {
             reached.clear();
