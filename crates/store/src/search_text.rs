@@ -18,11 +18,11 @@ impl SearchText {
     /// Whether bytes with some whole names between others can hold a name with the text. The
     /// letters of ASCII among them are lowercase.
     pub(super) fn may_be_in(&self, lowercase: &[u8]) -> bool {
-        // Only names with other letters differ from their plain form in more than case. Counting
-        // all pairs of bytes that start such a letter takes a few instructions for many bytes.
-        let pairs = lowercase.iter().zip(lowercase.iter().skip(1));
-        let others = pairs.filter(|(start, next)| **start >= 0xc2 && **next & 0xc0 == 0x80);
-        holds(lowercase, self.0.as_bytes()) || others.count() > 0
+        // Only names with other letters differ from their plain form in more than case.
+        let next = lowercase.get(1..).unwrap_or_default();
+        let starts_other_letter =
+            |start, next| u8::from(start >= 0xc2) & u8::from(next & 0xc0 == 0x80);
+        holds(lowercase, self.0.as_bytes()) || any_pair(lowercase, next, starts_other_letter)
     }
 
     /// Whether the name holds the text, in either spelling.
@@ -73,20 +73,25 @@ fn plain(text: &str) -> String {
 /// Whether the bytes hold this part. Whole groups are compared at once, since few hold both its
 /// first and its last byte at the right distance.
 fn holds(bytes: &[u8], part: &[u8]) -> bool {
-    const TOGETHER: usize = 64;
-    let [first, .., last] = part else {
+    const TOGETHER: usize = 128;
+    let &[first, .., last] = part else {
         return part.first().is_none_or(|only| bytes.contains(only));
     };
     let ends = bytes.get(part.len() - 1..).unwrap_or_default();
     let groups = bytes.chunks(TOGETHER).zip(ends.chunks(TOGETHER));
     groups.enumerate().any(|(group, (starts, ends))| {
-        let pairs = starts.iter().zip(ends);
-        // Counting all of them takes a few instructions for many bytes.
-        let possible = pairs.filter(|(start, end)| *start == first && *end == last);
+        let fits = |start, end| u8::from(start == first) & u8::from(end == last);
         let start = group * TOGETHER;
-        possible.count() > 0
+        any_pair(starts, ends, fits)
             && (start..start + ends.len()).any(|start| bytes[start..].starts_with(part))
     })
+}
+
+/// Whether a test gives one instead of zero for some pair. Without a branch for each pair the
+/// compiler tests many of them with one instruction.
+fn any_pair(left: &[u8], right: &[u8], test: impl Fn(u8, u8) -> u8) -> bool {
+    let pairs = left.iter().zip(right);
+    pairs.fold(0, |found, (left, right)| found | test(*left, *right)) != 0
 }
 
 #[cfg(test)]

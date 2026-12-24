@@ -191,6 +191,9 @@ pub(super) fn in_order<T: Send>(
     let threads = thread::available_parallelism()
         .map_or(1, usize::from)
         .min(8);
+    if threads == 1 {
+        return (0..jobs).try_for_each(|job| take(work(job)?));
+    }
     let work = &work;
     thread::scope(|scope| {
         let mut running = VecDeque::new();
@@ -1093,22 +1096,27 @@ impl IndexPiece {
             Some(wanted) => Some((wanted, self.years()?)),
             None => None,
         };
-        let admits = |block: usize| {
-            wanted.is_none_or(|(wanted, years)| {
-                let games = &years[block * CARDS..years.len().min((block + 1) * CARDS)];
-                games.iter().any(|packed| wanted.admits(*packed))
-            })
-        };
         let blocks = self.blocks.len() - 1;
+        let admitted: Vec<bool> = match wanted {
+            Some((wanted, years)) => {
+                let blocks = years.chunks(CARDS);
+                let admits = |games: &[u16]| games.iter().any(|packed| wanted.admits(*packed));
+                blocks.map(admits).collect()
+            }
+            None => vec![true; blocks],
+        };
+        // Starting a thread takes time, so runs without a wanted block get none.
+        let runs = (0..blocks).step_by(BLOCKS).filter_map(|first| {
+            let run = first..blocks.min(first + BLOCKS);
+            let mut wanted = run.filter(|block| admitted[*block]);
+            let first = wanted.next()?;
+            Some((first, wanted.next_back().unwrap_or(first)))
+        });
+        let runs: Vec<_> = runs.collect();
         in_order(
-            blocks.div_ceil(BLOCKS),
+            runs.len(),
             |run| {
-                let run = run * BLOCKS..blocks.min((run + 1) * BLOCKS);
-                let mut admitted = run.filter(|block| admits(*block));
-                let Some(first) = admitted.next() else {
-                    return Ok(T::default());
-                };
-                let last = admitted.next_back().unwrap_or(first);
+                let (first, last) = runs[run];
                 let blocks = &self.blocks[first..=last + 1];
                 let length = blocks[blocks.len() - 1].checked_sub(blocks[0]);
                 let length = length.and_then(|length| usize::try_from(length).ok());
@@ -1124,7 +1132,7 @@ impl IndexPiece {
                         .and_then(|length| bytes.split_at_checked(length))
                         .ok_or_else(damaged)?;
                     bytes = rest;
-                    if !admits(block) {
+                    if !admitted[block] {
                         continue;
                     }
                     let block_bytes = unseal(block_bytes)?;
