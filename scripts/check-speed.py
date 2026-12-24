@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finds database operations that a change makes clearly more expensive.
 
-scripts/check-speed.py measure BASE RESULTS [--rounds N]
+scripts/check-speed.py measure BASE RESULTS
     Builds the example `operations` of zobrist-store from the commit BASE and from the working
     tree, measures both on the same generated games and writes RESULTS as JSON.
 scripts/check-speed.py report RESULTS
@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 GAMES = 200_000
-WRITING = {"save one game", "add a batch of games", "import a PGN"}
+WRITING = {"save games one by one", "add a batch of games", "import a PGN"}
 # A cost has to grow by more than this share, and by more than this amount, to count as slower.
 LIMITS = {
     "instructions": (0.05, 1_000_000),
@@ -48,7 +48,8 @@ def build(source, target, program):
     """Builds the example of one version. An older version may not have it."""
     if not (source / "crates/store/examples/operations.rs").exists():
         return False
-    # Cargo reads the toolchain of the version from its folder.
+    # Cargo reads the toolchain of the version from its folder. Each version needs a target folder
+    # of its own, or Cargo takes the build of the one for the other.
     run("cargo", "build", "--release", "--locked", "--package", "zobrist-store",
         "--example", "operations", "--target-dir", target, cwd=source)
     shutil.copy2(target / "release/examples/operations", program)
@@ -102,7 +103,10 @@ def measure_operation(program, prepared, operation):
     }
 
 
-def measure(base, results, rounds):
+def measure(base, results):
+    for tool in ["valgrind", "strace"]:
+        if shutil.which(tool) is None:
+            sys.exit(f"check-speed: {tool} is missing. Install it with the system package manager")
     root = Path(output("git", "rev-parse", "--show-toplevel").strip())
     target = root / "target/speed"
     target.mkdir(parents=True, exist_ok=True)
@@ -112,7 +116,7 @@ def measure(base, results, rounds):
         run("git", "worktree", "add", "--quiet", "--detach", earlier, base, cwd=root)
         try:
             versions = [side for side, source in [("base", earlier), ("head", root)]
-                        if build(source, target, scratch / side)]
+                        if build(source, target / side, scratch / side)]
         finally:
             run("git", "worktree", "remove", "--force", earlier, cwd=root)
 
@@ -130,7 +134,7 @@ def measure(base, results, rounds):
 
         operations = {side: output(scratch / side, "list").splitlines() for side in versions}
         jobs = [(operation, side) for operation in operations["head"] for side in versions
-                if operation in operations[side]] * rounds
+                if operation in operations[side]]
         # The counts do not depend on what else the machine does.
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             measured = pool.map(
@@ -138,7 +142,7 @@ def measure(base, results, rounds):
                     scratch / job[1], scratch / f"{job[1]}-files", job[0]), jobs)
             found = {operation: {} for operation in operations["head"]}
             for (operation, side), costs in zip(jobs, measured):
-                found[operation].setdefault(side, []).append(costs)
+                found[operation][side] = costs
     results.write_text(json.dumps(found))
 
 
@@ -168,12 +172,12 @@ def report(results, description):
     accepted = set(ACCEPTANCE.findall(description.replace("\r", "")))
     rows, slower, notes = [], [], []
     for operation, sides in found.items():
-        head = sides["head"][0]
+        head = sides["head"]
         if "base" not in sides:
             rows.append(f"| {operation} | {amount(head['instructions'])}, new "
                         f"| {amount(head['bytes'])}, new | {head['flushes']}, new |")
             continue
-        base = sides["base"][0]
+        base = sides["base"]
         cells = []
         for cost, (share, least) in LIMITS.items():
             before, after = base[cost], head[cost]
@@ -219,9 +223,7 @@ def report(results, description):
 def main():
     match sys.argv[1:]:
         case ["measure", base, results]:
-            measure(base, Path(results), 1)
-        case ["measure", base, results, "--rounds", rounds]:
-            measure(base, Path(results), int(rounds))
+            measure(base, Path(results))
         case ["report", results]:
             sys.exit(report(Path(results), os.environ.get("DESCRIPTION", "")))
         case _:

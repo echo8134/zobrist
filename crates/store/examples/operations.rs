@@ -68,7 +68,7 @@ const OPERATIONS: [(&str, Operation); 12] = [
         list(folder, answers, &query)
     }),
     ("list the players", list_players),
-    ("save one game", save_games),
+    ("save games one by one", save_games),
     ("add a batch of games", add_batch),
     ("import a PGN", |folder, answers| {
         import(folder, "import.pgn", "import.zobrist", answers)
