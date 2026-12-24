@@ -74,6 +74,7 @@
 //! An append that finds small segments at the end writes their games again in its own segment,
 //! which keeps their number small.
 
+mod annotations;
 mod codec;
 mod compose;
 mod import;
@@ -92,6 +93,7 @@ mod storage;
 mod upgrade;
 mod writer;
 
+pub use annotations::{AnnotationKind, AnnotationQuery, GameSet};
 pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
     import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
@@ -207,6 +209,7 @@ struct Indexes {
     on_demand: OnceLock<codec::Dictionary>,
     shared_games: Mutex<Option<Arc<shared_games::SharedGames>>>,
     repertoire: Mutex<positions::Repertoire>,
+    annotated: Mutex<Option<annotations::Answer>>,
 }
 
 /// An open database. Opening it reads its directories, and every block of games is verified when

@@ -136,14 +136,14 @@ pub enum DatabaseRequest {
         /// The collection on this device.
         path: PathBuf,
         /// The filters, ordering and page chosen by the player.
-        query: DatabaseGameQuery,
+        query: Box<DatabaseGameQuery>,
     },
     /// Browse the players or tournaments of one native collection.
     ListDatabaseNames {
         /// The collection on this device.
         path: PathBuf,
         /// The filters, ordering and page chosen by the player.
-        query: DatabaseNameQuery,
+        query: Box<DatabaseNameQuery>,
     },
     /// Verify the chosen database and keep its location.
     AddDatabase {
