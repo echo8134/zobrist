@@ -17,10 +17,6 @@ test("Download databases sits beside Open library folder with a closed explanati
     <FilesToolbar
       databases={listing}
       pgn={listing}
-      kind="All files"
-      filter={vi.fn()}
-      search=""
-      query={vi.fn()}
       show={vi.fn()}
       setup={vi.fn()}
     />,
@@ -29,11 +25,7 @@ test("Download databases sits beside Open library folder with a closed explanati
     markup.matchAll(/<button [^>]*aria-label="([^"]+)"/g),
     ([, label]) => label,
   );
-  expect(labels).toEqual([
-    "Search files",
-    "Open library folder",
-    "Download databases",
-  ]);
+  expect(labels).toEqual(["Open library folder", "Download databases"]);
   expect(markup).toMatch(
     /<button type="button" aria-label="Download databases" title="Download databases" aria-haspopup="dialog"/,
   );

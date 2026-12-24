@@ -165,15 +165,6 @@ type Beside = {
     zone: "Board" | "Notation";
   };
 };
-export const fileKinds = [
-  "All files",
-  "Favorites",
-  "Databases",
-  "PGN files",
-  "Folders",
-] as const;
-export type FileKind = (typeof fileKinds)[number];
-
 /** Each source owns its rows and actions. The frame combines them into one Files tab. */
 export type FileListing = {
   open: () => void;
@@ -188,8 +179,8 @@ export type FileListing = {
 };
 
 export type FileOptions = {
-  fileFilter?: string;
-  fileKind?: FileKind | "Opening repertoire";
+  /** List only the databases of the player's opening repertoire. */
+  repertoire?: boolean;
   renderFiles?: (listing: FileListing) => ReactNode;
 };
 

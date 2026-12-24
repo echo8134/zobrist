@@ -19,7 +19,7 @@ import {
   type TabKey,
   tabName,
 } from "../board/tabs";
-import type { Component, FileKind, PageApp } from "../component";
+import type { Component, PageApp } from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
 import { opensGameInBackground } from "../controls/GameRows";
@@ -265,22 +265,12 @@ function focusField(field: HTMLElement | null) {
   field?.focus();
 }
 
-const messages: Record<FileKind, string> = {
-  "All files": "Open a file to get started",
-  Favorites: "No favorites yet.",
-  Databases: "No databases open.",
-  "PGN files": "No PGN files open.",
-  Folders: "No folders open.",
-};
-
 function FilesOverview({
   change,
   tabs,
   pages,
   active,
 }: Pick<Props, "change" | "tabs" | "pages"> & { active: boolean }) {
-  const [kind, filter] = useState<FileKind>("All files");
-  const [search, query] = useState("");
   const [current, show] = useState<Panel>();
   const databases = pages.find(
     ({ component }) => component.name === "Databases",
@@ -289,7 +279,6 @@ function FilesOverview({
   if (!databases || !files) return null;
   const Databases = databases.component.page.view;
   const Files = files.component.page.view;
-  const options = { active, fileKind: kind, fileFilter: search };
   const close = () => show(undefined);
   const setup = async () => {
     const { game, picture } = await openTab(change);
@@ -298,11 +287,11 @@ function FilesOverview({
 
   return (
     <Databases
-      {...options}
+      active={active}
       app={databases.app}
       renderFiles={(database) => (
         <Files
-          {...options}
+          active={active}
           app={files.app}
           renderFiles={(pgn) => (
             <>
@@ -310,10 +299,6 @@ function FilesOverview({
                 <FilesToolbar
                   databases={database}
                   pgn={pgn}
-                  kind={kind}
-                  filter={filter}
-                  search={search}
-                  query={query}
                   show={show}
                   setup={setup}
                 />
@@ -363,27 +348,14 @@ function FilesOverview({
                     {database.online}
                   </div>
                   {!database.count &&
-                    (!database.online || search.trim()) &&
+                    !database.online &&
                     !pgn.count &&
                     !pgn.busy &&
-                    (database.ready ||
-                      kind === "PGN files" ||
-                      kind === "Folders") &&
-                    (pgn.ready ||
-                      kind === "Databases" ||
-                      kind === "Favorites") &&
-                    (search.trim() || kind !== "All files" ? (
-                      <p className={empty}>
-                        {database.online
-                          ? "No matching local files."
-                          : search.trim()
-                            ? "No matching files."
-                            : messages[kind]}
-                      </p>
-                    ) : (
+                    database.ready &&
+                    pgn.ready && (
                       <div className="emptyState">
                         <FolderOpen aria-hidden="true" />
-                        <h2>{messages[kind]}</h2>
+                        <h2>Open a file to get started</h2>
                         <p>
                           Open a PGN or a database, or drop a PGN anywhere in
                           this window.
@@ -407,7 +379,7 @@ function FilesOverview({
                           </button>
                         </div>
                       </div>
-                    ))}
+                    )}
                 </div>
               </div>
             </>
@@ -591,7 +563,7 @@ export function PageArea({
                 background,
               }),
           }}
-          fileKind="Opening repertoire"
+          repertoire
           renderFiles={({ status, content, ready, busy, count }) => (
             <div className={overview}>
               {status}

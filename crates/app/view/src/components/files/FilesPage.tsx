@@ -347,15 +347,13 @@ const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 export function collectionEntries(
   entries: CollectionEntry[],
-  expanded: Map<string, CollectionEntry[]>,
   search: string,
   order: string,
 ) {
   const term = searchText(search.trim());
-  const matches = (entry: CollectionEntry): boolean =>
-    searchText(entry.path).includes(term) ||
-    (expanded.get(entry.path)?.some(matches) ?? false);
-  const visible = term ? entries.filter(matches) : entries;
+  const visible = term
+    ? entries.filter(({ path }) => searchText(path).includes(term))
+    : entries;
   return order
     ? visible.toSorted((left, right) =>
         order === "ascending"
@@ -368,7 +366,7 @@ export function collectionEntries(
 type CollectionProps = {
   app: PageApp;
   items: CollectionEntry[];
-  search: string;
+  search?: string;
   order: string;
   folder?: boolean;
   expanded?: Map<string, CollectionEntry[]>;
@@ -378,7 +376,7 @@ type CollectionProps = {
 export function Collection({
   app,
   items,
-  search,
+  search = "",
   order,
   folder = false,
   expanded = new Map<string, CollectionEntry[]>(),
@@ -421,9 +419,7 @@ export function Collection({
   }
   const entries = (items: CollectionEntry[], nested = false): ReactNode => {
     const visible =
-      folder || nested
-        ? collectionEntries(items, expanded, search, order)
-        : items;
+      folder || nested ? collectionEntries(items, search, order) : items;
     if (!visible.length)
       return nested ? null : (
         <p className={line}>No matching files or folders.</p>
@@ -531,8 +527,6 @@ type PageProps = { app: PageApp; active?: boolean };
 export function FilesPage({
   app,
   active = true,
-  fileFilter = "",
-  fileKind = "All files",
   renderFiles,
 }: PageProps & FileOptions) {
   const [order, setOrder] = useState("");
@@ -559,16 +553,10 @@ export function FilesPage({
   }, [active]);
   const visible =
     fileCollection?.type === "Ready"
-      ? collectionEntries(fileCollection.entries, expanded, fileFilter, order)
+      ? collectionEntries(fileCollection.entries, "", order)
       : [];
-  const files =
-    fileKind === "All files" || fileKind === "PGN files"
-      ? visible.filter((entry) => entry.kind === "File")
-      : [];
-  const folders =
-    fileKind === "All files" || fileKind === "Folders"
-      ? visible.filter((entry) => entry.kind === "Folder")
-      : [];
+  const files = visible.filter((entry) => entry.kind === "File");
+  const folders = visible.filter((entry) => entry.kind === "Folder");
   const status = (
     <>
       {selectionError && (
@@ -605,18 +593,12 @@ export function FilesPage({
   const content = (
     <section className={`${browser} ${collection}`} aria-label="Collection">
       {status}
-      <FileGroup
-        label="PGN files"
-        count={files.length}
-        searching={!!fileFilter.trim()}
-        tools={sort}
-      >
-        <Collection items={files} app={app} search={fileFilter} order={order} />
+      <FileGroup label="PGN files" count={files.length} tools={sort}>
+        <Collection items={files} app={app} order={order} />
       </FileGroup>
       <FileGroup
         label="Folders"
         count={folders.length}
-        searching={!!fileFilter.trim()}
         tools={!files.length && sort}
       >
         <Collection
@@ -624,7 +606,6 @@ export function FilesPage({
           expanded={expanded}
           onExpand={expand}
           app={app}
-          search={fileFilter}
           order={order}
         />
       </FileGroup>

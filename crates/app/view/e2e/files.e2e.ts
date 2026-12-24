@@ -187,16 +187,6 @@ describe("the PGN files page", () => {
     await expect(button("New PGN…")).toBeEnabled();
     await expect(button("New database…")).toBeEnabled();
     await create.click();
-    const filter = toolbar.$("button*=All files");
-    await filter.click();
-    await toolbar
-      .$('[role="menuitemcheckbox"][aria-label="Favorites"]')
-      .click();
-    await expect(main().$("p=No favorites yet.")).toBeDisplayed();
-    await toolbar.$("button*=Favorites").click();
-    await toolbar
-      .$('[role="menuitemcheckbox"][aria-label="All files"]')
-      .click();
     await expect(line()).not.toExist();
     await expect(list()).not.toExist();
     await pick("File", null);
@@ -243,23 +233,6 @@ describe("the PGN files page", () => {
       nativeKey("escape");
       await expect(dialog).not.toBeDisplayed();
       await expect(download).toBeFocused();
-
-      await app.setWindowSize(508, 720);
-      await toolbar.$("button*=All files").click();
-      await toolbar
-        .$('[role="menuitemcheckbox"][aria-label="Databases"]')
-        .click();
-      const filter = toolbar.$("button*=Databases");
-      const search = toolbar.$('button[aria-label="Search files"]');
-      await expect(filter).toBeDisplayed();
-      expect(
-        (await filter.getLocation("x")) -
-          (await search.getLocation("x")) -
-          (await search.getSize("width")),
-      ).toBe(2);
-      await nativeClick(app, search);
-      await expect(toolbar.$('input[aria-label="Search files"]')).toBeFocused();
-      nativeKey("escape");
 
       await app.$("nav").$("aria/Engines").click();
       await expect(shown().$("h1")).toHaveText("Engines");
@@ -582,16 +555,6 @@ describe("the PGN files page", () => {
       ["Round-2.pgn"],
     );
     await browser.$("nav").$("aria/Files").click();
-    await main().$('button[aria-label="Search files"]').click();
-    const search = main().$('input[aria-label="Search files"]');
-    await expect(search).toBeFocused();
-    await search.setValue("ROUND-2");
-    expect(
-      await collection()
-        .$$("ul button[title] > span:first-of-type")
-        .map((entry) => entry.getText()),
-    ).toEqual(["Autumn", "Round-2.pgn"]);
-    await search.clearValue();
     await documentTab(browser, folder).click();
     await expect(selection().$("aria/Search collection")).toHaveValue(
       "ROUND-2",
@@ -945,21 +908,22 @@ describe("the PGN files page", () => {
     await expect(tabs()).toBeElementsArrayOfSize(0);
   });
 
-  it("keeps search focused after returning to Files before a pasted game opens", async () => {
+  it("keeps the focus on Open after returning to Files before a pasted game opens", async () => {
     await open(clean);
     await showFiles(browser);
     await filesAction(browser, "Open", "Paste PGN…");
     await main().$("aria/PGN text").setValue("1. d4 d5 *");
-    const search = () => main().$('input[aria-label="Search files"]');
+    const openMenu = () => main().$("button=Open");
     await submitAndWait("OpenPgnText", "Open as new game", async () => {
       await documentTab(browser, clean).click();
       await expect(pathLine(clean)).toBeDisplayed();
       await showFiles(browser);
-      await main().$('button[aria-label="Search files"]').click();
-      await expect(search()).toBeFocused();
+      await openMenu().click();
+      await browser.keys("Escape");
+      await expect(openMenu()).toBeFocused();
     });
     await expect(tabs()).toBeElementsArrayOfSize(1);
-    await expect(search()).toBeFocused();
+    await expect(openMenu()).toBeFocused();
     await expect(main().$("aria/PGN text")).toHaveValue("1. d4 d5 *");
     await button("Cancel").click();
     await browser.$("header").$("aria/Close New game").click();

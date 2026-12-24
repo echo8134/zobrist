@@ -47,48 +47,8 @@
 .trigger[aria-expanded="true"] {
   background: var(--analysis-tint);
 }
-.number {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--file-line-color);
-}
-.divider {
-  height: 15px;
-  border-left: 1px solid var(--button-line-color);
-  margin: 0 4px;
-}
-.bar search {
-  display: flex;
-  align-items: center;
-  gap: inherit;
-  min-width: 0;
-}
-.field {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-.bar search + .trigger {
+.folder {
   margin-left: auto;
-}
-.field:has(input) {
-  width: 218px;
-  background: var(--top-bar-background-color);
-  border-radius: var(--field-corner-radius);
-  box-shadow: inset 0 0 0 1px var(--field-line-color);
-}
-.field:focus-within:has(input) {
-  box-shadow: inset 0 0 0 1px var(--analysis-accent);
-}
-.field input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  padding: 0 6px;
 }
 .popup [role="menu"] {
   top: calc(100% + 3px);
@@ -96,63 +56,15 @@
   padding: 4px;
   box-shadow: 0 6px 16px #0003;
 }
-.field + .popup [role="menu"] {
-  left: auto;
-  right: 0;
-}
 .popup [role="menu"] button {
   justify-content: start;
   min-height: 27px;
   gap: 8px;
   padding: 0 8px;
 }
-.popup [role="menu"] button[aria-checked] {
-  grid-template-columns: 15px 1fr 15px;
-}
-.popup [role="menu"] button[aria-checked="true"] svg:first-child,
-.popup [role="menu"] button[aria-checked="false"]::before {
-  grid-column: 3;
-  grid-row: 1;
-  color: var(--analysis-accent);
-}
 .popup [role="menu"] svg {
   width: 14px;
   height: 14px;
-}
-@container page (width < 435px) {
-  .trigger {
-    gap: 3px;
-  }
-  /* Open stays, because File > Open… of the application menus lands on it. */
-  .bar[data-searching="true"]
-    > :is(.popup:not(:has(> .primary)), .divider, .trigger) {
-    display: none;
-  }
-  .bar[data-searching="true"] search,
-  .field:has(input) {
-    width: 100%;
-  }
-}
-@container page (width < 360px) {
-  .bar {
-    flex-wrap: wrap;
-  }
-  .divider {
-    display: none;
-  }
-  .bar search {
-    flex: 1 0 calc(100% - 51px);
-    position: relative;
-  }
-  .bar search .popup {
-    position: static;
-  }
-  .bar search .popup [role="menu"] {
-    left: 0;
-    right: auto;
-    min-width: min(164px, 100cqi - 8px);
-    max-width: calc(100cqi - 8px);
-  }
 }
 
 .folderError {

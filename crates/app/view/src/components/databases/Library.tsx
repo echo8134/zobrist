@@ -10,11 +10,9 @@ import {
   UserRound,
 } from "lucide-react";
 import { type MouseEvent, useState } from "react";
-import type { FileOptions } from "../../component";
 import files from "../../controls/CollectionPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
 import { Menu, type MenuPoint } from "../../controls/Menu";
-import { searchText } from "../../controls/searchText";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionRole } from "../../generated/CollectionRole";
 import type { CollectionTag } from "../../generated/CollectionTag";
@@ -119,51 +117,32 @@ function tagNames(tags: readonly CollectionTag[], path: string) {
 export function groupCollections(
   entries: DatabaseEntry[],
   cards: Cards,
-  search: string,
-  kind: FileOptions["fileKind"],
-  tags: readonly CollectionTag[] = [],
+  repertoire = false,
 ) {
-  const needle = searchText(search.trim());
   const names = new Map<string, number>();
-  const groups = new Map<string, DatabaseEntry[]>();
+  const groups = new Map<CollectionRole, DatabaseEntry[]>();
   let count = 0;
-  for (const entry of entries) {
-    const card = cards[entry.path] ?? blankCard;
-    if (kind === "Opening repertoire" && !isRepertoire(card.role)) continue;
+  const cardOf = ({ path }: DatabaseEntry) => cards[path] ?? blankCard;
+  const favoritesFirst = entries.toSorted(
+    (left, right) =>
+      Number(cardOf(right).favorite) - Number(cardOf(left).favorite),
+  );
+  for (const entry of favoritesFirst) {
+    const card = cardOf(entry);
+    if (repertoire && !isRepertoire(card.role)) continue;
     const name = displayName(entry, card);
     names.set(name, (names.get(name) ?? 0) + 1);
-    const label = roles.find(([role]) => role === card.role)?.[1];
-    if (
-      kind === "PGN files" ||
-      kind === "Folders" ||
-      (kind === "Favorites" && !card.favorite) ||
-      ![
-        name,
-        entry.name,
-        entry.path,
-        label,
-        ...tagNames(tags, entry.path),
-      ].some((value) => value && searchText(value).includes(needle))
-    )
-      continue;
     count++;
-    const key = card.role;
-    const group = groups.get(key) ?? [];
+    const group = groups.get(card.role) ?? [];
     group.push(entry);
-    groups.set(key, group);
+    groups.set(card.role, group);
   }
 
-  return {
-    groups,
-    names,
-    count,
-    searching: !!needle,
-    repertoire: kind === "Opening repertoire",
-  };
+  return { groups, names, count, repertoire };
 }
 
 export function Library({
-  listing: { groups, names, searching, repertoire },
+  listing: { groups, names, repertoire },
   entries,
   cards,
   tags,
@@ -218,12 +197,7 @@ export function Library({
               </p>
             );
           return (
-            <FileGroup
-              key={key}
-              label={label}
-              count={group.length}
-              searching={searching}
-            >
+            <FileGroup key={key} label={label} count={group.length}>
               <ul>
                 {group.map((entry) => {
                   const { path } = entry;
