@@ -5,4 +5,8 @@ import type { HeaderFilters } from "./HeaderFilters";
 /**
  * A filtered and sorted page of a collection, numbered from one.
  */
-export type DatabaseGameQuery = { extra?: HeaderFilters, player: string | null, event: string | null, year: string | null, result: string | null, sort: DatabaseGameColumn, descending: boolean, page: number, };
+export type DatabaseGameQuery = { 
+/**
+ * Part of the name on either side.
+ */
+player: string | null, event: string | null, extra: HeaderFilters, sort: DatabaseGameColumn, descending: boolean, page: number, };

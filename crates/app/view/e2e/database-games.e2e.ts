@@ -45,21 +45,21 @@ const filterButton = (app: WebdriverIO.Browser) =>
   app.$("main:not([hidden])").$("button*=Filter");
 
 async function showFilters(app: WebdriverIO.Browser) {
-  if ((await filterButton(app).getAttribute("aria-expanded")) === "false")
-    await filterButton(app).click();
-  await expect(field(app, "Player")).toBeDisplayed();
+  await filterButton(app).click();
+  await expect(field(app, "Player")).toBeFocused();
 }
 
-async function chooseResult(app: WebdriverIO.Browser, result: string) {
-  // The native select menu is outside the web view.
-  await app.execute(
-    `const select = arguments[0];
-     select.value = arguments[1];
-     select.dispatchEvent(new Event("change", { bubbles: true }));`,
-    await field(app, "Result").getElement(),
-    result,
-  );
+const showGames = (app: WebdriverIO.Browser) =>
+  app.$('dialog:modal button[type="submit"][form]');
+
+async function applyFilters(app: WebdriverIO.Browser, games: string) {
+  await expect(showGames(app)).toHaveText(games);
+  await showGames(app).click();
+  await expect(app.$("dialog:modal")).not.toExist();
 }
+
+const searchesAndFilters = (app: WebdriverIO.Browser) =>
+  app.$('main:not([hidden]) fieldset[aria-label="Searches and filters"]');
 
 describe("games in a collection", () => {
   let directory: string;
@@ -264,8 +264,8 @@ describe("games in a collection", () => {
       await group.$("aria/Browse.zobrist").click();
       await expectSelectedCollection(app, browse);
       await showFilters(app);
-      await app.$("main:not([hidden])").$("button=More filters").click();
-      await field(app, "White player").setValue("Ada");
+      await field(app, "White").setValue("Ada");
+      await applyFilters(app, "Show 2 games");
       await expectNumbers(app, [1, 4]);
       const byBlack = app.$(table).$("aria/Black");
       await byBlack.click();
@@ -275,36 +275,47 @@ describe("games in a collection", () => {
       ).toHaveAttribute("aria-label", "Black");
       await byBlack.click();
       await expectNumbers(app, [4, 1]);
-      await app.$("main:not([hidden])").$("button=Save search…").click();
+      await showFilters(app);
+      const dialog = app.$("dialog:modal");
+      await dialog.$("button=Save search…").click();
+      await expect(field(app, "Search name")).toBeFocused();
       await field(app, "Search name").setValue("Ada as White");
-      await app
-        .$("main:not([hidden])")
-        .$("button=Save filters and sort")
-        .click();
-      await expect(
-        app.$("main:not([hidden])").$("button=Ada as White"),
-      ).toBeDisplayed();
+      // The filters stay editable beside the name.
+      await field(app, "Black").click();
+      await app.keys("Dan");
+      await expect(field(app, "Black")).toHaveValue("Dan");
+      await expect(field(app, "Search name")).toHaveValue("Ada as White");
+      await field(app, "Black").click();
+      await app.keys(["Backspace", "Backspace", "Backspace"]);
+      await expect(field(app, "Black")).toHaveValue("");
+      await dialog.$("button=Save filters and sort").click();
+      await expect(dialog.$("button=Ada as White")).toBeDisplayed();
+      await dialog.$("button=Cancel").click();
       await app.$("main:not([hidden])").$("aria/Clear filters").click();
-      await expect(field(app, "White player")).toHaveValue("");
+      await expectNumbers(app, [4, 3, 1, 2]);
     });
     await visitPage(directory, "Files", async (app) => {
       const group = app.$('section[aria-label="White repertoire"]');
       await expect(group.$("aria/Browse.zobrist")).toBeEnabled();
       await group.$("aria/Browse.zobrist").click();
       await expectNumbers(app, [1, 2, 3, 4]);
-      await showFilters(app);
-      await app.$("main:not([hidden])").$("button=Ada as White").click();
-      await expect(field(app, "White player")).toHaveValue("Ada");
-      await expect(field(app, "Black player")).toHaveValue("");
+      await searchesAndFilters(app).$("button=Ada as White").click();
+      await expect(
+        searchesAndFilters(app).$("aria/Remove filter White: Ada"),
+      ).toBeDisplayed();
       await expect(app.$(table)).toHaveAttribute("aria-busy", "false");
       await expect(
         app.$(`${table} th[aria-sort="descending"] button`),
       ).toHaveAttribute("aria-label", "Black");
       await expectNumbers(app, [4, 1]);
+      await showFilters(app);
+      await expect(field(app, "White")).toHaveValue("Ada");
+      await expect(field(app, "Black")).toHaveValue("");
       await app.$("aria/Remove saved search Ada as White").click();
       await expect(
         app.$("main:not([hidden])").$("button=Ada as White"),
       ).not.toExist();
+      await app.keys("Escape");
       await expectNumbers(app, [4, 1]);
     });
   }).timeout(60_000);
@@ -318,6 +329,7 @@ describe("games in a collection", () => {
       await expectSelectedCollection(app, browse);
       await showFilters(app);
       await field(app, "Event").setValue("Harbor");
+      await applyFilters(app, "Show 2 games");
       await expectNumbers(app, [1, 2]);
       await app.$(table).$("aria/Preview game 2").click();
       const preview = app.$(
@@ -814,6 +826,7 @@ describe("games in a collection", () => {
     await onSharedCollection(async (app, browse) => {
       await showFilters(app);
       await field(app, "Event").setValue("Harbor");
+      await applyFilters(app, "Show 2 games");
       await expectNumbers(app, [1, 2]);
       const boards = () => app.$$("header [data-board-tab]");
       await nativeClick(app, app.$(table).$("aria/Preview game 1"), "middle");
@@ -833,7 +846,9 @@ describe("games in a collection", () => {
       await app.$("header").$("aria/Cora - Ada").click();
       await expect(app.$("main[data-game] cg-board")).toBeDisplayed();
       await documentTab(app, browse).click();
-      await expect(field(app, "Event")).toHaveValue("Harbor");
+      await expect(
+        searchesAndFilters(app).$("aria/Remove filter Event: Harbor"),
+      ).toBeDisplayed();
       await expectNumbers(app, [1, 2]);
     });
   });
@@ -842,20 +857,33 @@ describe("games in a collection", () => {
     await onSharedCollection(async (app, _browse) => {
       const bar = app.$('main:not([hidden]) [role="toolbar"]');
       const actions = bar.$("button=Actions");
-      await showFilters(app);
-      await filterButton(app).click();
-      await expect(field(app, "Player")).not.toExist();
       await expect(actions).toBeDisabled();
       expect(await bar.getSize("height")).toBe(34);
+      await expect(searchesAndFilters(app)).not.toExist();
 
-      await filterButton(app).click();
-      await expect(field(app, "Player")).toBeFocused();
+      await showFilters(app);
       await app.keys("Ada");
-      await chooseResult(app, "0-1");
-      await expectNumbers(app, [2]);
-      await filterButton(app).click();
+      await app.$("dialog:modal").$("button=0-1").click();
+      await expect(showGames(app)).toHaveText("Show 1 game");
+      await expectNumbers(app, [1, 2, 3, 4]);
+      await app.keys("Escape");
       await expect(field(app, "Player")).not.toExist();
+      await expect(filterButton(app)).toBeFocused();
+      await expect(searchesAndFilters(app)).not.toExist();
+
+      await showFilters(app);
+      await app.keys("Ada");
+      await app.$("dialog:modal").$("button=0-1").click();
+      await applyFilters(app, "Show 1 game");
+      await expectNumbers(app, [2]);
+      expect(await bar.getSize("height")).toBe(34);
       await expect(filterButton(app).$("span")).toHaveText("2");
+      await nativeClick(
+        app,
+        searchesAndFilters(app).$("aria/Remove filter 0-1"),
+      );
+      await expectNumbers(app, [1, 2, 4]);
+      await expect(filterButton(app).$("span")).toHaveText("1");
       // Only real input leaves the focus where the click handler put it.
       await nativeClick(app, bar.$("aria/Clear filters"));
       await expectNumbers(app, [1, 2, 3, 4]);
@@ -913,13 +941,22 @@ describe("games in a collection", () => {
 
   it("combines filters, clears an empty result and finds an unfinished game", async () => {
     await onSharedCollection(async (app, _browse) => {
+      const dialog = app.$("dialog:modal");
       await showFilters(app);
       await field(app, "Player").setValue("ADa");
-      await expectNumbers(app, [1, 2, 4]);
+      await expect(showGames(app)).toHaveText("Show 3 games");
       await field(app, "Event").setValue("arbor");
-      await expectNumbers(app, [1, 2]);
-      await field(app, "Year").setValue("2025");
-      await chooseResult(app, "0-1");
+      await expect(showGames(app)).toHaveText("Show 2 games");
+      await dialog.$("aria/From year").setValue("2026");
+      await dialog.$("aria/Through year").setValue("2025");
+      await expect(dialog.$('[role="alert"]')).toHaveText(
+        "The first year must not be later than the last year.",
+      );
+      await expect(showGames(app)).toBeDisabled();
+      await dialog.$("aria/From year").setValue("2025");
+      await expect(dialog.$('[role="alert"]')).not.toExist();
+      await dialog.$("button=0-1").click();
+      await applyFilters(app, "Show 1 game");
       await expectNumbers(app, [2]);
       const cells = app.$$(`${table} tbody td`);
       expect(await cells.map((cell) => cell.getText())).toEqual([
@@ -937,13 +974,19 @@ describe("games in a collection", () => {
         1280, 800,
       ]);
 
-      await chooseResult(app, "1-0");
+      await showFilters(app);
+      await expect(dialog.$("aria/Through year")).toHaveValue("2025");
+      await dialog.$("button=0-1").click();
+      await dialog.$("button=1-0").click();
+      await applyFilters(app, "Show 0 games");
       await expect(
         app.$('//main[not(@hidden)]//*[text()="No matching games"]'),
       ).toBeDisplayed();
       await app.$("main:not([hidden])").$("aria/Clear filters").click();
       await expectNumbers(app, [1, 2, 3, 4]);
-      await chooseResult(app, "*");
+      await showFilters(app);
+      await dialog.$("button=Unfinished").click();
+      await applyFilters(app, "Show 1 game");
       await expectNumbers(app, [4]);
       await expect(app.$(`${table} tbody td:nth-child(5)`)).toHaveText("?");
     });
@@ -953,7 +996,8 @@ describe("games in a collection", () => {
     await onSharedCollection(async (app, browse) => {
       const original = readFileSync(browse);
       await showFilters(app);
-      await chooseResult(app, "0-1");
+      await app.$("dialog:modal").$("button=0-1").click();
+      await applyFilters(app, "Show 1 game");
       await expectNumbers(app, [2]);
       await nativeClick(app, app.$(`${table} tbody td:nth-child(2)`), "double");
       await expectText(
@@ -1056,6 +1100,7 @@ describe("games in a collection", () => {
       await expectNumbers(app, firstPage);
       await showFilters(app);
       await field(app, "Player").setValue("Vega");
+      await applyFilters(app, "Show 1 game");
       await expectNumbers(app, [101]);
       await allCollections(app);
       await app
@@ -1065,7 +1110,9 @@ describe("games in a collection", () => {
       await expectSelectedCollection(app, browse);
       await expectNumbers(app, [1, 4, 3, 2]);
       await documentTab(app, league).click();
-      await expect(field(app, "Player")).toHaveValue("Vega");
+      await expect(
+        searchesAndFilters(app).$("aria/Remove filter Player: Vega"),
+      ).toBeDisplayed();
       await expectNumbers(app, [101]);
     });
   });
