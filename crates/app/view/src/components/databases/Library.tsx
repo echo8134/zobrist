@@ -19,6 +19,7 @@ import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionRole } from "../../generated/CollectionRole";
 import type { CollectionTag } from "../../generated/CollectionTag";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
+import type { Side } from "../../generated/Side";
 import type { TagEdit } from "../../generated/TagEdit";
 import { ask, errorText } from "../../ipc";
 import page from "./Library.module.css";
@@ -31,13 +32,17 @@ export const blankCard: CollectionCard = {
 };
 export type Cards = Record<string, CollectionCard>;
 
-export const repertoireRoles = {
+const repertoireRoles = {
   white: "WhiteRepertoire",
   black: "BlackRepertoire",
 } as const;
 
+export function isRepertoireFor(side: Side, role: CollectionRole | undefined) {
+  return role === repertoireRoles[side] || role === "BothRepertoire";
+}
+
 function isRepertoire(role: CollectionRole) {
-  return role === repertoireRoles.white || role === repertoireRoles.black;
+  return isRepertoireFor("white", role) || isRepertoireFor("black", role);
 }
 
 const {
@@ -60,6 +65,7 @@ const roles = [
   ["MyGames", "My games", UserRound],
   [repertoireRoles.white, "White repertoire", ChessKnight],
   [repertoireRoles.black, "Black repertoire", ChessKnight],
+  ["BothRepertoire", "Repertoire for both colors", ChessKnight],
   ["Training", "Training", GraduationCap],
   ["Correspondence", "Correspondence", Mail],
   ["Reference", "Reference", BookOpen],
@@ -195,7 +201,8 @@ export function Library({
             !busy &&
             groups.size === 1 &&
             !group.length &&
-            isRepertoire(key)
+            !groups.has("BothRepertoire") &&
+            (key === repertoireRoles.white || key === repertoireRoles.black)
           )
             return (
               <p key={key} className={filesLine}>
@@ -214,8 +221,9 @@ export function Library({
                   const { path } = entry;
                   const card = cards[path] ?? blankCard;
                   const name = card.title || entry.name;
-                  const [, , Icon] =
-                    roles.find(([value]) => value === card.role) ?? roles[6];
+                  const Icon =
+                    roles.find(([value]) => value === card.role)?.[2] ??
+                    Database;
                   const display = displayName(entry, card);
                   const subtitle = (names.get(display) ?? 0) > 1 ? path : "";
                   const assigned = tagNames(tags, path);
