@@ -300,7 +300,10 @@ impl Database {
             }
             Err(error) => return Err(OpenError::Read(error)),
         }
-        let version = u32::from_le_bytes(read_bytes(&mut file)?);
+        // An append in place changes both fields in one write, so read them in one too.
+        let fields = read_bytes::<12>(&mut file)?;
+        let mut fields = fields.as_slice();
+        let version = u32::from_le_bytes(read_bytes(&mut fields)?);
         if version != VERSION && version != GROWN_VERSION {
             return Err(OpenError::Version {
                 found: version,
@@ -308,7 +311,7 @@ impl Database {
             });
         }
         let length = file.metadata()?.len();
-        let end = u64::from_le_bytes(read_bytes(&mut file)?)
+        let end = u64::from_le_bytes(read_bytes(&mut fields)?)
             .checked_add(FILE_HEADER)
             .ok_or(OpenError::Damaged)?;
         if end > length {
@@ -398,10 +401,12 @@ impl Database {
         }
         let values = u64::from_le_bytes(read_bytes(&mut entries)?);
         let [_, stored_end] = [read_bytes(&mut entries)?, read_bytes(&mut entries)?];
-        if u64::from_le_bytes(stored_end) != end {
+        let database = Self::with_segments(file, segments, end, Some(values));
+        // Every string starts with eight bytes for its length.
+        if u64::from_le_bytes(stored_end) != end || values > database.parts[4].length / 8 {
             return Err(OpenError::Damaged);
         }
-        Ok(Self::with_segments(file, segments, end, Some(values)))
+        Ok(database)
     }
 
     fn with_segments(file: File, segments: Vec<Segment>, end: u64, values: Option<u64>) -> Self {

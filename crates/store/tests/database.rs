@@ -471,6 +471,16 @@ fn a_changed_byte_after_games_were_added_never_changes_a_game() {
         write(offset, bytes[offset]);
     }
     assert!(refused > 150, "{refused} changes were refused");
+    // An impossible number of tag values, with a checksum that fits.
+    let mut impossible = bytes.clone();
+    let closing = bytes.len() - 28;
+    let segments = u64::from_le_bytes(bytes[closing + 8..closing + 16].try_into().unwrap());
+    let table = closing - 92 * usize::try_from(segments).unwrap();
+    impossible[closing..closing + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    let checksum = crc32fast::hash(&impossible[table..closing + 24]);
+    impossible[closing + 24..].copy_from_slice(&checksum.to_le_bytes());
+    fs::write(&path, &impossible).unwrap();
+    assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
     for length in [start, bytes.len() - 1] {
         fs::write(&path, &bytes[..length]).unwrap();
         assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
@@ -509,11 +519,17 @@ fn a_large_collection_is_written_again_when_its_old_bytes_must_go_or_stay() {
         assert!(holds(&path, &games));
     }
 
+    let before = fs::metadata(&path).unwrap();
+    let mut read_only = before.permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(&path, read_only).unwrap();
+    let refused = append_database_game(&path, &games[1]).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    fs::set_permissions(&path, before.permissions()).unwrap();
     let lock = fs::File::open(&path).unwrap();
     lock.try_lock().unwrap();
-    let before = fs::metadata(&path).unwrap().len();
     assert!(append_database_game(&path, &games[1]).is_err());
-    assert_eq!(fs::metadata(&path).unwrap().len(), before);
+    assert_eq!(fs::metadata(&path).unwrap().len(), before.len());
 }
 
 #[test]

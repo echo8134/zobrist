@@ -85,6 +85,9 @@ fn open_alone(path: &Path) -> io::Result<Option<File>> {
         let links = file.metadata()?.nlink();
         (file, links)
     };
+    if file.metadata()?.permissions().readonly() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     Ok((links == 1).then_some(file))
 }
 
