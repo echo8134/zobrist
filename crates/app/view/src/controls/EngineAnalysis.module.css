@@ -31,6 +31,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.panel header mark {
+  flex: none;
+  padding: 0 var(--position-button-gap);
+  border-radius: var(--symbol-button-corner-radius);
+  font-size: var(--analysis-subtitle-size);
+  color: var(--accent);
+  background: var(--analysis-tint);
+}
+
 .lineControls {
   margin-left: auto;
   display: flex;

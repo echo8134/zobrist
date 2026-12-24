@@ -66,6 +66,7 @@ export function followAnalysis(
   name = "Engine analysis",
   tile = 1,
   engine?: string,
+  threat?: number,
 ) {
   const generation = ++lastGeneration;
   const target = tile === 1 ? {} : { tile };
@@ -123,6 +124,7 @@ export function followAnalysis(
         game,
         ...target,
         ...(type === "Start" && engine !== undefined && { engine }),
+        ...(type === "Start" && threat !== undefined && { threat }),
         action: type,
         line_count: askedCount,
         generation,
@@ -224,10 +226,15 @@ export function EngineAnalysis({
   game,
   origin,
   draw,
+  inCheck,
+  focused,
 }: {
   game: number;
   origin: BoardPlace;
   draw: Game["draw"];
+  inCheck: boolean;
+  /** Whether the keys of the board go to this one. */
+  focused: boolean;
 }) {
   const number = use(AnalysisTile);
   const board = use(BoardIdentity);
@@ -274,7 +281,10 @@ export function EngineAnalysis({
     else tiles.add(number);
     setShowLine(!showLine);
   }
-  const extra = run === "Local" && showLine && lichessListed;
+  // Going to another position ends the threat, because the search then follows the game.
+  const [threatAt, setThreatAt] = useState<BoardPlace>();
+  const threat = threatAt !== undefined && sameBoardPlace(threatAt, origin);
+  const extra = run === "Local" && showLine && lichessListed && !threat;
   const provider = cloudRun ?? (extra ? "Lichess" : undefined);
   const cloud = useCloudLookup(provider, game, origin.revision);
   const [snapshot, setSnapshot] = useState<Snapshot>();
@@ -330,6 +340,7 @@ export function EngineAnalysis({
       name,
       number,
       chosenLocal?.path,
+      threat ? origin.revision : undefined,
     );
   }, [
     game,
@@ -340,6 +351,7 @@ export function EngineAnalysis({
     startBlocked,
     number,
     run,
+    threat,
   ]);
   useLayoutEffect(
     () => () => {
@@ -358,9 +370,39 @@ export function EngineAnalysis({
   const running = run !== undefined && run !== "Starting local";
   const shown =
     running || program?.path === selected?.path ? program : selected;
+  const toggleThreat = useCallback(() => {
+    search.current?.stop();
+    search.current = undefined;
+    setThreatAt(threat ? undefined : origin);
+    setRun("Starting local");
+  }, [threat, origin]);
+  const mayShowThreat = run === "Local" && !startBlocked && !inCheck;
+  useLayoutEffect(() => {
+    if (!focused || !mayShowThreat) return;
+    const press = (event: KeyboardEvent) => {
+      const { key, target, ctrlKey, altKey, metaKey, repeat } = event;
+      if (key.toLowerCase() !== "x" || ctrlKey || altKey || metaKey || repeat)
+        return;
+      // The button that started the engine keeps the focus, so X counts there too. A press that
+      // another engine tile has already handled counts here as well.
+      if (
+        event.isComposing ||
+        (target instanceof HTMLElement &&
+          (target.isContentEditable ||
+            target.closest("input, textarea, select"))) ||
+        document.querySelector('dialog[open], [role="menu"], :popover-open')
+      )
+        return;
+      event.preventDefault();
+      toggleThreat();
+    };
+    document.addEventListener("keydown", press);
+    return () => document.removeEventListener("keydown", press);
+  }, [focused, mayShowThreat, toggleThreat]);
   function stop() {
     search.current?.stop();
     search.current = undefined;
+    setThreatAt(undefined);
     setRun(undefined);
     setSnapshot(undefined);
     setNotice(undefined);
@@ -586,6 +628,7 @@ export function EngineAnalysis({
           >
             {label}
           </h2>
+          {threat && <mark>Threat</mark>}
           {measurements && (
             <small title={memory ? `${measurements} · ${memory}` : undefined}>
               {measurements}
@@ -670,7 +713,7 @@ export function EngineAnalysis({
           placement={placement}
           onClose={closeMenu}
           entries={[
-            ...(menu.line
+            ...(menu.line && !threat
               ? [
                   {
                     name: "Copy to notation",
@@ -693,6 +736,17 @@ export function EngineAnalysis({
               run: () => chooseLines(shownLines - 1),
             },
             { separator: "engine" },
+            ...(service
+              ? []
+              : [
+                  {
+                    name: "Analyse threat",
+                    shortcut: "X",
+                    checked: threat,
+                    disabled: !mayShowThreat,
+                    run: toggleThreat,
+                  },
+                ]),
             {
               name: running ? "Stop engine" : "Start engine",
               disabled: !running && !service && startBlocked,
