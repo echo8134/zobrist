@@ -5,7 +5,7 @@ mod game_analysis;
 mod move_grades;
 
 pub use exchange::Conversation;
-pub use game_analysis::{AnalysedGame, GameAnalyser, Mistake};
+pub use game_analysis::{AnalysedGame, Comparison, GameAnalyser, Mistake, Standing};
 pub use move_grades::{MoveGrade, grade_moves};
 
 use std::collections::BTreeMap;

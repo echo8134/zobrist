@@ -28,6 +28,7 @@ mod workos;
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{
     AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, GameReview,
+    GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest, GuessStep, GuessVerdict,
     LiveAnalysis, LiveQuery, ReviewAction, VariationAnswer,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
@@ -859,6 +860,11 @@ pub enum Response {
     ReviewGame {
         /// Its progress or its result.
         review: GameReview,
+    },
+    /// The answer to a guess in an open game.
+    GuessMove {
+        /// The verdict, the hint or the next question.
+        answer: GuessAnswer,
     },
     /// The grades of the moves at the current position of an open game.
     LiveAnalysis {

@@ -53,6 +53,30 @@ pub struct Mistake {
     pub evaluation: Option<Evaluation>,
 }
 
+/// How one move does against another in the same position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// It keeps clearly more winning chances.
+    Better,
+    /// Neither move is clearly better.
+    Equal,
+    /// It costs clearly more. The limit is that of [`MoveSymbol::Dubious`].
+    Worse,
+}
+
+/// What the engine holds of a move beside another one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comparison {
+    /// How the move does against the other one.
+    pub standing: Standing,
+    /// The evaluation after the move. A checkmate has none.
+    pub evaluation: Option<Evaluation>,
+    /// The evaluation after the other move. A checkmate has none.
+    pub other: Option<Evaluation>,
+    /// The start of the engine's line after the move. Empty if the move ends the game.
+    pub reply: Vec<UciMove>,
+}
+
 impl GameAnalyser {
     /// Starts an engine that thinks for this long about each position. Overrides that no longer
     /// match its options are left out.
@@ -97,7 +121,8 @@ impl GameAnalyser {
             let (earlier, better) = if let Some(earlier) = before {
                 earlier
             } else {
-                let Some(start) = self.evaluate(&game, &moves, &position, stop)? else {
+                let Some(start) = self.evaluate(game.start_position(), &moves, &position, stop)?
+                else {
                     return Ok(None);
                 };
                 on_position();
@@ -110,7 +135,7 @@ impl GameAnalyser {
                 .and_then(|coordinates| coordinates.to_move(&position).ok());
             moves.push(played);
             position = step.position_after();
-            let Some(later) = self.evaluate(&game, &moves, &position, stop)? else {
+            let Some(later) = self.evaluate(game.start_position(), &moves, &position, stop)? else {
                 return Ok(None);
             };
             on_position();
@@ -147,10 +172,49 @@ impl GameAnalyser {
         }))
     }
 
+    /// Compares a move with another one at the editor's place. Answers nothing once `stop` is
+    /// set, as [`Self::analyse`] does.
+    pub fn compare(
+        &mut self,
+        editor: &GameEditor,
+        candidate: shakmaty::Move,
+        other: shakmaty::Move,
+        stop: &AtomicBool,
+    ) -> io::Result<Option<Comparison>> {
+        self.send("ucinewgame")?;
+        let mut evaluate = |choice| {
+            let mut moves = editor.moves_to_place();
+            moves.push(Move::Legal(choice));
+            let mut position = editor.position().clone();
+            position.play_unchecked(choice);
+            self.evaluate(editor.game().start_position(), &moves, &position, stop)
+        };
+        let Some((verdict, reply)) = evaluate(candidate)? else {
+            return Ok(None);
+        };
+        let Some((other, _)) = evaluate(other)? else {
+            return Ok(None);
+        };
+        let side = editor.position().turn();
+        let standing = if judgement(side, other, verdict).is_some() {
+            Standing::Worse
+        } else if judgement(side, verdict, other).is_some() {
+            Standing::Better
+        } else {
+            Standing::Equal
+        };
+        Ok(Some(Comparison {
+            standing,
+            evaluation: verdict.recorded(),
+            other: other.recorded(),
+            reply,
+        }))
+    }
+
     /// The verdict on a position and the engine's line from there, which a finished game lacks.
     fn evaluate(
         &mut self,
-        game: &Game,
+        start: &Chess,
         moves: &[Move],
         position: &Chess,
         stop: &AtomicBool,
@@ -165,7 +229,7 @@ impl GameAnalyser {
             };
             return Ok(Some((verdict, Vec::new())));
         }
-        let search = Position::after(game.start_position(), moves, position);
+        let search = Position::after(start, moves, position);
         if self.chess960.unwrap_or(false) != search.chess960 {
             if self.chess960.is_none() {
                 return Err(io::Error::new(

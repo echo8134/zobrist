@@ -3,6 +3,11 @@
 mod cloud;
 use cloud::CloudEngine;
 pub use cloud::{CloudAnswer, CloudLookup, CloudVariation};
+mod guess;
+use guess::GuessEngine;
+pub use guess::{
+    GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest, GuessStep, GuessVerdict,
+};
 mod live;
 use live::LiveSlot;
 pub use live::{LiveAnalysis, LiveQuery};
@@ -63,6 +68,8 @@ pub enum AnalysisRequest {
         /// The operation for its run.
         action: ReviewAction,
     },
+    /// Let the player guess the moves of an open game, which stays as it is.
+    GuessMove(GuessRequest),
     /// Grade the moves of the current position for a piece in the player's hand.
     LiveAnalysis(LiveQuery),
 }
@@ -271,6 +278,7 @@ pub(super) struct BoardAnalysis {
     // Match the page's ten-tile limit. A slow handshake must not block a neighbouring search.
     tiles: [Mutex<TileAnalysis>; 10],
     review: ReviewSlot,
+    guesses: GuessEngine,
     live: LiveSlot,
 }
 
@@ -328,6 +336,7 @@ pub(super) fn close(board: &BoardAnalysis) {
         analysis.stop(usize::MAX);
     }
     board.review.close();
+    board.guesses.close();
     board.live.close();
 }
 
@@ -348,6 +357,7 @@ impl AnalysisRequest {
             Self::ReviewGame { game, action } => {
                 return review::answer(action, game, games, directory).await;
             }
+            Self::GuessMove(request) => return request.answer(games, directory).await,
             Self::LiveAnalysis(query) => return query.answer(games, directory).await,
         };
         let target = games.games.lock().await.open_games.get(&game).map(|open| {

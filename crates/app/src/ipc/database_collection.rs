@@ -12,6 +12,7 @@ mod upgrades;
 pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
+pub(super) use exercises::numbered_move;
 pub use exercises::{
     BetterLine, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition, ExerciseQuery,
     ExerciseQuestion,

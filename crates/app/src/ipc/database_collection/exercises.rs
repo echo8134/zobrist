@@ -74,7 +74,7 @@ pub struct ExercisePosition {
 }
 
 impl ExercisePosition {
-    pub(super) fn new(position: &Chess, last_move: Option<MoveSquares>) -> Self {
+    pub(in crate::ipc) fn new(position: &Chess, last_move: Option<MoveSquares>) -> Self {
         Self {
             fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
             turn: position.turn().into(),
@@ -100,7 +100,7 @@ pub struct ExerciseMove {
 
 impl ExerciseMove {
     /// The legal move that the player made on the board.
-    pub(super) fn find(self, position: &Chess) -> Option<shakmaty::Move> {
+    pub(in crate::ipc) fn find(self, position: &Chess) -> Option<shakmaty::Move> {
         position.legal_moves().into_iter().find(|candidate| {
             candidate.from() == Some(self.from)
                 && candidate.promotion() == self.promotion.map(Into::into)
@@ -205,7 +205,7 @@ fn numbered(step: &Step<'_>) -> String {
 }
 
 /// A move with its number, like `9... Nc6`.
-pub(super) fn numbered_move(before: &Chess, played: shakmaty::Move) -> String {
+pub(in crate::ipc) fn numbered_move(before: &Chess, played: shakmaty::Move) -> String {
     let dots = before.turn().fold_wb(".", "...");
     let san = shakmaty::san::SanPlus::from_move(before.clone(), played);
     format!("{}{dots} {san}", before.fullmoves())

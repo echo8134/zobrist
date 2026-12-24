@@ -17,6 +17,7 @@ import type { Response } from "../generated/Response";
 import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
 import type { Side } from "../generated/Side";
 import { answersOnTheirWay, ask } from "../ipc";
+import type { GuessTraining } from "./GuessMoves";
 import type { PositionSetup } from "./positionSetup";
 
 /** The value of a tag of the game, or the empty text when the game has no such tag. */
@@ -38,6 +39,7 @@ export type PositionPanelState = (
   | { type: "openingSetup" }
   | { type: "setup"; draft: PositionSetup }
   | { type: "paste"; text: string; combined?: boolean; problem?: string }
+  | { type: "guess"; training: GuessTraining }
 ) & { status?: "pending" | "refused" };
 
 export type RecentGame = {

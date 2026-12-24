@@ -36,7 +36,7 @@ type BoardMenu = {
 };
 
 export function useBoardMenus(
-  { game, panel, picture }: Tab,
+  { game, panel, picture, bottomSide }: Tab,
   change: (change: Change) => void,
   useTool: (tool: NotationTool) => void,
   save: (tool: SaveTool) => void,
@@ -226,6 +226,23 @@ export function useBoardMenus(
               changeNotationView(board, {
                 ...notationView,
                 training: !training,
+              }),
+          },
+          {
+            name: "Guess the moves…",
+            disabled: !picture.notation.length,
+            run: () =>
+              change({
+                type: "setPanel",
+                game,
+                panel: {
+                  type: "guess",
+                  training: {
+                    from: picture.place,
+                    side: bottomSide,
+                    guesses: [],
+                  },
+                },
               }),
           },
         ],
