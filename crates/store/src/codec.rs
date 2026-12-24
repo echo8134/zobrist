@@ -221,8 +221,6 @@ pub(super) struct Dictionary {
 #[derive(Debug)]
 enum Values {
     Loaded(Vec<Box<str>>),
-    // A prepared reader shares just the ends of the validated UTF-8 strings.
-    Offsets(Vec<u32>),
     // The index file finds the first of these values one by one. Later games added the others.
     Indexed { listed: usize, added: Vec<Box<str>> },
 }
@@ -261,7 +259,6 @@ impl Dictionary {
     fn values(&self) -> usize {
         match &self.values {
             Values::Loaded(values) => values.len(),
-            Values::Offsets(ends) => ends.len(),
             Values::Indexed { listed, added } => listed + added.len(),
         }
     }
@@ -272,16 +269,6 @@ impl Dictionary {
             Values::Loaded(values) => {
                 let value = values.get(index).ok_or_else(damaged)?;
                 Ok(Cow::Borrowed(value))
-            }
-            Values::Offsets(ends) => {
-                let start = index.checked_sub(1).map_or(0, |previous| ends[previous]) + 8;
-                // Bypass read-ahead for one dictionary entry at an unrelated offset.
-                let bytes = database
-                    .part_reader(4, u64::from(start))?
-                    .read_vec(u64::from(ends[index] - start))?;
-                String::from_utf8(bytes)
-                    .map(Cow::Owned)
-                    .map_err(|_| damaged())
             }
             Values::Indexed { listed, added } => {
                 if let Some(later) = index.checked_sub(*listed) {
@@ -295,37 +282,6 @@ impl Dictionary {
                 Self::loaded(database)?.value(database, index)
             }
         }
-    }
-
-    pub(super) fn for_search(database: &Database) -> io::Result<Self> {
-        const MAX_VALUES: usize = 32 * 1024 * 1024;
-        let length = database.parts[4].length;
-        if database.parts[3].length > 1024 * 1024 || length > u64::from(u32::MAX) {
-            return Err(crate::positions::too_large());
-        }
-        let mut part = database.reader(4, 0)?;
-        let mut ends = Vec::new();
-        let limit = MAX_VALUES.min(usize::try_from(length / 8).map_err(|_| damaged())?);
-        ends.try_reserve_exact(limit).map_err(io::Error::other)?;
-        let mut offset = 0;
-        while !part.fill_buf()?.is_empty() {
-            if ends.len() == limit {
-                return Err(crate::positions::too_large());
-            }
-            let size = u64::from_le_bytes(read_bytes(&mut part)?);
-            if size > 1024 * 1024 {
-                return Err(crate::positions::too_large());
-            }
-            let mut bytes = vec![0; usize::try_from(size).map_err(|_| damaged())?];
-            part.read_exact(&mut bytes)?;
-            std::str::from_utf8(&bytes).map_err(|_| damaged())?;
-            offset += size + 8;
-            ends.push(u32::try_from(offset).map_err(|_| damaged())?);
-        }
-        Ok(Self {
-            names: read_dictionary(database.reader(3, 0)?)?,
-            values: Values::Offsets(ends),
-        })
     }
 }
 
@@ -594,16 +550,16 @@ impl<'file> Decoder<'file> {
         &mut self,
         signature: &mut crate::positions::Signature<'_>,
     ) -> io::Result<()> {
-        let (count, result, flags) = self.header()?;
+        let (count, _, flags) = self.header()?;
         let mut position = self.start(flags)?;
         self.skip_tags()?;
         for _ in 0..count {
             let legal = read_main_move(&mut self.moves, &position)?;
             let played = legal.map_or(Move::Null, Move::Legal);
-            signature.add(&position, Some(played), result);
+            signature.add(&position, Some(played));
             advance(&mut position, legal)?;
         }
-        signature.add(&position, None, result);
+        signature.add(&position, None);
         self.remaining -= 1;
         Ok(())
     }
@@ -910,76 +866,6 @@ pub(super) fn find_position(
     Ok(None)
 }
 
-// Standard starts need only a fixed-size game header and the compact move stream.
-// Setup games need the decoder's separate start-position cursor.
-fn standard_moves(database: &Database, number: u64) -> io::Result<Option<(PartReader<'_>, u64)>> {
-    let mut entry = database.part_reader(0, number * GAME_WIDTH)?;
-    let header = read_bytes::<18>(&mut entry)?;
-    let mut fields = header.as_slice();
-    let offset = u64::from_le_bytes(read_bytes(&mut fields)?);
-    let length = u64::from_le_bytes(read_bytes(&mut fields)?);
-    let [_, flags] = read_bytes(&mut fields)?;
-    if flags & 1 != 0 {
-        return Ok(None);
-    }
-    let moves = database.part_reader(1, offset.checked_mul(2).ok_or_else(damaged)?)?;
-    Ok(Some((moves, length)))
-}
-
-// Only run after full validation. Most filter candidates miss. Avoid seeking into
-// the much larger tag stream and decoding intervening games until a line matches.
-pub(super) fn possible_match(
-    database: &Database,
-    number: u64,
-    target: &Chess,
-    line: &mut Vec<u8>,
-) -> io::Result<bool> {
-    let Some((mut moves, length)) = standard_moves(database, number)? else {
-        return Ok(true);
-    };
-    let bytes =
-        usize::try_from(length.checked_mul(2).ok_or_else(damaged)?).map_err(|_| damaged())?;
-    line.resize(bytes, 0);
-    moves.read_exact(line)?;
-    let mut board = Chess::new();
-    let required = crate::positions::home_pawns(target);
-    let mut moves = line.as_slice();
-    while board != *target {
-        if moves.is_empty() || required & !crate::positions::home_pawns(&board) != 0 {
-            return Ok(false);
-        }
-        let played = read_main_move(&mut moves, &board)?;
-        advance(&mut board, played)?;
-    }
-    Ok(true)
-}
-
-pub(super) fn sample_opening(
-    database: &Database,
-    number: u64,
-    mut visit: impl FnMut(&Chess),
-) -> io::Result<()> {
-    let Some((moves, length)) = standard_moves(database, number)? else {
-        return Ok(());
-    };
-    let mut moves = BufReader::new(moves);
-    let mut board = Chess::new();
-    for ply in 0..12 {
-        if crate::positions::home_pawns(&board).count_ones() < 12 {
-            break;
-        }
-        visit(&board);
-        if ply == length {
-            break;
-        }
-        let Some(played) = read_main_move(&mut moves, &board)? else {
-            break;
-        };
-        board.play_unchecked(played);
-    }
-    Ok(())
-}
-
 fn read_main_move(input: &mut impl Read, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
     legal_move(u16::from_le_bytes(read_bytes(input)?), position)
 }
@@ -1066,24 +952,6 @@ mod tests {
     use shakmaty::Chess;
 
     use crate::Database;
-
-    #[test]
-    fn prepared_miss_reads_only_the_header_and_main_line() {
-        use std::sync::atomic::Ordering;
-        use zobrist_core::game::GameBuilder;
-        let database =
-            Database::open_for_position_search(Path::new("tests/fixtures/clean.zobrist")).unwrap();
-        let mut target = GameBuilder::new(Vec::new(), Chess::new());
-        target.play("f3".parse().unwrap()).unwrap();
-        let mut line = Vec::new();
-        let before = database.indexes.bytes_read.load(Ordering::Relaxed);
-        assert!(!super::possible_match(&database, 0, target.position(), &mut line).unwrap());
-        assert_eq!(
-            database.indexes.bytes_read.load(Ordering::Relaxed) - before,
-            super::GAME_WIDTH + 7 * 2
-        );
-        assert!(super::possible_match(&database, 1, target.position(), &mut line).unwrap());
-    }
 
     #[test]
     fn a_rejected_year_leaves_the_row_unallocated_for_the_next_match() {
