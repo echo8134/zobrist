@@ -318,12 +318,19 @@ describe("games in a collection", () => {
       const text = preview.$('nav[aria-label="Game notation"]');
       const current = () => text.$('button[aria-current="true"]');
       const move = (san: string) => text.$(`button=${san}`);
-      const pieces = async () =>
-        (
-          await preview
-            .$$("cg-board piece")
-            .map((piece) => piece.getAttribute("style"))
-        ).join();
+      // The board draws a frame after the notation.
+      const expectBlackPiece = (role: string, square: string) =>
+        app.waitUntil(
+          async () =>
+            app.execute<boolean, [WebdriverIO.Element, string, string]>(
+              `return [...arguments[0].querySelectorAll("cg-board piece.black." + arguments[1])]
+                 .some((piece) => piece.cgKey === arguments[2]);`,
+              await preview.getElement(),
+              role,
+              square,
+            ),
+          { timeoutMsg: `Expected a black ${role} on ${square}` },
+        );
       await expect(move("d4")).toBeDisplayed();
       await expect(current()).not.toExist();
       expect(await text.$$("button").map((button) => button.getText())).toEqual(
@@ -335,14 +342,15 @@ describe("games in a collection", () => {
       await expect(preview.$("button*=Open")).not.toExist();
       await move("Nf6").click();
       await expectText(() => current(), "Nf6");
-      const inVariation = await pieces();
+      await expectBlackPiece("knight", "f6");
       await app.keys("End");
       await expectText(() => current(), "Nf6");
       await app.keys("ArrowLeft");
       await expectText(() => current(), "d4");
       await app.keys("ArrowRight");
       await expectText(() => current(), "d5");
-      expect(await pieces()).not.toBe(inVariation);
+      await expectBlackPiece("pawn", "d5");
+      await expectBlackPiece("knight", "g8");
       await app.keys("End");
       await expectText(() => current(), "c4");
       await app.keys("Home");
