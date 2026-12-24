@@ -385,10 +385,7 @@ impl CollectionRequest {
                 source,
                 name,
             } => Ok(Response::PickNewDatabasePath {
-                path: match source {
-                    Some(source) => pick_conversion(window, &data_directory()?, &source),
-                    None => pick_new_database(window, &data_directory()?, backup, name.as_deref()),
-                }?,
+                path: pick_new_database(window, source.as_deref(), backup, name.as_deref())?,
             }),
             Self::PrintPages { paper } => super::printing::print(window, paper),
             Self::GetFileCollection => Ok(Response::GetFileCollection {
@@ -636,16 +633,23 @@ fn new_database_name(folder: Option<&Path>, name: &str) -> String {
 
 fn pick_new_database(
     window: &Window,
-    directory: &Path,
+    source: Option<&Path>,
     backup: Option<bool>,
     name: Option<&str>,
 ) -> io::Result<Option<PathBuf>> {
+    let directory = window
+        .path()
+        .app_local_data_dir()
+        .map_err(io::Error::other)?;
+    if let Some(source) = source {
+        return pick_conversion(window, &directory, source);
+    }
     let folder = if backup == Some(true) {
         LibraryFolder::Backups
     } else {
         LibraryFolder::Databases
     }
-    .destination(directory);
+    .destination(&directory);
     let name = name.unwrap_or("Collection");
     let mut dialog =
         database_dialog(window).set_file_name(new_database_name(folder.as_deref(), name));
