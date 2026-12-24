@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AnalyseGames } from "../../controls/AnalyseGames";
 import files from "../../controls/CollectionPage.module.css";
 import styles from "../../controls/DocumentPage.module.css";
 import { GameActions, runGameAction } from "../../controls/GameActions";
@@ -34,7 +35,6 @@ import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameColumn } from "../../generated/DatabaseGameColumn";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
 import { errorText } from "../../ipc";
-import { AnalyseGames } from "./AnalyseGames";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
 import {
   activeFilters,

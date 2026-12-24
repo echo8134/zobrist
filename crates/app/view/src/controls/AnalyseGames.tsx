@@ -1,14 +1,14 @@
 import { LoaderCircle } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useState } from "react";
-import { paces, timeLeft } from "../../controls/analysisPace";
-import collection from "../../controls/CollectionPage.module.css";
-import type { AnalysedRow } from "../../generated/AnalysedRow";
-import type { DatabaseEntry } from "../../generated/DatabaseEntry";
-import type { GameAnalysis } from "../../generated/GameAnalysis";
-import type { MistakeCount } from "../../generated/MistakeCount";
-import type { Opening } from "../../generated/Opening";
-import { ask, errorText } from "../../ipc";
+import type { AnalysedRow } from "../generated/AnalysedRow";
+import type { DatabaseEntry } from "../generated/DatabaseEntry";
+import type { GameAnalysis } from "../generated/GameAnalysis";
+import type { MistakeCount } from "../generated/MistakeCount";
+import type { Opening } from "../generated/Opening";
+import { ask, errorText } from "../ipc";
 import styles from "./AnalyseGames.module.css";
+import { paces, timeLeft } from "./analysisPace";
+import collection from "./CollectionPage.module.css";
 
 const { button, confirmation, confirmationActions, confirmButton } = collection;
 const { pathText, refusal, title } = collection;
@@ -199,16 +199,19 @@ export function AnalysisReport({ analysis }: { analysis: GameAnalysis }) {
 
 /**
  * The window for the games chosen in a list, and a line on the page while the window is hidden.
- * Rust keeps the analysis, so it goes on when this page closes and any database shows it again.
+ * Rust keeps the analysis, so it goes on when this page closes and any list of games shows it again.
  */
 export function AnalyseGames({
   path,
+  pgnVersion,
   numbers,
   onClose,
   created,
   openDatabase,
 }: {
   path: string;
+  /** Present for games of a PGN file: the version their list was read from. */
+  pgnVersion?: string | undefined;
   /** The games to analyse. While another analysis runs, they wait. Without them only that one shows. */
   numbers: number[] | undefined;
   onClose: () => void;
@@ -230,7 +233,7 @@ export function AnalyseGames({
   const [stopping, setStopping] = useState(false);
   const running = !!analysis && !analysis.end;
   const unsaved = analysis?.end?.type === "Unsaved";
-  // Every open database shows these, and each can stop, save or discard them.
+  // Every open list of games shows these, and each can stop, save or discard them.
   const shared = running || unsaved;
 
   const read = useCallback(async () => {
@@ -238,7 +241,7 @@ export function AnalyseGames({
     return answer.analysis ?? undefined;
   }, []);
 
-  // Another open database can start an analysis at any time. One that has ended is old news,
+  // Another open list can start an analysis at any time. One that has ended is old news,
   // unless its games are not saved yet.
   useEffect(() => {
     if (shared) return;
@@ -267,7 +270,7 @@ export function AnalyseGames({
     async function poll() {
       try {
         const latest = await read();
-        // Another open database may have discarded the unsaved games.
+        // Another open list may have discarded the unsaved games.
         if (current && (latest || unsaved)) setAnalysis(latest);
       } catch (cause) {
         if (current) setFailure(errorText(cause));
@@ -290,6 +293,10 @@ export function AnalyseGames({
   }, [numbers]);
 
   const evaluating = evaluate && !!engine;
+  const fromPgn = pgnVersion !== undefined;
+  // Only a database can hold the earlier games.
+  const comparable = !fromPgn || references.length > 0;
+  const comparing = compare && comparable;
   // A refused start returns to the same choices, so they must not load again.
   const choosing = !!numbers;
   useEffect(() => {
@@ -321,7 +328,8 @@ export function AnalyseGames({
         const marked = others.find(
           (entry) => cards[entry.path]?.role === "Reference",
         );
-        setReference(marked?.path ?? path);
+        const usual = fromPgn ? others[0]?.path : path;
+        setReference(marked?.path ?? usual ?? path);
       },
       (cause: unknown) => {
         if (current) setFailure(errorText(cause));
@@ -330,7 +338,7 @@ export function AnalyseGames({
     return () => {
       current = false;
     };
-  }, [choosing, path]);
+  }, [choosing, path, fromPgn]);
 
   function close() {
     setOpen(false);
@@ -363,18 +371,19 @@ export function AnalyseGames({
       const answer = ask({
         type: "AnalyseDatabaseGames",
         path,
+        ...(pgnVersion !== undefined && { pgn_version: pgnVersion }),
         numbers,
         destination,
         engine: evaluating
           ? { thinking_time: pace, mark_mistakes: markMistakes }
           : null,
-        reference: compare ? reference : null,
+        reference: comparing ? reference : null,
       });
       setAnalysis({
         source: path,
         destination,
         games: numbers.length,
-        comparing: compare,
+        comparing,
         positions: 0,
         done: 0,
         seconds_left: 0,
@@ -466,8 +475,8 @@ export function AnalyseGames({
       ) : (
         <>
           <p>
-            The analysed games go into a new database, and this one stays as it
-            is.
+            The analysed games go into a new database, and this{" "}
+            {fromPgn ? "file" : "one"} stays as it is.
           </p>
           <fieldset className={choices}>
             <label>
@@ -513,22 +522,25 @@ export function AnalyseGames({
             <label>
               <input
                 type="checkbox"
-                checked={compare}
+                checked={comparing}
+                disabled={!comparable}
                 onChange={() => setCompare(!compare)}
               />
               Find the new move
             </label>
             <p className={detail}>
-              Compares each game with the games played before it.
+              {comparable
+                ? "Compares each game with the games played before it."
+                : "Add a database with earlier games in Files first."}
             </p>
-            {compare && (
+            {comparing && (
               <select
                 aria-label="Reference database"
                 value={reference}
                 title={reference}
                 onChange={(event) => setReference(event.target.value)}
               >
-                <option value={path}>This database</option>
+                {!fromPgn && <option value={path}>This database</option>}
                 {references.map((entry) => (
                   <option key={entry.path} value={entry.path}>
                     {entry.name}
@@ -612,7 +624,7 @@ export function AnalyseGames({
           <button
             type="button"
             className={`${button} ${confirmButton}`}
-            disabled={!evaluating && !compare}
+            disabled={!evaluating && !comparing}
             onClick={() => void start(numbers)}
           >
             Analyse…

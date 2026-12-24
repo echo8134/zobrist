@@ -746,6 +746,7 @@ describe("the PGN files page", () => {
       "Export selected games…",
       "Print selected games…",
       "Train with selected games…",
+      "Analyse selected games…",
       "Copy selected rows",
     ]);
     await browser.keys("Escape");
@@ -771,6 +772,19 @@ describe("the PGN files page", () => {
     await printing.$("aria/Close print window").click();
     await expect(printing).not.toExist();
 
+    await act("Analyse selected games…");
+    const analysis = browser.$("dialog:modal");
+    await expect(analysis.$("h2")).toHaveText("Analyse 2 games");
+    await expect(
+      analysis.$("p=Add a database with earlier games in Files first."),
+    ).toBeDisplayed();
+    await expect(
+      analysis.$("label=Find the new move").$("input"),
+    ).toBeDisabled();
+    await expect(analysis.$("button=Analyse…")).toBeDisabled();
+    await analysis.$("button=Cancel").click();
+    await expect(analysis).not.toExist();
+
     const drill = `${work}/chosen-drill.zobrist`;
     await answerNextPicker("PickNewDatabasePath", drill);
     await act("Train with selected games…");
@@ -779,7 +793,29 @@ describe("the PGN files page", () => {
     );
     expect(existsSync(drill)).toBe(true);
 
+    const analysed = `${work}/chosen-analysed.zobrist`;
+    await answerNextPicker("PickNewDatabasePath", analysed);
+    await act("Analyse selected games…");
+    await analysis.$("button=Analyse…").click();
+    await expect(analysis.$("h2")).toHaveText("2 games analysed");
+    expect(await analysis.$$("tbody td").map((cell) => cell.getText())).toEqual(
+      ["Eve", "Finn", "undated", "Cora", "Dan", "undated"],
+    );
+    await analysis.$("button=Close").click();
+    expect(existsSync(analysed)).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe(contents);
+
     writeFileSync(path, `${second}\n${contents}`);
+    const late = `${work}/chosen-late.zobrist`;
+    await answerNextPicker("PickNewDatabasePath", late);
+    await act("Analyse selected games…");
+    await analysis.$("button=Analyse…").click();
+    await expect(analysis.$("h2")).toHaveText("The analysis failed");
+    await expect(analysis.$('[role="alert"]')).toHaveText(
+      "This file changed since the list was read. Reopen the file and choose the game again.",
+    );
+    expect(existsSync(late)).toBe(false);
+    await analysis.$("button=Close").click();
     await act("Copy selected games");
     await expect(line()).toHaveText(
       "This file changed since the list was read. Reopen the file and choose the game again.",
