@@ -47,8 +47,7 @@ describe("optional Zobrist account", () => {
     }
   });
 
-  it("stacks Google, Apple and email at one size in both themes and starts Google from the keyboard", async function () {
-    this.timeout(60_000);
+  it("stacks Google, Apple and email at one size in both themes and starts Google from the keyboard", async () => {
     mkdirSync(pictures, { recursive: true });
     const work = mkdtempSync(join(tmpdir(), "zobrist-sign-in-layout-"));
     try {
@@ -107,6 +106,34 @@ describe("optional Zobrist account", () => {
               const [first, second, third] = buttons.map(({ top }) => top);
               expect(second).toBeGreaterThanOrEqual((first ?? 0) + 44);
               expect(third).toBeGreaterThanOrEqual((second ?? 0) + 44);
+              const page = app.$('main[data-section="User"]:not([hidden])');
+              const pageLeft = await page.getLocation("x");
+              // Unlike the outer width, this leaves out a scrollbar.
+              const room = Number(
+                await app.execute(
+                  "return arguments[0].clientWidth",
+                  await page.getElement(),
+                ),
+              );
+              const connect = app.$("button=Connect");
+              for (const { left, width } of [
+                ...buttons,
+                {
+                  left: await connect.getLocation("x"),
+                  width: await connect.getSize("width"),
+                },
+              ]) {
+                expect(left).toBeGreaterThanOrEqual(pageLeft);
+                expect(left + width).toBeLessThanOrEqual(pageLeft + room);
+              }
+              expect(
+                Number(
+                  await app.execute(
+                    "return arguments[0].scrollWidth",
+                    await page.getElement(),
+                  ),
+                ),
+              ).toBeLessThanOrEqual(room);
               expect(
                 await app.execute<string, [WebdriverIO.Element]>(
                   "return getComputedStyle(arguments[0]).backgroundImage",
@@ -142,7 +169,7 @@ describe("optional Zobrist account", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 
   it("binds one browser return to this app, exchanges with PKCE and signs out locally first", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-sign-in-"));

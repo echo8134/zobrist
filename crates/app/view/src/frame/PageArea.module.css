@@ -192,6 +192,14 @@
   }
 }
 
+/* The sign-in buttons of User keep the size of Google's artwork. In a narrow window with the
+   sidebar they need most of the area's padding, of which 4px stays for a focus ring. */
+@container page (width < 214px) {
+  .area[data-section="User"] > * {
+    margin-inline: -28px -36px;
+  }
+}
+
 .home {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

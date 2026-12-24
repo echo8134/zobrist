@@ -208,3 +208,13 @@ summary.row:focus-visible {
     margin-left: var(--user-row-inset);
   }
 }
+/* Below the width of a sign-in button and its two insets, the page gives up the insets. */
+@container page (width < 214px) {
+  .content {
+    --user-row-inset: 0px;
+  }
+  .row {
+    gap: var(--files-toolbar-gap);
+    padding-inline: 0;
+  }
+}
