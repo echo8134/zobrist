@@ -47,6 +47,7 @@ import {
   type Library,
   message,
 } from "./api";
+import { EnginePanel } from "./EnginePanel";
 import type { CloudPanel } from "./References";
 
 const {
@@ -190,6 +191,7 @@ export function Analyses({
   setTheme,
 }: Props) {
   const [catalog, setCatalog] = useState(false);
+  const [engine, setEngine] = useState(false);
   const [chosen, setChosen] = useState<CloudChoice>();
   const [page, setPage] = useState<Page>("Analysis");
   const onBoard = shown && page === "Analysis";
@@ -962,6 +964,16 @@ export function Analyses({
                 opensMenu: mustChoose,
               }}
             />
+            <button
+              type="button"
+              className="actionButton"
+              title="Analyse the position with Stockfish on your device"
+              aria-pressed={engine}
+              disabled={text || !picture}
+              onClick={() => setEngine(!engine)}
+            >
+              Engine
+            </button>
             {current && !editor.conflict && (
               <label className="history">
                 <History />
@@ -1069,6 +1081,11 @@ export function Analyses({
                       choose: chooseCloud,
                     }),
                   }}
+                  engine={
+                    engine && (
+                      <EnginePanel pgn={drawn.pgn} place={picture.place} />
+                    )
+                  }
                   key={drawn.key}
                   picture={picture}
                   edit={(intent) => send(intent, drawn)}

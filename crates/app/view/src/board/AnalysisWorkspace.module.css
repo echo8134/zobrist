@@ -37,6 +37,17 @@
     grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
     grid-template-rows: minmax(155px, 55fr) minmax(230px, 45fr);
   }
+
+  .tiles[data-panel][data-engine] {
+    grid-template-rows: minmax(155px, 30fr) minmax(150px, 25fr) minmax(
+        230px,
+        45fr
+      );
+  }
+}
+
+.tiles[data-engine] {
+  grid-template-rows: minmax(150px, 2fr) minmax(190px, 2fr) minmax(120px, 1fr);
 }
 
 .boardTile {
@@ -57,6 +68,17 @@
 
   .tiles[data-panel] {
     grid-template-rows: min(100cqw + 128px, 55svh + 144px) 220px minmax(
+        360px,
+        65svh
+      );
+  }
+
+  .tiles[data-engine] {
+    grid-template-rows: min(100cqw + 128px, 55svh + 144px) 320px 200px 120px;
+  }
+
+  .tiles[data-panel][data-engine] {
+    grid-template-rows: min(100cqw + 128px, 55svh + 144px) 220px 200px minmax(
         360px,
         65svh
       );

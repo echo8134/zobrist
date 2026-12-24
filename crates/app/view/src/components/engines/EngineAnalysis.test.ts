@@ -15,15 +15,11 @@ import {
   StartFaceTasks,
 } from "../../component";
 import { Menu } from "../../controls/Menu";
+import { searchMeasurements } from "../../controls/searchMeasurements";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import type { EngineOffer } from "../../generated/EngineOffer";
 import type { Response } from "../../generated/Response";
-import {
-  addVariation,
-  EngineAnalysis,
-  followAnalysis,
-  searchMeasurements,
-} from "./EngineAnalysis";
+import { addVariation, EngineAnalysis, followAnalysis } from "./EngineAnalysis";
 import { EnginesPage, EngineTools } from "./EnginesPage";
 import { removeCloud, restoreCloud, useCloudLookup } from "./LichessCloud";
 

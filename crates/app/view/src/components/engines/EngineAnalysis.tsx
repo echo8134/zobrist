@@ -16,13 +16,14 @@ import {
   StartFaceTasks,
   sameBoardPlace,
 } from "../../component";
+import styles from "../../controls/EngineAnalysis.module.css";
 import { IconButton } from "../../controls/IconButton";
+import { searchMeasurements } from "../../controls/searchMeasurements";
 import type { AnalysisLine } from "../../generated/AnalysisLine";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import type { EngineEntry } from "../../generated/EngineEntry";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
-import styles from "./EngineAnalysis.module.css";
 import {
   EngineSetup,
   engineLabel,
@@ -44,24 +45,6 @@ type VariationSource =
   | (BoardPlace & { game: number; provider: CloudEngine });
 type Run = "Starting local" | "Local" | CloudEngine;
 const { panel, lineControls, live, setup, feedback, stored } = styles;
-const speed = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-
-export function searchMeasurements(
-  depth: number | null,
-  nodesPerSecond: number | null,
-) {
-  const measurements = [];
-  if (depth !== null) measurements.push(`depth ${depth}`);
-  if (nodesPerSecond !== null) {
-    measurements.push(
-      nodesPerSecond < 1000
-        ? `${nodesPerSecond} N/s`
-        : `${speed.format(nodesPerSecond / 1000)} kN/s`,
-    );
-  }
-  return measurements.join(" · ");
-}
-
 let lastGeneration = 0;
 let requestedLines = 2;
 
