@@ -116,6 +116,7 @@ impl PgnBatch {
                             problem.reason,
                             pgn::Reason::IllegalMove(_)
                                 | pgn::Reason::AmbiguousMove(_)
+                                | pgn::Reason::UnreadableMove(_)
                                 | pgn::Reason::InvalidFen
                         )
                 });
