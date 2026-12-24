@@ -107,7 +107,7 @@ describe("feedback steps", () => {
     await openPage("Files");
     await openPage("Tactics");
     await browser.$("header").$("aria/New board").click();
-    await expect(browser.$("main cg-board")).toBeDisplayed();
+    await expect(browser.$("main[data-game] cg-board")).toBeDisplayed();
     await browser.$("header").$("aria/Collapse the icon bar").click();
     await expect(entry("Assistant")).toHaveAttribute("title", "Assistant");
     await expectIndicator();

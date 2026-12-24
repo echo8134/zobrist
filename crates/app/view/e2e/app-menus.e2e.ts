@@ -131,7 +131,7 @@ describe("the Application menu", () => {
       await entry(app, "File", "New board").click();
 
       await expect(menu(app)).not.toExist();
-      await expect(app.$("main cg-board")).toBeDisplayed();
+      await expect(app.$("main[data-game] cg-board")).toBeDisplayed();
       await expect(boardTabs(app)).toBeElementsArrayOfSize(1);
       await plusButton(app).click();
       await expect(boardTabs(app)).toBeElementsArrayOfSize(2);

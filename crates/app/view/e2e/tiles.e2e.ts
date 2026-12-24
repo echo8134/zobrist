@@ -689,7 +689,7 @@ describe("a board tab as tiles", () => {
   });
 });
 
-const board = () => browser.$("main cg-board");
+const board = () => browser.$("main[data-game] cg-board");
 // The board works out the square under the pointer once per frame, so the pointer rests
 // before the button goes up.
 const oneFrame = 100;
@@ -715,8 +715,8 @@ async function dragPiece(from: string, to: string) {
 const marked = (mark: "last-move" | "selected" | "move-dest") =>
   inWindow<string[]>(
     browser,
-    `const board = document.querySelector("main cg-board").getBoundingClientRect();
-    return [...document.querySelectorAll("main cg-board square." + arguments[0])]
+    `const board = document.querySelector("main[data-game] cg-board").getBoundingClientRect();
+    return [...document.querySelectorAll("main[data-game] cg-board square." + arguments[0])]
       .map((mark) => mark.getBoundingClientRect())
       .filter(({ width }) => width > 0)
       .map(({ x, y }) => {
@@ -768,7 +768,7 @@ const noteBoardFrames = () =>
     window.boardFrames = [];
     window.boardAtGlideStart = undefined;
     const note = () => {
-      const board = document.querySelector("main cg-board");
+      const board = document.querySelector("main[data-game] cg-board");
       if (!board || !window.boardFrames) return;
       const place = () => {
         const { y, width, height } = board.getBoundingClientRect();
@@ -925,7 +925,7 @@ describe("the board in its tile", () => {
       browser.$('main [aria-label="Analysis layout"]'),
     ).not.toExist();
     await expectBoard(startPositionWithWhiteAtBottom);
-    expect(await rectangleOf("main cg-board")).toEqual({
+    expect(await rectangleOf("main[data-game] cg-board")).toEqual({
       x: 85,
       y: 192,
       width: 496,
@@ -974,7 +974,7 @@ describe("the board in its tile", () => {
       Board: { x: 54, y: 86, width: 458, height: 708 },
       Notation: { x: 518, y: 86, width: 756, height: 708 },
     });
-    await expectRectangle("main cg-board", {
+    await expectRectangle("main[data-game] cg-board", {
       x: 83,
       y: 240,
       width: 400,
@@ -992,7 +992,7 @@ describe("the board in its tile", () => {
     });
     // The tile leaves 302 by 652 pixels inside its margins of 28. The board takes 296 of
     // them, which is 8 times 37, and stands in the middle of the tile at 233, 440.
-    await expectRectangle("main cg-board", {
+    await expectRectangle("main[data-game] cg-board", {
       x: 85,
       y: 292,
       width: 296,
@@ -1209,7 +1209,7 @@ describe("the board in its tile", () => {
     await expect(tile("Board").$("cg-board")).toExist();
     await expectBoard(afterPromotion);
     // The board measures itself while its tile fades in, and it has the size of the tile.
-    await expectRectangle("main cg-board", {
+    await expectRectangle("main[data-game] cg-board", {
       x: 82,
       y: 240,
       width: 400,
@@ -1262,7 +1262,7 @@ describe("the board in its tile", () => {
     });
     await expectBoard(afterPromotionWithBlackAtBottom);
     expect(await boardMenuTitles()).toEqual(boardMenus);
-    expect(await rectangleOf("main cg-board")).toEqual({
+    expect(await rectangleOf("main[data-game] cg-board")).toEqual({
       x: 85,
       y: 126,
       width: 496,

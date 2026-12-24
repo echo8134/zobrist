@@ -128,7 +128,7 @@ async function expectPieceSize(app: WebdriverIO.Browser, percent: number) {
   const size = `${percent}% ${percent}%`;
   await app.waitUntil(
     async () =>
-      (await app.$("main cg-board piece").getCSSProperty("background-size"))
+      (await app.$("main[data-game] cg-board piece").getCSSProperty("background-size"))
         .value === size,
     { timeoutMsg: `Expected pieces scaled to ${percent}%` },
   );
@@ -156,7 +156,7 @@ async function expectChessnutBoard(app: WebdriverIO.Browser) {
 }
 
 async function expectDefaultBoard(app: WebdriverIO.Browser) {
-  const board = app.$("main cg-board");
+  const board = app.$("main[data-game] cg-board");
   await expect(board).toBeDisplayed();
   await expectPiece(
     app,

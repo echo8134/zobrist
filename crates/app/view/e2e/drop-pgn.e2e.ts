@@ -115,7 +115,7 @@ describe("dropping files on the window", () => {
 
       await app.$("header").$("aria/New board").click();
       await showBoardTile("Comments", app);
-      const board = app.$("main:not([hidden]) cg-board");
+      const board = app.$("main[data-game]:not([hidden]) cg-board");
       await expect(board).toBeDisplayed();
       await clickSquare("e2", app);
       await clickSquare("e4", app);

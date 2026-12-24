@@ -54,7 +54,7 @@ describe("opening a game link in the Library", () => {
       "New game",
       "Aster - Birch",
     ]);
-    await expect(browser.$("main cg-board piece")).toExist();
+    await expect(browser.$("main[data-game] cg-board piece")).toExist();
     expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
     const notation = tile("Notation").$("ol");
     expect(await notation.$$("button").map((move) => move.getText())).toEqual([
