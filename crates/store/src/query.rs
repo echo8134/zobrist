@@ -15,7 +15,7 @@ use crate::index_file::{self, Card, Covered, Games, IndexPiece, List, PositionIn
 use crate::shared_games::SharedGames;
 use crate::{Database, OpenError, PgnGameRow};
 
-const PAGE_SIZE: usize = 100;
+pub(super) const PAGE_SIZE: usize = 100;
 
 /// The four-digit year of a PGN date, even if its month or day is unknown.
 #[must_use]
@@ -24,6 +24,12 @@ pub fn pgn_year(date: &str) -> Option<u16> {
         .next()
         .filter(|year| year.len() == 4 && year.bytes().all(|digit| digit.is_ascii_digit()))
         .and_then(|year| year.parse().ok())
+}
+
+/// The rating in a PGN tag. Zero stands for a player without one.
+#[must_use]
+pub fn pgn_rating(elo: &str) -> Option<u16> {
+    elo.trim().parse().ok().filter(|&elo| elo > 0)
 }
 
 /// The column that orders a game list.
@@ -835,6 +841,33 @@ impl Database {
             }
         }
         Ok(rows)
+    }
+
+    /// Collects something from the rows of all games on several cores and joins the parts in the
+    /// order of the games.
+    pub(super) fn fold_rows<T: Default + Send>(
+        &self,
+        select: impl Fn(&mut T, &PgnGameRow) + Sync,
+        join: impl Fn(&mut T, T),
+    ) -> Result<T, OpenError> {
+        let mut all = T::default();
+        let mut covered = Covered::default();
+        if let Some(index) = &self.index {
+            let mut indexed = T::default();
+            let take = |part| join(&mut indexed, part);
+            if index.select_rows(&select, take).is_ok() {
+                all = indexed;
+                covered = index.covered;
+            }
+        }
+        let mut decoder = self.decoder_after(covered)?;
+        for number in covered.games + 1.. {
+            let Some(row) = decoder.next_row(number)? else {
+                break;
+            };
+            select(&mut all, &row);
+        }
+        Ok(all)
     }
 
     /// Applies an additional header filter before sorting, counting and paging matches.

@@ -78,6 +78,7 @@ mod codec;
 mod compose;
 mod import;
 mod index_file;
+mod names;
 mod novelty;
 mod pending_write;
 mod pgn_file;
@@ -94,6 +95,7 @@ pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
     import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
 };
+pub use names::{NameColumn, NameKind, NameList, NameQuery, NameRow};
 pub use novelty::Novelty;
 pub use pending_write::PendingWrite;
 pub use pgn_file::{
@@ -112,7 +114,7 @@ pub use compose::{
 };
 pub use query::{
     ComparisonGame, ComparisonMove, DatabaseMove, GameColumn, GameList, GameQuery,
-    PositionComparison, PositionMatches, pgn_year,
+    PositionComparison, PositionMatches, pgn_rating, pgn_year,
 };
 pub use reference::ReferenceCount;
 

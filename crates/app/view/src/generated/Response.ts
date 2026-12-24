@@ -21,6 +21,7 @@ import type { DatabaseGame } from "./DatabaseGame";
 import type { DatabaseImport } from "./DatabaseImport";
 import type { DatabaseLineAnswer } from "./DatabaseLineAnswer";
 import type { DatabaseMember } from "./DatabaseMember";
+import type { DatabaseNameRow } from "./DatabaseNameRow";
 import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
 import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
@@ -499,6 +500,14 @@ members: Array<DatabaseMember>, } | { "type": "ListDatabaseGames",
 rows: Array<GameRow>, 
 /**
  * Number of matches across all pages.
+ */
+total: number, } | { "type": "ListDatabaseNames", 
+/**
+ * Rows in the requested order.
+ */
+rows: Array<DatabaseNameRow>, 
+/**
+ * Number of names across all pages.
  */
 total: number, } | { "type": "AddDatabase", 
 /**

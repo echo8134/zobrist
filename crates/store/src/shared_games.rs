@@ -12,7 +12,7 @@ use std::sync::{Arc, PoisonError, Weak};
 use shakmaty::{Chess, EnPassantMode, Position};
 
 use crate::codec::{self, Dictionary, PositionRecord};
-use crate::index_file::{Covered, Games, IndexPiece};
+use crate::index_file::{Games, IndexPiece};
 use crate::query::notation;
 use crate::{Database, Indexes, OpenError, PgnGameRow, pgn_year};
 
@@ -161,27 +161,10 @@ impl Database {
         &self,
         hash: impl Fn(&PgnGameRow) -> Option<u64> + Sync,
     ) -> Result<Vec<(u64, u64)>, OpenError> {
-        let mut found = Vec::new();
-        let mut covered = Covered::default();
-        if let Some(index) = &self.index {
-            let select = |rows: &mut Vec<_>, row: &PgnGameRow| {
-                rows.extend(hash(row).map(|hash| (row.number, hash)));
-            };
-            let mut indexed = Vec::new();
-            let take = |mut rows| indexed.append(&mut rows);
-            if index.select_rows(select, take).is_ok() {
-                found = indexed;
-                covered = index.covered;
-            }
-        }
-        let mut decoder = self.decoder_after(covered)?;
-        for number in covered.games + 1.. {
-            let Some(row) = decoder.next_row(number)? else {
-                break;
-            };
-            found.extend(hash(&row).map(|hash| (number, hash)));
-        }
-        Ok(found)
+        self.fold_rows(
+            |found: &mut Vec<_>, row| found.extend(hash(row).map(|hash| (row.number, hash))),
+            |found, mut later| found.append(&mut later),
+        )
     }
 
     /// Reads these games of the collection at this place among the sources.

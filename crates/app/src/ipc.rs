@@ -38,9 +38,9 @@ pub use database_collection::{
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
-    DatabaseGameQuery, DatabaseGameTarget, DatabaseMove, DatabasePositionAnswer,
-    DatabasePositionGame, DatabasePositionQuery, DatabaseVariation, RepertoireHints,
-    RepertoireQuery,
+    DatabaseGameQuery, DatabaseGameTarget, DatabaseMove, DatabaseNameQuery, DatabaseNameRow,
+    DatabasePositionAnswer, DatabasePositionGame, DatabasePositionQuery, DatabaseVariation,
+    RepertoireHints, RepertoireQuery,
 };
 pub use database_line::{DatabaseLineAnswer, DatabaseLineQuery};
 pub use engine_catalog::{CatalogEngine, EngineOffer, EngineVariant, ReleaseCheck};
@@ -1171,6 +1171,13 @@ pub enum Response {
         /// Rows in the requested order, with their original game numbers.
         rows: Vec<GameRow>,
         /// Number of matches across all pages.
+        total: usize,
+    },
+    /// One page of the players or tournaments in the selected collection.
+    ListDatabaseNames {
+        /// Rows in the requested order.
+        rows: Vec<DatabaseNameRow>,
+        /// Number of names across all pages.
         total: usize,
     },
     /// The updated list and count from the selected database.

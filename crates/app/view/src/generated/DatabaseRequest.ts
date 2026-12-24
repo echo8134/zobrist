@@ -2,6 +2,7 @@
 import type { CollectionCard } from "./CollectionCard";
 import type { DatabaseGameQuery } from "./DatabaseGameQuery";
 import type { DatabaseMember } from "./DatabaseMember";
+import type { DatabaseNameQuery } from "./DatabaseNameQuery";
 import type { GamesToAnalyse } from "./GamesToAnalyse";
 import type { SelectionAction } from "./SelectionAction";
 import type { TagEdit } from "./TagEdit";
@@ -73,7 +74,15 @@ path: string,
 /**
  * The filters, ordering and page chosen by the player.
  */
-query: DatabaseGameQuery, } | { "type": "AddDatabase", 
+query: DatabaseGameQuery, } | { "type": "ListDatabaseNames", 
+/**
+ * The collection on this device.
+ */
+path: string, 
+/**
+ * The filters, ordering and page chosen by the player.
+ */
+query: DatabaseNameQuery, } | { "type": "AddDatabase", 
 /**
  * The absolute path chosen by the player.
  */

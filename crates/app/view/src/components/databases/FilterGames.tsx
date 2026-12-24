@@ -19,6 +19,8 @@ export const noFilters: Pick<DatabaseGameQuery, "player" | "event" | "extra"> =
     player: null,
     event: null,
     extra: {
+      players: [],
+      tournament: null,
       opponent: "",
       white: "",
       black: "",
@@ -51,10 +53,38 @@ function span(from: string | number | null, through: string | number | null) {
   return from === through ? `${from}` : `${from}–${through}`;
 }
 
+type ActiveFilter = { text: string; without: DatabaseGameQuery };
+
+/** The players and the tournament chosen in their lists. The filter window has no field for them. */
+function chosenNames(query: DatabaseGameQuery): ActiveFilter[] {
+  const { extra } = query;
+  const without = (change: Partial<HeaderFilters>) => ({
+    ...query,
+    extra: { ...extra, ...change },
+    page: 1,
+  });
+  return [
+    ...extra.players.map((name) => ({
+      text: `Player is ${name}`,
+      without: without({
+        players: extra.players.filter((other) => other !== name),
+      }),
+    })),
+    ...(extra.tournament === null
+      ? []
+      : [
+          {
+            text: `Tournament is ${extra.tournament}`,
+            without: without({ tournament: null }),
+          },
+        ]),
+  ];
+}
+
 /** The filters in effect, each with the query that lacks only this one. */
 export function activeFilters(query: DatabaseGameQuery) {
   const { player, event, extra } = query;
-  const found: { text: string; without: DatabaseGameQuery }[] = [];
+  const found = chosenNames(query);
   const add = (text: string, change: Partial<DatabaseGameQuery>) =>
     found.push({ text, without: { ...query, ...change, page: 1 } });
   const addExtra = (text: string, change: Partial<HeaderFilters>) =>
@@ -113,21 +143,31 @@ export function FilterBar({
           {search.name}
         </button>
       ))}
-      {active.map(({ text, without }) => (
-        <span key={text} className={chip}>
-          {text}
-          <button
-            type="button"
-            aria-label={`Remove filter ${text}`}
-            title="Remove filter"
-            onClick={() => apply(without)}
-          >
-            <X aria-hidden="true" />
-          </button>
-        </span>
-      ))}
+      <FilterChips filters={active} apply={apply} />
     </fieldset>
   );
+}
+
+function FilterChips({
+  filters,
+  apply,
+}: {
+  filters: ActiveFilter[];
+  apply: (query: DatabaseGameQuery) => void;
+}) {
+  return filters.map(({ text, without }) => (
+    <span key={text} className={chip}>
+      {text}
+      <button
+        type="button"
+        aria-label={`Remove filter ${text}`}
+        title="Remove filter"
+        onClick={() => apply(without)}
+      >
+        <X aria-hidden="true" />
+      </button>
+    </span>
+  ));
 }
 
 // A function of its own runs only when the field appears, not on every render.
@@ -160,6 +200,7 @@ export function FilterGames({
   const [label, setLabel] = useState<string>();
   const [failure, setFailure] = useState("");
   const { extra } = draft;
+  const chosen = chosenNames(draft);
   const answer = useGamePage(path, draft, refresh);
   const page = answer?.query === draft ? answer.page : undefined;
   const refused = typeof page === "string" ? page : "";
@@ -264,6 +305,11 @@ export function FilterGames({
               </button>
             </span>
           ))}
+        </fieldset>
+      )}
+      {chosen.length > 0 && (
+        <fieldset className={bar} aria-label="Chosen names">
+          <FilterChips filters={chosen} apply={setDraft} />
         </fieldset>
       )}
       <form
