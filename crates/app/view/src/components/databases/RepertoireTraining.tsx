@@ -168,14 +168,16 @@ function Question({
   const [verdict, setVerdict] = useState<Verdict>();
   const [missed, miss] = useState(false);
   const [problem, report] = useState<string>();
-  // Only the latest answer counts: a move can be on its way when the player gives up.
-  const asked = useRef(0);
+  // Each answer is saved, so a second one waits until the first is judged.
+  const judging = useRef(false);
+  const [busy, setBusy] = useState(false);
   const { key } = question;
 
   const answer = useCallback(
     async (played: ExerciseMove | null) => {
-      asked.current += 1;
-      const turn = asked.current;
+      if (judging.current) return;
+      judging.current = true;
+      setBusy(true);
       report(undefined);
       try {
         const { answer } = await ask({
@@ -185,7 +187,6 @@ function Question({
           played,
           missed,
         });
-        if (turn !== asked.current) return;
         setVerdict({ answer, found: played !== null });
         if (answer.type === "Wrong" || played === null) miss(true);
         setPosition(
@@ -194,9 +195,11 @@ function Question({
             : { ...question.position },
         );
       } catch (cause) {
-        if (turn !== asked.current) return;
         report(errorText(cause));
         setPosition({ ...question.position });
+      } finally {
+        judging.current = false;
+        setBusy(false);
       }
     },
     [path, side, key, missed, question],
@@ -250,6 +253,7 @@ function Question({
             <button
               type="button"
               className="actionButton"
+              disabled={busy}
               onClick={() => void answer(null)}
             >
               Show move
