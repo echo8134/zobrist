@@ -566,28 +566,28 @@ export function PageArea({
             </div>
           )}
         />
-      ) : shown ? (
-        <shown.component.page.view
-          app={
-            documentPath
-              ? {
-                  ...shown.app,
-                  openOnBoard: (opened) =>
-                    change({
-                      ...opened,
-                      type: "openTab",
-                      fromDocument: documentPath,
-                      background: opened.background || !active,
-                    }),
-                }
-              : shown.app
-          }
-          active={active && (!documentPath || !onActivate)}
-          selectBeforeOpen={!!tabKey}
-          {...(documentPath ? { documentPath } : {})}
-        />
       ) : (
-        <p className={versionLine}>Coming soon</p>
+        shown && (
+          <shown.component.page.view
+            app={
+              documentPath
+                ? {
+                    ...shown.app,
+                    openOnBoard: (opened) =>
+                      change({
+                        ...opened,
+                        type: "openTab",
+                        fromDocument: documentPath,
+                        background: opened.background || !active,
+                      }),
+                  }
+                : shown.app
+            }
+            active={active && (!documentPath || !onActivate)}
+            selectBeforeOpen={!!tabKey}
+            {...(documentPath ? { documentPath } : {})}
+          />
+        )
       )}
     </main>
   );
