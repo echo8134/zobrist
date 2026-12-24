@@ -511,6 +511,7 @@ export function PageArea({
     <main
       className={area}
       data-document={documentPath}
+      data-database={(documentPath && page === "Databases") || undefined}
       data-section={documentPath ? undefined : page}
       data-files={library || undefined}
       hidden={!active}

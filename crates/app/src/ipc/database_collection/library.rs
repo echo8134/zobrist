@@ -8,16 +8,18 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shakmaty::{Color, EnPassantMode, fen::Fen};
+use shakmaty::{Color, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
-use zobrist_core::editor::{GameEditor, PlacedStep};
+use zobrist_core::editor::{GameEditor, PlacedStep, split_comments};
+use zobrist_core::game::Move;
 use zobrist_store::{
     AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, compose_collection,
     import_pgn_export_for_task,
 };
 
-use crate::ipc::DatabaseGame;
+use crate::ipc::drawing::BoardShapes;
 use crate::ipc::local_library::{self, LibraryFolder, plain};
+use crate::ipc::{DatabaseGame, MoveSquares};
 
 use super::{
     CatalogEdit, DatabaseGameQuery, Response, RunningWrite, database_error, file_name,
@@ -548,12 +550,18 @@ pub(super) fn save(
     Ok(Response::SaveCollectionCard { cards })
 }
 
-/// The board after one move of a previewed game.
+/// The board at one place of a previewed game.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct PreviewPosition {
-    /// The place of the move in the notation.
+    /// The place in the notation. The start position has the empty place.
     place: Vec<usize>,
     fen: String,
+    /// The move that led here, unless it is the start position or a null move.
+    last_move: Option<MoveSquares>,
+    /// The squares and arrows that the annotator drew here.
+    #[serde(flatten)]
+    shapes: BoardShapes,
 }
 
 pub(super) fn preview(path: &Path, number: NonZeroU64) -> io::Result<Response> {
@@ -562,7 +570,13 @@ pub(super) fn preview(path: &Path, number: NonZeroU64) -> io::Result<Response> {
         .map_err(database_error)?
         .ok_or_else(|| io::Error::other("This game is no longer available."))?;
     let editor = GameEditor::new(game);
-    let mut positions = Vec::new();
+    let (_, shapes) = editor.comment();
+    let mut positions = vec![PreviewPosition {
+        place: Vec::new(),
+        fen: Fen::from_position(editor.position(), EnPassantMode::Legal).to_string(),
+        last_move: None,
+        shapes: BoardShapes::from(&shapes),
+    }];
     collect_positions(editor.walk(), &mut positions);
     Ok(Response::PreviewDatabaseGame {
         game: DatabaseGame::read(number, editor.game().clone()),
@@ -575,10 +589,18 @@ fn collect_positions<'game>(
     positions: &mut Vec<PreviewPosition>,
 ) {
     for placed in steps {
-        let position = placed.step().position_after();
+        let step = placed.step();
+        let position = step.position_after();
+        let last_move = match step.node().played() {
+            Move::Legal(played) => MoveSquares::from_move(played, step.position_before().turn()),
+            Move::Null => None,
+        };
+        let (_, shapes) = split_comments(step.node().comments_after());
         positions.push(PreviewPosition {
             place: placed.place().0,
             fen: Fen::from_position(&position, EnPassantMode::Legal).to_string(),
+            last_move,
+            shapes: BoardShapes::from(&shapes),
         });
         for line in placed.variations() {
             collect_positions(line, positions);
@@ -884,7 +906,7 @@ mod tests {
         let path = directory.join("Example.zobrist");
         fs::write(
             &pgn,
-            "[Event \"A\"]\n[White \"Lasker\"]\n[Black \"Capablanca\"]\n[Date \"1921.01.01\"]\n\n1. e4 (1. d4 d5) 1... e5 {Solid.} *\n\n[Event \"B\"]\n[White \"Capablanca\"]\n[Black \"Lasker\"]\n[Date \"1921.01.01\"]\n\n1. d4 *\n",
+            "[Event \"A\"]\n[White \"Lasker\"]\n[Black \"Capablanca\"]\n[Date \"1921.01.01\"]\n\n{[%csl Gd5]} 1. e4 (1. d4 d5 {[%cal Yc2c4]}) 1... e5 {Solid. [%csl Re5][%cal Gg1f3]} *\n\n[Event \"B\"]\n[White \"Capablanca\"]\n[Black \"Lasker\"]\n[Date \"1921.01.01\"]\n\n1. d4 *\n",
         )?;
         let ask = |request| -> io::Result<serde_json::Value> {
             let request: DatabaseRequest = serde_json::from_value(request)?;
@@ -910,10 +932,19 @@ mod tests {
         assert_eq!(
             preview["positions"],
             json!([
-                {"place": [0], "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"},
-                {"place": [1], "fen": "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1"},
-                {"place": [1, 0], "fen": "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2"},
-                {"place": [0, 0], "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"},
+                {"place": [], "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "lastMove": null,
+                 "squares": [{"color": "green", "square": "d5"}], "arrows": []},
+                {"place": [0], "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+                 "lastMove": {"from": "e2", "to": "e4"}, "squares": [], "arrows": []},
+                {"place": [1], "fen": "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1",
+                 "lastMove": {"from": "d2", "to": "d4"}, "squares": [], "arrows": []},
+                {"place": [1, 0], "fen": "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2",
+                 "lastMove": {"from": "d7", "to": "d5"}, "squares": [],
+                 "arrows": [{"color": "yellow", "from": "c2", "to": "c4"}]},
+                {"place": [0, 0], "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+                 "lastMove": {"from": "e7", "to": "e5"},
+                 "squares": [{"color": "red", "square": "e5"}],
+                 "arrows": [{"color": "green", "from": "g1", "to": "f3"}]},
             ])
         );
         assert!(ask(json!({"type":"PreviewDatabaseGame","path":path,"number":3})).is_err());

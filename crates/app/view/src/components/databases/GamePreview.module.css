@@ -119,8 +119,12 @@
 
 .diagram {
   container-type: inline-size;
-  /* The annotations need as much room as the board. */
-  width: min(100%, calc(100cqh - 11rem), 50cqh);
+  /* The annotations need as much room as the squares. */
+  width: min(
+    100%,
+    calc(100cqh - 11rem),
+    calc(50cqh + 2 * var(--board-frame-width))
+  );
   aspect-ratio: 1;
   justify-self: center;
   align-self: center;

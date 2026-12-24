@@ -643,6 +643,8 @@ describe("the data of a game", () => {
     await expect(notation.$("span=1.")).toBeDisplayed();
     await field("White").setValue("Carlsen");
     await field("Black").setValue("Caruana");
+    // Without a window manager, native keys go to the window under the pointer.
+    await nativeClick(browser, field("Black"));
     nativeKey("enter");
     await expect(dialog).not.toExist();
     const selected = () =>
