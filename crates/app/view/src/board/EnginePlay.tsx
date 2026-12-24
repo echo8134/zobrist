@@ -91,8 +91,8 @@ async function act(
   });
 }
 
-/** Opens the board of a new game and lets the engine begin if it has the move. */
-async function play(
+/** Opens the board of a new game, where the engine begins if it has the move. */
+export async function play(
   { game, picture, fresh }: Tab,
   engine: string,
   rating: number | null,
@@ -124,8 +124,8 @@ async function play(
     },
   });
   if (fresh) await ask({ type: "CloseGame", game });
-  if (opened.picture.turn !== side)
-    void letEngineMove(opened.game, opened.picture.revision, table);
+  // On the turn of the player this only tells whether the game is over already.
+  void letEngineMove(opened.game, opened.picture.revision, table);
 }
 
 const engineName = ({ name, test }: EngineEntry) =>
@@ -326,8 +326,10 @@ export function PlayEngineDialog({
 function news({ name, side, state }: Opponent, { turn }: GamePicture) {
   if (state.type === "over") return state.reason;
   if (state.type === "problem") return state.message;
-  if (state.type === "thinking") return `${name} is thinking…`;
-  return turn === side ? "Your move." : `${name} has the move.`;
+  if (turn === side) return "Your move.";
+  return state.type === "thinking"
+    ? `${name} is thinking…`
+    : `${name} has the move.`;
 }
 
 /** What goes on in the game against an engine, and what the player can do beside a move. */

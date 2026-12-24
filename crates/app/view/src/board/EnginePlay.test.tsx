@@ -8,6 +8,7 @@ import {
   engineToMove,
   letEngineMove,
   type Opponent,
+  play,
 } from "./EnginePlay";
 import { apply, type Change, type Shown, type Tab } from "./tabs";
 
@@ -24,6 +25,7 @@ function picture(moves: number, more: Partial<GamePicture> = {}) {
     turn: moves % 2 ? "black" : "white",
     place: Array<number>(moves).fill(0),
     hasNextMove: false,
+    tags: [],
     ...more,
   } as GamePicture;
 }
@@ -195,4 +197,19 @@ test("only the moves of the player are free, until the game is over", () => {
   );
   change({ type: "setOpponent", game: 7, state: undefined });
   expect(now(7)?.opponent).toBeUndefined();
+});
+
+test("a position that ends the game says so before the player moves", async () => {
+  open(0);
+  const tab = now(7);
+  if (!tab) throw new Error("no board");
+  vi.mocked(ask).mockResolvedValueOnce({
+    type: "PlayEngine",
+    opened: { game: 8, picture: picture(0), problem: null },
+  } as never);
+  await play(tab, "/engine", null, "white", table);
+  expect(bar(now(8))[0]).toBe("Your move.");
+  const reason = "Neither side can give mate. The game is drawn.";
+  answers[0]?.resolve({ type: "Over", picture: picture(0), reason });
+  await vi.waitFor(() => expect(bar(now(8))[0]).toBe(reason));
 });

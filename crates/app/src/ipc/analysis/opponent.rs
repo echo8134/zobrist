@@ -269,6 +269,7 @@ impl EngineGameAction {
             Self::Reply { revision } => revision,
             Self::TakeBack => return Ok(EngineGameAnswer::take_back(open, &opponent)),
             Self::Resign => {
+                opponent.released.store(true, Ordering::Release);
                 let winner = !opponent.player;
                 let answer = EngineGameAnswer::over(
                     open,
@@ -280,6 +281,7 @@ impl EngineGameAction {
                 return Ok(answer);
             }
             Self::End => {
+                opponent.released.store(true, Ordering::Release);
                 drop(open_games);
                 spawn_blocking(move || board.opponent.close()).await?;
                 return Ok(EngineGameAnswer::Unchanged);
@@ -312,7 +314,8 @@ impl EngineGameAction {
         let Some((chosen, open)) = chosen.zip(open_games.open_games.get_mut(&game)) else {
             return Ok(EngineGameAnswer::Unchanged);
         };
-        if open.position.revision != revision {
+        // Giving up leaves the revision alone.
+        if open.position.revision != revision || opponent.released.load(Ordering::Acquire) {
             return Ok(EngineGameAnswer::Unchanged);
         }
         let from = chosen.from().unwrap_or_else(|| chosen.to());
@@ -395,6 +398,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Command;
     use std::sync::LockResult;
+    use std::thread;
 
     use serde_json::{Value, json};
     use tauri::async_runtime::block_on;
@@ -403,7 +407,7 @@ mod tests {
     use super::*;
     use crate::ipc::{EngineAction, Request, engines::ENGINE_START};
 
-    /// Plays the move from the file `move` and keeps the commands.
+    /// Plays the move from the file `move` as soon as there is one, and keeps the commands.
     const ENGINE: &str = r#"#!/bin/sh
 folder=${0%/*}
 echo $$ > "$folder/pid"
@@ -413,6 +417,7 @@ while read -r command; do
       uci) echo 'id name Scripted 1'; cat "$folder/options"; echo uciok ;;
       isready) echo readyok ;;
       go*) if [ -e "$folder/broken" ]; then exit 1; fi
+           while [ ! -e "$folder/move" ]; do sleep 0.01; done
            echo "bestmove $(cat "$folder/move")" ;;
       quit) exit ;;
     esac
@@ -425,6 +430,8 @@ done
         directory: tempfile::TempDir,
         games: SharedGames,
         game: usize,
+        /// Its path as the list of engines names it.
+        engine: PathBuf,
         // A poisoned lock still holds its guard.
         _starting: LockResult<MutexGuard<'static, ()>>,
     }
@@ -436,13 +443,15 @@ done
                 directory: tempfile::tempdir()?,
                 games: SharedGames::default(),
                 game: 0,
+                engine: PathBuf::new(),
                 _starting: ENGINE_START.lock(),
             };
             let engine = board.file("engine");
             fs::write(board.file("options"), options)?;
             fs::write(&engine, ENGINE)?;
             fs::set_permissions(&engine, fs::Permissions::from_mode(0o700))?;
-            EngineAction::Register { path: engine }.apply(board.directory.path())?;
+            let entries = EngineAction::Register { path: engine }.apply(board.directory.path())?;
+            board.engine.clone_from(&entries[0].path);
             let opened = board.ask(json!({"type":"OpenPgnText","text":pgn}))?;
             board.game = serde_json::from_value(opened["opened"]["game"].clone())?;
             Ok(board)
@@ -476,7 +485,7 @@ done
 
         fn begin(&self, side: &str, rating: &Value) -> io::Result<Value> {
             let answer = self.analysis(json!({
-                "type":"PlayEngine","game":self.game,"engine":self.file("engine"),
+                "type":"PlayEngine","game":self.game,"engine":self.engine,
                 "rating":rating,"side":side,"date":"2026.12.24"
             }))?;
             Ok(answer["opened"].clone())
@@ -556,7 +565,7 @@ done
     #[test]
     fn an_engine_offers_its_ratings_and_plays_at_no_other_one() -> io::Result<()> {
         let board = Board::new("*", STRENGTHS)?;
-        let ask = json!({"type":"EngineStrengths","engine":board.file("engine")});
+        let ask = json!({"type":"EngineStrengths","engine":board.engine});
         assert_eq!(
             board.analysis(ask.clone())?["ratings"],
             json!([1320, 1400, 1600])
@@ -654,6 +663,46 @@ done
         let mate = board.reply("a2a3")?;
         assert_eq!(mate["reason"], "Checkmate. Black wins.");
         assert!(board.pgn()?.ends_with("\n1. f3 e5 2. g4 Qh4# 0-1\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_move_that_the_engine_found_too_late_stays_out_of_the_game() -> io::Result<()> {
+        for (action, expected) in [("Resign", "\n1-0\n"), ("End", "\n*\n")] {
+            let board = Board::against_engine("black")?;
+            thread::scope(|scope| {
+                let reply = scope.spawn(|| board.act(&json!({"type":"Reply","revision":0})));
+                while !fs::read_to_string(board.file("commands"))?.contains("go movetime") {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                // The action waits for the games before the engine has its move, so it comes first.
+                let games = block_on(board.games.games.lock());
+                let action = scope.spawn(|| board.act(&json!({"type":action})));
+                thread::sleep(Duration::from_millis(200));
+                fs::write(board.file("move"), "e2e4")?;
+                thread::sleep(Duration::from_millis(200));
+                drop(games);
+                action.join().unwrap()?;
+                assert_eq!(reply.join().unwrap()?, json!({"type":"Unchanged"}));
+                io::Result::Ok(())
+            })?;
+            assert!(board.pgn()?.ends_with(expected), "{}", board.pgn()?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_can_be_over_before_the_first_move_of_the_player() -> io::Result<()> {
+        let mut board = Board::new(
+            "[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 100 80\"]\n\n*",
+            STRENGTHS,
+        )?;
+        let opened = board.begin("white", &json!(1400))?;
+        board.game = serde_json::from_value(opened["game"].clone())?;
+        assert_eq!(
+            board.reply("e2e4")?["reason"],
+            "Fifty moves without a capture or a pawn move. The game is drawn."
+        );
         Ok(())
     }
 
