@@ -759,6 +759,11 @@ pub enum Response {
         /// The finished games and what became of them.
         analysis: GameAnalysis,
     },
+    /// The same analysis after another attempt to save its games.
+    SaveAnalysedGames {
+        /// The finished games and what became of them.
+        analysis: GameAnalysis,
+    },
     /// Whether the player needs to wait for a background task before quitting.
     PrepareToClose {
         /// The sentence to show while waiting.

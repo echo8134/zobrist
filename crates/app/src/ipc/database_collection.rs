@@ -10,8 +10,8 @@ mod upgrades;
 pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
-pub(super) use game_analysis::GameAnalysisTask;
 pub use game_analysis::{GameAnalysis, GamesToAnalyse};
+pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use selection::SelectionAction;
 
@@ -110,6 +110,11 @@ pub enum DatabaseRequest {
     },
     /// Let the default engine evaluate the games selected in one collection.
     AnalyseDatabaseGames(GamesToAnalyse),
+    /// Save the finished games of the latest analysis after their own destination failed.
+    SaveAnalysedGames {
+        /// Another new collection.
+        destination: PathBuf,
+    },
     /// Create an empty, copied or merged collection at a new path.
     ComposeDatabase {
         /// Zero, one or multiple registered inputs in the intended order.
@@ -205,6 +210,9 @@ impl DatabaseRequest {
             } => selection::answer(directory, &path, &numbers, action, write),
             Self::ReadDatabaseGames { path, numbers } => selection::read(&path, &numbers),
             Self::AnalyseDatabaseGames(games) => games.answer(directory, write),
+            Self::SaveAnalysedGames { destination } => {
+                game_analysis::save_elsewhere(directory, destination, write)
+            }
             Self::ComposeDatabase {
                 sources,
                 destination,

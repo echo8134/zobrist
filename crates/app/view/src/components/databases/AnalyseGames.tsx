@@ -167,7 +167,7 @@ export function AnalysisReport({ analysis }: { analysis: GameAnalysis }) {
           </p>
         </div>
       )}
-      {end?.type === "Failed" && (
+      {(end?.type === "Failed" || end?.type === "Unsaved") && (
         <p role="alert" className={refusal}>
           {end.message}
         </p>
@@ -175,7 +175,7 @@ export function AnalysisReport({ analysis }: { analysis: GameAnalysis }) {
       {end?.type === "Stopped" && (
         <p>No game was finished, so there is no new database.</p>
       )}
-      {end?.type === "Saved" && end.failure && (
+      {(end?.type === "Saved" || end?.type === "Unsaved") && end.failure && (
         <p role="alert" className={refusal}>
           The engine did not reach the other games. {end.failure}
         </p>
@@ -242,6 +242,7 @@ export function AnalyseGames({
   const [reference, setReference] = useState(path);
   const [stopping, setStopping] = useState(false);
   const running = !!analysis && !analysis.end;
+  const unsaved = analysis?.end?.type === "Unsaved";
 
   const read = useCallback(async () => {
     const answer = await ask({ type: "PollGameAnalysis" });
@@ -289,9 +290,12 @@ export function AnalyseGames({
     };
   }, [running, read]);
 
-  // A new choice puts the result of an earlier analysis away.
+  // A new choice puts the result of an earlier analysis away, unless no file holds its games.
   useEffect(() => {
-    if (numbers) setAnalysis((earlier) => (earlier?.end ? undefined : earlier));
+    if (numbers)
+      setAnalysis((earlier) =>
+        earlier?.end && earlier.end.type !== "Unsaved" ? undefined : earlier,
+      );
   }, [numbers]);
 
   const evaluating = evaluate && !!engine;
@@ -339,8 +343,24 @@ export function AnalyseGames({
 
   function close() {
     setOpen(false);
-    if (analysis?.end) setAnalysis(undefined);
+    if (analysis?.end && !unsaved) setAnalysis(undefined);
     onClose();
+  }
+
+  async function saveElsewhere() {
+    setFailure("");
+    try {
+      const { path: destination } = await ask({ type: "PickNewDatabasePath" });
+      if (!destination) return;
+      const { analysis: ended } = await ask({
+        type: "SaveAnalysedGames",
+        destination,
+      });
+      setAnalysis(ended);
+      if (ended.end?.type === "Saved") created(ended.destination);
+    } catch (cause) {
+      setFailure(errorText(cause));
+    }
   }
 
   async function start(numbers: number[]) {
@@ -404,6 +424,7 @@ export function AnalyseGames({
           {running &&
             analysis.positions > 0 &&
             ` · ${timeLeft(analysis.seconds_left)}`}
+          {unsaved && " · not saved yet"}
         </span>
         <button type="button" className={button} onClick={() => setOpen(true)}>
           Show analysis
@@ -539,12 +560,28 @@ export function AnalyseGames({
           className={button}
           onClick={() => {
             setFailure("");
+            if (unsaved) setAnalysis(undefined);
             close();
           }}
         >
-          {running ? "Hide" : analysis ? "Close" : "Cancel"}
+          {running
+            ? "Hide"
+            : unsaved
+              ? "Discard"
+              : analysis
+                ? "Close"
+                : "Cancel"}
         </button>
-        {analysis?.end && waiting && (
+        {unsaved && (
+          <button
+            type="button"
+            className={`${button} ${confirmButton}`}
+            onClick={() => void saveElsewhere()}
+          >
+            Save elsewhere…
+          </button>
+        )}
+        {analysis?.end && !unsaved && waiting && (
           <button
             type="button"
             className={button}

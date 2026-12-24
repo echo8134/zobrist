@@ -200,7 +200,7 @@ fn invalid(reason: &str) -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, reason)
 }
 
-fn refusal(error: &io::Error, destination: &Path) -> io::Error {
+pub(super) fn refusal(error: &io::Error, destination: &Path) -> io::Error {
     let path = destination.display();
     io::Error::new(
         error.kind(),

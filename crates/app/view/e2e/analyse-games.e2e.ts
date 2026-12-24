@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,6 +45,9 @@ describe("the analysis of selected games", () => {
     const analysed = join(work, "Analysed.zobrist");
     const stopped = join(work, "Stopped.zobrist");
     const second = join(work, "Second.zobrist");
+    const drive = join(work, "Drive");
+    const lost = join(drive, "Analysed.zobrist");
+    const rescued = join(work, "Rescued.zobrist");
     const program = join(work, "Tester");
     const gate = (state: "open" | "shut") =>
       writeFileSync(`${program}.gate`, state);
@@ -160,6 +164,13 @@ describe("the analysis of selected games", () => {
         await expect(dialog().$("h2")).toHaveText("Analyse 3 games");
         await expect(reference()).toHaveValue(browse);
         await screenshot("name-taken");
+        await answerNextPicker("PickNewDatabasePath", lost, app);
+        await dialog().$("button=Analyse…").click();
+        await expect(dialog().$('[role="alert"]')).toHaveText(
+          expect.stringContaining(`Could not create ${lost}: `),
+        );
+        await expect(dialog().$("h2")).toHaveText("Analyse 3 games");
+        await expect(reference()).toHaveValue(browse);
         await answerNextPicker("PickNewDatabasePath", analysed, app);
         await dialog().$("button=Analyse…").click();
         await expect(dialog().$('p[role="status"]')).toHaveText(
@@ -257,6 +268,36 @@ describe("the analysis of selected games", () => {
         await dialog().$("button=Open database").click();
         await expectSelectedCollection(app, second);
         await expectNumbers(app, [1]);
+
+        // A drive that goes away during the analysis takes only the chosen place with it.
+        await documentTab(app, browse).click();
+        await expectSelectedCollection(app, browse);
+        mkdirSync(drive);
+        await chooseAnalysis();
+        await answerNextPicker("PickNewDatabasePath", lost, app);
+        await dialog().$("button=Analyse…").click();
+        await expect(report().$$("tbody tr")).toBeElementsArrayOfSize(1);
+        renameSync(drive, join(work, "Unplugged"));
+        gate("open");
+        await expect(dialog().$("h2")).toHaveText("3 games analysed");
+        await expect(dialog().$('[role="alert"]')).toHaveText(
+          expect.stringContaining(`Could not create ${lost}: `),
+        );
+        await screenshot("unsaved");
+        // Escape only hides the games, because no file holds them.
+        await app.keys("Escape");
+        await expect(dialog()).not.toExist();
+        await expect(main().$("span*=not saved yet")).toBeDisplayed();
+        await screenshot("unsaved-hidden");
+        await selectForAnalysis(2);
+        await expect(dialog().$("h2")).toHaveText("3 games analysed");
+        await answerNextPicker("PickNewDatabasePath", rescued, app);
+        await dialog().$("button=Save elsewhere…").click();
+        await expect(dialog().$(`p=Saved in ${rescued}`)).toBeDisplayed();
+        await screenshot("rescued");
+        await dialog().$("button=Open database").click();
+        await expectSelectedCollection(app, rescued);
+        await expectNumbers(app, [1, 2, 3]);
       });
     } finally {
       gate("open");

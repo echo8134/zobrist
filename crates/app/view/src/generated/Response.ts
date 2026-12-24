@@ -149,6 +149,10 @@ games: Array<DatabaseGame>, } | { "type": "PrintPages" } | { "type": "AnalyseDat
 /**
  * The finished games and what became of them.
  */
+analysis: GameAnalysis, } | { "type": "SaveAnalysedGames", 
+/**
+ * The finished games and what became of them.
+ */
 analysis: GameAnalysis, } | { "type": "PrepareToClose", 
 /**
  * The sentence to show while waiting.
