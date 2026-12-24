@@ -107,7 +107,7 @@ pub use pgn_history::{
 };
 
 pub use compose::{
-    AddedGames, AppendedGame, append_database_game, append_database_game_excluding,
+    AddedGames, AppendedGame, GameKey, append_database_game, append_database_game_excluding,
     compose_collection,
 };
 pub use query::{

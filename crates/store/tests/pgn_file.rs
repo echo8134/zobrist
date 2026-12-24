@@ -8,7 +8,7 @@ use shakmaty::{Chess, Outcome};
 use zobrist_core::game::{Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
-    Database, PendingWrite, PgnBatch, PgnGameRow, PgnHistory, PgnState, PgnStateDetails,
+    Database, GameKey, PendingWrite, PgnBatch, PgnGameRow, PgnHistory, PgnState, PgnStateDetails,
     add_pgn_game, add_pgn_games, delete_pgn_game, list_pgn_games, pgn_states, prepare_pgn_restore,
     read_pgn_game, replace_pgn_game, restore_pgn_state,
 };
@@ -43,7 +43,7 @@ fn a_batch_keeps_an_unfinished_game_and_its_repertoire_variation() -> io::Result
     let report = batch.add_new_to_database(
         &path,
         None,
-        |game| game.tag("GameURL").map(str::to_owned),
+        GameKey(&[("GameURL", |address| Some(address.into()))]),
         |_| Ok(()),
     )?;
     assert_eq!((report.added, report.skipped, report.left_out), (1, 0, 0));

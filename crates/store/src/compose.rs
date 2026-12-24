@@ -1,5 +1,6 @@
 //! Create collections and append games to them.
-use std::collections::{BTreeSet, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -8,7 +9,7 @@ use std::sync::Arc;
 use zobrist_core::game::Game;
 use zobrist_core::pgn::Entry;
 
-use crate::codec::{Decoder, Dictionary, Location};
+use crate::codec::{self, Decoder, Dictionary, Location};
 use crate::storage::{Source, VALUES};
 use crate::writer::{Growth, STAGED, stage};
 use crate::{Database, DatabaseWriter, PendingWrite, PgnBatch, StagingDirectory};
@@ -317,6 +318,70 @@ fn verify_growth(
     Ok(())
 }
 
+/// Names a game by the value of one tag. The first of these tags that a game has decides, and its
+/// function reads the key from the value.
+#[derive(Clone, Copy, Debug)]
+pub struct GameKey(pub &'static [(&'static str, ReadKey)]);
+
+type ReadKey = fn(&str) -> Option<Cow<'_, str>>;
+
+impl GameKey {
+    /// The key of this game, if it has one.
+    #[must_use]
+    pub fn of(self, game: &Game) -> Option<String> {
+        let (value, read) = self
+            .0
+            .iter()
+            .find_map(|(name, read)| Some((game.tag(name)?, read)))?;
+        read(value).map(Cow::into_owned)
+    }
+}
+
+impl Database {
+    /// Those of these keys that a game of the collection has.
+    fn known_keys(
+        &self,
+        key: GameKey,
+        wanted: &HashSet<&str>,
+        task: &PendingWrite,
+    ) -> io::Result<HashSet<String>> {
+        // A value can stand in several tags, and each tag reads it in its own way.
+        let mut named = HashMap::new();
+        codec::visit_values(self, |index, value| {
+            if index.is_multiple_of(TAGS_BETWEEN_CHECKS) {
+                task.check()?;
+            }
+            for (place, (_, read)) in key.0.iter().enumerate() {
+                if let Some(name) = read(value).filter(|name| wanted.contains(name.as_ref())) {
+                    named.insert((place, index), name.into_owned());
+                }
+            }
+            Ok(())
+        })?;
+        let mut known = HashSet::new();
+        if named.is_empty() {
+            return Ok(known);
+        }
+        let mut read = 0_u64;
+        codec::visit_tags(self, |tags| {
+            read += 1;
+            if read.is_multiple_of(TAGS_BETWEEN_CHECKS) {
+                task.check()?;
+            }
+            let tag = key.0.iter().enumerate().find_map(|(place, (name, _))| {
+                let &(_, value) = tags.iter().find(|(tag, _)| tag == name)?;
+                Some((place, value))
+            });
+            known.extend(tag.and_then(|tag| named.get(&tag)).cloned());
+            Ok(())
+        })?;
+        Ok(known)
+    }
+}
+
+/// How many values or games are read before the player's wish to cancel is noticed.
+const TAGS_BETWEEN_CHECKS: u64 = 1024;
+
 /// What a batch added to a native collection.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct AddedGames {
@@ -330,8 +395,8 @@ pub struct AddedGames {
 
 impl PgnBatch {
     /// Adds the new games of the batch to a native collection in one staged write.
-    /// `key` names a game. A game of the batch is skipped when the collection or an earlier
-    /// game of the batch has its key, and left out when it cannot be read completely.
+    /// A game of the batch is skipped when the collection or an earlier game of the batch has its
+    /// key, and left out when it cannot be read completely.
     /// The target must have the expected file identity, or be absent for a new collection.
     /// The owner records the complete collection before its file shows the new games. Without
     /// a new game nothing is published and the file stays unchanged.
@@ -339,7 +404,7 @@ impl PgnBatch {
         mut self,
         target: &Path,
         expected: Option<[u64; 2]>,
-        key: impl Fn(&Game) -> Option<String> + Sync,
+        key: GameKey,
         remember: impl FnOnce(&mut Database) -> io::Result<()>,
     ) -> io::Result<AddedGames> {
         let games = self.games.ok_or_else(crate::pgn_file::failed_write)?;
@@ -350,58 +415,61 @@ impl PgnBatch {
         let task = Arc::clone(&self.write);
         task.check()?;
         let path = std::path::absolute(target)?;
-        let mut seen = HashSet::new();
-        let mut target = if let Some(identity) = expected {
-            let addition = Addition::to(&path, &task)?;
-            if addition.earlier.file_identity()? != identity {
-                return Err(changed_collection());
-            }
-            seen.extend(addition.earlier.replay(&task, &key)?);
-            Target::Existing(Box::new(addition))
-        } else {
-            Target::New(Box::new(DatabaseWriter::create_for_task(&path, &task)?))
-        };
-
-        let mut added = Vec::new();
+        let mut names = Vec::new();
         let mut read = 0;
-        self.file.rewind()?;
-        crate::read_pgn_entries(
-            &self.file,
-            |error| error,
-            |entry| {
-                task.check()?;
-                let Entry::Game { game, problem, .. } = entry else {
-                    return Ok(());
-                };
-                read += 1;
-                if problem.is_some() {
-                    report.left_out += 1;
-                    return Ok(());
-                }
-                let name = key(&game).ok_or_else(|| {
+        self.read_games(|game| {
+            task.check()?;
+            read += 1;
+            names.push(match game {
+                Some(game) => Some(key.of(&game).ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
                         "A downloaded game does not say which game it is.",
                     )
-                })?;
-                if seen.insert(name.clone()) {
-                    match &mut target {
-                        Target::Existing(addition) => addition.growth.push(&game)?,
-                        Target::New(writer) => writer.push(&game)?,
-                    }
-                    added.push(name);
-                } else {
-                    report.skipped += 1;
-                }
-                Ok(())
-            },
-        )?;
+                })?),
+                None => None,
+            });
+            Ok(())
+        })?;
         if read != games {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "The downloaded games could not be read back one by one.",
             ));
         }
+        let mut seen;
+        let mut target = if let Some(identity) = expected {
+            let addition = Addition::to(&path, &task)?;
+            if addition.earlier.file_identity()? != identity {
+                return Err(changed_collection());
+            }
+            let wanted = names.iter().flatten().map(String::as_str).collect();
+            seen = addition.earlier.known_keys(key, &wanted, &task)?;
+            Target::Existing(Box::new(addition))
+        } else {
+            seen = HashSet::new();
+            Target::New(Box::new(DatabaseWriter::create_for_task(&path, &task)?))
+        };
+
+        let mut added = Vec::new();
+        let mut names = names.into_iter();
+        self.read_games(|game| {
+            task.check()?;
+            let (Some(game), Some(name)) = (game, names.next().flatten()) else {
+                report.left_out += 1;
+                return Ok(());
+            };
+            if seen.insert(name.clone()) {
+                match &mut target {
+                    Target::Existing(addition) => addition.growth.push(&game)?,
+                    Target::New(writer) => writer.push(&game)?,
+                }
+                added.push(name);
+            } else {
+                report.skipped += 1;
+            }
+            Ok(())
+        })?;
         report.added = added.len() as u64;
         if added.is_empty() {
             return Ok(report);
@@ -409,7 +477,7 @@ impl PgnBatch {
         match target {
             Target::Existing(addition) => {
                 let mut names = added.iter();
-                let expected = |game: &Game| key(game).as_ref() == names.next();
+                let expected = |game: &Game| key.of(game).as_ref() == names.next();
                 let (_, sync_error) = addition.finish(&task, report.added, expected, remember)?;
                 sync_error.map_or(Ok(report), Err)
             }
@@ -425,6 +493,24 @@ impl PgnBatch {
                 Ok(report)
             }
         }
+    }
+}
+
+impl PgnBatch {
+    /// Passes on the games in order, or nothing for one that cannot be read completely.
+    fn read_games(
+        &mut self,
+        mut visit: impl FnMut(Option<Box<Game>>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.file.rewind()?;
+        crate::read_pgn_entries(
+            &self.file,
+            |error| error,
+            |entry| match entry {
+                Entry::Game { game, problem, .. } => visit(problem.is_none().then_some(game)),
+                Entry::StrayText { .. } => Ok(()),
+            },
+        )
     }
 }
 
@@ -556,6 +642,7 @@ mod tests {
     use super::*;
     use crate::StagingDirectory;
     use shakmaty::{Chess, Outcome};
+    use std::sync::atomic::Ordering;
     use std::{env, process};
     use zobrist_core::game::GameBuilder;
 
@@ -653,12 +740,61 @@ mod tests {
         Ok(())
     }
 
+    const WHOLE: ReadKey = |value| Some(value.into());
+    const ROUND: ReadKey = |value| Some(format!("round {value}").into());
+
+    #[test]
+    fn a_batch_reads_the_stored_games_only_as_far_as_their_keys_need() -> io::Result<()> {
+        let root = StagingDirectory::beside(&env::temp_dir().join("reads.zobrist"))?;
+        let path = root.0.join("games.zobrist");
+        let key = GameKey(&[("GameId", WHOLE), ("Site", WHOLE)]);
+        let known = |wanted: &str| -> io::Result<(HashSet<String>, u64)> {
+            let database = Database::open(&path).map_err(io::Error::other)?;
+            let opened = database.source.bytes_read.load(Ordering::Relaxed);
+            let found =
+                database.known_keys(key, &HashSet::from([wanted]), &PendingWrite::default())?;
+            let read = database.source.bytes_read.load(Ordering::Relaxed) - opened;
+            Ok((found, read))
+        };
+        let mut batch = PgnBatch::new()?;
+        let moves = "1. Nf3 Nf6 2. Ng1 Ng8 ".repeat(100);
+        for game in 0..400 {
+            batch.push(&format!(
+                "[Event \"Elsewhere\"]\n[Site \"site {game}\"]\n[GameId \"id {game}\"]\n\
+                 [Result \"1-0\"]\n\n{moves} 1-0\n"
+            ))?;
+        }
+        batch.push("[Site \"only site\"]\n[Result \"1-0\"]\n\n1. e4 1-0\n")?;
+        batch.add_new_to_database(&path, None, key, |_| Ok(()))?;
+        let all = Database::open(&path).map_err(io::Error::other)?;
+        let [games, moves, _, names, values] = all.state.lengths();
+        // Each part can start and end inside a block of 16 KiB.
+        let blocks = |parts: u64| 2 * parts * 16 * 1024;
+        assert!(moves > 10 * (games + names + values));
+
+        let (found, read) = known("id 1000")?;
+        assert_eq!(found, HashSet::new());
+        assert!(read <= values + blocks(1), "{read} bytes");
+        for (wanted, is_known) in [
+            ("id 7", true),
+            ("only site", true),
+            // The first tag of a game decides, so its other tags do not name it.
+            ("site 7", false),
+            ("Elsewhere", false),
+        ] {
+            let (found, read) = known(wanted)?;
+            assert_eq!(found.contains(wanted), is_known, "{wanted}");
+            assert!(read <= games + names + values + blocks(3), "{read} bytes");
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_batch_adds_only_the_games_whose_key_the_collection_does_not_hold() -> io::Result<()> {
         let root = StagingDirectory::beside(&env::temp_dir().join("batch.zobrist"))?;
         let path = root.0.join("Lichess Rook.zobrist");
         let identity = || file_identity(&File::open(&path)?).map(Some);
-        let key = |game: &Game| game.tag("GameId").map(str::to_owned);
+        let key = GameKey(&[("GameId", WHOLE)]);
         let record =
             |id: &str, moves: &str| format!("[GameId \"{id}\"]\n[Result \"1-0\"]\n\n{moves} 1-0\n");
         let add = |games: &[(&str, &str)], create: bool| {
@@ -675,7 +811,7 @@ mod tests {
             database
                 .games()
                 .map_err(io::Error::other)?
-                .map(|game| Ok(key(&game.map_err(io::Error::other)?).unwrap_or_default()))
+                .map(|game| Ok(key.of(&game.map_err(io::Error::other)?).unwrap_or_default()))
                 .collect()
         };
 
@@ -770,7 +906,8 @@ mod tests {
             for game in games {
                 batch.push(game)?;
             }
-            let key = |game: &Game| Some(format!("{:?}", game.tags()));
+            // The last game shares a value with another one, in a tag that names it otherwise.
+            let key = GameKey(&[("White", WHOLE), ("Round", ROUND)]);
             batch.add_new_to_database(path, identity, key, |_| Ok(()))
         };
         let games = |path: &Path| -> io::Result<Vec<Game>> {
@@ -799,7 +936,7 @@ mod tests {
     fn batches_extend_an_indexed_collection_and_show_it_to_the_owner_first() -> io::Result<()> {
         let root = StagingDirectory::beside(&env::temp_dir().join("rounds.zobrist"))?;
         let path = root.0.join("Rounds.zobrist");
-        let key = |game: &Game| game.tag("GameId").map(str::to_owned);
+        let key = GameKey(&[("GameId", WHOLE)]);
         for round in 1..=3 {
             let mut batch = PgnBatch::new()?;
             for game in 0..200 {
@@ -832,7 +969,7 @@ mod tests {
     {
         let root = StagingDirectory::beside(&env::temp_dir().join("batch.zobrist"))?;
         let path = root.0.join("Lichess Rook.zobrist");
-        let key = |game: &Game| game.tag("GameId").map(str::to_owned);
+        let key = GameKey(&[("GameId", WHOLE)]);
         let batch = || -> io::Result<PgnBatch> {
             let mut games = PgnBatch::new()?;
             games.push("[GameId \"Qq11ww22\"]\n[Result \"1-0\"]\n\n1. c4 1-0\n")?;
