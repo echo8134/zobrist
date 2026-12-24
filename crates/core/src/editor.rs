@@ -629,6 +629,47 @@ impl GameEditor {
         })
     }
 
+    /// Judges a move of the main line and adds the better line beside it, whose first move gets
+    /// the evaluation, in one undo step. A judgement that the move already has stays. `ply`
+    /// counts the moves before it. A refusal leaves the game unchanged.
+    pub fn mark_mistake(
+        &mut self,
+        ply: usize,
+        symbol: MoveSymbol,
+        better: &[UciMove],
+        evaluation: Option<Evaluation>,
+    ) -> Result<(), PlayError> {
+        let refused = |_| PlayError::IllegalMove;
+        let mut before = Self::new(self.game().clone());
+        before
+            .go_to(Place(vec![0; ply]))
+            .map_err(|NoSuchPlace| PlayError::IllegalMove)?;
+        let mut next = before.current;
+        let played = Place(vec![0; ply + 1]);
+        let node = EditorState::node_at(&mut next.game, &played).map_err(refused)?;
+        let judged = |&glyph: &AnnotationSymbol| MoveSymbol::from_glyph(glyph).is_some();
+        if !node.annotation_symbols.iter().any(judged) {
+            next.set_move_symbol(&played, Some(symbol))
+                .map_err(refused)?;
+        }
+        for (index, coordinates) in better.iter().enumerate() {
+            let chess_move = coordinates
+                .to_move(&next.position)
+                .map_err(|_| PlayError::IllegalMove)?;
+            next.play(chess_move)?;
+            if index == 0
+                && let Some(evaluation) = evaluation
+            {
+                let first = EditorState::node_at(&mut next.game, &next.place).map_err(refused)?;
+                crate::comment::set_evaluation(&mut first.comments_after, evaluation);
+            }
+        }
+        next.place.clone_from(&self.current.place);
+        next.position.clone_from(&self.current.position);
+        self.replace_state(next);
+        Ok(())
+    }
+
     /// Records the evaluation after each move of the main line, in order, in one undo step.
     /// A move without a new evaluation keeps what it has.
     pub fn record_evaluations(&mut self, evaluations: &[Option<Evaluation>]) {
