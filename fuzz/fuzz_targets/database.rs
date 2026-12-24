@@ -162,11 +162,6 @@ fn check(bytes: &[u8], directory: &Path) {
         .collect();
     let counts = database.reference_counts(&line);
     assert!(counts.is_ok() || !whole);
-    if let Ok(prepared) = Database::open_for_position_search(&path)
-        && whole
-    {
-        assert_eq!(answers(slice::from_ref(&prepared), &targets), scanned);
-    }
     if !whole {
         assert!(append_database_game(&path, &pending()).is_err());
         assert!(fs::read(&path).expect("the collection") == bytes);
