@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -78,6 +78,10 @@ pub struct GameQuery {
 }
 
 impl GameQuery {
+    fn keeps_stored_order(&self) -> bool {
+        self.sort == GameColumn::Number && !self.descending
+    }
+
     fn compare(&self, left: &PgnGameRow, right: &PgnGameRow) -> Ordering {
         let order = match self.sort {
             GameColumn::Number => left.number.cmp(&right.number),
@@ -93,6 +97,66 @@ impl GameQuery {
             order
         };
         order.then_with(|| left.number.cmp(&right.number))
+    }
+}
+
+/// The matches that can still appear on the wanted page.
+#[derive(Default)]
+struct MatchingRows {
+    /// In the stored order the wanted rows so far, otherwise the best so far. Then those up to
+    /// the last wanted one come first, and that one is the worst of them.
+    rows: Vec<PgnGameRow>,
+    sorted: bool,
+    total: usize,
+}
+
+impl MatchingRows {
+    fn add(&mut self, row: &PgnGameRow, query: &GameQuery, wanted: Range<usize>) {
+        let rank = self.total;
+        self.total += 1;
+        if query.keeps_stored_order() {
+            if wanted.contains(&rank) {
+                self.rows.push(row.clone());
+            }
+        } else if !self.sorted || query.compare(row, &self.rows[wanted.end - 1]).is_lt() {
+            self.rows.push(row.clone());
+            self.drop_worst(query, wanted.end);
+        }
+    }
+
+    /// Adds the matches among later games.
+    fn append(&mut self, later: Self, query: &GameQuery, wanted: Range<usize>) {
+        if query.keeps_stored_order() {
+            let ranks = self.total..;
+            let rows = ranks.zip(later.rows);
+            self.rows
+                .extend(rows.filter_map(|(rank, row)| wanted.contains(&rank).then_some(row)));
+        } else {
+            self.rows.extend(later.rows);
+            self.drop_worst(query, wanted.end);
+        }
+        self.total += later.total;
+    }
+
+    fn drop_worst(&mut self, query: &GameQuery, end: usize) {
+        if self.rows.len() / 2 >= end {
+            self.rows
+                .select_nth_unstable_by(end - 1, |a, b| query.compare(a, b));
+            self.rows.truncate(end);
+            self.sorted = true;
+        }
+    }
+
+    fn finish(mut self, query: &GameQuery, wanted: Range<usize>) -> GameList {
+        if !query.keeps_stored_order() {
+            self.rows.sort_unstable_by(|a, b| query.compare(a, b));
+            self.rows.truncate(wanted.end);
+            self.rows.drain(..wanted.start.min(self.rows.len()));
+        }
+        GameList {
+            rows: self.rows,
+            total: self.total,
+        }
     }
 }
 
@@ -671,6 +735,21 @@ impl Database {
 
     fn numbered_page(&self, page: NonZeroUsize, descending: bool) -> Result<GameList, OpenError> {
         let total = usize::try_from(self.game_count()).map_err(|_| OpenError::Damaged)?;
+        let offset = (page.get() - 1).saturating_mul(PAGE_SIZE).min(total);
+        let end = offset.saturating_add(PAGE_SIZE).min(total);
+        let (start, stop) = if descending {
+            (total - end, total - offset)
+        } else {
+            (offset, end)
+        };
+        if let Some(index) = &self.index
+            && let Ok(mut rows) = self.indexed_rows(index, start as u64..stop as u64)
+        {
+            if descending {
+                rows.reverse();
+            }
+            return Ok(GameList { rows, total });
+        }
         let pages = &self.indexes.pages;
         let pages = if let Some(pages) = pages.get() {
             pages
@@ -686,13 +765,6 @@ impl Database {
             }
             decoder.check_row_end()?;
             pages.get_or_init(|| locations)
-        };
-        let offset = (page.get() - 1).saturating_mul(PAGE_SIZE).min(total);
-        let end = offset.saturating_add(PAGE_SIZE).min(total);
-        let (start, stop) = if descending {
-            (total - end, total - offset)
-        } else {
-            (offset, end)
         };
         let mut rows = Vec::with_capacity(stop - start);
         if start < stop {
@@ -716,16 +788,33 @@ impl Database {
         Ok(GameList { rows, total })
     }
 
+    /// Reads adjacent rows from the index and those of games that it lacks from the collection.
+    fn indexed_rows(&self, index: &IndexFile, games: Range<u64>) -> io::Result<Vec<PgnGameRow>> {
+        let numbers: Vec<_> = (games.start..games.end.min(index.games)).collect();
+        let cards = index.cards(&numbers)?;
+        let mut rows: Vec<_> = cards.into_iter().map(|card| card.row).collect();
+        if games.end > index.games {
+            let mut decoder = Decoder::for_few_games(self, index.games, index.end)?;
+            for number in index.games..games.end {
+                if number < games.start {
+                    decoder.skip_row()?;
+                } else {
+                    rows.push(decoder.next_row(number + 1)?.ok_or_else(codec::damaged)?);
+                }
+            }
+        }
+        Ok(rows)
+    }
+
     /// Applies an additional header filter before sorting, counting and paging matches.
     pub fn query_filtered(
         &mut self,
         query: &GameQuery,
         page: Option<NonZeroUsize>,
-        predicate: impl Fn(&PgnGameRow) -> bool,
+        predicate: impl Fn(&PgnGameRow) -> bool + Sync,
     ) -> Result<GameList, OpenError> {
         let offset = page.map_or(0, |page| (page.get() - 1).saturating_mul(PAGE_SIZE));
         let end = page.map_or(usize::MAX, |_| offset.saturating_add(PAGE_SIZE));
-        let stored_order = query.sort == GameColumn::Number && !query.descending;
         let player = query.player.as_deref().map(str::to_lowercase);
         let event = query.event.as_deref().map(str::to_lowercase);
         let matches = |row: &PgnGameRow| {
@@ -744,32 +833,39 @@ impl Database {
                     .as_ref()
                     .is_none_or(|result| row.result == *result)
         };
-        let mut decoder = self.decoder()?;
-        let mut rows = Vec::new();
-        let mut total = 0;
-        for number in 1.. {
-            let Some(row) = decoder.next_row(number)? else {
-                break;
+        let mut found = MatchingRows::default();
+        let mut listed = 0;
+        let mut start = Location::default();
+        if let Some(index) = &self.index {
+            let select = |rows: &mut MatchingRows, row: &PgnGameRow| {
+                if matches(row) && predicate(row) {
+                    rows.add(row, query, 0..end);
+                }
             };
-            if !matches(&row) || !predicate(&row) {
-                continue;
-            }
-            if !stored_order || (offset..end).contains(&total) {
-                rows.push(row);
-            }
-            total += 1;
-            // Only the best matches through the end of the requested page can still appear.
-            if !stored_order && rows.len() / 2 >= end {
-                rows.select_nth_unstable_by(end, |a, b| query.compare(a, b));
-                rows.truncate(end);
+            let mut indexed = MatchingRows::default();
+            let take = |rows| indexed.append(rows, query, offset..end);
+            if index.select_rows(select, take).is_ok() {
+                found = indexed;
+                listed = index.games;
+                start = index.end;
             }
         }
-        if !stored_order {
-            rows.sort_unstable_by(|a, b| query.compare(a, b));
-            rows.truncate(end);
-            rows.drain(..offset.min(rows.len()));
+        if listed == 0 || listed < self.game_count() {
+            let mut decoder = if listed == 0 {
+                self.decoder()?
+            } else {
+                Decoder::for_few_games(self, listed, start)?
+            };
+            for number in listed + 1.. {
+                let Some(row) = decoder.next_row(number)? else {
+                    break;
+                };
+                if matches(&row) && predicate(&row) {
+                    found.add(&row, query, offset..end);
+                }
+            }
         }
-        Ok(GameList { rows, total })
+        Ok(found.finish(query, offset..end))
     }
 
     /// Reads the complete game with this original number, or `None` past the last game.

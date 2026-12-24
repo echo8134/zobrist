@@ -668,7 +668,7 @@ fn copy_separator(
 }
 
 /// The numbered fields shown in a game list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PgnGameRow {
     /// The number of the game in its file, counting from 1.
     pub number: u64,

@@ -304,7 +304,8 @@ impl Database {
         } else {
             return Ok(None);
         };
-        Ok(Some((start, codec::Decoder::new(self, start, location)?)))
+        let decoder = codec::Decoder::for_few_games(self, start, location)?;
+        Ok(Some((start, decoder)))
     }
 
     fn reader(&self, part: usize, skip: u64) -> io::Result<BufReader<PartReader<'_>>> {

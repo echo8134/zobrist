@@ -14,8 +14,8 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_store::{
-    ComparisonMove, Database, DatabaseMove, DatabaseWriter, PendingWrite, PgnGameRow,
-    PositionComparison, append_database_game, pgn_year,
+    ComparisonMove, Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, PendingWrite,
+    PgnGameRow, PositionComparison, append_database_game, pgn_year,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -478,6 +478,72 @@ fn searches_across_collections_agree_with_and_without_an_index() {
 }
 
 #[test]
+fn game_lists_agree_with_and_without_an_index() {
+    let directory = Directory::new("lists").unwrap();
+    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
+    let games = varied_games(450).unwrap();
+    store(&path, &games[..317]).unwrap();
+    write_index(&path, &index).unwrap();
+    store(&directory.0.join("more"), &games).unwrap();
+    for (path, count) in [(&path, 317), (&directory.0.join("more"), 450)] {
+        let mut plain = Database::open(path).unwrap();
+        let mut database = indexed(path, &index).unwrap();
+        let sorts = [
+            GameColumn::Number,
+            GameColumn::White,
+            GameColumn::Black,
+            GameColumn::Result,
+            GameColumn::Date,
+            GameColumn::Event,
+        ];
+        let filters: [[Option<&str>; 4]; 6] = [
+            [None; 4],
+            [Some("ødeg"), None, None, None],
+            [Some("player 3"), Some("BO"), None, None],
+            [None, None, Some("2003"), None],
+            [None, None, None, Some("1/2-1/2")],
+            [Some("nobody"), None, None, None],
+        ];
+        for ((sort, descending), [player, event, year, result]) in sorts
+            .into_iter()
+            .flat_map(|sort| [(sort, false), (sort, true)])
+            .flat_map(|order| filters.map(|filter| (order, filter)))
+        {
+            let query = GameQuery {
+                player: player.map(str::to_owned),
+                event: event.map(str::to_owned),
+                year: year.map(str::to_owned),
+                result: result.map(str::to_owned),
+                sort,
+                descending,
+            };
+            for page in [None, Some(1), Some(2), Some(4), Some(6)] {
+                let page = page.and_then(NonZeroUsize::new);
+                let expected = plain.query(&query, page).unwrap();
+                let found = database.query(&query, page).unwrap();
+                assert_eq!(found.total, expected.total, "{query:?} {page:?}");
+                assert_eq!(found.rows, expected.rows, "{query:?} {page:?}");
+            }
+        }
+        let all = database.query(&GameQuery::default(), None).unwrap();
+        assert_eq!(all.total, count);
+        let rows = (1..).zip(&games[..count]);
+        let expected: Vec<_> = rows.map(|(n, game)| PgnGameRow::new(n, game)).collect();
+        assert_eq!(all.rows, expected);
+        for (number, game) in (1..).zip(&games[..count]) {
+            let found = database.game(NonZeroU64::new(number).unwrap()).unwrap();
+            assert!(found.as_ref() == Some(game), "game {number}");
+        }
+        let odd = |row: &PgnGameRow| row.number % 2 == 1;
+        let page = NonZeroUsize::new(2);
+        let odd = database.query_filtered(&GameQuery::default(), page, odd);
+        let odd = odd.unwrap();
+        assert_eq!(odd.total, count.div_ceil(2));
+        assert_eq!(odd.rows[0].number, 201);
+    }
+}
+
+#[test]
 fn games_added_later_are_found_until_there_are_too_many() {
     let directory = Directory::new("added").unwrap();
     let (path, index) = (directory.0.join("games"), directory.0.join("index"));
@@ -563,14 +629,22 @@ fn damage_never_changes_an_answer() {
     let targets = ["e4", "d4", "d4 d5", "e4 e5 Nf3"].map(|moves| after(moves).unwrap());
     let years = 2000..=2002;
     let plain = Database::open(&path).unwrap();
+    let by_name = GameQuery {
+        player: Some("er 5".to_owned()),
+        ..GameQuery::default()
+    };
     let answers = |database: &Database| {
-        targets.each_ref().map(|target| {
+        let mut list = database.clone();
+        let named = list.query(&by_name, None).unwrap();
+        let page = list.query(&GameQuery::default(), Some(NonZeroUsize::MIN));
+        let positions = targets.each_ref().map(|target| {
             let all = search(database, target, None, 1, None).unwrap();
             format!(
                 "{all:?} {:?}",
                 search(database, target, None, 1, Some(&years)).unwrap()
             )
-        })
+        });
+        format!("{named:?} {:?} {positions:?}", page.unwrap())
     };
     let expected = answers(&plain);
     let mut noticed = 0;
@@ -587,8 +661,8 @@ fn damage_never_changes_an_answer() {
         write(offset, *byte);
     }
     // The header, both directories and the footer are read at once: 12 bytes, 3 and 256 numbers
-    // of 8 bytes, and 124 bytes.
-    assert_eq!(noticed, 12 + 259 * 8 + 124);
+    // of 8 bytes, and 140 bytes.
+    assert_eq!(noticed, 12 + 259 * 8 + 140);
     for length in (0..bytes.len() as u64).rev() {
         file.set_len(length).unwrap();
         let mut database = plain.clone();
@@ -688,16 +762,16 @@ fn an_empty_collection_and_the_fixture_have_the_documented_layout() {
     // 256 buckets without entries, one number for the end of the cards and 256 for the buckets.
     assert_eq!(
         fs::read(&index).unwrap().len(),
-        12 + 256 * 6 + 257 * 8 + 124
+        12 + 256 * 6 + 257 * 8 + 140
     );
 
     fs::write(&path, include_bytes!("fixtures/clean.zobrist")).unwrap();
     write_index(&path, &index).unwrap();
     let bytes = fs::read(&index).unwrap();
-    assert_eq!(bytes[..12], *b"ZOBPOSI\0\x01\0\0\0");
+    assert_eq!(bytes[..12], *b"ZOBPOSI\0\x02\0\0\0");
     // Raise the format version whenever this changes.
     assert_eq!(
         (bytes.len(), crc32fast::hash(&bytes)),
-        (3889, 3_920_451_446)
+        (3917, 2_320_016_302)
     );
 }
