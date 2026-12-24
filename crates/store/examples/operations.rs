@@ -108,14 +108,15 @@ impl Random {
     }
 }
 
+/// About one name in seven has a letter outside ASCII, as searches treat these differently.
 fn player(number: u64) -> Result<String> {
     const START: [&str; 12] = [
-        "Kor", "Bel", "Ström", "Dan", "Pet", "Sø", "Mar", "Iv", "Nov", "Tal", "Gré", "Lü",
+        "Kor", "Bel", "Strom", "Dan", "Pet", "Sø", "Mar", "Iv", "Nov", "Tal", "Gre", "Lu",
     ];
     const MIDDLE: [&str; 10] = ["vi", "o", "an", "eri", "ma", "chu", "la", "sto", "de", "ni"];
-    const END: [&str; 9] = ["n", "ov", "sen", "ić", "ez", "ski", "ton", "mann", "a"];
+    const END: [&str; 9] = ["n", "ov", "sen", "ic", "ez", "ski", "ton", "mann", "a"];
     const GIVEN: [&str; 14] = [
-        "Anna", "José", "Li", "Magnus", "Vera", "Omar", "Jan", "Zoë", "Ravi", "Eva", "Tom",
+        "Anna", "Jose", "Li", "Magnus", "Vera", "Omar", "Jan", "Zoë", "Ravi", "Eva", "Tom",
         "Nadia", "Paul", "Ines",
     ];
     let mut rest = usize::try_from(number)?;
