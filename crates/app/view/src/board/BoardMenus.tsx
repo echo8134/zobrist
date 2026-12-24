@@ -1,7 +1,14 @@
 import { Redo, Save, SavePlus, Undo } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, use, useEffect, useRef, useState } from "react";
+import { BoardIdentity } from "../component";
+import { IconButton } from "../controls/IconButton";
 import { Menu, type MenuEntries } from "../controls/Menu";
 import { variationTools } from "../controls/moveTools";
+import {
+  changeNotationView,
+  hasVariations,
+  useNotationView,
+} from "../controls/notationView";
 import { answersOnTheirWay, ask, errorText } from "../ipc";
 import styles from "./BoardMenus.module.css";
 import type { Tiles } from "./BoardPage";
@@ -15,10 +22,16 @@ import {
   type Tab,
 } from "./tabs";
 
-const { row: menuRow, title, group, copied: status } = styles;
+const {
+  row: menuRow,
+  title,
+  group,
+  actions: actionGroup,
+  copied: status,
+} = styles;
 
 type BoardMenu = {
-  name: "Game" | "Edit" | "View" | "Layout";
+  name: "Game" | "Edit" | "View" | "Layout" | "Analysis" | "Training";
   entries: MenuEntries;
 };
 
@@ -37,6 +50,9 @@ export function useBoardMenus(
     )
   >();
   const latestCopy = useRef(0);
+  const board = use(BoardIdentity);
+  const notationView = useNotationView(board);
+  const { training, folded } = notationView;
   const current = result?.picture === picture ? result : undefined;
 
   useEffect(() => {
@@ -86,21 +102,20 @@ export function useBoardMenus(
 
   const setup = () => openSetup(game, picture.fen, change);
   const inMode = panel !== undefined;
+  const saveChanges = {
+    name: "Save",
+    shortcut: "Ctrl+S",
+    icon: Save,
+    disabled: inMode || !canSave(picture, "Save"),
+    run: () => save("Save"),
+  };
   const saves = [
-    {
-      name: "Save",
-      shortcut: "Ctrl+S",
-      icon: Save,
-      disabled: inMode || !canSave(picture, "Save"),
-      run: () => save("Save"),
-    },
+    saveChanges,
     {
       name: "Save as new game",
       icon: SavePlus,
       disabled: inMode || !canSave(picture, "SaveAsNewGame"),
-      run: (clickCount = 1) => {
-        if (clickCount <= 1) save("SaveAsNewGame");
-      },
+      run: () => save("SaveAsNewGame"),
     },
   ];
   const history = [
@@ -139,28 +154,6 @@ export function useBoardMenus(
           disabled: inMode,
           run: () => change({ type: "setGameData", game, gameData: "open" }),
         },
-        {
-          name: "Analyse this game…",
-          disabled: inMode || !tiles.showEvaluation || !picture.notation.length,
-          run: () => tiles.showEvaluation?.(),
-        },
-        {
-          name: "Guess the moves…",
-          disabled: inMode || !picture.notation.length,
-          run: () =>
-            change({
-              type: "setPanel",
-              game,
-              panel: {
-                type: "guess",
-                training: {
-                  from: picture.place,
-                  side: bottomSide,
-                  guesses: [],
-                },
-              },
-            }),
-        },
       ],
     },
     {
@@ -195,6 +188,13 @@ export function useBoardMenus(
       entries: [
         turn,
         { name: "Board appearance…", run: openAppearance, disabled: inMode },
+        {
+          name: "Fold variations",
+          checked: folded,
+          disabled: inMode || !hasVariations(picture.notation),
+          run: () =>
+            changeNotationView(board, { training: false, folded: !folded }),
+        },
         { separator: "tiles" },
         ...tiles.view.map((entry) =>
           inMode && "run" in entry ? { ...entry, disabled: true } : entry,
@@ -202,12 +202,57 @@ export function useBoardMenus(
       ],
     },
   ];
-  if (!inMode) menus.push({ name: "Layout", entries: tiles.layout });
+  if (!inMode)
+    menus.push(
+      { name: "Layout", entries: tiles.layout },
+      {
+        name: "Analysis",
+        entries: [
+          {
+            name: "Analyse this game…",
+            disabled: !tiles.showEvaluation || !picture.notation.length,
+            run: () => tiles.showEvaluation?.(),
+          },
+        ],
+      },
+      {
+        name: "Training",
+        entries: [
+          {
+            name: "Hide the next moves",
+            checked: training,
+            disabled: !training && !picture.notation.length,
+            run: () =>
+              changeNotationView(board, {
+                ...notationView,
+                training: !training,
+              }),
+          },
+          {
+            name: "Guess the moves…",
+            disabled: !picture.notation.length,
+            run: () =>
+              change({
+                type: "setPanel",
+                game,
+                panel: {
+                  type: "guess",
+                  training: {
+                    from: picture.place,
+                    side: bottomSide,
+                    guesses: [],
+                  },
+                },
+              }),
+          },
+        ],
+      },
+    );
   return {
     menus,
     setup,
     turn,
-    notation: [saves, history, variations],
+    actions: [saveChanges, ...history],
     copied: current && "copied" in current ? current.copied : undefined,
     copyError: current && "error" in current ? current.error : undefined,
   };
@@ -216,10 +261,11 @@ export function useBoardMenus(
 export function BoardMenus({
   menus,
   copied,
+  actions,
   navigation,
   engine,
   databases,
-}: Pick<ReturnType<typeof useBoardMenus>, "menus" | "copied"> & {
+}: Pick<ReturnType<typeof useBoardMenus>, "menus" | "copied" | "actions"> & {
   navigation: ReactNode;
   engine: ReactNode;
   databases: ReactNode;
@@ -259,6 +305,18 @@ export function BoardMenus({
           )}
         </div>
       ))}
+      <div className={actionGroup}>
+        {actions.map(({ name, shortcut, icon, disabled, run }) => (
+          <IconButton
+            key={name}
+            name={name}
+            title={`${name} (${shortcut})`}
+            icon={icon}
+            disabled={disabled}
+            onClick={run}
+          />
+        ))}
+      </div>
       {engine}
       {databases}
       {navigation}

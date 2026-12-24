@@ -352,9 +352,18 @@
 
 .timeFields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--game-data-gap);
   margin-top: var(--list-gap-above);
+}
+
+.quickTimes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--move-gap);
+}
+
+.quickTimes [aria-pressed="true"] {
+  background: var(--current-entry-background-color);
 }
 
 .timeFields input {
@@ -372,25 +381,6 @@
 @container tile (min-width: 0) {
   .heading {
     padding: var(--tile-notation-padding);
-    padding-right: calc(
-      var(--tile-text-margin) +
-      var(--notation-actions-room, 0px)
-    );
-  }
-  .recordedValues:not(.heading + .recordedValues),
-  .empty {
-    padding-right: var(--notation-actions-room, 0px);
-  }
-  .notationScroller:not(
-      .heading + .notationScroller,
-      .recordedValues + .notationScroller,
-      .commentTools + .notationScroller
-    )
-    > .notation:first-child::before {
-    content: "";
-    float: right;
-    width: var(--notation-actions-room, 0px);
-    height: var(--player-control-width);
   }
   .notationScroller {
     margin-bottom: var(--tile-scroll-end);

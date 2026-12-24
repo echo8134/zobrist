@@ -850,6 +850,24 @@ fn previous_times_follow_new_moves_edits_and_undo_when_black_starts() -> serde_j
 }
 
 #[test]
+fn move_times_typed_without_hours_are_minutes_and_seconds() -> serde_json::Result<()> {
+    let mut games = Games::default();
+    ask(&mut games, json!({"type":"OpenPgnText","text":"1. e4 *"}))?;
+    ask(&mut games, json!({"type":"GoTo","game":1,"place":[0]}))?;
+    ask(
+        &mut games,
+        json!({"type":"EditMove","game":1,"revision":1,"editRevision":0,"place":[0],
+               "action":{"type":"SetMoveTimes","clock":"90:00","elapsed":"5:30.25"}}),
+    )?;
+    let saved = ask(&mut games, json!({"type":"GamePgn","game":1}))?;
+    assert_eq!(
+        saved["text"],
+        "1. e4 {[%clk 1:30:00]} {[%emt 0:05:30.25]} *\n"
+    );
+    Ok(())
+}
+
+#[test]
 fn move_times_change_together_and_survive_export_on_the_selected_variation()
 -> serde_json::Result<()> {
     let mut games = Games::default();
@@ -864,7 +882,13 @@ fn move_times_change_together_and_survive_export_on_the_selected_variation()
         json!({"type":"EditMove","game":1,"revision":1,"editRevision":revision,"place":[0,1],
                "action":{"type":"SetMoveTimes","clock":clock,"elapsed":elapsed}})
     };
-    for invalid in [edit(0, "0:60:00", ""), edit(0, "1:27:00", "0:00:60")] {
+    for invalid in [
+        edit(0, "0:60:00", ""),
+        edit(0, "1:27:00", "0:00:60"),
+        edit(0, "1:27:00", "5"),
+        edit(0, "1:27:00", "5:3"),
+        edit(0, "1:27:00", "-5:30"),
+    ] {
         assert_picture(&mut games, invalid, &Value::Null)?;
     }
     let edited = ask(&mut games, edit(0, " 1:27:00 ", "0:03:00.50"))?;

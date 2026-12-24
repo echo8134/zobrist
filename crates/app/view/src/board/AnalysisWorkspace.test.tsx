@@ -270,7 +270,7 @@ test.each([
     ["Delete variation", false],
     ["Delete the rest", true],
   ]);
-  tools.find((tool) => tool.name === name)?.run(1);
+  tools.find((tool) => tool.name === name)?.run();
   expect(edit.mock.calls).toEqual([
     [
       {
@@ -291,7 +291,7 @@ test("Delete the rest needs a move that stays", () => {
     name: "Delete the rest",
     disabled: false,
   });
-  deleteRest()?.run(1);
+  deleteRest()?.run();
   expect(edit.mock.calls).toEqual([
     [
       {

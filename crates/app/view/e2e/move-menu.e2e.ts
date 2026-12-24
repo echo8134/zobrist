@@ -70,6 +70,8 @@ describe("the menu on a move in the notation", () => {
       "separator",
       ["Comment before", true],
       ["Comment after", true],
+      "separator",
+      ["Move times…", true],
     ]);
     await expect(entry("Comment before").$("span")).toHaveText("Shift+C");
     await expect(entry("Comment after").$("span")).toHaveText("C");

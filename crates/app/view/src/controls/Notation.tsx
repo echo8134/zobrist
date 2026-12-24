@@ -1,4 +1,4 @@
-import { Clock, Eye, EyeOff, GitBranch } from "lucide-react";
+import { Eye, GitBranch } from "lucide-react";
 import {
   type ReactNode,
   use,
@@ -11,7 +11,6 @@ import {
 import {
   acceptsBoardShortcut,
   BoardIdentity,
-  FaceIdentity,
   type Game,
   isSaveKey,
 } from "../component";
@@ -24,12 +23,14 @@ import { symbols, variationTools } from "./moveTools";
 import styles from "./Notation.module.css";
 import {
   annotationShortcut,
+  changeNotationView,
   containsSelection,
   currentMove,
+  hasVariations,
   type NotationView,
-  notationViews,
   type SymbolKey,
   trainingLine,
+  useNotationView,
 } from "./notationView";
 
 const {
@@ -55,6 +56,7 @@ const {
   displayTools,
   branchCount,
   timeFields,
+  quickTimes,
 } = styles;
 
 type MoveMenu = {
@@ -163,17 +165,12 @@ export function NotationFace({
   variationMenuOnly?: boolean;
 }) {
   const { picture } = game;
-  const face = use(FaceIdentity);
-  const [view, setView] = useState<NotationView>(
-    () => notationViews.get(face) ?? { training: false, folded: false },
-  );
-  const [preview, setPreview] = useState<Game["picture"] | null>(null);
-  const revealed = preview === picture;
-  const changeView = (next: NotationView) => {
-    notationViews.set(face, next);
-    setView(next);
-    setPreview(null);
-  };
+  const board = use(BoardIdentity);
+  const view = useNotationView(board);
+  // A revealed move is hidden again once the board moves or its menus change the view.
+  const [preview, setPreview] = useState<object[]>([]);
+  const revealed = preview[0] === picture && preview[1] === view;
+  const changeView = (next: NotationView) => changeNotationView(board, next);
   const toggleTraining = () =>
     changeView({ ...view, training: !view.training });
   const toggleVariations = () =>
@@ -200,7 +197,6 @@ export function NotationFace({
   };
   const [menu, setMenu] = useState<MoveMenu | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const board = use(BoardIdentity);
   const snapshot = () => editors.get(board);
   const editor = useSyncExternalStore(subscribe, snapshot, snapshot);
   const draft = editor?.draft ?? null;
@@ -512,6 +508,14 @@ export function NotationFace({
     symbolEntries(symbols.position, move.positionSymbol, (symbol) =>
       edit({ type: "SetPositionSymbol", symbol }),
     );
+  // The dialog shows the times of the current move, so the board goes to the chosen one first.
+  const editTimes = async (move: NotationMove) => {
+    const answer =
+      move.place.join() === place
+        ? picture
+        : await game.edit({ type: "GoTo", place: move.place });
+    if (answer) setTimePicture(answer);
+  };
   const closeMenu = () => {
     setMenu(null);
     menu?.button.focus({ preventScroll: true });
@@ -522,10 +526,7 @@ export function NotationFace({
     onComment:
       draft || training || variationMenuOnly ? undefined : startComment,
   };
-  const branching = picture.notation.some((move) => move.variations.length > 0);
-  const hasDisplayTools = variationMenuOnly
-    ? branching
-    : picture.notation.length > 0 || training;
+  const foldable = variationMenuOnly && hasVariations(picture.notation);
   return (
     <>
       {draft ? (
@@ -611,64 +612,44 @@ export function NotationFace({
           }}
         />
       </div>
-      {!draft && hasDisplayTools && (
+      {!draft && (training || foldable) && (
         <fieldset className={displayTools} aria-label="Notation display">
-          {!variationMenuOnly && (
-            <button
-              type="button"
-              aria-pressed={training}
-              title={
-                training
-                  ? "Exit training"
-                  : "Hide the continuation, annotations and game result"
-              }
-              onClick={toggleTraining}
-            >
-              <EyeOff aria-hidden="true" />
-              Training
-            </button>
-          )}
           {training ? (
-            <button
-              type="button"
-              disabled={!picture.hasNextMove}
-              onClick={() => setPreview(revealed ? null : picture)}
-              title="Preview the next move without playing it"
-            >
-              <Eye aria-hidden="true" />
-              {picture.hasNextMove
-                ? revealed
-                  ? "Hide next"
-                  : "Reveal next"
-                : "End of line"}
-            </button>
-          ) : (
-            branching && (
+            <>
               <button
                 type="button"
-                aria-expanded={!view.folded}
-                title={
-                  view.folded
-                    ? "Expand all variations"
-                    : "Collapse variations outside the current line"
-                }
-                onClick={toggleVariations}
+                disabled={!picture.hasNextMove}
+                onClick={() => setPreview(revealed ? [] : [picture, view])}
+                title="Preview the next move without playing it"
               >
-                <GitBranch aria-hidden="true" />
-                Variations
+                <Eye aria-hidden="true" />
+                {picture.hasNextMove
+                  ? revealed
+                    ? "Hide next"
+                    : "Reveal next"
+                  : "End of line"}
               </button>
-            )
-          )}
-          {!training && !variationMenuOnly && place && (
+              <button
+                type="button"
+                title="Show the next moves, the annotations and the result again"
+                onClick={toggleTraining}
+              >
+                Exit training
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              aria-label="Edit move times"
-              aria-haspopup="dialog"
-              title="Edit move times"
-              onClick={() => setTimePicture(picture)}
+              aria-expanded={!view.folded}
+              title={
+                view.folded
+                  ? "Expand all variations"
+                  : "Collapse variations outside the current line"
+              }
+              onClick={toggleVariations}
             >
-              <Clock aria-hidden="true" />
-              Times
+              <GitBranch aria-hidden="true" />
+              Variations
             </button>
           )}
         </fieldset>
@@ -755,6 +736,12 @@ export function NotationFace({
                       run: () => startComment(notes, menu.button),
                     };
                   }),
+                  { separator: "times" },
+                  {
+                    name: "Move times…",
+                    disabled: draft !== null,
+                    run: () => void editTimes(menu.move),
+                  },
                 ]),
           ]}
           onClose={closeMenu}
@@ -763,6 +750,15 @@ export function NotationFace({
     </>
   );
 }
+
+const usualTimes = [
+  ["30 s", "0:00:30"],
+  ["1 min", "0:01:00"],
+  ["2 min", "0:02:00"],
+  ["5 min", "0:05:00"],
+  ["10 min", "0:10:00"],
+  ["20 min", "0:20:00"],
+] as const;
 
 function MoveTimeDialog({
   game,
@@ -788,6 +784,7 @@ function MoveTimeDialog({
     "editing" | "saving" | "refused" | "failed"
   >("editing");
   const saving = status === "saving";
+  const [elapsed, setElapsed] = useState(picture.elapsed?.time ?? "");
   useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -840,28 +837,46 @@ function MoveTimeDialog({
         }}
         onChange={() => setStatus("editing")}
       >
-        <h2 className={title}>
-          {move.side === "white" ? "White" : "Black"} · {moveLabel(move)}
-        </h2>
+        <h2 className={title}>Move times · {moveLabel(move)}</h2>
         <p className={hint}>
-          Use H:MM:SS or H:MM:SS.ss. Leave a field blank to clear it.
+          Write 5:30 or 1:05:30. An empty field clears the time.
         </p>
         <div className={timeFields}>
+          <label>
+            Time spent
+            <input
+              name="elapsed"
+              value={elapsed}
+              onChange={(event) => setElapsed(event.target.value)}
+              placeholder="5:30"
+              autoComplete="off"
+              readOnly={saving}
+            />
+          </label>
+          <div className={quickTimes}>
+            {usualTimes.map(([name, time]) => (
+              <button
+                key={time}
+                type="button"
+                className={button}
+                aria-pressed={elapsed === time}
+                disabled={saving}
+                onClick={() => {
+                  setElapsed(time);
+                  setStatus("editing");
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
           <label>
             Remaining time
             <input
               name="clock"
               defaultValue={picture.clock?.time}
-              placeholder="H:MM:SS"
-              readOnly={saving}
-            />
-          </label>
-          <label>
-            Time spent
-            <input
-              name="elapsed"
-              defaultValue={picture.elapsed?.time}
-              placeholder="H:MM:SS"
+              placeholder="1:05:30"
+              autoComplete="off"
               readOnly={saving}
             />
           </label>
@@ -869,7 +884,7 @@ function MoveTimeDialog({
         {(status === "refused" || status === "failed") && (
           <p role="alert" className={refusal}>
             {status === "refused"
-              ? "Check both times. Minutes and seconds must be between 00 and 59."
+              ? "Check both times. Write minutes and seconds as 5:30, or hours too as 1:05:30."
               : "Could not save the move times. Try again."}
           </p>
         )}

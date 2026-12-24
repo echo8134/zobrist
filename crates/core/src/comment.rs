@@ -196,6 +196,21 @@ fn read_clock(time: &str) -> Option<&str> {
     (digits(hours) && under_sixty(minutes) && under_sixty(whole_part(seconds)?)).then_some(time)
 }
 
+/// The time a player typed, as PGN writes it. The hours may be left out, so `90:00` is an hour
+/// and a half.
+fn typed_clock(time: &str) -> Option<String> {
+    if let Some(time) = read_clock(time) {
+        return Some(time.to_owned());
+    }
+    let (minutes, seconds) = time.split_once(':')?;
+    if !digits(minutes) {
+        return None;
+    }
+    let minutes = minutes.parse::<u32>().ok()?;
+    let time = format!("{}:{:02}:{seconds}", minutes / 60, minutes % 60);
+    read_clock(&time).map(str::to_owned)
+}
+
 fn commands(comment: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
     comment.match_indices("[%").filter_map(|(start, prefix)| {
         let body_start = start + prefix.len();
@@ -223,7 +238,7 @@ pub(crate) fn set_time(comments: &mut Vec<String>, name: &str, time: &str) -> Op
         });
         return Some(());
     }
-    let time = read_clock(time)?;
+    let time = typed_clock(time)?;
     set_command(comments, format!("[%{name} {time}]"), |body| {
         command_time(body, name).map(|old| old == time)
     });

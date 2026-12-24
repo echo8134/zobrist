@@ -49,7 +49,8 @@ describe("guessing the moves of a game", () => {
         const panel = () => main().$('section[aria-label="Training"]');
         const verdict = () => panel().$('[role="status"]');
         const button = (name: string) => panel().$(`button=${name}`);
-        const guess = () => chooseBoardTool("Game", "Guess the moves…", app);
+        const guess = () =>
+          chooseBoardTool("Training", "Guess the moves…", app);
         const boardTab = () => app.$('header [role="tab"][data-board-tab]');
 
         await pick("File", file, app);

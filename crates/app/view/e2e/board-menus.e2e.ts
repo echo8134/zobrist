@@ -535,8 +535,6 @@ describe("the board menus", () => {
         "Save as new game",
         "---",
         "Edit game data… F2",
-        "Analyse this game…",
-        "Guess the moves…",
       ]);
       await expect(menu(app).$("aria/Save")).toBeDisabled();
       await expect(menu(app).$("aria/Save as new game")).toBeDisabled();
@@ -613,7 +611,7 @@ describe("the board menus", () => {
           app.$("main:not([hidden])").$(`aria/${field}`),
         ).toBeDisplayed();
         for (const [name, count] of [
-          ["Game", 6],
+          ["Game", 4],
           ["Edit", 9],
         ] as const) {
           await app.$("main:not([hidden])").$(`button=${name}`).click();
@@ -629,6 +627,7 @@ describe("the board menus", () => {
         expect(await entries(app)).toEqual(viewEntries);
         for (const name of [
           "Board appearance…",
+          "Fold variations",
           "Board",
           "Notation",
           "Engine",
