@@ -10,14 +10,15 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use zobrist_core::editor::GameEditor;
 use zobrist_core::game::Game;
 use zobrist_engine::GameAnalyser;
-use zobrist_store::PgnGameRow;
+use zobrist_store::{Novelty, PgnGameRow};
 
-use super::{RunningWrite, selection};
+use super::{RunningWrite, database_error, open_database, selection};
 use crate::ipc::{Response, engines::default_program};
 
-/// The games the player selected for the default engine.
+/// The games the player selected, and what to find out about them.
 #[derive(Deserialize, TS)]
 pub struct GamesToAnalyse {
     /// Collection containing the games. It stays unchanged.
@@ -27,9 +28,12 @@ pub struct GamesToAnalyse {
     numbers: Vec<NonZeroU64>,
     /// The new collection for the analysed games.
     destination: PathBuf,
-    /// Thinking time for each position in milliseconds.
-    #[ts(type = "number")]
-    thinking_time: NonZeroU32,
+    /// Thinking time of the default engine for each position in milliseconds. Without it no
+    /// engine is needed.
+    #[ts(type = "number | null")]
+    thinking_time: Option<NonZeroU32>,
+    /// The collection whose earlier games tell which move was new, if the player asks for it.
+    reference: Option<PathBuf>,
 }
 
 /// The latest analysis of this session, while it runs and after its end.
@@ -39,6 +43,8 @@ pub struct GameAnalysis {
     destination: PathBuf,
     /// Number of games the player chose.
     games: usize,
+    /// Whether the games are being compared with the reference, which comes first.
+    comparing: bool,
     /// Positions of all games, and those that the engine has seen.
     positions: usize,
     done: usize,
@@ -68,6 +74,66 @@ struct AnalysedRow {
     black: String,
     white_loss: Option<u32>,
     black_loss: Option<u32>,
+    /// Absent if there was no reference.
+    opening: Option<Opening>,
+}
+
+/// Where a game left the earlier games of the reference.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "type")]
+enum Opening {
+    /// The game has a new move.
+    New {
+        /// The move with its number.
+        notation: String,
+        /// Tells which earlier games had the position before it.
+        evidence: String,
+    },
+    /// An earlier game had even the final position.
+    Known,
+    /// No earlier game had any position of this game.
+    NoEarlierGame,
+    /// The game has no year, so no other game is known to be earlier.
+    Undated,
+}
+
+/// A game with its answer from the reference, if there is one.
+type ComparedGame = (Option<Opening>, Game);
+
+impl Opening {
+    /// Marks a new move in its game too.
+    fn record(novelty: Novelty, game: Game) -> io::Result<(Self, Game)> {
+        let opening = match novelty {
+            Novelty::Move {
+                ply,
+                notation,
+                earlier,
+                latest,
+            } => {
+                let known_date = latest.date.split(".?").next().unwrap_or_default();
+                let latest = format!("{} – {}, {known_date}", latest.white, latest.black);
+                let evidence = if earlier == 1 {
+                    format!("New. One earlier game had the position before this move: {latest}.")
+                } else {
+                    format!(
+                        "New. {earlier} earlier games had the position before this move, the latest {latest}."
+                    )
+                };
+                // A comment cannot hold this brace, but a name can.
+                let evidence = evidence.replace('}', ")");
+                let mut editor = GameEditor::new(game);
+                editor
+                    .mark_novelty(ply, &evidence)
+                    .map_err(|_| io::Error::other("The new move could not be marked."))?;
+                let new = Self::New { notation, evidence };
+                return Ok((new, editor.into_game()));
+            }
+            Novelty::Known => Self::Known,
+            Novelty::NoEarlierGame => Self::NoEarlierGame,
+            Novelty::Undated => Self::Undated,
+        };
+        Ok((opening, game))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -117,6 +183,24 @@ impl GameAnalysisTask {
         self.stop.store(true, Ordering::Release);
     }
 
+    fn finish(
+        &self,
+        number: NonZeroU64,
+        game: &Game,
+        [white_loss, black_loss]: [Option<u32>; 2],
+        opening: Option<Opening>,
+    ) {
+        let row = PgnGameRow::new(number.get(), game);
+        self.state().finished.push(AnalysedRow {
+            number,
+            white: row.white,
+            black: row.black,
+            white_loss,
+            black_loss,
+            opening,
+        });
+    }
+
     /// Waits until the worker has ended its engine process.
     pub(in crate::ipc) fn wait(&self) {
         drop(self.worker.lock().unwrap_or_else(PoisonError::into_inner));
@@ -159,21 +243,40 @@ impl GamesToAnalyse {
         // The engine may work for hours. A name that cannot be used must show before that.
         selection::check_new_collection(&self.destination)?;
         let games = selection::selected(&self.path, &self.numbers)?;
-        // The engine sees the position before each move and the one after the last.
-        let positions = |game: &Game| match game.counts().main_line_moves {
-            0 => 0,
-            moves => moves + 1,
+        let engine = match self.thinking_time {
+            Some(time) => Some((
+                default_program(directory)?,
+                Duration::from_millis(time.get().into()),
+            )),
+            None if self.reference.is_some() => None,
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Choose what to find out about the games.",
+                ));
+            }
         };
-        {
-            let mut state = task.state();
-            state.positions = games.iter().map(positions).sum();
-            state.reach(0, self.thinking_time());
-        }
-        let (program, options) = default_program(directory)?;
+        let Some(games) = self.compare(games, task)? else {
+            return Ok(AnalysisEnd::Stopped);
+        };
         let mut finished = Vec::new();
-        let failure = self
-            .analyse(&program, &options, games, task, &mut finished)
-            .err();
+        let failure = if let Some(((program, options), thinking_time)) = engine {
+            self.evaluate(
+                &program,
+                &options,
+                thinking_time,
+                games,
+                task,
+                &mut finished,
+            )
+            .err()
+        } else {
+            for (number, (opening, game)) in self.numbers.iter().zip(games) {
+                task.finish(*number, &game, [None; 2], opening);
+                finished.push(game);
+            }
+            None
+        };
         if finished.is_empty() {
             return failure.map_or(Ok(AnalysisEnd::Stopped), Err);
         }
@@ -184,39 +287,67 @@ impl GamesToAnalyse {
         })
     }
 
+    /// Finds and marks the new moves if there is a reference. Answers nothing after a stop.
+    fn compare(
+        &self,
+        games: Vec<Game>,
+        task: &GameAnalysisTask,
+    ) -> io::Result<Option<Vec<ComparedGame>>> {
+        let Some(reference) = &self.reference else {
+            return Ok(Some(games.into_iter().map(|game| (None, game)).collect()));
+        };
+        task.state().comparing = true;
+        let novelties = open_database(reference)?
+            .novelties(&games, &task.stop)
+            .map_err(database_error)?;
+        task.state().comparing = false;
+        let Some(novelties) = novelties else {
+            return Ok(None);
+        };
+        novelties
+            .into_iter()
+            .zip(games)
+            .map(|(novelty, game)| {
+                let (opening, game) = Opening::record(novelty, game)?;
+                Ok((Some(opening), game))
+            })
+            .collect::<io::Result<_>>()
+            .map(Some)
+    }
+
     /// Leaves the games finished before a stop or an error in `finished`.
-    fn analyse(
+    fn evaluate(
         &self,
         program: &Path,
         options: &BTreeMap<String, String>,
-        games: Vec<Game>,
+        thinking_time: Duration,
+        games: Vec<ComparedGame>,
         task: &GameAnalysisTask,
         finished: &mut Vec<Game>,
     ) -> io::Result<()> {
-        let thinking_time = self.thinking_time();
+        // The engine sees the position before each move and the one after the last.
+        let positions = |(_, game): &ComparedGame| match game.counts().main_line_moves {
+            0 => 0,
+            moves => moves + 1,
+        };
+        {
+            let mut state = task.state();
+            state.positions = games.iter().map(positions).sum();
+            state.reach(0, thinking_time);
+        }
         let mut engine = GameAnalyser::start(program, options, thinking_time)?;
-        for (number, game) in self.numbers.iter().zip(games) {
+        for (number, (opening, game)) in self.numbers.iter().zip(games) {
             let analysed = engine.analyse(game, &task.stop, || {
                 let mut state = task.state();
                 let done = state.done + 1;
                 state.reach(done, thinking_time);
             })?;
             let Some(analysed) = analysed else { break };
-            let row = PgnGameRow::new(number.get(), &analysed.game);
-            task.state().finished.push(AnalysedRow {
-                number: *number,
-                white: row.white,
-                black: row.black,
-                white_loss: analysed.white_loss,
-                black_loss: analysed.black_loss,
-            });
+            let losses = [analysed.white_loss, analysed.black_loss];
+            task.finish(*number, &analysed.game, losses, opening);
             finished.push(analysed.game);
         }
         Ok(())
-    }
-
-    fn thinking_time(&self) -> Duration {
-        Duration::from_millis(self.thinking_time.get().into())
     }
 }
 
@@ -302,15 +433,19 @@ done
         ) -> io::Result<Value> {
             let request = json!({
                 "type":"AnalyseDatabaseGames","path":self.file("Club.zobrist"),"numbers":numbers,
-                "destination":self.file(destination),"thinking_time":20
+                "destination":self.file(destination),"thinking_time":20,"reference":null
             });
+            self.run_after(&request, work)
+        }
+
+        fn run_after(&self, request: &Value, work: impl FnOnce()) -> io::Result<Value> {
             let write =
                 self.games
                     .start_write(&DesktopRequest::Databases(serde_json::from_value(
                         request.clone(),
                     )?))?;
             work();
-            let request: DatabaseRequest = serde_json::from_value(request)?;
+            let request: DatabaseRequest = serde_json::from_value(request.clone())?;
             let answer = json!(request.apply(self.directory.path(), write.as_ref())?);
             Ok(answer["analysis"].clone())
         }
@@ -367,10 +502,10 @@ done
             analysis,
             json!({
                 "source":club.file("Club.zobrist"),"destination":club.file("Analysed.zobrist"),
-                "games":2,"positions":5,"done":5,"seconds_left":0,
+                "games":2,"comparing":false,"positions":5,"done":5,"seconds_left":0,
                 "finished":[
-                    {"number":2,"white":"Cora","black":"Dan","white_loss":0,"black_loss":null},
-                    {"number":1,"white":"Ada","black":"Ben","white_loss":0,"black_loss":0},
+                    {"number":2,"white":"Cora","black":"Dan","white_loss":0,"black_loss":null,"opening":null},
+                    {"number":1,"white":"Ada","black":"Ben","white_loss":0,"black_loss":0,"opening":null},
                 ],
                 "end":{"type":"Saved","failure":null}
             })
@@ -384,6 +519,86 @@ done
             "Analysed.zobrist"
         );
         assert_eq!(fs::read(club.file("Club.zobrist"))?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn marks_new_moves_without_an_engine() -> io::Result<()> {
+        let club = Club::new()?;
+        let old = club.file("Old.pgn");
+        let game = |white: &str, date: &str, moves: &str| {
+            format!("[White \"{white}\"]\n[Black \"Hal\"]\n[Date \"{date}\"]\n\n{moves} *\n\n")
+        };
+        fs::write(
+            &old,
+            [
+                game("Gus", "1980.??.??", "1. e4 e5"),
+                game("Ida", "1970.01.01", "1. e4 c5"),
+                game("Joe", "1990.01.01", "1. e4 c5 2. Nf3"),
+                game("Kim}", "1960.01.01", "1. e4"),
+                game("Leo", "????.??.??", "1. e4"),
+            ]
+            .concat(),
+        )?;
+        let import: DatabaseRequest = serde_json::from_value(json!({
+            "type":"ImportDatabase","source":old,"destination":club.file("Old.zobrist")
+        }))?;
+        import.apply(club.directory.path(), None)?;
+        let request = json!({
+            "type":"AnalyseDatabaseGames","path":club.file("Old.zobrist"),"numbers":[3, 1, 2, 4, 5],
+            "destination":club.file("New.zobrist"),"thinking_time":null,
+            "reference":club.file("Old.zobrist")
+        });
+        let analysis = club.run_after(&request, || ())?;
+        let openings: Vec<_> = analysis["finished"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["opening"].clone())
+            .collect();
+        let latest = "New. 2 earlier games had the position before this move, the latest Ida – Hal, 1970.01.01.";
+        assert_eq!(
+            openings,
+            [
+                json!({"type":"New","notation":"2. Nf3","evidence":
+                    "New. One earlier game had the position before this move: Ida – Hal, 1970.01.01."}),
+                json!({"type":"New","notation":"1... e5","evidence":latest}),
+                json!({"type":"New","notation":"1... c5","evidence":
+                    "New. One earlier game had the position before this move: Kim) – Hal, 1960.01.01."}),
+                json!({"type":"NoEarlierGame"}),
+                json!({"type":"Undated"}),
+            ]
+        );
+        assert_eq!(analysis["finished"][0]["white_loss"], Value::Null);
+        assert_eq!(analysis["end"], json!({"type":"Saved","failure":null}));
+        let mut database = Database::open(&club.file("New.zobrist")).map_err(io::Error::other)?;
+        let marked = database.game(NonZeroU64::new(2).unwrap()).unwrap().unwrap();
+        let mut text = Vec::new();
+        zobrist_core::pgn::write_game(&marked, &mut text)?;
+        let text = String::from_utf8(text).unwrap().replace('\n', " ");
+        assert!(
+            text.contains(&format!("1. e4 e5 $146 {{{latest}}} *")),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_stop_during_the_comparison_leaves_no_games_to_save() -> io::Result<()> {
+        let club = Club::new()?;
+        let path = club.file("Club.zobrist");
+        let request = GamesToAnalyse {
+            path: path.clone(),
+            numbers: vec![NonZeroU64::MIN],
+            destination: club.file("New.zobrist"),
+            thinking_time: None,
+            reference: Some(path),
+        };
+        let games = selection::selected(&request.path, &request.numbers)?;
+        let task = GameAnalysisTask::new(&request);
+        task.stop();
+        assert!(request.compare(games, &task)?.is_none());
+        assert!(!task.picture().comparing);
         Ok(())
     }
 

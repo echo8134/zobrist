@@ -1,12 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { GameAnalysis } from "../../generated/GameAnalysis";
+import type { Opening } from "../../generated/Opening";
 import { AnalysisReport, timeLeft } from "./AnalyseGames";
 
 const running: GameAnalysis = {
   source: "/games/Club.zobrist",
   destination: "/games/Analysed.zobrist",
   games: 3,
+  comparing: false,
   positions: 200,
   done: 90,
   seconds_left: 110,
@@ -17,6 +19,7 @@ const running: GameAnalysis = {
       black: "Ben",
       white_loss: 18,
       black_loss: null,
+      opening: null,
     },
   ],
   end: null,
@@ -34,6 +37,9 @@ test("a running analysis shows its game, the time left and the finished games", 
   expect(text({ ...running, positions: 0, finished: [] })).toBe(
     "|Starting the engine…|",
   );
+  expect(
+    text({ ...running, comparing: true, positions: 0, finished: [] }),
+  ).toBe("|Looking for new moves…|");
 });
 
 test("the end says what became of the games", () => {
@@ -51,6 +57,35 @@ test("the end says what became of the games", () => {
   expect(end({ type: "Failed", message: "Not enough space." }, [])).toBe(
     "|Not enough space.|",
   );
+});
+
+test("a comparison without an engine shows the new moves and no losses", () => {
+  const openings: Opening[] = [
+    { type: "New", notation: "9... b5", evidence: "New. One earlier game." },
+    { type: "Known" },
+    { type: "NoEarlierGame" },
+    { type: "Undated" },
+  ];
+  const analysis: GameAnalysis = {
+    ...running,
+    positions: 0,
+    finished: openings.map((opening, index) => ({
+      number: index + 1,
+      white: "Ada",
+      black: "Ben",
+      white_loss: null,
+      black_loss: null,
+      opening,
+    })),
+    end: { type: "Saved", failure: null },
+  };
+  expect(text(analysis)).toContain(
+    "|White|Black|New move|Ada|Ben|9... b5|Ada|Ben|known|Ada|Ben|no earlier game|Ada|Ben|undated|",
+  );
+  expect(text(analysis)).not.toContain("Loss");
+  expect(
+    renderToStaticMarkup(<AnalysisReport analysis={analysis} />),
+  ).toContain('title="New. One earlier game."');
 });
 
 test("the time left is rounded to minutes", () => {

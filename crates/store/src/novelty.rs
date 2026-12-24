@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::iter;
 use std::num::NonZeroU64;
 use std::ops::RangeInclusive;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use shakmaty::{Chess, Position};
 use zobrist_core::game::Game;
@@ -46,8 +47,12 @@ struct Slot {
 impl Database {
     /// Compares each game with the games of this database that were certainly played before it.
     /// Only main lines count, and positions are equal whatever their clocks. One pass over the
-    /// database serves all games.
-    pub fn novelties(&mut self, games: &[Game]) -> Result<Vec<Novelty>, OpenError> {
+    /// database serves all games. Answers nothing once `stop` is set.
+    pub fn novelties(
+        &mut self,
+        games: &[Game],
+        stop: &AtomicBool,
+    ) -> Result<Option<Vec<Novelty>>, OpenError> {
         let mut places = HashMap::<Chess, usize>::new();
         let mut slots = Vec::<Vec<Slot>>::new();
         let mut lines = Vec::with_capacity(games.len());
@@ -75,25 +80,33 @@ impl Database {
             });
             lines.push(line);
         }
-        self.count_earlier_games(&places, &mut slots)?;
-        lines
+        if !self.count_earlier_games(&places, &mut slots, stop)? {
+            return Ok(None);
+        }
+        let novelties: Result<_, _> = lines
             .into_iter()
             .zip(games)
             .map(|(line, game)| match line {
                 Some((day, line)) => self.novelty(game, day, &line, &slots),
                 None => Ok(Novelty::Undated),
             })
-            .collect()
+            .collect();
+        novelties.map(Some)
     }
 
+    /// Returns false if `stop` was set before the last game.
     fn count_earlier_games(
         &self,
         places: &HashMap<Chess, usize>,
         slots: &mut [Vec<Slot>],
-    ) -> Result<(), OpenError> {
+        stop: &AtomicBool,
+    ) -> Result<bool, OpenError> {
         let mut decoder = self.decoder_after(Covered::default())?;
         let mut reached = Vec::<usize>::new();
         for number in 1..=self.game_count() {
+            if stop.load(Ordering::Acquire) {
+                return Ok(false);
+            }
             reached.clear();
             let game = decoder.index_game(number, |position, _, _| {
                 reached.extend(places.get(position));
@@ -123,7 +136,7 @@ impl Database {
                 before = (slot.games, slot.latest);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     fn novelty(

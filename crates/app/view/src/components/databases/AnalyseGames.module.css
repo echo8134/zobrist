@@ -1,15 +1,14 @@
+/* Two names, two losses and the new move need more room than a question. */
+.roomy {
+  width: min(4 / 3 * var(--dialog-width), 90vw);
+}
+
 .choices {
   display: grid;
   gap: var(--files-toolbar-gap);
   margin: var(--list-gap-above) 0 0;
   padding: 0;
   border: none;
-}
-
-.choices legend {
-  margin-bottom: var(--files-toolbar-gap);
-  padding: 0;
-  font-weight: var(--heading-weight);
 }
 
 .choices label {
@@ -19,12 +18,35 @@
   cursor: pointer;
 }
 
+.choices label:has([type="checkbox"]) {
+  font-weight: var(--heading-weight);
+}
+
+.choices label:has([type="radio"]) {
+  margin-inline-start: var(--list-gap-above);
+}
+
+.choices p {
+  margin: 0;
+}
+
 .choices input {
   margin: 0;
   accent-color: var(--analysis-accent);
 }
 
-.choices span {
+.choices select {
+  width: 100%;
+  height: 32px;
+  padding: var(--field-padding);
+  border: 1px solid var(--analysis-line);
+  border-radius: var(--button-corner-radius);
+  background: var(--button-background-color);
+  color: var(--text-color);
+}
+
+.choices span,
+.detail {
   color: var(--file-line-color);
 }
 
@@ -78,6 +100,10 @@
   width: var(--list-result-width);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.resultList .opening {
+  font-variant-numeric: tabular-nums;
 }
 
 .strip {
