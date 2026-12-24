@@ -1,4 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
@@ -12,7 +18,7 @@ const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
 );
 
-/** 2. g4 loses three pawns. Every other move keeps the game level. */
+/** 2. g4 loses three pawns. Every other move keeps the game level. It waits while there is a file hold. */
 const engine = `#!/bin/sh
 while read -r command; do
   case "$command" in
@@ -20,7 +26,8 @@ while read -r command; do
     isready) echo readyok ;;
     *g2g4) score=300; line='d7d5 f1g2' ;;
     position*) score=-20; line='b8c6' ;;
-    go*) echo "info depth 5 score cp $score pv $line"; echo 'bestmove e2e4' ;;
+    go*) while [ -e "$0.hold" ]; do sleep 0.02; done
+      echo "info depth 5 score cp $score pv $line"; echo 'bestmove e2e4' ;;
     quit) exit ;;
   esac
 done
@@ -31,6 +38,7 @@ describe("guessing the moves of a game", () => {
     mkdirSync(screenshots, { recursive: true });
     const work = mkdtempSync(join(screenshots, "guess-"));
     const program = join(work, "Tester");
+    const hold = `${program}.hold`;
     const file = join(work, "ruy.pgn");
     try {
       writeFileSync(program, engine);
@@ -102,7 +110,11 @@ describe("guessing the moves of a game", () => {
         );
         await expect(panel().$("p=2. g4 d5 3. Bg2 (−3.00)")).toBeDisplayed();
         await app.saveScreenshot(join(screenshots, "guess-moves-worse.png"));
-        // The pawn is back, so the move from the game can still be played.
+        // The pawn is back, so the move from the game can still be played. It stays a missed
+        // move after a look at another page.
+        await app.$("nav").$("button=Engines").click();
+        await boardTab().click();
+        await expect(panel().$("p=2 moves left")).toBeDisplayed();
         await playExercise(app, "white", "g1", "f3");
         await expect(panel().$("p=The last move")).toBeDisplayed();
         await playExercise(app, "white", "f1", "b5");
@@ -116,8 +128,19 @@ describe("guessing the moves of a game", () => {
         await expect(panel().$("p=The last move")).toBeDisplayed();
         await main().$("button=Start from the first move").click();
         await expect(panel().$("p=3 moves left")).toBeDisplayed();
+
+        // A verdict that comes after the player left does not bring the training back.
+        writeFileSync(hold, "");
+        await playExercise(app, "white", "d2", "d4");
+        await expect(verdict()).toHaveText("Checking the move…");
+        await main().$("aria/Back to the game").click();
+        rmSync(hold);
+        await app.pause(500);
+        await expect(tile("Notation", app)).toBeDisplayed();
+        await expect(panel()).not.toExist();
       });
     } finally {
+      rmSync(hold, { force: true });
       removeFolder(work);
     }
   }).timeout(60_000);

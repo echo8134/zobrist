@@ -34,6 +34,8 @@ export type GuessTraining = {
   from: number[];
   side: Side | null;
   guesses: Guess[];
+  /** The open question had a wrong guess or a hint, so it counts as missed. */
+  helped?: boolean;
 };
 
 type Found = Extract<GuessAnswer, { type: "Found" }>;
@@ -77,7 +79,7 @@ export function GuessMoves({
   );
   const [attempt, setAttempt] = useState(0);
   const start = (next: Partial<GuessTraining>) => {
-    change({ from, side, ...next, guesses: [] });
+    change({ from, side, ...next, guesses: [], helped: false });
     setAttempt(attempt + 1);
   };
   return (
@@ -198,7 +200,11 @@ function Guesses({
       bottomSide={bottomSide}
       question={step}
       earlier={round.earlier}
-      onGuess={(guess) => change({ ...training, guesses: [...guesses, guess] })}
+      helped={training.helped ?? false}
+      onHelp={() => change({ ...training, helped: true })}
+      onGuess={(guess) =>
+        change({ ...training, guesses: [...guesses, guess], helped: false })
+      }
       onNext={(earlier) =>
         setRound({ number: round.number + 1, step: earlier.next, earlier })
       }
@@ -212,6 +218,8 @@ function GuessQuestion({
   bottomSide,
   question,
   earlier,
+  helped,
+  onHelp,
   onGuess,
   onNext,
 }: {
@@ -221,17 +229,26 @@ function GuessQuestion({
   question: Question;
   /** The verdict on the move before the reply. */
   earlier: Found | undefined;
+  helped: boolean;
+  onHelp: () => void;
   onGuess: (guess: Guess) => void;
   onNext: (found: Found) => void;
 }) {
   const [position, setPosition] = useState<ExercisePosition>(question.position);
   const [verdict, setVerdict] = useState<Verdict>();
   const [hint, setHint] = useState<string>();
-  const [helped, setHelped] = useState(false);
   const [problem, report] = useState<string>();
   // The board takes no second move until the first is judged.
   const judging = useRef(false);
   const [busy, setBusy] = useState(false);
+  // An answer that comes after the player left must not write into the training of the board.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
 
   const act = async (action: GuessAction) => {
     if (judging.current) return;
@@ -240,12 +257,13 @@ function GuessQuestion({
     report(undefined);
     try {
       const answer = await send(action);
+      if (!shown.current) return;
       if (answer.type === "Hint") {
         setHint(`The ${answer.piece} on ${answer.square} moves.`);
-        setHelped(true);
+        onHelp();
       } else if (answer.type === "Refused") {
         setVerdict(answer);
-        setHelped(true);
+        onHelp();
         setPosition({ ...question.position });
       } else if (answer.type === "Found") {
         setVerdict(answer);
@@ -263,6 +281,7 @@ function GuessQuestion({
         });
       }
     } catch (cause) {
+      if (!shown.current) return;
       report(errorText(cause));
       setPosition({ ...question.position });
     } finally {
