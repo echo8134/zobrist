@@ -79,6 +79,16 @@ test("annotation keys are local to the board and leave commands and composition 
   );
   expect(annotationShortcut({ ...key, key: "!", shiftKey: true })).toBe("!");
   expect(annotationShortcut({ ...key, key: "?" })).toBe("?");
+  expect(annotationShortcut({ ...key, key: "=" })).toBe("=");
+  for (const command of ["ctrlKey", "metaKey"]) {
+    const all = { ...key, key: "a", [command]: true };
+    expect(annotationShortcut(all)).toBe("after");
+    expect(annotationShortcut({ ...all, key: "A", shiftKey: true })).toBe(
+      "before",
+    );
+    expect(annotationShortcut({ ...all, key: "=" })).toBeUndefined();
+  }
+  expect(annotationShortcut({ ...key, key: "a" })).toBeUndefined();
   expect(annotationShortcut({ ...key, key: "ArrowRight" })).toBeUndefined();
   for (const modifier of [
     "ctrlKey",

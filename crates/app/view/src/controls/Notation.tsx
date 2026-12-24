@@ -11,7 +11,6 @@ import {
 import {
   acceptsBoardShortcut,
   BoardIdentity,
-  CloseTile,
   FaceIdentity,
   type Game,
   isSaveKey,
@@ -29,6 +28,7 @@ import {
   currentMove,
   type NotationView,
   notationViews,
+  type SymbolKey,
   trainingLine,
 } from "./notationView";
 
@@ -64,6 +64,8 @@ type MoveMenu = {
   revision: number;
   editRevision: number;
   submenu: string | null;
+  /** Opened with the key of a symbol, the menu holds only the symbols of that kind. */
+  symbols?: SymbolKey;
 };
 
 type CommentSide = "before" | "after";
@@ -122,13 +124,20 @@ export function moveLabel(move: NotationMove) {
   return `${move.number}${move.side === "white" ? "." : "..."} ${move.text}`;
 }
 
+const keySymbolLabels: Record<SymbolKey, string> = {
+  "!": "! Good move",
+  "?": "? Mistake",
+  "=": "= Equal position",
+};
+
 function symbolEntries<Sign extends string>(
   choices: readonly (readonly [Sign, string])[],
   current: Sign | null,
   set: (symbol: Sign | null) => void,
 ): MenuAction[] {
   return choices.map(([sign, name]) => ({
-    name: `${sign} ${name}`,
+    sign,
+    name,
     checked: sign === current,
     disabled: false,
     run: () => set(sign === current ? null : sign),
@@ -154,7 +163,6 @@ export function NotationFace({
   variationMenuOnly?: boolean;
 }) {
   const { picture } = game;
-  const closeTile = use(CloseTile);
   const face = use(FaceIdentity);
   const [view, setView] = useState<NotationView>(
     () => notationViews.get(face) ?? { training: false, folded: false },
@@ -363,10 +371,12 @@ export function NotationFace({
   const timeMove =
     timePicture === picture && currentMove(picture.notation, place);
   useLayoutEffect(() => {
-    if (!focused || draft || training || variationMenuOnly || !place) return;
+    if (!focused || draft || training || variationMenuOnly) return;
     const annotate = (event: KeyboardEvent) => {
       const key = annotationShortcut(event);
       if (!key || !acceptsBoardShortcut(event)) return;
+      // Without a move, Ctrl+A must not select the whole page either.
+      if (event.ctrlKey || event.metaKey) event.preventDefault();
       const button = scroller.current?.querySelector<HTMLButtonElement>(
         "button[aria-current]",
       );
@@ -377,15 +387,15 @@ export function NotationFace({
       if (key === "before" || key === "after") {
         startComment(moveComments(move, key), button);
       } else {
-        void game.edit({
-          type: "EditMove",
+        const { left, bottom } = button.getBoundingClientRect();
+        setMenu({
+          move,
+          point: { x: left, y: bottom },
+          button,
           revision: picture.revision,
           editRevision: picture.editRevision,
-          place: move.place,
-          action: {
-            type: "SetMoveSymbol",
-            symbol: move.moveSymbol === key ? null : key,
-          },
+          submenu: null,
+          symbols: key,
         });
       }
     };
@@ -398,7 +408,6 @@ export function NotationFace({
     variationMenuOnly,
     place,
     picture,
-    game,
     startComment,
   ]);
   useLayoutEffect(() => {
@@ -494,6 +503,18 @@ export function NotationFace({
       action,
     });
     setFocusAfterEdit(answer);
+  };
+  const moveSymbols = (move: NotationMove) =>
+    symbolEntries(symbols.move, move.moveSymbol, (symbol) =>
+      edit({ type: "SetMoveSymbol", symbol }),
+    );
+  const positionSymbols = (move: NotationMove) =>
+    symbolEntries(symbols.position, move.positionSymbol, (symbol) =>
+      edit({ type: "SetPositionSymbol", symbol }),
+    );
+  const closeMenu = () => {
+    setMenu(null);
+    menu?.button.focus({ preventScroll: true });
   };
   const comments: CommentEditor = {
     draft: staleDraft ? null : draft,
@@ -662,7 +683,20 @@ export function NotationFace({
           }}
         />
       )}
-      {menu && !staleMenu && (
+      {menu?.symbols && !staleMenu && (
+        <Menu
+          name={menu.symbols === "=" ? "Position symbol" : "Move symbol"}
+          placement={{ point: menu.point }}
+          start={keySymbolLabels[menu.symbols]}
+          entries={
+            menu.symbols === "="
+              ? positionSymbols(menu.move)
+              : moveSymbols(menu.move)
+          }
+          onClose={closeMenu}
+        />
+      )}
+      {menu && !menu.symbols && !staleMenu && (
         <Menu
           name="Move tools"
           placement={{
@@ -688,19 +722,15 @@ export function NotationFace({
                   { separator: "symbols" },
                   {
                     name: "Move symbol",
-                    entries: symbolEntries(
-                      symbols.move,
-                      menu.move.moveSymbol,
-                      (symbol) => edit({ type: "SetMoveSymbol", symbol }),
-                    ),
+                    text: "!, ?, …",
+                    shortcut: "!",
+                    entries: moveSymbols(menu.move),
                   },
                   {
                     name: "Position symbol",
-                    entries: symbolEntries(
-                      symbols.position,
-                      menu.move.positionSymbol,
-                      (symbol) => edit({ type: "SetPositionSymbol", symbol }),
-                    ),
+                    text: "+-, =, …",
+                    shortcut: "=",
+                    entries: positionSymbols(menu.move),
                   },
                   { separator: "comment" },
                   ...(["before", "after"] as const).map((side) => {
@@ -726,17 +756,8 @@ export function NotationFace({
                     };
                   }),
                 ]),
-            ...(closeTile
-              ? [
-                  { separator: "tile" },
-                  { name: "Close tile", disabled: false, run: closeTile },
-                ]
-              : []),
           ]}
-          onClose={() => {
-            setMenu(null);
-            menu.button.focus({ preventScroll: true });
-          }}
+          onClose={closeMenu}
         />
       )}
     </>

@@ -76,7 +76,7 @@ describe("the move menu in the desktop window", () => {
     await rightClick(move("e4"));
     await expect(menu()).toBeDisplayed();
     await expectMove(browser, "e5");
-    await expect(menu().$("aria/Close tile")).toBeEnabled();
+    await expect(menu().$("aria/Close tile")).not.toExist();
     expect(await nativeMenuPrevented()).toBe(true);
   });
 
@@ -152,18 +152,8 @@ describe("the move menu in the desktop window", () => {
     await expect(tile("Board").$("square.last-move")).toExist();
   });
 
-  it("closes just the clicked tile from the move menu or a tile background", async () => {
-    await rightClick(tile("Notation").$("button=e4"));
-    await expect(menu()).toBeDisplayed();
-    await expectMove(browser, "e5");
+  it("closes just the clicked tile from a tile background", async () => {
     const close = '[role="menuitem"][aria-label="Close tile"]:last-child';
-    await menu().$(close).click();
-    await expect(tile("Notation")).not.toExist();
-    await expect(tile("Board").$("cg-board")).toBeDisplayed();
-    await expect(menu()).not.toExist();
-
-    await chooseBoardTool("View", "Notation");
-    await expectMove(browser, "e5");
     await rightClick(tile("Notation").$("div:has(> ol)"));
     const tileMenu = browser.$('[role="menu"][aria-label="Tile"]');
     await expect(tileMenu).toBeDisplayed();
