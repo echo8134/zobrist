@@ -12,8 +12,7 @@ use std::sync::{Arc, PoisonError, Weak};
 use shakmaty::{Chess, EnPassantMode, Position};
 
 use crate::codec::{self, Decoder, Dictionary, Location, PositionRecord};
-use crate::index_file::{Games, IndexFile, READERS, read_together};
-use crate::positions::GameReader;
+use crate::index_file::{Games, IndexFile};
 use crate::query::notation;
 use crate::{Database, Indexes, OpenError, PgnGameRow, pgn_year};
 
@@ -288,31 +287,6 @@ impl Database {
             });
             Ok(matches.then_some(number))
         })
-    }
-
-    /// Reads these games in ascending order with several readers.
-    fn read_shares<T: Send>(
-        &self,
-        numbers: &[u64],
-        read: impl Fn(&mut GameReader<'_>, u64) -> Result<Option<T>, OpenError> + Sync,
-    ) -> Result<Vec<T>, OpenError> {
-        let shares: Vec<_> = numbers
-            .chunks(numbers.len().div_ceil(2 * READERS).max(16))
-            .collect();
-        let found = read_together(&shares, |share| {
-            let mut games = GameReader::new(self);
-            let read = share
-                .iter()
-                .filter_map(|number| read(&mut games, *number).transpose());
-            read.collect::<Result<Vec<_>, _>>()
-                .map_err(|error| match error {
-                    OpenError::Read(error) => error,
-                    OpenError::NotDatabase | OpenError::Version { .. } | OpenError::Damaged => {
-                        codec::damaged()
-                    }
-                })
-        })?;
-        Ok(found.into_iter().flatten().collect())
     }
 }
 
