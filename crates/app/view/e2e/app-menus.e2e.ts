@@ -172,9 +172,7 @@ describe("the Application menu", () => {
 
       for (const side of ["Left", "Right", "Left"] as const) {
         const other = side === "Left" ? "Right" : "Left";
-        await filesPane(app, side)
-          .$('button[aria-label="Search files"]')
-          .click();
+        await filesPane(app, side).$("button=New").click();
         await expect(filesPane(app, side)).toHaveAttribute(
           "data-focused",
           "true",
@@ -192,37 +190,26 @@ describe("the Application menu", () => {
     },
   );
 
-  onFiles(
-    "reaches Open from File while a narrow Files pane searches, and keeps the search",
-    async (app) => {
-      await splitFiles(app);
-      const left = filesPane(app, "Left");
-      const open = left.$("button=Open");
-      const search = left.$('input[aria-label="Search files"]');
-      await left.$('button[aria-label="Search files"]').click();
-      await search.setValue("test");
+  onFiles("reaches Open from File in a narrow Files pane", async (app) => {
+    await splitFiles(app);
+    const left = filesPane(app, "Left");
+    const open = left.$("button=Open");
+    for (const width of [1000, 720]) {
+      await resizeUnderPointer(app, width, 600);
+      await left.$("button=New").click();
+      await app.$(trigger).click();
+      await entry(app, "File", "Open…").click();
 
-      // Exercise both the single-row and wrapped Files toolbar.
-      for (const width of [1000, 720]) {
-        await resizeUnderPointer(app, width, 600);
-        await search.click();
-        await app.$(trigger).click();
-        await entry(app, "File", "Open…").click();
-
-        await expect(open).toBeFocused();
-        await expect(search).toHaveValue("test");
-        await expect(search).toBeDisplayed();
-        await expect(left.$("button*=All files")).toBeDisplayed();
-      }
-      nativeKey("enter");
-      await expect(open).toHaveAttribute("aria-expanded", "true");
-      await expect(left.$("button=Open file…")).toBeEnabled();
-      await expect(left.$("button=Open folder…")).toBeEnabled();
-      nativeKey("escape");
-      await expect(open).toHaveAttribute("aria-expanded", "false");
-      await expect(search).toHaveValue("test");
-    },
-  );
+      await expect(open).toBeFocused();
+      await expect(left.$("aria/Download databases")).toBeDisplayed();
+    }
+    nativeKey("enter");
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect(left.$("button=Open file…")).toBeEnabled();
+    await expect(left.$("button=Open folder…")).toBeEnabled();
+    nativeKey("escape");
+    await expect(open).toHaveAttribute("aria-expanded", "false");
+  });
 
   onFiles(
     "toggles the icon bar from View in a split view, and the menus of a board act on that board alone",

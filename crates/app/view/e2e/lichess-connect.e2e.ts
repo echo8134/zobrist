@@ -382,24 +382,7 @@ describe("connecting a Lichess account", () => {
           );
           expect(await imports()).toEqual([]);
 
-          const files = main.$('button[aria-label="Search files"]');
-          await files.click();
-          await main
-            .$('input[aria-label="Search files"]')
-            .setValue("training 1");
-          await title.setValue("9");
-          await expect(count).toHaveText("20");
-          expect(await imports()).toEqual(
-            [
-              19, 109, 119, 129, 139, 149, 159, 169, 179, 189, 190, 191, 192,
-              193, 194, 195, 196, 197, 198, 199,
-            ].map((row) => `Import Training ${row}`),
-          );
           await title.clearValue();
-          await files.click();
-          await expect(
-            main.$('input[aria-label="Search files"]'),
-          ).not.toExist();
           await expect(count).toHaveText("200");
           expect(await imports()).toEqual(shortList);
 

@@ -28,7 +28,6 @@ import {
   documentTab,
   expectFilePickerReady,
   expectSelectedCollection,
-  filesToolbar,
 } from "./library";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
@@ -120,33 +119,41 @@ describe("games in a collection", () => {
     });
   });
 
-  it("keeps search next to the file filter at both widths", async () => {
-    await onSharedCollection(async (app, _browse) => {
-      await allCollections(app);
-      const toolbar = filesToolbar(app);
-      for (const width of [1280, 420]) {
-        await app.setWindowSize(width, 720);
-        const search = toolbar.$('button[aria-label="Search files"]');
-        const filter = toolbar.$("button*=All files");
-        await expect(toolbar.$("aria/Open library folder")).toBeDisplayed();
-        expect(
-          (await filter.getLocation("x")) -
-            (await search.getLocation("x")) -
-            (await search.getSize("width")),
-        ).toBe(2);
-        await search.click();
-        await toolbar.$("input").setValue("Browse");
-        await expect(filter).toBeDisplayed();
-        await filter.click();
-        await toolbar.$('button[aria-label="Favorites"]').click();
-        await expect(
-          app.$("main:not([hidden])").$("p=No matching files."),
-        ).toBeDisplayed();
-        await toolbar.$("button*=Favorites").click();
-        await toolbar.$('button[aria-label="All files"]').click();
-        await expect(app.$('section[aria-label="General"] li')).toBeDisplayed();
-        await search.click();
-      }
+  it("puts a starred database first in its group and remembers it after quitting", async () => {
+    const profile = join(
+      directory,
+      "data",
+      "io.github.echo8134.zobrist.nightly",
+    );
+    mkdirSync(profile, { recursive: true });
+    const names = ["Club", "League", "Open"];
+    const paths = names.map((name) => join(directory, `${name}.zobrist`));
+    for (const path of paths)
+      writeFileSync(
+        path,
+        readFileSync(join(root, "crates/store/tests/fixtures/clean.zobrist")),
+      );
+    writeFileSync(join(profile, "databases.json"), JSON.stringify(paths));
+    const listed = (app: WebdriverIO.Browser) =>
+      app.execute(
+        `return Array.from(document.querySelectorAll('section[aria-label="General"] li > button:first-child span'), (name) => name.textContent);`,
+      );
+    const expectListed = (app: WebdriverIO.Browser, expected: string[]) =>
+      app.waitUntil(
+        async () => String(await listed(app)) === String(expected),
+        { timeoutMsg: `Expected the databases ${expected}` },
+      );
+    await visitPage(directory, "Files", async (app) => {
+      await expectListed(app, ["Club", "League", "Open"]);
+      await app.$("aria/Favorite Open.zobrist").click();
+      await expectListed(app, ["Open", "Club", "League"]);
+    });
+    await visitPage(directory, "Files", async (app) => {
+      await expectListed(app, ["Open", "Club", "League"]);
+      const star = app.$("aria/Favorite Open.zobrist");
+      await expect(star).toHaveAttribute("aria-pressed", "true");
+      await star.click();
+      await expectListed(app, ["Club", "League", "Open"]);
     });
   });
 
@@ -225,7 +232,7 @@ describe("games in a collection", () => {
     );
   });
 
-  it("finds a collection by its role and restores its saved filters and sort after quitting", async () => {
+  it("opens a collection from its role and restores its saved filters and sort after quitting", async () => {
     await onCollection(async (app) => {
       await allCollections(app);
       const general = app.$('section[aria-label="General"]');
@@ -250,17 +257,6 @@ describe("games in a collection", () => {
       const group = app.$('section[aria-label="White repertoire"]');
       await expect(group.$("h2 span")).toHaveText("1");
       await expect(general).not.toExist();
-      await app
-        .$('main:not([hidden]) button[aria-label="Search files"]')
-        .click();
-      const find = app.$('main:not([hidden]) input[aria-label="Search files"]');
-      await find.setValue("Black repertoire");
-      await expect(
-        app.$("main:not([hidden])").$("p=No matching files."),
-      ).toBeDisplayed();
-      await expect(group).not.toExist();
-      await find.setValue("white REPERTOIRE");
-      await expect(group.$("aria/Browse.zobrist")).toBeEnabled();
       await group.$("aria/Browse.zobrist").click();
       await expectSelectedCollection(app, browse);
       await showFilters(app);

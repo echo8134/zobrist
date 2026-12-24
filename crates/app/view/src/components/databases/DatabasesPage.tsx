@@ -396,8 +396,7 @@ export async function openDatabaseGame(
 export function DatabasesPage({
   app,
   active,
-  fileFilter = "",
-  fileKind = "All files",
+  repertoire = false,
   renderFiles,
 }: FileOptions & {
   app: PageApp;
@@ -412,8 +411,7 @@ export function DatabasesPage({
   }, [active, entries, tell]);
   const busy = activity !== "Ready";
   const online = useLichessStudies({
-    active: active && fileKind === "All files",
-    search: fileFilter,
+    active: active && !repertoire,
     busy,
     onImport: (name, id) =>
       run(() => save({ type: "ImportLichessStudy", name, id }, app)),
@@ -575,13 +573,7 @@ export function DatabasesPage({
       </fieldset>
     </form>
   );
-  const listing = groupCollections(
-    entries ?? [],
-    cards,
-    fileFilter,
-    fileKind,
-    tags,
-  );
+  const listing = groupCollections(entries ?? [], cards, repertoire);
   const visibleError =
     listing.repertoire && error?.source === "Import" ? null : error;
   const status = (
