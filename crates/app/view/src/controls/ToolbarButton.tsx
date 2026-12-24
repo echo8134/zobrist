@@ -1,6 +1,5 @@
 import { ChevronDown, type LucideIcon } from "lucide-react";
-import { type ReactNode, use, useRef, useState } from "react";
-import { OptionsArrow } from "../component";
+import { type ReactNode, useRef, useState } from "react";
 import { Menu, type MenuEntries } from "./Menu";
 import styles from "./ToolbarButton.module.css";
 
@@ -35,8 +34,7 @@ export function ToolbarButton({
 }) {
   const [open, setOpen] = useState(false);
   const buttons = useRef<HTMLDivElement>(null);
-  const ownArrow = useRef<HTMLButtonElement>(null);
-  const arrow = use(OptionsArrow) ?? ownArrow;
+  const arrow = useRef<HTMLButtonElement>(null);
   const toggle = () => {
     if (!open) onOpen?.();
     setOpen(!open);

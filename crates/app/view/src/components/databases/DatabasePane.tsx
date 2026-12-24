@@ -69,7 +69,6 @@ export function DatabaseTools({
   closeComparison: closeTile,
   addReference,
   references,
-  openEngineOptions,
 }: DatabaseControls) {
   const { entries, error } = useDatabases(false);
   // A tile changes its source without drawing these tools, so the Cloud menu draws them when it opens.
@@ -125,12 +124,6 @@ export function DatabaseTools({
         if (target) positionSearch(target).setExplorer(source);
       },
     })),
-    ...(openEngineOptions
-      ? [
-          { separator: "engine" },
-          { name: "Engine options…", disabled: false, run: openEngineOptions },
-        ]
-      : []),
   ];
   const cloudEntries: MenuEntries = collections.length
     ? collections.map((entry) => ({
