@@ -270,7 +270,8 @@ fn a_collection_that_takes_several_segments_can_be_upgraded() -> Result<()> {
     upgrade(&path)?;
     let mut database = Database::open(&path)?;
     let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
-    assert!(read == games);
+    assert_eq!(read.len(), games.len());
+    assert!(read.iter().eq(&games));
     Ok(())
 }
 

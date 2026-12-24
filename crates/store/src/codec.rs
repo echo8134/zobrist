@@ -991,7 +991,7 @@ mod tests {
         assert!(dictionary.value(&database, last).is_ok());
         let added = super::Dictionary::of_added(&database, 0, 0).unwrap();
         assert!(added.value(&database, last).is_ok());
-        for dictionary in [&*dictionary, &added] {
+        for dictionary in [dictionary, &added] {
             let missing = dictionary.value(&database, last + 1).unwrap_err();
             assert_eq!(missing.kind(), std::io::ErrorKind::InvalidData);
         }
