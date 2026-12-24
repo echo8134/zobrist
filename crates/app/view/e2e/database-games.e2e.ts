@@ -1114,6 +1114,33 @@ describe("games in a collection", () => {
     });
   });
 
+  it("finds games by their material and refuses counts that it cannot read", async () => {
+    await onSharedCollection(async (app) => {
+      const dialog = app.$("dialog:modal");
+      await showFilters(app);
+      await dialog.$('[role="tab"]*=Material').click();
+      await dialog.$("button=Rook ending").click();
+      await expect(dialog.$("aria/White rooks")).toHaveValue("1");
+      await expect(showGames(app)).toHaveText("Show 0 games");
+      await dialog.$("button=Rook ending").click();
+      await expect(dialog.$("aria/White rooks")).toHaveValue("");
+      await expect(showGames(app)).toHaveText("Show 4 games");
+      await dialog.$("aria/Black pawns").setValue("9-8");
+      await expect(dialog.$('[role="alert"]')).toHaveText(
+        "Enter pieces as a number such as 1, 1-2 or 3+.",
+      );
+      await expect(showGames(app)).toBeDisabled();
+      await dialog.$("aria/Black pawns").setValue("8");
+      await field(app, "Stays for at least … moves").setValue("1");
+      await applyFilters(app, "Show 3 games");
+      await expectNumbers(app, [1, 2, 3]);
+      await searchesAndFilters(app)
+        .$("aria/Remove filter Material any against P8, for 1 move")
+        .click();
+      await expectNumbers(app, [1, 2, 3, 4]);
+    });
+  });
+
   it("opens the filtered game's main line, comment and variation and preserves its collection", async () => {
     await onSharedCollection(async (app, browse) => {
       const original = readFileSync(browse);
