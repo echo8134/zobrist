@@ -20,6 +20,10 @@ tile?: number,
  */
 generation: number, 
 /**
+ * The registered program that Start runs. Without it, the default runs.
+ */
+engine?: string, 
+/**
  * Number of principal variations requested by the player.
  */
 line_count: number, 

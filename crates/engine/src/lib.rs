@@ -7,7 +7,6 @@ pub use exchange::Conversation;
 pub use game_analysis::{AnalysedGame, GameAnalyser, Mistake};
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -53,33 +52,60 @@ impl Score {
     }
 }
 
-/// Writes UCI moves played from `root` as numbered notation. Nothing if one of them is illegal.
+/// One move of a line, with the position it leads to.
+pub struct Step {
+    /// The move in notation, with its number where the notation of the line shows one.
+    pub text: String,
+    /// The legal move.
+    pub chess_move: shakmaty::Move,
+    /// The position after the move.
+    pub position: Chess,
+}
+
+/// Plays UCI moves from `root`. Nothing if one of them is illegal.
 #[must_use]
-pub fn numbered_moves(moves: &[String], root: &Chess) -> Option<String> {
+pub fn play_line(moves: &[String], root: &Chess) -> Option<Vec<Step>> {
     let mut position = root.clone();
-    let mut notation = String::new();
+    let mut steps = Vec::with_capacity(moves.len());
     for coordinates in moves {
         let chess_move = coordinates
             .parse::<UciMove>()
             .ok()?
             .to_move(&position)
             .ok()?;
-        if !notation.is_empty() {
-            notation.push(' ');
-        }
-        if position.turn() == Color::White {
-            write!(notation, "{}. ", position.fullmoves()).ok()?;
-        } else if notation.is_empty() {
-            write!(notation, "{}... ", position.fullmoves()).ok()?;
-        }
-        write!(
-            notation,
-            "{}",
-            SanPlus::from_move_and_play_unchecked(&mut position, chess_move)
-        )
-        .ok()?;
+        let number = match position.turn() {
+            Color::White => format!("{}. ", position.fullmoves()),
+            Color::Black if steps.is_empty() => format!("{}... ", position.fullmoves()),
+            Color::Black => String::new(),
+        };
+        let san = SanPlus::from_move_and_play_unchecked(&mut position, chess_move);
+        steps.push(Step {
+            text: format!("{number}{san}"),
+            chess_move,
+            position: position.clone(),
+        });
     }
-    Some(notation)
+    Some(steps)
+}
+
+/// Writes UCI moves played from `root` as numbered notation. Nothing if one of them is illegal.
+#[must_use]
+pub fn numbered_moves(moves: &[String], root: &Chess) -> Option<String> {
+    let steps = play_line(moves, root)?;
+    let texts: Vec<_> = steps.into_iter().map(|step| step.text).collect();
+    Some(texts.join(" "))
+}
+
+/// How the game ended, if this position has no legal move. An engine has no line for it.
+#[must_use]
+pub fn ending(position: &Chess) -> Option<&'static str> {
+    if position.is_checkmate() {
+        Some("Checkmate")
+    } else if position.is_stalemate() {
+        Some("Stalemate")
+    } else {
+        None
+    }
 }
 
 /// A scored principal variation. The app replays the moves on its board.

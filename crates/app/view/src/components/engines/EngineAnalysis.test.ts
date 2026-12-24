@@ -96,7 +96,7 @@ test("a download leaves analysis available on the board and toolbar", () => {
   );
   expect(tile).toContain('aria-label="Start engine" title="Start engine">');
   const toolbar = renderToStaticMarkup(
-    createElement(EngineTools, { running: false, toggle: vi.fn() }),
+    createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
   );
   expect(toolbar).toContain('aria-pressed="false">');
 });
@@ -585,7 +585,7 @@ test.each([true, false])(
       .mockReturnValueOnce({ entries: [], error: "" })
       .mockReturnValueOnce(cloudChoice(preferred ? "Lichess" : undefined));
     const toolbar = renderToStaticMarkup(
-      createElement(EngineTools, { running: false, toggle: vi.fn() }),
+      createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
     );
     expect(toolbar).toContain("lucide-cpu");
     expect(toolbar).not.toContain("lucide-cloud");
@@ -781,8 +781,14 @@ test("a poll from the first visit cannot put its lines on the board after the pl
             line_count: 2,
             maximum_lines: 5,
             lines: [
-              { evaluation, notation: "1. e4 e5", moves: ["e2e4", "e7e5"] },
+              {
+                evaluation,
+                notation: "1. e4 e5",
+                moves: ["e2e4", "e7e5"],
+                steps: [],
+              },
             ],
+            ending: null,
           },
         },
       };
@@ -810,6 +816,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       line_count: 2,
       maximum_lines: 5,
       lines: [],
+      ending: null,
     });
     expect(ask).toHaveBeenCalledTimes(2);
     answer(lines(10, "+9.99"));
@@ -822,6 +829,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       line_count: 2,
       maximum_lines: 5,
       lines: [],
+      ending: null,
     });
     expect(ask).toHaveBeenCalledTimes(3);
     answer(lines(12, "+0.41"));
@@ -898,7 +906,7 @@ test("the main button can reopen the tile while the first inventory read is pend
     error: "",
   });
   const button = renderToStaticMarkup(
-    createElement(EngineTools, { running: false, toggle: vi.fn() }),
+    createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
   );
   expect(button).toContain('aria-pressed="false">');
   expect(ask).not.toHaveBeenCalled();
@@ -940,10 +948,7 @@ test("opening Lichess Engine explicitly starts analysis without a local default 
     expect(markup).not.toContain("Set up an engine");
     expect(publish).toHaveBeenCalledExactlyOnceWith(
       tile,
-      expect.objectContaining({
-        current: true,
-        running: true,
-      }),
+      expect.objectContaining({ engine: "Lichess", running: true }),
     );
     expect(ask).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(400);
@@ -999,7 +1004,7 @@ test("opening ChessDB shows its one line count and sends the position only to Ch
     expect(markup).not.toContain("local-uci");
     expect(publish).toHaveBeenCalledExactlyOnceWith(
       tile,
-      expect.objectContaining({ current: true, running: true }),
+      expect.objectContaining({ engine: "ChessDB", running: true }),
     );
     expect(ask).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(400);
@@ -1023,7 +1028,20 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
     vi.mocked(useCloudLookup).mockReturnValue({
       type: "Evaluated",
       depth,
-      lines: [{ moves: ["e8d7"], evaluation, notation: "42... Kxd7" }],
+      lines: [
+        {
+          moves: ["e8d7"],
+          evaluation,
+          notation: "42... Kxd7",
+          steps: [
+            {
+              text: "42... Kxd7",
+              fen: "8/3k4/8/8/8/8/8/K7 w - - 0 43",
+              lastMove: { from: "e8", to: "d7" },
+            },
+          ],
+        },
+      ],
     });
     return renderToStaticMarkup(
       createElement(EngineAnalysis, {
@@ -1035,11 +1053,15 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
   };
   const tablebase = stored(null, "Draw");
   expect(tablebase).toContain("<small>Stored · tablebase</small>");
-  expect(tablebase).toContain("<strong>Draw</strong><span>42... Kxd7</span>");
+  expect(tablebase).toContain(
+    '<strong>Draw</strong><span><span data-step="0">42... Kxd7</span></span>',
+  );
   expect(tablebase).not.toContain("depth");
   const searched = stored(44, "0.00");
   expect(searched).toContain("<small>Stored · depth 44</small>");
-  expect(searched).toContain("<strong>0.00</strong><span>42... Kxd7</span>");
+  expect(searched).toContain(
+    '<strong>0.00</strong><span><span data-step="0">42... Kxd7</span></span>',
+  );
   expect(searched).not.toContain("tablebase");
   expect(useCloudLookup).toHaveBeenLastCalledWith("ChessDB", 7, 10);
   expect(ask).not.toHaveBeenCalled();
@@ -1103,11 +1125,11 @@ test("removing the running cloud engine stops its tile and starts nothing else",
     expect(publish).toHaveBeenNthCalledWith(
       1,
       tile,
-      expect.objectContaining({ current: true, running: true }),
+      expect.objectContaining({ engine: "ChessDB", running: true }),
     );
     expect(publish).toHaveBeenLastCalledWith(
       tile,
-      expect.objectContaining({ current: false, running: false }),
+      expect.objectContaining({ engine: engine.path, running: false }),
     );
     expect(markup).toContain("local-uci</h2>");
     expect(markup).toContain('aria-label="Start engine"');
@@ -1279,7 +1301,7 @@ test.each([false, true])(
       );
       expect(publish).toHaveBeenLastCalledWith(
         tile,
-        expect.objectContaining({ current: !cloud, running: true }),
+        expect.objectContaining({ engine: local.path, running: true }),
       );
       expect(markup).toContain('aria-label="Show Lichess line"');
       expect(markup).toContain('aria-pressed="false"');

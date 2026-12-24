@@ -7,6 +7,7 @@ import type { ExerciseMove } from "./generated/ExerciseMove";
 import type { ExercisePosition } from "./generated/ExercisePosition";
 import type { GameFile } from "./generated/GameFile";
 import type { GamePicture } from "./generated/GamePicture";
+import type { LineStep } from "./generated/LineStep";
 import type { MoveSquares } from "./generated/MoveSquares";
 import type { Response } from "./generated/Response";
 import type { Side } from "./generated/Side";
@@ -69,6 +70,11 @@ export const PreviewBoard = createContext<
   | null
 >(null);
 
+/** A face can show another position on its board until it passes nothing. */
+export const ShowOnBoard = createContext<
+  ((position: LineStep | undefined) => void) | undefined
+>(undefined);
+
 /** A board that takes a move in a position of no open game. A new position object resets it. */
 export const ExerciseBoard = createContext<
   | ((props: {
@@ -86,10 +92,17 @@ export const StartFaceTasks = createContext(true);
 export const CloseTile = createContext<(() => void) | undefined>(undefined);
 
 export const AnalysisTile = createContext(1);
+/** What one analysis tile does, and the engine it runs or would start next. */
 export type AnalysisControl = {
   running: boolean;
-  current: boolean;
-  start: (() => void) | undefined;
+  engine: string | undefined;
+  /** Starts the engine of the tile, or the one named here from now on. */
+  start: (engine?: string) => void;
+};
+export type AnalysisTarget = {
+  tile: object;
+  control: AnalysisControl | undefined;
+  reveal: () => void;
 };
 export const PublishAnalysis = createContext<
   ((tile: object, control: AnalysisControl | undefined) => void) | undefined
@@ -115,11 +128,11 @@ type Beside = {
     game: Game;
     onMoves: (moves: MoveSquares[]) => void;
   }) => ReactNode;
-  /** Board-level controls for the analysis running in this face. */
+  /** Board-level controls for the analyses of one board. They choose the engine of each tile. */
   analysisTools?: (props: {
-    running: boolean;
-    toggle: (() => void) | undefined;
-    add: (() => void) | undefined;
+    targets: readonly AnalysisTarget[];
+    add: (() => object | undefined) | undefined;
+    close: (tiles: readonly object[]) => void;
   }) => ReactNode;
   /**
    * The face beside the board, which is also the content of a tile. It lives while its board

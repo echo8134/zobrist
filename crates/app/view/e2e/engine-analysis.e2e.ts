@@ -225,19 +225,12 @@ describe("the default engine on the board", () => {
 
         stage = "opening the engine settings";
         // Both programs report the same UCI name. The gear belongs to the running one.
-        await session.$("main:not([hidden])").$("aria/Engine options").click();
-        await session.$('[role="menu"]').$("aria/five-lines").click();
         await expect(analysis.$("aria/Settings for Engine A")).toBeEnabled();
         await analysis.$("aria/Settings for Engine A").click();
         const dialog = () => session.$("dialog:modal");
         await expect(dialog().$("header p")).toHaveAttribute("title", limited);
         await dialog().$("aria/Close settings").click();
         await expect(lines()).toBeElementsArrayOfSize(2);
-        await analysis.$("aria/Stop engine").click();
-        await expect(analysis.$("h2")).toHaveText("five-lines");
-        await analysis.$("aria/Settings for five-lines").click();
-        await expect(dialog().$("header p")).toHaveAttribute("title", program);
-        await dialog().$("aria/Close settings").click();
         stage = "closing the app";
       });
     } finally {
@@ -284,9 +277,9 @@ describe("the default engine on the board", () => {
         await expect(panel().$("h2")).toHaveText("two-lines");
         await expect(control("Start engine")).toBeEnabled();
         await named("Engine options").click();
-        await expect(
-          session.$('[role="menu"]').$("aria/two-lines"),
-        ).toHaveAttribute("aria-checked", "true");
+        const defaultEngine = session.$('[role="menu"]').$("aria/two-lines");
+        await expect(defaultEngine).toHaveAttribute("aria-checked", "false");
+        await expect(defaultEngine).toHaveText("two-lines Default");
         await session.keys("Escape");
         expect(existsSync(`${two}.pid`)).toBe(false);
         await control("Start engine").click();
@@ -304,6 +297,24 @@ describe("the default engine on the board", () => {
             return [whiteSpace, overflow, textOverflow];
           `),
         ).toEqual(["nowrap", "hidden", "ellipsis"]);
+        const preview = () =>
+          session.$('main:not([hidden]) section[aria-label="Preview board"]');
+        const shownMove = () =>
+          session.execute<string[], []>(`
+            return [...document.querySelectorAll('main:not([hidden]) section[aria-label="Preview board"] square.last-move')]
+              .map(square => square.cgKey).sort();
+          `);
+        await expect(preview()).not.toExist();
+        const secondLine = () => panel().$("ol li:nth-child(2)");
+        await secondLine().$('[data-step="1"]').moveTo();
+        await expect(preview()).toBeDisplayed();
+        expect(await shownMove()).toEqual(["d5", "d7"]);
+        await secondLine().$("strong").moveTo();
+        await session.waitUntil(
+          async () => String(await shownMove()) === "d2,d4",
+        );
+        await panel().$("h2").moveTo();
+        await expect(preview()).not.toExist();
         const tools = () =>
           session.$('[role="menu"][aria-label="Engine tools"]');
         await session.execute(
@@ -332,6 +343,8 @@ describe("the default engine on the board", () => {
         ]);
 
         writeFileSync(`${two}.hold`, "");
+        await secondLine().$("strong").moveTo();
+        await expect(preview()).toBeDisplayed();
         await clickSquare("e2", session);
         await clickSquare("e4", session);
         await expect(named("e4")).toHaveAttribute("aria-current", "true");
@@ -341,6 +354,7 @@ describe("the default engine on the board", () => {
           ),
         );
         await expectLines([]);
+        await expect(preview()).not.toExist();
         await expect(panel().$("header small")).not.toExist();
         rmSync(`${two}.hold`);
         await expectLines([["−0.27", "1... c5 2. Nf3"]]);
@@ -390,6 +404,13 @@ describe("the default engine on the board", () => {
         await named("FEN").setValue(matePosition);
         await expect(named("Black")).toBeSelected();
         await named("Use position").click();
+        await expectLines([["Black mates in 1", "1... Qg2#"]]);
+        await clickSquare("g3", session);
+        await clickSquare("g2", session);
+        await expect(panel().$("p")).toHaveText("Checkmate");
+        await expect(panel().$("header small")).not.toExist();
+        await expect(control("Stop engine")).toBeEnabled();
+        await session.keys("ArrowLeft");
         await expectLines([["Black mates in 1", "1... Qg2#"]]);
         const onePid = Number(readFileSync(`${one}.pid`, "utf8"));
         await session
