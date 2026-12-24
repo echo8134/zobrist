@@ -1,0 +1,154 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "@wdio/globals";
+import { expectNumbers, importFixture, root, table } from "./collection-games";
+import { answerNextPicker, pick } from "./file-picker";
+import { documentTab, expectSelectedCollection } from "./library";
+import { nativeClick } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
+import { tile } from "./tiles";
+
+/** Every position is level, except 1. e4 e5. The engine waits at 1. d4 while its gate is shut. */
+const engine = `#!/bin/sh
+while read -r command; do
+  case "$command" in
+    uci) echo uciok ;;
+    isready) echo readyok ;;
+    'position startpos moves e2e4 e7e5') score=125 ;;
+    'position startpos moves d2d4') score=0
+      while [ "$(cat "$0.gate")" = shut ]; do sleep 0.02; done ;;
+    position*) score=0 ;;
+    go*) echo "info depth 5 score cp $score pv e2e4"; echo 'bestmove e2e4' ;;
+    quit) exit ;;
+  esac
+done
+`;
+
+describe("the analysis of selected games", () => {
+  it("goes on behind the window, keeps finished games after a stop and opens the result", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-analyse-"));
+    const browse = join(work, "Browse.zobrist");
+    const analysed = join(work, "Analysed.zobrist");
+    const stopped = join(work, "Stopped.zobrist");
+    const program = join(work, "Tester");
+    const gate = (state: "open" | "shut") =>
+      writeFileSync(`${program}.gate`, state);
+    const screenshots = join(root, "target/e2e");
+    mkdirSync(screenshots, { recursive: true });
+    writeFileSync(program, engine);
+    chmodSync(program, 0o700);
+    gate("shut");
+    try {
+      await importFixture(work, browse, async (app) => {
+        const main = () => app.$("main:not([hidden])");
+        const dialog = () => app.$("dialog:modal");
+        const report = () => dialog().$('table[aria-label="Analysed games"]');
+        const screenshot = (name: string) =>
+          app.saveScreenshot(join(screenshots, `analyse-games-${name}.png`));
+        async function chooseAnalysis() {
+          for (const [number, shiftKey] of [
+            [1, false],
+            [3, true],
+          ] as const)
+            await app.execute(
+              `arguments[0].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: arguments[1] }))`,
+              await app.$(table).$(`aria/Preview game ${number}`).getElement(),
+              shiftKey,
+            );
+          await nativeClick(
+            app,
+            app.$(table).$("aria/Preview game 2"),
+            "right",
+          );
+          const entry = app
+            .$('[role="menu"][aria-label="Game actions"]')
+            .$("button=Analyse selected games…");
+          await expect(entry).toBeDisplayed();
+          await entry.click();
+          await expect(dialog().$("h2")).toHaveText("Analyse 3 games");
+        }
+
+        await chooseAnalysis();
+        await expect(
+          dialog().$("p=Add an engine on the page Engines first."),
+        ).toBeDisplayed();
+        await expect(dialog().$("button=Analyse…")).toBeDisabled();
+        await dialog().$("button=Cancel").click();
+        await expect(dialog()).not.toExist();
+
+        await app.$("nav").$("button=Engines").click();
+        await pick("Engine", program, app);
+        await expect(main().$("span=Default")).toBeDisplayed();
+        await documentTab(app, browse).click();
+        await expectSelectedCollection(app, browse);
+
+        await chooseAnalysis();
+        await expect(
+          dialog().$("p*=Tester evaluates every position"),
+        ).toBeDisplayed();
+        await dialog().$("span=0.2 seconds").click();
+        await screenshot("start");
+        await answerNextPicker("PickNewDatabasePath", analysed, app);
+        await dialog().$("button=Analyse…").click();
+        await expect(dialog().$('p[role="status"]')).toHaveText(
+          "Game 2 of 3 · less than a minute left",
+        );
+        await expect(report().$$("tbody td")).toBeElementsArrayOfSize(4);
+        const cells = report().$$("tbody td");
+        expect(await cells.map((cell) => cell.getText())).toEqual([
+          "Ada",
+          "0",
+          "Ben",
+          "125",
+        ]);
+        await screenshot("running");
+        await dialog().$("button=Hide").click();
+        await expect(dialog()).not.toExist();
+        await expect(main().$("span*=Analysing 3 games")).toBeDisplayed();
+        await screenshot("hidden");
+
+        // Leaving the page loses nothing, because Rust keeps the analysis.
+        await app.$("nav").$("button=Engines").click();
+        await documentTab(app, browse).click();
+        await main().$("button=Show analysis").click();
+        gate("open");
+        await expect(dialog().$("h2")).toHaveText("3 games analysed");
+        await expect(report().$$("tbody tr")).toBeElementsArrayOfSize(3);
+        await screenshot("result");
+        await dialog().$("button=Open database").click();
+        await expect(dialog()).not.toExist();
+        await expectSelectedCollection(app, analysed);
+        await expectNumbers(app, [1, 2, 3]);
+        await nativeClick(app, app.$(table).$("aria/Preview game 1"), "double");
+        const notation = tile("Notation", app);
+        await notation.$("button*=e5").click();
+        await expect(notation.$("strong=+1.25")).toBeDisplayed();
+
+        await documentTab(app, browse).click();
+        await expectSelectedCollection(app, browse);
+        await expect(main().$("button=Show analysis")).not.toExist();
+        gate("shut");
+        await chooseAnalysis();
+        await answerNextPicker("PickNewDatabasePath", stopped, app);
+        await dialog().$("button=Analyse…").click();
+        await expect(report().$$("tbody tr")).toBeElementsArrayOfSize(1);
+        await dialog().$("button=Stop").click();
+        await expect(dialog().$("h2")).toHaveText("1 of 3 games analysed");
+        expect(existsSync(stopped)).toBe(true);
+        await dialog().$("button=Open database").click();
+        await expectSelectedCollection(app, stopped);
+        await expectNumbers(app, [1]);
+      });
+    } finally {
+      gate("open");
+      removeFolder(work);
+    }
+  }).timeout(90_000);
+});

@@ -1,0 +1,492 @@
+//! The engine's way through the games selected in one collection.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::num::{NonZeroU32, NonZeroU64};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+use zobrist_core::game::Game;
+use zobrist_engine::GameAnalyser;
+use zobrist_store::PgnGameRow;
+
+use super::{RunningWrite, selection};
+use crate::ipc::{Response, engines::default_program};
+
+/// The games the player selected for the default engine.
+#[derive(Deserialize, TS)]
+pub struct GamesToAnalyse {
+    /// Collection containing the games. It stays unchanged.
+    path: PathBuf,
+    /// Distinct original game numbers, in the order the player sees them.
+    #[ts(type = "Array<number>")]
+    numbers: Vec<NonZeroU64>,
+    /// The new collection for the analysed games.
+    destination: PathBuf,
+    /// Thinking time for each position in milliseconds.
+    #[ts(type = "number")]
+    thinking_time: NonZeroU32,
+}
+
+/// The latest analysis of this session, while it runs and after its end.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
+pub struct GameAnalysis {
+    source: PathBuf,
+    destination: PathBuf,
+    /// Number of games the player chose.
+    games: usize,
+    /// Positions of all games, and those that the engine has seen.
+    positions: usize,
+    done: usize,
+    /// Thinking time for the remaining positions.
+    #[ts(type = "number")]
+    seconds_left: u64,
+    finished: Vec<AnalysedRow>,
+    /// Absent while the engine works.
+    end: Option<AnalysisEnd>,
+}
+
+impl GameAnalysis {
+    /// Counts the positions that the engine has seen and the time for those it has not.
+    fn reach(&mut self, done: usize, thinking_time: Duration) {
+        self.done = done;
+        let left = u32::try_from(self.positions.saturating_sub(done)).unwrap_or(u32::MAX);
+        self.seconds_left = thinking_time.saturating_mul(left).as_secs();
+    }
+}
+
+/// Centipawns lost per move on average. A side without a move has no loss.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+struct AnalysedRow {
+    #[ts(type = "number")]
+    number: NonZeroU64,
+    white: String,
+    black: String,
+    white_loss: Option<u32>,
+    black_loss: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "type")]
+enum AnalysisEnd {
+    /// The finished games are in the new collection.
+    Saved {
+        /// Why the engine did not reach the other games.
+        failure: Option<String>,
+    },
+    /// The player stopped before a game was finished. There is no new collection.
+    Stopped,
+    /// There is no new collection.
+    Failed { message: String },
+}
+
+/// Shared by the worker, the window that shows it and the close of the app.
+#[derive(Default)]
+pub(in crate::ipc) struct GameAnalysisTask {
+    stop: AtomicBool,
+    state: Mutex<GameAnalysis>,
+    worker: Mutex<()>,
+}
+
+impl GameAnalysisTask {
+    pub(in crate::ipc) fn new(games: &GamesToAnalyse) -> Self {
+        Self {
+            state: Mutex::new(GameAnalysis {
+                source: games.path.clone(),
+                destination: games.destination.clone(),
+                games: games.numbers.len(),
+                ..GameAnalysis::default()
+            }),
+            ..Self::default()
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, GameAnalysis> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(in crate::ipc) fn picture(&self) -> GameAnalysis {
+        self.state().clone()
+    }
+
+    pub(in crate::ipc) fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    /// Waits until the worker has ended its engine process.
+    pub(in crate::ipc) fn wait(&self) {
+        drop(self.worker.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+impl GamesToAnalyse {
+    pub(super) fn answer(
+        &self,
+        directory: &Path,
+        write: Option<&RunningWrite>,
+    ) -> io::Result<Response> {
+        let not_started = || io::Error::other("The analysis was not started.");
+        let write = write.ok_or_else(not_started)?;
+        let task = write.game_analysis().ok_or_else(not_started)?;
+        let worker = task.worker.lock().unwrap_or_else(PoisonError::into_inner);
+        let end = self
+            .run(directory, write, task)
+            .unwrap_or_else(|error| AnalysisEnd::Failed {
+                message: error.to_string(),
+            });
+        drop(worker);
+        let mut state = task.state();
+        state.end = Some(end);
+        Ok(Response::AnalyseDatabaseGames {
+            analysis: state.clone(),
+        })
+    }
+
+    fn run(
+        &self,
+        directory: &Path,
+        write: &RunningWrite,
+        task: &GameAnalysisTask,
+    ) -> io::Result<AnalysisEnd> {
+        // The app may have closed while this worker waited for its turn.
+        if task.stop.load(Ordering::Acquire) {
+            return Ok(AnalysisEnd::Stopped);
+        }
+        // The engine may work for hours. A name that cannot be used must show before that.
+        selection::check_new_collection(&self.destination)?;
+        let games = selection::selected(&self.path, &self.numbers)?;
+        // The engine sees the position before each move and the one after the last.
+        let positions = |game: &Game| match game.counts().main_line_moves {
+            0 => 0,
+            moves => moves + 1,
+        };
+        {
+            let mut state = task.state();
+            state.positions = games.iter().map(positions).sum();
+            state.reach(0, self.thinking_time());
+        }
+        let (program, options) = default_program(directory)?;
+        let mut finished = Vec::new();
+        let failure = self
+            .analyse(&program, &options, games, task, &mut finished)
+            .err();
+        if finished.is_empty() {
+            return failure.map_or(Ok(AnalysisEnd::Stopped), Err);
+        }
+        let task = write.permission();
+        selection::save_new(directory, &finished, &self.destination, None, task)?;
+        Ok(AnalysisEnd::Saved {
+            failure: failure.map(|error| error.to_string()),
+        })
+    }
+
+    /// Leaves the games finished before a stop or an error in `finished`.
+    fn analyse(
+        &self,
+        program: &Path,
+        options: &BTreeMap<String, String>,
+        games: Vec<Game>,
+        task: &GameAnalysisTask,
+        finished: &mut Vec<Game>,
+    ) -> io::Result<()> {
+        let thinking_time = self.thinking_time();
+        let mut engine = GameAnalyser::start(program, options, thinking_time)?;
+        for (number, game) in self.numbers.iter().zip(games) {
+            let analysed = engine.analyse(game, &task.stop, || {
+                let mut state = task.state();
+                let done = state.done + 1;
+                state.reach(done, thinking_time);
+            })?;
+            let Some(analysed) = analysed else { break };
+            let row = PgnGameRow::new(number.get(), &analysed.game);
+            task.state().finished.push(AnalysedRow {
+                number: *number,
+                white: row.white,
+                black: row.black,
+                white_loss: analysed.white_loss,
+                black_loss: analysed.black_loss,
+            });
+            finished.push(analysed.game);
+        }
+        Ok(())
+    }
+
+    fn thinking_time(&self) -> Duration {
+        Duration::from_millis(self.thinking_time.get().into())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Instant;
+
+    use serde_json::{Value, json};
+    use zobrist_store::Database;
+
+    use super::*;
+    use crate::ipc::{DatabaseRequest, DesktopRequest, EngineAction, SharedGames};
+
+    /// Each position is level, except that White stands two pawns better after 1. e4. The
+    /// engine waits before a game that starts with 1. d4 and fails in one with 1. c4.
+    const ENGINE: &str = r#"#!/bin/sh
+while read -r command; do
+    case "$command" in
+      uci) echo uciok ;;
+      isready) echo readyok ;;
+      'position startpos moves e2e4') score=-200 ;;
+      'position startpos moves d2d4') score=0; while [ -e "${0%/*}/hold" ]; do sleep 0.02; done ;;
+      'position startpos moves c2c4') exit ;;
+      position*) score=0 ;;
+      go*) echo "info depth 5 score cp $score pv e2e4"; echo 'bestmove e2e4' ;;
+      quit) exit ;;
+    esac
+done
+"#;
+
+    struct Club {
+        directory: tempfile::TempDir,
+        games: Arc<SharedGames>,
+    }
+
+    impl Club {
+        /// Game 1 starts with 1. e4, game 2 with 1. d4 and game 3 with 1. c4.
+        fn new() -> io::Result<Self> {
+            let club = Self {
+                directory: tempfile::tempdir()?,
+                games: Arc::default(),
+            };
+            let pgn = club.file("Club.pgn");
+            fs::write(
+                &pgn,
+                "[White \"Ada\"]\n[Black \"Ben\"]\n\n1. e4 e5 *\n\n\
+                 [White \"Cora\"]\n[Black \"Dan\"]\n\n1. d4 *\n\n\
+                 [White \"Eve\"]\n[Black \"Finn\"]\n\n1. c4 *\n",
+            )?;
+            let import: DatabaseRequest = serde_json::from_value(json!({
+                "type":"ImportDatabase","source":pgn,"destination":club.file("Club.zobrist")
+            }))?;
+            import.apply(club.directory.path(), None)?;
+            Ok(club)
+        }
+
+        fn with_engine(self) -> io::Result<Self> {
+            let path = self.file("engine");
+            fs::write(&path, ENGINE)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+            EngineAction::Register { path }.apply(self.directory.path())?;
+            Ok(self)
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            self.directory.path().join(name)
+        }
+
+        fn analyse(&self, numbers: &[u64], destination: &str) -> io::Result<Value> {
+            self.analyse_after(numbers, destination, || ())
+        }
+
+        /// Does `work` between the request and the start of its worker.
+        fn analyse_after(
+            &self,
+            numbers: &[u64],
+            destination: &str,
+            work: impl FnOnce(),
+        ) -> io::Result<Value> {
+            let request = json!({
+                "type":"AnalyseDatabaseGames","path":self.file("Club.zobrist"),"numbers":numbers,
+                "destination":self.file(destination),"thinking_time":20
+            });
+            let write =
+                self.games
+                    .start_write(&DesktopRequest::Databases(serde_json::from_value(
+                        request.clone(),
+                    )?))?;
+            work();
+            let request: DatabaseRequest = serde_json::from_value(request)?;
+            let answer = json!(request.apply(self.directory.path(), write.as_ref())?);
+            Ok(answer["analysis"].clone())
+        }
+
+        fn picture(&self) -> Value {
+            json!(self.games.game_analysis().map(|task| task.picture()))
+        }
+
+        /// Holds the engine in game 2 and returns once game 1 is finished.
+        fn during_second_game<T>(
+            &self,
+            numbers: &[u64],
+            work: impl FnOnce() -> T,
+        ) -> io::Result<(Value, T)> {
+            fs::write(self.file("hold"), "")?;
+            thread::scope(|scope| {
+                let analysis = scope.spawn(|| self.analyse(numbers, "Analysed.zobrist"));
+                let deadline = Instant::now() + Duration::from_secs(5);
+                // The start position of the second game counts too.
+                let before = if numbers[0] == 1 { 4 } else { 1 };
+                while self.picture()["done"] != before {
+                    if Instant::now() > deadline {
+                        return Err(io::Error::other("the engine did not reach the game"));
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                let result = work();
+                let answer = analysis.join().map_err(|_| io::Error::other("panic"))??;
+                Ok((answer, result))
+            })
+        }
+    }
+
+    #[test]
+    fn the_time_left_counts_from_the_start() {
+        let mut analysis = GameAnalysis {
+            positions: 85,
+            ..GameAnalysis::default()
+        };
+        let five_seconds = Duration::from_secs(5);
+        analysis.reach(0, five_seconds);
+        assert_eq!((analysis.done, analysis.seconds_left), (0, 425));
+        analysis.reach(84, five_seconds);
+        assert_eq!((analysis.done, analysis.seconds_left), (84, 5));
+    }
+
+    #[test]
+    fn saves_the_evaluated_games_and_lists_their_new_collection() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        assert_eq!(club.picture(), Value::Null);
+        let source = fs::read(club.file("Club.zobrist"))?;
+        let analysis = club.analyse(&[2, 1], "Analysed.zobrist")?;
+        assert_eq!(
+            analysis,
+            json!({
+                "source":club.file("Club.zobrist"),"destination":club.file("Analysed.zobrist"),
+                "games":2,"positions":5,"done":5,"seconds_left":0,
+                "finished":[
+                    {"number":2,"white":"Cora","black":"Dan","white_loss":0,"black_loss":null},
+                    {"number":1,"white":"Ada","black":"Ben","white_loss":0,"black_loss":0},
+                ],
+                "end":{"type":"Saved","failure":null}
+            })
+        );
+        assert_eq!(club.picture(), analysis);
+        let database = Database::open(&club.file("Analysed.zobrist")).map_err(io::Error::other)?;
+        assert_eq!(database.game_count(), 2);
+        let list: DatabaseRequest = serde_json::from_value(json!({"type":"ListDatabases"}))?;
+        assert_eq!(
+            json!(list.apply(club.directory.path(), None)?)["entries"][0]["name"],
+            "Analysed.zobrist"
+        );
+        assert_eq!(fs::read(club.file("Club.zobrist"))?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn a_stop_keeps_the_finished_games_and_creates_nothing_without_one() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        let (refusal, analysis) = {
+            let (analysis, refusal) = club.during_second_game(&[1, 2], || {
+                let refusal = club.analyse(&[1], "Other.zobrist").unwrap_err().to_string();
+                assert_eq!(club.picture()["end"], Value::Null);
+                club.games.game_analysis().unwrap().stop();
+                refusal
+            })?;
+            (refusal, analysis)
+        };
+        assert_eq!(
+            refusal,
+            "Another analysis is running. Wait for it or stop it first."
+        );
+        assert_eq!(analysis["end"], json!({"type":"Saved","failure":null}));
+        assert_eq!(analysis["finished"].as_array().map(Vec::len), Some(1));
+        let saved = club.file("Analysed.zobrist");
+        assert_eq!(
+            Database::open(&saved)
+                .map_err(io::Error::other)?
+                .game_count(),
+            1
+        );
+        fs::remove_file(&saved)?;
+
+        let (analysis, ()) = club.during_second_game(&[2], || {
+            club.games.game_analysis().unwrap().stop();
+        })?;
+        assert_eq!(analysis["end"], json!({"type":"Stopped"}));
+        assert!(!saved.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_stop_before_the_worker_starts_never_looks_for_an_engine() -> io::Result<()> {
+        // Without a registered engine the analysis would fail instead.
+        let club = Club::new()?;
+        let analysis = club.analyse_after(&[1], "Analysed.zobrist", || {
+            club.games.game_analysis().unwrap().stop();
+        })?;
+        assert_eq!(analysis["end"], json!({"type":"Stopped"}));
+        assert!(!club.file("Analysed.zobrist").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_engine_that_fails_midway_leaves_the_games_before_it() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        assert_eq!(
+            club.analyse(&[1, 3], "Analysed.zobrist")?["end"],
+            json!({"type":"Saved","failure":"The engine disconnected."})
+        );
+        assert_eq!(
+            club.analyse(&[3], "None.zobrist")?["end"],
+            json!({"type":"Failed","message":"The engine disconnected."})
+        );
+        assert!(!club.file("None.zobrist").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_a_used_name_and_a_missing_engine_before_the_first_position() -> io::Result<()> {
+        let club = Club::new()?;
+        assert_eq!(
+            club.analyse(&[1], "Analysed.zobrist")?["end"],
+            json!({
+                "type":"Failed",
+                "message":"Open Engines to add or install a local UCI engine."
+            })
+        );
+        let club = club.with_engine()?;
+        let used = club.file("Club.zobrist");
+        assert_eq!(
+            club.analyse(&[1], "Club.zobrist")?["end"],
+            json!({
+                "type":"Failed",
+                "message":format!(
+                    "A file already exists at {}. Choose a new file.",
+                    used.display()
+                )
+            })
+        );
+        assert_eq!(club.picture()["done"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn closing_the_app_warns_and_then_ends_the_engine_without_a_file() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        let (analysis, ()) = club.during_second_game(&[1, 2], || {
+            assert_eq!(
+                json!(club.games.prepare_to_close(false))["message"],
+                "An analysis is still running. zobrist closes when it finishes. Close again to stop it and quit."
+            );
+            club.games.prepare_to_close(true);
+        })?;
+        assert_eq!(analysis["end"]["type"], "Failed");
+        assert!(!club.file("Analysed.zobrist").exists());
+        Ok(())
+    }
+}
