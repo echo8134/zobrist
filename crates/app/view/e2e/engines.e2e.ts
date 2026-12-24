@@ -55,8 +55,8 @@ touch "$0.launched"
 while read -r command; do
   case "$command" in
     uci)
-      echo 'option name Hash type spin default 16 min 1 max 33554432'
-      echo 'option name Threads type spin default 1 min 1 max 1024'
+      echo 'option name Hash type spin default 1024 min 1 max 33554432'
+      echo 'option name Threads type spin default 512 min 1 max 1024'
       echo 'option name MultiPV type spin default 1 min 1 max 5'
       echo 'option name Clear Hash type button'
       echo 'option name Use book type check default false'
@@ -90,13 +90,15 @@ done
         }
         await open("second");
         expect(existsSync(`${first}.launched`)).toBe(false);
-        await expect(field("Threads")).toHaveValue("1");
+        await expect(field("Threads")).toHaveValue("512");
         await expect(field("Threads")).toHaveAttribute("max", "1024");
         await expect(field("Memory (Hash, MB)")).toHaveAttribute(
           "max",
           "33554432",
         );
-        // The slider position is the power of two: 0 is 1 MB and 10 is 1024 MB.
+        // These defaults are higher than what the app suggests on any computer, so they stay.
+        // The slider position is the power of two: 0 is 1 MB and 10 is 1024 MB. How far it goes
+        // depends on the memory of this computer.
         const memory = field("Memory (Hash, MB)");
         const slider = field("Memory (Hash, MB) slider");
         const expectMemory = async (index: number) => {
@@ -104,19 +106,21 @@ done
           await expect(memory).toHaveValue(String(2 ** index));
         };
         await expect(slider).toHaveAttribute("min", "0");
-        await expect(slider).toHaveAttribute("max", "10");
-        await expect(slider).toHaveAttribute("aria-valuetext", "16 MB");
-        await expectMemory(4);
+        const last = Number(await slider.getAttribute("max"));
+        expect(last).toBeGreaterThanOrEqual(10);
+        await expect(slider).toHaveAttribute("aria-valuetext", "1,024 MB");
+        await expectMemory(10);
         await session.execute(
           "arguments[0].focus()",
           await slider.getElement(),
         );
         await expect(slider).toBeFocused();
+        nativeKey("home");
         nativeKey("right");
-        await expectMemory(5);
-        await expect(slider).toHaveAttribute("aria-valuetext", "32 MB");
+        await expectMemory(1);
+        await expect(slider).toHaveAttribute("aria-valuetext", "2 MB");
         nativeKey("end");
-        await expectMemory(10);
+        await expectMemory(last);
         nativeKey("home");
         for (let index = 0; index <= 10; index++) {
           await expectMemory(index);
@@ -145,7 +149,7 @@ done
         await field("Save").click();
         await expect(dialog()).not.toExist();
         await open("first");
-        await expect(field("Threads")).toHaveValue("1");
+        await expect(field("Threads")).toHaveValue("512");
         nativeKey("escape");
         await expect(dialog()).not.toExist();
         await open("second");
@@ -161,7 +165,7 @@ done
           ),
         ).toHaveValue("Active");
         await field("Reset to defaults").click();
-        await expect(field("Threads")).toHaveValue("1");
+        await expect(field("Threads")).toHaveValue("512");
         await expect(field("Use book")).not.toBeChecked();
         await field("Cancel").click();
         await open("second");
@@ -170,8 +174,8 @@ done
         await field("Save").click();
         await expect(dialog()).not.toExist();
         await open("second");
-        await expect(field("Threads")).toHaveValue("1");
-        await expect(field("Memory (Hash, MB)")).toHaveValue("16");
+        await expect(field("Threads")).toHaveValue("512");
+        await expect(field("Memory (Hash, MB)")).toHaveValue("1024");
         await field("Cancel").click();
       });
     } finally {

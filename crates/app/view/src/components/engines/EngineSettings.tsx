@@ -21,16 +21,17 @@ const {
 
 const number = new Intl.NumberFormat("en-US");
 
-// Threads move one by one up to the processors of this computer. Memory moves
-// through the powers of two that the engine accepts, so its position is an index.
-// It stops at 1024 MB because some engines advertise far more than a desktop has.
-// The number field always uses the full range supplied by the engine.
-export function performanceSlider(option: EngineOption, processors: number) {
-  const { kind, name, value, min, max } = option;
-  if (kind !== "spin" || min === null || max === null) return null;
+// Threads move one by one. Memory moves through the powers of two that the engine
+// accepts, so its position is an index. Both stop at what this computer carries well,
+// because some engines advertise far more than a desktop has. The number field always
+// uses the full range supplied by the engine.
+export function performanceSlider(option: EngineOption) {
+  const { kind, name, value, min, max, comfortable } = option;
+  if (kind !== "spin" || min === null || max === null || comfortable === null)
+    return null;
   const key = name.toLowerCase();
   if (key === "threads") {
-    const limit = Math.min(max, processors);
+    const limit = Math.min(max, comfortable);
     if (limit <= min) return null;
     return {
       min,
@@ -43,7 +44,7 @@ export function performanceSlider(option: EngineOption, processors: number) {
   }
   if (key !== "hash") return null;
   const sizes: number[] = [];
-  for (let size = 1; size <= Math.min(max, 1024); size *= 2)
+  for (let size = 1; size <= Math.min(max, comfortable); size *= 2)
     if (size >= min) sizes.push(size);
   const limit = sizes.at(-1);
   if (limit === undefined || sizes.length === 1) return null;
@@ -297,7 +298,7 @@ function OptionField({
   const { name, kind, value, initial, min, max, choices } = option;
   const memory = performance && name.toLowerCase() === "hash";
   const label = memory ? "Memory (Hash, MB)" : name;
-  const range = performanceSlider(option, navigator.hardwareConcurrency);
+  const range = performanceSlider(option);
   const control = { id, "aria-describedby": description };
   return (
     <div className={performance ? `${row} ${primary}` : row}>

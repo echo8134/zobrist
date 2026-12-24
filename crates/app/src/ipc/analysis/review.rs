@@ -15,7 +15,7 @@ use zobrist_core::game::{Game, Move};
 use zobrist_engine::{AnalysedGame, GameAnalyser};
 
 use crate::ipc::database_collection::{Evaluated, mark_mistakes};
-use crate::ipc::engines::default_program;
+use crate::ipc::engines::{default_program, this_computer};
 use crate::ipc::{GamePicture, Games, OpenGame, Response, SharedGames};
 
 /// What the player does with the analysis of an open game.
@@ -98,13 +98,15 @@ impl Run {
         let positions = game.counts().main_line_moves + 1;
         let worker = thread::spawn(move || {
             let (program, options) = default_program(&directory)?;
-            GameAnalyser::start(&program, &options, thinking_time)?.analyse(
-                game,
-                &seen.stop,
-                || {
-                    seen.done.fetch_add(1, Ordering::Release);
-                },
-            )
+            GameAnalyser::start(
+                &program,
+                options,
+                Some(this_computer().share),
+                thinking_time,
+            )?
+            .analyse(game, &seen.stop, || {
+                seen.done.fetch_add(1, Ordering::Release);
+            })
         });
         Self {
             progress,

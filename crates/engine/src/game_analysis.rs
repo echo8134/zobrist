@@ -13,7 +13,7 @@ use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{GameEditor, MoveSymbol};
 use zobrist_core::game::{Game, Move};
 
-use super::{Event, Options, Position, Program, Report, Score, handshake};
+use super::{Event, Options, Position, Program, Report, Score, Share, handshake};
 
 /// An engine program that evaluates whole games, one position after the other.
 pub struct GameAnalyser {
@@ -58,7 +58,8 @@ impl GameAnalyser {
     /// match its options are left out.
     pub fn start(
         path: &Path,
-        values: &BTreeMap<String, String>,
+        values: BTreeMap<String, String>,
+        share: Option<Share>,
         thinking_time: Duration,
     ) -> io::Result<Self> {
         let mut options = Options::default();
@@ -69,7 +70,7 @@ impl GameAnalyser {
             thinking_time,
             chess960: supports_chess960.then_some(false),
         };
-        for command in options.commands(values) {
+        for command in options.commands(&options.with_share(values, share)) {
             analyser.send(&command)?;
         }
         Ok(analyser)

@@ -105,6 +105,41 @@ pub struct Line {
     pub moves: Vec<String>,
 }
 
+/// What a program may take of the computer when the player has not decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Share {
+    /// Search threads.
+    pub threads: i32,
+    /// Megabytes for the hash table.
+    pub hash: i32,
+}
+
+impl Share {
+    /// The share for a computer with this many logical processors, cores and megabytes of memory.
+    /// Where a core runs two threads, one for each core leaves the computer responsive. Otherwise
+    /// one core stays free.
+    #[must_use]
+    pub fn of(processors: usize, cores: usize, memory: u64) -> Self {
+        let threads = if (1..processors).contains(&cores) {
+            cores
+        } else {
+            processors.saturating_sub(1).max(1)
+        };
+        Self {
+            threads: threads.try_into().unwrap_or(i32::MAX),
+            hash: match memory / 24 {
+                0..32 => 16,
+                32..64 => 32,
+                64..128 => 64,
+                128..256 => 128,
+                256..512 => 256,
+                512..1024 => 512,
+                1024.. => 1024,
+            },
+        }
+    }
+}
+
 /// The editor's UCI position and the castling rules used for its moves.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Position {
@@ -178,6 +213,10 @@ pub struct Snapshot {
     pub depth: Option<u32>,
     /// Most recent speed reported for this search.
     pub nodes_per_second: Option<u64>,
+    /// Search threads the program was started with, if it has such a setting.
+    pub threads: Option<i32>,
+    /// Megabytes of its hash table, if it has such a setting.
+    pub hash: Option<i32>,
     /// Line count after applying the program's limit.
     pub line_count: LineCount,
     /// Largest line count available for this engine.
@@ -405,16 +444,18 @@ impl Engine {
         position: Position,
         line_count: LineCount,
     ) -> io::Result<Self> {
-        Self::start_with_options(path, revision, position, line_count, BTreeMap::new())
+        Self::start_with_options(path, revision, position, line_count, BTreeMap::new(), None)
     }
 
-    /// Start analysis with overrides that still match this program's current UCI options.
+    /// Start analysis with overrides that still match this program's current UCI options. The
+    /// share stands in for threads and memory that have no override.
     pub fn start_with_options(
         path: &Path,
         revision: usize,
         position: Position,
         line_count: LineCount,
         values: BTreeMap<String, String>,
+        share: Option<Share>,
     ) -> io::Result<Self> {
         let mut program = Program::launch(path)?;
         let events = program.events.clone();
@@ -423,7 +464,7 @@ impl Engine {
         )));
         let shared = Arc::clone(&analysis);
         let worker = thread::spawn(move || {
-            match run(&shared, &program.receive, &program.write, &values) {
+            match run(&shared, &program.receive, &program.write, values, share) {
                 // A stopped engine can be briefly busy. A failed one keeps the short limit.
                 Ok(()) => program.stop(Duration::from_secs(1)),
                 Err(message) => lock(&shared).report = Err(message.to_owned()),
@@ -468,13 +509,14 @@ fn run(
     analysis: &Mutex<Analysis>,
     receive: &Receiver<Event>,
     write: &Sender<String>,
-    values: &BTreeMap<String, String>,
+    values: BTreeMap<String, String>,
+    share: Option<Share>,
 ) -> Result<(), &'static str> {
     const DISCONNECTED: &str = "The engine disconnected.";
     const TIMED_OUT: &str = "The engine did not answer in time.";
     let send = |command: String| write.send(command).map_err(|_| DISCONNECTED);
     let deadline = || Instant::now() + Duration::from_secs(5);
-    let mut exchange = Exchange::new(values.clone());
+    let mut exchange = Exchange::new(values, share);
     let mut until = Some(deadline());
     send("uci".to_owned())?;
     loop {
@@ -555,6 +597,38 @@ impl Options {
         )
     }
 
+    /// The overrides, and the share for threads and memory without one.
+    fn with_share(
+        &self,
+        mut values: BTreeMap<String, String>,
+        share: Option<Share>,
+    ) -> BTreeMap<String, String> {
+        let suggested = ["threads", "hash"]
+            .into_iter()
+            .filter_map(|name| self.0.get(name))
+            .filter_map(|option| Some((option, option.suggested(share?)?)));
+        for (option, value) in suggested {
+            if !values
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(&option.name))
+            {
+                values.insert(option.name.clone(), value);
+            }
+        }
+        values
+    }
+
+    /// The number that a setting has once these values are sent.
+    fn number(&self, name: &str, values: &BTreeMap<String, String>) -> Option<i32> {
+        let option = self.0.get(name)?;
+        values
+            .iter()
+            .find(|(key, value)| key.eq_ignore_ascii_case(name) && option.accepts(value))
+            .map_or(&option.initial, |(_, value)| value)
+            .parse()
+            .ok()
+    }
+
     fn commands(&self, values: &BTreeMap<String, String>) -> Vec<String> {
         // An upgrade can drop a setting or narrow its range. Keep independent valid overrides.
         let mut commands = Vec::new();
@@ -626,6 +700,20 @@ impl EngineOption {
             }
             _ => false,
         }
+    }
+
+    /// The value for threads or memory that suits this share. None for other settings, and where
+    /// the program already takes as much or chooses for itself with a zero.
+    #[must_use]
+    pub fn suggested(&self, share: Share) -> Option<String> {
+        let wanted = match self.name.to_ascii_lowercase().as_str() {
+            "threads" => share.threads,
+            "hash" => share.hash,
+            _ => return None,
+        };
+        let initial: i32 = self.initial.parse().ok()?;
+        let value = wanted.min(self.max?).to_string();
+        (initial > 0 && initial < wanted && self.accepts(&value)).then_some(value)
     }
 
     fn parse(line: &str) -> Option<Self> {
@@ -808,7 +896,7 @@ mod tests {
         }
         events.send(Event::Disconnected).unwrap();
         assert_eq!(
-            run(&analysis, &receive, &write, &BTreeMap::new()),
+            run(&analysis, &receive, &write, BTreeMap::new(), None),
             Err("The engine disconnected.")
         );
         assert_eq!(
@@ -846,7 +934,7 @@ mod tests {
         let (write, commands) = mpsc::channel();
         let shared = Arc::clone(&analysis);
         let worker =
-            thread::spawn(move || run(&shared, &receive, &write, &BTreeMap::new()).unwrap());
+            thread::spawn(move || run(&shared, &receive, &write, BTreeMap::new(), None).unwrap());
         let mut engine = Engine {
             analysis,
             events: events.clone(),
@@ -963,7 +1051,7 @@ mod tests {
         }
         events.send(Event::Disconnected).unwrap();
         assert_eq!(
-            run(&analysis, &receive, &write, &BTreeMap::new()),
+            run(&analysis, &receive, &write, BTreeMap::new(), None),
             Err("The engine disconnected.")
         );
         assert_eq!(
@@ -1015,6 +1103,8 @@ mod tests {
                 name: "unresponsive".into(),
                 depth: None,
                 nodes_per_second: None,
+                threads: None,
+                hash: None,
                 line_count: LineCount(2),
                 maximum_lines: LineCount(5),
                 lines: vec![]

@@ -98,6 +98,8 @@ export function followAnalysis(
         name,
         depth: null,
         nodes_per_second: null,
+        threads: null,
+        hash: null,
         line_count: Math.min(askedLines, maximumLines),
         maximum_lines: maximumLines,
         lines: [],
@@ -364,7 +366,12 @@ export function EngineAnalysis({
     service && storedDepth
       ? `Stored · ${storedDepth}`
       : searching &&
-        searchMeasurements(searching.depth, searching.nodes_per_second);
+        searchMeasurements(
+          searching.depth,
+          searching.nodes_per_second,
+          searching.threads,
+        );
+  const memory = searching?.hash && `${searching.hash} MB of memory`;
   const lineLimit = service ? cloudEngines[service].lines : maximumLines;
   const shownLines = service
     ? Math.min(storedLines, lineLimit)
@@ -554,7 +561,11 @@ export function EngineAnalysis({
           >
             {label}
           </h2>
-          {measurements && <small>{measurements}</small>}
+          {measurements && (
+            <small title={memory ? `${measurements} · ${memory}` : undefined}>
+              {measurements}
+            </small>
+          )}
           <div className={lineControls}>
             {!service && lichessListed && (
               <IconButton

@@ -17,7 +17,10 @@ use zobrist_engine::{AnalysedGame, GameAnalyser, Mistake};
 use zobrist_store::{DatabaseWriter, Novelty, PendingWrite, PgnGameRow};
 
 use super::{RunningWrite, database_error, open_database, selection};
-use crate::ipc::{Response, engines::default_program};
+use crate::ipc::{
+    Response,
+    engines::{default_program, this_computer},
+};
 
 /// The games the player selected, and what to find out about them.
 #[derive(Deserialize, TS)]
@@ -385,7 +388,7 @@ impl GamesToAnalyse {
         };
         let mut finished = Vec::new();
         let failure = if let Some(((program, options), work)) = engine {
-            self.evaluate(&program, &options, work, games, task, &mut finished)
+            self.evaluate(&program, options, work, games, task, &mut finished)
                 .err()
         } else {
             for (number, (opening, game)) in self.numbers.iter().zip(games) {
@@ -442,7 +445,7 @@ impl GamesToAnalyse {
     fn evaluate(
         &self,
         program: &Path,
-        options: &BTreeMap<String, String>,
+        options: BTreeMap<String, String>,
         work: EngineTask,
         games: Vec<ComparedGame>,
         task: &GameAnalysisTask,
@@ -459,7 +462,8 @@ impl GamesToAnalyse {
             state.positions = games.iter().map(positions).sum();
             state.reach(0, thinking_time);
         }
-        let mut engine = GameAnalyser::start(program, options, thinking_time)?;
+        let mut engine =
+            GameAnalyser::start(program, options, Some(this_computer().share), thinking_time)?;
         for (number, (opening, game)) in self.numbers.iter().zip(games) {
             let analysed = engine.analyse(game, &task.stop, || {
                 let mut state = task.state();
