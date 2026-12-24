@@ -198,6 +198,8 @@ test("the public catalog shows build choices and only one action for each review
   ]);
   expect(mac).toContain("GPU · Metal");
   expect(mac).toContain("29 MB");
+  expect(mac).toContain("graphics processor of your Mac");
+  expect(mac).not.toContain("Both Windows packages");
   expect(mac).toContain('aria-label="Install Leela Chess Zero"');
   expect(current).not.toContain('aria-label="Install Leela Chess Zero"');
   const update = render([

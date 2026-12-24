@@ -696,9 +696,11 @@ function CatalogEntry({
           <p>
             {stockfish
               ? "The universal build selects CPU instructions at startup. Zobrist selects the package for your operating system and processor."
-              : leela
-                ? "The CPU build uses oneDNN. Choose CUDA 12 only for a compatible NVIDIA GPU. Both Windows packages include the neural network and runtime libraries."
-                : "Runs on the CPU. Zobrist selects the package for your operating system and processor."}
+              : build?.variant === "Metal"
+                ? "Uses the graphics processor of your Mac through Metal. The neural network is downloaded with it. This is the project's last release with a build for macOS."
+                : leela
+                  ? "The CPU build uses oneDNN. Choose CUDA 12 only for a compatible NVIDIA GPU. Both Windows packages include the neural network and runtime libraries."
+                  : "Runs on the CPU. Zobrist selects the package for your operating system and processor."}
           </p>
           <p>
             Downloads come directly from the project. Zobrist checks the package
