@@ -3,20 +3,82 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 10
+    labels:
+      - dependencies
+      - rust
     groups:
-      cargo:
+      cargo-minor-patch:
         patterns:
           - "*"
+        update-types:
+          - minor
+          - patch
+
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - rust
+
+  - package-ecosystem: npm
+    directory: /crates/app/view
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 10
+    labels:
+      - dependencies
+    groups:
+      # React and its type definitions move together.
+      npm-react:
+        patterns:
+          - react
+          - react-dom
+          - "@types/react"
+          - "@types/react-dom"
+      # Tauri JS API and CLI should stay aligned.
+      npm-tauri:
+        patterns:
+          - "@tauri-apps/*"
+      # WebdriverIO packages share version constraints across runner, framework, and service.
+      npm-wdio:
+        patterns:
+          - "@wdio/*"
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 10
+    labels:
+      - dependencies
+      - github_actions
     groups:
-      actions:
+      actions-minor-patch:
         patterns:
           - "*"
+        update-types:
+          - minor
+          - patch

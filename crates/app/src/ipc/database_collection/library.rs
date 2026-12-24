@@ -8,13 +8,15 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shakmaty::{Color, EnPassantMode, Position, fen::Fen};
+use shakmaty::{Color, EnPassantMode, fen::Fen};
 use ts_rs::TS;
+use zobrist_core::editor::{GameEditor, PlacedStep};
 use zobrist_store::{
     AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, compose_collection,
     import_pgn_export_for_task,
 };
 
+use crate::ipc::DatabaseGame;
 use crate::ipc::local_library::{self, LibraryFolder, plain};
 
 use super::{
@@ -546,11 +548,12 @@ pub(super) fn save(
     Ok(Response::SaveCollectionCard { cards })
 }
 
-/// One position on the main line, including the initial position at index zero.
+/// The board after one move of a previewed game.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
-pub struct PreviewFrame {
+pub struct PreviewPosition {
+    /// The place of the move in the notation.
+    place: Vec<usize>,
     fen: String,
-    label: String,
 }
 
 pub(super) fn preview(path: &Path, number: NonZeroU64) -> io::Result<Response> {
@@ -558,24 +561,29 @@ pub(super) fn preview(path: &Path, number: NonZeroU64) -> io::Result<Response> {
         .game(number)
         .map_err(database_error)?
         .ok_or_else(|| io::Error::other("This game is no longer available."))?;
-    let mut frames = vec![PreviewFrame {
-        fen: Fen::from_position(game.start_position(), EnPassantMode::Legal).to_string(),
-        label: "Start".to_owned(),
-    }];
-    for step in game.steps().take(1024) {
-        let before = step.position_before();
-        let dots = if before.turn() == Color::White {
-            "."
-        } else {
-            "..."
-        };
-        frames.push(PreviewFrame {
-            fen: Fen::from_position(&step.position_after(), EnPassantMode::Legal).to_string(),
-            label: format!("{}{dots} {}", before.fullmoves(), step.notation()),
+    let editor = GameEditor::new(game);
+    let mut positions = Vec::new();
+    collect_positions(editor.walk(), &mut positions);
+    Ok(Response::PreviewDatabaseGame {
+        game: DatabaseGame::read(number, editor.game().clone()),
+        positions,
+    })
+}
+
+fn collect_positions<'game>(
+    steps: impl Iterator<Item = PlacedStep<'game>>,
+    positions: &mut Vec<PreviewPosition>,
+) {
+    for placed in steps {
+        let position = placed.step().position_after();
+        positions.push(PreviewPosition {
+            place: placed.place().0,
+            fen: Fen::from_position(&position, EnPassantMode::Legal).to_string(),
         });
+        for line in placed.variations() {
+            collect_positions(line, positions);
+        }
     }
-    let truncated = game.counts().main_line_moves >= frames.len();
-    Ok(Response::PreviewDatabaseGame { frames, truncated })
 }
 
 pub(super) fn compose(
@@ -876,7 +884,7 @@ mod tests {
         let path = directory.join("Example.zobrist");
         fs::write(
             &pgn,
-            "[Event \"A\"]\n[White \"Lasker\"]\n[Black \"Capablanca\"]\n[Date \"1921.01.01\"]\n\n1. e4 e5 *\n\n[Event \"B\"]\n[White \"Capablanca\"]\n[Black \"Lasker\"]\n[Date \"1921.01.01\"]\n\n1. d4 *\n",
+            "[Event \"A\"]\n[White \"Lasker\"]\n[Black \"Capablanca\"]\n[Date \"1921.01.01\"]\n\n1. e4 (1. d4 d5) 1... e5 {Solid.} *\n\n[Event \"B\"]\n[White \"Capablanca\"]\n[Black \"Lasker\"]\n[Date \"1921.01.01\"]\n\n1. d4 *\n",
         )?;
         let ask = |request| -> io::Result<serde_json::Value> {
             let request: DatabaseRequest = serde_json::from_value(request)?;
@@ -896,9 +904,18 @@ mod tests {
         assert_eq!(page["total"], 1);
         assert_eq!(page["rows"][0]["white"], "Lasker");
         let preview = ask(json!({"type":"PreviewDatabaseGame","path":path,"number":1}))?;
-        assert_eq!(preview["frames"][1]["label"], "1. e4");
-        assert_eq!(preview["frames"][2]["label"], "1... e5");
-        assert_eq!(preview["truncated"], false);
+        let notation = &preview["game"]["notation"];
+        assert_eq!(notation[1]["commentsAfter"], json!(["Solid."]));
+        assert_eq!(notation[0]["variations"][0][1]["text"], "d5");
+        assert_eq!(
+            preview["positions"],
+            json!([
+                {"place": [0], "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"},
+                {"place": [1], "fen": "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 1"},
+                {"place": [1, 0], "fen": "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2"},
+                {"place": [0, 0], "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"},
+            ])
+        );
         assert!(ask(json!({"type":"PreviewDatabaseGame","path":path,"number":3})).is_err());
         let target = directory.join("copy.zobrist");
         let request =

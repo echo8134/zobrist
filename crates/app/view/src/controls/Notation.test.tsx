@@ -5,7 +5,12 @@ import { BoardIdentity, FaceIdentity, type Game } from "../component";
 import type { GamePicture } from "../generated/GamePicture";
 import type { NotationMove } from "../generated/NotationMove";
 import { Menu } from "./Menu";
-import { changeEditor, hasDraft, NotationFace } from "./Notation";
+import {
+  changeEditor,
+  hasDraft,
+  NotationFace,
+  NotationLines,
+} from "./Notation";
 import {
   annotationShortcut,
   containsSelection,
@@ -522,4 +527,50 @@ test("the move menu of such a host holds only the three variation tools and send
   } finally {
     vi.resetAllMocks();
   }
+});
+
+test("a stored game shows its comments, variations and result without editing tools", () => {
+  const page = renderToStaticMarkup(
+    <NotationLines
+      startComments={["From the archive."]}
+      moves={[
+        { ...move("d4", [0]), commentsBefore: [], commentsAfter: [] },
+        {
+          ...move(
+            "d5",
+            [0, 0],
+            [
+              [
+                {
+                  ...move("Nf6", [0, 1]),
+                  commentsBefore: [],
+                  commentsAfter: ["Indian."],
+                  symbols: ["!?"],
+                },
+              ],
+            ],
+          ),
+          commentsBefore: [],
+          commentsAfter: ["Main reply."],
+          symbols: [],
+        },
+      ]}
+      result="blackWin"
+      currentPlace="0,1"
+      onGoTo={vi.fn()}
+    />,
+  );
+  expect(
+    page
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  ).toBe("From the archive. 1. d4!! d5 Main reply. ( 1... Nf6!? Indian. ) 0–1");
+  expect(page.match(/<button[^>]*aria-current="true"[^>]*>Nf6/g)).toHaveLength(
+    1,
+  );
+  // The arrow keys stay in a line, so Tab has to reach the start of each variation.
+  expect(page.match(/<button[^>]*tabindex="-1"[^>]*>[^<]+/gi)).toHaveLength(2);
+  expect(page).not.toMatch(/<button[^>]*tabindex="-1"[^>]*>Nf6/i);
+  expect(page).not.toContain("data-editable");
 });

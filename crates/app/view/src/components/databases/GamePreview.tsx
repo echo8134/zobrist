@@ -1,6 +1,5 @@
 import {
   ArrowDownUp,
-  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -18,7 +17,10 @@ import {
 } from "react";
 import { PreviewBoard } from "../../component";
 import { IconButton } from "../../controls/IconButton";
-import type { Response } from "../../generated/Response";
+import { moveLabel, NotationLines } from "../../controls/Notation";
+import { currentMove } from "../../controls/notationView";
+import type { DatabaseGame } from "../../generated/DatabaseGame";
+import type { PreviewPosition } from "../../generated/PreviewPosition";
 import { ask, errorText } from "../../ipc";
 import styles from "./GamePreview.module.css";
 
@@ -35,16 +37,19 @@ const {
   actions,
   step,
   insert,
-  open,
   notice,
 } = styles;
 
-type Preview = Extract<Response, { type: "PreviewDatabaseGame" }>;
+type Preview = {
+  game: DatabaseGame;
+  /** The position after each move, by its place in the notation. */
+  positions: ReadonlyMap<string, PreviewPosition>;
+};
+const start: number[] = [];
 
 export function GamePreview({
   children,
   game,
-  onOpen,
   onInsert,
   onClose,
 }: {
@@ -57,7 +62,6 @@ export function GamePreview({
         initialPly?: number;
       }
     | undefined;
-  onOpen: (ply: number, fen: string) => void;
   /** Copies these SAN moves, played from the initial ply. Resolves to a message when nothing was added. */
   onInsert?: ((moves: string[]) => Promise<string | undefined>) | undefined;
   onClose: () => void;
@@ -67,7 +71,7 @@ export function GamePreview({
   const [width, setWidth] = useState(38);
   const [height, setHeight] = useState(56);
   const pane = useRef<HTMLElement>(null);
-  const selected = useRef<HTMLButtonElement>(null);
+  const text = useRef<HTMLElement>(null);
   const pending = useRef(Promise.resolve());
   const [result, show] = useState<{
     path: string;
@@ -75,17 +79,18 @@ export function GamePreview({
     answer: Preview | string;
   }>();
   const [flipped, flip] = useState(false);
-  const [ply, move] = useState(0);
+  const [place, setPlace] = useState(start);
   const { path, number, initialPly = 0 } = game ?? {};
   const answer =
     result && result.path === path && result.number === number
       ? result.answer
       : undefined;
   const preview = typeof answer === "string" ? undefined : answer;
-  const frame = preview?.frames[ply];
-  const last = (preview?.frames.length ?? 1) - 1;
+  const position = preview?.positions.get(place.join());
+  const move = preview && currentMove(preview.game.notation, place.join());
+  const atEnd = !preview?.positions.has([...place, 0].join());
   const [inserting, setInserting] = useState(false);
-  const [outcome, report] = useState<{ frame: object; text: string }>();
+  const [outcome, report] = useState<{ position: object; text: string }>();
 
   useEffect(() => {
     if (path === undefined || number === undefined) {
@@ -93,14 +98,22 @@ export function GamePreview({
       return;
     }
     let active = true;
-    move(0);
+    setPlace(start);
     pending.current = pending.current.then(async () => {
       if (!active) return;
       try {
-        const answer = await ask({ type: "PreviewDatabaseGame", path, number });
+        const { game, positions } = await ask({
+          type: "PreviewDatabaseGame",
+          path,
+          number,
+        });
         if (active) {
-          move(initialPly < answer.frames.length ? initialPly : 0);
-          show({ path, number, answer });
+          const byPlace = new Map(
+            positions.map((position) => [position.place.join(), position]),
+          );
+          const initial = Array<number>(initialPly).fill(0);
+          setPlace(byPlace.has(initial.join()) ? initial : start);
+          show({ path, number, answer: { game, positions: byPlace } });
         }
       } catch (cause) {
         if (active) show({ path, number, answer: errorText(cause) });
@@ -112,17 +125,25 @@ export function GamePreview({
   }, [path, number, initialPly]);
 
   useLayoutEffect(() => {
-    if (selected.current?.parentElement?.contains(document.activeElement))
-      selected.current.focus({ preventScroll: true });
-    const button = selected.current;
-    const line = button?.parentElement;
-    if (!button || !line) return;
-    const bounds = line.getBoundingClientRect();
-    const position = button.getBoundingClientRect();
-    if (position.top < bounds.top) line.scrollTop += position.top - bounds.top;
-    else if (position.bottom > bounds.bottom)
-      line.scrollTop += position.bottom - bounds.bottom;
-  }, [frame]);
+    const line = text.current;
+    if (!line || !preview) return undefined;
+    if (!place.length) {
+      line.scrollTop = 0;
+      return undefined;
+    }
+    const button = line.querySelector("button[aria-current]");
+    if (!button) return undefined;
+    // The observer also runs once at the start.
+    const watch = new ResizeObserver(() => {
+      const bounds = line.getBoundingClientRect();
+      const target = button.getBoundingClientRect();
+      if (target.top < bounds.top) line.scrollTop += target.top - bounds.top;
+      else if (target.bottom > bounds.bottom)
+        line.scrollTop += target.bottom - bounds.bottom;
+    });
+    watch.observe(line);
+    return () => watch.disconnect();
+  }, [preview, place]);
 
   function close() {
     onClose();
@@ -130,26 +151,35 @@ export function GamePreview({
       ?.querySelector<HTMLButtonElement>('tbody button[tabindex="0"]')
       ?.focus({ preventScroll: true });
   }
-  function navigateTo(target: number) {
-    // At an endpoint the active navigation button becomes disabled.
-    if (
-      (target === 0 || target === last) &&
-      pane.current?.contains(document.activeElement)
-    )
-      selected.current?.focus({ preventScroll: true });
-    move(target);
+  function goTo(target: number[]) {
+    // The clicked move is no longer the current one after the next key, and an active
+    // navigation button becomes disabled at either end.
+    if (pane.current?.contains(document.activeElement))
+      text.current?.focus({ preventScroll: true });
+    setPlace(target);
   }
+  function lineEnd() {
+    const end = [...place];
+    while (preview?.positions.has([...end, 0].join())) end.push(0);
+    return end;
+  }
+  const previous = () => place.slice(0, -1);
+  const next = () => (atEnd ? place : [...place, 0]);
 
-  async function insertMoves({ frames }: Preview, shown: object) {
+  // Rust inserts moves of the main line only.
+  const insertable =
+    place.length > initialPly && place.every((choice) => choice === 0);
+  async function insertMoves({ game }: Preview, shown: object) {
     if (!onInsert) return;
     setInserting(true);
-    // A label is the move number, a space and the SAN.
-    const line = frames
-      .slice(initialPly + 1, ply + 1)
-      .map(({ label }) => label.slice(label.indexOf(" ") + 1));
-    const text = await onInsert(line).catch(errorText);
+    const line = game.notation
+      .slice(initialPly, place.length)
+      .map(({ text }) => text);
+    const refusal = await onInsert(line).catch(errorText);
     setInserting(false);
-    report(text === undefined ? undefined : { frame: shown, text });
+    report(
+      refusal === undefined ? undefined : { position: shown, text: refusal },
+    );
   }
 
   function navigate(event: KeyboardEvent<HTMLFieldSetElement>) {
@@ -167,24 +197,24 @@ export function GamePreview({
       return;
     }
     const inPreview = pane.current?.contains(event.target);
-    let target: number;
+    let target: number[];
     switch (event.key) {
       case "ArrowUp":
       case "ArrowDown":
         if (!inPreview) return;
-        target = event.key === "ArrowUp" ? ply - 1 : ply + 1;
+        target = event.key === "ArrowUp" ? previous() : next();
         break;
       case "ArrowLeft":
-        target = ply - 1;
+        target = previous();
         break;
       case "ArrowRight":
-        target = ply + 1;
+        target = next();
         break;
       case "Home":
-        target = 0;
+        target = start;
         break;
       case "End":
-        target = last;
+        target = lineEnd();
         break;
       default:
         return;
@@ -193,8 +223,8 @@ export function GamePreview({
     event.stopPropagation();
     if (!game) return;
     event.preventDefault();
-    if (frame && !event.ctrlKey && !event.metaKey && !event.altKey)
-      navigateTo(Math.max(0, Math.min(last, target)));
+    if (preview && !event.ctrlKey && !event.metaKey && !event.altKey)
+      goTo(target);
   }
 
   return (
@@ -299,47 +329,39 @@ export function GamePreview({
                   name="Flip preview board"
                   icon={ArrowDownUp}
                   pressed={flipped}
-                  disabled={!frame}
+                  disabled={!preview}
                   onClick={() => flip(!flipped)}
                 />
                 <IconButton name="Close preview" icon={X} onClick={close} />
               </header>
               {answer === undefined && <p role="status">Loading game…</p>}
               {typeof answer === "string" && <p role="alert">{answer}</p>}
-              {preview && frame && Board && (
+              {preview && Board && (
                 <>
                   <div className={content}>
                     <div className={diagram} tabIndex={-1}>
                       <Board
-                        fen={frame.fen}
+                        fen={position?.fen ?? preview.game.fen}
                         bottomSide={flipped ? "black" : "white"}
                       />
                     </div>
-                    <nav aria-label="Main line" className={moves}>
-                      {preview.frames.map((position, index) => (
-                        <button
-                          type="button"
-                          key={position.label}
-                          ref={index === ply ? selected : undefined}
-                          data-second={
-                            index === 1 && position.label.includes("...")
-                          }
-                          aria-current={index === ply ? "step" : undefined}
-                          tabIndex={index === ply ? 0 : -1}
-                          onClick={() => move(index)}
-                        >
-                          {position.label}
-                        </button>
-                      ))}
+                    <nav
+                      ref={text}
+                      aria-label="Game notation"
+                      className={moves}
+                      // biome-ignore lint/a11y/noNoninteractiveTabindex: The arrow keys step through the moves from here.
+                      tabIndex={0}
+                    >
+                      <NotationLines
+                        startComments={preview.game.startComments}
+                        moves={preview.game.notation}
+                        result={preview.game.result}
+                        currentPlace={place.join()}
+                        onGoTo={goTo}
+                      />
                     </nav>
                   </div>
-                  {preview.truncated && (
-                    <p className={notice}>
-                      The preview stops at {preview.frames[last]?.label}. Open
-                      the game to continue.
-                    </p>
-                  )}
-                  {outcome?.frame === frame && (
+                  {outcome && outcome.position === position && (
                     <p role="status" className={notice}>
                       {outcome.text}
                     </p>
@@ -348,47 +370,42 @@ export function GamePreview({
                     <IconButton
                       name="Start position (Home)"
                       icon={ChevronsLeft}
-                      disabled={!ply}
-                      onClick={() => navigateTo(0)}
+                      disabled={!place.length}
+                      onClick={() => goTo(start)}
                     />
                     <IconButton
                       name="Previous move (←)"
                       icon={ChevronLeft}
-                      disabled={!ply}
-                      onClick={() => navigateTo(ply - 1)}
+                      disabled={!place.length}
+                      onClick={() => goTo(previous())}
                     />
                     <span className={step} aria-live="polite">
-                      {frame.label}
+                      {move && moveLabel(move)}
                     </span>
                     <IconButton
                       name="Next move (→)"
                       icon={ChevronRight}
-                      disabled={ply === last}
-                      onClick={() => navigateTo(ply + 1)}
+                      disabled={atEnd}
+                      onClick={() => goTo(next())}
                     />
                     <IconButton
-                      name="Last preview position (End)"
+                      name="End of line (End)"
                       icon={ChevronsRight}
-                      disabled={ply === last}
-                      onClick={() => navigateTo(last)}
+                      disabled={atEnd}
+                      onClick={() => goTo(lineEnd())}
                     />
                     {onInsert && (
                       <button
                         type="button"
                         className={insert}
-                        disabled={ply <= initialPly || inserting}
-                        onClick={() => void insertMoves(preview, frame)}
+                        disabled={!insertable || inserting}
+                        onClick={() =>
+                          position && void insertMoves(preview, position)
+                        }
                       >
                         Insert
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className={open}
-                      onClick={() => onOpen(ply, frame.fen)}
-                    >
-                      Open here <ArrowUpRight aria-hidden="true" />
-                    </button>
                   </footer>
                 </>
               )}

@@ -24,8 +24,8 @@ shakmaty = "0.30.2"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt"] }
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
 url = "2.5.9"
-zobrist-core = { path = "../core", version = "0.3.0" }
-zobrist-store = { path = "../store", version = "0.3.0" }
+zobrist-core = { path = "../core", version = "0.4.0" }
+zobrist-store = { path = "../store", version = "0.4.0" }
 
 getrandom = "0.4.3"
 tempfile = "3.27.0"
