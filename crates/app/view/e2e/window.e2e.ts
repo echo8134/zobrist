@@ -1313,20 +1313,20 @@ describe("the window", () => {
       expect(
         await browser.execute(`
           const scrolled = document.querySelector("main section[aria-label=Notation] ol").parentElement;
-          const row = document.querySelector("main section[aria-label=Notation] > div");
+          const bar = document.querySelector("main:not([hidden]) output").parentElement;
           scrolled.scrollTop = scrolled.scrollHeight;
           return {
             heightOfThePage: document.documentElement.scrollHeight,
             notationScrolledDown: scrolled.scrollTop > 0,
-            topOfTheRowOfButtons: row.getBoundingClientRect().y,
-            heightOfTheRowOfButtons: row.getBoundingClientRect().height,
+            topOfTheBar: bar.getBoundingClientRect().y,
+            topOfTheNotationBelowTheBar: document.querySelector("main section[aria-label=Notation]").getBoundingClientRect().y - bar.getBoundingClientRect().bottom,
           };
         `),
       ).toEqual({
         heightOfThePage: 40 + 268,
         notationScrolledDown: true,
-        topOfTheRowOfButtons: 40 + 40 + 6,
-        heightOfTheRowOfButtons: 28,
+        topOfTheBar: 40,
+        topOfTheNotationBelowTheBar: 6,
       });
     } finally {
       await browser.setWindowSize(1280, 800);
