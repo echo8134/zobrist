@@ -238,6 +238,11 @@ impl GameAnalysisTask {
         self.state().clone()
     }
 
+    /// Whether only this task holds the finished games.
+    pub(in crate::ipc) fn holds_unsaved_games(&self) -> bool {
+        matches!(self.state().end, Some(AnalysisEnd::Unsaved { .. }))
+    }
+
     pub(in crate::ipc) fn stop(&self) {
         self.stop.store(true, Ordering::Release);
     }
@@ -959,6 +964,29 @@ done
             "There are no analysed games left to save."
         );
         assert!(!club.file("Again.zobrist").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn unsaved_games_stay_until_the_player_discards_them() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        let folder = club.file("Drive");
+        fs::create_dir(&folder)?;
+        let unsaved = club.analyse_after(&[1], "Drive/Analysed.zobrist", || {
+            fs::remove_dir(&folder).unwrap();
+        })?;
+        assert_eq!(unsaved["end"]["type"], "Unsaved");
+        assert_eq!(
+            club.analyse(&[2], "Other.zobrist").unwrap_err().to_string(),
+            "The games of the last analysis are not saved yet. Save or discard them first."
+        );
+        assert_eq!(club.picture(), unsaved);
+
+        club.games.discard_analysed_games();
+        assert_eq!(club.picture(), Value::Null);
+        let analysis = club.analyse(&[2], "Other.zobrist")?;
+        club.games.discard_analysed_games();
+        assert_eq!(club.picture(), analysis);
         Ok(())
     }
 

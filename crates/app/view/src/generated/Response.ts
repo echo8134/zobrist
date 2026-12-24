@@ -469,7 +469,7 @@ firstProblem: string | null, } | { "type": "PollGameAnalysis",
 /**
  * Absent before the first one.
  */
-analysis: GameAnalysis | null, } | { "type": "StopGameAnalysis" } | { "type": "CancelDatabaseImport", 
+analysis: GameAnalysis | null, } | { "type": "StopGameAnalysis" } | { "type": "DiscardAnalysedGames" } | { "type": "CancelDatabaseImport", 
 /**
  * When true, the import can no longer create the destination.
  */

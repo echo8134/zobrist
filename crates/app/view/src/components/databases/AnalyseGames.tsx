@@ -243,21 +243,24 @@ export function AnalyseGames({
   const [stopping, setStopping] = useState(false);
   const running = !!analysis && !analysis.end;
   const unsaved = analysis?.end?.type === "Unsaved";
+  // Every open database shows these, and each can stop, save or discard them.
+  const shared = running || unsaved;
 
   const read = useCallback(async () => {
     const answer = await ask({ type: "PollGameAnalysis" });
     return answer.analysis ?? undefined;
   }, []);
 
-  // Another open database can start an analysis at any time. One that has ended is old news.
+  // Another open database can start an analysis at any time. One that has ended is old news,
+  // unless its games are not saved yet.
   useEffect(() => {
-    if (running) return;
+    if (shared) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function look() {
       const latest = await read().catch(() => undefined);
       if (!current) return;
-      if (latest && !latest.end) {
+      if (latest && (!latest.end || latest.end.type === "Unsaved")) {
         // The window shows why nothing new can start, so a refusal would say it twice.
         setFailure("");
         setAnalysis(latest);
@@ -268,16 +271,17 @@ export function AnalyseGames({
       current = false;
       clearTimeout(timer);
     };
-  }, [running, read]);
+  }, [shared, read]);
 
   useEffect(() => {
-    if (!running) return;
+    if (!shared) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
         const latest = await read();
-        if (current && latest) setAnalysis(latest);
+        // Another open database may have discarded the unsaved games.
+        if (current && (latest || unsaved)) setAnalysis(latest);
       } catch (cause) {
         if (current) setFailure(errorText(cause));
       }
@@ -288,7 +292,7 @@ export function AnalyseGames({
       current = false;
       clearTimeout(timer);
     };
-  }, [running, read]);
+  }, [shared, unsaved, read]);
 
   // A new choice puts the result of an earlier analysis away, unless no file holds its games.
   useEffect(() => {
@@ -398,6 +402,16 @@ export function AnalyseGames({
     } catch (cause) {
       setStarted(undefined);
       setAnalysis(undefined);
+      setFailure(errorText(cause));
+    }
+  }
+
+  async function discard() {
+    try {
+      await ask({ type: "DiscardAnalysedGames" });
+      setAnalysis(undefined);
+      close();
+    } catch (cause) {
       setFailure(errorText(cause));
     }
   }
@@ -560,8 +574,8 @@ export function AnalyseGames({
           className={button}
           onClick={() => {
             setFailure("");
-            if (unsaved) setAnalysis(undefined);
-            close();
+            if (unsaved) void discard();
+            else close();
           }}
         >
           {running

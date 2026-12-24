@@ -220,6 +220,15 @@ impl SharedGames {
             write.chess_base = Some(conversion);
         }
         if let DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames(games)) = request {
+            if tasks
+                .game_analysis
+                .as_ref()
+                .is_some_and(|task| task.holds_unsaved_games())
+            {
+                return Err(io::Error::other(
+                    "The games of the last analysis are not saved yet. Save or discard them first.",
+                ));
+            }
             check_analysis_destination(games.destination())?;
             let analysis = Arc::new(GameAnalysisTask::new(games));
             tasks.game_analysis = Some(Arc::clone(&analysis));
@@ -247,6 +256,15 @@ impl SharedGames {
             task.stop();
         }
         Response::StopGameAnalysis
+    }
+
+    pub(super) fn discard_analysed_games(&self) -> Response {
+        self.long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .game_analysis
+            .take_if(|task| task.holds_unsaved_games());
+        Response::DiscardAnalysedGames
     }
 
     pub(super) fn game_analysis(&self) -> Option<Arc<GameAnalysisTask>> {

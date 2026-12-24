@@ -1136,6 +1136,8 @@ pub enum Response {
     },
     /// The analysis ends after what the engine does now.
     StopGameAnalysis,
+    /// The games that could not be saved are gone.
+    DiscardAnalysedGames,
     /// Whether the PGN import stopped before publication.
     CancelDatabaseImport {
         /// When true, the import can no longer create the destination.
