@@ -59,6 +59,13 @@ fn upgrade_replaces_an_earlier_format_once_and_keeps_every_game() {
     fs::copy("../store/tests/fixtures/version-1.zobrist", &database).unwrap();
     let earlier = export(&database).unwrap();
     assert_eq!(earlier.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(earlier.stderr).unwrap(),
+        format!(
+            "zobrist: cannot read {}: database version 1, which `zobrist database upgrade` converts to 2\n",
+            database.display()
+        )
+    );
     let run = |database: &Path| {
         let mut command = command();
         command.args(["database", "upgrade"]).arg(database);

@@ -158,6 +158,10 @@ impl fmt::Display for OpenError {
         match self {
             Self::Read(error) => error.fmt(formatter),
             Self::NotDatabase => formatter.write_str("not a zobrist database"),
+            Self::Version { found, expected } if found < expected => write!(
+                formatter,
+                "database version {found}, which `zobrist database upgrade` converts to {expected}"
+            ),
             Self::Version { found, expected } => {
                 write!(formatter, "database version {found}, expected {expected}")
             }
