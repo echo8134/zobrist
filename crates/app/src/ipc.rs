@@ -18,6 +18,7 @@ mod game_file;
 mod local_library;
 mod long_tasks;
 mod pgn_file;
+mod printing;
 mod session;
 mod tablebase;
 mod workos;
@@ -56,6 +57,7 @@ use game_file::{GameSource, OpenGame, SaveHistory, SavedState, save_as};
 pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
+pub use printing::{DatabaseGame, Diagram, Paper};
 pub use session::{BoardPicture, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove};
 pub use workos::{ZobristAccount, ZobristRow};
@@ -745,6 +747,13 @@ pub enum Response {
         /// Full PGN to copy. Absent after an export or a new Training collection.
         text: Option<String>,
     },
+    /// The selected games with their whole notation.
+    ReadDatabaseGames {
+        /// In the order of the request.
+        games: Vec<DatabaseGame>,
+    },
+    /// The print dialog of the system was asked to open.
+    PrintPages,
     /// Whether the player needs to wait for a background task before quitting.
     PrepareToClose {
         /// The sentence to show while waiting.

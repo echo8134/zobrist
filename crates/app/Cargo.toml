@@ -42,6 +42,12 @@ zobrist-engine = { path = "../engine", version = "0.3.0" }
 zobrist-online = { path = "../online", version = "0.3.0" }
 zobrist-store = { path = "../store", version = "0.3.0" }
 
+# WebKitGTK takes the paper size from its print operation and ignores the one in the stylesheet.
+# Tauri already builds both crates.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18.2"
+webkit2gtk = "2.0.2"
+
 [dev-dependencies]
 tauri = { version = "2.12.7", features = ["test"] }
 

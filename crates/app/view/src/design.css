@@ -253,6 +253,8 @@
   --files-toolbar-gap: 8px;
   --collection-width: 240px;
   --dialog-width: 480px;
+  --print-window-width: 1080px;
+  --print-settings-width: 300px;
   --collection-gap: 24px;
   --collection-inset: 12px;
   --collection-indent: 16px;
