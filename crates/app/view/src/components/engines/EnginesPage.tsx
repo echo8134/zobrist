@@ -428,6 +428,7 @@ const variants = {
   Universal: "CPU · Universal",
   Dnnl: "CPU · DNNL",
   Cuda12: "GPU · CUDA 12",
+  Metal: "GPU · Metal",
 };
 
 const ratingList = {
@@ -577,12 +578,12 @@ function CatalogEntry({
   const action =
     retry === engine ? "Retry" : installed?.update ? "Update" : "Install";
   const rated = ratingOf(project);
-  const Hardware = cuda ? Gpu : Cpu;
+  const Hardware = cuda || build?.variant === "Metal" ? Gpu : Cpu;
   const controls = (
     <div className={actions}>
       {!build ? (
         <span>
-          {leela && "Available for Windows x64. "}No package for{" "}
+          {leela && "Available for Windows x64 and macOS. "}No package for{" "}
           {project.platform}. Use Add engine…
         </span>
       ) : download ? (
