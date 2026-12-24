@@ -154,9 +154,18 @@ test("the page starts with its toolbar, where Import waits closed, and has no ti
 });
 
 test("an empty page says how to add a collection", () => {
-  const page = renderToStaticMarkup(<MyGamesList rows={[]} open={vi.fn()} />);
+  const page = renderToStaticMarkup(
+    <MyGamesList rows={[]} open={vi.fn()} importFrom={vi.fn()} chessComBusy />,
+  );
   expect(page).toContain(
-    "No collections here yet. In Files, open the menu of a database and choose Use as, then My games, or add a tag that shows in My games. Import brings in your Lichess games or public Chess.com games.",
+    "No collections here yet. Import your games, or open the menu of a database in Files and choose Use as, then My games, or add a tag that shows in My games.",
+  );
+  // The panel of a running Chess.com import has to stay in reach.
+  expect(page).toMatch(
+    /<button type="button" class="actionButton" disabled="">Import from Lichess<\/button>/,
+  );
+  expect(page).toMatch(
+    /<button type="button" class="actionButton">Import from Chess\.com<\/button>/,
   );
   expect(page).not.toContain("<li");
 });
