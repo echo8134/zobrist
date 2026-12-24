@@ -48,16 +48,20 @@ function profile(saved: Record<string, string> = {}) {
           if (!control) throw new Error(`No switch for ${name}`);
           return control.includes('checked=""');
         },
-        // The cloud entries of the board's engine menu, with a star on the checked one.
+        // The cloud entries of the board's engine menu, with a star on the default.
         picker() {
           renderToStaticMarkup(
-            createElement(EngineTools, { running: false, toggle: vi.fn() }),
+            createElement(EngineTools, {
+              targets: [],
+              add: vi.fn(),
+              close: vi.fn(),
+            }),
           );
           const entries: MenuEntries = toolbar.mock.lastCall?.[0].entries;
           const names = entries.map((entry) =>
             "separator" in entry
               ? `-${entry.separator}-`
-              : "checked" in entry && entry.checked
+              : "shortcut" in entry && entry.shortcut === "Default"
                 ? `${entry.name}*`
                 : entry.name,
           );

@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { reload } from "./board";
 import { visitPage } from "./desktop-session";
-import { openFile } from "./file-picker";
+import { answerNextPicker, openFile } from "./file-picker";
 import {
   allCollections,
   documentTab,
@@ -116,6 +116,43 @@ describe("local databases", () => {
         await expect(
           main().$('button[aria-label="Invalid.zobrist"]'),
         ).not.toExist();
+        const manage = async (name: string) => {
+          await main().$("aria/Manage Masters.zobrist").click();
+          const command = app
+            .$('[role="menu"][aria-label="Manage collection"]')
+            .$(`aria/${name}`);
+          await expect(command).toBeDisplayed();
+          return command;
+        };
+        const suggestion = async (name: string, destination: string | null) => {
+          const command = await manage(name);
+          await answerNextPicker("PickNewDatabasePath", destination, app);
+          await command.click();
+          await app.waitUntil(() =>
+            app.execute<boolean, []>("return Boolean(window.pickerRequest)"),
+          );
+          return app.execute("return window.pickerRequest");
+        };
+        const [day] = execFileSync("date", ["+%F"], {
+          encoding: "utf8",
+        }).split("\n");
+        const backup = join(directory, "Backup.zobrist");
+        expect(await suggestion("Save backup…", backup)).toEqual({
+          type: "PickNewDatabasePath",
+          backup: true,
+          name: `Masters backup ${day}`,
+        });
+        await expect(main().$(`p=Backup saved to ${backup}`)).toBeDisplayed();
+        expect(existsSync(backup)).toBe(true);
+        await expect(
+          main().$('button[aria-label="Backup.zobrist"]'),
+        ).not.toExist();
+        expect(await suggestion("Make a copy…", null)).toEqual({
+          type: "PickNewDatabasePath",
+          backup: false,
+          name: "Masters copy",
+        });
+
         await main().$("aria/Manage Masters.zobrist").click();
         await app
           .$('[role="menu"][aria-label="Manage collection"]')

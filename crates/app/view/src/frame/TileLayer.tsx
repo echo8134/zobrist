@@ -267,11 +267,9 @@ export function useTiles(
     return () => sizes.disconnect();
   }, [layer]);
 
-  const drawn = arrange(
-    tiling,
-    page ?? { width: 0, height: 0 },
-    page?.gap ?? 0,
-  );
+  const draw = (shown: Tiling) =>
+    arrange(shown, page ?? { width: 0, height: 0 }, page?.gap ?? 0);
+  const drawn = draw(tiling);
   function change(next: Tiling, glide = true) {
     setMaximized(null);
     setGliding(glide && !maximized);
@@ -284,8 +282,8 @@ export function useTiles(
     setLeaving(leaving.filter(({ tile }) => !names.includes(tile.name)));
     change(next);
   }
-  function add(kind: TileKind, manual = false) {
-    const next = addTile(tiling, kind, drawn, manual);
+  function add(kind: TileKind) {
+    const next = addTile(tiling, kind, drawn);
     const tile = next.tiles.at(-1);
     if (tile && kind === "Engine") requestedTasks.current.add(tile);
     open(next);
@@ -301,22 +299,29 @@ export function useTiles(
     open(comparison);
     return reference;
   }
-  function close(tile: Tile) {
+  function close(...closing: readonly Tile[]) {
     setTileMenu(null);
-    const rectangle = drawn.rectangles[tile.name];
-    // Engines and databases must stop following the board as soon as the tile closes.
-    // Without motion no animation ends, so nothing would take the leaving tile away.
-    if (
-      tile.kind !== "Engine" &&
-      tile.kind !== "Database" &&
-      rectangle &&
-      !matchMedia("(prefers-reduced-motion: reduce)").matches
-    )
-      setLeaving([
-        ...leaving.filter((each) => each.tile.name !== tile.name),
-        { tile, rectangle },
-      ]);
-    change(closeTile(tiling, tile.name, drawn));
+    let next = tiling;
+    let ghosts = leaving;
+    for (const tile of closing) {
+      const { name, kind } = tile;
+      const rectangle = drawn.rectangles[name];
+      // Engines and databases must stop following the board as soon as the tile closes.
+      // Without motion no animation ends, so nothing would take the leaving tile away.
+      if (
+        kind !== "Engine" &&
+        kind !== "Database" &&
+        rectangle &&
+        !matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        ghosts = [
+          ...ghosts.filter((each) => each.tile.name !== name),
+          { tile, rectangle },
+        ];
+      next = closeTile(next, name, draw(next));
+    }
+    setLeaving(ghosts);
+    change(next);
   }
 
   function focusTile(tile: Tile | null) {
@@ -452,17 +457,16 @@ export function useTiles(
     restore: maximized ? () => focusTile(null) : undefined,
     analysis: {
       targets: tiling.tiles
-        .filter((tile) => tile.kind === "Engine" && !tile.manual)
+        .filter((tile) => tile.kind === "Engine")
         .map((tile) => ({
           tile,
           reveal: () => {
             if (maximized && maximized !== tile) focusTile(null);
           },
-          close: () => close(tile),
         })),
-      add: mayAdd(tiling, "Engine")
-        ? (manual) => add("Engine", manual)
-        : undefined,
+      add: mayAdd(tiling, "Engine") ? () => add("Engine") : undefined,
+      close: (closing) =>
+        close(...tiling.tiles.filter((tile) => closing.includes(tile))),
     },
     databases: {
       comparisonTarget: comparisonTile,
@@ -493,9 +497,7 @@ export function useTiles(
       ...kindNames
         .filter((kind) => kind === "Engine" || kinds[kind].limit === 1)
         .map((kind) => {
-          const open = tiling.tiles.find(
-            (tile) => tile.kind === kind && !tile.manual,
-          );
+          const open = tiling.tiles.find((tile) => tile.kind === kind);
           return {
             name: kind,
             checked: open !== undefined,

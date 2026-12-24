@@ -26,7 +26,7 @@ import {
   gameEntries,
   gamesFor,
 } from "../../controls/GameRows";
-import { Menu, type MenuPoint } from "../../controls/Menu";
+import { Menu, type MenuGroup, type MenuPoint } from "../../controls/Menu";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameColumn } from "../../generated/DatabaseGameColumn";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
@@ -41,7 +41,9 @@ import {
 } from "./FilterGames";
 import { GamePreview } from "./GamePreview";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
+import { isRepertoireFor } from "./Library";
 import { PrintGames } from "./PrintGames";
+import { useRepertoireColors } from "./repertoireColors";
 
 const { table: stylesTable, tableWidth } = styles;
 const { bar, trigger, badge, divider, message, pages, views, find } = styles;
@@ -182,6 +184,25 @@ export function DatabaseGames({
     const timer = window.setTimeout(() => setDone(""), 1800);
     return () => window.clearTimeout(timer);
   }, [done]);
+  const bothColors =
+    isRepertoireFor("white", card.role) && isRepertoireFor("black", card.role);
+  const colors = useRepertoireColors(path, bothColors, refresh, setFailure);
+  const colorEntries =
+    colors &&
+    ((number: number): MenuGroup => {
+      const numbers = page
+        ? gamesFor(page.rows, selection, number).map((row) => row.number)
+        : [];
+      return {
+        group: "Train as",
+        entries: colors.choices.map(({ side, name }) => ({
+          name,
+          checked: numbers.every((number) => colors.sideOf(number) === side),
+          disabled: updating,
+          run: () => colors.choose(numbers, side),
+        })),
+      };
+    });
   async function copyPgn(numbers: number[]) {
     const contents = ask({
       type: "UseDatabaseGames",
@@ -316,12 +337,14 @@ export function DatabaseGames({
     gamesButton.current?.focus();
   }
 
-  const selectedEntries = (current: number) =>
-    gameEntries({
+  const selectedEntries = (current: number) => [
+    ...gameEntries({
       selected: true,
       act: (action) => void act(current, action),
       copy: () => void copy(current),
-    });
+    }),
+    ...(colorEntries ? [colorEntries(current)] : []),
+  ];
 
   return (
     <>
@@ -601,7 +624,7 @@ export function DatabaseGames({
                 aria-busy={updating}
                 style={
                   {
-                    "--column-change": `${(shown.length - basicColumns.length) * 6}rem`,
+                    "--column-change": `${(shown.length + (colors ? 1 : 0) - basicColumns.length) * 6}rem`,
                   } as CSSProperties
                 }
               >
@@ -662,11 +685,17 @@ export function DatabaseGames({
                         </th>
                       );
                     })}
+                    {colors && (
+                      <th scope="col" className={detail}>
+                        Train as
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <GameRows
                   selectBeforeOpen={selectBeforeOpen}
                   columns={visible.map(({ key }) => key)}
+                  lastColumn={colors?.nameOf}
                   inactive={updating}
                   browse={
                     page
@@ -676,6 +705,7 @@ export function DatabaseGames({
                             setPicked({ page, selection: next }),
                           copy,
                           act,
+                          group: colorEntries,
                           showPreview: () => hidePreview(false),
                         }
                       : undefined

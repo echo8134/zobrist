@@ -82,7 +82,7 @@ type Props = {
   save: (path: string, card: CollectionCard) => void;
   editTags: (edit: TagEdit) => void;
   remove: (path: string) => void;
-  compose: (paths: string[], backup?: boolean) => void;
+  compose: (paths: string[], name?: string, backup?: boolean) => void;
   train: (path: string) => void;
 };
 type Active = {
@@ -105,6 +105,11 @@ const editActions = {
 
 export function displayName(entry: DatabaseEntry, card: CollectionCard) {
   return card.title || entry.name.replace(/\.zobrist$/i, "") || entry.name;
+}
+/** The day on the player's clock, such as 2026-12-24. */
+function isoDay(date: Date) {
+  const two = (number: number) => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 function tagNames(tags: readonly CollectionTag[], path: string) {
   return tags.flatMap(({ name, collections }) =>
@@ -193,6 +198,7 @@ export function Library({
   const selectedCard = selected
     ? (cards[selected.path] ?? blankCard)
     : blankCard;
+  const selectedName = selected ? displayName(selected, selectedCard) : "";
   return (
     <section className={pageLibrary} aria-label="Collections">
       <div className={pageGroups}>
@@ -409,8 +415,9 @@ export function Library({
             { separator: "files" },
             {
               name: "Make a copy…",
+              note: "A second database in Files to work on",
               disabled: busy,
-              run: () => compose([selected.path]),
+              run: () => compose([selected.path], `${selectedName} copy`),
             },
             {
               name: "Merge into a new collection…",
@@ -422,8 +429,14 @@ export function Library({
             },
             {
               name: "Save backup…",
+              note: "A dated file to keep safe, not listed in Files",
               disabled: busy,
-              run: () => compose([selected.path], true),
+              run: () =>
+                compose(
+                  [selected.path],
+                  `${selectedName} backup ${isoDay(new Date())}`,
+                  true,
+                ),
             },
             { separator: "remove" },
             {
