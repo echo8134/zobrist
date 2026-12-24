@@ -1007,9 +1007,6 @@ function renderComments(
       ? draft.index
       : undefined;
   if (!texts.length) return editing === 0 ? field : null;
-  const introduction =
-    side === "before" &&
-    (place.length === 0 || (place.length === 1 && place[0] === 0));
   return texts.flatMap<ReactNode>((text, index) => {
     const key = commentKey(comments, index);
     if (editing === index) return field;
@@ -1019,7 +1016,7 @@ function renderComments(
         className={comment}
         role="note"
         data-note={key}
-        data-paragraph={introduction || isParagraph(text) || undefined}
+        data-paragraph={isParagraph(text) || undefined}
         data-editable={onComment && side}
         title={
           onComment &&
