@@ -88,6 +88,30 @@ test("a decision goes to the account with its colon escaped", async () => {
   }
 });
 
+test("a refused request asks to check the account, but the check itself does not", async () => {
+  const refusal = () =>
+    Response.json({ error: "This account is blocked." }, { status: 403 });
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => refusal());
+  try {
+    const api = client("code", vi.fn());
+    const check = vi.fn();
+    const stop = api.watchAccess(check);
+    await expect(api.me()).rejects.toMatchObject({ status: 403 });
+    expect(check).not.toHaveBeenCalled();
+    await expect(api.analyses()).rejects.toMatchObject({
+      message: "This account is blocked.",
+    });
+    expect(check).toHaveBeenCalledTimes(1);
+    stop();
+    await expect(api.analyses()).rejects.toMatchObject({ status: 403 });
+    expect(check).toHaveBeenCalledTimes(1);
+  } finally {
+    request.mockRestore();
+  }
+});
+
 test("an account without access sees why and can check again or sign out", () => {
   const card = (user: Account, nonce: string | null) =>
     renderToStaticMarkup(

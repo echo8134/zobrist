@@ -111,6 +111,7 @@ export function client(
   let webErrors = false;
   let tabs: BroadcastChannel | undefined;
   let signedOut = false;
+  let refused: (() => void) | undefined;
 
   function watchSignOut() {
     if (typeof auth !== "string" && !tabs) {
@@ -146,6 +147,7 @@ export function client(
       expired(ended);
       throw new ApiError(401, ended);
     }
+    if (response.status === 403 && path !== "me") refused?.();
     const data = await response.json();
     if (!response.ok)
       throw new ApiError(response.status, data.error, data.reference);
@@ -180,6 +182,13 @@ export function client(
         stop();
         clearTimeout(warning);
         clearTimeout(expiry);
+      };
+    },
+    /** Reports an account that may have lost its access since the last check. */
+    watchAccess(check: () => void) {
+      refused = check;
+      return () => {
+        refused = undefined;
       };
     },
     watchErrors(browser: EventTarget) {

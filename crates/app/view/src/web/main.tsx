@@ -178,6 +178,14 @@ function Workspace({
   const [collections, setCollections] = useState(user.collections);
   const dirty = hasChanges(editor);
   useEffect(() => api.watchErrors(window), [api]);
+  useEffect(
+    () =>
+      api.watchAccess(async () => {
+        const verified = await api.me().catch(() => undefined);
+        if (verified && verified.state !== "active") update(verified);
+      }),
+    [api, update],
+  );
   useEffect(() => api.watchSession(() => setExpiring(true)), [api]);
   useEffect(() => {
     if (!api.nonce) {
