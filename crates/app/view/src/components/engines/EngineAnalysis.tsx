@@ -104,6 +104,7 @@ export function followAnalysis(
         line_count: Math.min(askedLines, maximumLines),
         maximum_lines: maximumLines,
         lines: [],
+        ending: null,
       },
     });
   }
@@ -387,6 +388,7 @@ export function EngineAnalysis({
     service && storedDepth
       ? `Stored · ${storedDepth}`
       : searching &&
+        !searching.ending &&
         searchMeasurements(searching.depth, searching.nodes_per_second);
   const lineLimit = service ? cloudEngines[service].lines : maximumLines;
   const shownLines = service
@@ -624,7 +626,9 @@ export function EngineAnalysis({
               : "Start the engine to analyse this position."}
           </p>
         )}
-        {searching && localLines.length === 0 && <p>Analysing…</p>}
+        {searching && localLines.length === 0 && (
+          <p>{searching.ending ?? "Analysing…"}</p>
+        )}
         {cloudRun && !cloud && <p role="status">Looking up saved analysis…</p>}
         {cloudRun && cloud?.type === "Missing" && (
           <p role="status">No stored evaluation for this position.</p>
