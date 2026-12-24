@@ -165,7 +165,7 @@ enum Endpoint<'a> {
     Tablebase(&'a str),
     Table(&'a str),
     Cloud(&'a str),
-    ChessDb(&'a str),
+    ChessDb(&'a str, &'a str),
     ChessCom(&'a str),
     Explorer(ExplorerFilters, &'a str, &'a str),
     MasterGame(&'a str, &'a str),
@@ -199,7 +199,7 @@ fn request<T, E: From<FetchError>>(
     consume: impl FnOnce(Response) -> Result<T, E>,
 ) -> Result<T, E> {
     // Position lookups must not queue old positions or grants behind a long download.
-    let site = if matches!(endpoint, Endpoint::ChessDb(_)) {
+    let site = if matches!(endpoint, Endpoint::ChessDb(..)) {
         &CHESSDB_COOLDOWN
     } else if matches!(endpoint, Endpoint::ChessCom(_)) {
         &CHESS_COM_COOLDOWN
@@ -210,7 +210,7 @@ fn request<T, E: From<FetchError>>(
     };
     let mut cooldown = if matches!(
         endpoint,
-        Endpoint::Explorer(..) | Endpoint::Cloud(_) | Endpoint::ChessDb(_)
+        Endpoint::Explorer(..) | Endpoint::Cloud(_) | Endpoint::ChessDb(..)
     ) {
         site.try_lock().map_err(|_| FetchError::Unavailable)?
     } else {
@@ -232,7 +232,7 @@ fn request<T, E: From<FetchError>>(
         Endpoint::Tablebase(_) => "https://tablebase.lichess.org",
         Endpoint::Table(_) => "https://tablebase.lichess.ovh",
         Endpoint::Explorer(..) | Endpoint::MasterGame(..) => "https://explorer.lichess.org",
-        Endpoint::ChessDb(_) => "https://www.chessdb.cn",
+        Endpoint::ChessDb(..) => "https://www.chessdb.cn",
         Endpoint::ChessCom(_) => "https://api.chess.com",
         Endpoint::Account(_)
         | Endpoint::Studies(..)
@@ -256,10 +256,10 @@ fn request<T, E: From<FetchError>>(
             .map_err(|_| FetchError::Unavailable)?,
         ),
         // A lookup only reads. It never asks ChessDB to learn from or queue the position.
-        Endpoint::ChessDb(fen) => client.get(
+        Endpoint::ChessDb(action, fen) => client.get(
             Url::parse_with_params(
                 &format!("{host}/cdb.php"),
-                [("action", "querypv"), ("board", fen), ("learn", "0")],
+                [("action", action), ("board", fen), ("learn", "0")],
             )
             .map_err(|_| FetchError::Unavailable)?,
         ),

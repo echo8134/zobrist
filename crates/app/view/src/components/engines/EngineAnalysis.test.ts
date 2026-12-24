@@ -973,7 +973,7 @@ test("opening Lichess Engine explicitly starts analysis without a local default 
   }
 });
 
-test("opening ChessDB shows its one line count and sends the position only to ChessDB", async () => {
+test("opening ChessDB offers more lines and sends the position only to ChessDB", async () => {
   vi.useFakeTimers();
   ask.mockResolvedValue({ answer: { type: "Missing" } });
   const effects: EffectCallback[] = [];
@@ -1006,9 +1006,9 @@ test("opening ChessDB shows its one line count and sends the position only to Ch
     expect(markup).toContain("ChessDB</h2>");
     expect(markup).toContain('aria-label="Stop engine"');
     expect(markup).toContain("Looking up saved analysis…");
-    expect(markup).toContain('<output aria-label="Engine lines">1</output>');
-    expect(markup).toMatch(/aria-label="More lines"[^>]* disabled=""/);
-    expect(markup).toMatch(/aria-label="Fewer lines"[^>]* disabled=""/);
+    expect(markup).toContain('<output aria-label="Engine lines">2</output>');
+    expect(markup).not.toMatch(/aria-label="More lines"[^>]* disabled=""/);
+    expect(markup).not.toMatch(/aria-label="Fewer lines"[^>]* disabled=""/);
     expect(markup).not.toContain("Lichess");
     expect(markup).not.toContain("local-uci");
     expect(publish).toHaveBeenCalledExactlyOnceWith(

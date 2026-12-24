@@ -67,7 +67,7 @@ async function onBoard(
     // ChessDB only ever gets a read-only lookup with learning off.
     const chessdb =
       url.pathname === "/cdb.php" &&
-      fields.get("action") === "querypv" &&
+      ["querypv", "queryall"].includes(fields.get("action") ?? "") &&
       fields.get("learn") === "0" &&
       [...fields].length === 3;
     if (
@@ -565,30 +565,36 @@ describe("stored ChessDB analysis", () => {
       (await requestFor(app, requests, afterE4, 1, "ChessDB")).end(
         "score:-23,depth:44,pv:e7e5|g1f3|b8c6",
       );
+      (await requestFor(app, requests, afterE4, 2, "ChessDB")).end(
+        "move:e7e5,score:-23,rank:2,note:!|move:c7c5,score:-26,rank:2,note:!|move:e7e6,score:-31,rank:1,note:*",
+      );
       await expect(chessdb(app).$("header small")).toHaveText(
         "Stored · depth 44",
       );
       await expect(chessdb(app).$("h2")).toHaveText("ChessDB");
-      await expect(chessdb(app).$$("li")).toBeElementsArrayOfSize(1);
+      await expect(chessdb(app).$$("li")).toBeElementsArrayOfSize(2);
       await expect(chessdb(app).$("li strong")).toHaveText("+0.23");
       await expect(chessdb(app).$("li span")).toHaveText("1... e5 2. Nf3 Nc6");
-      await expect(chessdb(app).$("output")).toHaveText("1");
-      await expect(chessdb(app).$("aria/More lines")).toBeDisabled();
-      await expect(chessdb(app).$("aria/Fewer lines")).toBeDisabled();
+      const second = chessdb(app).$("li:nth-child(2)");
+      await expect(second.$("strong")).toHaveText("+0.26");
+      await expect(second.$("span")).toHaveText("1... c5");
+      await expect(chessdb(app).$("output")).toHaveText("2");
+      await chessdb(app).$("aria/More lines").click();
+      await expect(chessdb(app).$$("li")).toBeElementsArrayOfSize(3);
       await copyLine(app, chessdb(app).$("li button"));
       await expect(notation(app).$("button=Nc6")).toBeDisplayed();
       await app.$("main:not([hidden])").$("aria/Undo").click();
       await expect(notation(app).$("button=Nc6")).not.toExist();
-      expect(requests).toHaveLength(1);
+      expect(requests).toHaveLength(2);
       await app.keys("ArrowLeft");
       await expect(chessdb(app).$("li")).not.toExist();
-      (await requestFor(app, requests, opening, 2, "ChessDB")).end("unknown");
+      (await requestFor(app, requests, opening, 3, "ChessDB")).end("unknown");
       await expect(chessdb(app)).toHaveText(
         expect.stringContaining("No stored evaluation for this position."),
       );
       await expect(chessdb(app).$('[role="alert"]')).not.toExist();
       await expect(chessdb(app).$("li")).not.toExist();
-      expect(requests).toHaveLength(2);
+      expect(requests).toHaveLength(3);
     });
   });
 
@@ -602,6 +608,9 @@ describe("stored ChessDB analysis", () => {
       (await requestFor(app, requests, kingTakesQueen, 1, "ChessDB")).end(
         "score:0,depth:0,pv:e8d7",
       );
+      (await requestFor(app, requests, kingTakesQueen, 2, "ChessDB")).end(
+        "move:e8d7,score:0,rank:2,note:! (D-0000)",
+      );
       await expect(chessdb(app).$("header small")).toHaveText(
         "Stored · tablebase",
       );
@@ -611,7 +620,7 @@ describe("stored ChessDB analysis", () => {
       await expect(chessdb(app).$('[role="alert"]')).not.toExist();
       await copyLine(app, chessdb(app).$("li button"));
       await expect(notation(app).$("button=Kxd7")).toBeDisplayed();
-      expect(requests).toHaveLength(1);
+      expect(requests).toHaveLength(2);
     });
   });
 
@@ -624,6 +633,7 @@ describe("stored ChessDB analysis", () => {
       await expect(chessdb(app)).not.toExist();
       const current = await requestFor(app, requests, opening, 2);
       late.end("score:31,depth:40,pv:e2e4|e7e5");
+      (await requestFor(app, requests, opening, 3, "ChessDB")).end("unknown");
       await app.pause(550);
       await expect(cloud(app).$("li")).not.toExist();
       await expect(cloud(app).$('[role="status"]')).toHaveText(
@@ -634,7 +644,7 @@ describe("stored ChessDB analysis", () => {
         expect.stringContaining("No stored evaluation for this position."),
       );
       await expect(cloud(app).$("li")).not.toExist();
-      expect(requests).toHaveLength(2);
+      expect(requests).toHaveLength(3);
     });
   });
 
@@ -701,9 +711,13 @@ describe("stored ChessDB analysis", () => {
       (await requestFor(app, requests, afterE4, 3, "ChessDB")).end(
         "score:-23,depth:44,pv:e7e5",
       );
+      // Without the other moves the best line still shows.
+      (await requestFor(app, requests, afterE4, 4, "ChessDB"))
+        .writeHead(500)
+        .end();
       await expect(chessdb(app).$("li strong")).toHaveText("+0.23");
       await expect(chessdb(app).$("li span")).toHaveText("1... e5");
-      expect(requests).toHaveLength(3);
+      expect(requests).toHaveLength(4);
     });
   });
 });
