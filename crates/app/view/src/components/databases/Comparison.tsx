@@ -19,6 +19,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type App, FaceIdentity, type Game } from "../../component";
+import { GamePreview } from "../../controls/GamePreview";
 import { GameLine } from "../../controls/GameRows";
 import { ReferenceGame, referenceResult } from "../../controls/ReferenceGame";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
@@ -38,7 +39,6 @@ import {
   useDatabases,
 } from "./DatabasesPage";
 import { ExplorerComparison } from "./ExplorerComparison";
-import { GamePreview } from "./GamePreview";
 import { blankCard } from "./Library";
 import {
   cloudAt,

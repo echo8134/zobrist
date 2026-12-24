@@ -403,7 +403,7 @@ describe("earlier PGN states", function () {
         .click();
       await expect(
         session.$(
-          'main:not([hidden]) section[aria-label="Selection"] [role="status"]',
+          'main:not([hidden]) section[aria-label="Selection"] p[role="status"]',
         ),
       ).toHaveText(
         "This file cannot be opened. No such file or directory (os error 2)",

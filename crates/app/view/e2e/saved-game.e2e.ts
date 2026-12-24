@@ -25,7 +25,7 @@ const fixture = fileURLToPath(
 const file = `${work}/clean.pgn`;
 const fileText = () => readFileSync(file, "utf8");
 
-const board = () => browser.$("main cg-board");
+const board = () => browser.$("main:not([hidden])[data-game] cg-board");
 const tab = (positionFromLeft: number) =>
   browser.$(
     `header [role="tablist"] > :nth-child(${positionFromLeft} of :has(> [data-board-tab])) [role="tab"]`,
@@ -96,6 +96,12 @@ async function showFilesPage(path = file) {
 }
 
 const rows = () => browser.$$("main:not([hidden]) table tbody tr");
+const openRow = (row: number) =>
+  nativeClick(
+    browser,
+    browser.$(`main:not([hidden]) table tbody tr:nth-child(${row})`),
+    "double",
+  );
 async function listedGames() {
   const texts: string[][] = [];
   for (const row of await rows().getElements()) {
@@ -193,15 +199,17 @@ describe("the games of a file in tabs", () => {
     await pick("File", file);
     await expect(rows()).toBeElementsArrayOfSize(2);
 
-    await rows()[1]?.click();
+    await openRow(2);
 
     await expect(tab(2)).toHaveAttribute("aria-selected", "true");
     await expect(tab(2)).toHaveText("Gamma - Delta");
     expect(await tab(2).getAttribute("aria-label")).toBeNull();
     await expect(dot(2)).not.toExist();
     expect(await notation()).toBe("1. f3 e5 2. g4 Qh4#");
-    expect(await browser.$$("main cg-board piece").length).toBe(32);
-    expect(await browser.$$("main cg-board square.last-move").length).toBe(0);
+    expect(await browser.$$("main[data-game] cg-board piece").length).toBe(32);
+    expect(
+      await browser.$$("main[data-game] cg-board square.last-move").length,
+    ).toBe(0);
     expect(await form().isDisplayed()).toBe(false);
     await chooseBoardTool("Game", "Edit game data…");
     expect(await shownData()).toEqual({
@@ -220,7 +228,7 @@ describe("the games of a file in tabs", () => {
 
   it("shows the tab of a game that is open already", async () => {
     await showFilesPage();
-    await rows()[1]?.click();
+    await openRow(2);
 
     await expect(tab(2)).toHaveAttribute("aria-selected", "true");
     await expect(tabs()).toBeElementsArrayOfSize(2);
@@ -347,7 +355,7 @@ describe("the games of a file in tabs", () => {
   });
 
   it("keeps every byte of a file that another program changed, and says what to do", async () => {
-    await rows()[0]?.click();
+    await openRow(1);
     await expect(tab(3)).toHaveAttribute("aria-selected", "true");
     await expect(tab(3)).toHaveText("Alpha - Beta");
 
@@ -504,7 +512,7 @@ describe("the games of a file in tabs", () => {
     // Another program leaves one game in the file.
     writeFileSync(file, firstGame);
 
-    await rows()[6]?.click();
+    await openRow(7);
 
     await expect(rows()).toBeElementsArrayOfSize(1);
     expect(await listedGames()).toEqual([
@@ -537,7 +545,7 @@ describe("the games of a file in tabs", () => {
     await showFilesPage();
     await pick("File", path);
     await expect(rows()).toBeElementsArrayOfSize(1);
-    await rows()[0]?.click();
+    await openRow(1);
     const saveAsNew = await boardMenuEntry("Game", "Save as new game");
     await expect(saveAsNew).toBeEnabled();
 
@@ -567,7 +575,7 @@ describe("the games of a file in tabs", () => {
     await expect(rows()).toBeElementsArrayOfSize(1);
     const before = await tabs().length;
     const edited = before + 1;
-    await rows()[0]?.click();
+    await openRow(1);
     await expect(tabs()).toBeElementsArrayOfSize(edited);
     await browser.$("main section[aria-label=Notation]").$("button=e4").click();
     await expect(
@@ -608,7 +616,7 @@ describe("the games of a file in tabs", () => {
 
     await showFilesPage(path);
     await expect(rows()).toBeElementsArrayOfSize(3);
-    await rows()[2]?.click();
+    await openRow(3);
     await expect(tabs()).toBeElementsArrayOfSize(edited);
     expect(await notation()).toBe("1. e4 e5 2. Nf3");
   });

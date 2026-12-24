@@ -164,7 +164,8 @@
 
 /* Earlier states can be long, so the page scrolls before the games disappear. */
 .games {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 200px;
-  margin-top: var(--files-toolbar-gap);
 }

@@ -70,6 +70,21 @@ export function gamesFor(
   return rows.filter((row) => numbers.has(row.number));
 }
 
+/** Copies the rows as a table, for a spreadsheet. */
+export async function copyRows(
+  rows: GameRow[],
+  columns: readonly GameColumn[],
+) {
+  await navigator.clipboard.writeText(
+    rows
+      .map((row) =>
+        [row.number, ...columns.map((column) => row[column] ?? "–")].join("\t"),
+      )
+      .join("\n"),
+  );
+  return rows.length === 1 ? "Copied row" : `Copied ${rows.length} rows`;
+}
+
 const gameActions = [
   ["Copy", "Copy game", "Copy selected games"],
   ["Export", "Export game…", "Export selected games…"],
@@ -134,7 +149,7 @@ type Props = {
         selection: GameSelection | undefined;
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
-        act: (number: number, action: GameAction) => void;
+        act?: (number: number, action: GameAction) => void;
         /** More entries for the menu of a game. */
         group?: ((number: number) => MenuGroup) | undefined;
         showPreview?: () => void;
@@ -293,7 +308,9 @@ export function GameRows({
                       selectGames(rows, selection, row.number, event),
                     ),
                   copy: () => browse.copy(row.number),
-                  act: (action) => browse.act(row.number, action),
+                  ...(browse.act && {
+                    act: (action) => browse.act?.(row.number, action),
+                  }),
                   group: browse.group?.(row.number),
                   preview: () => {
                     browse.select(selectGames(rows, selection, row.number, {}));
