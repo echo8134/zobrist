@@ -434,9 +434,9 @@ impl SharedGames {
 #[cfg(test)]
 mod tests {
     use std::{
-        fs, io,
+        env, fs, io,
         path::Path,
-        thread,
+        process, thread,
         time::{Duration, Instant},
     };
 
@@ -444,10 +444,13 @@ mod tests {
     use tauri::async_runtime::block_on;
 
     use super::*;
-    use crate::ipc::{EngineAction, Games, PgnExport, Request};
+    use crate::ipc::{EngineAction, Games, PgnExport, Request, engines::ENGINE_START};
 
     #[test]
     fn closing_an_engine_tile_preserves_its_neighbour_and_rejects_late_starts() -> io::Result<()> {
+        let _starting = ENGINE_START
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir()?;
         let program = register_engine(directory.path())?;
         let commands = program.with_file_name(format!(
@@ -582,6 +585,9 @@ mod tests {
     #[test]
     fn an_installed_engine_runs_only_the_requested_uci_check_after_the_source_is_gone()
     -> io::Result<()> {
+        let _starting = ENGINE_START
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let work =
             std::env::temp_dir().join(format!("zobrist-engine-install-{}", std::process::id()));
         let source = work.join("source");
@@ -633,8 +639,9 @@ mod tests {
 
     #[test]
     fn settings_are_validated_and_reset_for_each_registered_path() -> io::Result<()> {
-        let work =
-            std::env::temp_dir().join(format!("zobrist-engine-options-{}", std::process::id()));
+        // A poisoned lock still holds its guard.
+        let _starting = ENGINE_START.lock();
+        let work = env::temp_dir().join(format!("zobrist-engine-options-{}", process::id()));
         let first = register_engine(&work)?.canonicalize()?;
         let second = register_engine(&work.join("other"))?.canonicalize()?;
         EngineAction::Register {
@@ -700,8 +707,8 @@ mod tests {
 
     #[test]
     fn the_registered_engine_reports_its_search_and_adds_the_displayed_branch() -> io::Result<()> {
-        let directory =
-            std::env::temp_dir().join(format!("zobrist-engine-report-{}", std::process::id()));
+        let _starting = ENGINE_START.lock();
+        let directory = env::temp_dir().join(format!("zobrist-engine-report-{}", process::id()));
         let first = register_engine(&directory)?.canonicalize()?;
         let program = register_engine(&directory.join("second"))?.canonicalize()?;
         for request in [
@@ -805,6 +812,9 @@ mod tests {
     #[test]
     fn a_late_illegal_move_in_a_current_search_preserves_the_game_and_its_history()
     -> std::io::Result<()> {
+        let _starting = ENGINE_START
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory =
             std::env::temp_dir().join(format!("zobrist-engine-variation-{}", std::process::id()));
         register_engine(&directory)?;

@@ -10,7 +10,11 @@ import { join } from "node:path";
 import { expect } from "@wdio/globals";
 import { expectNumbers, importFixture, root, table } from "./collection-games";
 import { answerNextPicker, pick } from "./file-picker";
-import { documentTab, expectSelectedCollection } from "./library";
+import {
+  allCollections,
+  documentTab,
+  expectSelectedCollection,
+} from "./library";
 import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { tile } from "./tiles";
@@ -35,6 +39,7 @@ describe("the analysis of selected games", () => {
   it("goes on behind the window, keeps finished games after a stop and opens the result", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-analyse-"));
     const browse = join(work, "Browse.zobrist");
+    const compared = join(work, "Compared.zobrist");
     const analysed = join(work, "Analysed.zobrist");
     const stopped = join(work, "Stopped.zobrist");
     const program = join(work, "Tester");
@@ -79,34 +84,71 @@ describe("the analysis of selected games", () => {
         await expect(
           dialog().$("p=Add an engine on the page Engines first."),
         ).toBeDisplayed();
+        await expect(
+          dialog().$("label=Evaluate every position").$("input"),
+        ).toBeDisabled();
+        await dialog().$("label=Find the new move").click();
         await expect(dialog().$("button=Analyse…")).toBeDisabled();
-        await dialog().$("button=Cancel").click();
+        await dialog().$("label=Find the new move").click();
+        await answerNextPicker("PickNewDatabasePath", compared, app);
+        await dialog().$("button=Analyse…").click();
+        await expect(dialog().$("h2")).toHaveText("3 games analysed");
+        expect(
+          await report()
+            .$$("tbody td")
+            .map((cell) => cell.getText()),
+        ).toEqual([
+          ...["Ada", "Ben", "no earlier game"],
+          ...["Cora", "Ada", "1. d4"],
+          ...["Ben", "Cora", "1. Nf3"],
+        ]);
+        await expect(report().$("td=1. Nf3")).toHaveAttribute(
+          "title",
+          "New. 2 earlier games had the position before this move, the latest Cora – Ada, 2025.03.02.",
+        );
+        await screenshot("new-moves");
+        await dialog().$("button=Close").click();
         await expect(dialog()).not.toExist();
 
         await app.$("nav").$("button=Engines").click();
         await pick("Engine", program, app);
         await expect(main().$("span=Default")).toBeDisplayed();
+
+        // It holds the same games, so the new moves stay the same.
+        await app.$("nav").$("button=Files").click();
+        await allCollections(app);
+        await app.$("aria/Manage Compared.zobrist").click();
+        await app.$('[role="menu"]').$("aria/Use as").click();
+        await app
+          .$('[role="menu"][aria-label="Use as"]')
+          .$("aria/Reference")
+          .click();
+        await expect(app.$('section[aria-label="Reference"]')).toBeDisplayed();
         await documentTab(app, browse).click();
         await expectSelectedCollection(app, browse);
 
         await chooseAnalysis();
         await expect(
-          dialog().$("p*=Tester evaluates every position"),
+          dialog().$("p=Tester shows how much each side lost."),
         ).toBeDisplayed();
-        await dialog().$("span=0.2 seconds").click();
+        await expect(
+          dialog().$('select[aria-label="Reference database"]'),
+        ).toHaveValue(compared);
+        await dialog().$("span=0.2 seconds per position").click();
         await screenshot("start");
         await answerNextPicker("PickNewDatabasePath", analysed, app);
         await dialog().$("button=Analyse…").click();
         await expect(dialog().$('p[role="status"]')).toHaveText(
           "Game 2 of 3 · less than a minute left",
         );
-        await expect(report().$$("tbody td")).toBeElementsArrayOfSize(4);
+        await expect(report().$$("tbody td")).toBeElementsArrayOfSize(5);
         const cells = report().$$("tbody td");
         expect(await cells.map((cell) => cell.getText())).toEqual([
           "Ada",
           "0",
           "Ben",
           "125",
+          "no earlier game",
         ]);
         await screenshot("running");
         await dialog().$("button=Hide").click();
@@ -131,6 +173,15 @@ describe("the analysis of selected games", () => {
         await notation.$("button*=e5").click();
         await expect(notation.$("strong=+1.25")).toBeDisplayed();
 
+        await documentTab(app, analysed).click();
+        await nativeClick(app, app.$(table).$("aria/Preview game 2"), "double");
+        await expect(notation.$("button*=d4")).toHaveText(
+          expect.stringContaining("N"),
+        );
+        await expect(notation.$('[role="note"]')).toHaveText(
+          "New. One earlier game had the position before this move: Ada – Ben, 2024.03.01.",
+        );
+
         await documentTab(app, browse).click();
         await expectSelectedCollection(app, browse);
         await expect(main().$("button=Show analysis")).not.toExist();
@@ -139,6 +190,10 @@ describe("the analysis of selected games", () => {
         await answerNextPicker("PickNewDatabasePath", stopped, app);
         await dialog().$("button=Analyse…").click();
         await expect(report().$$("tbody tr")).toBeElementsArrayOfSize(1);
+        await dialog().$("button=Hide").click();
+        // This tab was open before the analysis began.
+        await documentTab(app, analysed).click();
+        await main().$("button=Show analysis").click();
         await dialog().$("button=Stop").click();
         await expect(dialog().$("h2")).toHaveText("1 of 3 games analysed");
         expect(existsSync(stopped)).toBe(true);

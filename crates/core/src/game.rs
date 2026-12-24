@@ -37,6 +37,11 @@ impl Tag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AnnotationSymbol(pub u8);
 
+impl AnnotationSymbol {
+    /// A novelty (`N`), a move that no earlier game had.
+    pub const NOVELTY: Self = Self(146);
+}
+
 /// A move in a game: a legal chess move, or a null move that passes the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Move {

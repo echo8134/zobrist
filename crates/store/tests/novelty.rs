@@ -1,5 +1,6 @@
 //! The first new move of a game, compared with the games played before it.
 
+use std::sync::atomic::AtomicBool;
 use std::{env, error, fs, process};
 
 use zobrist_core::game::Game;
@@ -35,9 +36,9 @@ fn compare(
         .iter()
         .map(|(date, moves)| game("Ada", date, moves))
         .collect::<Outcome<_>>()?;
-    let novelties = Database::open(&path)?.novelties(&games);
+    let novelties = Database::open(&path)?.novelties(&games, &AtomicBool::new(false));
     fs::remove_file(&path)?;
-    Ok(novelties?)
+    Ok(novelties?.ok_or("stopped")?)
 }
 
 /// The new move with its place, the number of earlier games and White of the latest one.
@@ -149,5 +150,19 @@ fn says_why_a_game_has_no_new_move() -> Outcome {
         )?,
         [Novelty::Known, Novelty::NoEarlierGame, Novelty::Undated]
     );
+    Ok(())
+}
+
+#[test]
+fn a_stop_leaves_no_answer() -> Outcome {
+    let path = env::temp_dir().join(format!("zobrist-novelty-stop-{}.zobrist", process::id()));
+    let mut writer = DatabaseWriter::create(&path)?;
+    writer.push(&game("Cora", "1990.01.01", "1. e4")?)?;
+    writer.finish()?;
+    let stop = AtomicBool::new(true);
+    let games = [game("Ada", "2000.01.01", "1. d4")?];
+    let novelties = Database::open(&path)?.novelties(&games, &stop);
+    fs::remove_file(&path)?;
+    assert_eq!(novelties?, None);
     Ok(())
 }

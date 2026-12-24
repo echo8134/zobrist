@@ -609,6 +609,26 @@ impl GameEditor {
         Ok(())
     }
 
+    /// Marks a move of the main line as a novelty and tells about it in a comment of its own, in
+    /// one undo step. What the move already has stays. `ply` counts the moves before it.
+    pub fn mark_novelty(&mut self, ply: usize, comment: &str) -> Result<(), AnnotationError> {
+        let comment = comment.trim();
+        validate_comment(comment).map_err(|_| AnnotationError::InvalidComment)?;
+        self.change(|state| {
+            let MainLine::Moves(line) = &mut state.game.main_line else {
+                return Err(AnnotationError::NoMove);
+            };
+            let node = line.nodes_mut().nth(ply).ok_or(AnnotationError::NoMove)?;
+            if !node.annotation_symbols.contains(&AnnotationSymbol::NOVELTY) {
+                node.annotation_symbols.push(AnnotationSymbol::NOVELTY);
+            }
+            if !node.comments_after.iter().any(|earlier| earlier == comment) {
+                node.comments_after.push(comment.to_owned());
+            }
+            Ok(())
+        })
+    }
+
     /// Records the evaluation after each move of the main line, in order, in one undo step.
     /// A move without a new evaluation keeps what it has.
     pub fn record_evaluations(&mut self, evaluations: &[Option<Evaluation>]) {

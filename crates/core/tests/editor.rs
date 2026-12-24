@@ -1337,3 +1337,24 @@ fn refuses_shape_and_text_edits_when_the_combined_comment_is_too_long() -> io::R
     assert!(editor.undo());
     assert_state(&editor, &[0], "1. e4 *\n")
 }
+
+#[test]
+fn a_novelty_is_marked_once_beside_what_the_move_already_has() -> io::Result<()> {
+    let mut editor = open("1. e4 {Centre.} e5 $1 {Main.} 2. Nf3 *")?;
+    for _ in 0..2 {
+        editor.mark_novelty(1, "New. Ada – Ben, 1990.").unwrap();
+    }
+    assert_state(
+        &editor,
+        &[],
+        "1. e4 {Centre.} 1... e5 $1 $146 {Main.} {New. Ada – Ben, 1990.} 2. Nf3 *\n",
+    )?;
+    assert_eq!(editor.mark_novelty(3, "New."), Err(AnnotationError::NoMove));
+    assert_eq!(
+        editor.mark_novelty(1, "New}"),
+        Err(AnnotationError::InvalidComment)
+    );
+    assert!(editor.undo());
+    assert!(!editor.can_undo());
+    Ok(())
+}

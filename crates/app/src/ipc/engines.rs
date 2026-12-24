@@ -521,6 +521,12 @@ fn read(directory: &Path) -> io::Result<Vec<EngineEntry>> {
     )
 }
 
+// Tests that start a program hold this. On Unix, a program that another test starts while an
+// engine file is being written can inherit the writable descriptor until exec and make the
+// engine temporarily unexecutable.
+#[cfg(test)]
+pub(super) static ENGINE_START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use std::{env, fs, process, thread};
@@ -743,6 +749,9 @@ mod tests {
 
     #[test]
     fn a_non_uci_executable_reports_failure_without_changing_the_list() -> io::Result<()> {
+        let _starting = ENGINE_START
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let work = env::temp_dir().join(format!("zobrist-engine-non-uci-{}", process::id()));
         let data = work.join("data");
         let path = fixture(&work, "invalid")?;
