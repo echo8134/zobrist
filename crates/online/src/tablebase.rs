@@ -207,7 +207,9 @@ fn parse_tablebase(bytes: &[u8]) -> Result<TablebaseResult, TablebaseError> {
     }
     Ok(TablebaseResult {
         outcome,
-        distance: TablebaseDistance::read(&position).filter(|_| outcome.is_decisive()),
+        // A finished game is no distance away.
+        distance: TablebaseDistance::read(&position)
+            .filter(|distance| outcome.is_decisive() && *distance != TablebaseDistance::Mate(0)),
         moves,
     })
 }
@@ -313,6 +315,10 @@ mod tests {
                 ]}"#
             ),
             [text("Mate in 2"), text("Mate in 2")]
+        );
+        assert_eq!(
+            distances(r#"{"category":"loss","checkmate":true,"moves":[]}"#),
+            [None]
         );
         assert_eq!(
             distances(
