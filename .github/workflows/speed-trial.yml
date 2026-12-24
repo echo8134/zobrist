@@ -20,7 +20,7 @@ jobs:
         with: { cache: false }
       - run: sudo apt-get update && sudo NEEDRESTART_SUSPEND=1 apt-get install --yes --no-install-recommends valgrind strace
       - run: git fetch origin claude/fast-lists-1798119232
-      - run: lscpu | grep 'Model name'; time scripts/speed-trial.py $ARGS
+      - run: lscpu | grep 'Model name'; export CARGO_BUILD_WARNINGS=warn; time scripts/speed-trial.py $ARGS
         env: { ARGS: "${{ matrix.args }}" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "${{ matrix.args }}", path: costs.json }
