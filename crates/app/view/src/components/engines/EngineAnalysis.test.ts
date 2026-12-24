@@ -188,6 +188,17 @@ test("the public catalog shows build choices and only one action for each review
   expect(current).toContain("Installed");
   expect(current).not.toContain('aria-label="Install Stockfish"');
   expect(current).toContain("No package for Linux x64");
+  const mac = render([
+    {
+      ...leela,
+      version: "0.32.0",
+      builds: [{ variant: "Metal", bytes: 29044137 }],
+      platform: "macOS ARM64",
+    },
+  ]);
+  expect(mac).toContain("GPU · Metal");
+  expect(mac).toContain("29 MB");
+  expect(mac).toContain('aria-label="Install Leela Chess Zero"');
   expect(current).not.toContain('aria-label="Install Leela Chess Zero"');
   const update = render([
     {
