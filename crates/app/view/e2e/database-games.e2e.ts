@@ -1114,6 +1114,89 @@ describe("games in a collection", () => {
     });
   });
 
+  it("finds games by their material and refuses counts that it cannot read", async () => {
+    await onSharedCollection(async (app) => {
+      const dialog = app.$("dialog:modal");
+      await showFilters(app);
+      await dialog.$('[role="tab"]*=Material').click();
+      await dialog.$("button=Rook ending").click();
+      await expect(dialog.$("aria/White rooks")).toHaveValue("1");
+      await expect(showGames(app)).toHaveText("Show 0 games");
+      await dialog.$("button=Rook ending").click();
+      await expect(dialog.$("aria/White rooks")).toHaveValue("");
+      await expect(showGames(app)).toHaveText("Show 4 games");
+      await dialog.$("aria/Black pawns").setValue("9-8");
+      await expect(dialog.$('[role="alert"]')).toHaveText(
+        "Enter pieces as a number such as 1, 1-2 or 3+.",
+      );
+      await expect(showGames(app)).toBeDisabled();
+      await dialog.$("aria/Black pawns").setValue("8");
+      await field(app, "Stays for at least … moves").setValue("1");
+      await applyFilters(app, "Show 3 games");
+      await expectNumbers(app, [1, 2, 3]);
+      await searchesAndFilters(app)
+        .$("aria/Remove filter Material any against P8, for 1 move")
+        .click();
+      await expectNumbers(app, [1, 2, 3, 4]);
+    });
+  });
+
+  it("finds games by pieces that the player puts on a board", async () => {
+    await onSharedCollection(async (app) => {
+      const dialog = app.$("dialog:modal");
+      const square = (name: string) => dialog.$(`button[aria-label="${name}"]`);
+      // The page for material has a box of the same name.
+      const reversed = () =>
+        dialog
+          .$('[role="tabpanel"]:not([inert])')
+          .$("label=Colours reversed too");
+      await showFilters(app);
+      await dialog.$('[role="tab"]*=Position').click();
+      await square("d4").click();
+      await expect(field(app, "FEN")).toHaveValue("8/8/8/8/3P4/8/8/8");
+      await expect(showGames(app)).toHaveText("Show 1 game");
+      await reversed().click();
+      await expect(showGames(app)).toHaveText("Show 1 game");
+      await square("d4, white pawn").click();
+      await expect(field(app, "FEN")).toHaveValue("");
+      await expect(showGames(app)).toHaveText("Show 4 games");
+      await square("d4").click();
+      await app.keys("ArrowUp");
+      await expect(square("d5")).toBeFocused();
+      await square("black pawn").click();
+      await square("d4, white pawn").click();
+      await square("Eraser").click();
+      await square("d4, black pawn").click();
+      await square("white knight").click();
+      await square("f3").click();
+      await applyFilters(app, "Show 1 game");
+      await expectNumbers(app, [3]);
+      const active = searchesAndFilters(app);
+      await expect(
+        active.$("aria/Remove filter Position White Nf3, or reversed"),
+      ).toBeDisplayed();
+      await showFilters(app);
+      await dialog.$('[role="tab"]*=Position').click();
+      await field(app, "FEN").setValue("8/8/x");
+      await expect(dialog.$('[role="alert"]')).toHaveText(
+        "Enter the pieces as in a FEN, or put them on the board.",
+      );
+      await expect(showGames(app)).toBeDisabled();
+      await field(app, "FEN").setValue(
+        "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+      );
+      await reversed().click();
+      await dialog.$("label=No other pieces").click();
+      await expect(square("e5, black pawn")).toBeDisplayed();
+      await applyFilters(app, "Show 1 game");
+      await expectNumbers(app, [1]);
+      await active
+        .$("aria/Remove filter Position with 32 pieces, no others")
+        .click();
+      await expectNumbers(app, [1, 2, 3, 4]);
+    });
+  });
+
   it("opens the filtered game's main line, comment and variation and preserves its collection", async () => {
     await onSharedCollection(async (app, browse) => {
       const original = readFileSync(browse);

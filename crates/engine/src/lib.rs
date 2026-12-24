@@ -3,6 +3,7 @@
 mod exchange;
 mod game_analysis;
 
+pub use exchange::Conversation;
 pub use game_analysis::{AnalysedGame, GameAnalyser, Mistake};
 
 use std::collections::BTreeMap;

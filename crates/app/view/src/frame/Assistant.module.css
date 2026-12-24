@@ -1,8 +1,8 @@
 .feedback {
   display: grid;
   gap: var(--list-gap-above);
-  max-width: var(--user-content-width);
-  margin-top: var(--settings-gap);
+  max-width: calc(var(--user-content-width) + 2 * var(--page-content-inset));
+  padding: var(--page-content-gap) var(--page-content-inset);
   overflow-wrap: anywhere;
 }
 

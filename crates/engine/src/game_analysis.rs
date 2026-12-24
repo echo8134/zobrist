@@ -28,6 +28,8 @@ pub struct GameAnalyser {
 pub struct AnalysedGame {
     /// The game. Everything but its evaluations is as it was before.
     pub game: Game,
+    /// The evaluation after each move of the main line. A checkmate has none.
+    pub evaluations: Vec<Option<Evaluation>>,
     /// The moves that spoiled the game, in order. They are not marked in the game.
     pub mistakes: Vec<Mistake>,
     /// What White lost per move on average, in centipawns. Absent without a White move.
@@ -137,6 +139,7 @@ impl GameAnalyser {
         editor.record_evaluations(&evaluations);
         Ok(Some(AnalysedGame {
             game: editor.into_game(),
+            evaluations,
             mistakes,
             white_loss,
             black_loss,
@@ -266,7 +269,7 @@ fn legal_moves(line: &[String], position: &Chess, limit: usize) -> Vec<UciMove> 
 }
 
 /// Judges a move by the winning chances it cost, on a scale from -1 to 1. A pawn matters in a
-/// level game and hardly in a decided one. The curve and the limits are those of Lichess.
+/// level game and hardly in a decided one. The limits are those of Lichess, like the curve.
 fn judgement(side: Color, before: Verdict, after: Verdict) -> Option<MoveSymbol> {
     let change = before.chances() - after.chances();
     match side.fold_wb(change, -change) {
@@ -294,20 +297,20 @@ enum Verdict {
 }
 
 impl Verdict {
-    /// Centipawns for White, at most ten pawns either way. Without the limit one blunder in a
-    /// decided game would hide every other move.
-    fn worth(self) -> i32 {
-        const LIMIT: i32 = 1000;
+    /// Checkmate counts like a mate that is about to come.
+    fn evaluation(self) -> Evaluation {
         match self {
-            Self::Open(Evaluation::Centipawns(value)) => value.clamp(-LIMIT, LIMIT),
-            Self::Open(Evaluation::Mate(moves)) => LIMIT * moves.signum(),
-            Self::Mated { winner } => winner.fold_wb(LIMIT, -LIMIT),
+            Self::Open(evaluation) => evaluation,
+            Self::Mated { winner } => Evaluation::Mate(winner.fold_wb(1, -1)),
         }
     }
 
-    /// White's winning chances from -1 to 1.
+    fn worth(self) -> i32 {
+        self.evaluation().limited_centipawns()
+    }
+
     fn chances(self) -> f64 {
-        2.0 / (1.0 + (-0.003_682_08 * f64::from(self.worth())).exp()) - 1.0
+        self.evaluation().winning_chances()
     }
 
     /// The board shows a mate, and `[%eval]` has no value for it.

@@ -401,6 +401,8 @@ async fn only_the_index_and_built_assets_are_public() {
     fs::write(root.join("pieces/cburnett/other.svg"), "private").unwrap();
     fs::write(root.join("pieces/cburnett/LICENSE.txt"), "pieces").unwrap();
     fs::write(root.join("assets/inter-license.txt"), "font").unwrap();
+    fs::write(root.join("assets/stockfish-license.txt"), "engine").unwrap();
+    fs::write(root.join("assets/stockfish-19.wasm"), "wasm").unwrap();
     fs::write(root.join("assets/private.txt"), "private").unwrap();
     fs::write(root.join("index.html"), "page").unwrap();
     fs::write(root.join("assets/main-123.js"), "script").unwrap();
@@ -424,11 +426,19 @@ async fn only_the_index_and_built_assets_are_public() {
             "font",
             "text/plain; charset=utf-8",
         ),
+        (
+            "/assets/stockfish-license.txt",
+            "engine",
+            "text/plain; charset=utf-8",
+        ),
+        ("/assets/stockfish-19.wasm", "wasm", "application/wasm"),
     ] {
         let request = Request::get(uri).body(Body::empty()).unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], media);
+        let kept = response.headers().get(header::CACHE_CONTROL).cloned();
+        assert_eq!(kept.is_some(), media == "application/wasm");
         assert_eq!(to_bytes(response.into_body(), 100).await.unwrap(), content);
     }
     for uri in [

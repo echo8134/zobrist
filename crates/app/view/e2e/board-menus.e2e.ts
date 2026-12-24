@@ -413,6 +413,7 @@ describe("the board menus", () => {
         ["Board", true],
         ["Notation", true],
         ["Engine", false],
+        ["Evaluation graph", false],
         ["Comments", false],
         ["Endgame tablebase", false],
       ] as const) {
@@ -528,6 +529,7 @@ describe("the board menus", () => {
         "Save as new game",
         "---",
         "Edit game data… F2",
+        "Analyse this game…",
       ]);
       await expect(menu(app).$("aria/Save")).toBeDisabled();
       await expect(menu(app).$("aria/Save as new game")).toBeDisabled();
@@ -604,7 +606,7 @@ describe("the board menus", () => {
           app.$("main:not([hidden])").$(`aria/${field}`),
         ).toBeDisplayed();
         for (const [name, count] of [
-          ["Game", 4],
+          ["Game", 5],
           ["Edit", 9],
         ] as const) {
           await app.$("main:not([hidden])").$(`button=${name}`).click();
@@ -623,6 +625,7 @@ describe("the board menus", () => {
           "Board",
           "Notation",
           "Engine",
+          "Evaluation graph",
           "Comments",
           "Endgame tablebase",
           "Add database",
@@ -787,6 +790,7 @@ describe("the board menus", () => {
         "Board",
         "Notation",
         "Engine",
+        "Evaluation graph",
         "Comments",
       ]) {
         await app.keys("ArrowDown");

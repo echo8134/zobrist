@@ -200,6 +200,99 @@
   color: var(--analysis-accent);
 }
 
+.counts {
+  display: grid;
+  grid-template-columns: auto repeat(5, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  color: var(--list-head-color);
+}
+
+.counts :is(input, .centred) {
+  text-align: center;
+}
+
+.fields .option {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  color: var(--text-color);
+  accent-color: var(--analysis-accent);
+}
+
+.fields .option input {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
+/* `cg-wrap` gives both the pieces that the player chose for the boards. */
+.fields .board {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  aspect-ratio: 1;
+  align-self: start;
+  outline: 1px solid var(--field-line-color);
+}
+
+.board button {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--light-square);
+  cursor: pointer;
+}
+
+.board button[data-dark] {
+  background: var(--dark-square);
+}
+
+.board button:hover {
+  box-shadow: inset 0 0 0 2px var(--analysis-accent);
+}
+
+.piece {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.palette {
+  display: grid;
+  gap: var(--collection-inset);
+  align-content: start;
+}
+
+.palette fieldset {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, var(--setup-piece-size)));
+  gap: var(--setup-piece-gap);
+}
+
+.pieceButton {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: var(--button-corner-radius);
+  background: transparent;
+  color: var(--icon-button-color);
+  cursor: pointer;
+}
+
+.pieceButton[aria-pressed="true"] {
+  background: var(--set-symbol-button-background-color);
+}
+
+.pieceButton svg {
+  width: var(--icon-button-icon-size);
+  height: var(--icon-button-icon-size);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
 .naming {
   display: flex;
   flex-wrap: wrap;

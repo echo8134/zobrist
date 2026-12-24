@@ -37,6 +37,41 @@ pub enum Evaluation {
     Mate(i32),
 }
 
+impl Evaluation {
+    /// Reads a value that [`MoveReadings`] returned. A mate in no moves names no winner.
+    #[must_use]
+    pub fn from_reading(text: &str) -> Option<Self> {
+        if let Some(moves) = text.strip_prefix('#') {
+            let moves: i32 = moves.parse().ok()?;
+            return (moves != 0).then_some(Self::Mate(moves));
+        }
+        let pawns: f64 = text.parse().ok()?;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "A value beyond the range takes its nearest end."
+        )]
+        let centipawns = (pawns * 100.0).round() as i32;
+        Some(Self::Centipawns(centipawns))
+    }
+
+    /// Hundredths of a pawn, at most ten pawns either way. Without the limit one blunder in a
+    /// decided game would hide every other move.
+    #[must_use]
+    pub fn limited_centipawns(self) -> i32 {
+        const LIMIT: i32 = 1000;
+        match self {
+            Self::Centipawns(value) => value.clamp(-LIMIT, LIMIT),
+            Self::Mate(moves) => LIMIT * moves.signum(),
+        }
+    }
+
+    /// White's winning chances from -1 to 1. The curve is that of Lichess.
+    #[must_use]
+    pub fn winning_chances(self) -> f64 {
+        2.0 / (1.0 + (-0.003_682_08 * f64::from(self.limited_centipawns())).exp()) - 1.0
+    }
+}
+
 impl fmt::Display for Evaluation {
     /// Writes the value of an `[%eval …]` command.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
