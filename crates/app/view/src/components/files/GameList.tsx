@@ -1,10 +1,18 @@
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import styles from "../../controls/CollectionPage.module.css";
 import page from "../../controls/DocumentPage.module.css";
-import { GameRows } from "../../controls/GameRows";
+import { GamePreview } from "../../controls/GamePreview";
+import {
+  basicColumns,
+  copyRows,
+  GameRows,
+  type GameSelection,
+  gamesFor,
+} from "../../controls/GameRows";
 import { searchText } from "../../controls/searchText";
 import type { GameRow } from "../../generated/GameRow";
+import { errorText } from "../../ipc";
 import view from "./FilesPage.module.css";
 
 const {
@@ -190,7 +198,14 @@ export function GamePages({ matches, query, onChange }: ViewProps) {
 }
 
 type Props = ViewProps & {
+  path: string;
+  /** The version of the file that the rows come from. */
+  version: string | undefined;
   empty: boolean;
+  previewHidden: boolean;
+  hidePreview: (hidden: boolean) => void;
+  /** Tells what happened to the selected games, or why nothing did. */
+  report: (outcome: { done: string } | { failure: string }) => void;
   onOpen: (number: number, background?: boolean) => void;
   onDelete: ((row: GameRow) => void) | undefined;
   deleting: boolean;
@@ -198,6 +213,11 @@ type Props = ViewProps & {
 };
 
 export function GameList({
+  path,
+  version,
+  previewHidden,
+  hidePreview,
+  report,
   empty,
   matches,
   query,
@@ -210,6 +230,31 @@ export function GameList({
   const { sort, descending } = query;
   const { page, visible } = pageOf(matches, query);
   const table = useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useState<{
+    matches: GameRow[];
+    page: number;
+    selection: GameSelection;
+  }>();
+  const selection =
+    picked?.matches === matches && picked.page === page
+      ? picked.selection
+      : undefined;
+  // Keep the pointer over the same cell between the two clicks of a double-click.
+  const preview =
+    !previewHidden &&
+    (visible.find((row) => row.number === selection?.current) ?? visible[0]);
+  async function copy(number: number) {
+    try {
+      report({
+        done: await copyRows(
+          gamesFor(visible, selection, number),
+          basicColumns,
+        ),
+      });
+    } catch (error) {
+      report({ failure: errorText(error) });
+    }
+  }
   const shownPage = useRef(page);
   useLayoutEffect(() => {
     if (shownPage.current === page) return;
@@ -218,81 +263,106 @@ export function GameList({
   }, [page]);
 
   return (
-    <div className={`${tableWidth} ${games}`}>
-      <div ref={table} className={tableArea}>
-        <table className={list} aria-label="PGN games">
-          <thead>
-            <tr>
-              {columns.map(([key, name, width]) => (
-                <th
-                  scope="col"
-                  key={key}
-                  className={width}
-                  aria-sort={
-                    sort === key
-                      ? descending
-                        ? "descending"
-                        : "ascending"
-                      : undefined
-                  }
-                >
-                  <button
-                    type="button"
-                    className={sortButton}
-                    aria-label={name}
-                    title={`Sort by ${name.toLowerCase()}`}
-                    onClick={() =>
-                      onChange({
-                        ...query,
-                        sort: key,
-                        descending: sort === key && !descending,
-                        page: 1,
-                      })
-                    }
-                  >
-                    {key === "number" ? "#" : name}
-                    {sort === key && (
-                      <span aria-hidden="true">{descending ? "▾" : "▴"}</span>
+    <div className={games}>
+      <GamePreview
+        game={
+          preview
+            ? {
+                path,
+                number: preview.number,
+                title: `${preview.white} – ${preview.black}`,
+                pgnVersion: version,
+              }
+            : undefined
+        }
+        onClose={() => hidePreview(true)}
+      >
+        <div className={tableWidth}>
+          <div ref={table} className={tableArea}>
+            <table className={list} aria-label="PGN games">
+              <thead>
+                <tr>
+                  {columns.map(([key, name, width]) => (
+                    <th
+                      scope="col"
+                      key={key}
+                      className={width}
+                      aria-sort={
+                        sort === key
+                          ? descending
+                            ? "descending"
+                            : "ascending"
+                          : undefined
+                      }
+                    >
+                      <button
+                        type="button"
+                        className={sortButton}
+                        aria-label={name}
+                        title={`Sort by ${name.toLowerCase()}`}
+                        onClick={() =>
+                          onChange({
+                            ...query,
+                            sort: key,
+                            descending: sort === key && !descending,
+                            page: 1,
+                          })
+                        }
+                      >
+                        {key === "number" ? "#" : name}
+                        {sort === key && (
+                          <span aria-hidden="true">
+                            {descending ? "▾" : "▴"}
+                          </span>
+                        )}
+                      </button>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <GameRows
+                selectBeforeOpen={selectBeforeOpen}
+                rows={visible}
+                open={onOpen}
+                browse={{
+                  selection,
+                  select: (next) =>
+                    setPicked({ matches, page, selection: next }),
+                  copy: (number) => void copy(number),
+                  showPreview: () => hidePreview(false),
+                }}
+                renderEvent={(row) => (
+                  <div className={gameActions}>
+                    <span title={row.event}>{row.event}</span>
+                    {onDelete && (
+                      <button
+                        type="button"
+                        className={deleteGame}
+                        aria-label={`Delete game ${row.number}`}
+                        title={`Delete game ${row.number}`}
+                        disabled={deleting}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onDelete(row);
+                        }}
+                      >
+                        <Trash2 aria-hidden="true" />
+                      </button>
                     )}
-                  </button>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <GameRows
-            selectBeforeOpen={selectBeforeOpen}
-            rows={visible}
-            open={onOpen}
-            renderEvent={(row) => (
-              <div className={gameActions}>
-                <span title={row.event}>{row.event}</span>
-                {onDelete && (
-                  <button
-                    type="button"
-                    className={deleteGame}
-                    aria-label={`Delete game ${row.number}`}
-                    title={`Delete game ${row.number}`}
-                    disabled={deleting}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onDelete(row);
-                    }}
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </button>
+                  </div>
                 )}
-              </div>
+              />
+            </table>
+            {matches.length === 0 && (
+              <p className={line}>
+                {empty
+                  ? "This PGN is empty. Open a new board and save a game here."
+                  : "No games match these filters."}
+              </p>
             )}
-          />
-        </table>
-        {matches.length === 0 && (
-          <p className={line}>
-            {empty
-              ? "This PGN is empty. Open a new board and save a game here."
-              : "No games match these filters."}
-          </p>
-        )}
-      </div>
+          </div>
+        </div>
+      </GamePreview>
     </div>
   );
 }

@@ -788,7 +788,7 @@ describe("games in a collection", () => {
       await expect(pgn.$$("tbody tr")).toBeElementsArrayOfSize(2);
       await expect(pgn.$("tbody tr:first-child")).toHaveText(/Eve/);
       await expect(pgn.$("tbody tr:last-child")).toHaveText(/Cora/);
-      await pgn.$("aria/Open game 2").click();
+      await nativeClick(app, pgn.$("aria/Preview game 2"), "double");
       await expectAnnotatedGame(app);
 
       await allCollections(app);
