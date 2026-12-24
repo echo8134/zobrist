@@ -11,6 +11,7 @@ import {
 } from "./board";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
+import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
@@ -50,7 +51,7 @@ const drawnAfterWhitePawn = [
 
 async function onBoard(event: string, square: string) {
   await browser.execute(`
-    const board = document.querySelector("main cg-board");
+    const board = document.querySelector("main[data-game] cg-board");
     const { x, y, width } = board.getBoundingClientRect();
     const square = "${square}";
     board.dispatchEvent(new MouseEvent("${event}", {
@@ -240,7 +241,11 @@ describe("recorded evaluation and move times in a PGN file", () => {
   }
 
   it("follows the selected move through a variation and copies its original comment", async () => {
-    await browser.$("main:not([hidden]) table").$("td=Alex").click();
+    await nativeClick(
+      browser,
+      browser.$("main:not([hidden]) table").$("td=Alex"),
+      "double",
+    );
     await showBoardTile("Comments");
     await expect(board().$("span=IM")).toBeDisplayed();
     await expect(board().$('[aria-label="GER"]')).toHaveText("🇩🇪");
@@ -336,10 +341,18 @@ describe("recorded evaluation and move times in a PGN file", () => {
 
   it("shows a recorded mate and leaves an unreadable clock in the notation", async () => {
     await browser.$("header").$("button=recorded.pgn").click();
-    await browser.$("main:not([hidden]) table").$("td=Mate").click();
+    await nativeClick(
+      browser,
+      browser.$("main:not([hidden]) table").$("td=Mate"),
+      "double",
+    );
     await selectMove("g4", ["Evaluation #-1"]);
     await browser.$("header").$("button=recorded.pgn").click();
-    await browser.$("main:not([hidden]) table").$("td=Plan").click();
+    await nativeClick(
+      browser,
+      browser.$("main:not([hidden]) table").$("td=Plan"),
+      "double",
+    );
     await selectMove("d4", []);
     await expect(notation()).toHaveText(
       expect.stringContaining("Plan. [%clk later]"),
@@ -348,7 +361,11 @@ describe("recorded evaluation and move times in a PGN file", () => {
 
   it("fits a titled player's full name above the move controls on a medium board", async () => {
     await browser.$("header").$("button=recorded.pgn").click();
-    await browser.$("main:not([hidden]) table").$("td=Carlsen, Magnus").click();
+    await nativeClick(
+      browser,
+      browser.$("main:not([hidden]) table").$("td=Carlsen, Magnus"),
+      "double",
+    );
     await selectMove("e5", []);
     await expect(board().$("span=GM")).toBeDisplayed();
     const name = await board().$("span=Carlsen, Magnus");
@@ -502,11 +519,11 @@ describe("setting up a position and exchanging game text", () => {
     await expectBoard(drawnThreePieces);
     await clickSquare("e2");
     await expect(
-      browser.$$("main cg-board square.move-dest"),
+      browser.$$("main[data-game] cg-board square.move-dest"),
     ).toBeElementsArrayOfSize(2);
     const targets = await browser.execute(`
-      const board = document.querySelector("main cg-board").getBoundingClientRect();
-      return [...document.querySelectorAll("main cg-board square.move-dest")]
+      const board = document.querySelector("main[data-game] cg-board").getBoundingClientRect();
+      return [...document.querySelectorAll("main[data-game] cg-board square.move-dest")]
         .map(square => square.getBoundingClientRect()).filter(square => square.width > 0)
         .map(square => "abcdefgh"[Math.round((square.x-board.x) / (board.width/8))]
           + (8 - Math.round((square.y-board.y) / (board.height/8)))).sort();

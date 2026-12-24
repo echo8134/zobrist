@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import { GamePreview } from "../../controls/GamePreview";
 import { MatchingGames } from "./Comparison";
-import { GamePreview } from "./GamePreview";
 
 test("the collection preview keeps the list beside an adjustable board", () => {
   const game = {
