@@ -113,7 +113,6 @@ const refusals: Record<RefusalReason, string> = {
   existsAlready: "This file exists already.",
   cannotCreate: "This file cannot be created.",
   oneFileAtATime: "Drop one PGN file at a time.",
-  droppedFolder: "Choose Open folder… in Files to open a folder.",
   notPgn: "Drop a file with the .pgn extension.",
 };
 

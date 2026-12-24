@@ -159,10 +159,6 @@ describe("dropping files on the window", () => {
       for (const { paths, message } of [
         { paths: [first, second], message: "Drop one PGN file at a time." },
         { paths: [first, notes], message: "Drop one PGN file at a time." },
-        {
-          paths: [archive],
-          message: "Choose Open folder… in Files to open a folder.",
-        },
         { paths: [notes], message: "Drop a file with the .pgn extension." },
       ]) {
         await drop(app, paths, true);
@@ -186,6 +182,17 @@ describe("dropping files on the window", () => {
       await showFiles();
       await expect(status()).not.toExist();
       await expectRecent(app, [league, club]);
+
+      // A folder opens too, even one with the name of a PGN file.
+      await drop(app, [archive]);
+      await expect(
+        selection().$(`button[title="${join(archive, "game.pgn")}"]`),
+      ).toBeDisplayed();
+      await showFiles();
+      await expect(
+        collection().$(`button[title="${archive}"]`),
+      ).toBeDisplayed();
+      await expect(status()).not.toExist();
     });
   }).timeout(90_000);
 
