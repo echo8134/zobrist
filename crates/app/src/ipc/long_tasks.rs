@@ -219,6 +219,7 @@ impl SharedGames {
             write.chess_base = Some(conversion);
         }
         if let DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames(games)) = request {
+            games.check_destination()?;
             let analysis = Arc::new(GameAnalysisTask::new(games));
             tasks.game_analysis = Some(Arc::clone(&analysis));
             write.game_analysis = Some(analysis);

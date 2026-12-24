@@ -222,7 +222,7 @@ export function AnalyseGames({
   openDatabase,
 }: {
   path: string;
-  /** The games to analyse. Without them only a running analysis shows. */
+  /** The games to analyse. While another analysis runs, they wait. Without them only that one shows. */
   numbers: number[] | undefined;
   onClose: () => void;
   created: (path: string) => void;
@@ -230,6 +230,7 @@ export function AnalyseGames({
 }) {
   const label = useId();
   const [analysis, setAnalysis] = useState<GameAnalysis>();
+  const [started, setStarted] = useState<number[]>();
   const [open, setOpen] = useState(false);
   const [engine, setEngine] = useState<string>();
   const [failure, setFailure] = useState("");
@@ -255,8 +256,11 @@ export function AnalyseGames({
     async function look() {
       const latest = await read().catch(() => undefined);
       if (!current) return;
-      if (latest && !latest.end) setAnalysis(latest);
-      else timer = setTimeout(look, 2000);
+      if (latest && !latest.end) {
+        // The window shows why nothing new can start, so a refusal would say it twice.
+        setFailure("");
+        setAnalysis(latest);
+      } else timer = setTimeout(look, 2000);
     }
     void look();
     return () => {
@@ -291,7 +295,8 @@ export function AnalyseGames({
   }, [numbers]);
 
   const evaluating = evaluate && !!engine;
-  const choosing = !!numbers && !analysis;
+  // A refused start returns to the same choices, so they must not load again.
+  const choosing = !!numbers;
   useEffect(() => {
     if (!choosing) return;
     let current = true;
@@ -365,11 +370,13 @@ export function AnalyseGames({
         finished: [],
         end: null,
       });
+      setStarted(numbers);
       setOpen(true);
       const { analysis: ended } = await answer;
       setAnalysis(ended);
       if (ended.end?.type === "Saved") created(ended.destination);
     } catch (cause) {
+      setStarted(undefined);
       setAnalysis(undefined);
       setFailure(errorText(cause));
     }
@@ -385,6 +392,7 @@ export function AnalyseGames({
     }
   }
 
+  const waiting = analysis && numbers !== started ? numbers : undefined;
   const shown = open || !!numbers;
   if (!shown) {
     if (!analysis) return null;
@@ -422,6 +430,15 @@ export function AnalyseGames({
           ? heading(analysis)
           : `Analyse ${count(numbers?.length ?? 0)}`}
       </h2>
+      {running && waiting && (
+        <p>
+          {waiting.length === 1
+            ? "The game you chose has"
+            : `The ${waiting.length} games you chose have`}{" "}
+          not started, because only one analysis runs at a time. Wait here until
+          this one ends, or stop it.
+        </p>
+      )}
       {analysis ? (
         <AnalysisReport analysis={analysis} />
       ) : (
@@ -527,6 +544,15 @@ export function AnalyseGames({
         >
           {running ? "Hide" : analysis ? "Close" : "Cancel"}
         </button>
+        {analysis?.end && waiting && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => setAnalysis(undefined)}
+          >
+            Analyse {count(waiting.length)}…
+          </button>
+        )}
         {analysis?.end?.type === "Saved" && (
           <button
             type="button"
