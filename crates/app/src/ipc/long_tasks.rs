@@ -324,7 +324,7 @@ impl SharedGames {
             tasks.running.first().map(|(kind, _)| kind.close_message())
         };
         if message.is_none() {
-            // Nobody waits for an index, and a later search starts it again.
+            // Nobody waits for an index, and the next session starts it again.
             super::database_collection::stop_position_index();
         }
         Response::PrepareToClose { message }
@@ -336,5 +336,6 @@ impl SharedGames {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .abandoning = false;
+        super::database_collection::resume_position_index();
     }
 }

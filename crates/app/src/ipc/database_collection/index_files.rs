@@ -16,6 +16,7 @@ const LARGE_COLLECTION: u64 = 50_000;
 
 struct Writer {
     running: Weak<PendingWrite>,
+    closing: bool,
     /// Collections and their size when they were tried. A folder that cannot hold an index is
     /// not tried again with every search.
     tried: BTreeSet<(PathBuf, u64)>,
@@ -23,6 +24,7 @@ struct Writer {
 
 static WRITER: Mutex<Writer> = Mutex::new(Writer {
     running: Weak::new(),
+    closing: false,
     tried: BTreeSet::new(),
 });
 
@@ -43,7 +45,8 @@ pub(in crate::ipc) fn request(path: &Path, database: &Database) {
 
 fn start(path: &Path, database: &Database) -> io::Result<Option<JoinHandle<()>>> {
     let mut writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
-    if writer.running.strong_count() > 0
+    if writer.closing
+        || writer.running.strong_count() > 0
         || !writer
             .tried
             .insert((path.to_owned(), database.game_count()))
@@ -66,18 +69,25 @@ fn start(path: &Path, database: &Database) -> io::Result<Option<JoinHandle<()>>>
         .map(Some)
 }
 
-/// Gives up an unfinished index before the app closes.
+/// Gives up an unfinished index and starts no other one while the app closes.
 pub(in crate::ipc) fn stop() {
     let mut writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    writer.closing = true;
     let Some(task) = writer.running.upgrade() else {
         return;
     };
     if task.try_abandon() {
-        // If the app stays open after all, the next search starts the index again.
+        // If the app stays open after all, a later search starts the index again.
         writer.tried.clear();
     }
     drop(writer);
     task.finish_abandoning();
+}
+
+/// Allows new indexes again when the app could not close.
+pub(in crate::ipc) fn resume() {
+    let mut writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    writer.closing = false;
 }
 
 #[cfg(test)]
@@ -113,7 +123,8 @@ mod tests {
         let writing = start(&path, &database)?.expect("nothing else writes an index");
         assert!(start(&folder.path().join("other"), &database)?.is_none());
 
-        let answer = SharedGames::default().prepare_to_close(false);
+        let games = SharedGames::default();
+        let answer = games.prepare_to_close(false);
         assert_eq!(
             json!(answer),
             json!({"type":"PrepareToClose", "message":null})
@@ -126,7 +137,11 @@ mod tests {
             fs::read_dir(folder.path())?.count(),
             1 + usize::from(complete)
         );
+        // A search that ends while the app closes starts nothing.
+        assert!(start(&folder.path().join("other"), &database)?.is_none());
+
         // The app stays open if it cannot save its boards. Later searches then try again.
+        games.resume_writes();
         let again = start(&path, &database)?;
         assert_eq!(again.is_some(), !complete);
         Ok(())
