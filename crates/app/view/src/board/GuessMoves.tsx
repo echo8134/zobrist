@@ -46,13 +46,14 @@ export type Verdict = Found | Refused;
 export function GuessMoves({
   game,
   bottomSide,
+  turnBoard,
   training,
   change,
   close,
 }: {
   game: number;
-  /** The side at the bottom while the player guesses the moves of both. */
   bottomSide: Side;
+  turnBoard: () => void;
   training: GuessTraining;
   change: (training: GuessTraining) => void;
   /** Shows the game again, at this place if there is one. */
@@ -96,11 +97,12 @@ export function GuessMoves({
             Play
             <select
               value={side ?? ""}
-              onChange={({ target: { value } }) =>
-                start({
-                  side: value === "white" || value === "black" ? value : null,
-                })
-              }
+              onChange={({ target: { value } }) => {
+                const next =
+                  value === "white" || value === "black" ? value : null;
+                if (next && next !== bottomSide) turnBoard();
+                start({ side: next });
+              }}
             >
               <option value="white">White</option>
               <option value="black">Black</option>
@@ -121,7 +123,7 @@ export function GuessMoves({
           key={attempt}
           send={send}
           training={training}
-          bottomSide={side ?? bottomSide}
+          bottomSide={bottomSide}
           change={change}
           again={() => start({})}
           close={close}

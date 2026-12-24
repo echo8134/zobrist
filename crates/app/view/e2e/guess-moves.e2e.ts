@@ -129,6 +129,26 @@ describe("guessing the moves of a game", () => {
         await main().$("button=Start from the first move").click();
         await expect(panel().$("p=3 moves left")).toBeDisplayed();
 
+        // The player's side is at the bottom, and the board can still be turned.
+        const bottom = (side: "white" | "black") =>
+          expect(main().$(`.cg-wrap.orientation-${side}`)).toBeDisplayed();
+        const play = async (side: "white" | "black") =>
+          app.execute(
+            `arguments[0].value = arguments[1];
+            arguments[0].dispatchEvent(new Event("change", { bubbles: true }));`,
+            await main().$("select").getElement(),
+            side,
+          );
+        await bottom("white");
+        await chooseBoardTool("View", "Turn the board", app);
+        await bottom("black");
+        await play("black");
+        await expect(panel().$("h2")).toHaveText("Black to move");
+        await bottom("black");
+        await play("white");
+        await expect(panel().$("h2")).toHaveText("White to move");
+        await bottom("white");
+
         // A verdict that comes after the player left does not bring the training back.
         writeFileSync(hold, "");
         await playExercise(app, "white", "d2", "d4");

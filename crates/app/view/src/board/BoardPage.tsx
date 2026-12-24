@@ -513,6 +513,7 @@ export function BoardPage({
           <GuessMoves
             game={tab.game}
             bottomSide={tab.bottomSide}
+            turnBoard={tools.turn.run}
             training={guessing}
             change={(training) =>
               change({
