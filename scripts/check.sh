@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# The quality gate. Usage: scripts/check.sh [--all]. Exit 0 is green, exit 2 is red.
+# The quality gate. Usage: scripts/check.sh [--all | --code | --windows K/N]. Exit 0 is green,
+# exit 2 is red. CI runs the parts of --all on several machines: --code is everything but the
+# window tests, and --windows is share K of N of the window tests.
 # Exit 2 is the code that a Claude Code Stop hook reads as "send the agent back".
 set -u
 
@@ -23,13 +25,25 @@ if [ ! -t 0 ]; then
   esac
 fi
 
+code=1
+windows=1/1
+case "${1:-}" in
+  "" | --all) ;;
+  --code) windows="" ;;
+  --windows) code="" windows=${2:-none} ;;
+  *)
+    echo "check.sh: unknown argument $1" >&2
+    exit 2
+    ;;
+esac
+
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
-# Without --all, exclude only files the gate and its tests do not read. New paths
-# then start a run by default. CI uses --all to check committed changes too.
+# Without an argument, exclude only files the gate and its tests do not read. New paths
+# then start a run by default. CI passes one to check committed changes too.
 # A bracketed letter makes Git match the exact name even if a directory replaces the file.
 paths=(':![L]ICENSE' ':!.github/[d]ependabot.yml' ':!.github/workflows/[p]r-title.yml')
-if [ "${1:-}" != "--all" ]; then
+if [ -z "${1:-}" ]; then
   if git rev-parse --verify --quiet HEAD >/dev/null \
     && git diff --quiet HEAD -- "${paths[@]}" \
     && [ -z "$(git ls-files --others --exclude-standard -- "${paths[@]}")" ]; then
@@ -45,7 +59,7 @@ need() {
   exit 2
 }
 workflow=.github/workflows/ci.yml
-for tool in cargo-nextest cargo-deny; do
+for tool in ${code:+cargo-nextest cargo-deny}; do
   pinned_version=$(sed -nE "/^[[:space:]]*tool:/s/.*[ ,]${tool}@([^,[:space:]]+).*/\1/p" "$workflow")
   if [ -z "$pinned_version" ]; then
     echo "check.sh: Pin $tool as $tool@VERSION on the tool line in $workflow." >&2
@@ -69,16 +83,18 @@ if [ "$active_node_version" != "v$pinned_node_version" ]; then
   exit 2
 fi
 need pnpm "Install with: npm install --global $(jq --raw-output .packageManager "$view/package.json")"
-need docker "Install Docker. The end-to-end test runs its display in a container"
-if ! docker info >/dev/null 2>&1; then
-  echo "check.sh: Docker is not running. Start it. The end-to-end test runs its display in a container" >&2
-  exit 2
-fi
+if [ -n "$windows" ]; then
+  need docker "Install Docker. The end-to-end test runs its display in a container"
+  if ! docker info >/dev/null 2>&1; then
+    echo "check.sh: Docker is not running. Start it. The end-to-end test runs its display in a container" >&2
+    exit 2
+  fi
 
-# The image of the displays comes from the network, so build it beside the steps that need the
-# processor. The end-to-end step builds it again, which finds the finished image or reports why
-# there is none.
-scripts/check-e2e.sh --image >/dev/null 2>&1 &
+  # The image of the displays comes from the network, so build it beside the steps that need the
+  # processor. The end-to-end step builds it again, which finds the finished image or reports why
+  # there is none.
+  scripts/check-e2e.sh --image >/dev/null 2>&1 &
+fi
 
 # Record a failure and keep going, so that one run reports every red step.
 failed=0
@@ -88,26 +104,28 @@ run() {
 }
 
 export CARGO_BUILD_WARNINGS=deny
-run cargo fmt --all --check
+[ -z "$code" ] || run cargo fmt --all --check
 # zobrist-app embeds the built view when it compiles, so the view comes before every cargo
 # step that compiles the workspace.
 run pnpm --dir "$view" install --frozen-lockfile
 run pnpm --dir "$view" run build
-run pnpm --dir "$view" run lint
-run pnpm --dir "$view" run typecheck
-run pnpm --dir "$view" run test
-run cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-run scripts/check-deps.sh
-run scripts/check-docs.sh
-# The test run below rewrites the generated types, so only a check before it can find them stale.
-run scripts/check-generated.sh
-# nextest fails a run that finds no tests unless --no-tests=pass is set.
-run cargo nextest run --workspace --all-features --locked --no-tests=pass
-# nextest does not run doc tests. The same features as the run above let both share one build.
-run cargo test --workspace --doc --all-features --locked
-run cargo --config net.offline=false update --dry-run
-run cargo deny --locked --all-features check
-run scripts/check-e2e.sh
+if [ -n "$code" ]; then
+  run pnpm --dir "$view" run lint
+  run pnpm --dir "$view" run typecheck
+  run pnpm --dir "$view" run test
+  run cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+  run scripts/check-deps.sh
+  run scripts/check-docs.sh
+  # The test run below rewrites the generated types, so only a check before it can find them stale.
+  run scripts/check-generated.sh
+  # nextest fails a run that finds no tests unless --no-tests=pass is set.
+  run cargo nextest run --workspace --all-features --locked --no-tests=pass
+  # nextest does not run doc tests. The same features as the run above let both share one build.
+  run cargo test --workspace --doc --all-features --locked
+  run cargo --config net.offline=false update --dry-run
+  run cargo deny --locked --all-features check
+fi
+[ -z "$windows" ] || run scripts/check-e2e.sh "$windows"
 
 if [ "$failed" -ne 0 ]; then
   echo "check.sh: failed, fix the cause before finishing" >&2

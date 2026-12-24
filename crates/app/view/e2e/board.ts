@@ -64,9 +64,17 @@ export async function clickSquare(
   square: string,
   app: WebdriverIO.Browser = browser,
 ) {
+  // `click()` with an offset takes 100 ms to move the pointer.
   await app
-    .$("main[data-game] cg-board")
-    .click(await fromMiddleOfBoard(square, app));
+    .action("pointer")
+    .move({
+      origin: app.$("main[data-game] cg-board"),
+      ...(await fromMiddleOfBoard(square, app)),
+      duration: 0,
+    })
+    .down()
+    .up()
+    .perform();
 }
 
 export async function play(

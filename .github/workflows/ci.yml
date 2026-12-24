@@ -17,7 +17,17 @@ env:
   NEXTEST_PROFILE: ci
 
 jobs:
-  check:
+  # Each job runs one part of the gate that scripts/check.sh --all runs on one machine.
+  part:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { args: --code, cache: code }
+          - { args: --windows 1/3, cache: windows }
+          - { args: --windows 2/3, cache: windows }
+          - { args: --windows 3/3, cache: windows }
+    name: part (${{ matrix.args }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -26,6 +36,8 @@ jobs:
         with:
           # A cancelled build can publish the old dependencies under the new lockfile key.
           cache-on-failure: false
+          # The parts compile different crates.
+          cache-key: ${{ matrix.cache }}
       - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-nextest@0.9.152,cargo-deny@0.22.3
@@ -42,7 +54,19 @@ jobs:
           apt_options=(-o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1)
           sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends libwebkit2gtk-4.1-dev libdbus-1-dev
-      - run: scripts/check.sh --all
+      - run: scripts/check.sh ${{ matrix.args }}
+
+  # The rules of main require this job by its name. Without always() it would be skipped after a
+  # red part, and GitHub counts a skipped job as passed.
+  check:
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.part.result }}
 
   cross-check:
     strategy:

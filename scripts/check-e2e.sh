@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the end-to-end tests: the real app on virtual displays that live in containers.
-# Usage: scripts/check-e2e.sh, after the view is installed and built. Exit 0 when every spec
-# file passes. With --image, it only builds the image of the displays.
+# Usage: scripts/check-e2e.sh [K/N], after the view is installed and built. Exit 0 when every
+# spec file passes. K/N runs share K of the N shares into which CI splits the files. With --image,
+# it only builds the image of the displays.
 set -u -o pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
@@ -11,6 +12,12 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
   docker build --quiet --tag "$image" - <scripts/display.Dockerfile >/dev/null || exit 1
 fi
 [ "${1:-}" = "--image" ] && exit 0
+if ! [[ "${1:-1/1}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+  echo "check-e2e: $1 is not a share like 1/3" >&2
+  exit 1
+fi
+machine=$((BASH_REMATCH[1] - 1))
+machines=${BASH_REMATCH[2]}
 
 cargo build -p zobrist-app -p zobrist-cli --features webdriver --locked || exit 1
 
@@ -30,7 +37,10 @@ if grep --null-data --perl-regexp --files-with-matches \
 fi
 # With the full desktop suite in #265, two displays hit the gate timeout.
 runners=3
-[ "${#specs[@]}" -lt "$runners" ] && runners=${#specs[@]}
+if [ "${#specs[@]}" -lt $((runners * machines)) ]; then
+  echo "check-e2e: fewer specs than displays in all shares" >&2
+  exit 1
+fi
 
 # The slowest runner decides how long the suite takes. WebdriverIO's --shard splits the files by
 # name, and the long ones start with the same letters. So the longest file goes first, and each
@@ -42,7 +52,7 @@ while read -r duration name; do
 done <"$view/e2e/seconds.txt"
 loads=()
 shares=()
-for ((runner = 0; runner < runners; runner++)); do
+for ((runner = 0; runner < runners * machines; runner++)); do
   loads[runner]=0
 done
 while read -r duration name; do
@@ -58,6 +68,8 @@ done < <(
     echo "${seconds[$name]:-20} $name"
   done | sort --key=1,1nr --key=2
 )
+# Every machine works out all shares and runs its own.
+shares=("${shares[@]:machine * runners:runners}")
 
 containers=()
 ports=()
