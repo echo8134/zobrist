@@ -80,7 +80,7 @@ describe("the board menus", () => {
     it(description, () =>
       inApp(async (app) => {
         await app.$("header").$("aria/New board").click();
-        await expect(app.$("main cg-board")).toBeDisplayed();
+        await expect(app.$("main[data-game] cg-board")).toBeDisplayed();
         await check(app);
       }),
     );
@@ -129,7 +129,9 @@ describe("the board menus", () => {
       const current = 'section[aria-label="Notation"] ol [aria-current]';
       await expect(left.$(current)).toHaveText("e4");
       await expect(right.$(current)).toHaveText("d4");
-      await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(2);
+      await expect(app.$$("main[data-game] cg-board")).toBeElementsArrayOfSize(
+        2,
+      );
       await expect(app.$('main section[aria-label="Database"]')).not.toExist();
       await expect(app.$('main section[aria-label="Engine"]')).not.toExist();
 
@@ -154,13 +156,17 @@ describe("the board menus", () => {
       await expect(right).toHaveAttribute("data-focused", "true");
       await left.$("button=Layout").click();
       await left.$('[role="menu"]').$("aria/Single view").click();
-      await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(1);
+      await expect(app.$$("main[data-game] cg-board")).toBeElementsArrayOfSize(
+        1,
+      );
       await expect(app.$(current)).toHaveText("e4");
       await pairBoards(app);
       await expect(left).toHaveAttribute("data-focused", "true");
       await right.$("button=Layout").click();
       await right.$('[role="menu"]').$("aria/Single view").click();
-      await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(1);
+      await expect(app.$$("main[data-game] cg-board")).toBeElementsArrayOfSize(
+        1,
+      );
       await expect(app.$(current)).toHaveText("d4");
       await app
         .$('header [role=tab][data-board-tab][aria-selected="false"]')
@@ -537,7 +543,7 @@ describe("the board menus", () => {
       await game.click();
       await expect(menu(app)).not.toExist();
       await game.click();
-      await app.$("main cg-board").click();
+      await app.$("main[data-game] cg-board").click();
       await expect(menu(app)).not.toExist();
     },
   );

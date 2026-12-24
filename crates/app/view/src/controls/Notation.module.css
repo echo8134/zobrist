@@ -226,11 +226,6 @@
   margin-top: 0;
 }
 
-.notation > li:first-child > .comment[data-paragraph]:has(+ .step) {
-  padding-bottom: var(--analysis-label-gap);
-  border-bottom: var(--analysis-hairline) solid var(--analysis-line);
-}
-
 .comment[data-editable]:hover {
   background-color: var(--analysis-tint);
   border-radius: var(--move-corner-radius);

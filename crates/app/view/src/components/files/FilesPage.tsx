@@ -7,6 +7,7 @@ import {
   Folder,
   FolderOpen,
   History,
+  PanelRight,
   RefreshCw,
   Search,
 } from "lucide-react";
@@ -38,11 +39,13 @@ import { ask, errorText } from "../../ipc";
 import { EarlierStates, FileConfirmation } from "./EarlierStates";
 import view from "./FilesPage.module.css";
 import {
+  ChosenGameActions,
   firstView,
   GameFilters,
   GameList,
   GamePages,
   gamesInView,
+  useChosenGames,
 } from "./GameList";
 import { fileWasOpened } from "./RecentFiles";
 
@@ -666,6 +669,13 @@ export function PgnDocument({
     null,
   );
   const [message, setMessage] = useState<string>();
+  const [previewHidden, hidePreview] = useState(false);
+  const [done, setDone] = useState("");
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => setDone(""), 1800);
+    return () => window.clearTimeout(timer);
+  }, [done]);
   useLayoutEffect(() => {
     if (!tab) return;
     documents.set(path, tab);
@@ -686,9 +696,21 @@ export function PgnDocument({
     () => gamesInView(rows ?? [], { search: words, result, sort, descending }),
     [rows, words, result, sort, descending],
   );
-  if (!tab || !selected) return null;
-  const folder = selected.kind === "Folder" ? selected.children : undefined;
   const version = file?.version;
+  const chosen = useChosenGames({
+    path,
+    version,
+    matches,
+    query: gameView,
+    report: ({ done = "", failure }) => {
+      setDone(done);
+      setMessage(failure);
+    },
+    created: (path) => app.tell("databaseWritten", { path }),
+  });
+  if (!tab || !selected) return null;
+  const countSelected = chosen.selection?.numbers.size ?? 0;
+  const folder = selected.kind === "Folder" ? selected.children : undefined;
   const historyFile =
     file ??
     (tab.entry.kind === "File" && selected.kind === "Unreadable"
@@ -766,6 +788,7 @@ export function PgnDocument({
               onChange={setGameView}
               onOpen={(number) => void open(number)}
             />
+            <ChosenGameActions chosen={chosen} />
             <span className={divider} />
           </>
         )}
@@ -816,11 +839,26 @@ export function PgnDocument({
           </button>
         )}
         {file && (
-          <GamePages
-            matches={matches}
-            query={gameView}
-            onChange={setGameView}
-          />
+          <>
+            <span role="status">
+              {done || (countSelected > 0 && `${countSelected} selected`)}
+            </span>
+            <GamePages
+              matches={matches}
+              query={gameView}
+              onChange={setGameView}
+            />
+            <button
+              type="button"
+              className={trigger}
+              aria-label="Show preview"
+              title={previewHidden ? "Show preview" : "Hide preview"}
+              aria-pressed={!previewHidden}
+              onClick={() => hidePreview(!previewHidden)}
+            >
+              <PanelRight aria-hidden="true" />
+            </button>
+          </>
         )}
       </div>
       <p className={`${pathText} ${fullPath}`}>{path}</p>
@@ -884,6 +922,11 @@ export function PgnDocument({
             </p>
           )}
           <GameList
+            path={path}
+            version={version}
+            previewHidden={previewHidden}
+            hidePreview={hidePreview}
+            chosen={chosen}
             selectBeforeOpen={selectBeforeOpen}
             empty={file.rows.length === 0}
             matches={matches}

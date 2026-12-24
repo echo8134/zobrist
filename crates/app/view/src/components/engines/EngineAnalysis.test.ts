@@ -740,12 +740,15 @@ test("duplicate and refused variations give feedback without redrawing the game"
   expect(draw).toHaveBeenCalledExactlyOnceWith({ revision: 10 }, row);
 });
 
-test("the header shows only measured depth and speed", () => {
-  expect(searchMeasurements(30, 7_555_000)).toBe("depth 30 · 7,555 kN/s");
-  expect(searchMeasurements(null, 7_555_000)).toBe("7,555 kN/s");
-  expect(searchMeasurements(8, null)).toBe("depth 8");
-  expect(searchMeasurements(null, null)).toBe("");
-  expect(searchMeasurements(null, 345)).toBe("345 N/s");
+test("the header shows only measured depth and speed, and the threads", () => {
+  expect(searchMeasurements(30, 7_555_000, 6)).toBe(
+    "depth 30 · 7,555 kN/s · 6 threads",
+  );
+  expect(searchMeasurements(8, null, 1)).toBe("depth 8 · 1 thread");
+  expect(searchMeasurements(null, 7_555_000, null)).toBe("7,555 kN/s");
+  expect(searchMeasurements(8, null, null)).toBe("depth 8");
+  expect(searchMeasurements(null, null, null)).toBe("");
+  expect(searchMeasurements(null, 345, null)).toBe("345 N/s");
 });
 
 test("a poll from the first visit cannot put its lines on the board after the player returns", async () => {
@@ -778,6 +781,8 @@ test("a poll from the first visit cannot put its lines on the board after the pl
             name: "Engine A",
             depth: 30,
             nodes_per_second: 7_555_000,
+            threads: null,
+            hash: null,
             line_count: 2,
             maximum_lines: 5,
             lines: [
@@ -813,6 +818,8 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       name: "Engine A",
       depth: null,
       nodes_per_second: null,
+      threads: null,
+      hash: null,
       line_count: 2,
       maximum_lines: 5,
       lines: [],
@@ -826,6 +833,8 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       name: "Engine A",
       depth: null,
       nodes_per_second: null,
+      threads: null,
+      hash: null,
       line_count: 2,
       maximum_lines: 5,
       lines: [],
@@ -964,7 +973,7 @@ test("opening Lichess Engine explicitly starts analysis without a local default 
   }
 });
 
-test("opening ChessDB shows its one line count and sends the position only to ChessDB", async () => {
+test("opening ChessDB offers more lines and sends the position only to ChessDB", async () => {
   vi.useFakeTimers();
   ask.mockResolvedValue({ answer: { type: "Missing" } });
   const effects: EffectCallback[] = [];
@@ -997,9 +1006,9 @@ test("opening ChessDB shows its one line count and sends the position only to Ch
     expect(markup).toContain("ChessDB</h2>");
     expect(markup).toContain('aria-label="Stop engine"');
     expect(markup).toContain("Looking up saved analysis…");
-    expect(markup).toContain('<output aria-label="Engine lines">1</output>');
-    expect(markup).toMatch(/aria-label="More lines"[^>]* disabled=""/);
-    expect(markup).toMatch(/aria-label="Fewer lines"[^>]* disabled=""/);
+    expect(markup).toContain('<output aria-label="Engine lines">2</output>');
+    expect(markup).not.toMatch(/aria-label="More lines"[^>]* disabled=""/);
+    expect(markup).not.toMatch(/aria-label="Fewer lines"[^>]* disabled=""/);
     expect(markup).not.toContain("Lichess");
     expect(markup).not.toContain("local-uci");
     expect(publish).toHaveBeenCalledExactlyOnceWith(

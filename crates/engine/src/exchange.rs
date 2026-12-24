@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use super::{Line, LineCount, Options, Position, Score, Snapshot, identification};
+use super::{Line, LineCount, Options, Position, Score, Share, Snapshot, identification};
 
 pub(super) struct Search {
     revision: usize,
@@ -18,6 +18,8 @@ pub(super) struct Analysis {
     pub(super) name: String,
     pub(super) desired: Option<Search>,
     pub(super) maximum_lines: LineCount,
+    pub(super) threads: Option<i32>,
+    pub(super) hash: Option<i32>,
     pub(super) report: Result<Report, String>,
     /// How long each search may take. Without a limit it goes on until the next one.
     pub(super) thinking_time: Option<Duration>,
@@ -58,6 +60,8 @@ impl Analysis {
                 line_count,
             }),
             maximum_lines: LineCount(u8::MAX),
+            threads: None,
+            hash: None,
             report: Ok(Report::default()),
             thinking_time: None,
         }
@@ -97,6 +101,8 @@ impl Analysis {
             name: self.name.clone(),
             depth: report.depth,
             nodes_per_second: report.nodes_per_second,
+            threads: self.threads,
+            hash: self.hash,
             line_count,
             maximum_lines: self.maximum_lines.min(LineCount::MOST_SHOWN),
             finished: report.finished,
@@ -185,11 +191,13 @@ pub(super) struct Exchange {
     chess960: bool,
     options: Options,
     values: BTreeMap<String, String>,
+    share: Option<Share>,
 }
 
 impl Exchange {
-    /// The exchange after `uci` was sent. The values override the program's own settings.
-    pub(super) fn new(values: BTreeMap<String, String>) -> Self {
+    /// The exchange after `uci` was sent. The values override the program's own settings, and the
+    /// share stands in for threads and memory without one.
+    pub(super) fn new(values: BTreeMap<String, String>, share: Option<Share>) -> Self {
         Self {
             phase: Phase::Identify,
             maximum_lines: LineCount(1),
@@ -198,6 +206,7 @@ impl Exchange {
             chess960: false,
             options: Options::default(),
             values,
+            share,
         }
     }
 
@@ -272,7 +281,11 @@ impl Exchange {
                 (self.maximum_lines, self.supports_chess960) = self.options.board_controls();
                 analysis.maximum_lines = self.maximum_lines;
                 self.phase = Phase::Configure;
-                return self.options.commands(&self.values);
+                let values = std::mem::take(&mut self.values);
+                let values = self.options.with_share(values, self.share);
+                analysis.threads = self.options.number("threads", &values);
+                analysis.hash = self.options.number("hash", &values);
+                return self.options.commands(&values);
             }
             (Phase::Identify, _) => self.options.observe(line),
             (Phase::Ready, Some("readyok")) | (Phase::Stop, Some("bestmove")) => {
@@ -317,7 +330,7 @@ impl Conversation {
     ) -> (Self, Vec<String>) {
         let conversation = Self {
             analysis: Analysis::new(Path::new(name), revision, position, line_count),
-            exchange: Exchange::new(BTreeMap::new()),
+            exchange: Exchange::new(BTreeMap::new(), None),
         };
         (conversation, vec!["uci".to_owned()])
     }

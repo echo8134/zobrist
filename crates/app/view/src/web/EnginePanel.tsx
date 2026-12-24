@@ -34,7 +34,11 @@ export function EnginePanel({ pgn, place }: EnginePlace) {
   const measurements =
     picture &&
     !ending &&
-    searchMeasurements(picture.depth ?? null, picture.nodesPerSecond ?? null);
+    searchMeasurements(
+      picture.depth ?? null,
+      picture.nodesPerSecond ?? null,
+      null,
+    );
   const lineCount = picture?.lineCount ?? askedLines;
   const maximumLines = picture?.maximumLines ?? 5;
   return (

@@ -11,6 +11,7 @@ import { expect } from "@wdio/globals";
 import { chooseBoardTool } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
+import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { tile } from "./tiles";
 
@@ -54,7 +55,11 @@ describe("the evaluation graph", () => {
           app.saveScreenshot(join(screenshots, `evaluation-graph-${name}.png`));
 
         await pick("File", file, app);
-        await app.$("main:not([hidden]) table tbody tr").click();
+        await nativeClick(
+          app,
+          app.$("main:not([hidden]) table tbody tr"),
+          "double",
+        );
         await chooseBoardTool("Game", "Analyse this game…", app);
         await expect(graph()).toBeDisplayed();
         await move("1. e4 +0.30").click();

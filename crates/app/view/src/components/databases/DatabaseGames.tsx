@@ -1,5 +1,4 @@
 import {
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns3,
@@ -17,8 +16,11 @@ import {
 } from "react";
 import files from "../../controls/CollectionPage.module.css";
 import styles from "../../controls/DocumentPage.module.css";
+import { GameActions, runGameAction } from "../../controls/GameActions";
+import { GamePreview } from "../../controls/GamePreview";
 import {
   basicColumns,
+  copyRows,
   type GameAction,
   type GameColumn,
   GameRows,
@@ -30,7 +32,7 @@ import { Menu, type MenuGroup, type MenuPoint } from "../../controls/Menu";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameColumn } from "../../generated/DatabaseGameColumn";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
-import { ask, errorText } from "../../ipc";
+import { errorText } from "../../ipc";
 import { AnalyseGames } from "./AnalyseGames";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
 import {
@@ -39,7 +41,6 @@ import {
   FilterGames,
   noFilters,
 } from "./FilterGames";
-import { GamePreview } from "./GamePreview";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
 import { isRepertoireFor } from "./Library";
 import { PrintGames } from "./PrintGames";
@@ -136,8 +137,6 @@ export function DatabaseGames({
     // Nothing behind the window takes the focus before it is gone.
     return () => opener?.focus();
   }, [filtering]);
-  const [actionMenu, setActionMenu] = useState<MenuPoint>();
-  const actionButton = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useState(basicColumns);
   const visible = columns.filter(({ key }) => shown.includes(key));
   const [columnMenu, setColumnMenu] = useState<MenuPoint>();
@@ -203,28 +202,6 @@ export function DatabaseGames({
         })),
       };
     });
-  async function copyPgn(numbers: number[]) {
-    const contents = ask({
-      type: "UseDatabaseGames",
-      path,
-      numbers,
-      action: { type: "Copy" },
-    }).then(({ text }) => {
-      if (text === null) throw new Error("There is no PGN to copy.");
-      return new Blob([text], { type: "text/plain" });
-    });
-    // Start the write during the click, even when the PGN is still pending.
-    async function write() {
-      await navigator.clipboard.write([
-        new ClipboardItem({ "text/plain": contents }),
-      ]);
-    }
-    // A denied write may never read the contents. Observe both failures.
-    const [data, clipboard] = await Promise.allSettled([contents, write()]);
-    if (data.status === "rejected") throw data.reason;
-    if (clipboard.status === "rejected")
-      throw new Error("Could not copy PGN to the clipboard.");
-  }
   async function act(number: number, action: GameAction) {
     if (!page || updating) return;
     const numbers = gamesFor(page.rows, selection, number).map(
@@ -234,48 +211,26 @@ export function DatabaseGames({
       setAnalysing(numbers);
       return;
     }
-    const games = numbers.length === 1 ? "1 game" : `${numbers.length} games`;
     setFailure("");
     if (action === "Print") {
       setPrinted(numbers);
       return;
     }
     try {
-      if (action === "Copy") {
-        await copyPgn(numbers);
-        setDone(`Copied ${games}`);
-        return;
-      }
-      const { path: destination } =
-        action === "Export"
-          ? await ask({ type: "PickPgnPath", choice: "New", folder: null })
-          : await ask({ type: "PickNewDatabasePath" });
-      if (!destination) return;
-      await ask({
-        type: "UseDatabaseGames",
-        path,
-        numbers,
-        action: { type: action, destination },
-      });
-      if (action === "Train") {
-        created(destination);
-        setDone(`Created a training collection with ${games}`);
-      } else setDone(`Exported ${games}`);
+      setDone((await runGameAction({ path, numbers }, action, created)) ?? "");
     } catch (error) {
       setFailure(errorText(error));
     }
   }
   async function copy(number: number) {
     if (!page || updating) return;
-    const rows = gamesFor(page.rows, selection, number);
-    const text = rows
-      .map((row) =>
-        [row.number, ...visible.map(({ key }) => row[key] ?? "–")].join("\t"),
-      )
-      .join("\n");
     try {
-      await navigator.clipboard.writeText(text);
-      setDone(rows.length === 1 ? "Copied row" : `Copied ${rows.length} rows`);
+      setDone(
+        await copyRows(
+          gamesFor(page.rows, selection, number),
+          visible.map(({ key }) => key),
+        ),
+      );
     } catch (error) {
       setFailure(errorText(error));
     }
@@ -410,31 +365,11 @@ export function DatabaseGames({
             }
           />
         ) : (
-          <button
-            type="button"
-            ref={actionButton}
-            className={trigger}
-            aria-haspopup="menu"
-            aria-expanded={!!actionMenu}
-            disabled={updating || !selection?.current}
-            title="Actions for the selected games"
-            onClick={(event) => setActionMenu(below(event.currentTarget))}
-          >
-            Actions
-            <ChevronDown aria-hidden="true" />
-          </button>
-        )}
-        {actionMenu && (
-          <Menu
-            name="Actions"
-            placement={{ point: actionMenu }}
+          <GameActions
             entries={
               selection?.current ? selectedEntries(selection.current) : []
             }
-            onClose={(reason) => {
-              setActionMenu(undefined);
-              if (reason === "dismiss") actionButton.current?.focus();
-            }}
+            disabled={updating || !selection?.current}
           />
         )}
         <span role="status">

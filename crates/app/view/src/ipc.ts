@@ -90,6 +90,7 @@ export function ask<Asked extends Request>(
     request.type === "ListBroadcastRounds" ||
     request.type === "LoadBroadcastRound" ||
     request.type === "PreviewDatabaseGame" ||
+    request.type === "PreviewPgnGame" ||
     request.type === "ReadDatabaseGames" ||
     request.type === "ListExercisePlayers" ||
     request.type === "ListExercises" ||

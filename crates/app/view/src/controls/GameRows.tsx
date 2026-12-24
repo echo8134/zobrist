@@ -70,6 +70,21 @@ export function gamesFor(
   return rows.filter((row) => numbers.has(row.number));
 }
 
+/** Copies the rows as a table, for a spreadsheet. */
+export async function copyRows(
+  rows: GameRow[],
+  columns: readonly GameColumn[],
+) {
+  await navigator.clipboard.writeText(
+    rows
+      .map((row) =>
+        [row.number, ...columns.map((column) => row[column] ?? "–")].join("\t"),
+      )
+      .join("\n"),
+  );
+  return rows.length === 1 ? "Copied row" : `Copied ${rows.length} rows`;
+}
+
 const gameActions = [
   ["Copy", "Copy game", "Copy selected games"],
   ["Export", "Export game…", "Export selected games…"],
@@ -82,20 +97,25 @@ export type GameAction = (typeof gameActions)[number][0];
 /** What a menu offers for the selected games, or for a single game outside the selection. */
 export function gameEntries({
   selected,
+  actions = gameActions.map(([action]) => action),
   act,
   copy,
 }: {
   selected: boolean;
+  /** Without it, everything a collection can do with its games. */
+  actions?: readonly GameAction[] | undefined;
   act?: (action: GameAction) => void;
   copy?: () => void;
 }): MenuAction[] {
   return [
     ...(act
-      ? gameActions.map(([action, one, several]) => ({
-          name: selected ? several : one,
-          disabled: false,
-          run: () => act(action),
-        }))
+      ? gameActions
+          .filter(([action]) => actions.includes(action))
+          .map(([action, one, several]) => ({
+            name: selected ? several : one,
+            disabled: false,
+            run: () => act(action),
+          }))
       : []),
     ...(copy
       ? [
@@ -134,7 +154,8 @@ type Props = {
         selection: GameSelection | undefined;
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
-        act: (number: number, action: GameAction) => void;
+        act?: (number: number, action: GameAction) => void;
+        actions?: readonly GameAction[];
         /** More entries for the menu of a game. */
         group?: ((number: number) => MenuGroup) | undefined;
         showPreview?: () => void;
@@ -156,6 +177,7 @@ export function GameLine({
         select: (event: Modifiers) => void;
         copy?: () => void;
         act?: (action: GameAction) => void;
+        actions?: readonly GameAction[] | undefined;
         group?: MenuGroup | undefined;
         preview?: () => void;
       }
@@ -293,7 +315,10 @@ export function GameRows({
                       selectGames(rows, selection, row.number, event),
                     ),
                   copy: () => browse.copy(row.number),
-                  act: (action) => browse.act(row.number, action),
+                  ...(browse.act && {
+                    act: (action) => browse.act?.(row.number, action),
+                  }),
+                  actions: browse.actions,
                   group: browse.group?.(row.number),
                   preview: () => {
                     browse.select(selectGames(rows, selection, row.number, {}));

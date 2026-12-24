@@ -371,8 +371,10 @@ describe("the faces in their tiles", function () {
     const size = await tools.getSize();
     expect(point.x + size.width).toBeLessThanOrEqual(1280);
     expect(point.y + size.height).toBeLessThanOrEqual(800);
-    await expect(tools.$("button:last-child")).toHaveText("Close tile");
-    await expect(tools.$("hr + button:last-child")).toBeEnabled();
+    await expect(tools.$("button:last-child")).toHaveAttribute(
+      "aria-label",
+      "Comment after",
+    );
     await tools.$("aria/Position symbol").click();
     await expect(
       app.$('[role="menu"][aria-label="Position symbol"]'),

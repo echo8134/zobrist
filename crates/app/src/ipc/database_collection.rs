@@ -100,10 +100,21 @@ pub enum DatabaseRequest {
         #[ts(type = "number")]
         number: NonZeroU64,
     },
-    /// Copy, export or train from the games selected in one collection.
-    UseDatabaseGames {
-        /// Collection containing the games. It stays unchanged.
+    /// Preview a game of a PGN file without opening it.
+    PreviewPgnGame {
+        /// The path of the file.
         path: PathBuf,
+        /// The number of the game in the file, counting from 1.
+        #[ts(type = "number")]
+        number: NonZeroU64,
+    },
+    /// Copy, export or train from the games selected in one collection or PGN file.
+    UseDatabaseGames {
+        /// Collection or PGN file containing the games. It stays unchanged.
+        path: PathBuf,
+        /// Present for a PGN file: the version its list was read from.
+        #[ts(optional)]
+        pgn_version: Option<String>,
         /// Distinct original game numbers, in the order the player sees them.
         #[ts(type = "Array<number>")]
         numbers: Vec<NonZeroU64>,
@@ -233,11 +244,19 @@ impl DatabaseRequest {
             Self::SaveCollectionCard { path, card } => library::save(directory, path, card),
             Self::EditCollectionTags { edit } => library::edit_tags(directory, edit),
             Self::PreviewDatabaseGame { path, number } => library::preview(&path, number),
+            Self::PreviewPgnGame { path, number } => library::preview_pgn(&path, number),
             Self::UseDatabaseGames {
                 path,
+                pgn_version,
                 numbers,
                 action,
-            } => selection::answer(directory, &path, &numbers, action, write),
+            } => {
+                let games = match pgn_version {
+                    Some(version) => selection::listed(&path, &version, &numbers),
+                    None => selection::selected(&path, &numbers),
+                }?;
+                selection::answer(directory, &games, action, write)
+            }
             Self::ReadDatabaseGames { path, numbers } => selection::read(&path, &numbers),
             Self::AnalyseDatabaseGames(games) => games.answer(directory, write),
             Self::SaveAnalysedGames { destination } => {

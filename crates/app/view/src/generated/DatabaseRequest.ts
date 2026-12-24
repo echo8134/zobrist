@@ -35,11 +35,23 @@ path: string,
 /**
  * Original game number.
  */
-number: number, } | { "type": "UseDatabaseGames", 
+number: number, } | { "type": "PreviewPgnGame", 
 /**
- * Collection containing the games. It stays unchanged.
+ * The path of the file.
  */
 path: string, 
+/**
+ * The number of the game in the file, counting from 1.
+ */
+number: number, } | { "type": "UseDatabaseGames", 
+/**
+ * Collection or PGN file containing the games. It stays unchanged.
+ */
+path: string, 
+/**
+ * Present for a PGN file: the version its list was read from.
+ */
+pgn_version?: string, 
 /**
  * Distinct original game numbers, in the order the player sees them.
  */

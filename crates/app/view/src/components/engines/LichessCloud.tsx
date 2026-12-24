@@ -17,9 +17,9 @@ export const cloudEngines = {
   ChessDB: {
     name: "ChessDB",
     service: "ChessDB",
-    lines: 1,
+    lines: 5,
     about: [
-      "ChessDB (chessdb.cn) has saved evaluations for many standard chess positions and returns one line for each. Use a local engine to analyse any position or work offline.",
+      "ChessDB (chessdb.cn) has saved evaluations for many standard chess positions. The best line comes with its continuation, the next best moves with their evaluation only. Use a local engine to analyse any position or work offline.",
       "Choosing this default sends nothing. ChessDB automatically sends each position (FEN) on the board to chessdb.cn while it runs. Zobrist only reads stored results. It never asks ChessDB to analyse or learn a position.",
     ],
   },

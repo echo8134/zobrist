@@ -27,7 +27,10 @@ use zobrist_engine::{
     Engine, Line, LineCount, Position as EnginePosition, Snapshot, Step, ending, play_line,
 };
 
-use super::{GamePicture, MoveSquares, Response, SharedGames, engines::program_to_start};
+use super::{
+    GamePicture, MoveSquares, Response, SharedGames,
+    engines::{program_to_start, this_computer},
+};
 
 /// A request about a board's engine, answered through the desktop command.
 #[derive(Deserialize, TS)]
@@ -134,6 +137,10 @@ enum AnalysisState {
         depth: Option<u32>,
         #[ts(type = "number | null")]
         nodes_per_second: Option<u64>,
+        /// Search threads the engine runs with, if it has such a setting.
+        threads: Option<i32>,
+        /// Megabytes of its hash table, if it has such a setting.
+        hash: Option<i32>,
         line_count: u8,
         maximum_lines: u8,
         lines: Vec<AnalysisLine>,
@@ -151,6 +158,8 @@ impl AnalysisState {
             name: snapshot.name,
             depth: snapshot.depth,
             nodes_per_second: snapshot.nodes_per_second,
+            threads: snapshot.threads,
+            hash: snapshot.hash,
             line_count: snapshot.line_count.into(),
             maximum_lines: snapshot.maximum_lines.into(),
             lines: snapshot
@@ -354,6 +363,7 @@ impl AnalysisRequest {
                                     command.clone(),
                                     line_count,
                                     values,
+                                    Some(this_computer().share),
                                 )
                             })
                             .map_err(|error| error.to_string()),
@@ -756,8 +766,8 @@ mod tests {
         assert_eq!(
             initial[0]["settings"][0],
             json!({
-                "name":"Threads", "kind":"spin", "initial":"1", "value":"1",
-                "min":1, "max":8, "managed":null, "choices":[]
+                "name":"Threads", "kind":"spin", "initial":"2", "value":"2",
+                "min":1, "max":8, "comfortable":4, "managed":null, "choices":[]
             })
         );
         assert!(initial[0]["settings"][1]["managed"].is_string());
@@ -790,6 +800,8 @@ mod tests {
         .apply(&work)?;
         assert_eq!(program_to_start(&work, None)?.1["Threads"], "4");
         save(&second, json!({"Threads":"1"}))?;
+        assert_eq!(program_to_start(&work, None)?.1["Threads"], "1");
+        save(&second, json!({"Threads":"2"}))?;
         assert_eq!(fs::read(&catalog)?, b"{}");
         fs::remove_file(&second)?;
         assert!(save(&second, json!({"Threads":"5"})).is_err());

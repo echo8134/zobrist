@@ -684,7 +684,7 @@ describe("the data of a game", () => {
 
   it("saves a move and edited game data in place for a game opened from PGN files", async () => {
     const first = browser.$("main:not([hidden]) table tbody tr:first-child");
-    await first.click();
+    await nativeClick(browser, first, "double");
     const selected = () =>
       browser.$('header [role="tab"][data-board-tab][aria-selected="true"]');
     await expectText(() => selected(), "Alpha - Beta");

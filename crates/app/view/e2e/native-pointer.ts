@@ -54,6 +54,8 @@ const pointOnScreen = `
   return "";
 `;
 
+let lastDoubleClick = 0;
+
 /**
  * Clicks a point of the target with the real pointer. The driver's click only dispatches a `click`
  * event and then focuses the target: it sends no press and no `dblclick`, `auxclick` or `contextmenu`.
@@ -73,7 +75,13 @@ export async function nativeClick(
     },
     { timeoutMsg: `The pointer cannot reach ${String(element.selector)}` },
   );
+  // WebKit counts quick presses in one place together, so a double-click right after another
+  // would be its third and fourth click and send no `dblclick`.
+  if (kind === "double") {
+    await app.pause(Math.max(0, lastDoubleClick + 1000 - Date.now()));
+  }
   nativePointer("move", ...place.split(" "), "click", ...clicks[kind]);
+  if (kind === "double") lastDoubleClick = Date.now();
 }
 
 /**
