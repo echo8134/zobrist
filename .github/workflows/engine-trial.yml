@@ -1,0 +1,52 @@
+# Temporary: runs Leela once on macOS. Removed before review.
+name: engine trial
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Search with Leela
+        shell: bash
+        run: |
+          mkdir trial && cd trial
+          base=https://github.com/LeelaChessZero/lc0/releases/download/v0.32.0
+          curl -fsSLO "$base/lc0-v0.32.0-macos_12.6.1"
+          curl -fsSLO "$base/lc0-v0.32.0-windows-cpu-dnnl.zip"
+          unzip -q lc0-v0.32.0-windows-cpu-dnnl.zip 791556.pb.gz
+          chmod +x lc0-v0.32.0-macos_12.6.1
+          search() {
+            { printf 'uci\nsetoption name WeightsFile value %s\n%sisready\nposition startpos moves e2e4\ngo nodes 200\n' "$PWD/791556.pb.gz" "$1"; sleep 60; echo quit; } | ./lc0-v0.32.0-macos_12.6.1 > out.txt 2> err.txt || echo "exit $?"
+            grep -E '^id name|^option name Backend |^bestmove' out.txt || true
+            tail -3 out.txt; tail -25 err.txt
+          }
+          echo "== default backend"; search ""
+          grep -q '^bestmove' out.txt && ok=1 || ok=0
+          echo "== CPU backend"; search $'setoption name Backend value blas\n'
+          test "$ok" = 1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        if: always()
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: always()
+        with:
+          package_json_file: crates/app/view/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: always()
+        with:
+          node-version-file: crates/app/view/package.json
+      - if: always()
+        run: pnpm --dir crates/app/view install --frozen-lockfile
+      - if: always()
+        run: pnpm --dir crates/app/view build
+      - name: Catalog tests and the install of every offered engine
+        if: always()
+        run: cargo test -p zobrist-app --locked engine_catalog -- --include-ignored --nocapture --test-threads=1
