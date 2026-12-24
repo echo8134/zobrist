@@ -1,0 +1,283 @@
+//! The UCI exchange with one program, without its process, its threads or a clock.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use super::{Line, LineCount, Options, Position, Score, Snapshot, identification};
+
+pub(super) struct Search {
+    revision: usize,
+    position: Position,
+    line_count: LineCount,
+}
+
+pub(super) struct Analysis {
+    // Two changes can return to the same position and count before the worker wakes.
+    pub(super) search_number: usize,
+    pub(super) name: String,
+    pub(super) desired: Option<Search>,
+    pub(super) maximum_lines: LineCount,
+    pub(super) report: Result<Report, String>,
+}
+
+#[derive(Default)]
+pub(super) struct Report {
+    pub(super) depth: Option<u32>,
+    pub(super) nodes_per_second: Option<u64>,
+    pub(super) lines: BTreeMap<usize, Line>,
+}
+
+impl Analysis {
+    fn target(&self) -> Option<(usize, LineCount)> {
+        self.desired
+            .as_ref()
+            .map(|search| (search.revision, search.line_count.min(self.maximum_lines)))
+    }
+
+    pub(super) fn new(
+        path: &Path,
+        revision: usize,
+        position: Position,
+        line_count: LineCount,
+    ) -> Self {
+        Self {
+            search_number: 0,
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            desired: Some(Search {
+                revision,
+                position,
+                line_count,
+            }),
+            maximum_lines: LineCount(5),
+            report: Ok(Report::default()),
+        }
+    }
+
+    /// Follows the newest wish and clears the lines of the search before it. Answers whether
+    /// anything changed.
+    pub(super) fn set_search(
+        &mut self,
+        revision: usize,
+        position: Position,
+        line_count: LineCount,
+    ) -> bool {
+        let line_count = line_count.min(self.maximum_lines);
+        if self.target().is_some_and(|(current, count)| {
+            current > revision || (current, count) == (revision, line_count)
+        }) {
+            return false;
+        }
+        self.search_number = self.search_number.strict_add(1);
+        self.desired = Some(Search {
+            revision,
+            position,
+            line_count,
+        });
+        if let Ok(report) = &mut self.report {
+            *report = Report::default();
+        }
+        true
+    }
+
+    pub(super) fn snapshot(&self) -> Result<Snapshot, String> {
+        let (revision, line_count) = self.target().ok_or("Engine stopped.")?;
+        let report = self.report.as_ref().map_err(Clone::clone)?;
+        Ok(Snapshot {
+            revision,
+            name: self.name.clone(),
+            depth: report.depth,
+            nodes_per_second: report.nodes_per_second,
+            line_count,
+            maximum_lines: self.maximum_lines,
+            lines: report.lines.values().cloned().collect(),
+        })
+    }
+}
+
+impl Report {
+    pub(super) fn update<'a>(
+        &mut self,
+        mut words: std::iter::Peekable<impl Iterator<Item = &'a str>>,
+        line_count: usize,
+    ) {
+        let mut score = None;
+        let mut rank = 1;
+        let mut bound = false;
+        while let Some(field) = words.next() {
+            match field {
+                "depth" => {
+                    if let Some(depth) = words.peek().and_then(|value| value.parse().ok()) {
+                        self.depth = Some(depth);
+                    }
+                }
+                "nps" => {
+                    if let Some(speed) = words.peek().and_then(|value| value.parse().ok()) {
+                        self.nodes_per_second = Some(speed);
+                    }
+                }
+                "score" => {
+                    let kind = words.next();
+                    let value = words.next().and_then(|value| value.parse().ok());
+                    score = match kind {
+                        Some("cp") => value.map(Score::Centipawns),
+                        Some("mate") => value.map(Score::Mate),
+                        _ => None,
+                    };
+                }
+                "multipv" => {
+                    rank = words
+                        .next()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0);
+                }
+                "lowerbound" | "upperbound" => bound = true,
+                "string" => break,
+                "pv" => {
+                    if let Some(score) = score
+                        && !bound
+                        && (1..=line_count).contains(&rank)
+                        && words.peek().is_some()
+                    {
+                        self.lines.insert(
+                            rank,
+                            Line {
+                                score,
+                                moves: words.map(str::to_owned).collect(),
+                            },
+                        );
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Configure,
+    Start,
+    Identify,
+    Ready,
+    Search(usize),
+    Stop,
+    Finished(usize),
+}
+
+/// What the program was told last and what it has to answer before it can hear more.
+pub(super) struct Exchange {
+    phase: Phase,
+    maximum_lines: LineCount,
+    line_count: LineCount,
+    supports_chess960: bool,
+    chess960: bool,
+    options: Options,
+    values: BTreeMap<String, String>,
+}
+
+impl Exchange {
+    /// The exchange after `uci` was sent. The values override the program's own settings.
+    pub(super) fn new(values: BTreeMap<String, String>) -> Self {
+        Self {
+            phase: Phase::Identify,
+            maximum_lines: LineCount(1),
+            line_count: LineCount(1),
+            supports_chess960: false,
+            chess960: false,
+            options: Options::default(),
+            values,
+        }
+    }
+
+    /// Whether the program owes an answer that takes no thinking.
+    pub(super) fn awaits_answer(&self) -> bool {
+        !matches!(self.phase, Phase::Search(_) | Phase::Finished(_))
+    }
+
+    /// The commands that bring the program closer to this search. None while it has to answer
+    /// first or already searches.
+    pub(super) fn follow(
+        &mut self,
+        analysis: &Analysis,
+        search: &Search,
+    ) -> Result<Vec<String>, &'static str> {
+        match self.phase {
+            Phase::Search(number) if number != analysis.search_number => {
+                self.phase = Phase::Stop;
+                return Ok(vec!["stop".to_owned()]);
+            }
+            Phase::Finished(number) if number != analysis.search_number => {
+                self.phase = Phase::Start;
+            }
+            Phase::Configure | Phase::Start => {}
+            Phase::Identify
+            | Phase::Ready
+            | Phase::Search(_)
+            | Phase::Stop
+            | Phase::Finished(_) => return Ok(Vec::new()),
+        }
+        let requested = search.line_count.min(analysis.maximum_lines);
+        let mut commands = Vec::new();
+        if matches!(self.phase, Phase::Configure) || self.line_count != requested {
+            self.line_count = requested;
+            if self.maximum_lines.0 > 1 {
+                commands.push(format!("setoption name MultiPV value {}", requested.0));
+            }
+        } else if self.chess960 != search.position.chess960 {
+            if !self.supports_chess960 {
+                return Err("This engine does not support Chess960 castling.");
+            }
+            self.chess960 = search.position.chess960;
+            commands.push(format!(
+                "setoption name UCI_Chess960 value {}",
+                self.chess960
+            ));
+        } else {
+            self.phase = Phase::Search(analysis.search_number);
+            return Ok(vec![
+                search.position.command.clone(),
+                "go infinite".to_owned(),
+            ]);
+        }
+        commands.push("isready".to_owned());
+        self.phase = Phase::Ready;
+        Ok(commands)
+    }
+
+    /// Reads one line of output. The commands apply the settings once the program has named them.
+    pub(super) fn receive(&mut self, line: &str, analysis: &mut Analysis) -> Vec<String> {
+        let mut words = line.split_ascii_whitespace().peekable();
+        match (self.phase, words.next()) {
+            (Phase::Identify, Some("id")) => {
+                if let Some(("name", name)) = identification(line) {
+                    analysis.name = name;
+                }
+            }
+            (Phase::Identify, Some("uciok")) => {
+                (self.maximum_lines, self.supports_chess960) = self.options.board_controls();
+                analysis.maximum_lines = self.maximum_lines;
+                self.phase = Phase::Configure;
+                return self.options.commands(&self.values);
+            }
+            (Phase::Identify, _) => self.options.observe(line),
+            (Phase::Ready, Some("readyok")) | (Phase::Stop, Some("bestmove")) => {
+                self.phase = Phase::Start;
+            }
+            (Phase::Search(number), Some("bestmove")) => self.phase = Phase::Finished(number),
+            (Phase::Search(number), Some("info")) => {
+                if analysis.search_number == number
+                    && let Ok(report) = &mut analysis.report
+                {
+                    report.update(words, usize::from(self.line_count.0));
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+}
