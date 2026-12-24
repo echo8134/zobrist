@@ -462,9 +462,9 @@ impl SharedGames {
 #[cfg(test)]
 mod tests {
     use std::{
-        fs, io,
+        env, fs, io,
         path::Path,
-        thread,
+        process, thread,
         time::{Duration, Instant},
     };
 
@@ -667,11 +667,9 @@ mod tests {
 
     #[test]
     fn settings_are_validated_and_reset_for_each_registered_path() -> io::Result<()> {
-        let _starting = ENGINE_START
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let work =
-            std::env::temp_dir().join(format!("zobrist-engine-options-{}", std::process::id()));
+        // A poisoned lock still holds its guard.
+        let _starting = ENGINE_START.lock();
+        let work = env::temp_dir().join(format!("zobrist-engine-options-{}", process::id()));
         let first = register_engine(&work)?.canonicalize()?;
         let second = register_engine(&work.join("other"))?.canonicalize()?;
         EngineAction::Register {
@@ -737,11 +735,8 @@ mod tests {
 
     #[test]
     fn the_registered_engine_reports_its_search_and_adds_the_displayed_branch() -> io::Result<()> {
-        let _starting = ENGINE_START
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let directory =
-            std::env::temp_dir().join(format!("zobrist-engine-report-{}", std::process::id()));
+        let _starting = ENGINE_START.lock();
+        let directory = env::temp_dir().join(format!("zobrist-engine-report-{}", process::id()));
         let first = register_engine(&directory)?.canonicalize()?;
         let program = register_engine(&directory.join("second"))?.canonicalize()?;
         for request in [
