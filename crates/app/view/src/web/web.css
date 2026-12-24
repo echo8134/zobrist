@@ -541,21 +541,47 @@ pre {
   }
 }
 
-@media (max-width: 760px) {
+/* Controls that a finger can press, in a narrow window and on a wide one with touch. */
+@media (max-width: 760px), (pointer: coarse) {
   :root {
-    --bar: 48px;
     --icon-button-width: 40px;
     --icon-button-height: 40px;
-    --gap: var(--tile-gap);
-    --inset: var(--tile-content-margin);
+    --button-height: 40px;
     --entry-height: 40px;
-  }
-
-  /* The board as wide as the phone allows, between rows and controls a finger can press. */
-  .diagram {
+    --tab-height: 40px;
     --player-height: 36px;
     --player-control-width: 40px;
     --player-control-compact-width: 40px;
+  }
+  .top {
+    --close-button-size: 40px;
+  }
+  .editor > .bar {
+    --close-button-size: 32px;
+  }
+  [role="menu"] {
+    --list-row-height: 40px;
+  }
+  [aria-label="Engine analysis"] header {
+    --move-line-height: 40px;
+  }
+  /* The rows of moves touch each other, so a tap between two of them still finds one. */
+  .editor [aria-label="Notation"] {
+    --analysis-reading-line: 32px;
+    --move-line-height: 32px;
+    --move-padding: 8px 6px;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --bar: 48px;
+    --gap: var(--tile-gap);
+    --inset: var(--tile-content-margin);
+  }
+
+  /* The board as wide as the phone allows. */
+  .diagram {
     --tile-board-margin: 0 var(--tile-content-margin);
     flex: none;
     height: min(calc(100vw + 116px), calc(55svh + 144px));
@@ -942,6 +968,7 @@ pre {
   .editor > .bar {
     --position-button-padding: 0 4px;
     --button-padding: 0 5px;
+    --tile-content-margin: 2px;
     padding: 0 4px;
     gap: 1px;
   }
