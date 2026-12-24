@@ -36,7 +36,8 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
     let mut claims = json!({"client_id":"client_preview","sub":format!("user_{account}"),
         "sid":"session_Example", "exp":now+300});
     let mut response = json!({
-        "user":{"id":claims["sub"],"first_name":"Alice","last_name":null,"email":"same@example.test"},
+        "user":{"id":claims["sub"],"first_name":"Alice","last_name":null,"email":"same@example.test",
+            "email_verified":true},
         "authentication_method":"GoogleOAuth",
         "refresh_token":"unused",
     });
@@ -49,6 +50,15 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
         "Session" => claims["sid"] = json!("session_a&return_to=elsewhere"),
         "Impersonation" => response["impersonator"] = json!({"email":"someone@example.test"}),
         "Password" => response["authentication_method"] = json!("Password"),
+        "Code" => {
+            response["authentication_method"] = json!("MagicAuth");
+            response["user"]["first_name"] = json!(null);
+        }
+        "Unverified" => {
+            response["authentication_method"] = json!("Password");
+            response["user"]["email_verified"] = json!(false);
+        }
+        "Passkey" => response["authentication_method"] = json!("Passkey"),
         "Missing" => {
             response
                 .as_object_mut()
@@ -98,12 +108,12 @@ pub(super) struct Attempt {
 }
 
 impl Attempt {
-    fn from_redirect(response: &Response, callback: &str, secure: bool) -> Self {
+    fn from_redirect(response: &Response, provider: &str, callback: &str, secure: bool) -> Self {
         let url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
         assert_eq!(url.origin().ascii_serialization(), "https://api.workos.com");
         assert_eq!(url.path(), "/user_management/authorize");
         let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
-        assert_eq!(params["provider"], "GoogleOAuth");
+        assert_eq!(params["provider"], provider);
         assert_eq!(params["redirect_uri"], callback);
         assert_eq!(params["response_type"], "code");
         assert_eq!(params["code_challenge_method"], "S256");
@@ -198,17 +208,26 @@ impl Preview {
     }
 
     pub(super) async fn start(&self) -> Attempt {
+        self.start_with("/auth/google", "GoogleOAuth").await
+    }
+
+    async fn start_with(&self, path: &str, provider: &str) -> Attempt {
         let response = self
-            .auth(
-                form("/auth/google", "", ORIGIN, String::new()),
-                StatusCode::SEE_OTHER,
-            )
+            .auth(form(path, "", ORIGIN, String::new()), StatusCode::SEE_OTHER)
             .await;
-        Attempt::from_redirect(&response, "http://127.0.0.1:8134/auth/callback", false)
+        Attempt::from_redirect(
+            &response,
+            provider,
+            "http://127.0.0.1:8134/auth/callback",
+            false,
+        )
     }
 
     pub(super) async fn login(&self, account: &str) -> Browser {
-        let attempt = self.start().await;
+        self.finish(self.start().await, account).await
+    }
+
+    async fn finish(&self, attempt: Attempt, account: &str) -> Browser {
         let response = self
             .auth(attempt.callback(account), StatusCode::SEE_OTHER)
             .await;
@@ -447,6 +466,46 @@ async fn failed_and_inconsistent_exchanges_never_open_a_session() {
 }
 
 #[tokio::test]
+async fn an_email_account_waits_like_a_google_account() {
+    let preview = Preview::google(json!({"clientId":"client_preview","collections":["archive"]}));
+    for (account, name) in [("Password", "Alice"), ("Code", "same@example.test")] {
+        let attempt = preview.start_with("/auth/email", "authkit").await;
+        let browser = preview.finish(attempt, account).await;
+        let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+        assert_eq!(profile["name"], name);
+        assert_eq!(profile["email"], "same@example.test");
+        assert_eq!(profile["state"], "waiting");
+        assert_eq!(profile["administrator"], false);
+        assert_eq!(profile["collections"], json!([]));
+        preview
+            .api(browser.save("English"), StatusCode::FORBIDDEN)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn one_person_keeps_one_account_with_google_and_email() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let google = preview.login("One").await;
+    let saved = preview.api(google.save("English"), StatusCode::OK).await;
+    let attempt = preview.start_with("/auth/email", "authkit").await;
+    let email = preview.finish(attempt, "One").await;
+    let path = format!("/api/analyses/{}/versions/1", saved["id"].as_str().unwrap());
+    assert_eq!(preview.api(email.get(&path), StatusCode::OK).await, saved);
+}
+
+#[tokio::test]
+async fn an_email_sign_in_needs_a_confirmed_address_and_a_known_method() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    for account in ["Unverified", "Passkey", "Missing", "Impersonation", "Other"] {
+        let attempt = preview.start_with("/auth/email", "authkit").await;
+        preview
+            .reject(attempt.callback(account), "/?login=denied")
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn cookie_routes_reject_other_hosts_and_cross_origin_forms() {
     let preview = Preview::google(json!({"clientId":"client_preview"}));
     let browser = preview.login("One").await;
@@ -535,8 +594,12 @@ async fn https_sign_in_and_sign_out_use_the_configured_origin_only() {
         assert!(!denied.headers().contains_key(header::SET_COOKIE));
     }
     let response = preview.auth(start(), StatusCode::SEE_OTHER).await;
-    let attempt =
-        Attempt::from_redirect(&response, "https://chess.example:8443/auth/callback", true);
+    let attempt = Attempt::from_redirect(
+        &response,
+        "GoogleOAuth",
+        "https://chess.example:8443/auth/callback",
+        true,
+    );
     preview
         .auth(attempt.callback("One"), StatusCode::FORBIDDEN)
         .await;
