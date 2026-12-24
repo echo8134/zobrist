@@ -707,6 +707,30 @@ describe("the PGN files page", () => {
     await browser.$("header").$("aria/Close Cora - Dan").click();
   });
 
+  it("keeps the list in place while a game is selected, so a double-click opens it", async () => {
+    const path = `${work}/a file with a longer name.pgn`;
+    copyFileSync(clean, path);
+    await open(path);
+    await expect(rows()).toBeElementsArrayOfSize(2);
+    const moved: string[] = [];
+    try {
+      for (let width = 1280; width >= 760; width -= 40) {
+        await browser.setWindowSize(width, 800);
+        const before = await list().getLocation("y");
+        await rows()[0]?.click();
+        await expect(count("1 selected")).toExist();
+        const after = await list().getLocation("y");
+        if (after !== before) moved.push(`${width}: ${after - before}px`);
+        // A new order drops the selection.
+        await list().$("button=White").click();
+        await expect(count("1 selected")).not.toExist();
+      }
+    } finally {
+      await browser.setWindowSize(1280, 800);
+    }
+    expect(moved).toEqual([]);
+  });
+
   it("chooses the columns of a PGN file and keeps the delete button in the last one", async () => {
     const path = `${work}/columns.pgn`;
     writeFileSync(
