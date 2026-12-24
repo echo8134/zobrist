@@ -1,5 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { takeLichessTurn } from "../../component";
+import { use, useEffect, useState, useSyncExternalStore } from "react";
+import { TablebaseFilesRevision, takeLichessTurn } from "../../component";
 import type { TablebaseAnswer } from "../../generated/TablebaseAnswer";
 import { ask } from "../../ipc";
 
@@ -104,20 +104,21 @@ export function useTablebase(
   covered: boolean,
   online: boolean,
 ) {
+  const files = use(TablebaseFilesRevision);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
     game: number;
     revision: number;
     answer: TablebaseAnswer;
   }>();
-  // A new attempt asks again for the same position.
+  // A new attempt and a change of the files ask again for the same position.
   useEffect(() => {
     setResult(undefined);
     if (!covered) return;
     return lookupTablebase(game, revision, online, (answer) =>
       setResult({ game, revision, answer }),
     );
-  }, [game, revision, covered, online, attempt]);
+  }, [game, revision, covered, online, files, attempt]);
   return {
     answer:
       covered && result?.game === game && result.revision === revision

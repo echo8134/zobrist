@@ -70,14 +70,22 @@ const categories = [
 ] as const;
 type Category = (typeof categories)[number];
 
-function Settings({ onAccountChange }: { onAccountChange: () => void }) {
+function Settings({
+  onAccountChange,
+  onTablebaseFilesChange,
+}: {
+  onAccountChange: () => void;
+  onTablebaseFilesChange: () => void;
+}) {
   const [selected, select] = useState<Category>("Board appearance");
   const controls: Record<Category, ReactNode> = {
     "Board appearance": <BoardSettingsForm />,
     Theme: <ThemeSettings />,
     "Keyboard shortcuts": <KeyboardShortcuts />,
     "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
-    "Endgame tablebases": <TablebaseSettings />,
+    "Endgame tablebases": (
+      <TablebaseSettings onChange={onTablebaseFilesChange} />
+    ),
     About: (
       <section className={about} aria-label="About">
         <h2>About</h2>
@@ -122,6 +130,7 @@ export type Listed = {
 type Props = {
   page: PageName;
   onAccountChange?: () => void;
+  onTablebaseFilesChange?: () => void;
   active?: boolean;
   column?: 1 | 3 | undefined;
   stacked?: boolean;
@@ -460,6 +469,7 @@ function RecentBoards({
 export function PageArea({
   page,
   onAccountChange,
+  onTablebaseFilesChange,
   change: dispatch,
   pages: available,
   tabs,
@@ -565,7 +575,10 @@ export function PageArea({
           active={active}
         />
       ) : page === "Settings" ? (
-        <Settings onAccountChange={() => onAccountChange?.()} />
+        <Settings
+          onAccountChange={() => onAccountChange?.()}
+          onTablebaseFilesChange={() => onTablebaseFilesChange?.()}
+        />
       ) : page === "Assistant" ? (
         <Assistant version={version} />
       ) : repertoire && shown ? (

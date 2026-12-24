@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { chooseBoardTool, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
+import { nativePointer } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { tile } from "./tiles";
 
@@ -55,10 +56,35 @@ describe("tablebase files on the computer", () => {
           expect.stringContaining("White to move: Win · DTZ "),
         );
 
-        await app.$("aria/Settings").click();
+        // With Settings beside the board, the tile follows the change at once.
+        const points = String(
+          await app.execute(
+            `
+          const r = arguments[0].getBoundingClientRect();
+          return [screenX+r.x+r.width/2,screenY+r.y+r.height/2,screenX+innerWidth*0.8,screenY+innerHeight/2].map(Math.floor).join(" ");
+        `,
+            await app.$("nav").$("aria/Settings").getElement(),
+          ),
+        ).split(" ");
+        try {
+          nativePointer(
+            "move",
+            ...points.slice(0, 2),
+            "press",
+            "1",
+            "move",
+            ...points.slice(2),
+          );
+          await expect(app.$("div=Place on right")).toBeDisplayed();
+        } finally {
+          nativePointer("release", "1");
+        }
         await page.$("button=Endgame tablebases").click();
+        await expect(tablebase.$('[role="status"]')).toBeExisting();
         await settings.$("button=Stop using these files").click();
         await expect(summary).not.toExist();
+        await expect(tablebase.$('[role="status"]')).not.toExist();
+        await expect(tablebase.$("button=Ask Lichess")).toBeExisting();
         expect(readFileSync(choice, "utf8")).toBe("null");
       });
     } finally {

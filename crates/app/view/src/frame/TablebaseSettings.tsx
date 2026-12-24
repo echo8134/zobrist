@@ -7,7 +7,7 @@ import styles from "./PageArea.module.css";
 
 const { library, folderPath, folderRow } = styles;
 
-export function TablebaseSettings() {
+export function TablebaseSettings({ onChange }: { onChange: () => void }) {
   const [files, setFiles] = useState<TablebaseFiles>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,6 +32,7 @@ export function TablebaseSettings() {
     setError("");
     try {
       setFiles((await ask({ type: "TablebaseFiles", action })).files);
+      onChange();
     } catch (reason) {
       setError(errorText(reason));
     } finally {
