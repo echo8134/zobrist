@@ -274,21 +274,25 @@ test("an opening paragraph can be edited before the game has any moves", () => {
   );
 });
 
-test("chapter introductions and long or multiline notes have their own paragraphs, short notes stay inline", () => {
+test("a short comment before the first move stands in the text, long and multiline notes have paragraphs", () => {
   const first = move("e4", [0]);
-  first.commentsBefore = ["Chapter one", "Start here."];
+  first.commentsBefore = ["What do we play?"];
   first.commentsAfter = [
     "Best by test!",
     "Examine the central pawn structure before developing your pieces and choosing which side to castle.",
     "Two ideas:\nDefend or attack.",
   ];
   const markup = render({}, [], [first]);
-  expect(markup).toContain(
-    'Double-click to edit comment before 1. e4 (2 of 2)">Start here.</span>',
+  expect(markup).toMatch(
+    /<span [^>]*data-editable="before" title="[^"]+">What do we play\?<\/span>/,
   );
-  expect(markup.match(/data-paragraph="true"/g)).toHaveLength(4);
+  expect(markup.match(/data-paragraph="true"/g)).toHaveLength(2);
   expect(markup).toMatch(
     /<span [^>]*data-editable="after" title="[^"]+">Best by test!<\/span>/,
+  );
+  const start = { startComments: ["Chapter one"] };
+  expect(render({}, [], [first], {}, start)).toMatch(
+    /<span [^>]*data-editable="before" title="[^"]+">Chapter one<\/span>/,
   );
 });
 
