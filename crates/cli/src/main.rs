@@ -10,8 +10,8 @@ use clap::{Parser, Subcommand};
 use zobrist_core::game::Game;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
-    Database, GameColumn, GameQuery, ImportError, PendingWrite, PgnGameRow, PgnReport,
-    add_pgn_games, build_reference, import_pgn, position_index_path, problem_line,
+    Database, GameColumn, GameQuery, ImportError, Novelty, OpenError, PendingWrite, PgnGameRow,
+    PgnReport, add_pgn_games, build_reference, import_pgn, position_index_path, problem_line,
     read_pgn_entries, replace_pgn_game,
 };
 
@@ -146,6 +146,23 @@ enum DatabaseCommand {
         /// The database file to index.
         database: PathBuf,
     },
+    /// Find the first move of each game that no earlier game had played.
+    ///
+    /// Prints tab-separated number, White, Black, the new move, how many earlier games had the
+    /// position before it, and White, Black and date of the latest of them. A game without a new
+    /// move has the reason instead: `undated`, `known` or `no earlier game`.
+    Novelties {
+        /// The database with the games to check.
+        database: PathBuf,
+        /// The database with the earlier games. Without it, the games are compared with the
+        /// others of their own database.
+        #[arg(long)]
+        reference: Option<PathBuf>,
+        /// The number of a game to check, as `list` prints it. Repeat it for more games.
+        /// Without it, every game is checked.
+        #[arg(long = "game", value_name = "NUMBER")]
+        numbers: Vec<NonZeroU64>,
+    },
     /// Write the games in a database as PGN.
     Export {
         /// The database file to read.
@@ -160,6 +177,7 @@ enum Failure {
     Create(PathBuf, io::Error),
     Add(PathBuf, io::Error),
     Replace(PathBuf, io::Error),
+    Reference(PathBuf, OpenError),
     Source(String),
     Diagnostic(io::Error),
     Write(io::Error),
@@ -232,6 +250,14 @@ fn main() -> ExitCode {
                 exit_code(&database, result)
             }
             DatabaseCommand::Index { database } => exit_code(&database, index(&database)),
+            DatabaseCommand::Novelties {
+                database,
+                reference,
+                numbers,
+            } => {
+                let reference = reference.as_deref().unwrap_or(&database);
+                exit_code(&database, novelties(&database, reference, &numbers))
+            }
             DatabaseCommand::Export { database } => exit_code(&database, export(&database)),
         },
     }
@@ -274,6 +300,15 @@ fn exit_code(path: &Path, result: Result<usize, Failure>) -> ExitCode {
                 io::stderr(),
                 "zobrist: cannot replace a game of {}: {error}",
                 target.display()
+            )
+            .ok();
+            ExitCode::from(2)
+        }
+        Err(Failure::Reference(reference, error)) => {
+            writeln!(
+                io::stderr(),
+                "zobrist: cannot read {}: {error}",
+                reference.display()
             )
             .ok();
             ExitCode::from(2)
@@ -579,6 +614,56 @@ fn index(path: &Path) -> Result<usize, Failure> {
         "games indexed: {}",
         database.game_count()
     )?;
+    Ok(0)
+}
+
+fn novelties(path: &Path, reference: &Path, numbers: &[NonZeroU64]) -> Result<usize, Failure> {
+    let mut database = Database::open(path).map_err(cannot_read)?;
+    let games: Vec<(u64, Game)> = if numbers.is_empty() {
+        let games = database.games().map_err(cannot_read)?;
+        (1..)
+            .zip(games)
+            .map(|(number, game)| Ok((number, game.map_err(cannot_read)?)))
+            .collect::<Result<_, Failure>>()?
+    } else {
+        let mut selected = Vec::with_capacity(numbers.len());
+        for &number in numbers {
+            let game = database.game(number).map_err(cannot_read)?;
+            let game = game.ok_or_else(|| {
+                let reason = format!("there is no game {number}");
+                Failure::Read(io::Error::new(io::ErrorKind::NotFound, reason))
+            })?;
+            selected.push((number.get(), game));
+        }
+        selected
+    };
+    let (numbers, games): (Vec<_>, Vec<_>) = games.into_iter().unzip();
+    let unreadable = |error| Failure::Reference(reference.to_owned(), error);
+    let found = Database::open(reference)
+        .and_then(|mut reference| reference.novelties(&games))
+        .map_err(unreadable)?;
+    let mut output = io::stdout().lock();
+    for ((number, game), novelty) in numbers.into_iter().zip(&games).zip(found) {
+        let PgnGameRow { white, black, .. } = PgnGameRow::new(number, game);
+        write!(output, "{number}\t{white}\t{black}\t")?;
+        match novelty {
+            Novelty::Move {
+                notation,
+                earlier,
+                latest,
+                ..
+            } => {
+                let PgnGameRow {
+                    white, black, date, ..
+                } = *latest;
+                writeln!(output, "{notation}\t{earlier}\t{white}\t{black}\t{date}")?;
+            }
+            Novelty::Known => writeln!(output, "known")?,
+            Novelty::NoEarlierGame => writeln!(output, "no earlier game")?,
+            Novelty::Undated => writeln!(output, "undated")?,
+        }
+    }
+    output.flush()?;
     Ok(0)
 }
 

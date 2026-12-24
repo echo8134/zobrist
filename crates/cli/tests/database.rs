@@ -497,3 +497,71 @@ fn reference_refuses_conflicts_or_incomplete_sources_before_publication() {
         assert!(!database.exists());
     }
 }
+
+#[test]
+fn novelties_name_the_new_move_and_the_latest_earlier_game() {
+    let directory = Directory::new("novelties").unwrap();
+    let file = |name: &str| directory.0.join(name);
+    fs::write(
+        file("games.pgn"),
+        "[White \"Ada\"]\n[Black \"Ben\"]\n[Date \"1990.01.01\"]\n\n1. e4 e5 *\n\n\
+         [White \"Cora\"]\n[Black \"Dan\"]\n[Date \"1995.01.01\"]\n\n1. e4 c5 2. Nf3 *\n\n\
+         [White \"Eve\"]\n[Black \"Finn\"]\n\n1. d4 *\n",
+    )
+    .unwrap();
+    fs::write(
+        file("reference.pgn"),
+        "[White \"Gus\"]\n[Black \"Hal\"]\n[Date \"1980.??.??\"]\n\n1. e4 c5 2. Nf3 d6 *\n",
+    )
+    .unwrap();
+    for name in ["games", "reference"] {
+        let (pgn, database) = (format!("{name}.pgn"), format!("{name}.zobrist"));
+        create(&file(&pgn), &file(&database)).unwrap();
+    }
+    let novelties = |options: &[&str]| {
+        let mut command = command();
+        command.current_dir(&directory.0);
+        command.args(["database", "novelties", "games.zobrist"]);
+        let output = command.args(options).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    assert_eq!(
+        novelties(&[]),
+        (
+            Some(0),
+            "1\tAda\tBen\tno earlier game\n\
+             2\tCora\tDan\t1... c5\t1\tAda\tBen\t1990.01.01\n\
+             3\tEve\tFinn\tundated\n"
+                .to_owned(),
+            String::new()
+        )
+    );
+    let reference = ["--reference", "reference.zobrist"];
+    assert_eq!(
+        novelties(&[&reference[..], &["--game", "2", "--game", "1"]].concat()),
+        (
+            Some(0),
+            "2\tCora\tDan\tknown\n1\tAda\tBen\t1... e5\t1\tGus\tHal\t1980.??.??\n".to_owned(),
+            String::new()
+        )
+    );
+    let refused = |options: &[&str], reason: &str| {
+        assert_eq!(
+            novelties(options),
+            (Some(2), String::new(), format!("zobrist: {reason}\n"))
+        );
+    };
+    refused(
+        &["--game", "4"],
+        "cannot read games.zobrist: there is no game 4",
+    );
+    refused(
+        &["--reference", "games.pgn"],
+        "cannot read games.pgn: not a zobrist database",
+    );
+}
