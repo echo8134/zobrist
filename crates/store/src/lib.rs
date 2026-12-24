@@ -86,6 +86,7 @@ mod pgn_history;
 mod positions;
 mod query;
 mod reference;
+mod search_text;
 mod shared_games;
 mod storage;
 mod upgrade;
@@ -117,6 +118,7 @@ pub use query::{
     PositionComparison, PositionMatches, pgn_rating, pgn_year,
 };
 pub use reference::ReferenceCount;
+pub use search_text::SearchText;
 
 pub use upgrade::upgrade_database;
 pub use writer::DatabaseWriter;

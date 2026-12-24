@@ -14,9 +14,9 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
-    Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, ImportError, OpenError,
-    PendingWrite, PositionMatches, append_database_game, import_pgn, import_pgn_for_task,
-    upgrade_database, zip_pgns,
+    Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, ImportError, NameColumn,
+    NameKind, NameQuery, OpenError, PendingWrite, PositionMatches, append_database_game,
+    import_pgn, import_pgn_for_task, upgrade_database, zip_pgns,
 };
 
 struct Directory(PathBuf);
@@ -1820,6 +1820,86 @@ fn pages_sorted_headers_across_the_collection_and_reports_the_full_total() {
     let result = database.query(&query, NonZeroUsize::new(3)).unwrap();
     assert_eq!(result.total, 200);
     assert_eq!(result.rows, []);
+}
+
+#[test]
+fn a_search_ignores_accents_and_takes_special_letters_as_plain_ones() {
+    let directory = Directory::new("accents").unwrap();
+    let path = directory.0.join("games");
+    let players = [
+        "Müller, Jörg",
+        "Muller, Karl",
+        "Mu\u{308}ller, Eva",
+        "Sørensen, Bjørn",
+        "Łukasz Żółć",
+        "Đorđe Šarić",
+        "José Peña",
+        "Þór Guðmundsson",
+        "Ağrı Işık",
+        "İpek Şahin",
+        "Nguyễn Đức",
+        "Weiß, Cæsar",
+        "Карпов, Андрей",
+        "Παπάς",
+        "مُحَمَّد",
+        "דָּוִד",
+    ];
+    let mut writer = DatabaseWriter::create(&path).unwrap();
+    for player in players {
+        let tags = vec![tag("White", player), tag("Event", "Český Œuvre")];
+        let game = GameBuilder::new(tags, Chess::default()).finish(Outcome::Unknown);
+        writer.push(&game).unwrap();
+    }
+    writer.finish().unwrap();
+    let mut database = Database::open(&path).unwrap();
+    for (find, expected) in [
+        ("muller", vec![1, 2, 3]),
+        ("MÜLLER", vec![1, 2, 3]),
+        ("Mu\u{308}ller", vec![1, 2, 3]),
+        ("sorensen, bjorn", vec![4]),
+        ("lukasz zolc", vec![5]),
+        ("dorde saric", vec![6]),
+        ("JOSE PENA", vec![7]),
+        ("thor gudmundsson", vec![8]),
+        ("agri isik", vec![9]),
+        ("ipek sahin", vec![10]),
+        ("nguyen duc", vec![11]),
+        ("weiss, caesar", vec![12]),
+        ("WEIẞ", vec![12]),
+        ("андреи", vec![13]),
+        ("ΠΑΠΑΣ", vec![14]),
+        ("محمد", vec![15]),
+        ("דוד", vec![16]),
+        ("mueller", vec![]),
+        ("karpov", vec![]),
+    ] {
+        let query = GameQuery {
+            player: Some(find.into()),
+            ..GameQuery::default()
+        };
+        let list = database.query(&query, None).unwrap();
+        let numbers: Vec<_> = list.rows.iter().map(|row| row.number).collect();
+        assert_eq!(numbers, expected, "{find}");
+        let names = NameQuery {
+            kind: NameKind::Player,
+            find: find.into(),
+            sort: NameColumn::Name,
+            descending: false,
+        };
+        let names = database.names(&names, NonZeroUsize::MIN, |_| true).unwrap();
+        let mut found: Vec<_> = names.rows.iter().map(|row| row.name.as_str()).collect();
+        found.sort_by_key(|name| players.iter().position(|player| player == name));
+        let numbered = players.into_iter().zip(1..);
+        let expected: Vec<_> = numbered
+            .filter_map(|(player, number)| expected.contains(&number).then_some(player))
+            .collect();
+        assert_eq!(found, expected, "{find}");
+    }
+    let event = GameQuery {
+        event: Some("cesky oeuvre".into()),
+        ..GameQuery::default()
+    };
+    assert_eq!(database.query(&event, None).unwrap().total, 16);
 }
 
 #[test]

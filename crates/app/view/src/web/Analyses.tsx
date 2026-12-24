@@ -32,6 +32,7 @@ import {
 import { IconButton } from "../controls/IconButton";
 import iconButtonStyles from "../controls/IconButton.module.css";
 import { Menu } from "../controls/Menu";
+import { searchText } from "../controls/searchText";
 import { ToolbarButton } from "../controls/ToolbarButton";
 import iconBarStyles from "../frame/IconBar.module.css";
 import tabs from "../frame/TopBar.module.css";
@@ -237,9 +238,9 @@ export function Analyses({
   const [search, setSearch] = useState<string>();
   const searchBox = useRef<HTMLElement>(null);
   const term =
-    page === "My analyses" ? search?.trim().toLowerCase() : undefined;
+    page === "My analyses" ? searchText(search?.trim() ?? "") : undefined;
   const matches = term
-    ? library?.items.filter(({ title }) => title.toLowerCase().includes(term))
+    ? library?.items.filter(({ title }) => searchText(title).includes(term))
     : library?.items;
   function closeSearch() {
     setSearch(undefined);

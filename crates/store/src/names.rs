@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 
 use crate::query::PAGE_SIZE;
-use crate::{Database, OpenError, PgnGameRow, pgn_rating, pgn_year};
+use crate::{Database, OpenError, PgnGameRow, SearchText, pgn_rating, pgn_year};
 
 /// Which names of the games a list holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,7 +36,7 @@ pub enum NameColumn {
 pub struct NameQuery {
     /// Which names to list.
     pub kind: NameKind,
-    /// Case-insensitive part of the name. An empty one matches every name.
+    /// Part of the name, matched as a [`SearchText`]. An empty one matches every name.
     pub find: String,
     /// The column to order names by. Equal names in this order follow the alphabet.
     pub sort: NameColumn,
@@ -235,10 +235,10 @@ impl Database {
                 }
             },
         )?;
-        let find = query.find.to_lowercase();
+        let find = SearchText::new(&query.find);
         let mut rows: Vec<_> = tallies
             .into_iter()
-            .filter(|(name, _)| find.is_empty() || name.to_lowercase().contains(&find))
+            .filter(|(name, _)| find.is_in(name))
             .map(|(name, tally)| tally.row(name, query.kind))
             .collect();
         let total = rows.len();

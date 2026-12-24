@@ -22,6 +22,11 @@ test("a favorite stays in its role and is counted once", () => {
   );
 });
 
+test("a search finds a database title without its accents", () => {
+  const titled = { [games.path]: { ...blankCard, title: "Łódź" } };
+  expect(groupCollections([games], titled, "lodz", "All files").count).toBe(1);
+});
+
 test("file type and text filters intersect without losing paths or aliases", () => {
   for (const query of ["REFERENCE", "archive.zobrist", "/opening", " Club "]) {
     expect(
