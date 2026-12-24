@@ -93,9 +93,12 @@ function isNarrow() {
   return window.innerWidth <= 960;
 }
 
-/** Scrolls to a panel that just opened, because on a phone it stands below the board. */
+/**
+ * Scrolls to a panel that just opened, because on a phone it stands below the board, or below the
+ * notation when the phone is held sideways.
+ */
 function showOnPhone(panel: string) {
-  if (window.innerWidth < 760)
+  if (window.innerWidth < 760 || window.innerHeight <= 500)
     requestAnimationFrame(() =>
       document.querySelector(panel)?.scrollIntoView({ block: "nearest" }),
     );

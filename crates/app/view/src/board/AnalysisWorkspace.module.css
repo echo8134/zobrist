@@ -88,3 +88,48 @@
     grid-row: auto;
   }
 }
+
+/* A phone held sideways: the host tells how high the board can be, and the board stays in view
+   while the parts beside it scroll. */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .tiles,
+  .tiles[data-panel],
+  .tiles[data-engine],
+  .tiles[data-panel][data-engine] {
+    --player-height: 40px;
+    --player-control-width: 40px;
+    --player-control-compact-width: 40px;
+    --tile-board-margin: 0 var(--tile-content-margin);
+    grid-template-columns:
+      calc(
+        var(--low-board-height) +
+        3 *
+        var(--player-control-width) +
+        var(--tile-gap) +
+        2 *
+        var(--tile-content-margin)
+      )
+      minmax(0, 1fr);
+    grid-template-rows: var(--low-board-height) 120px;
+    min-height: 0;
+  }
+
+  .tiles[data-panel] {
+    grid-template-rows: var(--low-board-height) 360px;
+  }
+
+  .tiles[data-engine] {
+    grid-template-rows: var(--low-board-height) 200px 120px;
+  }
+
+  .tiles[data-panel][data-engine] {
+    grid-template-rows: var(--low-board-height) 200px 360px;
+  }
+
+  .boardTile {
+    position: sticky;
+    top: var(--low-board-top);
+    grid-row: 1 / -1;
+    height: var(--low-board-height);
+  }
+}

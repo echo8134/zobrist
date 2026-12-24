@@ -976,3 +976,61 @@ pre {
     order: 1;
   }
 }
+/* On a phone held sideways the menus, the title and Save share one row, so that the whole board
+   fits under it. */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  :root {
+    --bar: 40px;
+  }
+  .editor {
+    grid-template-columns: auto minmax(100px, 1fr) auto;
+    grid-template-rows: minmax(var(--bar), auto) minmax(0, 1fr);
+  }
+  .editor:has(.pgn) {
+    grid-template-rows: minmax(var(--bar), auto) minmax(400px, 1fr);
+  }
+  .editor > .bar {
+    grid-column: 1;
+    margin-right: calc(-1 * var(--gap) / 2);
+    min-height: 0;
+  }
+  .draft {
+    grid-row: 1;
+    grid-column: 2;
+    margin-left: calc(-1 * var(--gap) / 2);
+  }
+  .actions {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .history svg,
+  .actions span[role="status"] {
+    display: none;
+  }
+  .history select {
+    max-width: 100px;
+  }
+  /* The disk alone leaves room for the versions of a saved analysis. The text still names the
+     button for a screen reader. */
+  .actions .primary:has(.lucide-save) {
+    gap: 0;
+    font-size: 0;
+  }
+  .editor > .desktop,
+  .draft:has(.pgn) {
+    grid-row: 2;
+  }
+  .editor > .desktop {
+    --low-board-height: calc(100svh - 2 * var(--bar) - 2 * var(--tile-gap));
+    --low-board-top: calc(var(--bar) + var(--tile-gap));
+  }
+  .cloudPane {
+    scroll-margin-top: calc(var(--bar) + var(--tile-gap));
+  }
+}
+@media (min-width: 761px) {
+  /* Here the analysis scrolls under the tabs instead of the page. */
+  .editor > .desktop {
+    --low-board-top: var(--tile-gap);
+  }
+}

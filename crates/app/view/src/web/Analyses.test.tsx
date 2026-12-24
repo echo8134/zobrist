@@ -261,9 +261,10 @@ function pressKey(key: string) {
   return event;
 }
 
-function openWindow(innerWidth: number) {
+function openWindow(innerWidth: number, innerHeight = 800) {
   vi.stubGlobal("window", {
     innerWidth,
+    innerHeight,
     confirm,
     addEventListener: (_: string, hear: (event: object) => void) =>
       keys.add(hear),
@@ -606,6 +607,20 @@ test("on a phone Engine and Cloud bring the panel they open into view, and closi
   expect(seen).toEqual(['[aria-label="Engine analysis"]', ".cloudPane"]);
   await clickCloud();
   expect(seen).toHaveLength(2);
+});
+
+test("a phone held sideways brings the engine panel into view although it is wide", async () => {
+  openWindow(844, 390);
+  const seen: string[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+  Object.assign(document, {
+    querySelector: (selector: string) => ({
+      scrollIntoView: () => seen.push(selector),
+    }),
+  });
+  await settle();
+  await press("Engine");
+  expect(seen).toEqual(['[aria-label="Engine analysis"]']);
 });
 
 test("in a wide window Engine opens its panel without scrolling", async () => {
