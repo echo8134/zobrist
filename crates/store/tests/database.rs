@@ -8,7 +8,7 @@ use std::{fs, io};
 
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 use shakmaty::fen::Fen;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Outcome, Position};
+use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry};
@@ -158,6 +158,79 @@ fn prepared_pages_survive_repetition_sparse_hits_and_replacement() {
     assert_eq!(total(&reopened, target.position()), 103);
     assert_eq!(total(&prepared, target.position()), 102);
     assert_eq!(directory.0.read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn a_large_collection_counts_every_game_across_its_separately_prepared_runs() {
+    // One thread prepares at most 8192 games of this collection at a time.
+    const GAMES: u64 = 2 * 8192 + 300;
+    let directory = Directory::new("prepared-runs").unwrap();
+    let path = directory.0.join("games");
+    let game = |moves: &[&str], result| {
+        let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+        play(&mut builder, moves).unwrap();
+        builder.finish(result)
+    };
+    let won = KnownOutcome::Decisive {
+        winner: Color::White,
+    };
+    let common = game(&["e4", "e5"], won.into());
+    let rare = game(&["e4", "c5"], KnownOutcome::Draw.into());
+    let mut writer = DatabaseWriter::create(&path).unwrap();
+    for number in 1..=GAMES {
+        let rare_game = [8192, 8193, GAMES].contains(&number);
+        writer
+            .push(if rare_game { &rare } else { &common })
+            .unwrap();
+    }
+    writer.finish().unwrap();
+
+    let position = |moves: &[&str]| {
+        let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+        play(&mut builder, moves).unwrap();
+        builder.position().clone()
+    };
+    for open in [Database::open, Database::open_for_position_search] {
+        let mut database = open(&path).unwrap();
+        let mut numbers = |moves: &[&str], page: usize| {
+            let found = database
+                .search_position(&position(moves), None, NonZeroUsize::new(page).unwrap())
+                .unwrap();
+            let numbers: Vec<_> = found.games.rows.iter().map(|row| row.number).collect();
+            (found.games.total, numbers, found.moves)
+        };
+        let (total, rows, moves) = numbers(&["e4"], 82);
+        assert_eq!(total, 16684);
+        assert_eq!(rows, (8101..=8200).collect::<Vec<_>>());
+        assert_eq!(
+            moves,
+            [
+                DatabaseMove {
+                    san: "e5".to_owned(),
+                    games: 16681,
+                    white_wins: 16681,
+                    draws: 0,
+                    black_wins: 0,
+                },
+                DatabaseMove {
+                    san: "c5".to_owned(),
+                    games: 3,
+                    white_wins: 0,
+                    draws: 3,
+                    black_wins: 0,
+                },
+            ]
+        );
+        let (total, rows, _) = numbers(&["e4", "e5"], 82);
+        assert_eq!(total, 16681);
+        assert_eq!(rows[..91], (8101..=8191).collect::<Vec<_>>());
+        assert_eq!(rows[91..], (8194..=8202).collect::<Vec<_>>());
+        let (total, rows, _) = numbers(&["e4", "e5"], 167);
+        assert_eq!((total, rows.len()), (16681, 81));
+        assert_eq!((rows[0], rows[80]), (16603, 16683));
+        let (total, rows, _) = numbers(&["e4", "c5"], 1);
+        assert_eq!((total, rows), (3, vec![8192, 8193, 16684]));
+    }
 }
 
 #[test]

@@ -486,11 +486,30 @@ impl<'file> Decoder<'file> {
         Ok(())
     }
 
+    /// Validates one main line and adds each of its positions to the signature.
+    pub(super) fn sign_main_line(
+        &mut self,
+        signature: &mut crate::positions::Signature<'_>,
+    ) -> io::Result<()> {
+        let (count, result, flags) = self.header()?;
+        let mut position = self.start(flags)?;
+        self.skip_tags()?;
+        for _ in 0..count {
+            let legal = read_main_move(&mut self.moves, &position)?;
+            let played = legal.map_or(Move::Null, Move::Legal);
+            signature.add(&position, Some(played), result);
+            advance(&mut position, legal)?;
+        }
+        signature.add(&position, None, result);
+        self.remaining -= 1;
+        Ok(())
+    }
+
+    /// Reads one game of a validated collection up to the first occurrence of the target.
     pub(super) fn next_position(
         &mut self,
         target: &Chess,
         line: &mut Vec<u8>,
-        mut collect: Option<&mut crate::positions::Signature<'_>>,
         keep_tags: bool,
         years: Option<&RangeInclusive<u16>>,
     ) -> io::Result<Option<PositionRecord>> {
@@ -516,28 +535,18 @@ impl<'file> Decoder<'file> {
         let mut moves = line.as_slice();
         let required = crate::positions::home_pawns(target);
         for ply in 0..line.len() / 2 {
-            // Only a previously validated line may stop when a required pawn has left.
-            if collect.is_none() && required & !crate::positions::home_pawns(&position) != 0 {
+            if required & !crate::positions::home_pawns(&position) != 0 {
                 break;
             }
             let legal = read_main_move(&mut moves, &position)?;
-            let played = legal.map_or(Move::Null, Move::Legal);
-            if let Some(signature) = &mut collect {
-                signature.add(&position, Some(played), result);
-            }
-            if record.found.is_none() && position == *target {
+            if position == *target {
                 record.found = Some(Occurrence {
                     ply,
-                    next: Some(played),
+                    next: Some(legal.map_or(Move::Null, Move::Legal)),
                 });
-                if collect.is_none() {
-                    break;
-                }
+                break;
             }
             advance(&mut position, legal)?;
-        }
-        if let Some(signature) = &mut collect {
-            signature.add(&position, None, result);
         }
         if record.found.is_none() && position == *target {
             record.found = Some(Occurrence {
@@ -854,13 +863,13 @@ mod tests {
         let mut decoder = database.decoder().unwrap();
         let mut line = Vec::new();
         let first = decoder
-            .next_position(&Chess::new(), &mut line, None, true, Some(&(2025..=2025)))
+            .next_position(&Chess::new(), &mut line, true, Some(&(2025..=2025)))
             .unwrap()
             .unwrap();
         assert!(first.found.is_none());
         assert_eq!(first.tags.capacity(), 0);
         let second = decoder
-            .next_position(&Chess::new(), &mut line, None, true, Some(&(2024..=2024)))
+            .next_position(&Chess::new(), &mut line, true, Some(&(2024..=2024)))
             .unwrap()
             .unwrap();
         assert_eq!(second.found.unwrap().ply, 0);
