@@ -11,6 +11,7 @@ import { expect } from "@wdio/globals";
 import { chooseBoardTool, expectMove, playExercise } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
+import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { tile } from "./tiles";
 
@@ -54,7 +55,11 @@ describe("guessing the moves of a game", () => {
         const boardTab = () => app.$('header [role="tab"][data-board-tab]');
 
         await pick("File", file, app);
-        await app.$("main:not([hidden]) table tbody tr").click();
+        await nativeClick(
+          app,
+          app.$("main:not([hidden]) table tbody tr"),
+          "double",
+        );
         await guess();
         await expect(tile("Notation", app)).not.toBeDisplayed();
         await expect(panel().$("h2")).toHaveText("White to move");
