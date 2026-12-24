@@ -4,6 +4,7 @@ import {
   Cloud,
   Cpu,
   Download,
+  Ellipsis,
   FolderInput,
   Globe,
   Gpu,
@@ -26,7 +27,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import collection from "../../controls/CollectionPage.module.css";
-import type { MenuEntries } from "../../controls/Menu";
+import { Menu, type MenuEntries, type MenuPoint } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
@@ -40,6 +41,7 @@ import styles from "./EnginesPage.module.css";
 import {
   cloudDisclosure,
   cloudEngines,
+  order as cloudServices,
   preferCloud,
   removeCloud,
   restoreCloud,
@@ -88,9 +90,8 @@ const {
   ready,
   defaultEngine,
   gear,
-  remove,
   confirmRemove,
-  notes,
+  cloudSwitch,
 } = styles;
 
 type Action = Extract<DesktopRequest, { type: "EngineInventory" }>["action"];
@@ -1015,10 +1016,12 @@ const freeServices: Record<CloudEngine, boolean> = {
 
 function CloudEngineRow({
   service,
+  on,
   preferred,
   busy,
 }: {
   service: CloudEngine;
+  on: boolean;
   preferred: boolean;
   busy: boolean;
 }) {
@@ -1041,7 +1044,7 @@ function CloudEngineRow({
         <button
           type="button"
           aria-describedby={label}
-          disabled={busy}
+          disabled={busy || !on}
           onClick={() => preferCloud(service)}
         >
           Make default
@@ -1057,14 +1060,16 @@ function CloudEngineRow({
       >
         <Info aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        className={remove}
-        aria-describedby={label}
-        onClick={() => removeCloud(service)}
-      >
-        Remove
-      </button>
+      <input
+        type="checkbox"
+        role="switch"
+        className={cloudSwitch}
+        aria-label={`Use ${name}`}
+        title={on ? "Turn off" : "Turn on"}
+        checked={on}
+        aria-checked={on}
+        onChange={() => (on ? removeCloud(service) : restoreCloud(service))}
+      />
       <dialog ref={information} className={about} aria-label={`About ${name}`}>
         <form method="dialog">
           <div className={projectName}>
@@ -1100,7 +1105,12 @@ export function EnginesPage({
   } = useEngineSettings(true);
   const [removing, setRemoving] = useState<string>();
   const cancelRemoval = useRef<HTMLButtonElement>(null);
-  const { preferred, removed, available } = useCloudEngines();
+  const [menu, setMenu] = useState<{
+    path: string;
+    point: MenuPoint;
+    trigger: HTMLButtonElement;
+  }>();
+  const { preferred, removed } = useCloudEngines();
   const testing =
     typeof pending === "object" && pending.type === "Test"
       ? pending.path
@@ -1136,15 +1146,16 @@ export function EnginesPage({
       {entries && entries.length > 0 && (
         <ul className={engines}>
           {entries.map(({ name, path, installed, test, is_default }, index) => {
-            const active = is_default && !preferred;
+            const chosen = is_default && !preferred;
             const confirming = removing === path;
             const project = state.offers?.find(
               (item) => item.installed?.path === path,
             );
+            const label = project?.name ?? name;
             return (
               <li
                 key={path}
-                data-default={active}
+                data-default={chosen}
                 onKeyDown={(event) => {
                   if (confirming && event.key === "Escape") {
                     event.preventDefault();
@@ -1178,6 +1189,9 @@ export function EnginesPage({
                   {reading === path && (
                     <div role="status">Reading settings…</div>
                   )}
+                  {testing === path && (
+                    <div role="status">Testing the UCI connection…</div>
+                  )}
                   {testing !== path && test?.type === "Ready" && (
                     <div className={ready} role="status">
                       <Check aria-hidden="true" />
@@ -1192,7 +1206,9 @@ export function EnginesPage({
                 </div>
                 {confirming ? (
                   <>
-                    <span role="status">Remove from list?</span>
+                    <span role="status">
+                      Remove from list? The program stays on disk.
+                    </span>
                     <button
                       type="button"
                       className={confirmRemove}
@@ -1208,7 +1224,7 @@ export function EnginesPage({
                   </>
                 ) : (
                   <>
-                    {active ? (
+                    {chosen ? (
                       <span className={defaultEngine}>Default</span>
                     ) : (
                       <button
@@ -1222,17 +1238,9 @@ export function EnginesPage({
                     )}
                     <button
                       type="button"
-                      disabled={busy}
-                      aria-describedby={`engine-${index}`}
-                      onClick={() => change({ type: "Test", path })}
-                    >
-                      {testing === path ? "Testing…" : "Test"}
-                    </button>
-                    <button
-                      type="button"
                       className={gear}
-                      aria-label={`Settings for ${project?.name ?? name}`}
-                      title={`Settings for ${project?.name ?? name}`}
+                      aria-label={`Settings for ${label}`}
+                      title={`Settings for ${label}`}
                       aria-haspopup="dialog"
                       aria-describedby={`engine-${index}`}
                       disabled={busy && reading !== path}
@@ -1246,30 +1254,55 @@ export function EnginesPage({
                     </button>
                   </>
                 )}
+                {/* One element for both, so that Cancel returns the focus to the menu button. */}
                 <button
                   type="button"
                   ref={confirming ? cancelRemoval : undefined}
-                  className={confirming ? undefined : remove}
+                  className={confirming ? undefined : gear}
                   disabled={busy && !confirming}
+                  aria-label={confirming ? undefined : `More for ${label}`}
+                  title={confirming ? undefined : `More for ${label}`}
+                  aria-haspopup={confirming ? undefined : "menu"}
                   aria-describedby={`engine-${index}`}
                   onClick={(event) => {
-                    event.currentTarget.focus();
-                    setRemoving(confirming ? undefined : path);
+                    const trigger = event.currentTarget;
+                    trigger.focus();
+                    if (confirming) {
+                      setRemoving(undefined);
+                      return;
+                    }
+                    const { left, bottom } = trigger.getBoundingClientRect();
+                    setMenu({ path, point: { x: left, y: bottom }, trigger });
                   }}
                 >
-                  {confirming ? "Cancel" : "Remove"}
+                  {confirming ? "Cancel" : <Ellipsis aria-hidden="true" />}
                 </button>
+                {menu?.path === path && active && (
+                  <Menu
+                    name={`More for ${label}`}
+                    placement={{ point: menu.point }}
+                    entries={[
+                      {
+                        name: "Test connection",
+                        disabled: busy,
+                        run: () => change({ type: "Test", path }),
+                      },
+                      {
+                        name: "Remove from list…",
+                        disabled: busy,
+                        run: () => setRemoving(path),
+                      },
+                    ]}
+                    onClose={(reason) => {
+                      if (reason === "dismiss") menu.trigger.focus();
+                      setMenu(undefined);
+                    }}
+                  />
+                )}
               </li>
             );
           })}
         </ul>
-      )}
-      {entries && entries.length > 0 && (
-        <div className={notes}>
-          <div>
-            Test checks the UCI connection. Remove leaves the program on disk.
-          </div>
-        </div>
       )}
       <section aria-label="Cloud engines">
         <div className={heading}>
@@ -1277,36 +1310,19 @@ export function EnginesPage({
             <Cloud aria-hidden="true" />
             Cloud engines
           </h2>
-          {removed.map((service) => (
-            <button
-              key={service}
-              type="button"
-              onClick={() => restoreCloud(service)}
-            >
-              <Plus aria-hidden="true" />
-              Add {cloudEngines[service].name}
-            </button>
-          ))}
         </div>
-        {available.length > 0 && (
-          <div className={services}>
-            {available.map((service) => (
-              <CloudEngineRow
-                key={service}
-                service={service}
-                preferred={preferred === service}
-                busy={
-                  typeof pending === "object" && pending.type === "SetDefault"
-                }
-              />
-            ))}
-          </div>
-        )}
-        <div className={notes}>
-          <div>
-            Remove takes a cloud engine out of the engine menu and stops its
-            lookups. Add it back here at any time.
-          </div>
+        <div className={services}>
+          {cloudServices.map((service) => (
+            <CloudEngineRow
+              key={service}
+              service={service}
+              on={!removed.includes(service)}
+              preferred={preferred === service}
+              busy={
+                typeof pending === "object" && pending.type === "SetDefault"
+              }
+            />
+          ))}
         </div>
       </section>
       <section aria-label="Remote engines">
