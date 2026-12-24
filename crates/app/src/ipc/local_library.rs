@@ -476,7 +476,7 @@ fn merge(source: &Path, directory: &Path) -> io::Result<LibraryResult> {
             publish_collection(&directory.join("databases.json"), &registered)?;
         }
         if added_cards > 0 {
-            publish_collection(&directory.join("library.json"), &cards)?;
+            library::publish(directory, &cards)?;
         }
         if entries.len() != file_count {
             let paths: Vec<_> = entries
