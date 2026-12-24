@@ -272,6 +272,7 @@ fn main() -> ExitCode {
                     results: result.into_iter().collect(),
                     sort,
                     descending,
+                    ..GameQuery::default()
                 };
                 exit_code(&database, list_database(&database, &query, page))
             }

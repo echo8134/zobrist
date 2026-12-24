@@ -14,8 +14,9 @@ use shakmaty::{Board, CastlingMode, Chess, Color, KnownOutcome, Outcome, Positio
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_store::{
     AnnotationKind, AnnotationQuery, ComparisonGame, ComparisonMove, Database, DatabaseMove,
-    DatabaseWriter, GameColumn, GameQuery, MaterialQuery, NameColumn, NameKind, NameQuery,
-    PgnGameRow, PlacementQuery, PositionComparison, SideMaterial, append_database_game, pgn_year,
+    DatabaseWriter, GameColumn, GameQuery, HeaderRanges, MaterialQuery, NameColumn, NameKind,
+    NameQuery, PgnGameRow, PlacementQuery, PositionComparison, RatedPlayers, SideMaterial,
+    append_database_game, pgn_year,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -747,6 +748,7 @@ fn game_lists_agree_with_and_without_an_index() {
                 results: result.map(str::to_owned).into_iter().collect(),
                 sort,
                 descending,
+                ..GameQuery::default()
             };
             for page in [None, Some(1), Some(2), Some(4), Some(6)] {
                 let page = page.and_then(NonZeroUsize::new);
@@ -879,6 +881,66 @@ fn every_page_agrees_with_and_without_an_index() {
 }
 
 #[test]
+fn ratings_and_codes_agree_with_and_without_an_index() {
+    let directory = Directory::new("ratings").unwrap();
+    let path = directory.0.join("games");
+    let mut games = varied_games(700).unwrap();
+    for (index, game) in games.iter_mut().enumerate() {
+        let tags = vec![
+            tag("White", ["Åsa", "Bo", "Cy"][index % 3]),
+            tag("Date", ["1999.01.01", "2003.??.??"][index / 2 % 2]),
+            tag("ECO", ["A04", "b90/05", "E99", "C4", "?"][index % 5]),
+            tag("WhiteElo", ["2500", " 2600 ", "0", "x"][index / 2 % 4]),
+            tag("BlackElo", ["2700", "2400", "2600"][index % 3]),
+        ];
+        *game = GameBuilder::new(tags, Chess::new()).finish(game.result());
+    }
+    grow(&path, &games, 650).unwrap();
+    let mut plain = without_index(&path).unwrap();
+    let mut database = Database::open(&path).unwrap();
+    for (ratings, codes, expected) in [
+        (Some((RatedPlayers::Both, 2500..=2700)), None, 235),
+        (Some((RatedPlayers::One, 2700..=3000)), None, 234),
+        (Some((RatedPlayers::Average, 2550..=2600)), None, 176),
+        (None, Some(100..=199), 140),
+        (Some((RatedPlayers::Both, 2500..=2600)), Some(0..=199), 48),
+    ] {
+        let ranges = HeaderRanges { ratings, codes };
+        for years in [None, Some(2000..=2003)] {
+            for player in [None, Some("o".to_owned())] {
+                for sort in [GameColumn::Number, GameColumn::White] {
+                    let mut query = GameQuery {
+                        players: player.clone().into_iter().collect(),
+                        years: years.clone(),
+                        ranges: ranges.clone(),
+                        sort,
+                        descending: true,
+                        ..GameQuery::default()
+                    };
+                    let page = NonZeroUsize::new(1);
+                    let found = database.query(&query, page).unwrap();
+                    let without = plain.query(&query, page).unwrap();
+                    assert_eq!((found.total, &found.rows), (without.total, &without.rows));
+                    if years.is_none() && player.is_none() {
+                        assert_eq!(found.total, expected, "{ranges:?}");
+                    }
+                    query.ranges = HeaderRanges::default();
+                    let admit = |row: &PgnGameRow| {
+                        ranges.admit(
+                            row.eco.as_deref(),
+                            row.white_elo.as_deref(),
+                            row.black_elo.as_deref(),
+                        )
+                    };
+                    let checked = database.query_filtered(&query, page, admit).unwrap();
+                    assert_eq!((found.total, found.rows), (checked.total, checked.rows));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn combined_filters_agree_with_and_without_an_index() {
     let directory = Directory::new("filters").unwrap();
     let path = directory.0.join("games");
@@ -943,6 +1005,7 @@ fn combined_filters_agree_with_and_without_an_index() {
                                 results: texts(results),
                                 sort,
                                 descending,
+                                ..GameQuery::default()
                             };
                             let rated = |row: &PgnGameRow| row.white_elo.is_none();
                             for page in [None, Some(1), Some(3)] {

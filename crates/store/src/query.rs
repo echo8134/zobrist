@@ -37,6 +37,76 @@ pub fn pgn_rating(elo: &str) -> Option<u16> {
     elo.trim().parse().ok().filter(|&elo| elo > 0)
 }
 
+/// The place of an ECO tag between A00, which is 0, and E99. A variation as in B90/05 has no
+/// effect.
+#[must_use]
+pub fn pgn_eco(code: &str) -> Option<u16> {
+    let &[letter, tens, ones] = code.trim().get(..3)?.as_bytes() else {
+        return None;
+    };
+    let letter = letter.to_ascii_uppercase();
+    (matches!(letter, b'A'..=b'E') && tens.is_ascii_digit() && ones.is_ascii_digit()).then(|| {
+        u16::from(letter - b'A') * 100 + u16::from(tens - b'0') * 10 + u16::from(ones - b'0')
+    })
+}
+
+/// Whose rating must lie in a range.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RatedPlayers {
+    /// Both players.
+    Both,
+    /// At least one player.
+    One,
+    /// The average of both.
+    Average,
+}
+
+/// The ratings and openings that a game must have. A missing or unreadable tag never matches.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HeaderRanges {
+    /// Whose rating must lie in which range.
+    pub ratings: Option<(RatedPlayers, RangeInclusive<u16>)>,
+    /// The first and last ECO code as [`pgn_eco`] reads them.
+    pub codes: Option<RangeInclusive<u16>>,
+}
+
+impl HeaderRanges {
+    /// Whether a game with these texts of its `ECO`, `WhiteElo` and `BlackElo` tags matches.
+    #[must_use]
+    pub fn admit(
+        &self,
+        eco: Option<&str>,
+        white_elo: Option<&str>,
+        black_elo: Option<&str>,
+    ) -> bool {
+        self.codes.as_ref().is_none_or(|codes| {
+            let code = eco.and_then(pgn_eco);
+            code.is_some_and(|code| codes.contains(&code))
+        }) && self.ratings.as_ref().is_none_or(|(players, range)| {
+            let fits = |elo: Option<u16>| elo.is_some_and(|elo| range.contains(&elo));
+            let white = || white_elo.and_then(pgn_rating);
+            let black = || black_elo.and_then(pgn_rating);
+            match players {
+                RatedPlayers::Both => fits(white()) && fits(black()),
+                RatedPlayers::One => fits(white()) || fits(black()),
+                RatedPlayers::Average => fits(
+                    white()
+                        .zip(black())
+                        .map(|(white, black)| white.midpoint(black)),
+                ),
+            }
+        })
+    }
+
+    fn admit_row(&self, row: &PgnGameRow) -> bool {
+        self.admit(
+            row.eco.as_deref(),
+            row.white_elo.as_deref(),
+            row.black_elo.as_deref(),
+        )
+    }
+}
+
 /// The result markers by their stored codes.
 const RESULTS: [&str; 4] = ["*", "1-0", "0-1", "1/2-1/2"];
 
@@ -93,6 +163,8 @@ pub struct GameQuery {
     pub years: Option<RangeInclusive<u16>>,
     /// Any of these result markers, or every result if there is none.
     pub results: Vec<String>,
+    /// The ratings and ECO codes.
+    pub ranges: HeaderRanges,
     /// The column to order matches by.
     pub sort: GameColumn,
     /// Put larger values first. Ties always keep their original order.
@@ -119,6 +191,7 @@ impl GameQuery {
             && self.events.is_empty()
             && self.years.is_none()
             && self.results.is_empty()
+            && self.ranges == HeaderRanges::default()
     }
 
     /// Where White, Black, the date or the event of a game puts it in this order, or nothing if
@@ -1069,16 +1142,22 @@ impl Database {
                     pgn_year(&row.date).is_some_and(|year| years.contains(&year))
                 })
                 && (query.results.is_empty() || query.results.contains(&row.result))
+                && query.ranges.admit_row(row)
                 && predicate.is_none_or(|predicate| predicate(row))
         };
         if let Some(index) = &self.index {
-            let list = if players.is_empty() && events.is_empty() && predicate.is_none() {
+            let by_year = players.is_empty()
+                && events.is_empty()
+                && query.ranges == HeaderRanges::default()
+                && predicate.is_none();
+            let list = if by_year {
                 self.list_by_year(index, query, offset..end, matches)
             } else {
                 let narrowing = Narrowing {
                     wanted: query.wanted(),
                     players: players.clone(),
                     events: events.clone(),
+                    ranges: query.ranges.clone(),
                 };
                 self.select_list(index, query, offset..end, &narrowing, None, matches)
             };
@@ -1340,7 +1419,42 @@ mod tests {
 
     use shakmaty::{Chess, Position};
 
-    use super::{Database, PositionComparison, date_group, name_group};
+    use super::{
+        Database, HeaderRanges, PositionComparison, RatedPlayers, date_group, name_group, pgn_eco,
+    };
+
+    #[test]
+    fn a_code_is_read_without_its_variation() {
+        let codes = ["A00", "e99", " B90/05 ", "F00", "B9", "", "B9é"];
+        assert_eq!(
+            codes.map(pgn_eco),
+            [Some(0), Some(499), Some(190), None, None, None, None]
+        );
+    }
+
+    #[test]
+    fn a_missing_rating_lies_in_no_range() {
+        let elos = [
+            ("2600", "2700"),
+            ("2590", "2610"),
+            ("2590", "2700"),
+            ("", "2600"),
+            ("0", "x"),
+        ];
+        for (players, expected) in [
+            (RatedPlayers::Both, [true, false, false, false, false]),
+            (RatedPlayers::One, [true, true, true, true, false]),
+            (RatedPlayers::Average, [true, true, true, false, false]),
+        ] {
+            let ranges = HeaderRanges {
+                ratings: Some((players, 2600..=u16::MAX)),
+                codes: None,
+            };
+            let admitted = elos.map(|(white, black)| ranges.admit(None, Some(white), Some(black)));
+            assert_eq!(admitted, expected, "{players:?}");
+            assert!(!ranges.admit(Some("A00"), None, None));
+        }
+    }
 
     #[test]
     fn groups_follow_the_order_of_the_texts() {
