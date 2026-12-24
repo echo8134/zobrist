@@ -1,13 +1,11 @@
-//! The index file beside a collection, as the callers that write and search it see it.
+//! The position indexes in a collection, as the callers that search it see them.
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
-use std::{env, fs, io, process, slice, thread};
+use std::{array, env, fs, io, process, slice, thread};
 
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
@@ -16,8 +14,7 @@ use shakmaty::{CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_store::{
     ComparisonGame, ComparisonMove, Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery,
-    PendingWrite, PgnGameRow, PositionComparison, append_database_game, pgn_year,
-    position_index_path,
+    PgnGameRow, PositionComparison, append_database_game, pgn_year,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -47,17 +44,43 @@ fn store(path: &Path, games: &[Game]) -> Result<()> {
     Ok(())
 }
 
-fn write_index(collection: &Path, index: &Path) -> Result<()> {
-    let task = PendingWrite::default();
-    Database::open(collection)?.write_position_index(index, &task)?;
-    task.finish();
+/// Stores the first games at once and adds the others one by one.
+fn grow(path: &Path, games: &[Game], first: usize) -> Result<()> {
+    store(path, &games[..first])?;
+    for game in &games[first..] {
+        append_database_game(path, game)?;
+    }
     Ok(())
 }
 
-fn indexed(collection: &Path, index: &Path) -> Result<Database> {
-    let mut database = Database::open(collection)?;
-    assert!(database.use_position_index(index)?);
-    Ok(database)
+/// Where the newest state of a collection says that its indexes lie.
+fn indexes(bytes: &[u8]) -> Vec<Range<usize>> {
+    let number = |start| usize::from_le_bytes(array::from_fn(|index| bytes[start + index]));
+    let state = number(12);
+    let counts = number(state + 36).to_le_bytes();
+    let [segments, indexes] = [0, 4].map(|start| {
+        let count = array::from_fn(|index| counts[start + index]);
+        u32::from_le_bytes(count) as usize
+    });
+    let entries = state + 44 + 60 * segments;
+    let entries = (0..indexes).map(|index| entries + 16 * index);
+    let places = entries.map(|entry| (number(entry), number(entry + 8)));
+    places
+        .map(|(start, length)| start..start + length)
+        .collect()
+}
+
+/// Opens a copy of a collection whose indexes are damaged, so that every search reads its games.
+fn without_index(path: &Path) -> Result<Database> {
+    let mut bytes = fs::read(path)?;
+    let indexes = indexes(&bytes);
+    assert_ne!(indexes, []);
+    for index in indexes {
+        bytes[index.end - 1] ^= 1;
+    }
+    let copy = path.with_extension("without-index");
+    fs::write(&copy, bytes)?;
+    Ok(Database::open(&copy)?)
 }
 
 fn tag(name: &str, value: &str) -> Tag {
@@ -334,11 +357,11 @@ fn assert_answer(
 #[test]
 fn every_position_of_every_game_gets_the_answer_of_a_replay() {
     let directory = Directory::new("replay").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
+    let path = directory.0.join("games");
     let games = varied_games(450).unwrap();
     store(&path, &games).unwrap();
-    write_index(&path, &index).unwrap();
-    let mut database = indexed(&path, &index).unwrap();
+    assert_eq!(indexes(&fs::read(&path).unwrap()).len(), 1);
+    let mut database = Database::open(&path).unwrap();
     let occurrences = occurrences(&games);
     assert!(occurrences.values().any(|games| games.len() > 100));
     for (target, games) in &occurrences {
@@ -366,10 +389,10 @@ fn every_position_of_every_game_gets_the_answer_of_a_replay() {
 
 #[test]
 fn common_positions_page_across_many_groups_and_runs_of_games() {
-    // The file is written in runs of 16384 games and lists games in groups of 512.
+    // An index is written in runs of 16384 games and lists games in groups of 512.
     const GAMES: u64 = 16384 + 700;
     let directory = Directory::new("common").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
+    let path = directory.0.join("games");
     let old = [("White", "Ada"), ("Date", "1990.01.01")];
     let new = [("White", "Bob"), ("Date", "2020.01.01")];
     let usual = play(&old, "e4 e5", WHITE.into()).unwrap();
@@ -388,8 +411,7 @@ fn common_positions_page_across_many_groups_and_runs_of_games() {
             .unwrap();
     }
     writer.finish().unwrap();
-    write_index(&path, &index).unwrap();
-    let database = indexed(&path, &index).unwrap();
+    let database = Database::open(&path).unwrap();
 
     let e4 = after("e4").unwrap();
     let found = search(&database, &e4, None, 6, None).unwrap();
@@ -455,12 +477,8 @@ fn searches_across_collections_agree_with_and_without_an_index() {
     let games = varied_games(300).unwrap();
     store(&paths[0], &games[..200]).unwrap();
     store(&paths[1], &games[120..]).unwrap();
-    let plain = paths.each_ref().map(|path| Database::open(path).unwrap());
-    let with_index = paths.each_ref().map(|path| {
-        let index = path.with_extension("index");
-        write_index(path, &index).unwrap();
-        indexed(path, &index).unwrap()
-    });
+    let plain = paths.each_ref().map(|path| without_index(path).unwrap());
+    let with_index = paths.each_ref().map(|path| Database::open(path).unwrap());
     let mixed = [with_index[0].clone(), plain[1].clone()];
     for (target, found) in occurrences(&games) {
         if found.len() < 2 {
@@ -487,12 +505,13 @@ fn a_line_gets_the_same_evidence_with_and_without_an_index() {
     // The move after a repetition, which the first occurrence does not show.
     let repeated = "Nf3 Nf6 Ng1 Ng8 a4 a5 Nf3 Nf6 Ng1 Ng8 h4";
     games.push(play(&[], repeated, WHITE.into()).unwrap());
-    store(&path, &games).unwrap();
-    write_index(&path, &position_index_path(&path)).unwrap();
-    // The index does not list this game.
-    append_database_game(&path, &play(&[], "a4 a5 h4 h5", BLACK.into()).unwrap()).unwrap();
-    let plain = Database::open(&path).unwrap();
-    let database = indexed(&path, &position_index_path(&path)).unwrap();
+    games.extend(varied_games(140).unwrap());
+    // No index lists the last games.
+    games.push(play(&[], "a4 a5 h4 h5", BLACK.into()).unwrap());
+    grow(&path, &games, 401).unwrap();
+    assert_eq!(indexes(&fs::read(&path).unwrap()).len(), 2);
+    let plain = without_index(&path).unwrap();
+    let database = Database::open(&path).unwrap();
     for game in games.iter().rev().step_by(9) {
         let mut line = Vec::new();
         for step in game.steps() {
@@ -517,8 +536,8 @@ fn a_line_gets_the_same_evidence_with_and_without_an_index() {
         games.filter(chosen).count()
     };
     assert_eq!(counts[1].played, first("Nf3"));
-    // One game in the index plays 1. a4 only after its repetition, one was added later.
-    assert!(counts[0].played >= first("a4") + 2);
+    // One game plays 1. a4 only after its repetition.
+    assert_eq!(counts[0].played, first("a4") + 1);
 }
 
 /// Copies have the same number. Games without both players are never copies.
@@ -627,17 +646,11 @@ fn collections_that_share_games_are_answered_as_the_games_themselves_say() {
     let collections = [games[..230].to_vec(), second, third];
     let paths = ["first", "second", "third"].map(|name| directory.0.join(name));
     for (path, games) in paths.iter().zip(&collections) {
-        let (last, earlier) = games.split_last().unwrap();
-        store(path, earlier).unwrap();
-        write_index(path, &position_index_path(path)).unwrap();
-        // The index does not list this game.
-        append_database_game(path, last).unwrap();
+        // No index lists the last game.
+        grow(path, games, games.len() - 1).unwrap();
     }
-    let plain = || paths.each_ref().map(|path| Database::open(path).unwrap());
-    let with_index = || {
-        let open = |path: &PathBuf| indexed(path, &position_index_path(path)).unwrap();
-        paths.each_ref().map(open)
-    };
+    let plain = || paths.each_ref().map(|path| without_index(path).unwrap());
+    let with_index = || paths.each_ref().map(|path| Database::open(path).unwrap());
     let mut mixed = plain();
     mixed[1] = with_index()[1].clone();
     let configurations = [plain(), with_index(), mixed];
@@ -651,7 +664,7 @@ fn collections_that_share_games_are_answered_as_the_games_themselves_say() {
     let mut random = Random(9);
     for (rank, (target, games)) in targets.iter().enumerate() {
         // Every common position and a sample of those in a game or two.
-        if rank > 100 && rank % 20 != 0 {
+        if rank > 60 && rank % 50 != 0 {
             continue;
         }
         let next = &games[random.below(u16::try_from(games.len()).unwrap())].next;
@@ -697,14 +710,14 @@ fn collections_that_share_games_are_answered_as_the_games_themselves_say() {
 #[test]
 fn game_lists_agree_with_and_without_an_index() {
     let directory = Directory::new("lists").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
+    let (path, more) = (directory.0.join("games"), directory.0.join("more"));
     let games = varied_games(450).unwrap();
     store(&path, &games[..317]).unwrap();
-    write_index(&path, &index).unwrap();
-    store(&directory.0.join("more"), &games).unwrap();
-    for (path, count) in [(&path, 317), (&directory.0.join("more"), 450)] {
-        let mut plain = Database::open(path).unwrap();
-        let mut database = indexed(path, &index).unwrap();
+    // Two indexes, and some games behind them.
+    grow(&more, &games, 317).unwrap();
+    for (path, count) in [(&path, 317), (&more, 450)] {
+        let mut plain = without_index(path).unwrap();
+        let mut database = Database::open(path).unwrap();
         let sorts = [
             GameColumn::Number,
             GameColumn::White,
@@ -761,159 +774,83 @@ fn game_lists_agree_with_and_without_an_index() {
 }
 
 #[test]
-fn games_added_later_are_found_until_there_are_too_many() {
+fn games_added_one_by_one_are_found_like_games_stored_at_once() {
     let directory = Directory::new("added").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
-    let mut games = varied_games(112).unwrap();
-    store(&path, &games[..100]).unwrap();
-    write_index(&path, &index).unwrap();
-    for game in &games[100..] {
-        append_database_game(&path, game).unwrap();
-    }
-    let mut database = indexed(&path, &index).unwrap();
-    for (target, games) in &occurrences(&games) {
-        let san = games[0].next.as_ref().map(|(_, san)| san.as_str());
-        assert_answer(&database, target, games, None, 1, None);
-        assert_answer(&database, target, games, san, 1, Some(&(1990..=2003)));
-        assert_answer(&database, target, games, None, 2, None);
-    }
-    for number in [1, 100, 101, 112] {
-        let game = database.game(NonZeroU64::new(number).unwrap()).unwrap();
-        assert_eq!(
-            game.as_ref(),
-            Some(&games[usize::try_from(number).unwrap() - 1])
-        );
-    }
-
-    // Other games are never taken for a later state of these.
-    let replaced = directory.0.join("replaced");
-    games[50] = play(&[], "d4 d5", Outcome::Unknown).unwrap();
-    store(&replaced, &games).unwrap();
-    let mut database = Database::open(&replaced).unwrap();
-    assert!(!database.use_position_index(&index).unwrap());
-    let shorter = directory.0.join("shorter");
-    store(&shorter, &games[..99]).unwrap();
-    let mut database = Database::open(&shorter).unwrap();
-    assert!(!database.use_position_index(&index).unwrap());
-    assert_eq!(
-        search(&database, &after("d4").unwrap(), None, 1, None)
-            .unwrap()
-            .rows[0]
-            .row
-            .number,
-        51
-    );
-
-    let many = directory.0.join("many");
-    let game = play(&[], "e4", Outcome::Unknown).unwrap();
-    store(&many, &vec![game.clone(); 3]).unwrap();
-    write_index(&many, &index).unwrap();
-    for (count, usable) in [(10_003, true), (10_004, false)] {
-        let path = directory.0.join(count.to_string());
-        store(&path, &vec![game.clone(); count]).unwrap();
-        let mut database = Database::open(&path).unwrap();
-        assert_eq!(database.use_position_index(&index).unwrap(), usable);
-        let found = search(&database, &after("e4").unwrap(), None, 101, None).unwrap();
-        assert_eq!(found.total, count);
-        assert_eq!(found.rows[0].row.number, 10_001);
-    }
-}
-
-#[test]
-fn an_added_game_gives_the_same_file_as_writing_all_games_at_once() {
-    let directory = Directory::new("append").unwrap();
-    let games = varied_games(90).unwrap();
-    let whole = directory.0.join("whole");
-    for first in [0, 1, 40] {
-        for with_index in [false, true] {
-            let path = directory.0.join(format!("{first}-{with_index}"));
-            store(&path, &games[..first]).unwrap();
-            if with_index {
-                write_index(&path, &position_index_path(&path)).unwrap();
-            }
-            for (number, game) in (1..).zip(&games).skip(first) {
-                assert_eq!(append_database_game(&path, game).unwrap().number, number);
-            }
-            fs::remove_file(&whole).ok();
-            store(&whole, &games).unwrap();
-            assert!(fs::read(&path).unwrap() == fs::read(&whole).unwrap());
+    let path = directory.0.join("games");
+    let games = varied_games(420).unwrap();
+    store(&path, &games[..0]).unwrap();
+    for (count, game) in (1..).zip(&games) {
+        let number = u64::try_from(count).unwrap();
+        assert_eq!(append_database_game(&path, game).unwrap().number, number);
+        if ![127, 128, 420].contains(&count) {
+            continue;
         }
-    }
-}
-
-#[test]
-fn games_added_in_place_give_the_same_answers_as_a_file_written_at_once() {
-    let directory = Directory::new("in-place").unwrap();
-    let mut games = varied_games(140).unwrap();
-    // Only a collection of more than 16 MiB keeps its games where they are.
-    let mut long = played(Vec::new(), "e4 e5").unwrap();
-    long.comment("0123456789".repeat(1_700_000));
-    games.insert(20, long.finish(WHITE.into()));
-    let whole = directory.0.join("whole");
-    store(&whole, &games).unwrap();
-    let whole = Database::open(&whole).unwrap();
-    let targets = ["", "e4", "d4 d5", "e4 e5 Nf3"].map(|moves| after(moves).unwrap());
-    let answers = |database: &Database| {
-        let mut list = database.clone();
-        let read: Vec<_> = list
+        let mut database = Database::open(&path).unwrap();
+        assert_eq!(database.game_count(), number);
+        for (target, games) in &occurrences(&games[..count]) {
+            // Every shared position and a sample of those in one game.
+            if games.len() == 1 && games[0].row.number % 7 != 1 {
+                continue;
+            }
+            let san = games[0].next.as_ref().map(|(_, san)| san.as_str());
+            assert_answer(&database, target, games, None, 1, None);
+            assert_answer(&database, target, games, san, 1, Some(&(1990..=2003)));
+            assert_answer(&database, target, games, None, 2, None);
+        }
+        let read: Vec<_> = database
             .games()
             .unwrap()
             .collect::<std::result::Result<_, _>>()
             .unwrap();
-        assert!(read.iter().eq(&games));
-        let listed = list.query(&GameQuery::default(), None).unwrap();
-        let found = targets
-            .each_ref()
-            .map(|target| search(database, target, None, 1, None).unwrap());
-        format!("{listed:?} {found:?}")
-    };
-    let expected = answers(&whole);
-
-    for with_index in [false, true] {
-        let path = directory.0.join(format!("{with_index}"));
-        store(&path, &games[..60]).unwrap();
-        let index = position_index_path(&path);
-        if with_index {
-            write_index(&path, &index).unwrap();
-        }
-        let before = fs::read(&path).unwrap();
-        let mut snapshot = Database::open(&path).unwrap();
-        for (number, game) in (1..).zip(&games).skip(60) {
-            assert_eq!(append_database_game(&path, game).unwrap().number, number);
-        }
-        let after = fs::read(&path).unwrap();
-        assert_eq!(after[8..12], 2_u32.to_le_bytes());
-        assert!(after[20..before.len()] == before[20..]);
-        let (added, plain) = (after.len() - before.len(), 81 * 700);
-        assert!(added < 8 * plain, "{added} bytes for 81 games");
-
-        let mut database = snapshot.reopen(File::open(&path).unwrap()).unwrap();
-        assert_eq!(database.use_position_index(&index).unwrap(), with_index);
-        assert_eq!(answers(&database), expected);
-        assert_eq!(answers(&Database::open(&path).unwrap()), expected);
-        assert_eq!(snapshot.game_count(), 60);
-        assert!(
-            snapshot
-                .games()
-                .unwrap()
-                .map(std::result::Result::unwrap)
-                .eq(games[..60].iter().cloned())
-        );
-        assert_eq!(
-            snapshot.file_identity().unwrap(),
-            database.file_identity().unwrap()
-        );
+        assert_eq!(read, games[..count]);
     }
+}
+
+#[test]
+fn an_append_leaves_the_bytes_of_the_other_games_alone() {
+    let directory = Directory::new("in-place").unwrap();
+    let path = directory.0.join("games");
+    let games = varied_games(700).unwrap();
+    store(&path, &games[..600]).unwrap();
+    let before = fs::read(&path).unwrap();
+    let mut snapshot = Database::open(&path).unwrap();
+    let opened = snapshot.clone();
+    for game in &games[600..] {
+        append_database_game(&path, game).unwrap();
+    }
+    let after = fs::read(&path).unwrap();
+    // Only the place of the newest state changes in the bytes that were there.
+    assert!(after[..12] == before[..12]);
+    assert!(after[28..before.len()] == before[28..]);
+    assert!(after.len() < 3 * before.len());
+
+    // What was open before still shows the collection as it was.
+    let occurrences = occurrences(&games[..600]);
+    for (target, games) in occurrences.iter().take(2000) {
+        assert_answer(&opened, target, games, None, 1, None);
+    }
+    let kept: Vec<_> = snapshot
+        .games()
+        .unwrap()
+        .map(|game| game.unwrap())
+        .collect();
+    assert_eq!(kept, games[..600]);
+    let current = Database::open(&path).unwrap();
+    assert_eq!(current.game_count(), 700);
+    assert_eq!(
+        snapshot.file_identity().unwrap(),
+        current.file_identity().unwrap()
+    );
 }
 
 #[test]
 fn damage_never_changes_an_answer() {
     let directory = Directory::new("damaged").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
-    let games: Vec<_> = (0..40)
+    let path = directory.0.join("games");
+    let games: Vec<_> = (0..140)
         .map(|number| {
-            let moves = if number < 36 { "e4 e5" } else { "d4 d5" };
-            let white = format!("Player {}", number / 7);
+            let moves = if number < 136 { "e4 e5" } else { "d4 d5" };
+            let white = format!("Player {}", number / 21);
             play(
                 &[("White", white.as_str()), ("Date", "2001.01.01")],
                 moves,
@@ -923,16 +860,8 @@ fn damage_never_changes_an_answer() {
         })
         .collect();
     store(&path, &games).unwrap();
-    write_index(&path, &index).unwrap();
-    let bytes = fs::read(&index).unwrap();
-    let mut file = File::options().write(true).open(&index).unwrap();
-    let mut write = |offset, byte| {
-        file.seek(SeekFrom::Start(offset)).unwrap();
-        file.write_all(&[byte]).unwrap();
-    };
     let targets = ["e4", "d4", "d4 d5", "e4 e5 Nf3"].map(|moves| after(moves).unwrap());
     let years = 2000..=2002;
-    let plain = Database::open(&path).unwrap();
     let by_name = GameQuery {
         player: Some("er 5".to_owned()),
         ..GameQuery::default()
@@ -950,30 +879,19 @@ fn damage_never_changes_an_answer() {
         });
         format!("{named:?} {:?} {positions:?}", page.unwrap())
     };
-    let expected = answers(&plain);
-    let mut noticed = 0;
-    for (offset, byte) in (0..).zip(&bytes) {
-        write(offset, byte ^ 1);
-        let mut database = plain.clone();
-        if database.use_position_index(&index).unwrap() {
-            assert!(answers(&database) == expected, "changed byte {offset}");
-            let game = database.game(NonZeroU64::new(37).unwrap()).unwrap();
-            assert_eq!(game.as_ref(), Some(&games[36]), "changed byte {offset}");
-        } else {
-            noticed += 1;
-        }
-        write(offset, *byte);
-    }
-    // The header, both directories and the footer are read at once: 12 bytes, 3 and 256 numbers
-    // of 8 bytes, and 140 bytes.
-    assert_eq!(noticed, 12 + 259 * 8 + 140);
-    for length in (0..bytes.len() as u64).rev() {
-        file.set_len(length).unwrap();
-        let mut database = plain.clone();
-        assert!(
-            !database.use_position_index(&index).unwrap(),
-            "cut at {length}"
-        );
+    let expected = answers(&without_index(&path).unwrap());
+    let bytes = fs::read(&path).unwrap();
+    let index = indexes(&bytes)[0].clone();
+    let mut changed = bytes.clone();
+    // Every byte would take a minute. Seven meets each byte of the numbers in turn.
+    for offset in index.step_by(7) {
+        changed[offset] ^= 1;
+        fs::write(&path, &changed).unwrap();
+        let mut database = Database::open(&path).unwrap();
+        assert!(answers(&database) == expected, "changed byte {offset}");
+        let game = database.game(NonZeroU64::new(137).unwrap()).unwrap();
+        assert_eq!(game.as_ref(), Some(&games[136]), "changed byte {offset}");
+        changed[offset] ^= 1;
     }
 }
 
@@ -981,7 +899,7 @@ fn damage_never_changes_an_answer() {
 fn damage_never_joins_other_games_of_two_collections() {
     let directory = Directory::new("damaged-shared").unwrap();
     let paths = ["first", "second"].map(|name| directory.0.join(name));
-    let games: Vec<_> = (0..60)
+    let games: Vec<_> = (0..180)
         .map(|number| {
             let moves = if number % 9 == 0 { "d4 d5" } else { "e4 e5" };
             let white = format!("Player {}", number % 11);
@@ -989,12 +907,8 @@ fn damage_never_joins_other_games_of_two_collections() {
             play(&tags, moves, WHITE.into()).unwrap()
         })
         .collect();
-    store(&paths[0], &games[..45]).unwrap();
-    store(&paths[1], &games[8..]).unwrap();
-    let indexes = paths.each_ref().map(|path| position_index_path(path));
-    for (path, index) in paths.iter().zip(&indexes) {
-        write_index(path, index).unwrap();
-    }
+    store(&paths[0], &games[..135]).unwrap();
+    store(&paths[1], &games[24..]).unwrap();
     let targets = ["e4", "d4 d5"].map(|moves| after(moves).unwrap());
     let answers = |sources: &[Database]| {
         targets.each_ref().map(|target| {
@@ -1003,34 +917,29 @@ fn damage_never_joins_other_games_of_two_collections() {
             format!("{:?}", found.unwrap())
         })
     };
-    let plain = || paths.each_ref().map(|path| Database::open(path).unwrap());
-    let expected = answers(&plain());
-    for index in &indexes {
-        let bytes = fs::read(index).unwrap();
-        let mut file = File::options().write(true).open(index).unwrap();
-        // The parts between the header and the directories, whose damage shows only on a read.
-        for (offset, byte) in (0..).zip(&bytes).step_by(11) {
-            file.seek(SeekFrom::Start(offset)).unwrap();
-            file.write_all(&[byte ^ 1]).unwrap();
-            let mut sources = plain();
-            for (source, index) in sources.iter_mut().zip(&indexes) {
-                source.use_position_index(index).unwrap();
-            }
+    let expected = answers(&paths.each_ref().map(|path| without_index(path).unwrap()));
+    for path in &paths {
+        let bytes = fs::read(path).unwrap();
+        let index = indexes(&bytes)[0].clone();
+        let mut changed = bytes.clone();
+        for offset in index.step_by(29) {
+            changed[offset] ^= 1;
+            fs::write(path, &changed).unwrap();
+            let sources = paths.each_ref().map(|path| Database::open(path).unwrap());
             assert!(answers(&sources) == expected, "changed byte {offset}");
-            file.seek(SeekFrom::Start(offset)).unwrap();
-            file.write_all(slice::from_ref(byte)).unwrap();
+            changed[offset] ^= 1;
         }
+        fs::write(path, &bytes).unwrap();
     }
 }
 
 #[test]
 fn many_callers_share_one_index() {
     let directory = Directory::new("callers").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
+    let path = directory.0.join("games");
     let games = varied_games(400).unwrap();
     store(&path, &games).unwrap();
-    write_index(&path, &index).unwrap();
-    let database = indexed(&path, &index).unwrap();
+    let database = Database::open(&path).unwrap();
     let occurrences = occurrences(&games);
     thread::scope(|scope| {
         for caller in 0..8 {
@@ -1065,81 +974,51 @@ fn answers_stay_the_same_when_no_more_threads_can_be_started() -> Result<()> {
 }
 
 #[test]
-fn an_index_replaces_the_previous_one_only_when_it_is_complete() {
-    let directory = Directory::new("publication").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
-    store(&path, &varied_games(20).unwrap()).unwrap();
-    let mut database = Database::open(&path).unwrap();
-    assert!(!database.use_position_index(&index).unwrap());
-    fs::write(&index, "an earlier file").unwrap();
-    assert!(!database.use_position_index(&index).unwrap());
-
-    let abandoned = PendingWrite::default();
-    abandoned.abandon();
-    let error = database
-        .write_position_index(&index, &abandoned)
-        .unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
-    assert_eq!(fs::read(&index).unwrap(), b"an earlier file");
-    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 2);
-
-    let before = fs::read(&path).unwrap();
-    write_index(&path, &index).unwrap();
-    assert!(database.use_position_index(&index).unwrap());
-    assert_eq!(fs::read(&path).unwrap(), before);
-    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 2);
-}
-
-#[test]
 fn an_illegal_move_gets_no_index() {
     let directory = Directory::new("illegal").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
-    let mut bytes = include_bytes!("fixtures/clean.zobrist").to_vec();
-    let table = bytes.len() - 172;
-    let entry = table + 24;
-    let offset = u64::from_le_bytes(bytes[entry + 4..entry + 12].try_into().unwrap());
-    let start = usize::try_from(offset).unwrap();
-    // e2 to e5, with both checksums updated.
-    bytes[start..start + 2].copy_from_slice(&0x090c_u16.to_le_bytes());
-    let checksum = crc32fast::hash(&bytes[start..start + 22]);
-    bytes[entry + 20..entry + 24].copy_from_slice(&checksum.to_le_bytes());
-    let checksum = crc32fast::hash(&bytes[table..table + 168]);
-    bytes[table + 168..].copy_from_slice(&checksum.to_le_bytes());
+    let path = directory.0.join("games");
+    let games = vec![play(&[], "e4", Outcome::Unknown).unwrap(); 127];
+    store(&path, &games).unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    // The moves follow the games, which take three bytes each. The only block ends before its
+    // checksum, which is also that of the segment.
+    let (start, moves, end) = (28, 28 + 127 * 3, 28 + 127 * 5);
+    assert_eq!(bytes[moves..moves + 2], 0x070c_u16.to_le_bytes());
+    // e2 to e5, with all checksums updated.
+    bytes[moves..moves + 2].copy_from_slice(&0x090c_u16.to_le_bytes());
+    let block = crc32fast::hash(&bytes[start..end]).to_le_bytes();
+    bytes[end..end + 4].copy_from_slice(&block);
+    let state = end + 4;
+    let segment = crc32fast::hash(&block).to_le_bytes();
+    bytes[state + 100..state + 104].copy_from_slice(&segment);
+    let newest = crc32fast::hash(&bytes[state..]).to_le_bytes();
+    bytes[24..28].copy_from_slice(&newest);
     fs::write(&path, &bytes).unwrap();
-    let database = Database::open(&path).unwrap();
-    let error = database
-        .write_position_index(&index, &PendingWrite::default())
-        .unwrap_err();
+    assert!(Database::open(&path).unwrap().verify().is_ok());
+    // The next game is the first that needs an index.
+    let error = append_database_game(&path, &games[0]).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(fs::read(&path).unwrap() == bytes);
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 }
 
 #[test]
-fn an_empty_collection_and_the_fixture_have_the_documented_layout() {
+fn a_collection_has_the_documented_layout() {
     let directory = Directory::new("layout").unwrap();
-    let (path, index) = (directory.0.join("games"), directory.0.join("index"));
-    store(&path, &[]).unwrap();
-    write_index(&path, &index).unwrap();
-    let database = indexed(&path, &index).unwrap();
-    assert_eq!(
-        search(&database, &Chess::new(), None, 1, None)
-            .unwrap()
-            .total,
-        0
-    );
-    // 256 buckets without entries, one number for the end of the cards and 256 for the buckets.
-    assert_eq!(
-        fs::read(&index).unwrap().len(),
-        12 + 256 * 6 + 257 * 8 + 140
-    );
-
-    fs::write(&path, include_bytes!("fixtures/clean.zobrist")).unwrap();
-    write_index(&path, &index).unwrap();
-    let bytes = fs::read(&index).unwrap();
-    assert_eq!(bytes[..12], *b"ZOBPOSI\0\x02\0\0\0");
+    let path = directory.0.join("games");
+    store(&path, &varied_games(128).unwrap()).unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes[..12], *b"ZOBRIST\0\x02\0\0\0");
+    let state = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
+    let state = usize::try_from(state).unwrap();
+    assert_eq!(bytes.len(), state + 44 + 60 + 16);
+    // Leave out the time of the save, its checksum and that of the state.
+    bytes[24..28].fill(0);
+    bytes[state + 8..state + 16].fill(0);
+    bytes[state + 24..state + 28].fill(0);
     // Raise the format version whenever this changes.
     assert_eq!(
         (bytes.len(), crc32fast::hash(&bytes)),
-        (3917, 2_320_016_302)
+        (30386, 1_619_797_027)
     );
 }

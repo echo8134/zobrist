@@ -137,11 +137,9 @@ or request logs. Never reuse an account ID or rename the configuration. Replace 
 reference only while stopped and assign a fresh collection ID if numbering changes.
 The service opens one snapshot per collection at startup.
 
-Write a position index beside each large reference with
-`zobrist database index FILE.zobrist`, and again after you replace it. A search
-then takes a few short reads instead of a pass over every game. The server uses
-`FILE.zobrist.positions` from its next start. It searches without an index that is
-damaged or belongs to other games, and says so on standard error.
+The server refuses to start with a reference in an earlier file format. While it is
+stopped, run `zobrist database upgrade FILE.zobrist` on each one. The upgrade also
+writes the index that lets a search find any position without reading every game.
 
 On an isolated guest with the paths prepared, verify the example before using it.
 The unit limits persistent writes to history, unsets both Sentry variables and

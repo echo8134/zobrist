@@ -4,7 +4,8 @@ use std::io::{Cursor, Seek, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process;
-use std::{fs, io};
+use std::time::{SystemTime, UNIX_EPOCH};
+use std::{array, fs, io, iter};
 
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 use shakmaty::fen::Fen;
@@ -14,7 +15,8 @@ use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
     Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, ImportError, OpenError,
-    PendingWrite, PositionMatches, append_database_game, import_pgn, import_pgn_for_task, zip_pgns,
+    PendingWrite, PositionMatches, append_database_game, import_pgn, import_pgn_for_task,
+    upgrade_database, zip_pgns,
 };
 
 struct Directory(PathBuf);
@@ -56,6 +58,42 @@ fn store(path: &Path, games: &[Game]) -> io::Result<()> {
         writer.push(game)?;
     }
     writer.finish()
+}
+
+/// The `u64` at this byte.
+fn number(bytes: &[u8], start: usize) -> usize {
+    usize::from_le_bytes(array::from_fn(|index| bytes[start + index]))
+}
+
+/// Where a part of the only segment starts.
+fn part(bytes: &[u8], part: usize) -> usize {
+    let segment = number(bytes, 12) + 44;
+    let lengths = (0..part).map(|part| number(bytes, segment + 16 + 8 * part));
+    number(bytes, segment) + lengths.sum::<usize>()
+}
+
+/// Makes the checksums of the only segment and of the state behind it fit a change.
+fn seal(bytes: &mut [u8]) {
+    let state = number(bytes, 12);
+    let (start, end) = (part(bytes, 0), part(bytes, 5));
+    let blocks = bytes[start..end].chunks(16 * 1024);
+    let checksums: Vec<_> = blocks
+        .flat_map(|block| crc32fast::hash(block).to_le_bytes())
+        .collect();
+    bytes[end..end + checksums.len()].copy_from_slice(&checksums);
+    let checksum = crc32fast::hash(&checksums).to_le_bytes();
+    bytes[state + 100..state + 104].copy_from_slice(&checksum);
+    let checksum = crc32fast::hash(&bytes[state..]).to_le_bytes();
+    bytes[24..28].copy_from_slice(&checksum);
+}
+
+/// The bytes of a collection without the time of its save and the checksums that depend on it.
+fn undated(mut bytes: Vec<u8>) -> Vec<u8> {
+    let state = number(&bytes, 12);
+    for range in [24..28, state + 8..state + 16, state + 24..state + 28] {
+        bytes[range].fill(0);
+    }
+    bytes
 }
 
 fn read(path: &Path) -> Result<Vec<Game>, OpenError> {
@@ -190,13 +228,13 @@ fn a_large_collection_counts_every_game_across_its_separately_replayed_runs() {
         play(&mut builder, moves).unwrap();
         builder.position().clone()
     };
-    let index = directory.0.join("games.positions");
-    let task = PendingWrite::default();
+    let indexed = Database::open(&path).unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    let index_end = number(&bytes, 12) - 1;
+    bytes[index_end] ^= 1;
+    let path = directory.0.join("damaged-index");
+    fs::write(&path, bytes).unwrap();
     let scanned = Database::open(&path).unwrap();
-    scanned.write_position_index(&index, &task).unwrap();
-    task.finish();
-    let mut indexed = Database::open(&path).unwrap();
-    assert!(indexed.use_position_index(&index).unwrap());
     for mut database in [scanned, indexed] {
         let mut numbers = |moves: &[&str], page: usize| {
             let found = database
@@ -240,7 +278,7 @@ fn a_large_collection_counts_every_game_across_its_separately_replayed_runs() {
 }
 
 #[test]
-fn a_tag_of_more_than_a_megabyte_reads_back_with_and_without_an_index() {
+fn a_tag_of_more_than_a_megabyte_reads_back() {
     let directory = Directory::new("long-tag").unwrap();
     let path = directory.0.join("games");
     let game = GameBuilder::new(
@@ -248,15 +286,13 @@ fn a_tag_of_more_than_a_megabyte_reads_back_with_and_without_an_index() {
         Chess::new(),
     )
     .finish(Outcome::Unknown);
-    store(&path, std::slice::from_ref(&game)).unwrap();
-    assert_eq!(read(&path).unwrap(), std::slice::from_ref(&game));
-    let index = directory.0.join("games.positions");
-    let task = PendingWrite::default();
+    // With so many games the collection has an index.
+    let games = vec![game; 128];
+    store(&path, &games).unwrap();
+    assert_eq!(read(&path).unwrap(), games);
     let mut database = Database::open(&path).unwrap();
-    database.write_position_index(&index, &task).unwrap();
-    task.finish();
-    assert!(database.use_position_index(&index).unwrap());
-    assert_eq!(database.game(NonZeroU64::MIN).unwrap(), Some(game));
+    let game = database.game(NonZeroU64::MIN).unwrap();
+    assert_eq!(game.as_ref(), games.first());
 }
 
 #[test]
@@ -345,7 +381,6 @@ fn append_database_game_keeps_both_versions_and_indexes_the_new_line() {
 
     let mut current = Database::open(&path).unwrap();
     assert_eq!(current.file_identity().unwrap(), added.file_identity);
-    assert_ne!(previous.file_identity().unwrap(), added.file_identity);
     assert_eq!(matches(&mut current).total, 1);
     assert_eq!(matches(&mut current).rows[0].number, 2);
     assert_eq!(matches(&mut previous).total, 0);
@@ -388,65 +423,45 @@ fn append_database_game_requires_an_existing_writable_unlocked_database() {
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 }
 
-/// A collection of more than 16 MiB, to which games are added in place, and games to add.
-fn large(path: &Path) -> io::Result<Vec<Game>> {
-    let game = |number: usize, comment: String| -> io::Result<Game> {
-        let mut game = GameBuilder::new(
-            vec![tag("White", &format!("Player {number}")), tag("Round", "1")],
-            Chess::new(),
-        );
-        play(&mut game, &["d4", "d5"]).map_err(io::Error::other)?;
-        game.comment(comment);
-        Ok(game.finish(Outcome::Unknown))
-    };
-    let mut games = vec![game(0, "0123456789".repeat(1_700_000))?];
-    store(path, &games)?;
-    for number in 1..6 {
-        games.push(game(number, "Added".to_owned())?);
-    }
-    Ok(games)
-}
-
-/// Compares without printing the long games.
-fn holds(path: &Path, games: &[Game]) -> bool {
-    read(path).is_ok_and(|found| found == games)
+fn small_game(number: usize) -> Result<Game, String> {
+    let mut game = GameBuilder::new(
+        vec![tag("White", &format!("Player {number}")), tag("Round", "1")],
+        Chess::new(),
+    );
+    play(&mut game, &["d4", "d5"])?;
+    game.comment("Added".to_owned());
+    Ok(game.finish(Outcome::Unknown))
 }
 
 #[test]
 fn an_append_that_was_interrupted_anywhere_leaves_the_earlier_games() {
     let directory = Directory::new("interrupted").unwrap();
     let path = directory.0.join("games");
-    let games = large(&path).unwrap();
-    for held in 1..4 {
-        let first = Database::open(&path).unwrap();
+    // The last of them brings an index.
+    let games: Vec<_> = (0..129).map(|number| small_game(number).unwrap()).collect();
+    for held in [1, 2, 3, 127] {
+        fs::remove_file(&path).ok();
+        store(&path, &games[..held]).unwrap();
         let before = fs::read(&path).unwrap();
         append_database_game(&path, &games[held]).unwrap();
         let after = fs::read(&path).unwrap();
-        let mut file = fs::File::options().write(true).open(&path).unwrap();
-        let mut write = |offset: usize, bytes: &[u8]| {
-            file.seek(io::SeekFrom::Start(offset as u64)).unwrap();
-            file.write_all(bytes).unwrap();
-        };
-        // The end of the collection is written last, so until then it is the old one.
-        write(8, &before[8..20]);
-        for length in (before.len()..after.len()).step_by(17).chain([after.len()]) {
-            fs::File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_len(length as u64)
-                .unwrap();
-            let mut found = first.reopen(fs::File::open(&path).unwrap()).unwrap();
-            let found: Vec<_> = found.games().unwrap().map(Result::unwrap).collect();
-            assert!(found == games[..held], "cut at byte {length}");
+        assert!(after[28..before.len()] == before[28..]);
+        // The place of the newest state is written last, so until then it is the old one.
+        let mut interrupted = after.clone();
+        interrupted[12..28].copy_from_slice(&before[12..28]);
+        let step = (after.len() - before.len()) / 20 + 1;
+        for length in (before.len()..after.len()).step_by(step) {
+            fs::write(&path, &interrupted[..length]).unwrap();
+            assert_eq!(read(&path).unwrap(), games[..held], "cut at byte {length}");
         }
-        write(before.len(), &[b'x'; 5_000]);
-        assert!(holds(&path, &games[..held]));
+        interrupted.resize(after.len() + 5_000, b'x');
+        fs::write(&path, interrupted).unwrap();
+        assert_eq!(read(&path).unwrap(), games[..held]);
 
         // The next append removes what the interrupted one left.
         append_database_game(&path, &games[held]).unwrap();
-        assert!(fs::read(&path).unwrap() == after);
-        assert!(holds(&path, &games[..=held]));
+        assert!(undated(fs::read(&path).unwrap()) == undated(after));
+        assert_eq!(read(&path).unwrap(), games[..=held]);
     }
 }
 
@@ -454,44 +469,33 @@ fn an_append_that_was_interrupted_anywhere_leaves_the_earlier_games() {
 fn a_changed_byte_after_games_were_added_never_changes_a_game() {
     let directory = Directory::new("grown-damage").unwrap();
     let path = directory.0.join("games");
-    let games = large(&path).unwrap();
-    let first = Database::open(&path).unwrap();
-    let start = usize::try_from(fs::metadata(&path).unwrap().len()).unwrap();
-    for game in &games[1..] {
+    let games: Vec<_> = (0..6).map(|number| small_game(number).unwrap()).collect();
+    store(&path, &games[..2]).unwrap();
+    for game in &games[2..] {
         append_database_game(&path, game).unwrap();
     }
     let bytes = fs::read(&path).unwrap();
-    let mut file = fs::File::options().write(true).open(&path).unwrap();
-    let mut write = |offset: usize, byte| {
-        file.seek(io::SeekFrom::Start(offset as u64)).unwrap();
-        file.write_all(&[byte]).unwrap();
-    };
+    let mut changed = bytes.clone();
     let mut refused = 0;
-    for offset in (0..20).chain((start..bytes.len()).step_by(3)) {
-        write(offset, bytes[offset] ^ 1);
-        // The first game's bytes were verified when the collection was opened.
-        match first.reopen(fs::File::open(&path).unwrap()) {
-            // Only bytes that a later append has superseded may change unnoticed.
-            Ok(mut database) => {
-                let found: Vec<_> = database.games().unwrap().map(Result::unwrap).collect();
-                assert!(found == games, "changed byte {offset}");
-            }
+    for offset in 0..bytes.len() {
+        changed[offset] ^= 1;
+        fs::write(&path, &changed).unwrap();
+        // Only bytes that a later append has superseded may change unnoticed.
+        match read(&path) {
+            Ok(found) => assert!(found == games, "changed byte {offset}"),
             Err(_) => refused += 1,
         }
-        write(offset, bytes[offset]);
+        changed[offset] ^= 1;
     }
-    assert!(refused > 150, "{refused} changes were refused");
+    assert!(refused > 400, "{refused} changes were refused");
     // An impossible number of tag values, with a checksum that fits.
-    let mut impossible = bytes.clone();
-    let closing = bytes.len() - 28;
-    let segments = u64::from_le_bytes(bytes[closing + 8..closing + 16].try_into().unwrap());
-    let table = closing - 92 * usize::try_from(segments).unwrap();
-    impossible[closing..closing + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-    let checksum = crc32fast::hash(&impossible[table..closing + 24]);
-    impossible[closing + 24..].copy_from_slice(&checksum.to_le_bytes());
-    fs::write(&path, &impossible).unwrap();
+    let state = number(&bytes, 12);
+    changed[state + 28..state + 36].copy_from_slice(&u64::MAX.to_le_bytes());
+    let checksum = crc32fast::hash(&changed[state..]).to_le_bytes();
+    changed[24..28].copy_from_slice(&checksum);
+    fs::write(&path, &changed).unwrap();
     assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
-    for length in [start, bytes.len() - 1] {
+    for length in [state, bytes.len() - 1] {
         fs::write(&path, &bytes[..length]).unwrap();
         assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
         assert!(append_database_game(&path, &games[1]).is_err());
@@ -500,34 +504,36 @@ fn a_changed_byte_after_games_were_added_never_changes_a_game() {
 }
 
 #[test]
-fn a_large_collection_is_written_again_when_its_old_bytes_must_go_or_stay() {
+fn a_collection_is_written_again_when_its_old_bytes_must_go_or_stay() {
     let directory = Directory::new("written-again").unwrap();
     let path = directory.0.join("games");
-    let mut games = large(&path).unwrap();
-    let version = || fs::read(&path).unwrap()[8];
+    let mut games: Vec<_> = (0..3).map(|number| small_game(number).unwrap()).collect();
+    store(&path, &games[..1]).unwrap();
+    let identity = || Database::open(&path).unwrap().file_identity().unwrap();
+    let first = identity();
     append_database_game(&path, &games[1]).unwrap();
-    assert_eq!(version(), 2);
+    assert_eq!(identity(), first);
 
     // A second name of the file keeps its games.
     let copy = directory.0.join("copy");
     fs::hard_link(&path, &copy).unwrap();
-    let identity = Database::open(&path).unwrap().file_identity().unwrap();
     let added = append_database_game(&path, &games[2]).unwrap();
-    assert!(holds(&path, &games[..3]));
-    assert_ne!(added.file_identity, identity);
-    assert!(holds(&copy, &games[..2]));
-    assert_eq!(version(), 1);
+    assert_eq!(read(&path).unwrap(), games);
+    assert_ne!(added.file_identity, first);
+    assert_eq!(identity(), added.file_identity);
+    assert_eq!(read(&copy).unwrap(), games[..2]);
 
-    // The second long game is written twice, which leaves too many superseded bytes.
-    games.truncate(3);
-    for expected in [2, 1] {
+    // The first long game is written twice, which leaves too many superseded bytes.
+    for expected in [false, false, true] {
+        let before = identity();
         let mut long = GameBuilder::new(Vec::new(), Chess::new());
         long.comment("9876543210".repeat(300_000));
         games.push(long.finish(Outcome::Unknown));
         append_database_game(&path, games.last().unwrap()).unwrap();
-        assert_eq!(version(), expected);
-        assert!(holds(&path, &games));
+        assert_eq!(identity() != before, expected);
+        assert_eq!(read(&path).unwrap(), games);
     }
+    assert!(fs::metadata(&path).unwrap().len() < 9_100_000);
 
     let before = fs::metadata(&path).unwrap();
     let mut read_only = before.permissions();
@@ -540,6 +546,38 @@ fn a_large_collection_is_written_again_when_its_old_bytes_must_go_or_stay() {
     lock.try_lock().unwrap();
     assert!(append_database_game(&path, &games[1]).is_err());
     assert_eq!(fs::metadata(&path).unwrap().len(), before.len());
+}
+
+#[test]
+fn a_collection_remembers_when_it_was_saved() {
+    let directory = Directory::new("saves").unwrap();
+    let path = directory.0.join("games");
+    let now = || {
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        u64::try_from(time.as_millis()).unwrap()
+    };
+    let before = now();
+    store(&path, &[]).unwrap();
+    for number in 0..3 {
+        append_database_game(&path, &small_game(number).unwrap()).unwrap();
+    }
+    let saves = || {
+        let database = Database::open(&path).unwrap();
+        database.saves().collect::<Result<Vec<_>, _>>().unwrap()
+    };
+    let earlier = saves();
+    let games: Vec<_> = earlier.iter().map(|(_, games)| *games).collect();
+    assert_eq!(games, [3, 2, 1, 0]);
+    let times = earlier.iter().rev().map(|(time, _)| *time);
+    let times = iter::once(before).chain(times).chain([now()]);
+    assert!(times.is_sorted());
+
+    // A second name makes the next append write a new file, which keeps the list.
+    fs::hard_link(&path, directory.0.join("copy")).unwrap();
+    append_database_game(&path, &small_game(3).unwrap()).unwrap();
+    let saves = saves();
+    assert_eq!(saves[0].1, 4);
+    assert_eq!(saves[1..], earlier);
 }
 
 #[test]
@@ -566,7 +604,7 @@ fn comments_on_adjacent_moves_keep_their_owners_in_a_database() {
 }
 
 #[test]
-fn version_one_fixture_reads_as_two_games_and_rebuilds_byte_for_byte() {
+fn both_versions_of_the_fixture_read_as_two_games_and_rebuild_byte_for_byte() {
     let start = |round, white, black, result| {
         GameBuilder::new(
             vec![
@@ -596,12 +634,19 @@ fn version_one_fixture_reads_as_two_games_and_rebuilds_byte_for_byte() {
         first.finish("1-0".parse().unwrap()),
         second.finish("0-1".parse().unwrap()),
     ];
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clean.zobrist");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let fixture = fixtures.join("clean.zobrist");
     assert_eq!(read(&fixture).unwrap(), expected);
     let directory = Directory::new("fixture").unwrap();
     let path = directory.0.join("games");
     store(&path, &expected).unwrap();
-    assert_eq!(fs::read(path).unwrap(), fs::read(fixture).unwrap());
+    let fixture = undated(fs::read(fixture).unwrap());
+    assert_eq!(undated(fs::read(path).unwrap()), fixture);
+
+    let path = directory.0.join("version-1");
+    fs::copy(fixtures.join("version-1.zobrist"), &path).unwrap();
+    upgrade_database(&path, &PendingWrite::default()).unwrap();
+    assert_eq!(undated(fs::read(path).unwrap()), fixture);
 }
 
 #[test]
@@ -1547,22 +1592,26 @@ fn open_distinguishes_read_failure_file_type_and_format_version() {
 }
 
 #[test]
-fn every_single_byte_change_and_every_truncation_is_refused_at_open() {
+fn every_single_byte_change_and_every_truncation_is_noticed() {
     let directory = Directory::new("damage").unwrap();
     let path = directory.0.join("games");
     let mut bytes = include_bytes!("fixtures/clean.zobrist").to_vec();
+    let verified = || Database::open(&path).and_then(|database| database.verify());
     for offset in 0..bytes.len() {
         bytes[offset] ^= 1;
         fs::write(&path, &bytes).unwrap();
-        assert!(Database::open(&path).is_err(), "changed byte {offset}");
+        assert!(verified().is_err(), "changed byte {offset}");
+        assert!(read(&path).is_err(), "changed byte {offset}");
         bytes[offset] ^= 1;
         fs::write(&path, &bytes[..offset]).unwrap();
         assert!(Database::open(&path).is_err(), "cut at byte {offset}");
     }
+    fs::write(&path, &bytes).unwrap();
+    assert!(verified().is_ok());
 }
 
 #[test]
-fn a_changed_byte_far_inside_a_large_part_refuses_the_database() {
+fn a_changed_byte_far_inside_a_large_part_is_noticed() {
     let directory = Directory::new("large-part").unwrap();
     let path = directory.0.join("games");
     let mut builder = GameBuilder::new(Vec::new(), Chess::new());
@@ -1579,9 +1628,12 @@ fn a_changed_byte_far_inside_a_large_part_refuses_the_database() {
     };
     for offset in [1_000, 10_000_000, 19_999_000] {
         write(offset, bytes[offset] ^ 1);
-        assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
+        let mut database = Database::open(&path).unwrap();
+        assert!(matches!(database.verify(), Err(OpenError::Damaged)));
+        let game = database.game(NonZeroU64::MIN);
+        assert!(matches!(game, Err(OpenError::Damaged)));
         write(offset, bytes[offset]);
-        assert!(Database::open(&path).is_ok());
+        assert!(database.verify().is_ok());
     }
 }
 
@@ -1590,22 +1642,11 @@ fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     let directory = Directory::new("illegal").unwrap();
     let path = directory.0.join("games.zobrist");
     let mut bytes = include_bytes!("fixtures/clean.zobrist").to_vec();
-    let table = bytes.len() - 172;
-    let moves_entry = table + 24;
-    let offset = u64::from_le_bytes(bytes[moves_entry + 4..moves_entry + 12].try_into().unwrap());
-    let start = usize::try_from(offset).unwrap();
-    let length = 2 * 11;
-    // e2 to e5, with both checksums updated so the move reaches the builder.
-    bytes[start..start + 2].copy_from_slice(&0x090c_u16.to_le_bytes());
-    let checksum = crc32fast::hash(&bytes[start..start + length]);
-    bytes[moves_entry + 20..moves_entry + 24].copy_from_slice(&checksum.to_le_bytes());
-    let checksum = crc32fast::hash(&bytes[table..table + 168]);
-    bytes[table + 168..].copy_from_slice(&checksum.to_le_bytes());
+    // e2 to e5, with checksums that fit, so the move reaches the builder.
+    let moves = part(&bytes, 1);
+    bytes[moves..moves + 2].copy_from_slice(&0x090c_u16.to_le_bytes());
+    seal(&mut bytes);
     fs::write(&path, &bytes).unwrap();
-    let extra = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
-    assert!(append_database_game(&path, &extra).is_err());
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 
     let mut database = Database::open(&path).unwrap();
     for _ in 0..2 {
@@ -1615,9 +1656,11 @@ fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
         ));
     }
     assert!(matches!(
-        database.game(NonZeroU64::new(2).unwrap()),
+        database.game(NonZeroU64::MIN),
         Err(OpenError::Damaged)
     ));
+    let second = database.game(NonZeroU64::new(2).unwrap()).unwrap();
+    assert_eq!(second.unwrap().tag("White"), Some("Gamma"));
     let mut games = database.games().unwrap();
     assert!(matches!(games.next(), Some(Err(OpenError::Damaged))));
     assert!(games.next().is_none());
@@ -1918,7 +1961,7 @@ fn opening_a_game_after_position_search_uses_the_same_start_and_main_line() {
 }
 
 #[test]
-fn an_illegal_unannotated_move_does_not_publish_a_later_checkpoint() {
+fn an_illegal_move_refuses_only_its_own_game() {
     let directory = Directory::new("invalid-prefix").unwrap();
     let path = directory.0.join("games");
     let mut builder = GameBuilder::new(Vec::new(), Chess::new());
@@ -1926,54 +1969,42 @@ fn an_illegal_unannotated_move_does_not_publish_a_later_checkpoint() {
     let game = builder.finish(Outcome::Unknown);
     store(&path, &vec![game.clone(); 66]).unwrap();
     let mut bytes = fs::read(&path).unwrap();
-    let table = bytes.len() - 172;
-    let moves = table + 24;
-    let start = usize::try_from(u64::from_le_bytes(
-        bytes[moves + 4..moves + 12].try_into().unwrap(),
-    ))
-    .unwrap();
-    bytes[start + 64..start + 66].copy_from_slice(&0x090c_u16.to_le_bytes());
-    let checksum = crc32fast::hash(&bytes[start..start + 132]);
-    bytes[moves + 20..moves + 24].copy_from_slice(&checksum.to_le_bytes());
-    let checksum = crc32fast::hash(&bytes[table..table + 168]);
-    bytes[table + 168..].copy_from_slice(&checksum.to_le_bytes());
+    let moves = part(&bytes, 1);
+    bytes[moves + 64..moves + 66].copy_from_slice(&0x090c_u16.to_le_bytes());
+    seal(&mut bytes);
     fs::write(&path, bytes).unwrap();
     let mut database = Database::open(&path).unwrap();
     for _ in 0..2 {
         assert!(matches!(
-            database.clone().game(NonZeroU64::new(66).unwrap()),
+            database.clone().game(NonZeroU64::new(33).unwrap()),
             Err(OpenError::Damaged)
         ));
     }
-    assert_eq!(
-        database.game(NonZeroU64::new(32).unwrap()).unwrap(),
-        Some(game)
-    );
+    for number in [32, 34, 66] {
+        let number = NonZeroU64::new(number).unwrap();
+        assert_eq!(database.game(number).unwrap().as_ref(), Some(&game));
+    }
 }
 
 #[test]
-fn a_bad_tag_after_the_requested_page_still_refuses_the_query() {
+fn a_bad_tag_refuses_the_page_and_the_searches_that_read_it() {
     let directory = Directory::new("bad-tag").unwrap();
     let path = directory.0.join("games");
     let game = GameBuilder::new(vec![tag("White", "Ada")], Chess::new()).finish(Outcome::Unknown);
     store(&path, &vec![game; 101]).unwrap();
     let mut bytes = fs::read(&path).unwrap();
-    let table = bytes.len() - 172;
-    let tags = table + 5 * 24;
-    let start = usize::try_from(u64::from_le_bytes(
-        bytes[tags + 4..tags + 12].try_into().unwrap(),
-    ))
-    .unwrap();
-    bytes[table - 8..table].copy_from_slice(&1_u64.to_le_bytes());
-    let checksum = crc32fast::hash(&bytes[start..table]);
-    bytes[tags + 20..tags + 24].copy_from_slice(&checksum.to_le_bytes());
-    let checksum = crc32fast::hash(&bytes[table..table + 168]);
-    bytes[table + 168..].copy_from_slice(&checksum.to_le_bytes());
+    // A game ends with the index of the value of its last tag.
+    let last = part(&bytes, 1) - 1;
+    bytes[last] = 1;
+    seal(&mut bytes);
     fs::write(&path, bytes).unwrap();
     let mut database = Database::open(&path).unwrap();
+    let second = NonZeroUsize::new(2).unwrap();
     for _ in 0..2 {
+        let first = database.query(&GameQuery::default(), Some(NonZeroUsize::MIN));
+        assert_eq!(first.unwrap().rows.len(), 100);
         assert!(matches!(
-            database.query(&GameQuery::default(), Some(NonZeroUsize::MIN)),
+            database.query(&GameQuery::default(), Some(second)),
             Err(OpenError::Damaged)
         ));
         assert!(matches!(
