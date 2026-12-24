@@ -23,55 +23,180 @@ use super::{
 
 /// A filtered and sorted page of a collection, numbered from one.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(from = "SavedQuery")]
 pub struct DatabaseGameQuery {
-    #[ts(optional)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    extra: Option<HeaderFilters>,
+    /// Part of the name on either side.
     player: Option<String>,
     event: Option<String>,
-    year: Option<String>,
-    result: Option<String>,
+    extra: HeaderFilters,
     sort: DatabaseGameColumn,
     descending: bool,
     #[ts(type = "number")]
     page: NonZeroUsize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+/// A query as the view sends it or as any version saved it. Earlier versions wrote one exact year
+/// and one result beside the other filters.
+#[derive(Deserialize)]
+struct SavedQuery {
+    player: Option<String>,
+    event: Option<String>,
+    #[serde(default)]
+    extra: HeaderFilters,
+    year: Option<String>,
+    result: Option<String>,
+    sort: DatabaseGameColumn,
+    descending: bool,
+    page: NonZeroUsize,
+}
+
+impl From<SavedQuery> for DatabaseGameQuery {
+    fn from(saved: SavedQuery) -> Self {
+        let mut extra = saved.extra;
+        if let Some(year) = saved.year.and_then(|year| year.parse().ok()) {
+            extra.since = Some(extra.since.map_or(year, |since| since.max(year)));
+            extra.until = Some(extra.until.map_or(year, |until| until.min(year)));
+        }
+        extra.results.extend(saved.result);
+        Self {
+            player: saved.player,
+            event: saved.event,
+            extra,
+            sort: saved.sort,
+            descending: saved.descending,
+            page: saved.page,
+        }
+    }
+}
+
+/// The filters beside player and event. Empty ones match every game.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(default)]
 struct HeaderFilters {
+    /// Part of the name on the other side of the player.
+    opponent: String,
     white: String,
     black: String,
     since: Option<u16>,
     until: Option<u16>,
+    /// The first ECO code or the start of one.
+    eco_from: String,
+    /// The last ECO code or the start of one.
+    eco_through: String,
+    elo_from: Option<u16>,
+    elo_through: Option<u16>,
+    elo_of: RatedPlayers,
+    /// Any of these result markers.
+    results: Vec<String>,
+}
+
+/// Whose rating must lie in the range. A missing rating never does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+enum RatedPlayers {
+    #[default]
+    Both,
+    One,
+    Average,
+}
+
+fn closed_range(
+    from: Option<u16>,
+    through: Option<u16>,
+    refusal: &str,
+) -> io::Result<Option<RangeInclusive<u16>>> {
+    if from.is_none() && through.is_none() {
+        return Ok(None);
+    }
+    let range = from.unwrap_or_default()..=through.unwrap_or(u16::MAX);
+    if range.is_empty() {
+        return Err(io::Error::other(refusal));
+    }
+    Ok(Some(range))
 }
 
 fn year_range(since: Option<u16>, until: Option<u16>) -> io::Result<Option<RangeInclusive<u16>>> {
-    if since.is_none() && until.is_none() {
+    closed_range(
+        since,
+        until,
+        "The first year must not be later than the last year.",
+    )
+}
+
+/// The place of an ECO code between A00 and E99.
+fn eco_place(code: &str) -> Option<u16> {
+    let &[letter, tens, ones] = code.as_bytes() else {
+        return None;
+    };
+    let letter = letter.to_ascii_uppercase();
+    (matches!(letter, b'A'..=b'E') && tens.is_ascii_digit() && ones.is_ascii_digit()).then(|| {
+        u16::from(letter - b'A') * 100 + u16::from(tens - b'0') * 10 + u16::from(ones - b'0')
+    })
+}
+
+/// Reads one end of a range of ECO codes. The digit completes a shorter code.
+fn eco_bound(code: &str, digit: char) -> io::Result<Option<u16>> {
+    let code = code.trim();
+    if code.is_empty() {
         return Ok(None);
     }
-    let years = since.unwrap_or_default()..=until.unwrap_or(u16::MAX);
-    if years.is_empty() {
-        return Err(io::Error::other(
-            "The first year must not be later than the last year.",
-        ));
-    }
-    Ok(Some(years))
+    let mut complete = code.to_owned();
+    complete.extend(std::iter::repeat_n(
+        digit,
+        3_usize.saturating_sub(code.len()),
+    ));
+    eco_place(&complete)
+        .map(Some)
+        .ok_or_else(|| io::Error::other("Enter ECO codes from A00 to E99."))
 }
 
 impl HeaderFilters {
-    fn predicate(self) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool> {
+    fn predicate(self, player: &str) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool> {
         let years = year_range(self.since, self.until)?;
-        let white = self.white.trim().to_lowercase();
-        let black = self.black.trim().to_lowercase();
+        let codes = closed_range(
+            eco_bound(&self.eco_from, '0')?,
+            eco_bound(&self.eco_through, '9')?,
+            "The first ECO code must not be later than the last code.",
+        )?;
+        let ratings = closed_range(
+            self.elo_from,
+            self.elo_through,
+            "The lowest Elo must not be above the highest Elo.",
+        )?;
+        let [player, opponent, white, black] = [player, &self.opponent, &self.white, &self.black]
+            .map(|name| name.trim().to_lowercase());
+        let has = |name: &str, part: &str| part.is_empty() || name.to_lowercase().contains(part);
         Ok(move |row: &zobrist_store::PgnGameRow| {
-            if !white.is_empty() && !row.white.to_lowercase().contains(&white)
-                || !black.is_empty() && !row.black.to_lowercase().contains(&black)
-            {
-                return false;
-            }
-            years
-                .as_ref()
-                .is_none_or(|range| pgn_year(&row.date).is_some_and(|year| range.contains(&year)))
+            let rating = |elo: &Option<String>| {
+                elo.as_ref()
+                    .and_then(|elo| elo.trim().parse().ok())
+                    .filter(|&elo: &u16| elo > 0)
+            };
+            has(&row.white, &white)
+                && has(&row.black, &black)
+                && (opponent.is_empty()
+                    || has(&row.white, &player) && has(&row.black, &opponent)
+                    || has(&row.black, &player) && has(&row.white, &opponent))
+                && years.as_ref().is_none_or(|years| {
+                    pgn_year(&row.date).is_some_and(|year| years.contains(&year))
+                })
+                && codes.as_ref().is_none_or(|codes| {
+                    // A code can carry a variation of its own, as in B90/05.
+                    let code = row.eco.as_deref().and_then(|code| code.trim().get(..3));
+                    code.and_then(eco_place)
+                        .is_some_and(|place| codes.contains(&place))
+                })
+                && ratings.as_ref().is_none_or(|range| {
+                    let (white, black) = (rating(&row.white_elo), rating(&row.black_elo));
+                    let fits = |elo: Option<u16>| elo.is_some_and(|elo| range.contains(&elo));
+                    match self.elo_of {
+                        RatedPlayers::Both => fits(white) && fits(black),
+                        RatedPlayers::One => fits(white) || fits(black),
+                        RatedPlayers::Average => {
+                            fits(white.zip(black).map(|(white, black)| white.midpoint(black)))
+                        }
+                    }
+                })
+                && (self.results.is_empty() || self.results.contains(&row.result))
         })
     }
 }
@@ -88,11 +213,10 @@ enum DatabaseGameColumn {
 
 impl DatabaseGameQuery {
     pub(super) fn list(self, path: &Path) -> io::Result<Response> {
+        let trimmed = |text: Option<String>| text.map(|text| text.trim().to_owned());
         let query = GameQuery {
-            player: self.player,
-            event: self.event,
-            year: self.year,
-            result: self.result,
+            player: trimmed(self.player),
+            event: trimmed(self.event),
             sort: match self.sort {
                 DatabaseGameColumn::Number => GameColumn::Number,
                 DatabaseGameColumn::White => GameColumn::White,
@@ -102,11 +226,16 @@ impl DatabaseGameQuery {
                 DatabaseGameColumn::Event => GameColumn::Event,
             },
             descending: self.descending,
+            ..GameQuery::default()
         };
         let mut database = open_database(path)?;
-        let list = match self.extra {
-            Some(extra) => database.query_filtered(&query, Some(self.page), extra.predicate()?),
-            None => database.query(&query, Some(self.page)),
+        // Without a filter the store reads only the rows of the page.
+        let list = if self.extra == HeaderFilters::default() {
+            database.query(&query, Some(self.page))
+        } else {
+            let player = query.player.as_deref().unwrap_or_default();
+            let predicate = self.extra.predicate(player)?;
+            database.query_filtered(&query, Some(self.page), predicate)
         }
         .map_err(database_error)?;
         Ok(Response::ListDatabaseGames {
@@ -835,5 +964,149 @@ mod tests {
             "1. e4 e5 2. Nf3 *\n"
         );
         fs::remove_dir_all(directory)
+    }
+
+    /// The numbers of the games that a query lists, or the message of its refusal.
+    fn listed(path: &Path, filters: &serde_json::Value) -> serde_json::Value {
+        let mut query = json!({"sort": "Number", "descending": false, "page": 1});
+        for (name, value) in filters.as_object().unwrap() {
+            query[name] = value.clone();
+        }
+        let query: DatabaseGameQuery = serde_json::from_value(query).unwrap();
+        match query.list(path) {
+            Ok(answer) => json!(answer)["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["number"].clone())
+                .collect(),
+            Err(error) => json!(error.to_string()),
+        }
+    }
+
+    #[test]
+    fn every_filter_of_the_window_selects_its_games() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Club.zobrist");
+        let game = |white, black, year, result, tags| {
+            format!(
+                "[White \"{white}\"]\n[Black \"{black}\"]\n[Date \"{year}.??.??\"]\n[Result \"{result}\"]\n{tags}\n1. e4 {result}\n\n"
+            )
+        };
+        let rated = |eco, white, black| {
+            format!("[ECO \"{eco}\"]\n[WhiteElo \"{white}\"]\n[BlackElo \"{black}\"]\n")
+        };
+        let games = [
+            game("Ada", "Ben", "1990", "1-0", rated("B90", "2600", "2500")),
+            game("Ben", "Ada", "2000", "0-1", rated("C99/05", "2700", "2400")),
+            game("Ada", "Cora", "2000", "1/2-1/2", rated("b89", "2400", "0")),
+            game("Cora", "Ben", "????", "*", String::new()),
+        ];
+        fs::write(&source, games.concat())?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        let eco = "Enter ECO codes from A00 to E99.";
+        for (filters, expected) in [
+            (json!({}), json!([1, 2, 3, 4])),
+            (json!({"player": " ada "}), json!([1, 2, 3])),
+            (json!({"extra": {"opponent": "ben"}}), json!([1, 2, 4])),
+            (
+                json!({"player": "ADA", "extra": {"opponent": " ben"}}),
+                json!([1, 2]),
+            ),
+            (
+                json!({"player": "Ada", "extra": {"opponent": "Ada"}}),
+                json!([]),
+            ),
+            (
+                json!({"player": "Ben", "extra": {"white": "Ada"}}),
+                json!([1]),
+            ),
+            (
+                json!({"extra": {"since": 1991, "until": 2000}}),
+                json!([2, 3]),
+            ),
+            (json!({"extra": {"results": ["1-0", "0-1"]}}), json!([1, 2])),
+            (json!({"extra": {"results": ["*"]}}), json!([4])),
+            (
+                json!({"extra": {"eco_from": "B9", "eco_through": "c"}}),
+                json!([1, 2]),
+            ),
+            (json!({"extra": {"eco_through": "B89"}}), json!([3])),
+            (json!({"extra": {"eco_from": "F"}}), json!(eco)),
+            (json!({"extra": {"eco_from": "B900"}}), json!(eco)),
+            (json!({"extra": {"eco_through": "9"}}), json!(eco)),
+            (
+                json!({"extra": {"eco_from": "C", "eco_through": "B"}}),
+                json!("The first ECO code must not be later than the last code."),
+            ),
+            (json!({"extra": {"elo_from": 2500}}), json!([1])),
+            (
+                json!({"extra": {"elo_from": 2500, "elo_of": "One"}}),
+                json!([1, 2]),
+            ),
+            (
+                json!({"extra": {"elo_through": 2400, "elo_of": "One"}}),
+                json!([2, 3]),
+            ),
+            (
+                json!({"extra": {"elo_from": 2550, "elo_through": 2550, "elo_of": "Average"}}),
+                json!([1, 2]),
+            ),
+            (
+                json!({"extra": {"elo_through": 4000, "elo_of": "Average"}}),
+                json!([1, 2]),
+            ),
+            (
+                json!({"extra": {"elo_from": 2500, "elo_through": 2400}}),
+                json!("The lowest Elo must not be above the highest Elo."),
+            ),
+            (
+                json!({"extra": {"since": 2001, "until": 2000}}),
+                json!("The first year must not be later than the last year."),
+            ),
+        ] {
+            assert_eq!(listed(&path, &filters), expected, "{filters}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_saved_by_an_earlier_version_keeps_its_filters() {
+        let earlier = |year, result, extra| {
+            let mut query = json!({
+                "player": "Ada", "event": null, "year": year, "result": result,
+                "sort": "Black", "descending": true, "page": 1
+            });
+            if let Some(extra) = extra {
+                query["extra"] = extra;
+            }
+            let query: DatabaseGameQuery = serde_json::from_value(query).unwrap();
+            let read = json!(query);
+            assert_eq!(read["player"], "Ada");
+            assert_eq!(read["sort"], "Black");
+            assert_eq!(read["descending"], true);
+            let extra = &read["extra"];
+            json!([
+                extra["white"],
+                extra["since"],
+                extra["until"],
+                extra["results"]
+            ])
+        };
+        assert_eq!(earlier(None, None, None), json!(["", null, null, []]));
+        assert_eq!(
+            earlier(Some("2025"), Some("0-1"), None),
+            json!(["", 2025, 2025, ["0-1"]])
+        );
+        let extra = json!({"white": "Ada", "black": "", "since": 2000, "until": null});
+        assert_eq!(
+            earlier(None, None, Some(extra.clone())),
+            json!(["Ada", 2000, null, []])
+        );
+        assert_eq!(
+            earlier(Some("2025"), None, Some(extra)),
+            json!(["Ada", 2025, 2025, []])
+        );
     }
 }

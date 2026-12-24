@@ -17,15 +17,15 @@ pub use account::{
 pub use broadcasts::{
     BroadcastEvent, BroadcastRound, broadcast_events, broadcast_games, broadcast_rounds,
 };
-pub use chess_com::{chess_com_game_id, chess_com_games_for_import, chess_com_username};
+pub use chess_com::{CHESS_COM_GAME, chess_com_games_for_import, chess_com_username};
 pub use cloud::{CloudEvaluation, CloudProvider, CloudScore, lookup_cloud};
 pub use explorer::{
     ExplorerFilters, ExplorerGame, ExplorerGameId, ExplorerMove, ExplorerResult, ExplorerSource,
     ExplorerStats, fetch_explorer_game, lookup_explorer,
 };
 pub use player::{
-    PlayerExportError, download_player_games, download_player_games_for_task,
-    download_player_games_with_history, lichess_game_id, player_games_for_import,
+    LICHESS_GAME, PlayerExportError, download_player_games, download_player_games_for_task,
+    download_player_games_with_history, player_games_for_import,
 };
 pub use studies::{RECONNECT_STUDIES, Study, download_study, list_studies};
 pub use tablebase::{

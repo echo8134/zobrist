@@ -123,6 +123,11 @@
   --board-preview-width: 312px;
   --board-sample-height: 36px;
   --board-piece-height: 48px;
+  --board-frame-width: 14px;
+  --board-bare-frame-width: 5px;
+  --board-frame-radius: 4px;
+  --board-frame-label-size: 9px;
+  --board-frame-shadow: 0 2px 8px rgb(0 0 0 / 28%);
   --board-hint: #fffce0;
   --board-hint-glow: rgb(255 209 71 / 75%);
   --board-azure-light: #fbfcff;

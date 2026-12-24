@@ -31,6 +31,7 @@ import {
   pageSize,
 } from "./DatabaseGames";
 import page from "./DatabasesPage.module.css";
+import { activeFilters } from "./FilterGames";
 import { blankCard, type Cards, groupCollections, Library } from "./Library";
 import { useLichessStudies } from "./LichessStudies";
 import { PgnProgress } from "./PgnProgress";
@@ -366,11 +367,7 @@ export async function openDatabaseGame(
         if (
           query.sort === "Number" &&
           !query.descending &&
-          !query.event &&
-          !query.player &&
-          !query.year &&
-          !query.extra &&
-          !query.result
+          activeFilters(query).length === 0
         )
           return openCopy(path, target);
         const page = Math.ceil(target / pageSize);

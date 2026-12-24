@@ -10,7 +10,7 @@ use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, Move};
 use zobrist_online::FetchError;
-use zobrist_store::{AddedGames, PgnBatch};
+use zobrist_store::{AddedGames, GameKey, PgnBatch};
 
 use super::database_collection::{check_destination, library, open_database, open_source, paths};
 use super::file_collection::lock_collection;
@@ -351,14 +351,11 @@ impl SharedGames {
         let _registration = lock_collection(directory, "databases.lock")?;
         check_destination(directory, path)?;
         let identity = open_database(path)?.file_identity()?;
-        batch.add_new_to_database(
-            path,
-            Some(identity),
-            |game| game.tag("GameURL").map(str::to_owned),
-            |_| Ok(()),
-        )
+        batch.add_new_to_database(path, Some(identity), EVENT_GAME, |_| Ok(()))
     }
 }
+
+const EVENT_GAME: GameKey = GameKey(&[("GameURL", |address| Some(address.into()))]);
 
 const FIRST_REPERTOIRE_PLY: usize = 10;
 
