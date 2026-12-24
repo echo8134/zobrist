@@ -1,0 +1,26 @@
+name: speed-trial
+on:
+  push:
+    branches: [claude/project-thread-ngqyfs]
+permissions:
+  contents: read
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        args: ["null 1", "null 2", "null 3", "null 4", "null 5", "null 6", plant open, plant search, plant filter, plant flush, plant batch, plant import, plant names, plant save, plant game, plant sort, history c2ef749, history 8f1a360, history c6f1af3, history 726af94, history 00d0006, history b812a70, history ad3c779, history 7918bd1, history 0001e8b, history 9020364]
+    name: ${{ matrix.args }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with: { cache: false }
+      - run: sudo apt-get update && sudo NEEDRESTART_SUSPEND=1 apt-get install --yes --no-install-recommends valgrind strace
+      - run: git fetch origin claude/fast-lists-1798119232
+      - run: lscpu | grep 'Model name'; time scripts/speed-trial.py $ARGS
+        env: { ARGS: "${{ matrix.args }}" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "${{ matrix.args }}", path: costs.json }
