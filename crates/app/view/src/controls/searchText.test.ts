@@ -18,6 +18,8 @@ test("accents and special letters become the plain letters that players type", (
     ["Карпов, Андрей", "карпов, андреи"],
     ["ΠΑΠΑΣ", "παπασ"],
     ["Παπάς", "παπασ"],
+    ["مُحَمَّد", "محمد"],
+    ["דָּוִד", "דוד"],
   ] as const)
     expect(searchText(name)).toBe(plain);
 });

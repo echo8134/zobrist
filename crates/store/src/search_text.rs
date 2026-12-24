@@ -2,7 +2,7 @@
 //!
 //! The view filters lists that it already holds by the same rule in `src/controls/searchText.ts`.
 
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// Part of a name to search for, without regard to case, accents and special letters.
 #[derive(Clone, Debug)]
@@ -32,7 +32,7 @@ fn plain(text: &str) -> String {
     for letter in text.chars().flat_map(char::to_lowercase).nfd() {
         // Unicode does not take these letters apart.
         plain.push_str(match letter {
-            '\u{300}'..='\u{36f}' => "",
+            mark if is_combining_mark(mark) => "",
             'ß' => "ss",
             'æ' => "ae",
             'œ' => "oe",

@@ -1841,6 +1841,8 @@ fn a_search_ignores_accents_and_takes_special_letters_as_plain_ones() {
         "Weiß, Cæsar",
         "Карпов, Андрей",
         "Παπάς",
+        "مُحَمَّد",
+        "דָּוִד",
     ];
     let mut writer = DatabaseWriter::create(&path).unwrap();
     for player in players {
@@ -1866,6 +1868,8 @@ fn a_search_ignores_accents_and_takes_special_letters_as_plain_ones() {
         ("WEIẞ", vec![12]),
         ("андреи", vec![13]),
         ("ΠΑΠΑΣ", vec![14]),
+        ("محمد", vec![15]),
+        ("דוד", vec![16]),
         ("mueller", vec![]),
         ("karpov", vec![]),
     ] {
@@ -1895,7 +1899,7 @@ fn a_search_ignores_accents_and_takes_special_letters_as_plain_ones() {
         event: Some("cesky oeuvre".into()),
         ..GameQuery::default()
     };
-    assert_eq!(database.query(&event, None).unwrap().total, 14);
+    assert_eq!(database.query(&event, None).unwrap().total, 16);
 }
 
 #[test]
