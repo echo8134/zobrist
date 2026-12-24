@@ -14,7 +14,8 @@ use shakmaty::{CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_store::{
     ComparisonGame, ComparisonMove, Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery,
-    PgnGameRow, PositionComparison, append_database_game, pgn_year,
+    NameColumn, NameKind, NameQuery, PgnGameRow, PositionComparison, append_database_game,
+    pgn_year,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -770,6 +771,32 @@ fn game_lists_agree_with_and_without_an_index() {
         let odd = odd.unwrap();
         assert_eq!(odd.total, count.div_ceil(2));
         assert_eq!(odd.rows[0].number, 201);
+        for kind in [NameKind::Player, NameKind::Event] {
+            let query = NameQuery {
+                kind,
+                find: String::new(),
+                sort: NameColumn::Games,
+                descending: true,
+            };
+            let odd = |row: &PgnGameRow| row.number % 2 == 1;
+            let expected = plain.names(&query, NonZeroUsize::MIN, odd).unwrap();
+            assert_eq!(
+                database.names(&query, NonZeroUsize::MIN, odd).unwrap(),
+                expected
+            );
+            for row in &expected.rows {
+                let has_name = |game: &PgnGameRow| match kind {
+                    NameKind::Player => game.white == row.name || game.black == row.name,
+                    NameKind::Event => game.event == row.name,
+                };
+                let games = database
+                    .query_filtered(&GameQuery::default(), None, |game| {
+                        odd(game) && has_name(game)
+                    })
+                    .unwrap();
+                assert_eq!(row.games, games.total, "{row:?}");
+            }
+        }
     }
 }
 

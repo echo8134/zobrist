@@ -111,6 +111,11 @@ test.each([
     { results: ["0-1", "1-0"] },
     ["Player: Ada", "1-0 or 0-1"],
   ],
+  [
+    { player: "Ada" },
+    { players: ["Ada", "Ben"], tournament: "Cup" },
+    ["Player is Ada", "Player is Ben", "Tournament is Cup", "Player: Ada"],
+  ],
   [{}, { since: 1990, until: 2000 }, ["Year 1990–2000"]],
   [{}, { white: "Ada", until: 0 }, ["White: Ada", "Year through 0"]],
   [

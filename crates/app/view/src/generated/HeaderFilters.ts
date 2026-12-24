@@ -6,6 +6,14 @@ import type { RatedPlayers } from "./RatedPlayers";
  */
 export type HeaderFilters = { 
 /**
+ * Whole names chosen in the list of players. Each of them plays in the game.
+ */
+players: Array<string>, 
+/**
+ * The whole event name chosen in the list of tournaments.
+ */
+tournament: string | null, 
+/**
  * Part of the name on the other side of the player.
  */
 opponent: string, white: string, black: string, since: number | null, until: number | null, 
