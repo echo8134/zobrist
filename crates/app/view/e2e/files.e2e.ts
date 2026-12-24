@@ -707,6 +707,49 @@ describe("the PGN files page", () => {
     await browser.$("header").$("aria/Close Cora - Dan").click();
   });
 
+  it("chooses the columns of a PGN file and keeps the delete button in the last one", async () => {
+    const path = `${work}/columns.pgn`;
+    writeFileSync(
+      path,
+      '[Event "Harbor"]\n[White "Ada"]\n[Black "Ben"]\n[Result "1-0"]\n[ECO "C20"]\n[WhiteElo "2100"]\n\n1. e4 e5 1-0\n\n1. d4 *\n',
+    );
+    await open(path);
+    const menu = () => browser.$('[role="menu"][aria-label="Game columns"]');
+    const item = (name: string) =>
+      menu().$(`[role="menuitemcheckbox"][aria-label="${name}"]`);
+    const headings = () => headCells().map((cell) => cell.getText());
+    await selection().$("aria/Choose game columns").click();
+    for (const name of ["ECO", "White Elo", "Date"]) await item(name).click();
+    await browser.keys("Escape");
+    await expect(selection().$("aria/Choose game columns")).toBeFocused();
+    expect(await headings()).toEqual([
+      "#▴",
+      "White",
+      "Black",
+      "Result",
+      "Event",
+      "ECO",
+      "White Elo",
+    ]);
+    expect(await cellTexts()).toEqual([
+      ["1", "Ada", "Ben", "1-0", "Harbor", "C20", "2100"],
+      ["2", "?", "?", "*", "?", "–", "–"],
+    ]);
+
+    await nativeClick(browser, list().$("aria/White"), "right");
+    for (const name of ["White", "Black", "Event", "ECO", "White Elo"])
+      await item(name).click();
+    await expect(item("Result")).toBeDisabled();
+    await browser.keys("Escape");
+    expect(await cellTexts()).toEqual([
+      ["1", "1-0"],
+      ["2", "*"],
+    ]);
+    await list().$("aria/Delete game 2").click();
+    await browser.$("dialog:modal").$("button=Delete").click();
+    await expect(rows()).toBeElementsArrayOfSize(1);
+  });
+
   it("copies, exports and trains with the selected games in the order of the list", async () => {
     const path = `${work}/chosen.pgn`;
     const [first, second, third] = [

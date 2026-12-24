@@ -4,6 +4,7 @@ import { AnalyseGames } from "../../controls/AnalyseGames";
 import styles from "../../controls/CollectionPage.module.css";
 import page from "../../controls/DocumentPage.module.css";
 import { GameActions, runGameAction } from "../../controls/GameActions";
+import { columnRoom, type useGameColumns } from "../../controls/GameColumns";
 import { GamePreview } from "../../controls/GamePreview";
 import {
   basicColumns,
@@ -20,15 +21,7 @@ import type { GameRow } from "../../generated/GameRow";
 import { errorText } from "../../ipc";
 import view from "./FilesPage.module.css";
 
-const {
-  numberColumn,
-  resultColumn,
-  dateColumn,
-  list,
-  gameActions,
-  deleteGame,
-  line,
-} = styles;
+const { numberColumn, list, gameActions, deleteGame, line } = styles;
 const {
   find,
   pages,
@@ -38,19 +31,18 @@ const {
   sort: sortButton,
 } = page;
 const { games } = view;
-const columns = [
-  ["number", "Number", numberColumn],
-  ["white", "White"],
-  ["black", "Black"],
-  ["result", "Result", resultColumn],
-  ["date", "Date", dateColumn],
-  ["event", "Event"],
-] as const;
+const numberHeading = {
+  key: "number",
+  title: "Number",
+  width: numberColumn,
+} as const;
+/** The optional columns are for reading only, as in a database. */
+const sortedColumns = ["number", ...basicColumns] as const;
 
 type GameView = {
   search: string;
   result: string;
-  sort: (typeof columns)[number][0];
+  sort: (typeof sortedColumns)[number];
   descending: boolean;
   page: number;
 };
@@ -210,12 +202,14 @@ export function useChosenGames({
   query,
   report,
   created,
+  columns,
 }: Omit<ViewProps, "onChange"> & {
   path: string;
   /** The version of the file that the rows come from. */
   version: string | undefined;
   /** Tells what happened to the chosen games, or why nothing did. */
   report: (outcome: { done?: string; failure?: string }) => void;
+  columns: ReturnType<typeof useGameColumns>;
   /** Announces a new collection that Rust has saved and registered. */
   created: (path: string) => void;
 }) {
@@ -270,7 +264,10 @@ export function useChosenGames({
       setPicked({ matches, page, selection: next }),
     copy: (number: number) =>
       void run(() =>
-        copyRows(gamesFor(visible, selection, number), basicColumns),
+        copyRows(
+          gamesFor(visible, selection, number),
+          columns.visible.map(({ key }) => key),
+        ),
       ),
     act: (number: number, action: GameAction) => void act(number, action),
   };
@@ -304,6 +301,7 @@ type Props = ViewProps & {
   /** The version of the file that the rows come from. */
   version: string | undefined;
   chosen: ReturnType<typeof useChosenGames>;
+  columns: ReturnType<typeof useGameColumns>;
   empty: boolean;
   previewHidden: boolean;
   hidePreview: (hidden: boolean) => void;
@@ -318,6 +316,7 @@ export function GameList({
   path,
   version,
   chosen,
+  columns,
   previewHidden,
   hidePreview,
   empty,
@@ -338,6 +337,7 @@ export function GameList({
   const preview =
     !previewHidden &&
     (visible.find((row) => row.number === selection?.current) ?? visible[0]);
+  const headings = [numberHeading, ...columns.visible];
   const shownPage = useRef(page);
   useLayoutEffect(() => {
     if (shownPage.current === page) return;
@@ -372,45 +372,61 @@ export function GameList({
       >
         <div className={tableWidth}>
           <div ref={table} className={tableArea}>
-            <table className={list} aria-label="PGN games">
-              <thead>
+            <table
+              className={list}
+              aria-label="PGN games"
+              style={columnRoom(columns.visible.length)}
+            >
+              <thead onContextMenu={columns.openMenu}>
                 <tr>
-                  {columns.map(([key, name, width]) => (
-                    <th
-                      scope="col"
-                      key={key}
-                      className={width}
-                      aria-sort={
-                        sort === key
-                          ? descending
-                            ? "descending"
-                            : "ascending"
-                          : undefined
-                      }
-                    >
-                      <button
-                        type="button"
-                        className={sortButton}
-                        aria-label={name}
-                        title={`Sort by ${name.toLowerCase()}`}
-                        onClick={() =>
-                          onChange({
-                            ...query,
-                            sort: key,
-                            descending: sort === key && !descending,
-                            page: 1,
-                          })
+                  {headings.map(({ key, title, width }) => {
+                    // The last column needs room for the button beside its text.
+                    const className =
+                      key === headings.at(-1)?.key ? undefined : width;
+                    const sortable = sortedColumns.find((name) => name === key);
+                    if (!sortable)
+                      return (
+                        <th scope="col" key={key} className={className}>
+                          {title}
+                        </th>
+                      );
+                    return (
+                      <th
+                        scope="col"
+                        key={key}
+                        className={className}
+                        aria-sort={
+                          sort === key
+                            ? descending
+                              ? "descending"
+                              : "ascending"
+                            : undefined
                         }
                       >
-                        {key === "number" ? "#" : name}
-                        {sort === key && (
-                          <span aria-hidden="true">
-                            {descending ? "▾" : "▴"}
-                          </span>
-                        )}
-                      </button>
-                    </th>
-                  ))}
+                        <button
+                          type="button"
+                          className={sortButton}
+                          aria-label={title}
+                          title={`Sort by ${title.toLowerCase()}`}
+                          onClick={() =>
+                            onChange({
+                              ...query,
+                              sort: sortable,
+                              descending: sort === key && !descending,
+                              page: 1,
+                            })
+                          }
+                        >
+                          {key === "number" ? "#" : title}
+                          {sort === key && (
+                            <span aria-hidden="true">
+                              {descending ? "▾" : "▴"}
+                            </span>
+                          )}
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <GameRows
@@ -424,9 +440,10 @@ export function GameList({
                   copy,
                   showPreview: () => hidePreview(false),
                 }}
-                renderEvent={(row) => (
+                columns={columns.visible.map(({ key }) => key)}
+                renderLast={(row, text) => (
                   <div className={gameActions}>
-                    <span title={row.event}>{row.event}</span>
+                    <span title={text}>{text}</span>
                     {onDelete && (
                       <button
                         type="button"
