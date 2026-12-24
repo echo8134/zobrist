@@ -289,6 +289,21 @@ test("games match a player on either side, event and date together, keeping PGN 
   expect(gamesInView(games, { ...view, result: "1-0" })).toEqual([]);
 });
 
+test("searches for games and files ignore accents", () => {
+  const row = games[0];
+  if (!row) throw new Error("no game");
+  const accented = { ...row, white: "Sørensen", event: "Kraków Open" };
+  const view = { ...firstView, search: "krakow soren" };
+  expect(gamesInView([accented], view)).toEqual([accented]);
+  const file = {
+    kind: "File",
+    path: "/partien/Mu\u0308ller.pgn",
+    name: "Mu\u0308ller.pgn",
+  } as const;
+  for (const search of ["muller", "MÜLLER"])
+    expect(collectionEntries([file], new Map(), search, "")).toEqual([file]);
+});
+
 test("a late list read cannot replace a newer PGN or take focus from another file", async () => {
   const first = {
     kind: "File",

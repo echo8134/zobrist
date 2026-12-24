@@ -100,6 +100,8 @@ test("search keeps original game indices and groups openings and players across 
   expect(
     searchBroadcasts([memorial], recent, "B90")[0]?.matches[0]?.index,
   ).toBe(0);
+  const tournament = { ...memorial, name: "Tromsø Open" };
+  expect(searchBroadcasts([tournament], [], "tromso")).toHaveLength(1);
 });
 
 test("a late result cannot replace another round or restart its refresh", async () => {

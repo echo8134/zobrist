@@ -1,3 +1,4 @@
+import { searchText } from "../../controls/searchText";
 import type { BroadcastEvent } from "../../generated/BroadcastEvent";
 import type { BroadcastGame } from "../../generated/BroadcastGame";
 import type { BroadcastRound } from "../../generated/BroadcastRound";
@@ -27,29 +28,25 @@ export function selectBroadcast(
   return { live, tabs, event: selected ?? tabs[0] };
 }
 
-function searchable(text: string) {
-  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
-}
-
 export function searchBroadcasts(
   events: BroadcastEvent[],
   recent: LoadedRound[],
   text: string,
 ) {
-  const query = searchable(text);
+  const query = searchText(text.trim());
   return events.flatMap((event) => {
     const matches = recent.flatMap(({ eventId, round, snapshot, games }) =>
       eventId !== event.id
         ? []
         : games.flatMap((game, index) =>
             [game.white, game.black, game.eco, game.opening].some((field) =>
-              searchable(field).includes(query),
+              searchText(field).includes(query),
             )
               ? [{ game, round, snapshot, index }]
               : [],
           ),
     );
-    return matches.length || searchable(event.name).includes(query)
+    return matches.length || searchText(event.name).includes(query)
       ? [{ event, matches }]
       : [];
   });

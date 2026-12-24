@@ -24,6 +24,7 @@ import type { App, FileOptions, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
 import { Menu, type MenuPoint } from "../../controls/Menu";
+import { searchText } from "../../controls/searchText";
 import type { CollectionEntry } from "../../generated/CollectionEntry";
 import type { CollectionRequest } from "../../generated/CollectionRequest";
 import type { FileCollection } from "../../generated/FileCollection";
@@ -343,9 +344,9 @@ export function collectionEntries(
   search: string,
   order: string,
 ) {
-  const term = search.trim().toLowerCase();
+  const term = searchText(search.trim());
   const matches = (entry: CollectionEntry): boolean =>
-    entry.path.toLowerCase().includes(term) ||
+    searchText(entry.path).includes(term) ||
     (expanded.get(entry.path)?.some(matches) ?? false);
   const visible = term ? entries.filter(matches) : entries;
   return order

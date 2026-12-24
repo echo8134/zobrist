@@ -12,7 +12,8 @@ use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, MainLine, Move};
 use zobrist_store::{
-    Database, GameColumn, GameQuery, NameColumn, NameKind, NameQuery, pgn_rating, pgn_year,
+    Database, GameColumn, GameQuery, NameColumn, NameKind, NameQuery, SearchText, pgn_rating,
+    pgn_year,
 };
 
 use super::database_collection::{
@@ -174,15 +175,14 @@ impl HeaderFilters {
         )?;
         let [player, event, opponent, white, black] =
             [player, event, &self.opponent, &self.white, &self.black]
-                .map(|text| text.trim().to_lowercase());
-        let has = |name: &str, part: &str| part.is_empty() || name.to_lowercase().contains(part);
+                .map(|text| SearchText::new(text.trim()));
         Ok(move |row: &zobrist_store::PgnGameRow| {
             let rating = |elo: &Option<String>| elo.as_deref().and_then(pgn_rating);
-            has(&row.white, &white)
-                && has(&row.black, &black)
-                && has(&row.event, &event)
-                && (has(&row.white, &player) && has(&row.black, &opponent)
-                    || has(&row.black, &player) && has(&row.white, &opponent))
+            white.is_in(&row.white)
+                && black.is_in(&row.black)
+                && event.is_in(&row.event)
+                && (player.is_in(&row.white) && opponent.is_in(&row.black)
+                    || player.is_in(&row.black) && opponent.is_in(&row.white))
                 && self
                     .players
                     .iter()
@@ -1230,6 +1230,35 @@ mod tests {
                 json!([1, 2]),
             ),
             (json!({"extra": {"tournament": "Harbor"}}), json!([])),
+        ] {
+            assert_eq!(listed(&path, &filters), expected, "{filters}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn filters_for_part_of_a_name_ignore_accents_but_a_chosen_name_does_not() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Club.zobrist");
+        fs::write(
+            &source,
+            "[Event \"Kraków Open\"]\n[White \"Müller\"]\n[Black \"Sørensen\"]\n\n1. e4 *\n\n\
+             [Event \"Krakow Open\"]\n[White \"Muller\"]\n[Black \"Łukasz\"]\n\n1. e4 *\n",
+        )?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        for (filters, expected) in [
+            (json!({"player": " muller "}), json!([1, 2])),
+            (json!({"player": "MÜLLER"}), json!([1, 2])),
+            (json!({"event": "krakow"}), json!([1, 2])),
+            (
+                json!({"player": "muller", "extra": {"opponent": "sorensen"}}),
+                json!([1]),
+            ),
+            (json!({"extra": {"white": "muller"}}), json!([1, 2])),
+            (json!({"extra": {"black": "lukasz"}}), json!([2])),
+            (json!({"extra": {"players": ["Muller"]}}), json!([2])),
+            (json!({"extra": {"tournament": "Kraków Open"}}), json!([1])),
         ] {
             assert_eq!(listed(&path, &filters), expected, "{filters}");
         }

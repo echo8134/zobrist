@@ -13,7 +13,7 @@ use zobrist_core::game::{Game, Move};
 use crate::codec::{self, Decoder, Location};
 use crate::index_file::{self, Card, Covered, Games, IndexPiece, List, PositionIndex};
 use crate::shared_games::SharedGames;
-use crate::{Database, OpenError, PgnGameRow};
+use crate::{Database, OpenError, PgnGameRow, SearchText};
 
 pub(super) const PAGE_SIZE: usize = 100;
 
@@ -69,9 +69,9 @@ impl FromStr for GameColumn {
 /// All supplied filters must match the same game.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct GameQuery {
-    /// Case-insensitive substring of either player's name.
+    /// Part of either player's name, matched as a [`SearchText`].
     pub player: Option<String>,
-    /// Case-insensitive substring of the event.
+    /// Part of the event, matched as a [`SearchText`].
     pub event: Option<String>,
     /// The exact four-digit year of the PGN date.
     pub year: Option<String>,
@@ -879,14 +879,13 @@ impl Database {
     ) -> Result<GameList, OpenError> {
         let offset = page.map_or(0, |page| (page.get() - 1).saturating_mul(PAGE_SIZE));
         let end = page.map_or(usize::MAX, |_| offset.saturating_add(PAGE_SIZE));
-        let player = query.player.as_deref().map(str::to_lowercase);
-        let event = query.event.as_deref().map(str::to_lowercase);
+        let player = query.player.as_deref().map(SearchText::new);
+        let event = query.event.as_deref().map(SearchText::new);
         let matches = |row: &PgnGameRow| {
-            player.as_ref().is_none_or(|name| {
-                row.white.to_lowercase().contains(name) || row.black.to_lowercase().contains(name)
-            }) && event
+            player
                 .as_ref()
-                .is_none_or(|text| row.event.to_lowercase().contains(text))
+                .is_none_or(|name| name.is_in(&row.white) || name.is_in(&row.black))
+                && event.as_ref().is_none_or(|text| text.is_in(&row.event))
                 && query.year.as_deref().is_none_or(|year| {
                     year.len() == 4
                         && year.bytes().all(|digit| digit.is_ascii_digit())

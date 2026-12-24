@@ -14,6 +14,7 @@ import type { FileOptions } from "../../component";
 import files from "../../controls/CollectionPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
 import { Menu, type MenuPoint } from "../../controls/Menu";
+import { searchText } from "../../controls/searchText";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionRole } from "../../generated/CollectionRole";
 import type { CollectionTag } from "../../generated/CollectionTag";
@@ -110,7 +111,7 @@ export function groupCollections(
   kind: FileOptions["fileKind"],
   tags: readonly CollectionTag[] = [],
 ) {
-  const needle = search.toLocaleLowerCase().trim();
+  const needle = searchText(search.trim());
   const names = new Map<string, number>();
   const groups = new Map<string, DatabaseEntry[]>();
   let count = 0;
@@ -130,7 +131,7 @@ export function groupCollections(
         entry.path,
         label,
         ...tagNames(tags, entry.path),
-      ].some((value) => value?.toLocaleLowerCase().includes(needle))
+      ].some((value) => value && searchText(value).includes(needle))
     )
       continue;
     count++;
