@@ -19,10 +19,12 @@ import {
   type DatabaseControls,
   isSaveKey,
   PublishAnalysis,
+  ShowOnBoard,
 } from "../component";
 import { IconButton } from "../controls/IconButton";
 import type { MenuEntries } from "../controls/Menu";
 import type { EditableTag } from "../generated/EditableTag";
+import type { LineStep } from "../generated/LineStep";
 import type { MoveSquares } from "../generated/MoveSquares";
 import { Board } from "./Board";
 import { BoardMenus, useBoardMenus } from "./BoardMenus";
@@ -252,6 +254,7 @@ export function BoardPage({
     },
     [],
   );
+  const [preview, setPreview] = useState<LineStep>();
   const databases = faces.find(({ beside }) => beside.databaseTools)?.beside;
   const DatabaseTools = databases?.databaseTools;
   const RepertoireHints = databases?.repertoireHints;
@@ -312,6 +315,7 @@ export function BoardPage({
           : undefined
       }
       picture={picture}
+      preview={panel ? undefined : preview}
       bottomSide={tab.bottomSide}
       onFlip={tools.turn.run}
       onAppearance={() => setAppearanceOpen(true)}
@@ -510,7 +514,9 @@ export function BoardPage({
             {openingMessage}
           </>
         )}
-        {tiles.layer(tileContents, panel !== undefined)}
+        <ShowOnBoard value={setPreview}>
+          {tiles.layer(tileContents, panel !== undefined)}
+        </ShowOnBoard>
         {guessing && (
           <GuessMoves
             game={tab.game}
