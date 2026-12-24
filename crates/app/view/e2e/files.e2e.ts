@@ -14,7 +14,7 @@ import {
 import { fileURLToPath } from "node:url";
 import { createZipArchiveSync, ZipEntry } from "node:zlib";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool } from "./board";
+import { chooseBoardTool, reload } from "./board";
 import { visitPage } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { answerNextPicker, openFile, pick } from "./file-picker";
@@ -385,7 +385,7 @@ describe("the PGN files page", () => {
     );
     expect(await cellTexts()).toEqual(cleanRows);
 
-    await browser.refresh();
+    await reload();
     await browser.$("nav").$("aria/Files").click();
     await expect(entry(repertoire)).toBeDisplayed();
     await entry(folder).click();

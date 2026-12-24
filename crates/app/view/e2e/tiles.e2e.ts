@@ -8,6 +8,7 @@ import {
   expectBoard,
   fromMiddleOfBoard,
   play,
+  reload,
   startPositionWithWhiteAtBottom,
 } from "./board";
 import { pick } from "./file-picker";
@@ -172,12 +173,9 @@ const boardAndNotation = {
 
 /** A refresh keeps the tab and restores the default layout. */
 async function startAgain(expected = boardAndNotation) {
-  await browser.execute(
-    'document.documentElement.setAttribute("data-reloading", "")',
-  );
-  await browser.refresh();
+  await reload();
   const restored = browser.$(
-    'html:not([data-reloading]) header [role="tablist"] > :last-child [data-board-tab]',
+    'header [role="tablist"] > :last-child [data-board-tab]',
   );
   await restored.waitForDisplayed();
   await restored.click();
@@ -320,7 +318,7 @@ describe("the Compare layout", () => {
     await expectFilledBy(2);
     await tabFromRight(1).click();
     await expectTiles(original);
-    await browser.refresh();
+    await reload();
   });
 });
 
@@ -848,7 +846,7 @@ describe("the board in its tile", () => {
   before(async () => {
     await browser.setWindowSize(1280, 800);
     // A refresh opens the icon bar and restores the default tiles.
-    await browser.refresh();
+    await reload();
     await browser.$("header").$("aria/Collapse the icon bar").click();
     await browser.$("header").$("aria/New board").click();
     await expect(board()).toBeDisplayed();
