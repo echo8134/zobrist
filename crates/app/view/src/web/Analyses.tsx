@@ -93,6 +93,14 @@ function isNarrow() {
   return window.innerWidth <= 960;
 }
 
+/** Scrolls to a panel that just opened, because on a phone it stands below the board. */
+function showOnPhone(panel: string) {
+  if (window.innerWidth < 760)
+    requestAnimationFrame(() =>
+      document.querySelector(panel)?.scrollIntoView({ block: "nearest" }),
+    );
+}
+
 /** The control that opened a page can be gone, so the focus goes to the page. */
 function focusPage(section: HTMLElement | null) {
   section?.focus();
@@ -304,17 +312,17 @@ export function Analyses({
   function openCloud(collection?: string) {
     chooseCloud(collection);
     setCatalog(true);
-    if (window.innerWidth < 760)
-      requestAnimationFrame(() =>
-        document
-          .querySelector(".cloudPane")
-          ?.scrollIntoView({ block: "nearest" }),
-      );
+    showOnPhone(".cloudPane");
   }
 
   function toggleCloud() {
     if (catalog) setCatalog(false);
     else openCloud(destination?.id);
+  }
+
+  function toggleEngine() {
+    setEngine(!engine);
+    if (!engine) showOnPhone('[aria-label="Engine analysis"]');
   }
 
   useEffect(() => {
@@ -981,7 +989,7 @@ export function Analyses({
               title="Analyse the position with Stockfish on your device"
               aria-pressed={engine}
               disabled={text || !picture}
-              onClick={() => setEngine(!engine)}
+              onClick={toggleEngine}
             >
               Engine
             </button>
