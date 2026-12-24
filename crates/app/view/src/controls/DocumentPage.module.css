@@ -118,6 +118,7 @@ section > .bar {
 .find {
   box-sizing: border-box;
   flex: 9 1 100px;
+  min-width: 100px;
   max-width: 170px;
   height: 26px;
   margin-left: 4px;
