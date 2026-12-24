@@ -525,6 +525,26 @@ describe("the window", () => {
     await expect(copyFeedback()).toBeDisabled();
   });
 
+  it("gives Assistant and User the title row that Settings has", async () => {
+    const rows = [];
+    for (const page of ["Settings", "Assistant", "User"]) {
+      await entry(page).click();
+      await expect(heading()).toHaveText(page);
+      rows.push({
+        page,
+        top:
+          (await heading().getLocation("y")) -
+          (await browser.$("main:not([hidden])").getLocation("y")),
+        height: await heading().getSize("height"),
+      });
+    }
+    expect(rows).toEqual([
+      { page: "Settings", top: 0, height: 34 },
+      { page: "Assistant", top: 0, height: 34 },
+      { page: "User", top: 0, height: 34 },
+    ]);
+  });
+
   it("offers a Lichess connection while Chess.com is under construction and Zobrist sign-in is unavailable", async () => {
     await entry("User").click();
     await expectSoon(

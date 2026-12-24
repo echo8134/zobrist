@@ -32,6 +32,8 @@
   [data-section="Tactics"],
   [data-section="Events"],
   [data-section="Engines"],
+  [data-section="Assistant"],
+  [data-section="User"],
   [data-section="Settings"]
 ) {
   padding: 0;
@@ -53,6 +55,8 @@
 .area:is(
     [data-section="Opening repertoire"],
     [data-section="Tactics"],
+    [data-section="Assistant"],
+    [data-section="User"],
     [data-section="Settings"]
   )
   > .heading {
