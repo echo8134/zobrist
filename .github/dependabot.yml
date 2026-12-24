@@ -41,7 +41,6 @@ updates:
     open-pull-requests-limit: 10
     labels:
       - dependencies
-      - npm
     groups:
       # React and its type definitions move together.
       npm-react:
@@ -75,7 +74,7 @@ updates:
     open-pull-requests-limit: 10
     labels:
       - dependencies
-      - github-actions
+      - github_actions
     groups:
       actions-minor-patch:
         patterns:

@@ -481,8 +481,10 @@ describe("split tabs and the sidebar preview", function () {
         .$('main[aria-label="Choose a view"]')
         .$("button=Events")
         .click();
+      await expectStrip(app, ["Files | Events"]);
       await pick("File", path, app);
       const left = () => pane(app, "Left");
+      await expect(left().$("table")).toBeDisplayed();
       const row = left().$("aria/Open game 1");
       await expect(row).toBeDisplayed();
       await row.click();
@@ -516,6 +518,7 @@ describe("split tabs and the sidebar preview", function () {
       await pick("File", path, app);
       const left = () => pane(app, "Left");
       const right = () => pane(app, "Right");
+      await expect(left().$("table")).toBeDisplayed();
       await expect(left().$("aria/Open game 1")).toBeDisplayed();
       await right().$('button[aria-label="Search files"]').click();
       await right().$('input[aria-label="Search files"]').setValue("clean");
