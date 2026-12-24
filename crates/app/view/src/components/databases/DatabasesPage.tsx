@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type {
   App,
@@ -41,18 +41,16 @@ const {
   progress,
   total,
   report,
-  problem,
 } = page;
 
 type Selection = { path: string } & (
   | { kind: "Checking" }
   | { kind: "Count"; games: number }
   | {
-      kind: "Imported";
-      source: string;
+      kind: "Damaged";
       games: number;
       problems: number;
-      firstProblem: string | null;
+      firstProblem: string;
     }
   | { kind: "Failed"; message: string }
 );
@@ -699,14 +697,10 @@ async function save(
     });
     keep({
       entries,
-      selected: {
-        kind: "Imported",
-        path,
-        source: origin,
-        games,
-        problems,
-        firstProblem,
-      },
+      selected:
+        firstProblem === null
+          ? { kind: "Count", path, games }
+          : { kind: "Damaged", path, games, problems, firstProblem },
     });
     openCollection(app, path);
   } catch (cause) {
@@ -757,7 +751,7 @@ export function DatabaseDocument({
   }, [path, refresh]);
   const selected =
     latest?.path === path &&
-    latest.kind === "Imported" &&
+    latest.kind === "Damaged" &&
     selection.kind === "Count"
       ? { ...latest, games: selection.games }
       : selection;
@@ -796,19 +790,13 @@ export function DatabaseDocument({
           {failure}
         </p>
       )}
-      {selected.kind === "Imported" && (
+      {selected.kind === "Damaged" && (
         <div role="status" className={report}>
-          <div>
-            <CheckCircle2 aria-hidden="true" />
-            <span title={selected.source}>Imported from {selected.source}</span>
-          </div>
-          <p className={selected.problems ? problem : undefined}>
+          <p>
             {selected.problems}{" "}
-            {selected.problems === 1 ? "problem" : "problems"}
+            {selected.problems === 1 ? "problem" : "problems"} during the import
           </p>
-          {selected.firstProblem !== null && (
-            <p className={problem}>{selected.firstProblem}</p>
-          )}
+          <p>{selected.firstProblem}</p>
         </div>
       )}
       {selected.kind === "Checking" && (
