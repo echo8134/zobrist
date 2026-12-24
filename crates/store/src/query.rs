@@ -185,8 +185,7 @@ struct Outline {
 }
 
 impl Outline {
-    /// Finds the groups of a late page by counting the games of each group, which copies no row. The
-    /// first pages need no count, because few games compete for them.
+    /// Finds the groups of a late page by counting the games of each group, which copies no row.
     fn read(
         index: &PositionIndex,
         query: &GameQuery,
@@ -195,12 +194,6 @@ impl Outline {
         total: usize,
         later: &[PgnGameRow],
     ) -> io::Result<Self> {
-        if page.end <= EARLY_ROWS || page.end == usize::MAX {
-            return Ok(Self {
-                groups: 0..=u16::MAX,
-                before: 0,
-            });
-        }
         let mut games = vec![0; usize::from(u16::MAX) + 1];
         let count = |counts: &mut Vec<usize>, texts: [&[u8]; 4]| {
             if let Some(group) = query.group(texts) {
@@ -1113,10 +1106,10 @@ impl Database {
         let mut later = self.rows_after(index.covered)?;
         later.retain(|row| matches(row));
         let outline = match total {
-            Some(total) => Some(Outline::read(
+            Some(total) if page.end > EARLY_ROWS && page.end < usize::MAX => Some(Outline::read(
                 index, query, &page, narrowing, total, &later,
             )?),
-            None => None,
+            _ => None,
         };
         let before = outline.as_ref().map_or(0, |outline| outline.before);
         let page = page.start - before..page.end - before;
@@ -1130,7 +1123,7 @@ impl Database {
         let mut found = MatchingRows::default();
         let select = |rows: &mut MatchingRows, card: &StoredCards<'_>, row: &mut PgnGameRow| {
             let texts = card.names();
-            if outline.is_none() || has_place(texts) && !rows.excludes(texts, query, end) {
+            if total.is_none() || !rows.excludes(texts, query, end) && has_place(texts) {
                 card.copy_to(row)?;
                 if matches(row) {
                     rows.add(row, query, 0..end);
