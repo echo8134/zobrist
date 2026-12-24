@@ -118,6 +118,7 @@ test("an account without access sees why and can check again or sign out", () =>
       <NoAccess
         user={{ ...user, collections: [] }}
         nonce={nonce}
+        dirty={false}
         check={vi.fn()}
         signOut={vi.fn()}
       />,

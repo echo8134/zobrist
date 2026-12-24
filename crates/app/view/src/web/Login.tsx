@@ -54,11 +54,13 @@ export function loginMessage(result: string | null) {
 export function NoAccess({
   user,
   nonce,
+  dirty,
   check,
   signOut,
 }: {
   user: User;
   nonce: string | null;
+  dirty: boolean;
   check: () => Promise<void>;
   signOut: () => void;
 }) {
@@ -99,6 +101,11 @@ export function NoAccess({
           onSubmit={(event) => {
             if (nonce) return;
             event.preventDefault();
+            if (
+              dirty &&
+              !window.confirm("Discard unsaved changes and sign out?")
+            )
+              return;
             signOut();
           }}
         >

@@ -115,6 +115,7 @@ function App() {
         <NoAccess
           user={user}
           nonce={api.nonce}
+          dirty={locked}
           check={async () => update(await api.me())}
           signOut={signOut}
         />
