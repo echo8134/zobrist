@@ -484,8 +484,11 @@ impl StagingDirectory {
             if let Some((process, number)) = numbers
                 && process.parse::<u32>().is_ok()
                 && number.parse::<u64>().is_ok()
-                && File::open(entry.path().join("lock")).is_ok_and(|lock| lock.try_lock().is_ok())
+                // Network folders lock only files that are open for writing.
+                && let Ok(lock) = File::options().write(true).open(entry.path().join("lock"))
+                && lock.try_lock().is_ok()
             {
+                drop(lock);
                 fs::remove_dir_all(entry.path()).ok();
             }
         }
