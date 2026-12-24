@@ -133,6 +133,24 @@ describe("the default engine on the board", () => {
         await expect(analysis.$("header small")).toHaveText(
           "depth 30 · 7,555 kN/s",
         );
+        stage = "choosing what the tile shows";
+        await analysis.$("ol li button").click();
+        const tools = () =>
+          session.$('[role="menu"][aria-label="Engine tools"]');
+        await tools().$("aria/Show win probability").click();
+        await tools().$("aria/Show node count").click();
+        await tools().$("aria/Show node speed").click();
+        await expect(analysis.$("ol li small")).toHaveText("54% (+8 =91 −1)");
+        await expect(analysis.$("header small")).toHaveText(
+          "depth 30 · 25,310 kN",
+        );
+        await tools().$("aria/Show node speed").click();
+        await session.keys("Escape");
+        await expect(tools()).not.toExist();
+        await expect(analysis.$("header small")).toHaveText(
+          "depth 30 · 25,310 kN · 7,555 kN/s",
+        );
+        stage = "asking for all five lines";
         await more.click();
         await more.click();
         await expect(count).toHaveText("5");
@@ -232,6 +250,67 @@ describe("the default engine on the board", () => {
         await dialog().$("aria/Close settings").click();
         await expect(lines()).toBeElementsArrayOfSize(2);
         stage = "closing the app";
+      });
+    } finally {
+      removeFolder(work);
+    }
+  }).timeout(60_000);
+
+  it("shows the opponent's threat with X until the position changes", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-engine-threat-"));
+    const program = join(work, "five-lines");
+    const other = join(work, "two-lines");
+    try {
+      for (const engine of [program, other]) {
+        copyFileSync(new URL("./analysis-engine.sh", import.meta.url), engine);
+        chmodSync(engine, 0o700);
+      }
+      await openEngines(work, async (session) => {
+        await pick("Engine", other, session);
+        await pick("Engine", program, session);
+        await expect(
+          session.$("main:not([hidden]) li").$("span=Default"),
+        ).toBeDisplayed();
+        await session.$("header").$("aria/New board").click();
+        await play(session, "e2", "e4", "e4");
+        await showBoardTile("Engine", session);
+        const analysis = session.$('section[aria-label="Engine analysis"]');
+        const line = analysis.$("ol li span");
+        const evaluation = analysis.$("ol li strong");
+        const mark = () => analysis.$("mark=Threat");
+        await expect(line).toHaveText("1... c5 2. Nf3");
+        await session.keys("x");
+        await expect(mark()).toBeDisplayed();
+        await expect(line).toHaveText("1. d4");
+        await expect(evaluation).toHaveText("+0.90");
+        await session.keys("x");
+        await expect(mark()).not.toExist();
+        await expect(line).toHaveText("1... c5 2. Nf3");
+        await analysis.$("ol li button").click();
+        await session
+          .$('[role="menu"][aria-label="Engine tools"]')
+          .$("aria/Analyse threat")
+          .click();
+        await expect(mark()).toBeDisplayed();
+        await play(session, "e7", "e5", "e5");
+        await expect(line).toHaveText("2. Nf3 Nc6");
+        await expect(mark()).not.toExist();
+        await session
+          .$('main:not([hidden]) [aria-label="Engine options"]')
+          .click();
+        await session
+          .$('[role="menu"][aria-label="Engine options"]')
+          .$("aria/five-lines")
+          .click();
+        const lines = () =>
+          session.$$('section[aria-label="Engine analysis"] ol');
+        const marks = () =>
+          session.$$('section[aria-label="Engine analysis"] mark');
+        await expect(lines()).toBeElementsArrayOfSize(2);
+        await session.keys("x");
+        await expect(marks()).toBeElementsArrayOfSize(2);
+        await session.keys("x");
+        await expect(marks()).toBeElementsArrayOfSize(0);
       });
     } finally {
       removeFolder(work);

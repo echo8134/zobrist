@@ -74,6 +74,8 @@ function stoppedTile(entries: (typeof engine)[] | undefined, error = "") {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
 }
@@ -92,6 +94,8 @@ test("a download leaves analysis available on the board and toolbar", () => {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(tile).toContain('aria-label="Start engine" title="Start engine">');
@@ -697,6 +701,8 @@ test("revealing an engine through Compare or Split waits for Start", () => {
         game: 7,
         origin: { revision: 10, place: [] },
         draw: vi.fn(),
+        inCheck: false,
+        focused: false,
       }),
     ),
   );
@@ -741,14 +747,104 @@ test("duplicate and refused variations give feedback without redrawing the game"
 });
 
 test("the header shows only measured depth and speed, and the threads", () => {
-  expect(searchMeasurements(30, 7_555_000, 6)).toBe(
-    "depth 30 · 7,555 kN/s · 6 threads",
+  expect(
+    searchMeasurements({
+      depth: 30,
+      nodes: null,
+      nodesPerSecond: 7_555_000,
+      threads: 6,
+    }),
+  ).toBe("depth 30 · 7,555 kN/s · 6 threads");
+  expect(
+    searchMeasurements({
+      depth: 8,
+      nodes: null,
+      nodesPerSecond: null,
+      threads: 1,
+    }),
+  ).toBe("depth 8 · 1 thread");
+  expect(
+    searchMeasurements({
+      depth: null,
+      nodes: null,
+      nodesPerSecond: 7_555_000,
+      threads: null,
+    }),
+  ).toBe("7,555 kN/s");
+  expect(
+    searchMeasurements({
+      depth: 8,
+      nodes: null,
+      nodesPerSecond: null,
+      threads: null,
+    }),
+  ).toBe("depth 8");
+  expect(
+    searchMeasurements({
+      depth: null,
+      nodes: null,
+      nodesPerSecond: null,
+      threads: null,
+    }),
+  ).toBe("");
+  expect(
+    searchMeasurements({
+      depth: null,
+      nodes: null,
+      nodesPerSecond: 345,
+      threads: null,
+    }),
+  ).toBe("345 N/s");
+  expect(
+    searchMeasurements({
+      depth: 8,
+      nodes: 25_310_000,
+      nodesPerSecond: 1_100_000,
+      threads: null,
+    }),
+  ).toBe("depth 8 · 25,310 kN · 1,100 kN/s");
+});
+
+test("only the start of a run asks for the threat", async () => {
+  ask.mockClear();
+  ask.mockReturnValue(new Promise(() => {}));
+  const origin = { revision: 10, place: [] };
+  const search = followAnalysis(
+    7,
+    origin,
+    2,
+    vi.fn(),
+    "Engine A",
+    1,
+    undefined,
+    10,
   );
-  expect(searchMeasurements(8, null, 1)).toBe("depth 8 · 1 thread");
-  expect(searchMeasurements(null, 7_555_000, null)).toBe("7,555 kN/s");
-  expect(searchMeasurements(8, null, null)).toBe("depth 8");
-  expect(searchMeasurements(null, null, null)).toBe("");
-  expect(searchMeasurements(null, 345, null)).toBe("345 N/s");
+  search.stop();
+  expect(ask.mock.calls).toEqual([
+    [expect.objectContaining({ action: "Start", threat: 10 })],
+    [expect.not.objectContaining({ threat: 10 })],
+  ]);
+});
+
+test("only the start of a run asks for the threat", async () => {
+  ask.mockClear();
+  ask.mockReturnValue(new Promise(() => {}));
+  const origin = { revision: 10, place: [] };
+  const search = followAnalysis(
+    7,
+    origin,
+    2,
+    vi.fn(),
+    "Engine A",
+    1,
+    undefined,
+    10,
+  );
+  search.stop();
+  expect(ask.mock.calls).toEqual([
+    [expect.objectContaining({ action: "Start", threat: 10 })],
+    [expect.not.objectContaining({ threat: 10 })],
+  ]);
 });
 
 test("a poll from the first visit cannot put its lines on the board after the player returns", async () => {
@@ -780,6 +876,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
             type: "Searching",
             name: "Engine A",
             depth: 30,
+            nodes: null,
             nodes_per_second: 7_555_000,
             threads: null,
             hash: null,
@@ -788,6 +885,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
             lines: [
               {
                 evaluation,
+                chances: null,
                 notation: "1. e4 e5",
                 moves: ["e2e4", "e7e5"],
                 steps: [],
@@ -817,6 +915,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       type: "Searching",
       name: "Engine A",
       depth: null,
+      nodes: null,
       nodes_per_second: null,
       threads: null,
       hash: null,
@@ -832,6 +931,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       type: "Searching",
       name: "Engine A",
       depth: null,
+      nodes: null,
       nodes_per_second: null,
       threads: null,
       hash: null,
@@ -903,6 +1003,8 @@ test("idle headers use installed versions and recognized binary names without a 
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(tile).toContain("Leela Chess Zero 0.32.0</h2>");
@@ -944,6 +1046,8 @@ test("opening Lichess Engine explicitly starts analysis without a local default 
           game: 7,
           origin: { revision: 10, place: [] },
           draw: vi.fn(),
+          inCheck: false,
+          focused: false,
         }),
       ),
     ),
@@ -996,6 +1100,8 @@ test("opening ChessDB offers more lines and sends the position only to ChessDB",
           game: 7,
           origin: { revision: 10, place: [] },
           draw: vi.fn(),
+          inCheck: false,
+          focused: false,
         }),
       ),
     ),
@@ -1041,6 +1147,7 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
         {
           moves: ["e8d7"],
           evaluation,
+          chances: null,
           notation: "42... Kxd7",
           steps: [
             {
@@ -1057,6 +1164,8 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
         game: 7,
         origin: { revision: 10, place: [] },
         draw: vi.fn(),
+        inCheck: false,
+        focused: false,
       }),
     );
   };
@@ -1088,6 +1197,8 @@ test("an idle tile previews the preferred cloud engine and its disclosure withou
         game: 7,
         origin: { revision: 10, place: [] },
         draw: vi.fn(),
+        inCheck: false,
+        focused: false,
       }),
     ),
   );
@@ -1127,6 +1238,8 @@ test("removing the running cloud engine stops its tile and starts nothing else",
             game: 7,
             origin: { revision: 10, place: [] },
             draw: vi.fn(),
+            inCheck: false,
+            focused: false,
           }),
         ),
       ),
@@ -1160,6 +1273,8 @@ test("removing Lichess takes its extra line off local analysis", () => {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(markup).toContain("local-uci</h2>");
@@ -1189,6 +1304,8 @@ test("removing Lichess forgets Show Lichess line on the closed tiles of every bo
               game: 7,
               origin: { revision: 10, place: [] },
               draw: vi.fn(),
+              inCheck: false,
+              focused: false,
             }),
           ),
         ),
@@ -1299,6 +1416,8 @@ test.each([false, true])(
               game: 7,
               origin: { revision: 10, place: [] },
               draw: vi.fn(),
+              inCheck: false,
+              focused: false,
             }),
           ),
         ),

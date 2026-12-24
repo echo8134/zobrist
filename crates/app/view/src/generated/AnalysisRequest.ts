@@ -29,6 +29,11 @@ engine?: string,
  */
 line_count: number, 
 /**
+ * Used by Start only. The revision at which the player asked what the opponent
+ * threatens. The run follows the game as usual once the position changes.
+ */
+threat?: number, 
+/**
  * The operation for this run.
  */
 action: AnalysisAction, } | { "type": "AddEngineVariation" } & EngineVariation | { "type": "ReviewGame", 

@@ -22,7 +22,7 @@ import {
 } from "./library";
 import { nativeClick, nativePointer } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
-import { choose, inWindow, tile, tiles } from "./tiles";
+import { boardAction, choose, inWindow, tile, tiles } from "./tiles";
 
 /** Rates 1. e4 best and 1. e3 as dubious. */
 const engine = `#!/bin/sh
@@ -462,8 +462,6 @@ describe("the board's position in a collection", () => {
         preview().$('nav[aria-label="Game notation"]').$(`button=${label}`);
       const insert = () => preview().$("button=Insert");
       const notation = () => tile("Notation", app);
-      const tool = (name: string) =>
-        notation().$(`button[aria-label="${name}"]`);
       const current = () => notation().$('ol button[aria-current="true"]');
       const mainLine = "ol:not(ol ol) > li > span > button";
       const sideLine = "ol ol > li > span > button";
@@ -560,14 +558,14 @@ describe("the board's position in a collection", () => {
         .click();
       await expectText(() => current(), "g6");
 
-      await tool("Undo").click();
+      await boardAction("Undo", app).click();
       await expect(notation().$("ol ol")).not.toExist();
       expect(await moves(mainLine)).toEqual(["Nf3", "Nf6", "g3", "g6", "Bg2"]);
       await expectText(() => current(), "g6");
-      await tool("Redo").click();
+      await boardAction("Redo", app).click();
       await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
 
-      await tool("Save").click();
+      await boardAction("Save", app).click();
       const dialog = app.$("dialog:modal");
       await expect(dialog.$("h2")).toHaveText("Save game");
       await answerNextPicker("PickPgnPath", study, app);
@@ -760,6 +758,11 @@ describe("the board's position in a collection", () => {
         "Edit",
         "View",
         "Layout",
+        "Analysis",
+        "Training",
+        "Save",
+        "Undo",
+        "Redo",
         "Start engine analysis",
         "Engine options",
         "Compare",

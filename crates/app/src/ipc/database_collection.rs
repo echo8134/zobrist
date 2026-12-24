@@ -122,8 +122,11 @@ pub enum DatabaseRequest {
     },
     /// Read the selected games with their whole notation. The collection stays unchanged.
     ReadDatabaseGames {
-        /// Collection containing the games.
+        /// Collection or PGN file containing the games.
         path: PathBuf,
+        /// Present for a PGN file: the version its list was read from.
+        #[ts(optional)]
+        pgn_version: Option<String>,
         /// Distinct original game numbers, in the order the player sees them.
         #[ts(type = "Array<number>")]
         numbers: Vec<NonZeroU64>,
@@ -250,13 +253,14 @@ impl DatabaseRequest {
                 numbers,
                 action,
             } => {
-                let games = match pgn_version {
-                    Some(version) => selection::listed(&path, &version, &numbers),
-                    None => selection::selected(&path, &numbers),
-                }?;
+                let games = selection::chosen(&path, pgn_version.as_deref(), &numbers)?;
                 selection::answer(directory, &games, action, write)
             }
-            Self::ReadDatabaseGames { path, numbers } => selection::read(&path, &numbers),
+            Self::ReadDatabaseGames {
+                path,
+                pgn_version,
+                numbers,
+            } => selection::read(&path, pgn_version.as_deref(), &numbers),
             Self::AnalyseDatabaseGames(games) => games.answer(directory, write),
             Self::SaveAnalysedGames { destination } => {
                 game_analysis::save_elsewhere(directory, destination, write)

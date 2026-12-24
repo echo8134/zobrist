@@ -13,6 +13,7 @@ import {
   gameEntries,
   gamesFor,
 } from "../../controls/GameRows";
+import { PrintGames } from "../../controls/PrintGames";
 import { searchText } from "../../controls/searchText";
 import type { GameRow } from "../../generated/GameRow";
 import { errorText } from "../../ipc";
@@ -200,7 +201,7 @@ export function GamePages({ matches, query, onChange }: ViewProps) {
   );
 }
 
-const fileActions = ["Copy", "Export", "Train"] as const;
+const fileActions = ["Copy", "Export", "Print", "Train"] as const;
 
 /** The games chosen on this page of the list, and what the player can do with them. */
 export function useChosenGames({
@@ -229,6 +230,10 @@ export function useChosenGames({
     picked?.matches === matches && picked.page === page
       ? picked.selection
       : undefined;
+  const [printed, setPrinted] = useState<{
+    pgnVersion: string;
+    numbers: number[];
+  }>();
   async function run(work: () => Promise<string | undefined>) {
     report({});
     try {
@@ -245,6 +250,10 @@ export function useChosenGames({
       const numbers = gamesFor(visible, selection, number).map(
         (row) => row.number,
       );
+      if (possible === "Print") {
+        setPrinted({ pgnVersion: version, numbers });
+        return;
+      }
       return runGameAction(
         { path, pgn_version: version, numbers },
         possible,
@@ -252,6 +261,8 @@ export function useChosenGames({
       );
     });
   return {
+    printed,
+    closePrinted: () => setPrinted(undefined),
     selection,
     select: (next: GameSelection) =>
       setPicked({ matches, page, selection: next }),
@@ -320,7 +331,8 @@ export function GameList({
   const { sort, descending } = query;
   const { page, visible } = pageOf(matches, query);
   const table = useRef<HTMLDivElement>(null);
-  const { selection } = chosen;
+  const { printed, closePrinted, ...browse } = chosen;
+  const { selection } = browse;
   // Keep the pointer over the same cell between the two clicks of a double-click.
   const preview =
     !previewHidden &&
@@ -334,6 +346,9 @@ export function GameList({
 
   return (
     <div className={games}>
+      {printed && (
+        <PrintGames path={path} {...printed} onClose={closePrinted} />
+      )}
       <GamePreview
         game={
           preview
@@ -395,7 +410,7 @@ export function GameList({
                 rows={visible}
                 open={onOpen}
                 browse={{
-                  ...chosen,
+                  ...browse,
                   showPreview: () => hidePreview(false),
                 }}
                 renderEvent={(row) => (

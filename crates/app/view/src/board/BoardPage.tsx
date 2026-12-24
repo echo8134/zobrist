@@ -40,7 +40,6 @@ import { GameBoard } from "./GameBoard";
 import { GameDataForm } from "./GameDataForm";
 import { MiniSelection } from "./MiniSelection";
 import { placeToAskFor } from "./moveNavigation";
-import { NotationTools } from "./NotationTools";
 import { GameNavigation } from "./PlayerBoard";
 import { PositionPanel } from "./PositionPanel";
 import { editSetup, type SetupEdit } from "./positionSetup";
@@ -108,7 +107,6 @@ export type TileContents = Readonly<
  * the board page gives a tile its content.
  */
 export type Tiles = {
-  comparing: boolean;
   restore: (() => void) | undefined;
   databases: DatabaseControls;
   /** Shows the tile that analyses the game, unless the page has no room for it. */
@@ -357,12 +355,6 @@ export function BoardPage({
       {
         content: (beside.keepAlive || panel === undefined) && (
           <>
-            {name === "Notation" && (
-              <NotationTools
-                groups={tools.notation}
-                compact={tiles.comparing}
-              />
-            )}
             <beside.view
               newGameActions={
                 name === "Notation" &&
@@ -468,6 +460,7 @@ export function BoardPage({
         <BoardMenus
           menus={tools.menus}
           copied={tools.copied}
+          actions={tools.actions}
           navigation={
             panel === undefined && (
               <>

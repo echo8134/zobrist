@@ -298,7 +298,7 @@ describe("the faces in their tiles", function () {
     removeFolder(work);
   });
 
-  it("shows the row of icons at the top of the tile Notation, and the notation follows the board", async () => {
+  it("shows the start of a game in the tile Notation, and the notation follows the board", async () => {
     await expectTiles({ Board: board, Notation: notation }, app);
     expect(
       await tile("Notation", app)
@@ -309,13 +309,6 @@ describe("the faces in their tiles", function () {
             (await button.getText()),
         ),
     ).toEqual([
-      "Save",
-      "Save as new game",
-      "Undo",
-      "Redo",
-      "Promote variation",
-      "Delete variation",
-      "Delete the rest",
       "Open game",
       "Paste PGN / FEN",
       "Board editor",
@@ -323,13 +316,6 @@ describe("the faces in their tiles", function () {
       "Maximize Notation",
       "Close Notation",
     ]);
-    // The row leaves 8 pixels on the left and 5 above each icon.
-    expect(
-      await rectangleOf(
-        'main section[aria-label="Notation"] button[aria-label="Save"]',
-        app,
-      ),
-    ).toEqual({ x: 626, y: 91, width: 28, height: 28 });
     expect(await written()).toEqual([]);
 
     await playOnBoard("e2", "e4", "e4");
@@ -373,7 +359,7 @@ describe("the faces in their tiles", function () {
     expect(point.y + size.height).toBeLessThanOrEqual(800);
     await expect(tools.$("button:last-child")).toHaveAttribute(
       "aria-label",
-      "Comment after",
+      "Move times…",
     );
     await tools.$("aria/Position symbol").click();
     await expect(
@@ -756,11 +742,7 @@ describe("the faces in their tiles", function () {
     await expectWhole("Notation", "notation");
   });
 
-  it("scrolls a long notation inside its tile under the row of icons, and the page does not scroll", async () => {
-    const save =
-      'main section[aria-label="Notation"] button[aria-label="Save"]';
-    const icons = await rectangleOf(save, app);
-
+  it("scrolls a long notation inside its tile, and the page does not scroll", async () => {
     for (let round = 2; round <= 6; round += 1) {
       await playOnBoard("g1", "f3", "Nf3");
       await playOnBoard("b8", "c6", "Nc6");
@@ -769,7 +751,6 @@ describe("the faces in their tiles", function () {
     }
 
     await expectTiles(arranged, app);
-    expect(await rectangleOf(save, app)).toEqual(icons);
     const scroll = await inWindow<Record<string, number>>(
       app,
       `const tile = document.querySelector('main section[aria-label="Notation"]');

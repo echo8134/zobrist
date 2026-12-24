@@ -9,7 +9,7 @@ import { withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { exportOrigin, exportRequests, replyWith } from "./game-export";
 import { filesAction } from "./library";
-import { tile } from "./tiles";
+import { boardAction, tile } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -49,8 +49,7 @@ describe("opening a game link in the Library", () => {
 
     await expectText(() => currentTab(), "Aster - Birch");
     await expect(currentTab().$("span:empty")).not.toExist();
-    await expect(tile("Notation").$("aria/Save")).toBeEnabled();
-    await expect(tile("Notation").$("aria/Save as new game")).toBeEnabled();
+    await expect(boardAction("Save")).toBeEnabled();
     expect(await tabs().map((tab) => tab.getText())).toEqual([
       "New game",
       "Aster - Birch",

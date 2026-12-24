@@ -18,7 +18,7 @@ use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{
     GameEditor, MoveSymbol, NoSuchPlace, Place, PlacedStep, PositionSymbol, board_target,
 };
-use zobrist_core::game::{Game, MainLine, Move};
+use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
 use zobrist_core::openings;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_core::shapes::{self, Shapes};
@@ -429,8 +429,10 @@ impl NotationMove {
                 symbols.push(move_symbol_text(symbol));
             } else if let Some(symbol) = PositionSymbol::from_glyph(glyph) {
                 position_symbols.push(position_symbol_text(symbol));
+            } else if glyph == AnnotationSymbol::NOVELTY {
+                other_symbols.push(Cow::Borrowed("N"));
             } else {
-                other_symbols.push(format!("${}", glyph.0));
+                other_symbols.push(Cow::Owned(format!("${}", glyph.0)));
             }
         }
         let move_symbol = symbols.first().copied();
@@ -460,7 +462,7 @@ impl NotationMove {
                 .into_iter()
                 .chain(position_symbols)
                 .map(Cow::Borrowed)
-                .chain(other_symbols.into_iter().map(Cow::Owned))
+                .chain(other_symbols)
                 .collect(),
             variations: placed
                 .variations()
