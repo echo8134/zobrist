@@ -79,15 +79,13 @@ describe("connecting a Lichess account", () => {
         await app.setWindowSize(1280, 800);
         await expect(app.$("h2=Connected accounts")).toBeDisplayed();
         const providers = app.$('section[aria-labelledby="chess-accounts"]');
-        // Lichess names the player itself. Only a public Chess.com name is typed.
-        await expect(
-          providers.$('form[aria-label="Chess.com username"] input'),
-        ).toBeDisplayed();
-        await expect(providers.$$("input")).toBeElementsArrayOfSize(1);
+        // Lichess names the player itself, so no name is typed here.
+        await expect(providers.$("button=Connect")).toBeDisplayed();
+        await expect(providers.$$("input")).toBeElementsArrayOfSize(0);
         await expect(app.$("main summary")).not.toExist();
         expect(
           await providers.$$("button").map((button) => button.getText()),
-        ).toEqual(["Connect", "Save username"]);
+        ).toEqual(["Connect"]);
         await capture(app, "user-connected-accounts.png");
         await app.execute(`
         const fetch = window.fetch;

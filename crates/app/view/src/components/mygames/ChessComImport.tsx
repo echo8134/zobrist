@@ -1,10 +1,30 @@
-import { useContext, useEffect, useState } from "react";
+import {
+  type Ref,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { AccountRevision } from "../../component";
-import { ask, errorText } from "../../ipc";
-import type { ChessComJob } from "./gameImports";
+import { errorText } from "../../ipc";
+import {
+  type ChessComChange,
+  type ChessComJob,
+  chessComSource,
+} from "./gameImports";
 import styles from "./MyGamesPage.module.css";
 
-const { panel, actions, action, refusal, monthChoice, note } = styles;
+const {
+  panel,
+  actions,
+  action,
+  refusal,
+  savedName,
+  nameForm,
+  monthChoice,
+  note,
+} = styles;
 
 const months = [
   "January",
@@ -29,17 +49,68 @@ type PanelProps = {
   job: ChessComJob | null;
   start: (name: string, month: string) => void;
   cancel: () => void;
-  connect: () => void;
   close: () => void;
 };
 
+function UsernameForm({
+  disabled,
+  problem,
+  save,
+  close,
+}: {
+  disabled: boolean;
+  /** The id of the reason why the last name was refused. */
+  problem: string | undefined;
+  save: (name: string) => void;
+  close: () => void;
+}) {
+  const [username, setUsername] = useState("");
+  const name = username.trim();
+  return (
+    <form
+      aria-label="Chess.com username"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (name && !disabled) save(name);
+      }}
+    >
+      <div className={nameForm}>
+        <label>
+          Public username
+          <input
+            type="text"
+            required
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={username}
+            readOnly={disabled}
+            aria-invalid={!!problem}
+            aria-describedby={problem}
+            onChange={(event) => setUsername(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className={actions}>
+        <button type="submit" className={action} disabled={disabled || !name}>
+          Save username
+        </button>
+        <button type="button" className={action} onClick={close}>
+          Close
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function MonthForm({
   name,
+  changing,
   job,
   start,
   cancel,
   close,
-}: Omit<PanelProps, "connect"> & { name: string }) {
+}: PanelProps & { name: string; changing: boolean }) {
   // The month of the last import stays chosen for a retry.
   const [year, setYear] = useState(job?.month.slice(0, 4) ?? "");
   const [month, setMonth] = useState(job?.month.slice(5) ?? "");
@@ -54,7 +125,7 @@ function MonthForm({
       aria-label="Public Chess.com games"
       onSubmit={(event) => {
         event.preventDefault();
-        if (chosen && !future && !busy) start(name, chosen);
+        if (chosen && !future && !busy && !changing) start(name, chosen);
       }}
     >
       <p>
@@ -102,7 +173,7 @@ function MonthForm({
         <button
           type="submit"
           className={action}
-          disabled={!chosen || future || busy}
+          disabled={!chosen || future || busy || changing}
         >
           Import games
         </button>
@@ -131,33 +202,63 @@ function MonthForm({
 }
 
 export function ChessComPanel({
+  ref,
   source,
+  changing,
+  refused,
+  change,
   retry,
   job,
   start,
   cancel,
-  connect,
   close,
-}: PanelProps & { source: Source | undefined; retry: () => void }) {
+}: PanelProps & {
+  ref?: Ref<HTMLElement>;
+  source: Source | undefined;
+  /** The name is being saved or removed. */
+  changing: boolean;
+  /** Why the last change of the name was refused. */
+  refused: string;
+  change: (change: ChessComChange) => void;
+  retry: () => void;
+}) {
+  const problem = useId();
   const saved = source && "name" in source ? source.name : undefined;
-  // A running import keeps the name it started with, even if User has removed it since.
+  // A running import keeps the name it started with, even if it has been removed since.
   const name = job?.busy ? job.name : saved;
   const report = job?.name === name ? job : null;
-  const dismiss = (
-    <button type="button" className={action} onClick={close}>
-      Close
-    </button>
+  const refusedChange = refused && (
+    <p role="alert" className={refusal} id={problem}>
+      {refused}
+    </p>
   );
   return (
-    <section className={panel} aria-label="Import from Chess.com">
+    <section ref={ref} className={panel} aria-label="Import from Chess.com">
       <h2>Import from Chess.com</h2>
       {name ? (
         <>
-          <p role="status">
-            Public username <bdi>{name}</bdi>, not verified
-          </p>
+          <div className={savedName}>
+            <p role="status">
+              Public username <bdi>{name}</bdi>, not verified
+            </p>
+            {saved && (
+              <button
+                type="button"
+                className={action}
+                disabled={changing || !!job?.busy}
+                aria-label="Remove Chess.com username"
+                onClick={() =>
+                  change({ type: "RemoveChessComSource", name: saved })
+                }
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          {refusedChange}
           <MonthForm
             name={name}
+            changing={changing}
             job={report}
             start={start}
             cancel={cancel}
@@ -173,20 +274,21 @@ export function ChessComPanel({
             <button type="button" className={action} onClick={retry}>
               Try again
             </button>
-            {dismiss}
+            <button type="button" className={action} onClick={close}>
+              Close
+            </button>
           </div>
         </>
       ) : source ? (
         <>
-          <p role="status">
-            No Chess.com username is saved. Save it in User, then return here.
-          </p>
-          <div className={actions}>
-            <button type="button" className={action} onClick={connect}>
-              Open User
-            </button>
-            {dismiss}
-          </div>
+          <p role="status">No Chess.com username is saved.</p>
+          <UsernameForm
+            disabled={changing}
+            problem={refused ? problem : undefined}
+            save={(name) => change({ type: "SaveChessComSource", name })}
+            close={close}
+          />
+          {refusedChange}
         </>
       ) : null}
       {report && (
@@ -194,25 +296,40 @@ export function ChessComPanel({
           {report.message}
         </output>
       )}
-      <p className={note}>Zobrist is not affiliated with Chess.com.</p>
+      <p className={note}>
+        {saved
+          ? "Removing the username keeps the games you already imported. "
+          : saved === null &&
+            "Saving does not verify the username or request games. "}
+        Zobrist is not affiliated with Chess.com.
+      </p>
     </section>
   );
 }
 
 export function ChessComImport({
   active,
+  onAccountChange,
   ...props
-}: PanelProps & { active: boolean }) {
+}: PanelProps & { active: boolean; onAccountChange: () => void }) {
   const accounts = useContext(AccountRevision);
   const [source, setSource] = useState<Source>();
   const [reads, setReads] = useState(0);
+  const [changing, setChanging] = useState(false);
+  const [refused, setRefused] = useState("");
+  const section = useRef<HTMLElement>(null);
+  const changed = useRef(false);
 
   // This reads the saved name only. No game is requested before the player asks.
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setRefused("");
+      return;
+    }
+    if (changing) return;
     let current = true;
-    ask({ type: "ChessComSource" }).then(
-      ({ name }) => {
+    chessComSource.read().then(
+      (name) => {
         if (current) setSource({ name });
       },
       (cause) => {
@@ -222,12 +339,41 @@ export function ChessComImport({
     return () => {
       current = false;
     };
-  }, [active, accounts, reads]);
+  }, [active, accounts, reads, changing]);
+
+  // The control that saved or removed the name is gone, so a keyboard goes on from the next one.
+  useEffect(() => {
+    if (!source || !changed.current) return;
+    changed.current = false;
+    if (document.activeElement === document.body)
+      section.current
+        ?.querySelector<HTMLElement>("form input, form select")
+        ?.focus();
+  }, [source]);
+
+  async function change(next: ChessComChange) {
+    setChanging(true);
+    setRefused("");
+    try {
+      const name = await chessComSource.change(next);
+      changed.current = true;
+      setSource({ name });
+    } catch (cause) {
+      setRefused(errorText(cause));
+    } finally {
+      setChanging(false);
+      onAccountChange();
+    }
+  }
 
   return (
     <ChessComPanel
       {...props}
+      ref={section}
       source={source}
+      changing={changing}
+      refused={refused}
+      change={(next) => void change(next)}
       retry={() => setReads(reads + 1)}
     />
   );

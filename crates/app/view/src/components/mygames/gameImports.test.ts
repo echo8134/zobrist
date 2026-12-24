@@ -2,6 +2,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import {
   cancelChessComImport,
   chessComImport,
+  chessComSource,
   downloadLichessGames,
   importChessComGames,
   importReport,
@@ -58,6 +59,32 @@ test("the report names what was added, what was known and what was left out", ()
   expect(importReport({ added: 0, skipped: 0, leftOut: 0, path: rook })).toBe(
     "No new games.",
   );
+});
+
+test("saving a Chess.com username requests no games, and the next read waits for it", async () => {
+  const save = { type: "SaveChessComSource", name: "RookExample" } as const;
+  const saving = held();
+  const saved = chessComSource.change(save);
+  ask.mockResolvedValueOnce({ name: "rookexample" });
+  const read = chessComSource.read();
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(ask.mock.calls).toEqual([[save]]);
+  saving.answer({ name: "rookexample" });
+  expect(await saved).toBe("rookexample");
+  expect(await read).toBe("rookexample");
+  expect(ask.mock.calls).toEqual([[save], [{ type: "ChessComSource" }]]);
+});
+
+test("a refused change of the Chess.com username leaves the saved one readable", async () => {
+  ask.mockRejectedValueOnce(new Error("Wait for the import."));
+  await expect(
+    chessComSource.change({
+      type: "RemoveChessComSource",
+      name: "rookexample",
+    }),
+  ).rejects.toThrow("Wait for the import.");
+  ask.mockResolvedValueOnce({ name: "rookexample" });
+  expect(await chessComSource.read()).toBe("rookexample");
 });
 
 test("a month is requested once, and a repeated import adds nothing", async () => {

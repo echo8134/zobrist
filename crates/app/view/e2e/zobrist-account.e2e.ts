@@ -1,12 +1,24 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
+import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { visitPage } from "./desktop-session";
+import { freePort, visitPage } from "./desktop-session";
+import { nativeKey } from "./native-key";
+
+const pictures = fileURLToPath(
+  new URL("../../../../target/e2e", import.meta.url),
+);
 
 const zobrist = (app: WebdriverIO.Browser) =>
   app.$('section[aria-labelledby="zobrist-account"]');
@@ -25,7 +37,7 @@ describe("optional Zobrist account", () => {
       await visitPage(work, "User", async (app) => {
         await expect(zobrist(app).$("h2")).toHaveText("Zobrist account");
         await expect(
-          zobrist(app).$("button=Continue with Google"),
+          zobrist(app).$("button=Sign in with Google"),
         ).toBeDisabled();
         await expectOtherProvidersDisabled(app);
         expect(existsSync(join(profile, "browser-addresses"))).toBe(false);
@@ -34,6 +46,130 @@ describe("optional Zobrist account", () => {
       rmSync(work, { recursive: true, force: true });
     }
   });
+
+  it("stacks Google, Apple and email at one size in both themes and starts Google from the keyboard", async () => {
+    mkdirSync(pictures, { recursive: true });
+    const work = mkdtempSync(join(tmpdir(), "zobrist-sign-in-layout-"));
+    try {
+      await visitPage(
+        work,
+        "User",
+        async (app) => {
+          const google = () => zobrist(app).$("button=Sign in with Google");
+          for (const [theme, artwork] of [
+            ["Dark", "google-Dark"],
+            ["Light", "google-Light"],
+          ] as const) {
+            await app.$("nav").$("aria/Settings").click();
+            await app
+              .$('main[data-section="Settings"]:not([hidden])')
+              .$("button=Theme")
+              .click();
+            await app
+              .$(`//main//label[normalize-space(text())="${theme}"]/input`)
+              .click();
+            await app.$("nav").$("aria/User").click();
+            await expect(google()).toBeDisplayed();
+            await expect(google()).toBeEnabled();
+            for (const width of [420, 1280]) {
+              await app.setWindowSize(width, 800);
+              await app.waitUntil(() =>
+                app.execute<boolean, [number]>(
+                  "return window.innerWidth === arguments[0]",
+                  width,
+                ),
+              );
+              const buttons = await zobrist(app)
+                .$$("button")
+                .map(async (button) => {
+                  const { x, y } = await button.getLocation();
+                  const { width, height } = await button.getSize();
+                  return {
+                    name: await button.getText(),
+                    left: x,
+                    top: y,
+                    width,
+                    height,
+                  };
+                });
+              // At this size Google's artwork is neither cropped nor stretched.
+              const left = buttons[0]?.left;
+              expect(buttons).toEqual(
+                ["Google", "Apple", "email"].map((name) => ({
+                  name: `Sign in with ${name}`,
+                  left,
+                  top: expect.any(Number),
+                  width: 198,
+                  height: 44,
+                })),
+              );
+              const [first, second, third] = buttons.map(({ top }) => top);
+              expect(second).toBeGreaterThanOrEqual((first ?? 0) + 44);
+              expect(third).toBeGreaterThanOrEqual((second ?? 0) + 44);
+              const page = app.$('main[data-section="User"]:not([hidden])');
+              const pageLeft = await page.getLocation("x");
+              // Unlike the outer width, this leaves out a scrollbar.
+              const room = Number(
+                await app.execute(
+                  "return arguments[0].clientWidth",
+                  await page.getElement(),
+                ),
+              );
+              const connect = app.$("button=Connect");
+              for (const { left, width } of [
+                ...buttons,
+                {
+                  left: await connect.getLocation("x"),
+                  width: await connect.getSize("width"),
+                },
+              ]) {
+                expect(left).toBeGreaterThanOrEqual(pageLeft);
+                expect(left + width).toBeLessThanOrEqual(pageLeft + room);
+              }
+              expect(
+                Number(
+                  await app.execute(
+                    "return arguments[0].scrollWidth",
+                    await page.getElement(),
+                  ),
+                ),
+              ).toBeLessThanOrEqual(room);
+              expect(
+                await app.execute<string, [WebdriverIO.Element]>(
+                  "return getComputedStyle(arguments[0]).backgroundImage",
+                  await google().getElement(),
+                ),
+              ).toContain(artwork);
+              await app.saveScreenshot(
+                join(pictures, `user-sign-in-${theme}-${width}.png`),
+              );
+            }
+          }
+
+          await expectOtherProvidersDisabled(app);
+          await expect(app.$("button=Connect")).toBeEnabled();
+          await app.execute(
+            "arguments[0].focus()",
+            await google().getElement(),
+          );
+          nativeKey("tab");
+          await expect(app.$("button=Connect")).toBeFocused();
+          nativeKey("shift-tab");
+          await expect(google()).toBeFocused();
+          nativeKey("enter");
+          await expect(zobrist(app).$('[role="status"]')).toHaveText(
+            "Waiting for Google in your browser",
+          );
+          await zobrist(app).$("button=Cancel").click();
+          await expect(google()).toBeEnabled();
+        },
+        // Nothing asks this provider for anything before the browser returns.
+        { ZOBRIST_TEST_WORKOS_PORT: String(await freePort()) },
+      );
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }).timeout(60_000);
 
   it("binds one browser return to this app, exchanges with PKCE and signs out locally first", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-sign-in-"));
@@ -100,7 +236,7 @@ describe("optional Zobrist account", () => {
             return url;
           }
           async function start() {
-            const url = await open("Continue with Google");
+            const url = await open("Sign in with Google");
             expect(url.pathname).toBe("/user_management/authorize");
             const params = url.searchParams;
             expect(params.get("provider")).toBe("GoogleOAuth");
@@ -114,13 +250,11 @@ describe("optional Zobrist account", () => {
             );
             return { state, callback };
           }
-          await expect(
-            section().$("button=Continue with Google"),
-          ).toBeEnabled();
+          await expect(section().$("button=Sign in with Google")).toBeEnabled();
           await expectOtherProvidersDisabled(app);
           await expect(section()).toHaveText(
             expect.stringContaining(
-              "Continue with Google to sign in or create an account.",
+              "Use Google to sign in or create an account.",
             ),
           );
           await expect(section()).toHaveText(
@@ -170,7 +304,7 @@ describe("optional Zobrist account", () => {
             "Signed out here. Waiting for WorkOS…",
           );
           await fetch(destination);
-          await expect(app.$("button=Continue with Google")).toBeDisplayed();
+          await expect(app.$("button=Sign in with Google")).toBeDisplayed();
           expect(existsSync(join(profile, "accounts.json"))).toBe(false);
         },
         { ZOBRIST_TEST_WORKOS_PORT: String(address.port) },

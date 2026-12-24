@@ -309,19 +309,25 @@ test("a running Lichess import or download stays in view whatever account is lin
 function chessCom(
   source: { name: string | null } | { error: string } | undefined,
   job: ChessComJob | null = null,
+  { changing = false, refused = "" } = {},
 ) {
   return renderToStaticMarkup(
     <ChessComPanel
       source={source}
+      changing={changing}
+      refused={refused}
+      change={vi.fn()}
       retry={vi.fn()}
       job={job}
       start={vi.fn()}
       cancel={vi.fn()}
-      connect={vi.fn()}
       close={vi.fn()}
     />,
   );
 }
+const nameField = (page: string) => page.match(/<input[^>]*>/)?.[0];
+const removeButton = (page: string) =>
+  page.match(/<button[^>]* aria-label="Remove Chess\.com username"[^>]*>/)?.[0];
 const march: ChessComJob = {
   name: "rookexample",
   month: "2026-03",
@@ -406,17 +412,67 @@ test("a month that has not started cannot be imported", () => {
   }
 });
 
-test("without a saved Chess.com username the import leads to User, and a failed read can be repeated", () => {
+test("without a saved Chess.com username the import takes one and verifies nobody", () => {
   const empty = chessCom({ name: null });
   expect(empty).toContain("No Chess.com username is saved.");
-  expect(empty).toContain("Open User");
+  expect(empty).toContain('<form aria-label="Chess.com username">');
+  expect(empty).toMatch(
+    /<button type="submit"[^>]* disabled="">Save username<\/button>/,
+  );
+  expect(empty).toContain(
+    "Saving does not verify the username or request games.",
+  );
+  expect(empty).toContain("Zobrist is not affiliated with Chess.com.");
+  expect(empty).not.toContain("Open User");
   expect(empty).not.toContain("<select");
+  expect(removeButton(empty)).toBeUndefined();
+});
+
+test("a saved Chess.com username can be removed, but not while its games are imported", () => {
+  const saved = chessCom({ name: "rookexample" });
+  expect(removeButton(saved)).toBeDefined();
+  expect(removeButton(saved)).not.toContain("disabled");
+  expect(saved).toContain("keeps the games you already imported");
+  expect(nameField(saved)).toBeUndefined();
+  const running = chessCom({ name: "rookexample" }, march);
+  expect(removeButton(running)).toContain('disabled=""');
+  expect(removeButton(chessCom({ name: null }, march))).toBeUndefined();
+});
+
+test("a refused Chess.com username shows its reason beside the field or the saved name", () => {
+  const typed = chessCom({ name: null }, null, { refused: "Not a username." });
+  expect(typed).toMatch(/<p role="alert"[^>]*>Not a username\.<\/p>/);
+  expect(nameField(typed)).toContain('aria-invalid="true"');
+  expect(nameField(typed)).not.toContain("readOnly");
+  const kept = chessCom({ name: "rookexample" }, null, {
+    refused: "The saved name changed.",
+  });
+  expect(kept).toMatch(/<p role="alert"[^>]*>The saved name changed\.<\/p>/);
+  expect(removeButton(kept)).not.toContain("disabled");
+});
+
+test("nothing else can start while a Chess.com username is saved or removed", () => {
+  const saving = chessCom({ name: null }, null, { changing: true });
+  expect(nameField(saving)).toContain('readOnly=""');
+  const removing = chessCom(
+    { name: "rookexample" },
+    { ...march, busy: false },
+    { changing: true },
+  );
+  expect(removeButton(removing)).toContain('disabled=""');
+  expect(removing).toMatch(
+    /<button type="submit"[^>]* disabled="">Import games<\/button>/,
+  );
+});
+
+test("a failed read of the Chess.com username can be repeated", () => {
   const failed = chessCom({ error: "Could not read the account list." });
   expect(failed).toMatch(
     /<p role="alert"[^>]*>Could not read the account list\.<\/p>/,
   );
   expect(failed).toContain("Try again");
   expect(failed).not.toContain("<select");
+  expect(nameField(failed)).toBeUndefined();
 });
 
 test("without a linked account the import leads to User and offers no dates", () => {
