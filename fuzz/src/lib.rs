@@ -111,36 +111,95 @@ fn seal(bytes: &mut [u8], content: Range<usize>) -> Option<()> {
 
 const DATABASE_HEADER: usize = 20;
 const PART_TABLE: usize = 7 * 24;
+const SEGMENT_ENTRY: usize = 8 + 7 * 12;
+const DATABASE_CLOSING: usize = 3 * 8 + 4;
 
-/// The seven parts of a game database.
-pub fn database_parts(file: &[u8]) -> Option<[Vec<u8>; 7]> {
-    let table = file.len().checked_sub(PART_TABLE + 4)?;
-    let mut parts: [Vec<u8>; 7] = Default::default();
-    for (index, part) in parts.iter_mut().enumerate() {
-        let offset = u64_at(file, table + index * 24 + 4)?;
-        let length = u64_at(file, table + index * 24 + 12)?;
-        *part = file.get(offset..offset.checked_add(length)?)?.to_vec();
+/// The seven parts of one segment of a game database.
+pub type Parts = [Vec<u8>; 7];
+
+/// The segments of a game database, of which a version 1 file has one.
+pub fn database_segments(file: &[u8]) -> Option<Vec<Parts>> {
+    let end = u64_at(file, 12)?.checked_add(12)?;
+    let file = file.get(..end)?;
+    if file[8] == 1 {
+        let table = end.checked_sub(PART_TABLE + 4)?;
+        let parts = |index| (table + index * 24 + 4, table + index * 24 + 12);
+        let mut segment = Parts::default();
+        for (index, part) in segment.iter_mut().enumerate() {
+            let (offset, length) = parts(index);
+            let offset = u64_at(file, offset)?;
+            *part = file
+                .get(offset..offset.checked_add(u64_at(file, length)?)?)?
+                .to_vec();
+        }
+        return Some(vec![segment]);
     }
-    Some(parts)
+    let closing = end.checked_sub(DATABASE_CLOSING)?;
+    let count = u64_at(file, closing + 8)?;
+    let table = closing.checked_sub(count.checked_mul(SEGMENT_ENTRY)?)?;
+    let mut segments = Vec::new();
+    for entry in (table..closing).step_by(SEGMENT_ENTRY) {
+        let mut offset = u64_at(file, entry)?;
+        let mut segment = Parts::default();
+        for (index, part) in segment.iter_mut().enumerate() {
+            let end = offset.checked_add(u64_at(file, entry + 8 + index * 12)?)?;
+            *part = file.get(offset..end)?.to_vec();
+            offset = end;
+        }
+        segments.push(segment);
+    }
+    (!segments.is_empty()).then_some(segments)
 }
 
-/// A game database file of these parts with a matching table and checksums.
-pub fn database_file(parts: &[Vec<u8>; 7]) -> Vec<u8> {
-    let mut file = b"ZOBRIST\0\x01\0\0\0".to_vec();
+/// A game database file of these segments with a matching table and checksums. One segment makes
+/// a version 1 file. `values` is the number of tag values that a version 2 file states.
+pub fn database_file(segments: &[Parts], values: u64) -> Vec<u8> {
+    let version = if segments.len() == 1 { 1 } else { 2 };
+    let mut file = b"ZOBRIST\0".to_vec();
+    file.extend_from_slice(&[version, 0, 0, 0]);
     file.extend_from_slice(&[0; 8]);
-    let mut table = Vec::with_capacity(PART_TABLE);
-    for (kind, part) in (1_u32..).zip(parts) {
-        table.extend_from_slice(&kind.to_le_bytes());
-        table.extend_from_slice(&(file.len() as u64).to_le_bytes());
-        table.extend_from_slice(&(part.len() as u64).to_le_bytes());
-        table.extend_from_slice(&crc32fast::hash(part).to_le_bytes());
-        file.extend_from_slice(part);
+    let mut table = Vec::new();
+    for segment in segments {
+        if version == 2 {
+            table.extend_from_slice(&(file.len() as u64).to_le_bytes());
+        }
+        for (kind, part) in (1_u32..).zip(segment) {
+            if version == 1 {
+                table.extend_from_slice(&kind.to_le_bytes());
+                table.extend_from_slice(&(file.len() as u64).to_le_bytes());
+            }
+            table.extend_from_slice(&(part.len() as u64).to_le_bytes());
+            table.extend_from_slice(&crc32fast::hash(part).to_le_bytes());
+            file.extend_from_slice(part);
+        }
+    }
+    if version == 2 {
+        let end = file.len() + table.len() + DATABASE_CLOSING;
+        for number in [values, segments.len() as u64, end as u64] {
+            table.extend_from_slice(&number.to_le_bytes());
+        }
     }
     file.extend_from_slice(&table);
     file.extend_from_slice(&crc32fast::hash(&table).to_le_bytes());
-    let segment = (file.len() - 12) as u64;
-    file[12..DATABASE_HEADER].copy_from_slice(&segment.to_le_bytes());
+    let end = (file.len() - 12) as u64;
+    file[12..DATABASE_HEADER].copy_from_slice(&end.to_le_bytes());
     file
+}
+
+/// Counts the tag values, each of which starts with its length.
+pub fn count_values(segments: &[Parts]) -> u64 {
+    let values: Vec<_> = segments
+        .iter()
+        .flat_map(|segment| &segment[4])
+        .copied()
+        .collect();
+    let mut place = 0;
+    let mut count = 0;
+    while let Some(next) = u64_at(&values, place).and_then(|length| length.checked_add(place + 8)) {
+        place = next;
+        count += 1;
+    }
+    count
 }
 
 const INDEX_FOOTER: usize = 7 * 12 + 5 * 8 + 4 * 4;

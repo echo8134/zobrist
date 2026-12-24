@@ -1,6 +1,6 @@
 //! Opens any bytes as a game database, reads it in every way that the product does, and writes
-//! what it holds to a new database. The mutator changes one part of the file at a time and then
-//! repairs its table and checksums, because the reader refuses a file at the first wrong one.
+//! what it holds to a new database. The mutator changes one part of one segment at a time and then
+//! repairs the table and checksums, because the reader refuses a file at the first wrong one.
 #![no_main]
 
 use std::cell::LazyCell;
@@ -13,7 +13,9 @@ use std::slice;
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
 use shakmaty::{Chess, Outcome};
 use zobrist_core::game::{Game, GameBuilder, Move, Tag};
-use zobrist_fuzz::{database_file, database_parts, random, scratch, within_memory, write};
+use zobrist_fuzz::{
+    count_values, database_file, database_segments, random, scratch, within_memory, write,
+};
 use zobrist_store::{
     Database, DatabaseWriter, GameColumn, GameQuery, PendingWrite, PgnBatch, append_database_game,
     position_index_path,
@@ -227,16 +229,33 @@ fuzz_mutator!(|data: &mut [u8], size: usize, max_size: usize, seed: u32| {
     if random(&mut seed).is_multiple_of(32) {
         return fuzzer_mutate(data, size, max_size);
     }
-    let Some(mut parts) = database_parts(&data[..size]).or_else(|| database_parts(SOUND)) else {
+    let Some(mut segments) = database_segments(&data[..size]).or_else(|| database_segments(SOUND))
+    else {
         return size;
     };
-    let part = &mut parts[random(&mut seed) % 7];
+    if random(&mut seed).is_multiple_of(8) {
+        // The same games again, with the tag values that the file has already.
+        let mut again = segments[random(&mut seed) % segments.len()].clone();
+        again[4].clear();
+        segments.push(again);
+    } else if segments.len() > 1 && random(&mut seed).is_multiple_of(8) {
+        segments.pop();
+    }
+    let used = database_file(&segments, 0).len();
+    let chosen = random(&mut seed) % segments.len();
+    let part = &mut segments[chosen][random(&mut seed) % 7];
     let length = part.len();
-    let room = max_size.saturating_sub(size.max(SOUND.len())) + length;
+    let room = max_size.saturating_sub(used) + length;
     part.resize(room.max(1), 0);
     let length = fuzzer_mutate(part, length, room.max(1));
     part.truncate(length);
-    let file = database_file(&parts);
+    let mut values = count_values(&segments);
+    if random(&mut seed).is_multiple_of(16) {
+        values = values
+            .wrapping_add(random(&mut seed) as u64 % 5)
+            .wrapping_sub(2);
+    }
+    let file = database_file(&segments, values);
     if file.len() > max_size {
         return size;
     }
