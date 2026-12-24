@@ -952,18 +952,19 @@ fn request(address: &str, asset: bool) -> io::Result<impl Read + use<>> {
     Ok(response.into_body().into_reader())
 }
 
-fn verified_copy(
+/// Copies a file that must match its pinned size and SHA-256, and counts it for a running task.
+pub(super) fn verified_copy(
     mut input: impl Read,
     mut output: impl Write,
     bytes: u32,
     expected: &str,
-    task: Option<&PendingWrite>,
+    progress: Option<(&PendingWrite, &AtomicU32)>,
 ) -> io::Result<()> {
     let mut digest = Sha256::new();
     let mut total = 0u32;
     let mut buffer = [0; 16 * 1024];
     loop {
-        if let Some(task) = task {
+        if let Some((task, _)) = progress {
             task.check()?;
         }
         let limit = buffer.len().min((bytes - total) as usize + 1);
@@ -978,8 +979,8 @@ fn verified_copy(
         }
         digest.update(&buffer[..count]);
         output.write_all(&buffer[..count])?;
-        if task.is_some() {
-            RECEIVED.fetch_add(count_bytes, Ordering::Relaxed);
+        if let Some((_, received)) = progress {
+            received.fetch_add(count_bytes, Ordering::Relaxed);
         }
     }
     if total != bytes || hex::encode(digest.finalize()) != expected {
@@ -1134,14 +1135,26 @@ impl Package {
 
     fn publish(&self, target: &Path, input: impl Read, task: &PendingWrite) -> io::Result<()> {
         let mut archive = tempfile::tempfile()?;
-        verified_copy(input, &mut archive, self.bytes, self.digest, Some(task))?;
+        verified_copy(
+            input,
+            &mut archive,
+            self.bytes,
+            self.digest,
+            Some((task, &RECEIVED)),
+        )?;
         archive.rewind()?;
         let network = self
             .network
             .map(|network| {
                 let mut file = tempfile::tempfile()?;
                 let input = request(&self.address(network.file), true)?;
-                verified_copy(input, &mut file, network.bytes, network.digest, Some(task))?;
+                verified_copy(
+                    input,
+                    &mut file,
+                    network.bytes,
+                    network.digest,
+                    Some((task, &RECEIVED)),
+                )?;
                 file.rewind()?;
                 io::Result::Ok(file)
             })

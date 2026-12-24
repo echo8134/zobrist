@@ -17,6 +17,7 @@ enum Task {
     LichessImport,
     ChessComImport,
     EngineDownload,
+    TablebaseDownload,
     GameAnalysis,
 }
 
@@ -52,6 +53,9 @@ impl Task {
             DesktopRequest::Collection(super::CollectionRequest::EngineInventory {
                 action: super::EngineAction::Download { .. },
             }) => Self::EngineDownload,
+            DesktopRequest::Collection(super::CollectionRequest::TablebaseFiles {
+                action: super::TablebaseFilesAction::Download,
+            }) => Self::TablebaseDownload,
             DesktopRequest::Editor(_)
             | DesktopRequest::Session(_)
             | DesktopRequest::Analysis(_)
@@ -76,6 +80,9 @@ impl Task {
             (Self::EngineDownload, Self::EngineDownload) => {
                 Some("Another engine installation is in progress.")
             }
+            (Self::TablebaseDownload, Self::TablebaseDownload) => {
+                Some("The tablebase files are already being downloaded.")
+            }
             (Self::GameAnalysis, Self::GameAnalysis) => {
                 Some("Another analysis is running. Wait for it or stop it first.")
             }
@@ -88,7 +95,11 @@ impl Task {
 
     fn close_message(&self) -> &'static str {
         match self {
-            Self::Download | Self::LichessImport | Self::ChessComImport | Self::EngineDownload => {
+            Self::Download
+            | Self::LichessImport
+            | Self::ChessComImport
+            | Self::EngineDownload
+            | Self::TablebaseDownload => {
                 "A download is still running. zobrist closes when it finishes. Close again to stop it and quit."
             }
             Self::GameAnalysis => {
@@ -283,6 +294,25 @@ impl SharedGames {
             .iter()
             .filter(|(task, _)| matches!(task, Task::EngineDownload))
             .find_map(|(_, write)| write.upgrade())
+            .is_some_and(|write| write.try_abandon())
+    }
+
+    fn tablebase_download(&self) -> Option<Arc<PendingWrite>> {
+        self.long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .running
+            .iter()
+            .filter(|(task, _)| matches!(task, Task::TablebaseDownload))
+            .find_map(|(_, write)| write.upgrade())
+    }
+
+    pub(super) fn tablebase_download_running(&self) -> bool {
+        self.tablebase_download().is_some()
+    }
+
+    pub(super) fn cancel_tablebase_download(&self) -> bool {
+        self.tablebase_download()
             .is_some_and(|write| write.try_abandon())
     }
 

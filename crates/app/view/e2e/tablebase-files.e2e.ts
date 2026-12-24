@@ -1,10 +1,14 @@
+import { once } from "node:events";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,6 +92,78 @@ describe("tablebase files on the computer", () => {
         expect(readFileSync(choice, "utf8")).toBe("null");
       });
     } finally {
+      removeFolder(work);
+    }
+  });
+
+  it("downloads the tables, leaves none after a cancellation and then uses them", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-tablebase-download-"));
+    const profile = join(work, "data", "io.github.echo8134.zobrist.nightly");
+    const folder = join(profile, "tablebases");
+    const requests: string[] = [];
+    let stalled = true;
+    // The third table arrives in part until the player has cancelled once.
+    const mirror = createServer((request, response) => {
+      const [, name = ""] =
+        /^\/tables\/standard\/3-4-5-(?:wdl|dtz)\/(\w+\.rtb[wz])$/.exec(
+          request.url ?? "",
+        ) ?? [];
+      requests.push(request.url ?? "");
+      const table = readFileSync(join(tables, name));
+      response.writeHead(200, { "Content-Length": table.length });
+      if (stalled && requests.length === 3)
+        response.write(table.subarray(0, 40));
+      else response.end(table);
+    });
+    mirror.listen(0, "127.0.0.1");
+    await once(mirror, "listening");
+    const address = mirror.address();
+    if (!address || typeof address === "string") throw new Error("No port.");
+    try {
+      await visitPage(
+        work,
+        "Settings",
+        async (app) => {
+          const page = app.$('main[data-section="Settings"]:not([hidden])');
+          await page.$("button=Endgame tablebases").click();
+          const settings = app.$('[aria-label="Endgame tablebases"]');
+          const download = settings.$(
+            "button=Download up to 5 pieces · 0.03 MB",
+          );
+          await download.click();
+          await expect(settings.$('[role="status"]')).toHaveText(
+            expect.stringContaining("Downloading "),
+          );
+          await app.waitUntil(() => requests.length === 3);
+          expect(readdirSync(folder)).toContain("KPvK.rtbw");
+          await settings.$("aria/Cancel download").click();
+          stalled = false;
+          mirror.closeAllConnections();
+          await expect(settings.$('[role="status"]')).not.toExist();
+          await expect(download).toBeEnabled();
+          expect(existsSync(folder)).toBe(false);
+          await expect(settings.$('[role="alert"]')).not.toExist();
+
+          await download.click();
+          await expect(
+            settings.$("p=10 files · endgames with up to 3 pieces"),
+          ).toBeDisplayed();
+          await expect(settings).toHaveText(expect.stringContaining(folder));
+          await expect(download).not.toExist();
+          expect(requests.slice(3).sort()).toEqual(
+            ["B", "N", "P", "Q", "R"]
+              .flatMap((piece) => [
+                `/tables/standard/3-4-5-dtz/K${piece}vK.rtbz`,
+                `/tables/standard/3-4-5-wdl/K${piece}vK.rtbw`,
+              ])
+              .sort(),
+          );
+        },
+        { ZOBRIST_TEST_EXPORT_PORT: String(address.port) },
+      );
+    } finally {
+      mirror.closeAllConnections();
+      mirror.close();
       removeFolder(work);
     }
   });
