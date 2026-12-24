@@ -55,21 +55,33 @@ pub(super) fn answer(
     Ok(Response::UseDatabaseGames { text })
 }
 
-pub(super) fn read(source: &Path, numbers: &[NonZeroU64]) -> io::Result<Response> {
+pub(super) fn read(
+    source: &Path,
+    pgn_version: Option<&str>,
+    numbers: &[NonZeroU64],
+) -> io::Result<Response> {
     let games = numbers
         .iter()
-        .zip(selected(source, numbers)?)
+        .zip(chosen(source, pgn_version, numbers)?)
         .map(|(number, game)| DatabaseGame::read(*number, game))
         .collect();
     Ok(Response::ReadDatabaseGames { games })
 }
 
-/// The games with these numbers in one version of a PGN file, in the order of the request.
-pub(super) fn listed(
+/// The games with these numbers in a collection or, with a version, in a PGN file.
+pub(super) fn chosen(
     source: &Path,
-    version: &str,
+    pgn_version: Option<&str>,
     numbers: &[NonZeroU64],
 ) -> io::Result<Vec<Game>> {
+    match pgn_version {
+        Some(version) => listed(source, version, numbers),
+        None => selected(source, numbers),
+    }
+}
+
+/// The games with these numbers in one version of a PGN file, in the order of the request.
+fn listed(source: &Path, version: &str, numbers: &[NonZeroU64]) -> io::Result<Vec<Game>> {
     check_numbers(numbers)?;
     numbers
         .iter()
@@ -395,6 +407,12 @@ mod tests {
             json!({"type":"Export","destination":club.file("Two.pgn")}),
         )?;
         assert_eq!(fs::read_to_string(club.file("Two.pgn"))?, FIFTH_THEN_SECOND);
+        let read = |path: &Path, version: Option<&str>| {
+            club.ask(json!({
+                "type":"ReadDatabaseGames","path":path,"pgn_version":version,"numbers":[5, 2]
+            }))
+        };
+        assert_eq!(read(&pgn, Some(&version))?, read(&club.path, None)?);
         let training = club.file("Drill.zobrist");
         act(&[5, 2], json!({"type":"Train","destination":training}))?;
         assert_eq!(
@@ -423,6 +441,10 @@ mod tests {
             "This file changed since the list was read. Reopen the file and choose the game again."
         );
         assert!(!late.exists());
+        assert_eq!(
+            read(&pgn, Some(&version)).unwrap_err().to_string(),
+            refused.to_string()
+        );
         Ok(())
     }
 

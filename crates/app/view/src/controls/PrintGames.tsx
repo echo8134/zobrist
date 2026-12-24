@@ -13,10 +13,10 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { isSaveKey } from "../../component";
-import type { BoardAppearance } from "../../generated/BoardAppearance";
-import type { DatabaseGame } from "../../generated/DatabaseGame";
-import { ask, errorText } from "../../ipc";
+import { isSaveKey } from "../component";
+import type { BoardAppearance } from "../generated/BoardAppearance";
+import type { DatabaseGame } from "../generated/DatabaseGame";
+import { ask, errorText } from "../ipc";
 import styles from "./PrintGames.module.css";
 import {
   type Block,
@@ -178,10 +178,13 @@ function readLines(container: HTMLElement, blocks: readonly Block[]) {
 
 export function PrintGames({
   path,
+  pgnVersion,
   numbers,
   onClose,
 }: {
   path: string;
+  /** Present for a PGN file: the version its list was read from. */
+  pgnVersion?: string;
   /** The games in the order in which they are printed. */
   numbers: number[];
   onClose: () => void;
@@ -216,7 +219,12 @@ export function PrintGames({
   useEffect(() => {
     let active = true;
     Promise.all([
-      ask({ type: "ReadDatabaseGames", path, numbers }),
+      ask({
+        type: "ReadDatabaseGames",
+        path,
+        ...(pgnVersion !== undefined && { pgn_version: pgnVersion }),
+        numbers,
+      }),
       ask({ type: "GetBoardAppearance" }),
     ]).then(
       ([answer, board]) => {
@@ -231,7 +239,7 @@ export function PrintGames({
     return () => {
       active = false;
     };
-  }, [path, numbers]);
+  }, [path, pgnVersion, numbers]);
 
   useLayoutEffect(() => {
     const element = room.current;
