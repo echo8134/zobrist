@@ -120,10 +120,6 @@
   margin: var(--version-line-gap) 0 0;
   color: var(--version-line-color);
 }
-.area[data-section="Tactics"] > .versionLine {
-  margin: 0;
-  padding: var(--page-content-gap) var(--page-content-inset);
-}
 
 .settings {
   display: grid;
@@ -448,18 +444,10 @@
 .themeEditor {
   width: min(var(--dialog-width), 94vw);
   padding: var(--position-panel-padding);
-  border: 1px solid var(--game-data-line-color);
-  border-radius: var(--field-corner-radius);
-  box-shadow: var(--popover-shadow);
-  background: var(--background-color);
-  color: var(--text-color);
 }
 /* WebKit otherwise paints a neighbouring pane's scrollbar over this modal. */
 body:has(.themeEditor:modal) .area {
   scrollbar-width: none;
-}
-.themeEditor::backdrop {
-  background: color-mix(in srgb, var(--tile-ground-color) 60%, transparent);
 }
 .themeEditor > p {
   margin: var(--user-caption-gap) 0 var(--collection-inset);
@@ -554,15 +542,6 @@ body:has(.themeEditor:modal) .area {
 }
 .themeActions button:first-child {
   margin-right: auto;
-}
-.themeActions button:last-child {
-  border-color: var(--analysis-accent);
-  background: var(--analysis-accent);
-  color: var(--current-move-color);
-  font-weight: var(--top-bar-name-weight);
-}
-.themeActions button:last-child:enabled:hover {
-  background: color-mix(in srgb, var(--analysis-accent) 80%, var(--text-color));
 }
 .theme button:disabled {
   opacity: 0.6;

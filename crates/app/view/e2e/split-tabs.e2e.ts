@@ -750,6 +750,9 @@ describe("split tabs and the sidebar preview", function () {
         );
       await replaceBoard();
       const confirmation = app.$('dialog[aria-labelledby="replace-message"]');
+      expect(
+        await confirmation.$$("button").map((button) => button.getText()),
+      ).toEqual(["Cancel", "Discard", "Save…"]);
       await confirmation.$("button=Cancel").click();
       await expect(pane(app, "Left").$(currentMove)).toHaveText("e4");
       await expect(pane(app, "Right").$(currentMove)).toHaveText("d4");
@@ -868,7 +871,9 @@ describe("split tabs and the sidebar preview", function () {
             shown().$("p*=choose White repertoire, Black repertoire or"),
           ).toBeDisplayed();
         if (name === "Tactics")
-          await expect(shown().$("p=Coming soon")).toBeDisplayed();
+          await expect(
+            shown().$("p=Open or create a database in Files first."),
+          ).toBeDisplayed();
       }
 
       const openAndDismissImport = async (page: Target) => {

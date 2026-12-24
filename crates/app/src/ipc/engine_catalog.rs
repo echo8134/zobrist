@@ -448,6 +448,28 @@ const PACKAGES: &[Package] = &[
         },
     ),
     Package::standalone(
+        CatalogEngine::Coda,
+        "0.9.5",
+        "macos",
+        "aarch64",
+        &Member {
+            name: "coda-0.9.5-macos-aarch64",
+            bytes: 98_571_808,
+            digest: "e17d0383c426d65d7a7e022ce27f29b69460e0a81de1b537848ccd6035cec7c8",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Coda,
+        "0.9.5",
+        "windows",
+        "x86_64-v3",
+        &Member {
+            name: "coda-0.9.5-windows-x86-64-v3.exe",
+            bytes: 98_266_112,
+            digest: "cb296cdc0d301b537223f8cc789a2f2aa6c788215c7047ace78ec5d7599c92db",
+        },
+    ),
+    Package::standalone(
         CatalogEngine::Hobbes,
         "4.0",
         "linux",
@@ -456,6 +478,28 @@ const PACKAGES: &[Package] = &[
             name: "hobbes-linux-avx2",
             bytes: 91_996_560,
             digest: "d558de76f1487863d21528d84a1fed8fe4462b44da726bda90415cd46ee8cdde",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Hobbes,
+        "4.0",
+        "macos",
+        "aarch64",
+        &Member {
+            name: "hobbes-macos",
+            bytes: 92_628_528,
+            digest: "cc618f86b8dbe49b65a84232315cea6b9bf13d153f1454c6a1518b68895f6202",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Hobbes,
+        "4.0",
+        "windows",
+        "x86_64-v3",
+        &Member {
+            name: "hobbes-windows-avx2.exe",
+            bytes: 91_698_176,
+            digest: "13941be9296a9040a83182c8f31edb6490105554e0086bba822ce7966255934c",
         },
     ),
     Package::standalone(
@@ -470,6 +514,28 @@ const PACKAGES: &[Package] = &[
         },
     ),
     Package::standalone(
+        CatalogEngine::Viridithas,
+        "20.0.0",
+        "macos",
+        "aarch64",
+        &Member {
+            name: "viridithas-20-macos-aarch64",
+            bytes: 56_911_872,
+            digest: "9ab84379f0241d94f926666eef8385ab032c585bb3055f27a3fbae423b75fd41",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Viridithas,
+        "20.0.0",
+        "windows",
+        "x86_64-v3",
+        &Member {
+            name: "viridithas-20-win-x86-64-v3.exe",
+            bytes: 56_549_376,
+            digest: "c7fa86b2b46fe1c34b0ea3715ad3b4a61d3d984ec63d50b1d6b4f187332fbc51",
+        },
+    ),
+    Package::standalone(
         CatalogEngine::Crownd,
         "1.0",
         "linux",
@@ -478,6 +544,17 @@ const PACKAGES: &[Package] = &[
             name: "crownd_1.0_v3_linux",
             bytes: 59_754_440,
             digest: "bea29cb969bc115d9f4c10086d273180a8da8892538ee76a387761703fd1e38b",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Crownd,
+        "1.0",
+        "windows",
+        "x86_64-v3",
+        &Member {
+            name: "crownd_1.0_v3.exe",
+            bytes: 59_923_968,
+            digest: "27d568828c5ecaec45cd8e7d48b238a9ffac04d4d13fdf92eca5cedfa650e7fe",
         },
     ),
     Package::standalone(
@@ -492,6 +569,28 @@ const PACKAGES: &[Package] = &[
         },
     ),
     Package::standalone(
+        CatalogEngine::Cinder,
+        "0.6.1",
+        "macos",
+        "aarch64",
+        &Member {
+            name: "cinder-v0.6.1-mac-neon",
+            bytes: 93_217_744,
+            digest: "42ce05c1fffda14d116824beb28d4a2d0092a09678b86f6ea708b8fae98934d7",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Cinder,
+        "0.6.1",
+        "windows",
+        "x86_64-v3",
+        &Member {
+            name: "cinder-v0.6.1-windows-avx2.exe",
+            bytes: 92_520_448,
+            digest: "d6d152f44bdfd4b5b5f114cf4733b57cca5e6f341a98b3fa5dbd46dfcea1eb82",
+        },
+    ),
+    Package::standalone(
         CatalogEngine::Stormphrax,
         "8.0.0",
         "linux",
@@ -502,12 +601,38 @@ const PACKAGES: &[Package] = &[
             digest: "01aa7cfa6135a5ddd24ad80a85945b0b1c310d7f1f3fb41e3bea4951f38ef8f7",
         },
     ),
+    Package::standalone(
+        CatalogEngine::Stormphrax,
+        "8.0.0",
+        "macos",
+        "aarch64",
+        &Member {
+            name: "stormphrax-8.0.0-apple-m1",
+            bytes: 57_057_112,
+            digest: "5e6078f102af5bdd69e1b38ae7843581717fb42f2d0fe8d75f20ef8d097b3207",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Stormphrax,
+        "8.0.0",
+        "windows",
+        "x86_64-v3",
+        &Member {
+            name: "stormphrax-8.0.0-avx2-bmi2.exe",
+            bytes: 57_000_448,
+            digest: "baf96b2a32c338f0bd3daa89f2fb6e7f6d0584e11843e52101d4b83128f8523c",
+        },
+    ),
 ];
 
-/// The x86-64-v3 builds need glibc, every v2 and v3 CPU feature, and an operating system that
-/// saves the AVX registers, which the detection of `xsave`, `avx`, `avx2` and `fma` includes.
-#[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
-fn gnu_x86_64_v3() -> bool {
+/// The x86-64-v3 builds need every v2 and v3 CPU feature and an operating system that saves the
+/// AVX registers, which the detection of `xsave`, `avx`, `avx2` and `fma` includes. The Linux
+/// builds also need glibc.
+#[cfg(all(
+    target_arch = "x86_64",
+    any(target_os = "windows", all(target_os = "linux", target_env = "gnu"))
+))]
+fn x86_64_v3() -> bool {
     use std::arch::{is_x86_feature_detected, x86_64::__cpuid};
 
     is_x86_feature_detected!("cmpxchg16b")
@@ -529,8 +654,11 @@ fn gnu_x86_64_v3() -> bool {
         && __cpuid(0x8000_0001).ecx & 1 == 1
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64")))]
-fn gnu_x86_64_v3() -> bool {
+#[cfg(not(all(
+    target_arch = "x86_64",
+    any(target_os = "windows", all(target_os = "linux", target_env = "gnu"))
+)))]
+fn x86_64_v3() -> bool {
     false
 }
 
@@ -836,21 +964,17 @@ impl Package {
         }
     }
 
-    fn supports(&self, os: &str, arch: &str, gnu_x86_64_v3: bool) -> bool {
+    fn supports(&self, os: &str, arch: &str, x86_64_v3: bool) -> bool {
         self.os == os
             && match self.arch {
                 "universal" => matches!(arch, "x86_64" | "aarch64"),
-                "x86_64-v3" => arch == "x86_64" && gnu_x86_64_v3,
+                "x86_64-v3" => arch == "x86_64" && x86_64_v3,
                 required => required == arch,
             }
     }
 
     fn supported(&self) -> bool {
-        self.supports(
-            std::env::consts::OS,
-            std::env::consts::ARCH,
-            gnu_x86_64_v3(),
-        )
+        self.supports(std::env::consts::OS, std::env::consts::ARCH, x86_64_v3())
     }
 
     fn address(&self) -> String {
@@ -1107,12 +1231,14 @@ mod tests {
             assert_eq!(offer["name"], engine);
             assert_eq!(offer["version"], version);
             assert_eq!(offer["source"], source);
-            let builds = if gnu_x86_64_v3() {
-                json!([{"variant":"Cpu", "bytes":bytes}])
-            } else {
-                json!([])
-            };
-            assert_eq!(offer["builds"], builds);
+            if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+                let builds = if x86_64_v3() {
+                    json!([{"variant":"Cpu", "bytes":bytes}])
+                } else {
+                    json!([])
+                };
+                assert_eq!(offer["builds"], builds);
+            }
         }
         if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             assert_eq!(
@@ -1156,7 +1282,7 @@ mod tests {
         assert_eq!(network(Path::new("personal/lc0.exe")), None);
     }
 
-    // Only these two tests exercise the process-wide installation slot.
+    // Only these tests exercise the process-wide installation slot.
     static INSTALL_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -1339,6 +1465,11 @@ mod tests {
                 "reckless-macos",
                 "PlentyChess-8.0.0-macos-neon",
                 "pawnocchio-2.0.1-macos-aarch64-apple_m1",
+                "coda-0.9.5-macos-aarch64",
+                "hobbes-macos",
+                "viridithas-20-macos-aarch64",
+                "cinder-v0.6.1-mac-neon",
+                "stormphrax-8.0.0-apple-m1",
             ]
         );
         assert_eq!(
@@ -1385,16 +1516,15 @@ mod tests {
     }
 
     #[test]
-    fn cpu_features_only_add_the_optimized_linux_builds() {
-        let files = |os, arch, gnu_x86_64_v3| {
+    fn cpu_features_only_add_the_optimized_x86_64_builds() {
+        let files = |os, arch, x86_64_v3| {
             PACKAGES
                 .iter()
-                .filter(|package| package.supports(os, arch, gnu_x86_64_v3))
+                .filter(|package| package.supports(os, arch, x86_64_v3))
                 .map(|package| package.file)
                 .collect::<Vec<_>>()
         };
         for (os, arch) in [
-            ("windows", "x86_64"),
             ("windows", "aarch64"),
             ("macos", "x86_64"),
             ("macos", "aarch64"),
@@ -1413,6 +1543,81 @@ mod tests {
             "stormphrax-8.0.0-avx2-bmi2",
         ]);
         assert_eq!(files("linux", "x86_64", true), expected);
+        let mut expected = files("windows", "x86_64", false);
+        expected.extend([
+            "coda-0.9.5-windows-x86-64-v3.exe",
+            "hobbes-windows-avx2.exe",
+            "viridithas-20-win-x86-64-v3.exe",
+            "crownd_1.0_v3.exe",
+            "cinder-v0.6.1-windows-avx2.exe",
+            "stormphrax-8.0.0-avx2-bmi2.exe",
+        ]);
+        assert_eq!(files("windows", "x86_64", true), expected);
+    }
+
+    /// A new engine needs a build for all three systems, or the maintainer's yes to a new gap here.
+    #[test]
+    fn every_engine_is_offered_on_windows_mac_and_linux_except_the_known_gaps() {
+        let mut gaps = Vec::new();
+        for engine in PROJECTS {
+            for (os, arch) in [
+                ("windows", "x86_64"),
+                ("macos", "aarch64"),
+                ("linux", "x86_64"),
+            ] {
+                if !PACKAGES.iter().any(|package| {
+                    package.engine == engine
+                        && package.version == engine.version()
+                        && package.supports(os, arch, true)
+                }) {
+                    gaps.push((engine.project().0, os));
+                }
+            }
+        }
+        assert_eq!(
+            gaps,
+            [
+                // The project publishes no build for these systems.
+                ("Leela Chess Zero", "macos"),
+                ("Leela Chess Zero", "linux"),
+                // The code only supports x86 processors with AVX2.
+                ("Crownd", "macos"),
+            ]
+        );
+    }
+
+    /// Run by name on each system: the download is large and needs the network.
+    #[test]
+    #[ignore = "downloads every engine offered on this computer"]
+    fn every_offered_engine_installs_and_answers() -> io::Result<()> {
+        let _serial = INSTALL_TEST.lock().unwrap();
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().canonicalize()?;
+        let offered: Vec<_> = PROJECTS
+            .into_iter()
+            .filter(|engine| engine.compatible().next().is_some())
+            .collect();
+        for engine in &offered {
+            // The CUDA build needs an NVIDIA graphics card.
+            for package in engine
+                .compatible()
+                .filter(|package| package.variant != EngineVariant::Cuda12)
+            {
+                engine
+                    .install(package.variant, &root, &PendingWrite::default())
+                    .map_err(|error| io::Error::other(format!("{}: {error}", package.file)))?;
+            }
+        }
+        let entries = EngineAction::List.apply(&root)?;
+        let installed: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| managed(&root, &entry.path))
+            .collect();
+        assert_eq!(installed, offered);
+        for entry in entries {
+            check_launch(&root, &entry.path)?;
+        }
+        Ok(())
     }
 
     #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -1430,7 +1635,7 @@ mod tests {
             "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "pni",
         ];
         let complete = required.iter().all(|flag| flags.contains(flag));
-        assert_eq!(gnu_x86_64_v3(), complete);
+        assert_eq!(x86_64_v3(), complete);
         Ok(())
     }
 
@@ -1442,18 +1647,33 @@ mod tests {
         fs::create_dir_all(&releases)?;
         let packages: Vec<_> = PACKAGES
             .iter()
-            .filter(|package| package.arch == "x86_64-v3")
+            .filter(|package| {
+                PACKAGES.iter().any(|optimized| {
+                    optimized.engine == package.engine && optimized.arch == "x86_64-v3"
+                })
+            })
             .collect();
         let addresses: Vec<_> = packages.iter().map(|package| package.address()).collect();
         assert_eq!(
             addresses,
             [
                 "https://github.com/adamtwiss/coda/releases/download/v0.9.5/coda-0.9.5-linux-x86-64-v3",
+                "https://github.com/adamtwiss/coda/releases/download/v0.9.5/coda-0.9.5-macos-aarch64",
+                "https://github.com/adamtwiss/coda/releases/download/v0.9.5/coda-0.9.5-windows-x86-64-v3.exe",
                 "https://github.com/kelseyde/hobbes-chess-engine/releases/download/4.0/hobbes-linux-avx2",
+                "https://github.com/kelseyde/hobbes-chess-engine/releases/download/4.0/hobbes-macos",
+                "https://github.com/kelseyde/hobbes-chess-engine/releases/download/4.0/hobbes-windows-avx2.exe",
                 "https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-x86-64-v3",
+                "https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-macos-aarch64",
+                "https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-win-x86-64-v3.exe",
                 "https://github.com/thomashuijbregts/Crownd/releases/download/v1.0/crownd_1.0_v3_linux",
+                "https://github.com/thomashuijbregts/Crownd/releases/download/v1.0/crownd_1.0_v3.exe",
                 "https://github.com/brunocodutra/cinder/releases/download/v0.6.1/cinder-v0.6.1-linux-avx2",
+                "https://github.com/brunocodutra/cinder/releases/download/v0.6.1/cinder-v0.6.1-mac-neon",
+                "https://github.com/brunocodutra/cinder/releases/download/v0.6.1/cinder-v0.6.1-windows-avx2.exe",
                 "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2",
+                "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-apple-m1",
+                "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2.exe",
             ]
         );
         for package in packages {
@@ -1465,7 +1685,7 @@ mod tests {
             fs::create_dir(&folder)?;
             let program = folder.join(package.program);
             fs::write(&program, b"changed")?;
-            let expected = if gnu_x86_64_v3() {
+            let expected = if package.supported() {
                 CORRUPT
             } else {
                 INCOMPATIBLE

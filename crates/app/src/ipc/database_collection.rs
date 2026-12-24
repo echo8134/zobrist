@@ -1,6 +1,7 @@
 //! Native databases that the player has registered on this device.
 
 mod chess_base;
+mod exercises;
 mod game_analysis;
 pub(super) mod library;
 mod open_files;
@@ -10,6 +11,10 @@ mod upgrades;
 pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
+pub use exercises::{
+    BetterLine, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition, ExerciseQuery,
+    ExerciseQuestion,
+};
 pub use game_analysis::{GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
@@ -115,6 +120,15 @@ pub enum DatabaseRequest {
         /// Another new collection.
         destination: PathBuf,
     },
+    /// List the players whose mistakes the page Tactics can show.
+    ListExercisePlayers {
+        /// Collection containing the games.
+        path: PathBuf,
+    },
+    /// Find marked mistakes that have a better move beside them.
+    ListExercises(ExerciseQuery),
+    /// Judge a move in an exercise, or tell the solution without one.
+    AnswerExercise(ExerciseQuestion),
     /// Create an empty, copied or merged collection at a new path.
     ComposeDatabase {
         /// Zero, one or multiple registered inputs in the intended order.
@@ -213,6 +227,9 @@ impl DatabaseRequest {
             Self::SaveAnalysedGames { destination } => {
                 game_analysis::save_elsewhere(directory, destination, write)
             }
+            Self::ListExercisePlayers { path } => exercises::players(&path),
+            Self::ListExercises(query) => query.list(),
+            Self::AnswerExercise(question) => question.answer(),
             Self::ComposeDatabase {
                 sources,
                 destination,

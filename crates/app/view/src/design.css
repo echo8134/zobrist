@@ -385,3 +385,34 @@ body {
 .actionButton:hover {
   background-color: var(--top-bar-background-color);
 }
+
+/* Every dialog has this frame, and the page behind it gets darker in every theme. */
+dialog {
+  border: 1px solid var(--button-line-color);
+  border-radius: var(--entry-corner-radius);
+  box-shadow: var(--popover-shadow);
+  background: var(--background-color);
+  color: inherit;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+/* The answer that a dialog expects. It stands last. The element in the selector wins over the class
+   that gives the button its shape. */
+button.mainButton {
+  border-color: var(--analysis-accent);
+  background: var(--analysis-accent);
+  color: var(--current-move-color);
+  font-weight: var(--top-bar-name-weight);
+}
+
+button.mainButton:enabled:hover {
+  background: color-mix(in srgb, var(--analysis-accent) 80%, var(--text-color));
+}
+
+button.mainButton:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
