@@ -210,6 +210,9 @@ test("Opening repertoire lists assigned databases by color and uses their saved 
   expect(await load({ "/London": { role: "WhiteRepertoire" } })).toContain(
     "Use as → Black repertoire",
   );
+  const both = await load({ "/London": { role: "BothRepertoire" } });
+  expect(both).toMatch(/Repertoire for both colors.*London/);
+  expect(both).not.toContain("Use as");
   const page = await load({
     "/Club": { role: "MyGames" },
     "/London": { role: "WhiteRepertoire", title: "Queen pawn" },

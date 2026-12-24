@@ -31,18 +31,48 @@ describe("the board's position in a collection", () => {
     importFixture(directory, browse, check);
   const onSharedCollection = shareCollections(false);
 
+  async function useAs(app: WebdriverIO.Browser, role: string) {
+    await allCollections(app);
+    await app.$("aria/Manage Browse.zobrist").click();
+    await app.$('[role="menu"]').$("aria/Use as").click();
+    await app.$('[role="menu"][aria-label="Use as"]').$(`aria/${role}`).click();
+    await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
+  }
+
+  /** Takes the piece on the first square, checks each other square under it and drops it on the last. */
+  async function dragThrough(
+    app: WebdriverIO.Browser,
+    squares: [string, ...string[]],
+    check: (square: string) => Promise<void>,
+  ) {
+    const points = String(
+      await app.execute(
+        `
+      const board = document.querySelector("main[data-game] cg-board").getBoundingClientRect();
+      return arguments[0].map(square => [
+        screenX + Math.floor(board.x + ("abcdefgh".indexOf(square[0]) + 0.5) * board.width / 8),
+        screenY + Math.floor(board.y + (8.5 - Number(square[1])) * board.height / 8)
+      ].join(" ")).join(",");
+    `,
+        squares,
+      ),
+    ).split(",");
+    const pointOf = (index: number) => (points[index] ?? "").split(" ");
+    nativePointer("move", ...pointOf(0), "press", "1");
+    try {
+      for (const [index, square] of squares.entries()) {
+        if (index === 0) continue;
+        nativePointer("move", ...pointOf(index));
+        await check(square);
+      }
+    } finally {
+      nativePointer("release", "1");
+    }
+  }
+
   it("lists the assigned repertoire and lights up only the matching destination while dragging", async () => {
     await onCollection(async (app) => {
-      await allCollections(app);
-      await app.$("aria/Manage Browse.zobrist").click();
-      await app.$('[role="menu"]').$("aria/Use as").click();
-      await app
-        .$('[role="menu"][aria-label="Use as"]')
-        .$("aria/White repertoire")
-        .click();
-      await expect(
-        app.$('section[aria-label="White repertoire"]'),
-      ).toBeDisplayed();
+      await useAs(app, "White repertoire");
       await app.$("nav").$("aria/Opening repertoire").click();
       const page = app.$('main[data-section="Opening repertoire"]');
       await page
@@ -57,34 +87,44 @@ describe("the board's position in a collection", () => {
       await expect(toggle).toHaveAttribute("aria-pressed", "true");
       const hint = () => app.$("[data-repertoire-hint]");
       await expect(hint()).not.toExist();
-      const points = await app.execute(`
-        const board = document.querySelector("main[data-game] cg-board").getBoundingClientRect();
-        return [2, 3, 4].map(rank => [
-          screenX + Math.floor(board.x + 4.5 * board.width / 8),
-          screenY + Math.floor(board.y + (8.5 - rank) * board.height / 8)
-        ].join(" ")).join(",");
-      `);
-      const [start, other, target] = String(points)
-        .split(",")
-        .map((point) => point.split(" "));
-      if (!start || !other || !target) throw new Error("Missing board squares");
-      nativePointer("move", ...start, "press", "1");
-      try {
-        nativePointer("move", ...target);
-        await expect(hint()).toBeDisplayed();
-        await expect(hint()).toHaveAttribute("data-repertoire-hint", "e4");
-        nativePointer("move", ...other);
-        await expect(hint()).not.toExist();
-        nativePointer("move", ...target);
-        await expect(hint()).toBeDisplayed();
-        await expect(hint()).toHaveAttribute("data-repertoire-hint", "e4");
-      } finally {
-        nativePointer("release", "1");
-      }
+      await dragThrough(app, ["e2", "e4", "e3", "e4"], async (square) => {
+        if (square === "e3") await expect(hint()).not.toExist();
+        else
+          await expect(hint()).toHaveAttribute("data-repertoire-hint", square);
+      });
       await expectMove(app, "e4");
       await expect(hint()).not.toExist();
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    });
+  });
+
+  it("gives hints for both sides from one repertoire for both colors", async () => {
+    const role = "Repertoire for both colors";
+    await onCollection(async (app) => {
+      await useAs(app, role);
+      await app.$("nav").$("aria/Opening repertoire").click();
+      const page = app.$('main[data-section="Opening repertoire"]');
+      await expect(
+        page.$(`section[aria-label="${role}"]`).$("aria/Browse.zobrist"),
+      ).toBeDisplayed();
+      await expect(page.$("p*=Use as")).not.toExist();
+      await app.$("header").$("aria/New board").click();
+      await app.$('button[aria-label="Repertoire hints"]').click();
+      const hinted = (square: string) =>
+        expect(app.$("[data-repertoire-hint]")).toHaveAttribute(
+          "data-repertoire-hint",
+          square,
+        );
+      await dragThrough(app, ["e2", "e4"], hinted);
+      await expectMove(app, "e4");
+      await dragThrough(app, ["e7", "e5"], hinted);
+      await expectMove(app, "e5");
+    });
+    await visitPage(directory, "Files", async (app) => {
+      await expect(
+        app.$(`section[aria-label="${role}"]`).$("aria/Browse.zobrist"),
+      ).toBeDisplayed();
     });
   });
 

@@ -32,6 +32,7 @@ enum CollectionRole {
     MyGames,
     WhiteRepertoire,
     BlackRepertoire,
+    BothRepertoire,
     Reference,
     Correspondence,
     Training,
@@ -63,15 +64,17 @@ impl CollectionCard {
         }
     }
 
-    pub(in crate::ipc) fn repertoire_side(&self) -> Option<Color> {
+    /// The sides whose moves the player prepares in this collection.
+    pub(in crate::ipc) fn repertoire_sides(&self) -> &'static [Color] {
         match self.role {
-            CollectionRole::WhiteRepertoire => Some(Color::White),
-            CollectionRole::BlackRepertoire => Some(Color::Black),
+            CollectionRole::WhiteRepertoire => &[Color::White],
+            CollectionRole::BlackRepertoire => &[Color::Black],
+            CollectionRole::BothRepertoire => &[Color::White, Color::Black],
             CollectionRole::General
             | CollectionRole::MyGames
             | CollectionRole::Reference
             | CollectionRole::Correspondence
-            | CollectionRole::Training => None,
+            | CollectionRole::Training => &[],
         }
     }
 }

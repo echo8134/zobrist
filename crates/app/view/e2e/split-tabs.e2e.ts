@@ -865,7 +865,7 @@ describe("split tabs and the sidebar preview", function () {
         expect(await firstRow(app, shown(), name)).toEqual(atFilesToolbar);
         if (name === "Opening repertoire")
           await expect(
-            shown().$("p*=choose White repertoire or Black repertoire"),
+            shown().$("p*=choose White repertoire, Black repertoire or"),
           ).toBeDisplayed();
         if (name === "Tactics")
           await expect(shown().$("p=Coming soon")).toBeDisplayed();
