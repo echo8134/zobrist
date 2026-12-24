@@ -10,8 +10,8 @@ mod upgrades;
 pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
-pub use game_analysis::{GameAnalysis, GamesToAnalyse};
-pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination};
+pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
+pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use selection::SelectionAction;
 

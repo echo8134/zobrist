@@ -16,6 +16,7 @@
 33 engine-analysis.e2e.ts
 7 engine-variation.e2e.ts
 27 engines.e2e.ts
+7 evaluation-graph.e2e.ts
 8 events.e2e.ts
 7 feedback-steps.e2e.ts
 42 files.e2e.ts

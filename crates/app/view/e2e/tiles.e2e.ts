@@ -53,6 +53,7 @@ const minimums: Record<string, { width: number; height: number }> = {
   Board: { width: 230, height: 270 },
   Notation: { width: 230, height: 170 },
   Engine: { width: 270, height: 124 },
+  "Evaluation graph": { width: 270, height: 136 },
   Comments: { width: 230, height: 120 },
   Database: { width: 270, height: 150 },
   "Endgame tablebase": { width: 210, height: 110 },
@@ -427,8 +428,12 @@ describe("a board tab as tiles", () => {
 
     await expectFilledBy(10);
     await title("View").click();
-    expect(await additions()).toEqual(["Comments", "Add database"]);
-    await expect(menu().$$("button:disabled")).toBeElementsArrayOfSize(2);
+    expect(await additions()).toEqual([
+      "Evaluation graph",
+      "Comments",
+      "Add database",
+    ]);
+    await expect(menu().$$("button:disabled")).toBeElementsArrayOfSize(3);
     await expect(menu().$("aria/Comments")).toBeDisabled();
     await expect(menu().$("aria/Add database")).toBeDisabled();
     await title("View").click();
@@ -642,6 +647,7 @@ describe("a board tab as tiles", () => {
       "Board",
       "Notation",
       "Engine",
+      "Evaluation graph",
       "Comments",
       "Endgame tablebase",
       "Add database",
@@ -873,6 +879,7 @@ describe("the board in its tile", () => {
     expect(await listed()).toEqual(viewEntries);
     expect(await additions()).toEqual([
       "Engine",
+      "Evaluation graph",
       "Comments",
       "Endgame tablebase",
       "Add database",
@@ -882,6 +889,7 @@ describe("the board in its tile", () => {
     await title("View").click();
     expect(await additions()).toEqual([
       "Engine",
+      "Evaluation graph",
       "Endgame tablebase",
       "Add database",
     ]);
@@ -1225,6 +1233,7 @@ describe("the board in its tile", () => {
     await title("View").click();
     expect(await additions()).toEqual([
       "Board",
+      "Evaluation graph",
       "Comments",
       "Endgame tablebase",
       "Add database",

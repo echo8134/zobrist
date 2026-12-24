@@ -2,6 +2,7 @@ import type { Component } from "../component";
 import { comments } from "./comments";
 import { databases } from "./databases";
 import { engines } from "./engines";
+import { evaluation } from "./evaluation";
 import { events } from "./events";
 import { files } from "./files";
 import { myGames } from "./mygames";
@@ -16,6 +17,7 @@ export const components = [
   events,
   notation,
   engines,
+  evaluation,
   comments,
   tablebase,
   user,

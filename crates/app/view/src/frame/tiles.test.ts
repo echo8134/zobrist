@@ -365,6 +365,11 @@ test("the kinds are the board and one kind from the entry of each component with
       zone: "Board",
       minimum: { width: 270, height: 124 },
     },
+    "Evaluation graph": {
+      limit: 1,
+      zone: "Board",
+      minimum: { width: 270, height: 136 },
+    },
     Comments: {
       limit: 1,
       zone: "Notation",
