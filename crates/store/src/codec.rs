@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::RangeInclusive;
@@ -193,9 +194,78 @@ enum Values {
     Loaded(Vec<Box<str>>),
     // A prepared reader shares just the ends of the validated UTF-8 strings.
     Offsets(Vec<u32>),
+    // The index file finds the first of these values one by one. Later games added the others.
+    Indexed { listed: usize, added: Vec<Box<str>> },
 }
 
 impl Dictionary {
+    pub(super) fn loaded(database: &Database) -> io::Result<&Self> {
+        let dictionary = &database.indexes.dictionary;
+        if let Some(loaded) = dictionary.get() {
+            return Ok(loaded);
+        }
+        let loaded = Self {
+            names: read_dictionary(database.reader(3, 0)?)?,
+            values: Values::Loaded(read_dictionary(database.reader(4, 0)?)?),
+        };
+        Ok(dictionary.get_or_init(|| loaded))
+    }
+
+    /// Reads values on demand if an index allows it. A large collection has gigabytes of them.
+    fn on_demand(database: &Database) -> io::Result<&Self> {
+        let Some(index) = &database.index else {
+            return Self::loaded(database);
+        };
+        if let Some(loaded) = database.indexes.dictionary.get().or(index.dictionary.get()) {
+            return Ok(loaded);
+        }
+        let dictionary = Self {
+            names: read_dictionary(database.reader(3, 0)?)?,
+            values: Values::Indexed {
+                listed: usize::try_from(index.values).map_err(|_| damaged())?,
+                added: read_dictionary(database.reader(4, index.values_length)?)?,
+            },
+        };
+        Ok(index.dictionary.get_or_init(|| dictionary))
+    }
+
+    fn values(&self) -> usize {
+        match &self.values {
+            Values::Loaded(values) => values.len(),
+            Values::Offsets(ends) => ends.len(),
+            Values::Indexed { listed, added } => listed + added.len(),
+        }
+    }
+
+    fn value<'a>(&'a self, database: &'a Database, index: usize) -> io::Result<Cow<'a, str>> {
+        match &self.values {
+            Values::Loaded(values) => Ok(Cow::Borrowed(&values[index])),
+            Values::Offsets(ends) => {
+                let start = index.checked_sub(1).map_or(0, |previous| ends[previous]) + 8;
+                let len = usize::try_from(ends[index] - start).map_err(|_| damaged())?;
+                let mut bytes = vec![0; len];
+                // Bypass read-ahead for one dictionary entry at an unrelated offset.
+                database
+                    .part_reader(4, u64::from(start))?
+                    .read_exact(&mut bytes)?;
+                String::from_utf8(bytes)
+                    .map(Cow::Owned)
+                    .map_err(|_| damaged())
+            }
+            Values::Indexed { listed, added } => {
+                if let Some(later) = index.checked_sub(*listed) {
+                    return Ok(Cow::Borrowed(&added[later]));
+                }
+                let near = database.index.as_ref().ok_or_else(damaged)?;
+                if let Ok(value) = near.value(database, index as u64) {
+                    return Ok(Cow::Owned(value));
+                }
+                // The index file is damaged here.
+                Self::loaded(database)?.value(database, index)
+            }
+        }
+    }
+
     pub(super) fn for_search(database: &Database) -> io::Result<Self> {
         const MAX_VALUES: usize = 32 * 1024 * 1024;
         let length = database.parts[4].length;
@@ -277,16 +347,24 @@ impl<'file> Decoder<'file> {
         index: u64,
         location: Location,
     ) -> io::Result<Self> {
-        let dictionary = &database.indexes.dictionary;
-        let dictionary = if let Some(loaded) = dictionary.get() {
-            loaded
-        } else {
-            let loaded = Dictionary {
-                names: read_dictionary(database.reader(3, 0)?)?,
-                values: Values::Loaded(read_dictionary(database.reader(4, 0)?)?),
-            };
-            dictionary.get_or_init(|| loaded)
-        };
+        Self::with_dictionary(database, Dictionary::loaded(database)?, index, location)
+    }
+
+    /// For the tags of a few games, which need not wait for those of all games.
+    pub(super) fn for_few_games(
+        database: &'file Database,
+        index: u64,
+        location: Location,
+    ) -> io::Result<Self> {
+        Self::with_dictionary(database, Dictionary::on_demand(database)?, index, location)
+    }
+
+    fn with_dictionary(
+        database: &'file Database,
+        dictionary: &'file Dictionary,
+        index: u64,
+        location: Location,
+    ) -> io::Result<Self> {
         let remaining = database
             .game_count()
             .checked_sub(index)
@@ -372,32 +450,14 @@ impl<'file> Decoder<'file> {
         let name = read_reference(&mut self.tags, &self.dictionary.names)?;
         let index = usize::try_from(u64::from_le_bytes(read_bytes(&mut self.tags)?))
             .map_err(|_| damaged())?;
-        let count = match &self.dictionary.values {
-            Values::Loaded(values) => values.len(),
-            Values::Offsets(ends) => ends.len(),
-        };
-        if index >= count {
+        if index >= self.dictionary.values() {
             return Err(damaged());
         }
         Ok((name, index))
     }
 
-    fn value(&self, index: usize) -> io::Result<std::borrow::Cow<'_, str>> {
-        match &self.dictionary.values {
-            Values::Loaded(values) => Ok(std::borrow::Cow::Borrowed(&values[index])),
-            Values::Offsets(ends) => {
-                let start = index.checked_sub(1).map_or(0, |previous| ends[previous]) + 8;
-                let len = usize::try_from(ends[index] - start).map_err(|_| damaged())?;
-                let mut bytes = vec![0; len];
-                // Bypass read-ahead for one dictionary entry at an unrelated offset.
-                self.database
-                    .part_reader(4, u64::from(start))?
-                    .read_exact(&mut bytes)?;
-                String::from_utf8(bytes)
-                    .map(std::borrow::Cow::Owned)
-                    .map_err(|_| damaged())
-            }
-        }
+    fn value(&self, index: usize) -> io::Result<Cow<'_, str>> {
+        self.dictionary.value(self.database, index)
     }
 
     fn collect_tags(

@@ -3,7 +3,7 @@
 //! The collection never depends on it. Delete it and searches scan the games again. It names
 //! the length and checksum of every part it was made from, so it never serves other games.
 //!
-//! # File format, version 1
+//! # File format, version 2
 //!
 //! All integers are little-endian. A variable-length integer holds seven bits per byte, lowest
 //! first, and sets the high bit of every byte but the last. A game number counts from zero and
@@ -17,10 +17,11 @@
 //! | --- | --- |
 //! | Cards | Blocks of 32 games, each followed by its checksum. A block starts with four `u64` offsets of its first game: its index in Moves and its byte offsets in Start positions, Tags and Annotations. |
 //! | Years | A `u16` per game. Bits 0–13 are the year of its date or `0x3fff`, bits 14–15 its result as in the games part. |
+//! | Tag values | The `u64` offset in Tag values of every 32nd string from the first, in groups of 512, each followed by its checksum. |
 //! | Positions | For each bucket, the lists it refers to and then the bucket. |
 //! | Card directory | The `u64` file offset of each block, and of the end of the cards. |
 //! | Bucket directory | A `u64` per bucket. Bits 0–23 are its length, bits 24–63 its file offset. |
-//! | Footer | The `u64` length and `u32` checksum of each part of the collection, the `u64` file offsets of the years and the card directory, the `u64` number of buckets, the checksums of the years and of both directories, and the checksum of the footer. |
+//! | Footer | The `u64` length and `u32` checksum of each part of the collection, the `u64` file offsets of the years, the tag values and the card directory, the `u64` numbers of tag values and buckets, the checksums of the years and of both directories, and the checksum of the footer. |
 //!
 //! A card has a byte of flags (bits 0–1 the result, bit 2 a set-up position, bits 3–5 whether
 //! an ECO code, White's and Black's ratings follow), the number of main-line moves, the length of
@@ -46,8 +47,9 @@
 //! it) and the index of its next move in this list.
 
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 #[cfg(not(unix))]
@@ -59,14 +61,14 @@ use crc32fast::Hasher;
 use shakmaty::{Chess, Color, EnPassantMode, Outcome, Position};
 
 use crate::codec::{
-    Decoder, GAME_WIDTH, IndexedGame, Location, damaged, result_code, result_from_code,
+    Decoder, Dictionary, GAME_WIDTH, IndexedGame, Location, damaged, result_code, result_from_code,
 };
 use crate::{Database, PARTS, Part, PartReader, PendingWrite, PgnGameRow, pgn_year};
 
 const MAGIC: &[u8; 8] = b"ZOBPOSI\0";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: u64 = 12;
-const FOOTER: usize = PARTS * 12 + 3 * 8 + 4 * 4;
+const FOOTER: usize = PARTS * 12 + 5 * 8 + 4 * 4;
 const BLOCK_GAMES: u64 = 32;
 const SPAN_GAMES: u64 = 512 * BLOCK_GAMES;
 const COMMON_GAMES: usize = 32;
@@ -78,6 +80,7 @@ const SCAN: usize = 128 * GROUP;
 const PARTITIONS: usize = 256;
 /// The bytes of a game at a position in a partition, if the previous game there is close.
 const ENTRY_BYTES: usize = 13;
+const VALUE_STRIDE: u64 = 32;
 const LINE_END: u16 = 0xfffe;
 const UNKNOWN_YEAR: u16 = 0x3fff;
 const LIST_COUNTS: usize = 18;
@@ -592,6 +595,8 @@ impl Database {
         } = self.write_cards(&mut output, unsorted, task)?;
         let years_offset = output.offset;
         let years_checksum = output.write_table(years.iter().map(|year| year.to_le_bytes()))?;
+        let values_offset = output.offset;
+        let values = self.write_values(&mut output, task)?;
         let unsorted = staging.0.join("entries");
         let buckets = self.write_positions(&mut output, &unsorted, &runs, &years, task)?;
         fs::remove_file(unsorted)?;
@@ -605,7 +610,13 @@ impl Database {
             footer.extend_from_slice(&part.length.to_le_bytes());
             footer.extend_from_slice(&part.checksum.to_le_bytes());
         }
-        for number in [years_offset, directory_offset, buckets.len() as u64] {
+        for number in [
+            years_offset,
+            values_offset,
+            directory_offset,
+            values,
+            buckets.len() as u64,
+        ] {
             footer.extend_from_slice(&number.to_le_bytes());
         }
         for checksum in [years_checksum, blocks_checksum, buckets_checksum] {
@@ -665,6 +676,36 @@ impl Database {
         Ok(cards)
     }
 
+    /// Writes where the tag values lie and returns their number.
+    fn write_values(&self, output: &mut Output, task: &PendingWrite) -> io::Result<u64> {
+        let mut part = self.reader(4, 0)?;
+        let mut offset = 0;
+        let mut values = 0;
+        let mut group = Vec::new();
+        while !part.fill_buf()?.is_empty() {
+            if values % VALUE_STRIDE == 0 {
+                group.extend_from_slice(&u64::to_le_bytes(offset));
+                if group.len() == GROUP * 8 {
+                    task.check()?;
+                    seal(&mut group, 0);
+                    output.write(&group)?;
+                    group.clear();
+                }
+            }
+            let length = u64::from_le_bytes(crate::read_bytes(&mut part)?);
+            if io::copy(&mut part.by_ref().take(length), &mut io::sink())? != length {
+                return Err(damaged());
+            }
+            offset += length + 8;
+            values += 1;
+        }
+        if !group.is_empty() {
+            seal(&mut group, 0);
+            output.write(&group)?;
+        }
+        Ok(values)
+    }
+
     /// Writes the lists and buckets, and returns the bucket directory.
     fn write_positions(
         &self,
@@ -714,7 +755,7 @@ impl Database {
         let index = File::open(path).and_then(|file| {
             let index = IndexFile::read(file, self)?;
             if index.games < self.game_count() {
-                let mut decoder = Decoder::new(self, index.games, index.end)?;
+                let mut decoder = Decoder::for_few_games(self, index.games, index.end)?;
                 for _ in index.games..self.game_count() {
                     decoder.inspect_main_line(|_, _| ())?;
                 }
@@ -784,6 +825,11 @@ pub(super) struct IndexFile {
     years: OnceLock<Vec<u16>>,
     years_offset: u64,
     years_checksum: u32,
+    values_offset: u64,
+    /// The number of tag values and the length of their part when the index was written.
+    pub values: u64,
+    pub values_length: u64,
+    pub dictionary: OnceLock<Dictionary>,
 }
 
 /// The main line and row of a game.
@@ -869,7 +915,8 @@ impl IndexFile {
             }
         }
         let mut number = || crate::read_bytes(&mut footer).map(u64::from_le_bytes);
-        let [years_offset, directory_offset, buckets] = [number()?, number()?, number()?];
+        let [years_offset, values_offset, directory_offset] = [number()?, number()?, number()?];
+        let [values, buckets] = [number()?, number()?];
         let mut checksum = || crate::read_bytes(&mut footer).map(u32::from_le_bytes);
         let [years_checksum, blocks_checksum, buckets_checksum] =
             [checksum()?, checksum()?, checksum()?];
@@ -904,6 +951,10 @@ impl IndexFile {
             years: OnceLock::new(),
             years_offset,
             years_checksum,
+            values_offset,
+            values,
+            values_length: parts[4].length,
+            dictionary: OnceLock::new(),
         })
     }
 
@@ -961,58 +1012,103 @@ impl IndexFile {
     fn block_cards(&self, games: &[u64]) -> io::Result<Vec<Card>> {
         let block = games[0] / BLOCK_GAMES;
         let bytes = self.block(block)?;
-        let mut input = unseal(&bytes)?;
-        let mut location = read_location(&mut input)?;
-        let mut texts = [""; 7];
+        let mut stored = StoredCards::new(unseal(&bytes)?, block * BLOCK_GAMES)?;
         let mut cards = Vec::with_capacity(games.len());
-        let mut games = games.iter().copied().peekable();
-        for number in block * BLOCK_GAMES.. {
-            let Some(&wanted) = games.peek() else {
-                break;
-            };
-            let [flags] = crate::read_bytes(&mut input)?;
-            let moves = read_length(&mut input)?;
-            let set_up = flags & 4 != 0;
-            let start_bytes = if set_up { read_length(&mut input)? } else { 0 };
-            let present = |text: usize| text < 4 || flags & (1 << (text - 1)) != 0;
-            for (index, text) in texts.iter_mut().enumerate() {
-                if !present(index) {
-                    continue;
-                }
-                let length = usize::try_from(read_length(&mut input)?).map_err(|_| damaged())?;
-                if let Some(length) = length.checked_sub(1) {
-                    let (bytes, rest) = input.split_at_checked(length).ok_or_else(damaged)?;
-                    *text = str::from_utf8(bytes).map_err(|_| damaged())?;
-                    input = rest;
-                }
+        for &wanted in games {
+            while stored.next < wanted {
+                stored.read()?;
             }
-            if number == wanted {
-                games.next();
-                let result = result_from_code(flags & 3)?;
-                let text = |index: usize| texts[index].to_owned();
-                let optional = |index| present(index).then(|| text(index));
-                cards.push(Card {
-                    row: PgnGameRow {
-                        number: number + 1,
-                        white: text(0),
-                        black: text(1),
-                        result: result.to_string(),
-                        date: text(2),
-                        event: text(3),
-                        eco: optional(4),
-                        white_elo: optional(5),
-                        black_elo: optional(6),
-                    },
-                    result,
-                    location,
-                    moves,
-                    set_up,
-                });
-            }
-            location.move_index += moves;
-            location.starts += start_bytes;
+            let location = stored.location;
+            stored.read()?;
+            let mut row = PgnGameRow::default();
+            let result = stored.copy_to(&mut row)?;
+            cards.push(Card {
+                row,
+                result,
+                location,
+                moves: stored.moves,
+                set_up: stored.start_bytes != 0,
+            });
         }
         Ok(cards)
+    }
+
+    /// Runs this work for the rows of adjacent games on several cores and hands over the results
+    /// in the order of the games. The row changes from call to call.
+    pub(super) fn select_rows<T: Default + Send>(
+        &self,
+        select: impl Fn(&mut T, &PgnGameRow) + Sync,
+        mut take: impl FnMut(T),
+    ) -> io::Result<()> {
+        const BLOCKS: usize = 512;
+        let blocks = self.blocks.len() - 1;
+        in_order(
+            blocks.div_ceil(BLOCKS),
+            |run| {
+                let first = run * BLOCKS;
+                let blocks = &self.blocks[first..=blocks.min(first + BLOCKS)];
+                let length = blocks[blocks.len() - 1].checked_sub(blocks[0]);
+                let length = length.and_then(|length| usize::try_from(length).ok());
+                let bytes = self.bytes(blocks[0], length.ok_or_else(damaged)?)?;
+                let mut bytes = bytes.as_slice();
+                let mut selected = T::default();
+                let mut row = PgnGameRow::default();
+                for (block, ends) in (first as u64..).zip(blocks.windows(2)) {
+                    let length = ends[1].checked_sub(ends[0]);
+                    let length = length.and_then(|length| usize::try_from(length).ok());
+                    let (block_bytes, rest) = length
+                        .and_then(|length| bytes.split_at_checked(length))
+                        .ok_or_else(damaged)?;
+                    bytes = rest;
+                    let games = block * BLOCK_GAMES;
+                    let mut stored = StoredCards::new(unseal(block_bytes)?, games)?;
+                    while stored.next < self.games.min(games + BLOCK_GAMES) {
+                        stored.read()?;
+                        stored.copy_to(&mut row)?;
+                        select(&mut selected, &row);
+                    }
+                }
+                Ok(selected)
+            },
+            |selected| {
+                take(selected);
+                Ok(())
+            },
+        )
+    }
+
+    /// Reads one of the tag values of the indexed games.
+    pub(super) fn value(&self, database: &Database, number: u64) -> io::Result<String> {
+        let block = number / VALUE_STRIDE;
+        let start = self.value_offset(block)?;
+        let end = if (block + 1) * VALUE_STRIDE < self.values {
+            self.value_offset(block + 1)?
+        } else {
+            self.values_length
+        };
+        let length = end.checked_sub(start).ok_or_else(damaged)?;
+        let mut bytes = vec![0; usize::try_from(length).map_err(|_| damaged())?];
+        database.part_reader(4, start)?.read_exact(&mut bytes)?;
+        let mut rest = bytes.as_slice();
+        let mut value = rest;
+        for _ in 0..=number % VALUE_STRIDE {
+            let length = u64::from_le_bytes(crate::read_bytes(&mut rest)?);
+            let length = usize::try_from(length).map_err(|_| damaged())?;
+            (value, rest) = rest.split_at_checked(length).ok_or_else(damaged)?;
+        }
+        String::from_utf8(value.to_vec()).map_err(|_| damaged())
+    }
+
+    fn value_offset(&self, block: u64) -> io::Result<u64> {
+        const NUMBERS: u64 = GROUP as u64;
+        let blocks = self.values.div_ceil(VALUE_STRIDE);
+        let first = block - block % NUMBERS;
+        let count = usize::try_from(NUMBERS.min(blocks - first)).map_err(|_| damaged())?;
+        let offset = self.values_offset + first / NUMBERS * (NUMBERS * 8 + 4);
+        let group = self.bytes(offset, count * 8 + 4)?;
+        let (offsets, _) = unseal(&group)?.as_chunks();
+        let index = usize::try_from(block - first).map_err(|_| damaged())?;
+        Ok(u64::from_le_bytes(offsets[index]))
     }
 
     /// The year and result of every game.
@@ -1257,6 +1353,94 @@ impl IndexFile {
     }
 }
 
+/// The cards of one block, read one after the other.
+struct StoredCards<'a> {
+    input: &'a [u8],
+    /// The game that the next card belongs to, and where the collection holds it.
+    next: u64,
+    location: Location,
+    /// The last card that was read.
+    flags: u8,
+    moves: u64,
+    start_bytes: u64,
+    texts: [&'a str; 7],
+}
+
+impl<'a> StoredCards<'a> {
+    fn new(mut input: &'a [u8], first: u64) -> io::Result<Self> {
+        let location = read_location(&mut input)?;
+        Ok(Self {
+            input,
+            next: first,
+            location,
+            flags: 0,
+            moves: 0,
+            start_bytes: 0,
+            texts: [""; 7],
+        })
+    }
+
+    fn has_text(&self, index: usize) -> bool {
+        index < 4 || self.flags & (1 << (index - 1)) != 0
+    }
+
+    fn read(&mut self) -> io::Result<()> {
+        [self.flags] = crate::read_bytes(&mut self.input)?;
+        self.moves = read_length(&mut self.input)?;
+        self.start_bytes = if self.flags & 4 != 0 {
+            read_length(&mut self.input)?
+        } else {
+            0
+        };
+        for index in 0..self.texts.len() {
+            if !self.has_text(index) {
+                continue;
+            }
+            let length = usize::try_from(read_length(&mut self.input)?).map_err(|_| damaged())?;
+            if let Some(length) = length.checked_sub(1) {
+                let (bytes, rest) = self.input.split_at_checked(length).ok_or_else(damaged)?;
+                self.texts[index] = str::from_utf8(bytes).map_err(|_| damaged())?;
+                self.input = rest;
+            }
+        }
+        self.next += 1;
+        self.location.move_index += self.moves;
+        self.location.starts += self.start_bytes;
+        Ok(())
+    }
+
+    /// Reuses the memory of the row, which holds the card of another game.
+    fn copy_to(&self, row: &mut PgnGameRow) -> io::Result<Outcome> {
+        let result = result_from_code(self.flags & 3)?;
+        row.number = self.next;
+        for (index, text) in [
+            (0, &mut row.white),
+            (1, &mut row.black),
+            (2, &mut row.date),
+            (3, &mut row.event),
+        ] {
+            text.clear();
+            text.push_str(self.texts[index]);
+        }
+        row.result.clear();
+        write!(row.result, "{result}").map_err(io::Error::other)?;
+        for (index, text) in [
+            (4, &mut row.eco),
+            (5, &mut row.white_elo),
+            (6, &mut row.black_elo),
+        ] {
+            if self.has_text(index) {
+                let text = text.get_or_insert_default();
+                text.clear();
+                text.push_str(self.texts[index]);
+            } else {
+                *text = None;
+            }
+        }
+        Ok(result)
+    }
+}
+
 fn read_location(input: &mut &[u8]) -> io::Result<Location> {
     let mut offset = || crate::read_bytes(input).map(u64::from_le_bytes);
     Ok(Location {
@@ -1305,14 +1489,14 @@ fn add_result(counts: &mut [usize; 4], result: usize) {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::num::NonZeroUsize;
+    use std::num::{NonZeroU64, NonZeroUsize};
     use std::sync::atomic::Ordering;
     use std::{env, process, slice};
 
-    use zobrist_core::game::GameBuilder;
+    use zobrist_core::game::{GameBuilder, Tag};
 
     use super::*;
-    use crate::{DatabaseWriter, StagingDirectory};
+    use crate::{DatabaseWriter, GameColumn, GameQuery, StagingDirectory};
 
     #[test]
     fn a_search_with_an_index_leaves_the_other_games_alone() -> Result<(), Box<dyn Error>> {
@@ -1333,6 +1517,13 @@ mod tests {
         for number in 0..2000 {
             writer.push(if number % 700 == 699 { &rare } else { &common })?;
         }
+        for number in 0..200 {
+            let tag = Tag {
+                name: "Site".to_owned(),
+                value: format!("{number:02000}"),
+            };
+            writer.push(&GameBuilder::new(vec![tag], Chess::new()).finish(Outcome::Unknown))?;
+        }
         writer.finish()?;
 
         let mut database = Database::open(&path)?;
@@ -1348,8 +1539,26 @@ mod tests {
 
         let before = bytes_read();
         assert_eq!(search(slice::from_ref(&database), "Nf3 Nf6")?, 1998);
+        let query = GameQuery {
+            result: Some("*".to_owned()),
+            sort: GameColumn::Date,
+            ..GameQuery::default()
+        };
+        let page = Some(NonZeroUsize::MIN);
+        assert_eq!(database.clone().query(&query, page)?.total, 2200);
+        let list = database.clone().query(&GameQuery::default(), page)?;
+        assert_eq!(list.rows.len(), 100);
         assert_eq!(bytes_read(), before);
 
+        // One block of tag values has 32 of 2,000 bytes.
+        let site = format!("{:02000}", 77);
+        let game = database.clone().game(NonZeroU64::new(2078).unwrap())?;
+        assert_eq!(game.unwrap().tags()[0].value, site);
+        let opened = bytes_read() - before;
+        assert!(opened < 150_000, "{opened} bytes read");
+        assert!(database.parts[4].length > 400_000);
+
+        let before = bytes_read();
         // The two games hold 328 bytes of moves, and a reader fetches 8 KiB for each part.
         assert_eq!(search(slice::from_ref(&database), "a3 h6")?, 2);
         let alone = bytes_read() - before;

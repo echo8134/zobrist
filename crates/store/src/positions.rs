@@ -9,7 +9,7 @@ use std::thread;
 use shakmaty::{Chess, EnPassantMode, Outcome, Position, zobrist::Zobrist64};
 use zobrist_core::game::Move;
 
-use crate::codec::{Decoder, Location, Occurrence, PositionRecord};
+use crate::codec::{Decoder, Dictionary, Location, Occurrence, PositionRecord};
 use crate::query::{Book, Summary};
 use crate::{Database, OpenError, POSITION_STRIDE};
 
@@ -524,6 +524,10 @@ impl Database {
             } else {
                 Vec::new()
             };
+            // The tags of many games are read faster from memory.
+            if named.len() as u64 > count / 1000 {
+                Dictionary::loaded(self).ok()?;
+            }
             Some(named.into_iter().chain(index.games..count))
         });
         let mut probe_moves = false;
