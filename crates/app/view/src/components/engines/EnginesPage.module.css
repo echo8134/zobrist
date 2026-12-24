@@ -279,8 +279,7 @@
 .build,
 .choice,
 .installed,
-.platform,
-.progress {
+.platform {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -379,7 +378,7 @@
 .panel .identity > button,
 .panel .extra > button,
 .panel .about button,
-.panel .progress button {
+.panel button[aria-label="Cancel download"] {
   justify-content: center;
   width: 28px;
   padding: 0;
@@ -515,16 +514,6 @@
 }
 .about p {
   margin-bottom: 13px;
-}
-.progress {
-  flex: 1;
-  min-height: 30px;
-}
-.progress progress {
-  min-width: 64px;
-  flex: 1;
-  height: 8px;
-  accent-color: var(--accent);
 }
 .status {
   margin: 0 0 12px;

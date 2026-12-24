@@ -5,7 +5,10 @@ import { BoardMenus } from "./BoardMenus";
 import { BoardPage, type Tiles } from "./BoardPage";
 import type { Tab } from "./tabs";
 
-vi.mock("./BoardSettings", () => ({ useHighlightedRepertoire: () => false }));
+vi.mock("./BoardSettings", () => ({
+  useHighlightedRepertoire: () => false,
+  useLiveAnalysis: () => false,
+}));
 vi.mock("../ipc", async (original) => ({
   ...(await original<typeof import("../ipc")>()),
   ask: vi.fn(),

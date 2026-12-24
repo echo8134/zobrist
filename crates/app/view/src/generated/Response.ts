@@ -39,6 +39,7 @@ import type { GuessAnswer } from "./GuessAnswer";
 import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
 import type { LichessStudy } from "./LichessStudy";
+import type { LiveAnalysis } from "./LiveAnalysis";
 import type { OpenGameAnswer } from "./OpenGameAnswer";
 import type { OpenGameLinkAnswer } from "./OpenGameLinkAnswer";
 import type { OpenedGame } from "./OpenedGame";
@@ -232,7 +233,11 @@ review: GameReview, } | { "type": "GuessMove",
 /**
  * The verdict, the hint or the next question.
  */
-answer: GuessAnswer, } | { "type": "Analysis", 
+answer: GuessAnswer, } | { "type": "LiveAnalysis", 
+/**
+ * What the engine has found so far.
+ */
+analysis: LiveAnalysis, } | { "type": "Analysis", 
 /**
  * Tagged with the game, revision and search generation.
  */
@@ -484,7 +489,15 @@ abandoned: boolean, } | { "type": "PollEngineDownload",
 /**
  * Bytes received, up to the pinned file size.
  */
-received: number, } | { "type": "PickPgnPath", 
+received: number, } | { "type": "CancelTablebaseDownload", 
+/**
+ * True while the download could still be abandoned.
+ */
+abandoned: boolean, } | { "type": "PollTablebaseDownload", 
+/**
+ * Bytes received, or nothing while no download runs.
+ */
+received: number | null, } | { "type": "PickPgnPath", 
 /**
  * The absolute path returned by the system.
  */

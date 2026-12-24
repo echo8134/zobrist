@@ -8,6 +8,9 @@ use guess::GuessEngine;
 pub use guess::{
     GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest, GuessStep, GuessVerdict,
 };
+mod live;
+use live::LiveSlot;
+pub use live::{LiveAnalysis, LiveQuery};
 mod review;
 use review::ReviewSlot;
 pub use review::{GameReview, ReviewAction};
@@ -60,6 +63,8 @@ pub enum AnalysisRequest {
     },
     /// Let the player guess the moves of an open game, which stays as it is.
     GuessMove(GuessRequest),
+    /// Grade the moves of the current position for a piece in the player's hand.
+    LiveAnalysis(LiveQuery),
 }
 
 mod line_count {
@@ -140,6 +145,24 @@ enum AnalysisState {
     },
 }
 
+impl AnalysisState {
+    fn searching(snapshot: Snapshot, position: &Chess) -> Self {
+        Self::Searching {
+            name: snapshot.name,
+            depth: snapshot.depth,
+            nodes_per_second: snapshot.nodes_per_second,
+            line_count: snapshot.line_count.into(),
+            maximum_lines: snapshot.maximum_lines.into(),
+            lines: snapshot
+                .lines
+                .into_iter()
+                .filter_map(|line| AnalysisLine::at(line, position))
+                .collect(),
+            ending: ending(position),
+        }
+    }
+}
+
 /// A complete legal variation with White-relative evaluation and numbered notation.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 pub struct AnalysisLine {
@@ -165,24 +188,6 @@ impl LineStep {
             text: step.text,
             fen: Fen::from_position(&step.position, EnPassantMode::Legal).to_string(),
             last_move: MoveSquares::from_move(step.chess_move, !step.position.turn()),
-        }
-    }
-}
-
-impl AnalysisState {
-    fn searching(snapshot: Snapshot, position: &Chess) -> Self {
-        Self::Searching {
-            name: snapshot.name,
-            depth: snapshot.depth,
-            nodes_per_second: snapshot.nodes_per_second,
-            line_count: snapshot.line_count.into(),
-            maximum_lines: snapshot.maximum_lines.into(),
-            lines: snapshot
-                .lines
-                .into_iter()
-                .filter_map(|line| AnalysisLine::at(line, position))
-                .collect(),
-            ending: ending(position),
         }
     }
 }
@@ -250,6 +255,7 @@ pub(super) struct BoardAnalysis {
     tiles: [Mutex<TileAnalysis>; 10],
     review: ReviewSlot,
     guesses: GuessEngine,
+    live: LiveSlot,
 }
 
 impl BoardAnalysis {
@@ -287,6 +293,7 @@ pub(super) fn close(board: &BoardAnalysis) {
     }
     board.review.close();
     board.guesses.close();
+    board.live.close();
 }
 
 impl AnalysisRequest {
@@ -306,6 +313,7 @@ impl AnalysisRequest {
                 return review::answer(action, game, games, directory).await;
             }
             Self::GuessMove(request) => return request.answer(games, directory).await,
+            Self::LiveAnalysis(query) => return query.answer(games, directory).await,
         };
         let target = games.games.lock().await.open_games.get(&game).map(|open| {
             (

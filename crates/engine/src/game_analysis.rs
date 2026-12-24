@@ -334,7 +334,7 @@ fn legal_moves(line: &[String], position: &Chess, limit: usize) -> Vec<UciMove> 
 
 /// Judges a move by the winning chances it cost, on a scale from -1 to 1. A pawn matters in a
 /// level game and hardly in a decided one. The limits are those of Lichess, like the curve.
-fn judgement(side: Color, before: Verdict, after: Verdict) -> Option<MoveSymbol> {
+pub(super) fn judgement(side: Color, before: Verdict, after: Verdict) -> Option<MoveSymbol> {
     let change = before.chances() - after.chances();
     match side.fold_wb(change, -change) {
         lost if lost >= 0.3 => Some(MoveSymbol::Blunder),
@@ -355,7 +355,7 @@ fn after_first_move(before: Evaluation) -> Option<Evaluation> {
 }
 
 #[derive(Clone, Copy)]
-enum Verdict {
+pub(super) enum Verdict {
     Mated { winner: Color },
     Open(Evaluation),
 }

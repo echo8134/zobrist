@@ -21,6 +21,7 @@ mod pgn_file;
 mod printing;
 mod session;
 mod tablebase;
+mod tablebase_download;
 mod tablebase_files;
 mod workos;
 
@@ -28,7 +29,7 @@ pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{
     AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, GameReview,
     GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest, GuessStep, GuessVerdict,
-    ReviewAction, VariationAnswer,
+    LiveAnalysis, LiveQuery, ReviewAction, VariationAnswer,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -858,6 +859,11 @@ pub enum Response {
         /// The verdict, the hint or the next question.
         answer: GuessAnswer,
     },
+    /// The grades of the moves at the current position of an open game.
+    LiveAnalysis {
+        /// What the engine has found so far.
+        analysis: LiveAnalysis,
+    },
     /// The state of one search at one position.
     Analysis {
         /// Tagged with the game, revision and search generation.
@@ -1154,6 +1160,16 @@ pub enum Response {
     PollEngineDownload {
         /// Bytes received, up to the pinned file size.
         received: u32,
+    },
+    /// Whether cancellation came before the last table.
+    CancelTablebaseDownload {
+        /// True while the download could still be abandoned.
+        abandoned: bool,
+    },
+    /// Progress of the tablebase download.
+    PollTablebaseDownload {
+        /// Bytes received, or nothing while no download runs.
+        received: Option<u32>,
     },
     /// The path the player chose, or nothing after cancellation.
     PickPgnPath {

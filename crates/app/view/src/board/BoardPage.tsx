@@ -24,6 +24,7 @@ import {
 import { IconButton } from "../controls/IconButton";
 import type { MenuEntries } from "../controls/Menu";
 import type { EditableTag } from "../generated/EditableTag";
+import type { GradedMove } from "../generated/GradedMove";
 import type { LineStep } from "../generated/LineStep";
 import type { MoveSquares } from "../generated/MoveSquares";
 import { Board } from "./Board";
@@ -32,6 +33,7 @@ import styles from "./BoardPage.module.css";
 import {
   BoardAppearanceDialog,
   useHighlightedRepertoire,
+  useLiveAnalysis,
 } from "./BoardSettings";
 import { takesKeys, useLeaveField } from "./fields";
 import { GameBoard } from "./GameBoard";
@@ -262,6 +264,19 @@ export function BoardPage({
   const [repertoireMoves, setRepertoireMoves] = useState<MoveSquares[]>([]);
   const highlighted = useHighlightedRepertoire();
   const showsRepertoire = tab.repertoireHints ?? highlighted;
+  const live = useLiveAnalysis() && !panel;
+  const LiveAnalysis = faces.find(({ beside }) => beside.liveAnalysis)?.beside
+    .liveAnalysis;
+  const [gradedMoves, setGradedMoves] = useState<GradedMove[]>([]);
+  const [liveProblem, setLiveProblem] = useState<string>();
+  // The engine works only where the pointer comes to the board, not at each step through a game.
+  const shownPosition = `${tab.game}:${picture.revision}`;
+  const [reached, setReached] = useState("");
+  const liveSquares = useMemo(
+    () =>
+      live ? { moves: gradedMoves, repertoire: repertoireMoves } : undefined,
+    [live, gradedMoves, repertoireMoves],
+  );
   const engine = faces.find(({ beside }) => beside.analysisTools);
   const AnalysisTools = engine?.beside.analysisTools;
   const { targets, add, close } = tiles.analysis;
@@ -285,6 +300,11 @@ export function BoardPage({
   const openingMessage = (browseError || tab.openingProblem) && (
     <p className={openingProblem} role="alert">
       {browseError || tab.openingProblem}
+    </p>
+  );
+  const liveMessage = liveProblem && (
+    <p className={openingProblem} role="alert">
+      Live analysis: {liveProblem}
     </p>
   );
   const squares = (
@@ -311,6 +331,8 @@ export function BoardPage({
       onMove={onMove}
       onShapes={onShapes}
       repertoire={showsRepertoire && !panel ? repertoireMoves : undefined}
+      live={liveSquares}
+      onReach={() => setReached(shownPosition)}
     />
   );
   // Setup and paste temporarily cover the tiles. Keep running tasks mounted underneath.
@@ -492,7 +514,7 @@ export function BoardPage({
                     })
                   }
                 />
-                {showsRepertoire && RepertoireHints && (
+                {(showsRepertoire || live) && RepertoireHints && (
                   <RepertoireHints game={game} onMoves={setRepertoireMoves} />
                 )}
               </>
@@ -504,7 +526,16 @@ export function BoardPage({
             {copyMessage}
             {tab.gameData === "closed" && saveMessage}
             {openingMessage}
+            {liveMessage}
           </>
+        )}
+        {live && LiveAnalysis && (
+          <LiveAnalysis
+            game={game}
+            active={reached === shownPosition}
+            onMoves={setGradedMoves}
+            onProblem={setLiveProblem}
+          />
         )}
         <ShowOnBoard value={setPreview}>
           {tiles.layer(tileContents, panel !== undefined)}

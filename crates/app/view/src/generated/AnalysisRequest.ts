@@ -2,6 +2,7 @@
 import type { AnalysisAction } from "./AnalysisAction";
 import type { EngineVariation } from "./EngineVariation";
 import type { GuessRequest } from "./GuessRequest";
+import type { LiveQuery } from "./LiveQuery";
 import type { ReviewAction } from "./ReviewAction";
 
 /**
@@ -39,4 +40,4 @@ game: number,
 /**
  * The operation for its run.
  */
-action: ReviewAction, } | { "type": "GuessMove" } & GuessRequest;
+action: ReviewAction, } | { "type": "GuessMove" } & GuessRequest | { "type": "LiveAnalysis" } & LiveQuery;
