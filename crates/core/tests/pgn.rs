@@ -968,6 +968,19 @@ fn reports_a_tag_line_cut_off_at_the_end_of_the_source() {
 }
 
 #[test]
+fn reports_a_tag_line_cut_off_behind_text_like_a_symbol() {
+    let entries = read(b"[White \"A\"]\n[Black \"B$1").unwrap();
+
+    assert_eq!(entries.len(), 1);
+    let (game, problem) = split(&entries[0]).unwrap();
+    assert_eq!(game.tags(), [tag("White", "A")]);
+    assert_eq!(
+        problem.map(|problem| &problem.reason),
+        Some(&Reason::UnreadableTagLine)
+    );
+}
+
+#[test]
 fn reports_a_comment_open_at_the_end_of_the_source_and_keeps_its_text() {
     let entries = read(b"[White \"A\"]\n\n1. e4 e5 {never closed\n").unwrap();
 

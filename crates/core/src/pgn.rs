@@ -711,6 +711,15 @@ impl Trail {
         self.kept.extend_from_slice(bytes);
     }
 
+    /// Whether the last line ends with an annotation symbol like `$1`. A tag line has none.
+    fn ends_with_symbol(&self) -> bool {
+        let line = self.kept.rsplit(|byte| *byte == b'\n').next();
+        line.is_some_and(|line| {
+            !line.starts_with(b"[")
+                && line.iter().rfind(|byte| !byte.is_ascii_digit()) == Some(&b'$')
+        })
+    }
+
     fn leads_up_to(&self, handed: u64) -> usize {
         self.leads.partition_point(|(from, _)| *from <= handed)
     }
@@ -773,8 +782,6 @@ struct WithoutByteOrderMarks<'trail, R> {
     start: usize,
     end: usize,
     at_line_start: bool,
-    /// The bytes since the last `$` are all digits.
-    in_symbol: bool,
     source_done: bool,
 }
 
@@ -787,7 +794,6 @@ impl<'trail, R: Read> WithoutByteOrderMarks<'trail, R> {
             start: 0,
             end: 0,
             at_line_start: true,
-            in_symbol: false,
             source_done: false,
         }
     }
@@ -820,11 +826,12 @@ impl<R: Read> Read for WithoutByteOrderMarks<'_, R> {
                 continue;
             }
             if window.is_empty() {
-                if !mem::take(&mut self.in_symbol) {
+                let mut trail = self.trail.borrow_mut();
+                if !trail.ends_with_symbol() {
                     return Ok(0);
                 }
                 out[0] = b'\n';
-                self.trail.borrow_mut().hand(b"\n");
+                trail.hand(b"\n");
                 return Ok(1);
             }
             if window.starts_with(mark) {
@@ -838,7 +845,6 @@ impl<R: Read> Read for WithoutByteOrderMarks<'_, R> {
                 trail.hand(b"\n");
                 trail.skip(2);
                 self.at_line_start = true;
-                self.in_symbol = false;
                 return Ok(1);
             }
             let limit = window.len().min(out.len());
@@ -847,9 +853,6 @@ impl<R: Read> Read for WithoutByteOrderMarks<'_, R> {
             out[..stop].copy_from_slice(&window[..stop]);
             self.trail.borrow_mut().hand(&window[..stop]);
             self.at_line_start = window[stop - 1] == b'\n';
-            if let Some(byte) = window[..stop].iter().rfind(|byte| !byte.is_ascii_digit()) {
-                self.in_symbol = *byte == b'$';
-            }
             self.start += stop;
             return Ok(stop);
         }
