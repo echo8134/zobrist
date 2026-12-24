@@ -467,6 +467,9 @@ describe("setting up a position and exchanging game text", () => {
 
     const setupTab = await tabs().length;
     await browser.$("header").$("aria/New board").click();
+    // Until the new tab is there, Edit is the menu of the board in setup.
+    await expect(tabs()).toBeElementsArrayOfSize(setupTab + 1);
+    await expect(tabs()[setupTab]).toHaveAttribute("aria-selected", "true");
     await expectSetupAvailable();
     await browser
       .$(

@@ -273,19 +273,20 @@ describe("the Cloud panel of a board", () => {
       await about.click();
       await expect(description).toBeDisplayed();
       await expect(description).toHaveText("Synthetic");
-      await app.keys("Escape");
+      // WebKitGTK 2.54.3 leaves a popover open after the Escape of the driver.
+      nativeKey("escape");
       await expect(description).not.toBeDisplayed();
       await expect(about).toBeFocused();
       await app
         .$('main:not([hidden]) button[aria-label^="Maximize Database"]')
         .click();
       await about.click();
-      await app.keys("Escape");
+      nativeKey("escape");
       await expect(description).not.toBeDisplayed();
       await expect(about).toBeFocused();
       nativeKey("enter");
       await expect(description).toBeDisplayed();
-      await app.keys("Escape");
+      nativeKey("escape");
       await expect(description).not.toBeDisplayed();
       await app
         .$('main:not([hidden]) button[aria-label^="Restore Database"]')
