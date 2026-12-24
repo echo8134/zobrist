@@ -200,6 +200,32 @@
   color: var(--analysis-accent);
 }
 
+.counts {
+  display: grid;
+  grid-template-columns: auto repeat(5, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  color: var(--list-head-color);
+}
+
+.counts :is(input, .centred) {
+  text-align: center;
+}
+
+.fields .option {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  color: var(--text-color);
+  accent-color: var(--analysis-accent);
+}
+
+.fields .option input {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
 .naming {
   display: flex;
   flex-wrap: wrap;
