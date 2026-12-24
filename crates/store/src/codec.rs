@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Read};
 use std::mem;
 use std::ops::RangeInclusive;
+use std::sync::PoisonError;
 
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
@@ -284,6 +285,15 @@ enum Values {
 impl Dictionary {
     pub(super) fn loaded(database: &Database) -> io::Result<&Self> {
         let dictionary = &database.indexes.dictionary;
+        if let Some(loaded) = dictionary.get() {
+            return Ok(loaded);
+        }
+        // A large collection has gigabytes of values, so threads wait for one copy.
+        let _loading = database
+            .indexes
+            .loading_dictionary
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(loaded) = dictionary.get() {
             return Ok(loaded);
         }
