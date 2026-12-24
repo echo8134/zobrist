@@ -27,15 +27,15 @@ static WRITER: Mutex<Writer> = Mutex::new(Writer {
 });
 
 /// Lets searches use the index beside the collection, if there is one for these games.
-pub(super) fn attach(path: &Path, database: &mut Database) -> bool {
-    database
-        .use_position_index(&position_index_path(path))
-        .unwrap_or(false)
+pub(super) fn attach(path: &Path, database: &mut Database) {
+    // Without a fitting index searches read the games.
+    database.use_position_index(&position_index_path(path)).ok();
 }
 
-/// Starts to write the missing index of a large collection, one collection at a time.
-pub(super) fn request(path: &Path, database: &Database) {
-    if database.game_count() >= LARGE_COLLECTION {
+/// Starts to write the index that a large collection still lacks, one collection at a time. Call
+/// it after a search, because both need every core and the player waits only for the search.
+pub(in crate::ipc) fn request(path: &Path, database: &Database) {
+    if !database.has_position_index() && database.game_count() >= LARGE_COLLECTION {
         // Without another thread searches stay as they are.
         start(path, database).ok();
     }
@@ -66,17 +66,18 @@ fn start(path: &Path, database: &Database) -> io::Result<Option<JoinHandle<()>>>
         .map(Some)
 }
 
-/// Gives up an unfinished index before the app closes. The next search starts it again.
+/// Gives up an unfinished index before the app closes.
 pub(in crate::ipc) fn stop() {
-    let running = WRITER
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .running
-        .upgrade();
-    if let Some(task) = running {
-        task.abandon();
-        task.finish_abandoning();
+    let mut writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(task) = writer.running.upgrade() else {
+        return;
+    };
+    if task.try_abandon() {
+        // If the app stays open after all, the next search starts the index again.
+        writer.tried.clear();
     }
+    drop(writer);
+    task.finish_abandoning();
 }
 
 #[cfg(test)]
@@ -119,11 +120,15 @@ mod tests {
         );
         writing.join().unwrap();
         let complete = position_index_path(&path).exists();
-        assert_eq!(attach(&path, &mut database), complete);
+        attach(&path, &mut database);
+        assert_eq!(database.has_position_index(), complete);
         assert_eq!(
             fs::read_dir(folder.path())?.count(),
             1 + usize::from(complete)
         );
+        // The app stays open if it cannot save its boards. Later searches then try again.
+        let again = start(&path, &database)?;
+        assert_eq!(again.is_some(), !complete);
         Ok(())
     }
 }

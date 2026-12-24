@@ -6,8 +6,8 @@ pub(super) mod library;
 mod open_files;
 mod selection;
 
-pub(super) use index_files::stop as stop_position_index;
-pub(super) use open_files::{request_index, with_position_source};
+pub(super) use index_files::{request as request_index, stop as stop_position_index};
+pub(super) use open_files::with_position_source;
 
 pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
 pub use selection::SelectionAction;

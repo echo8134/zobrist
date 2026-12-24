@@ -116,7 +116,7 @@ impl DatabaseGameQuery {
         }
         .map_err(database_error)?;
         if reads_all_games {
-            request_index(path);
+            request_index(path, &database);
         }
         Ok(Response::ListDatabaseGames {
             rows: list.rows.into_iter().map(Into::into).collect(),
@@ -494,8 +494,8 @@ impl DatabaseComparisonQuery {
                     |index| years[index].as_ref(),
                 )
                 .map_err(database_error)?;
-                for path in &self.paths {
-                    request_index(path);
+                for (path, database) in self.paths.iter().zip(&sources) {
+                    request_index(path, database);
                 }
                 Ok(Response::CompareDatabasePosition {
                     answer: DatabaseComparisonAnswer::Matches {
@@ -576,10 +576,9 @@ impl DatabaseGameTarget {
         let (stored, identity) = open_database(&self.path)
             .and_then(|mut database| {
                 let identity = database.file_identity()?;
-                Ok(database
-                    .game(self.number)
-                    .map_err(database_error)?
-                    .map(|game| (game, identity)))
+                let game = database.game(self.number).map_err(database_error)?;
+                request_index(&self.path, &database);
+                Ok(game.map(|game| (game, identity)))
             })
             .map_err(|error| OpenGameAnswer::Refusal {
                 reason: GameFileRefusal::CannotRead,
@@ -589,7 +588,6 @@ impl DatabaseGameTarget {
                 reason: GameFileRefusal::NoSuchGame,
                 system: None,
             })?;
-        request_index(&self.path);
         if self.path.canonicalize().as_ref().ok() != Some(&resolved) {
             return Err(OpenGameAnswer::Refusal {
                 reason: GameFileRefusal::FileChanged,
@@ -843,10 +841,15 @@ mod tests {
     }
 
     #[test]
-    fn comparing_large_collections_prepares_their_indexes() -> io::Result<()> {
+    fn comparing_collections_prepares_the_indexes_of_the_large_ones() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
-        let paths = ["one", "two"].map(|name| directory.path().join(name));
-        for path in &paths {
+        let paths = ["1", "2", "3", "4", "5"].map(|name| directory.path().join(name));
+        for path in &paths[1..4] {
+            DatabaseWriter::create(path)?.finish()?;
+        }
+        // More sources than the app keeps open.
+        let large = [paths[0].clone(), paths[4].clone()];
+        for path in &large {
             large_collection(path)?;
         }
         let mut games = Games::default();
@@ -864,7 +867,7 @@ mod tests {
         };
         let expected = compare();
         assert_eq!(expected["answer"]["total"], 100_000);
-        repeat_until_indexed(&paths, || assert_eq!(compare(), expected))
+        repeat_until_indexed(&large, || assert_eq!(compare(), expected))
     }
 
     #[test]

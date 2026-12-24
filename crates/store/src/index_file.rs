@@ -783,6 +783,12 @@ impl Database {
         }
     }
 
+    /// Whether searches use a position index.
+    #[must_use]
+    pub fn has_position_index(&self) -> bool {
+        self.index.is_some()
+    }
+
     fn block_locations(&self) -> io::Result<Vec<Location>> {
         let mut decoder = Decoder::new(self, 0, Location::default())?;
         let mut locations = Vec::new();

@@ -77,7 +77,6 @@ struct Verified {
     revision: Revision,
     opened: Instant,
     database: Database,
-    indexed: bool,
 }
 
 #[derive(Default)]
@@ -129,12 +128,11 @@ fn verified_source(path: &Path, rank: usize) -> io::Result<(Database, Revision)>
             "The collection changed while it was being opened. Please retry.",
         ));
     }
-    let indexed = index_files::attach(path, &mut database);
+    index_files::attach(path, &mut database);
     *file = Some(Verified {
         revision,
         opened: Instant::now(),
         database: database.clone(),
-        indexed,
     });
     Ok((database, current))
 }
@@ -145,8 +143,8 @@ pub(in crate::ipc) fn with_position_source(
 ) -> io::Result<PositionComparison> {
     super::file_name(path)?;
     let (database, revision) = verified_source(path, 0)?;
-    let matches = scan(database).map_err(database_error)?;
-    request_index(path);
+    let matches = scan(database.clone()).map_err(database_error)?;
+    index_files::request(path, &database);
     if Revision::read(path).is_ok_and(|(current, _)| current == revision) {
         Ok(matches)
     } else {
@@ -156,7 +154,8 @@ pub(in crate::ipc) fn with_position_source(
     }
 }
 
-fn with_open_file(path: &Path, work: impl FnOnce(&mut Verified)) {
+/// Lets the next searches of an open collection use the index that was just written.
+pub(super) fn attach_index(path: &Path) {
     let slot = OPEN
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -166,25 +165,8 @@ fn with_open_file(path: &Path, work: impl FnOnce(&mut Verified)) {
     if let Some(slot) = slot
         && let Some(verified) = &mut *slot.file.lock().unwrap_or_else(PoisonError::into_inner)
     {
-        work(verified);
+        index_files::attach(path, &mut verified.database);
     }
-}
-
-/// Starts to write the index that a collection still lacks. Call it after a search, because
-/// both need every core and the player waits only for the search.
-pub(in crate::ipc) fn request_index(path: &Path) {
-    with_open_file(path, |verified| {
-        if !verified.indexed {
-            index_files::request(path, &verified.database);
-        }
-    });
-}
-
-/// Lets the next searches of an open collection use the index that was just written.
-pub(super) fn attach_index(path: &Path) {
-    with_open_file(path, |verified| {
-        verified.indexed = index_files::attach(path, &mut verified.database);
-    });
 }
 
 pub(super) fn forget(path: &Path) {
@@ -303,7 +285,8 @@ mod tests {
         let indexed = |path: &Path| {
             let slot = slot(path);
             let file = slot.file.lock().unwrap_or_else(PoisonError::into_inner);
-            file.as_ref().is_some_and(|verified| verified.indexed)
+            file.as_ref()
+                .is_some_and(|verified| verified.database.has_position_index())
         };
         let small = write("small.zobrist", 49_999)?;
         assert_eq!(search(&small)?, 49_999);
