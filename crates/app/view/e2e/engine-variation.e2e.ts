@@ -13,6 +13,7 @@ import { expect } from "@wdio/globals";
 import { showBoardTile } from "./board";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
+import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -175,7 +176,7 @@ describe("an engine line in the notation", () => {
         await tool("Stop engine").click();
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(60_000);
 });

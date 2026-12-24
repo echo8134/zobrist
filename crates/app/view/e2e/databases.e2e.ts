@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ import {
   showFiles,
 } from "./library";
 import { nativeClick } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 let app: WebdriverIO.Browser;
@@ -129,7 +130,7 @@ describe("local databases", () => {
       });
       expect(databaseCommand("info", database)).toBe("games: 2\n");
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      removeFolder(directory);
     }
   });
 });

@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
 } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -16,7 +15,7 @@ import { expect } from "@wdio/globals";
 import { chooseBoardTool, play, reload, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
-
+import { removeFolder } from "./remove-folder";
 import { choose, menu, title } from "./tiles";
 
 const opening = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -128,7 +127,7 @@ async function onBoard(
   } finally {
     server.close();
     server.closeAllConnections();
-    rmSync(work, { recursive: true, force: true });
+    removeFolder(work);
   }
 }
 

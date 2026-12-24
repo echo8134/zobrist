@@ -3,7 +3,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +10,7 @@ import { join } from "node:path";
 import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { nativePointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 
 describe("local library", () => {
   it("adds missing references once and imports only the confirmed connection", async () => {
@@ -143,7 +143,7 @@ describe("local library", () => {
       });
       expect(existsSync(grant(preview))).toBe(true);
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 
@@ -198,7 +198,7 @@ describe("local library", () => {
         expect(JSON.parse(readFileSync(saved, "utf8"))).toBe(null);
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 });

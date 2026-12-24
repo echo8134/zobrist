@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { cleanupWdioSession, startWdioSession } from "@wdio/tauri-service";
+import { reload } from "./board";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
 
@@ -44,7 +45,10 @@ export type DesktopWindow = {
   waitForExit(timeout?: number): Promise<void>;
 };
 
-type Visit = (app: WebdriverIO.Browser, window: DesktopWindow) => Promise<void>;
+export type Visit = (
+  app: WebdriverIO.Browser,
+  window: DesktopWindow,
+) => Promise<void>;
 
 export async function withDesktopApp(
   data: string,
@@ -162,4 +166,71 @@ export function visitPage(
       ),
     },
   );
+}
+
+/** Leaves only the Files tab, without a dialog, a menu or a choice that the window itself stores. */
+export async function startOver(app: WebdriverIO.Browser) {
+  await app.execute("localStorage.clear()");
+  // A reload drops dialogs, drafts and documents. Rust restores the open boards.
+  await reload(app);
+  // A restored board has no section tab until the player chooses a page.
+  await app.$('header [role="tab"][aria-selected="true"]').waitForDisplayed();
+  const boards = () => app.$$("header [data-board-tab]");
+  const discard = () =>
+    app.$(
+      '//dialog[@aria-labelledby="close-message"]//button[normalize-space(.)="Discard"]',
+    );
+  for (let count = await boards().length; count > 0; count--) {
+    await app
+      .$('header [data-board-tab] + button[aria-label^="Close "]')
+      .click();
+    await app.waitUntil(
+      async () =>
+        (await boards().length) < count || (await discard().isExisting()),
+    );
+    if ((await boards().length) === count) await discard().click();
+    await app.waitUntil(async () => (await boards().length) === count - 1);
+  }
+  const files = app.$('header [role="tab"][aria-label="Files"]');
+  await app.waitUntil(
+    async () =>
+      (await app.$$('header [role="tab"]').length) === 1 &&
+      (await files.getAttribute("aria-selected")) === "true" &&
+      !(await app.$('dialog[open], [role="menu"]').isExisting()),
+    {
+      timeoutMsg: "Expected only the Files tab with no open dialog or menu",
+    },
+  );
+}
+
+/**
+ * Starting an app takes longer than most checks, so the tests of a describe block that need no
+ * restart and no profile of their own share one. `open` starts it for the first test, and it closes
+ * after the last one. Every test finds only the Files tab, but files and settings stay.
+ */
+export function shareApp(open: (visit: Visit) => Promise<void>) {
+  let app: WebdriverIO.Browser | undefined;
+  let release = () => {};
+  let closed: Promise<void> | undefined;
+  after(async () => {
+    release();
+    await closed;
+  });
+  return async (check: (app: WebdriverIO.Browser) => Promise<void>) => {
+    if (app) {
+      await app.setWindowSize(1280, 800);
+      await startOver(app);
+    } else {
+      app = await new Promise<WebdriverIO.Browser>((ready, reject) => {
+        closed = open((session) => {
+          ready(session);
+          return new Promise((done) => {
+            release = done;
+          });
+        });
+        closed.catch(reject);
+      });
+    }
+    await check(app);
+  };
 }
