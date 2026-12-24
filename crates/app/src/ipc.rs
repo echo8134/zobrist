@@ -36,7 +36,8 @@ pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     BetterLine, CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember,
     DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition,
-    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, PreviewPosition,
+    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, PreviewPosition, Training,
+    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -774,6 +775,16 @@ pub enum Response {
     AnswerExercise {
         /// Holds the better lines only once the exercise is over.
         answer: ExerciseAnswer,
+    },
+    /// Where the training of a repertoire stands.
+    TrainRepertoire {
+        /// With the next question, if one is left.
+        training: Training,
+    },
+    /// What a move in a training is worth.
+    AnswerTraining {
+        /// Holds the moves of the repertoire only once the question is over.
+        answer: TrainingAnswer,
     },
     /// The print dialog of the system was asked to open.
     PrintPages,

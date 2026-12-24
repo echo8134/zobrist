@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@wdio/globals";
-import { clickAt, expectMove } from "./board";
+import { expectMove, playExercise } from "./board";
 import { fixture, root, table } from "./collection-games";
 import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
@@ -65,27 +65,6 @@ describe("the page Tactics", () => {
         const panel = () => main().$('section[aria-label="Exercise"]');
         const verdict = () => panel().$('[role="status"]');
         const pager = () => panel().$('nav[aria-label="Positions"]').$("span");
-        /** Plays a move on the board, which stands with this side at the bottom. */
-        const play = async (
-          bottom: "white" | "black",
-          ...squares: [string, string]
-        ) => {
-          const board = main().$("cg-board");
-          const side =
-            (await board.getSize("width")) / (bottom === "white" ? 8 : -8);
-          for (const square of squares)
-            await clickAt(
-              board,
-              {
-                x: Math.round(
-                  ("abcdefgh".indexOf(square.charAt(0)) - 3.5) * side,
-                ),
-                y: Math.round((4.5 - Number(square.charAt(1))) * side),
-              },
-              app,
-            );
-        };
-
         await app.$("nav").$("button=Tactics").click();
         await expect(
           main().$("p*=Choose a database with analysed games."),
@@ -99,20 +78,20 @@ describe("the page Tactics", () => {
         await expect(pager()).toHaveText("1 of 2");
         await expect(main().$("ul")).not.toExist();
 
-        await play("black", "g8", "f6");
+        await playExercise(app, "black", "g8", "f6");
         await expect(verdict()).toHaveText(
           "3... Nf6 is not marked as better here. Try another move.",
         );
         // The knight is back, or it could not make this move again.
-        await play("black", "c8", "g4");
+        await playExercise(app, "black", "c8", "g4");
         await expect(verdict()).toHaveText(
           "That is the move from the game. Try another one.",
         );
-        await play("black", "g8", "f6");
+        await playExercise(app, "black", "g8", "f6");
         await expect(verdict()).toHaveText(
           "3... Nf6 is not marked as better here. Try another move.",
         );
-        await play("black", "e5", "d4");
+        await playExercise(app, "black", "e5", "d4");
         await expect(verdict()).toHaveText("3... exd4 is right.");
         await expect(panel().$("li")).toHaveText(
           "+0.45 3... exd4 4. Nxd4 Nf6 5. Nc3",
