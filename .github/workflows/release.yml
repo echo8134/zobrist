@@ -16,8 +16,8 @@ on:
 
 permissions: {}
 
-# Each merge to main updates the release PR, so its earlier builds are out of date and only keep
-# machines from other pull requests. A run on main can publish a release and is never cancelled.
+# Each merge to main updates the release PR and makes its earlier builds useless. A run on main can
+# publish a release, so none is cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
