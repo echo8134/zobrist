@@ -173,15 +173,8 @@
 .downloads {
   width: min(var(--dialog-width), 90vw);
   padding: var(--collection-gap);
-  border: 1px solid var(--button-line-color);
-  border-radius: var(--entry-corner-radius);
-  background: var(--background-color);
-  color: inherit;
   font-size: var(--text-size);
   font-weight: normal;
-}
-.downloads::backdrop {
-  background: color-mix(in srgb, var(--text-color) 25%, transparent);
 }
 .downloads h2 {
   margin: 0;

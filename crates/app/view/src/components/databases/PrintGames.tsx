@@ -56,7 +56,6 @@ const {
   row,
   check,
   hint,
-  print,
 } = styles;
 
 const settingsKey = "zobrist.print";
@@ -570,7 +569,7 @@ export function PrintGames({
             </button>
             <button
               type="button"
-              className={`actionButton ${print}`}
+              className="actionButton mainButton"
               title="Open the print dialog (Ctrl+P)"
               disabled={!pages.length}
               onClick={() => void openPrintDialog()}
