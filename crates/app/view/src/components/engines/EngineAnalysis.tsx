@@ -1,6 +1,8 @@
 import { Cloud, Minus, Play, Plus, Settings, Square } from "lucide-react";
 import {
+  Fragment,
   type MouseEvent,
+  type PointerEvent,
   use,
   useCallback,
   useEffect,
@@ -16,6 +18,7 @@ import {
   CloseTile,
   FaceIdentity,
   PublishAnalysis,
+  ShowOnBoard,
   StartFaceTasks,
   sameBoardPlace,
 } from "../../component";
@@ -446,6 +449,24 @@ export function EngineAnalysis({
     </span>
   );
 
+  const showOnBoard = use(ShowOnBoard);
+  const shownRows = [...cloudLines, ...localLines];
+  const listed = shownRows.length > 0;
+  // The rows can go away under a pointer that rests on them.
+  useLayoutEffect(
+    () => () => showOnBoard?.(undefined),
+    [showOnBoard, origin, listed],
+  );
+  function showStep({ target }: PointerEvent<HTMLElement>) {
+    if (!(target instanceof Element)) return;
+    const row = target.closest("li");
+    const rows = [...(row?.parentElement?.children ?? [])];
+    const line = row ? shownRows[rows.indexOf(row)] : undefined;
+    const step = target.closest<HTMLElement>("[data-step]");
+    // Beside the moves of a line, its first move shows.
+    showOnBoard?.(line?.steps[Number(step?.dataset["step"] ?? 0)]);
+  }
+
   function variation(line: AnalysisLine, row: VariationSource) {
     const local = "generation" in row;
     const open = (event: MouseEvent<HTMLElement>) =>
@@ -462,7 +483,15 @@ export function EngineAnalysis({
           onContextMenu={open}
         >
           <strong>{line.evaluation}</strong>
-          <span>{line.notation}</span>
+          <span>
+            {line.steps.map(({ text }, index) => (
+              // A move belongs to its place in the line.
+              <Fragment key={`${index}/${text}`}>
+                {index > 0 && " "}
+                <span data-step={index}>{text}</span>
+              </Fragment>
+            ))}
+          </span>
           {!local && extra && storedDepth && (
             <small className={stored} title={`Lichess · ${storedDepth}`}>
               <Cloud aria-label="Lichess" /> {cloud.depth}
@@ -507,6 +536,8 @@ export function EngineAnalysis({
         className={panel}
         aria-label={service ? cloudEngines[service].name : "Engine analysis"}
         onContextMenu={openMenu}
+        onPointerMove={showStep}
+        onPointerLeave={() => showOnBoard?.(undefined)}
       >
         <header>
           <IconButton
@@ -576,7 +607,7 @@ export function EngineAnalysis({
           <p role="status">No stored evaluation for this position.</p>
         )}
         {cloud?.type === "Refused" && <p role="alert">{cloud.reason}</p>}
-        {(localLines.length > 0 || cloudLines.length > 0) && (
+        {listed && (
           <ol>
             {provider &&
               cloudLines.map((line) =>
