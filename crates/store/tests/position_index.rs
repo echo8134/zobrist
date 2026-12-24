@@ -981,6 +981,24 @@ fn many_callers_share_one_index() {
     });
 }
 
+/// No system grants a stack of 2^47 bytes, so in this process no thread can be started.
+#[cfg(unix)]
+#[test]
+fn answers_stay_the_same_when_no_more_threads_can_be_started() -> Result<()> {
+    let output = process::Command::new(env::current_exe()?)
+        .args([
+            "--exact",
+            "every_position_of_every_game_gets_the_answer_of_a_replay",
+            "searches_across_collections_agree_with_and_without_an_index",
+        ])
+        .env("RUST_MIN_STACK", (1_u64 << 47).to_string())
+        .output()?;
+    let report = String::from_utf8(output.stdout)?;
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("2 passed"), "{report}");
+    Ok(())
+}
+
 #[test]
 fn an_index_replaces_the_previous_one_only_when_it_is_complete() {
     let directory = Directory::new("publication").unwrap();
