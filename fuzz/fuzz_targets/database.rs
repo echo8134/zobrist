@@ -1,6 +1,6 @@
 //! Opens any bytes as a game database, reads it in every way that the product does, and writes
 //! what it holds to a new database. The mutator changes one part of one segment at a time and then
-//! repairs the table and checksums, because the reader refuses a file at the first wrong one.
+//! repairs the checksums, because the reader stops at the first wrong one.
 #![no_main]
 
 use std::cell::LazyCell;
@@ -11,15 +11,15 @@ use std::path::{Path, PathBuf};
 use std::slice;
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
-use shakmaty::{Chess, Outcome};
+use shakmaty::{Chess, Move as ChessMove, Outcome};
 use zobrist_core::game::{Game, GameBuilder, Move, Tag};
-use zobrist_fuzz::{
-    count_values, database_file, database_segments, random, scratch, within_memory, write,
-};
+use zobrist_fuzz::{Collection, random, scratch, within_memory, write};
 use zobrist_store::{
-    Database, DatabaseWriter, GameColumn, GameQuery, PendingWrite, PgnBatch, append_database_game,
-    position_index_path,
+    Database, DatabaseWriter, GameColumn, GameQuery, PgnBatch, append_database_game,
 };
+
+/// The store writes an index for this many games.
+const INDEXED: usize = 128;
 
 /// A start for a run without a corpus.
 const SOUND: &[u8] = include_bytes!("../../crates/store/tests/fixtures/clean.zobrist");
@@ -124,32 +124,89 @@ fn check_additions(path: &Path, bytes: &[u8], games: &[Game]) {
     assert_eq!(read_all(path), longer);
 }
 
+/// Adds a game to a collection that holds a game which cannot be read.
+fn check_damaged(path: &Path, games: &[Game]) {
+    if append_database_game(path, &pending()).is_err() {
+        return;
+    }
+    let mut database = Database::open(path).expect("a collection that took a game");
+    let kept = database.games().map(|stored| {
+        let kept = stored.map_while(Result::ok).take(games.len());
+        kept.collect::<Vec<_>>()
+    });
+    assert_eq!(kept.unwrap_or_default(), games);
+}
+
+/// Writes the games so often that they get an index, and compares its answers with those of the
+/// same file without it.
+fn check_index(directory: &Path, games: &[Game], targets: &[Chess], line: &[(Chess, ChessMove)]) {
+    let path = directory.join("copy.zobrist");
+    fs::remove_file(&path).ok();
+    let mut writer = DatabaseWriter::create(&path).expect("a new database");
+    let stored: Vec<_> = games
+        .iter()
+        .cycle()
+        .take(INDEXED.max(games.len()))
+        .collect();
+    for game in &stored {
+        writer
+            .push(game)
+            .expect("a game that was read can be written");
+    }
+    writer.finish().expect("the copy can be finished");
+    assert!(read_all(&path).iter().eq(stored));
+
+    let bytes = fs::read(&path).expect("the copy");
+    let mut collection = Collection::read(&bytes).expect("a sound copy");
+    assert_eq!(collection.indexes.len(), 1);
+    collection.indexes.clear();
+    let scanned = directory.join("scanned.zobrist");
+    write(&scanned, &collection.file());
+    let mut pair = [&path, &scanned].map(|path| Database::open(path).expect("a database"));
+    let [indexed, scanned] = &pair;
+    assert_eq!(
+        answers(slice::from_ref(indexed), targets),
+        answers(slice::from_ref(scanned), targets)
+    );
+    let twice = [scanned.clone(), scanned.clone()];
+    assert_eq!(answers(&pair, targets), answers(&twice, targets));
+    let [indexed, scanned] = pair
+        .each_mut()
+        .map(|database| database.reference_counts(line).expect("counts"));
+    assert_eq!(indexed, scanned);
+    let [indexed, scanned] = pair.each_mut().map(|database| {
+        let rows = database.query(&sorted(), None).expect("rows");
+        format!("{rows:?}")
+    });
+    assert_eq!(indexed, scanned);
+}
+
+fn sorted() -> GameQuery {
+    GameQuery {
+        player: Some("a".to_owned()),
+        sort: GameColumn::White,
+        descending: true,
+        ..GameQuery::default()
+    }
+}
+
 fn check(bytes: &[u8], directory: &Path) {
     let path = directory.join("games.zobrist");
-    let index = position_index_path(&path);
-    fs::remove_file(&index).ok();
     write(&path, bytes);
     let Ok(mut database) = Database::open(&path) else {
         return;
     };
     let first_page = Some(NonZeroUsize::MIN);
-    let sorted = GameQuery {
-        player: Some("a".to_owned()),
-        sort: GameColumn::White,
-        descending: true,
-        ..GameQuery::default()
-    };
     let listed = database.query(&GameQuery::default(), first_page).is_ok();
-    let sorted_rows = database.query(&sorted, None);
-    assert_eq!(sorted_rows.is_ok(), listed);
+    assert!(listed || database.query(&sorted(), None).is_err());
 
     let mut games = Vec::new();
     let whole = database
         .games()
         .is_ok_and(|mut stored| stored.all(|game| game.map(|game| games.push(game)).is_ok()));
     let targets = targets(&games);
-    let scanned = answers(slice::from_ref(&database), &targets);
-    let together = answers(&open_twice(&path), &targets);
+    answers(slice::from_ref(&database), &targets);
+    answers(&open_twice(&path), &targets);
     check_numbers(&mut database, &games, whole);
     let line: Vec<_> = games
         .iter()
@@ -163,54 +220,19 @@ fn check(bytes: &[u8], directory: &Path) {
     let counts = database.reference_counts(&line);
     assert!(counts.is_ok() || !whole);
     if !whole {
-        assert!(append_database_game(&path, &pending()).is_err());
-        assert!(fs::read(&path).expect("the collection") == bytes);
+        check_damaged(&path, &games);
         return;
     }
     assert!(listed);
-    check_additions(&path, bytes, &games);
-
-    database
-        .write_position_index(&index, &PendingWrite::default())
-        .expect("a whole collection can be indexed");
-    assert!(
-        database
-            .use_position_index(&index)
-            .expect("the index can be read")
-    );
-    assert_eq!(answers(slice::from_ref(&database), &targets), scanned);
-    write(&path, bytes);
-    let mut pair = open_twice(&path);
-    assert!(
-        pair[0]
-            .use_position_index(&index)
-            .expect("the index can be read")
-    );
-    assert_eq!(answers(&pair, &targets), together);
-    let indexed = pair[0].reference_counts(&line);
-    assert_eq!(
-        indexed.expect("counts of a whole collection"),
-        counts.expect("counts of a whole collection")
-    );
-    check_numbers(&mut database, &games, whole);
-    let again = database
-        .query(&sorted, None)
-        .expect("rows of a whole collection");
-    assert_eq!(
-        format!("{again:?}"),
-        format!("{:?}", sorted_rows.expect("listed"))
-    );
-
-    let copy = directory.join("copy.zobrist");
-    fs::remove_file(&copy).ok();
-    let mut writer = DatabaseWriter::create(&copy).expect("a new database");
-    for game in &games {
-        writer
-            .push(game)
-            .expect("a game that was read can be written");
+    let collection = Collection::read(bytes).expect("a database that was read");
+    if collection.values == collection.stored_values() {
+        check_additions(&path, bytes, &games);
+    } else {
+        assert!(append_database_game(&path, &pending()).is_err());
     }
-    writer.finish().expect("the copy can be finished");
-    assert_eq!(read_all(&copy), games);
+    if !games.is_empty() {
+        check_index(directory, &games, &targets, &line);
+    }
 }
 
 fuzz_target!(|bytes: &[u8]| {
@@ -224,33 +246,47 @@ fuzz_mutator!(|data: &mut [u8], size: usize, max_size: usize, seed: u32| {
     if random(&mut seed).is_multiple_of(32) {
         return fuzzer_mutate(data, size, max_size);
     }
-    let Some(mut segments) = database_segments(&data[..size]).or_else(|| database_segments(SOUND))
+    let Some(mut collection) = Collection::read(&data[..size]).or_else(|| Collection::read(SOUND))
     else {
         return size;
     };
-    if random(&mut seed).is_multiple_of(8) {
+    // The reader replays the games when an index does not fit, so none is better than a wrong one.
+    collection.indexes.clear();
+    let segments = &mut collection.segments;
+    if segments.is_empty() || random(&mut seed).is_multiple_of(8) {
         // The same games again, with the tag values that the file has already.
-        let mut again = segments[random(&mut seed) % segments.len()].clone();
-        again[4].clear();
+        let count = segments.len();
+        let mut again = segments
+            .get(random(&mut seed) % count.max(1))
+            .cloned()
+            .unwrap_or_default();
+        again.1[4].clear();
         segments.push(again);
     } else if segments.len() > 1 && random(&mut seed).is_multiple_of(8) {
         segments.pop();
     }
-    let used = database_file(&segments, 0).len();
+    let used = collection.file().len();
+    let segments = &mut collection.segments;
     let chosen = random(&mut seed) % segments.len();
-    let part = &mut segments[chosen][random(&mut seed) % 7];
+    let (games, parts) = &mut segments[chosen];
+    if random(&mut seed).is_multiple_of(16) {
+        *games = games
+            .wrapping_add(random(&mut seed) as u64 % 5)
+            .wrapping_sub(2);
+    }
+    let part = &mut parts[random(&mut seed) % 5];
     let length = part.len();
     let room = max_size.saturating_sub(used) + length;
     part.resize(room.max(1), 0);
     let length = fuzzer_mutate(part, length, room.max(1));
     part.truncate(length);
-    let mut values = count_values(&segments);
-    if random(&mut seed).is_multiple_of(16) {
-        values = values
+    if random(&mut seed).is_multiple_of(4) {
+        collection.values = collection
+            .values
             .wrapping_add(random(&mut seed) as u64 % 5)
             .wrapping_sub(2);
     }
-    let file = database_file(&segments, values);
+    let file = collection.file();
     if file.len() > max_size {
         return size;
     }

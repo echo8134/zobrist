@@ -251,6 +251,30 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
 }
 
 #[test]
+fn a_collection_that_takes_several_segments_can_be_upgraded() -> Result<()> {
+    let directory = Directory::new("segments")?;
+    let path = directory.0.join("games.zobrist");
+    // The comments fill the first segment, and the tag values that follow go into the next.
+    let mut games = games()?;
+    for number in 0..2 {
+        let tags = vec![Tag {
+            name: "White".to_owned(),
+            value: format!("Commentator {number}"),
+        }];
+        let mut long = GameBuilder::new(tags, Chess::new());
+        long.play_uci("e2e4".parse()?).unwrap();
+        long.comment("0123456789abcdef".repeat(2 << 20));
+        games.push(long.finish(Outcome::Unknown));
+    }
+    fs::write(&path, version_1(&games))?;
+    upgrade(&path)?;
+    let mut database = Database::open(&path)?;
+    let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+    assert!(read == games);
+    Ok(())
+}
+
+#[test]
 fn an_empty_collection_can_be_upgraded() -> Result<()> {
     let directory = Directory::new("empty")?;
     let path = directory.0.join("games.zobrist");

@@ -56,9 +56,16 @@ impl Texts {
 }
 
 impl Encoder {
-    /// Continues after the games of a collection. A large one has millions of tag values, so they
-    /// are not read, and the added games store theirs again.
+    /// Continues after the games of a collection. A large one has millions of tag values, so only
+    /// those behind its index are read, and the added games store theirs again.
     pub(super) fn after(earlier: &Database) -> io::Result<Self> {
+        let covered = earlier.index.as_ref().map(|index| index.covered);
+        let covered = covered.unwrap_or_default();
+        let later = read_dictionary(earlier.reader(VALUES, covered.values_length)?)?;
+        // The added games name their values by the numbers that follow this one.
+        if covered.values + later.len() as u64 != earlier.state.values {
+            return Err(damaged());
+        }
         let names = read_dictionary(earlier.reader(NAMES, 0)?)?;
         Ok(Self::new(names, earlier.state.values))
     }
@@ -325,7 +332,8 @@ impl Dictionary {
             }
             Values::Indexed { listed, added } => {
                 if let Some(later) = index.checked_sub(*listed) {
-                    return Ok(Cow::Borrowed(&added[later]));
+                    let value = added.get(later).ok_or_else(damaged)?;
+                    return Ok(Cow::Borrowed(value));
                 }
                 let near = database.index.as_ref().ok_or_else(damaged)?;
                 if let Ok(value) = near.value(database, index as u64) {
@@ -981,7 +989,11 @@ mod tests {
         let dictionary = super::Dictionary::loaded(&database).unwrap();
         let last = dictionary.values() - 1;
         assert!(dictionary.value(&database, last).is_ok());
-        let missing = dictionary.value(&database, last + 1).unwrap_err();
-        assert_eq!(missing.kind(), std::io::ErrorKind::InvalidData);
+        let added = super::Dictionary::of_added(&database, 0, 0).unwrap();
+        assert!(added.value(&database, last).is_ok());
+        for dictionary in [&*dictionary, &added] {
+            let missing = dictionary.value(&database, last + 1).unwrap_err();
+            assert_eq!(missing.kind(), std::io::ErrorKind::InvalidData);
+        }
     }
 }

@@ -239,7 +239,8 @@ impl Growth {
     /// Writes the waiting games, together with small segments before them, the index that they
     /// need and the new state. Returns the collection as it will be once the header names it.
     pub(super) fn finish(mut self, target: &Path, task: &PendingWrite) -> io::Result<Database> {
-        if self.games > 0 {
+        // The last parts of an upgraded collection can follow all its games.
+        if self.waiting() > 0 {
             let mut length = self.waiting();
             let mut kept = self.state.segments.len();
             // Sizes that at least double keep the number of segments small, and write each game

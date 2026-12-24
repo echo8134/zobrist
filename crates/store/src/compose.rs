@@ -585,6 +585,39 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_number_of_tag_values_refuses_an_append() -> io::Result<()> {
+        let root = StagingDirectory::beside(&env::temp_dir().join("values.zobrist"))?;
+        let path = root.0.join("games.zobrist");
+        let game = |name: &str| {
+            let tag = zobrist_core::game::Tag {
+                name: "White".to_owned(),
+                value: name.to_owned(),
+            };
+            GameBuilder::new(vec![tag], Chess::new()).finish(Outcome::Unknown)
+        };
+        let mut writer = DatabaseWriter::create(&path)?;
+        writer.push(&game("Alpha"))?;
+        writer.finish()?;
+        let sound = fs::read(&path)?;
+        for values in [0, 2] {
+            fs::write(&path, &sound)?;
+            let file = File::options().read(true).write(true).open(&path)?;
+            let mut database = Database::from_file(file).unwrap();
+            Arc::make_mut(&mut database.state).values = values;
+            let state = database.state.bytes();
+            database.place.checksum = crc32fast::hash(&state);
+            database.source.write(&state, database.place.offset)?;
+            database.publish()?;
+            drop(database);
+
+            let changed = fs::read(&path)?;
+            assert!(append_database_game(&path, &game("Beta")).is_err());
+            assert_eq!(fs::read(&path)?, changed);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn final_check_rejects_a_replacement_with_matching_size_and_times() -> io::Result<()> {
         let root = StagingDirectory::beside(&env::temp_dir().join("append.zobrist"))?;
         let path = root.0.join("games.zobrist");

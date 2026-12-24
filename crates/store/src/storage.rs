@@ -331,9 +331,11 @@ impl State {
                 .lengths
                 .iter()
                 .try_fold(0, |sum: u64, length| sum.checked_add(*length));
-            // Checked first, so that the sums and products of the lengths fit.
+            // Checked first, so that the sums and products of the lengths fit. A game takes at
+            // least three bytes.
             if !lies_before(segment.offset, length)
                 || !lies_before(segment.offset, Some(segment.stored()))
+                || segment.games > segment.lengths[GAMES] / 3
             {
                 return Err(OpenError::Damaged);
             }
@@ -356,12 +358,8 @@ impl State {
             }
             state.indexes.push((offset, length));
         }
-        // A game takes at least three bytes and a string one, for its length.
-        let lengths = state.lengths();
-        if state.games() != save.games
-            || state.games() > lengths[GAMES] / 3
-            || values > lengths[VALUES]
-        {
+        // A string takes at least one byte, for its length.
+        if state.games() != save.games || values > state.lengths()[VALUES] {
             return Err(OpenError::Damaged);
         }
         Ok(state)
@@ -501,5 +499,50 @@ impl Read for PartReader<'_> {
         buffer[..count].copy_from_slice(&available[..count]);
         self.consume(count);
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File};
+    use std::sync::Arc;
+    use std::{env, io};
+
+    use super::*;
+    use crate::{DatabaseWriter, StagingDirectory};
+
+    #[test]
+    fn segments_that_claim_too_many_games_are_damage() -> io::Result<()> {
+        let root = StagingDirectory::beside(&env::temp_dir().join("claims.zobrist"))?;
+        let path = root.0.join("games.zobrist");
+        DatabaseWriter::create(&path)?.finish()?;
+        let file = File::options().read(true).write(true).open(&path)?;
+        let source = Source::new(file);
+        let end = fs::metadata(&path)?.len();
+        for (games, sound) in [([0, 0], true), ([0, 1], false), ([u64::MAX, 2], false)] {
+            let mut state = State::default();
+            for games in games {
+                let segment = Segment {
+                    offset: HEADER,
+                    games,
+                    ..Segment::default()
+                };
+                state.segments.push(StoredSegment {
+                    segment,
+                    before: [0; PARTS],
+                    games_before: 0,
+                    checksums: Arc::default(),
+                });
+            }
+            let bytes = state.bytes();
+            source.write(&bytes, end)?;
+            let place = Place {
+                offset: end,
+                length: u32::try_from(bytes.len()).unwrap(),
+                checksum: crc32fast::hash(&bytes),
+            };
+            assert_eq!(State::read(&source, place).is_ok(), sound);
+        }
+        Ok(())
     }
 }
