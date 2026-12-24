@@ -543,7 +543,11 @@ impl Database {
             if probe_moves && !crate::codec::possible_match(self, number, target, &mut line)? {
                 continue;
             }
-            near = near.filter(|(next, _)| number - next < POSITION_STRIDE);
+            near = near.filter(|(next, _)| {
+                number
+                    .checked_sub(*next)
+                    .is_some_and(|gap| gap < POSITION_STRIDE)
+            });
             if near.is_none() {
                 near = self.decoder_before(number)?;
             }
