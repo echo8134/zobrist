@@ -139,6 +139,11 @@ export function useBoardMenus(
           disabled: inMode,
           run: () => change({ type: "setGameData", game, gameData: "open" }),
         },
+        {
+          name: "Analyse this game…",
+          disabled: inMode || !tiles.showEvaluation || !picture.notation.length,
+          run: () => tiles.showEvaluation?.(),
+        },
       ],
     },
     {

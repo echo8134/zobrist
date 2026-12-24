@@ -152,7 +152,7 @@ test("a move cannot target itself, a closed tile, or an edge that needs more roo
   expect(destinations(close(startTiling, "Notation"), "Board")).toEqual([]);
 });
 
-test("the pointer chooses the nearest edge, leaving the middle, gaps and invalid edges free", () => {
+test("the pointer chooses the nearest edge that the tile can move to, from every place on another tile", () => {
   const initial = add(startTiling, "Database", "Engine");
   const moves = destinations(initial, "Engine");
   const hit = (x: number, y: number) => tileMoveAt(moves, drawn(initial), x, y);
@@ -160,9 +160,15 @@ test("the pointer chooses the nearest edge, leaving the middle, gaps and invalid
   expect(hit(770, 713)?.side).toBe("below");
   expect(hit(498, 520)?.side).toBe("left");
   expect(hit(1065, 520)?.side).toBe("right");
-  expect(hit(770, 530)).toBeUndefined();
-  expect(hit(770, 395)).toBeUndefined();
+  // The middle of a tile.
+  expect(hit(770, 530)).toMatchObject({ target: "Database", side: "above" });
+  // The gap between two tiles belongs to the nearer one, and the edge of the page to its tile.
+  expect(hit(770, 393)).toMatchObject({ target: "Notation", side: "below" });
+  expect(hit(770, 396)).toMatchObject({ target: "Database", side: "above" });
+  expect(hit(1071, 520)).toMatchObject({ target: "Database", side: "right" });
+  // The tile itself takes no drop, so it stays.
   expect(hit(10, 620)).toBeUndefined();
+  // The left edge needs more room than this page has.
   expect(
     tileMoveAt(
       destinations(initial, "Engine", narrow),
@@ -170,7 +176,40 @@ test("the pointer chooses the nearest edge, leaving the middle, gaps and invalid
       552,
       520,
     ),
-  ).toBeUndefined();
+  ).toMatchObject({ target: "Database", side: "above" });
+});
+
+test("an engine dropped on the lower part of the engine above it moves beside it", () => {
+  // The lower edge of the first engine is where the second one stands already.
+  const engines = readTiling({
+    ...add(startTiling, "Engine", "Engine"),
+    layout: "Custom",
+    tree: column([
+      [
+        0.6,
+        row([
+          [0.5, "Board"],
+          [0.5, "Notation"],
+        ]),
+      ],
+      [0.2, "Engine"],
+      [0.2, "Engine 2"],
+    ]),
+  });
+  if (!engines) throw new Error("Missing layout");
+  const { Engine: upper } = drawn(engines).rectangles;
+  if (!upper) throw new Error("Missing engine");
+  const moves = destinations(engines, "Engine 2");
+  const hit = (across: number, down: number) =>
+    tileMoveAt(
+      moves,
+      drawn(engines),
+      upper.x + across * upper.width,
+      upper.y + down * upper.height,
+    );
+  expect(hit(0.75, 0.9)).toMatchObject({ target: "Engine", side: "right" });
+  expect(hit(0.25, 0.9)).toMatchObject({ target: "Engine", side: "left" });
+  expect(hit(0.5, 0.2)).toMatchObject({ target: "Engine", side: "above" });
 });
 
 test("moving the comparison preserves its identity for Compare and reopening", () => {
@@ -364,6 +403,11 @@ test("the kinds are the board and one kind from the entry of each component with
       limit: Number.POSITIVE_INFINITY,
       zone: "Board",
       minimum: { width: 270, height: 124 },
+    },
+    "Evaluation graph": {
+      limit: 1,
+      zone: "Board",
+      minimum: { width: 270, height: 136 },
     },
     Comments: {
       limit: 1,

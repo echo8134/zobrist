@@ -6,6 +6,7 @@ import {
   chooseBoardTool,
   clickSquare,
   expectBoard,
+  expectMove,
   fromMiddleOfBoard,
   play,
   reload,
@@ -53,6 +54,7 @@ const minimums: Record<string, { width: number; height: number }> = {
   Board: { width: 230, height: 270 },
   Notation: { width: 230, height: 170 },
   Engine: { width: 270, height: 124 },
+  "Evaluation graph": { width: 270, height: 136 },
   Comments: { width: 230, height: 120 },
   Database: { width: 270, height: 150 },
   "Endgame tablebase": { width: 210, height: 110 },
@@ -305,7 +307,11 @@ describe("the Compare layout", () => {
     };
     await expectTiles(resized);
     await expect(gap).toHaveAttribute("aria-valuenow", "452");
+    // The new board starts with the same tiles, so only its tab tells when it is there.
+    const boards = browser.$$("header [data-board-tab]");
+    const before = await boards.length;
     await browser.$("header").$("aria/New board").click();
+    await expect(boards).toBeElementsArrayOfSize(before + 1);
     await expectTiles(resized);
     await choose("Layout", "Compare below board");
     await expectTiles(original);
@@ -427,8 +433,12 @@ describe("a board tab as tiles", () => {
 
     await expectFilledBy(10);
     await title("View").click();
-    expect(await additions()).toEqual(["Comments", "Add database"]);
-    await expect(menu().$$("button:disabled")).toBeElementsArrayOfSize(2);
+    expect(await additions()).toEqual([
+      "Evaluation graph",
+      "Comments",
+      "Add database",
+    ]);
+    await expect(menu().$$("button:disabled")).toBeElementsArrayOfSize(3);
     await expect(menu().$("aria/Comments")).toBeDisabled();
     await expect(menu().$("aria/Add database")).toBeDisabled();
     await title("View").click();
@@ -642,6 +652,7 @@ describe("a board tab as tiles", () => {
       "Board",
       "Notation",
       "Engine",
+      "Evaluation graph",
       "Comments",
       "Endgame tablebase",
       "Add database",
@@ -718,13 +729,18 @@ const marked = (mark: "last-move" | "selected" | "move-dest") =>
  * click is tried until the board shows where the piece may go.
  */
 async function select(square: string, targets: string[]) {
+  const chosen = async () =>
+    isDeepStrictEqual(await marked("move-dest"), targets);
   await browser.waitUntil(
     async () => {
-      if ((await marked("selected")).length === 0) await clickSquare(square);
-      return isDeepStrictEqual(await marked("move-dest"), targets);
+      if (await chosen()) return true;
+      await clickSquare(square);
+      // A second click gives the square back, so the marks of this one get time to show.
+      return browser
+        .waitUntil(chosen, { timeout: 1000, interval: 20 })
+        .catch(() => false);
     },
     {
-      interval: 100,
       timeoutMsg: `The board does not show ${targets.join()} for ${square}`,
     },
   );
@@ -873,6 +889,7 @@ describe("the board in its tile", () => {
     expect(await listed()).toEqual(viewEntries);
     expect(await additions()).toEqual([
       "Engine",
+      "Evaluation graph",
       "Comments",
       "Endgame tablebase",
       "Add database",
@@ -882,6 +899,7 @@ describe("the board in its tile", () => {
     await title("View").click();
     expect(await additions()).toEqual([
       "Engine",
+      "Evaluation graph",
       "Endgame tablebase",
       "Add database",
     ]);
@@ -1148,6 +1166,8 @@ describe("the board in its tile", () => {
     await expect(browser.$("dialog:modal")).not.toExist();
     await select("a5", ["a4"]);
     await clickSquare("a4");
+    // The tests after this one step back from this move.
+    await expectMove(browser, "a4");
 
     await expect(browser.$('main [role="alert"]')).not.toExist();
     await expectTiles(withEngine);
@@ -1225,6 +1245,7 @@ describe("the board in its tile", () => {
     await title("View").click();
     expect(await additions()).toEqual([
       "Board",
+      "Evaluation graph",
       "Comments",
       "Endgame tablebase",
       "Add database",

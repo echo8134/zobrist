@@ -12,6 +12,8 @@ import {
   noAnnotations,
 } from "./FilterAnnotations";
 import styles from "./FilterGames.module.css";
+import { activeMaterial, MaterialFields, noMaterial } from "./FilterMaterial";
+import { activePosition, noPosition, PositionFields } from "./FilterPosition";
 import { useGamePage } from "./gamePage";
 
 const { button, confirmation, confirmationActions, confirmButton } = collection;
@@ -21,7 +23,7 @@ const { choices, naming, actions, spread, tabs, pages } = styles;
 
 export const noFilters: Pick<
   DatabaseGameQuery,
-  "player" | "event" | "extra" | "annotations"
+  "player" | "event" | "extra" | "annotations" | "material" | "position"
 > = {
   player: null,
   event: null,
@@ -41,9 +43,11 @@ export const noFilters: Pick<
     results: [],
   },
   annotations: noAnnotations,
+  material: noMaterial,
+  position: noPosition,
 };
 
-const pageNames = ["Game", "Annotations"] as const;
+const pageNames = ["Game", "Annotations", "Material", "Position"] as const;
 type PageName = (typeof pageNames)[number];
 
 const ratedPlayers: Record<RatedPlayers, string> = {
@@ -95,7 +99,7 @@ function chosenNames(query: DatabaseGameQuery): ActiveFilter[] {
 
 /** The filters in effect, each with the query that lacks only this one. */
 export function activeFilters(query: DatabaseGameQuery) {
-  const { player, event, extra, annotations } = query;
+  const { player, event, extra, annotations, material, position } = query;
   const found = chosenNames(query);
   const add = (
     text: string,
@@ -132,6 +136,10 @@ export function activeFilters(query: DatabaseGameQuery) {
   }
   for (const [text, without] of activeAnnotations(annotations))
     add(text, { annotations: without }, "Annotations");
+  const pieces = activeMaterial(material);
+  if (pieces) add(pieces, { material: noMaterial }, "Material");
+  const placed = activePosition(position);
+  if (placed) add(placed, { position: noPosition }, "Position");
   return found;
 }
 
@@ -477,6 +485,22 @@ export function FilterGames({
                 ...draft,
                 annotations: { ...draft.annotations, ...next },
               })
+            }
+          />
+        </div>
+        <div {...page("Material")}>
+          <MaterialFields
+            material={draft.material}
+            change={(next) =>
+              setDraft({ ...draft, material: { ...draft.material, ...next } })
+            }
+          />
+        </div>
+        <div {...page("Position")}>
+          <PositionFields
+            position={draft.position}
+            change={(next) =>
+              setDraft({ ...draft, position: { ...draft.position, ...next } })
             }
           />
         </div>

@@ -26,7 +26,8 @@ mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{
-    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, VariationAnswer,
+    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, GameReview,
+    ReviewAction, VariationAnswer,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -35,8 +36,8 @@ pub use broadcasts::{
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     BetterLine, CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember,
-    DatabaseRequest, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition, ExerciseQuery,
-    ExerciseQuestion, GameAnalysis, GamesToAnalyse, PreviewPosition,
+    DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition,
+    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, PreviewPosition,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -77,7 +78,7 @@ use shakmaty::{
 };
 use tauri::async_runtime::{Mutex, RwLock, spawn_blocking};
 use ts_rs::TS;
-use zobrist_core::comment::MoveReadings;
+use zobrist_core::comment::{Evaluation, MoveReadings};
 use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, MainLine, Move};
 use zobrist_core::pgn::{self, Entry};
@@ -825,6 +826,11 @@ pub enum Response {
         /// Whether anything changed in the game.
         answer: VariationAnswer,
     },
+    /// The analysis of an open game.
+    ReviewGame {
+        /// Its progress or its result.
+        review: GameReview,
+    },
     /// The state of one search at one position.
     Analysis {
         /// Tagged with the game, revision and search generation.
@@ -1552,6 +1558,10 @@ struct NotationMove {
     has_next_move: bool,
     move_symbol: Option<MoveSymbol>,
     position_symbol: Option<PositionSymbol>,
+    /// Absent unless the game records one for the position after the move.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    evaluation: Option<MoveEvaluation>,
     number: u32,
     side: Side,
     text: String,
@@ -1559,6 +1569,40 @@ struct NotationMove {
     comments_after: Vec<String>,
     symbols: Vec<String>,
     variations: Vec<Vec<Self>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+struct MoveEvaluation {
+    /// For White, in pawns or as the moves to mate.
+    text: String,
+    /// White's winning chances in thousandths, from -1000 to 1000.
+    chances: i16,
+}
+
+impl MoveEvaluation {
+    fn new(text: String, evaluation: Evaluation) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "The chances lie between -1 and 1."
+        )]
+        let chances = (evaluation.winning_chances() * 1000.0).round() as i16;
+        Self { text, chances }
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        Some(Self::new(text.to_owned(), Evaluation::from_reading(text)?))
+    }
+
+    /// A game cannot record the value of a checkmate. The last move of an evaluated game shows it.
+    fn of_checkmate(position: &Chess) -> Option<Self> {
+        let winner = !position.turn();
+        position.is_checkmate().then(|| {
+            Self::new(
+                "Checkmate".to_owned(),
+                Evaluation::Mate(winner.fold_wb(1, -1)),
+            )
+        })
+    }
 }
 
 fn comment_texts(comments: &[String], readings: &mut MoveReadings) -> Vec<String> {
@@ -1577,14 +1621,16 @@ impl NotationMove {
     ) -> Vec<Self> {
         let mut steps = steps.peekable();
         let mut moves = Vec::new();
+        let mut evaluated = false;
         while let Some(step) = steps.next() {
-            moves.push(Self::from_step(
-                &step,
-                in_variation,
-                steps.peek().is_some(),
-                current_place,
-                current,
-            ));
+            let has_next_move = steps.peek().is_some();
+            let mut next =
+                Self::from_step(&step, in_variation, has_next_move, current_place, current);
+            if evaluated && !has_next_move && next.evaluation.is_none() {
+                next.evaluation = MoveEvaluation::of_checkmate(&step.step().position_after());
+            }
+            evaluated = next.evaluation.is_some();
+            moves.push(next);
         }
         moves
     }
@@ -1636,6 +1682,10 @@ impl NotationMove {
             .0
             .split_last()
             .is_some_and(|(_, previous)| place.0 == previous);
+        let evaluation = readings
+            .evaluation
+            .as_deref()
+            .and_then(MoveEvaluation::read);
         if is_current {
             current.move_symbol = move_symbol;
             current.position_symbol = position_symbol;
@@ -1652,6 +1702,7 @@ impl NotationMove {
             has_next_move,
             move_symbol,
             position_symbol,
+            evaluation,
             number: before.fullmoves().get(),
             side: before.turn().into(),
             text: placed.step().notation().to_string(),
@@ -2099,6 +2150,29 @@ mod tests {
             assert_eq!(picture["clock"], clock);
             assert_eq!(picture["comment"], comment);
             assert_eq!(picture["notation"][0]["commentsAfter"], json!(["Centre."]));
+            assert_eq!(
+                picture["notation"][0]["evaluation"],
+                json!({"text":"+0.34","chances":63})
+            );
+            assert_eq!(picture["notation"][1]["evaluation"], json!(null));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_checkmate_shows_its_value_only_in_an_evaluated_game() -> io::Result<()> {
+        for (moves, evaluation) in [
+            (
+                "1. f3 e5 2. g4 {[%eval #-1]} Qh4#",
+                json!({"text":"Checkmate","chances":-951}),
+            ),
+            ("1. f3 e5 2. g4 Qh4#", json!(null)),
+            ("1. f3 e5 2. g4 {[%eval #-1]} d5", json!(null)),
+        ] {
+            let editor = import(format!("{moves} *").as_bytes())?;
+            let picture =
+                serde_json::to_value(GamePicture::from_editor(&editor, &GameSource::New, 0))?;
+            assert_eq!(picture["notation"][3]["evaluation"], evaluation, "{moves}");
         }
         Ok(())
     }

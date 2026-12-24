@@ -77,13 +77,16 @@
 mod annotations;
 mod codec;
 mod compose;
+mod game_set;
 mod import;
 mod index_file;
+mod material;
 mod names;
 mod novelty;
 mod pending_write;
 mod pgn_file;
 mod pgn_history;
+mod placement;
 mod positions;
 mod query;
 mod reference;
@@ -93,11 +96,13 @@ mod storage;
 mod upgrade;
 mod writer;
 
-pub use annotations::{AnnotationKind, AnnotationQuery, GameSet};
+pub use annotations::{AnnotationKind, AnnotationQuery};
+pub use game_set::GameSet;
 pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
     import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
 };
+pub use material::{BishopSquares, MaterialQuery, SideMaterial};
 pub use names::{NameColumn, NameKind, NameList, NameQuery, NameRow};
 pub use novelty::Novelty;
 pub use pending_write::PendingWrite;
@@ -105,6 +110,7 @@ pub use pgn_file::{
     PgnBatch, PgnGameRow, PgnWriteConflict, add_pgn_game, add_pgn_games, list_pgn_games,
     read_pgn_game, replace_pgn_game,
 };
+pub use placement::PlacementQuery;
 
 pub use pgn_history::{
     PgnHistory, PgnState, PgnStateDetails, delete_pgn_game, pgn_states, prepare_pgn_restore,
@@ -210,7 +216,9 @@ struct Indexes {
     on_demand: OnceLock<codec::Dictionary>,
     shared_games: Mutex<Option<Arc<shared_games::SharedGames>>>,
     repertoire: Mutex<positions::Repertoire>,
-    annotated: Mutex<Option<annotations::Answer>>,
+    annotated: Mutex<Option<game_set::Answer<AnnotationQuery>>>,
+    with_material: Mutex<Option<game_set::Answer<MaterialQuery>>>,
+    with_placement: Mutex<Option<game_set::Answer<PlacementQuery>>>,
 }
 
 /// An open database. Opening it reads its directories, and every block of games is verified when

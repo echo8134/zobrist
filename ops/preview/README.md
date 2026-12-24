@@ -28,9 +28,12 @@ database service or external storage subscription.
 
 ## Rehearse locally
 
-From the repository root, use the pinned Rust, Node and pnpm versions and
+From the repository root, use the pinned Rust, Node and pnpm versions,
+`wasm-bindgen` in the version that `.github/workflows/ci.yml` pins and
 Python 3.12+ with its standard library. The following commands assume Bash.
-The web build always goes to `target/web`.
+The web build always goes to `target/web`. It compiles the part that talks to
+the engine to WebAssembly. A proxy that adds a Content-Security-Policy has to
+allow `'wasm-unsafe-eval'` in `script-src`, or the engine cannot start.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target/preview-build"

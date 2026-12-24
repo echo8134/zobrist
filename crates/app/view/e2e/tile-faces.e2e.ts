@@ -498,6 +498,37 @@ describe("the faces in their tiles", function () {
     await expect(app.$(grip)).not.toExist();
     await app.keys("Escape");
     await expectTiles(beside, app);
+
+    // The lower right of the database is nearest to the edge where the engine stands already.
+    const landing = '[data-moving="Engine"] [aria-hidden] > div:has(> span)';
+    const under = { ...reference, y: 639, height: 155 };
+    const held = await rectangleOf(grip, app);
+    try {
+      nativePointer(
+        ...to(held.x + 10, held.y + 10),
+        "press",
+        "1",
+        ...to(1100, 700),
+      );
+      await expect(app.$(landing)).toBeDisplayed();
+      expect(await rectangleOf(landing, app)).toEqual(beside.Engine);
+      nativePointer(...to(880, 660));
+      await app.waitUntil(async () =>
+        isDeepStrictEqual(await rectangleOf(landing, app), under),
+      );
+      await expectTiles(beside, app);
+    } finally {
+      nativePointer("release", "1");
+    }
+    await expectTiles(
+      {
+        Board: board,
+        Notation: upper,
+        Database: { ...reference, height: 155 },
+        Engine: under,
+      },
+      app,
+    );
     await expectWritten(["e4", "[e5]"]);
     await choose("Layout", "Arrange automatically", app);
     await expectTiles(initial, app);

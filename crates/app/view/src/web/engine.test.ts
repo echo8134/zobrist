@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { type EngineState, runEngine } from "./engine";
+
+const rust = vi.hoisted(() => ({
+  load: vi.fn(async () => {}),
+  made: [] as {
+    asked: unknown[];
+    heard: string[];
+    commands: string[];
+    freed: boolean;
+    known: boolean;
+    refusal: string | undefined;
+  }[],
+}));
+// The real module is compiled from crates/browser, whose own tests cover the exchange.
+vi.mock("./rust/zobrist_browser", () => ({
+  default: rust.load,
+  BrowserEngine: class {
+    asked: unknown[] = [];
+    heard: string[] = [];
+    commands = ["uci"];
+    freed = false;
+    known = false;
+    refusal: string | undefined;
+    constructor(pgn: string, place: Uint32Array, lines: number) {
+      this.asked.push([pgn, [...place], lines]);
+      rust.made.push(this);
+    }
+    follow(pgn: string, place: Uint32Array, lines: number) {
+      this.asked.push([pgn, [...place], lines]);
+      this.commands.push("stop");
+    }
+    receive(line: string) {
+      if (this.refusal) throw this.refusal;
+      this.heard.push(line);
+    }
+    takeCommands() {
+      return this.commands.splice(0);
+    }
+    identified() {
+      return this.known;
+    }
+    picture() {
+      return { depth: this.heard.length };
+    }
+    free() {
+      this.freed = true;
+    }
+  },
+}));
+
+const workers: FakeWorker[] = [];
+class FakeWorker {
+  sent: string[] = [];
+  ended = false;
+  onerror?: () => void;
+  onmessage?: (event: { data: unknown }) => void;
+  constructor(readonly file: string) {
+    workers.push(this);
+  }
+  postMessage(command: string) {
+    this.sent.push(command);
+  }
+  terminate() {
+    this.ended = true;
+  }
+}
+
+const start = { pgn: "1. e4 e5 *", place: [0] };
+const failed = {
+  type: "Failed",
+  message: "The engine could not start. Reload the page and try again.",
+};
+const download = vi.fn(async () => new Response("engine"));
+let shown: EngineState[];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("Worker", FakeWorker);
+  vi.stubGlobal("fetch", download);
+  workers.length = 0;
+  rust.made.length = 0;
+  shown = [];
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function run() {
+  const engine = runEngine(start, 2, (state) => shown.push(state));
+  await vi.waitFor(() => {
+    if (!workers[0]?.sent.length) throw new Error("not started");
+  });
+  const [worker] = workers;
+  const [made] = rust.made;
+  if (!worker || !made) throw new Error("not started");
+  return { engine, worker, made };
+}
+
+test("Stockfish hears what Rust says and Rust hears every line of it", async () => {
+  const { worker, made } = await run();
+  expect(worker.file).toBe("/assets/stockfish-19-lite-single.js");
+  expect(worker.sent).toEqual(["uci"]);
+  expect(made.asked).toEqual([["1. e4 e5 *", [0], 2]]);
+  expect(shown).toEqual([{ type: "Searching" }]);
+
+  made.commands.push("isready");
+  worker.onmessage?.({ data: "id name Stockfish" });
+  worker.onmessage?.({ data: "uciok" });
+  expect(made.heard).toEqual(["id name Stockfish", "uciok"]);
+  expect(worker.sent).toEqual(["uci", "isready"]);
+});
+
+test("many lines of the engine are drawn as one picture", async () => {
+  const { worker } = await run();
+  for (const data of ["info depth 1", "info depth 2", "info depth 3"])
+    worker.onmessage?.({ data });
+  expect(shown).toHaveLength(1);
+  vi.advanceTimersByTime(250);
+  expect(shown.slice(1)).toEqual([
+    { type: "Searching", picture: { depth: 3 } },
+  ]);
+});
+
+test("the search follows a move at once", async () => {
+  const { engine, worker, made } = await run();
+  engine.follow({ pgn: "1. e4 e5 *", place: [0, 0] }, 3);
+  expect(made.asked.at(-1)).toEqual(["1. e4 e5 *", [0, 0], 3]);
+  expect(worker.sent).toEqual(["uci", "stop"]);
+  expect(shown).toHaveLength(2);
+});
+
+test("a move played while the engine loads is the one it starts with", async () => {
+  const engine = runEngine(start, 2, (state) => shown.push(state));
+  engine.follow({ pgn: "1. d4 *", place: [] }, 1);
+  await vi.waitFor(() => expect(rust.made).toHaveLength(1));
+  expect(rust.made[0]?.asked).toEqual([["1. d4 *", [], 1]]);
+});
+
+test("Stop ends the worker, and nothing is drawn after it", async () => {
+  const { engine, worker, made } = await run();
+  worker.onmessage?.({ data: "info depth 1" });
+  engine.stop();
+  expect(worker.ended).toBe(true);
+  expect(made.freed).toBe(true);
+  worker.onmessage?.({ data: "info depth 2" });
+  vi.advanceTimersByTime(60_000);
+  expect(shown).toEqual([{ type: "Searching" }]);
+});
+
+test("Stop during the download never starts a worker", async () => {
+  runEngine(start, 2, (state) => shown.push(state)).stop();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(workers).toEqual([]);
+  expect(shown).toEqual([{ type: "Searching" }]);
+});
+
+test("a missing engine file is told at once", async () => {
+  download.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  runEngine(start, 2, (state) => shown.push(state));
+  await vi.waitFor(() =>
+    expect(shown).toEqual([{ type: "Searching" }, failed]),
+  );
+  expect(workers).toEqual([]);
+});
+
+test("an engine that stays silent for a minute has failed", async () => {
+  const { worker } = await run();
+  vi.advanceTimersByTime(60_000);
+  expect(shown.at(-1)).toEqual(failed);
+  expect(worker.ended).toBe(true);
+});
+
+test("an engine that introduced itself may think for longer than a minute", async () => {
+  const { worker, made } = await run();
+  made.known = true;
+  vi.advanceTimersByTime(60_000);
+  expect(worker.ended).toBe(false);
+  expect(shown).toEqual([{ type: "Searching" }]);
+});
+
+test("a refusal of Rust ends the engine and reaches the player", async () => {
+  const { worker, made } = await run();
+  made.refusal = "This engine does not support Chess960 castling.";
+  worker.onmessage?.({ data: "uciok" });
+  expect(shown.at(-1)).toEqual({
+    type: "Failed",
+    message: "This engine does not support Chess960 castling.",
+  });
+  expect(worker.ended).toBe(true);
+});

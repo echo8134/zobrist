@@ -33,6 +33,7 @@ import type { ExplorerAnswer } from "./ExplorerAnswer";
 import type { FileCollection } from "./FileCollection";
 import type { GameAnalysis } from "./GameAnalysis";
 import type { GamePicture } from "./GamePicture";
+import type { GameReview } from "./GameReview";
 import type { GameRow } from "./GameRow";
 import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
@@ -204,7 +205,11 @@ answer: VariationAnswer, } | { "type": "AddEngineVariation",
 /**
  * Whether anything changed in the game.
  */
-answer: VariationAnswer, } | { "type": "Analysis", 
+answer: VariationAnswer, } | { "type": "ReviewGame", 
+/**
+ * Its progress or its result.
+ */
+review: GameReview, } | { "type": "Analysis", 
 /**
  * Tagged with the game, revision and search generation.
  */

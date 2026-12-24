@@ -329,6 +329,9 @@ export function useTiles(
   const minimum = maximized ? kinds[maximized.kind].minimum : drawn.needs;
   const outerGaps = maximized ? 2 * (page?.gap ?? 0) : 0;
   const count = tiling.tiles.length;
+  // Without a move under the pointer the tile stays, so its own place is where it lands.
+  const landing =
+    moving && (moving.active?.preview ?? drawn.rectangles[moving.tile.name]);
   const movable = !maximized && count > 1;
   const menuTile = tileMenu?.tile;
   const placements = useMemo(() => {
@@ -426,8 +429,19 @@ export function useTiles(
     ...leaving.map((ghost) => ({ ...ghost, leaves: true })),
   ];
 
+  const evaluation = tiling.tiles.find(
+    ({ kind }) => kind === "Evaluation graph",
+  );
+
   return {
     comparing,
+    showEvaluation: evaluation
+      ? () => {
+          if (maximized && maximized !== evaluation) focusTile(null);
+        }
+      : mayAdd(tiling, "Evaluation graph")
+        ? () => void add("Evaluation graph")
+        : undefined,
     restore: maximized ? () => focusTile(null) : undefined,
     analysis: {
       targets: tiling.tiles
@@ -689,8 +703,8 @@ export function useTiles(
             )}
           {moving && (
             <div className={targets} aria-hidden="true">
-              {moving.active && (
-                <div className={preview} style={box(moving.active.preview)}>
+              {landing && (
+                <div className={preview} style={box(landing)}>
                   <span>{moving.tile.name}</span>
                 </div>
               )}

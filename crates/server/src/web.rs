@@ -4,8 +4,8 @@ use std::path::Path;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::http::header;
-use axum::response::Html;
+use axum::http::{HeaderValue, header};
+use axum::response::{Html, IntoResponse as _};
 use axum::routing::get;
 
 pub(super) fn routes(directory: &Path) -> io::Result<Router> {
@@ -85,13 +85,26 @@ pub(super) fn routes(directory: &Path) -> io::Result<Router> {
             Some("png") => "image/png",
             Some("webp") => "image/webp",
             Some("woff2") => "font/woff2",
-            Some("txt") if name == "inter-license.txt" => "text/plain; charset=utf-8",
+            Some("wasm") => "application/wasm",
+            Some("txt") if matches!(name, "inter-license.txt" | "stockfish-license.txt") => {
+                "text/plain; charset=utf-8"
+            }
             _ => continue,
         };
         let bytes = Bytes::from(fs::read(entry.path())?);
         routes = routes.route(
             &format!("/assets/{name}"),
-            get(move || async move { ([(header::CONTENT_TYPE, content_type)], bytes) }),
+            get(move || async move {
+                let mut response = ([(header::CONTENT_TYPE, content_type)], bytes).into_response();
+                if content_type == "application/wasm" {
+                    // An engine is large, and its name changes with its content.
+                    response.headers_mut().insert(
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("public, max-age=31536000, immutable"),
+                    );
+                }
+                response
+            }),
         );
     }
     Ok(routes)

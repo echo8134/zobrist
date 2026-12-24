@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { timeLeft } from "../../controls/analysisPace";
 import type { GameAnalysis } from "../../generated/GameAnalysis";
 import type { Opening } from "../../generated/Opening";
-import { AnalysisReport, timeLeft } from "./AnalyseGames";
+import { AnalysisReport } from "./AnalyseGames";
 
 const running: GameAnalysis = {
   source: "/games/Club.zobrist",

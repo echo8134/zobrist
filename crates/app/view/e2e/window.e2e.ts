@@ -10,7 +10,7 @@ import {
   startPositionWithWhiteAtBottom,
 } from "./board";
 import { nativeKey } from "./native-key";
-import { rectangleOf, tile } from "./tiles";
+import { inWindow, rectangleOf, tile } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -523,6 +523,63 @@ describe("the window", () => {
     await feedbackMessage().setValue(" ");
     await expect(feedbackPreview()).toHaveValue("");
     await expect(copyFeedback()).toBeDisabled();
+  });
+
+  it("gives Assistant and User the title row that Settings has", async () => {
+    const rows = [];
+    for (const page of ["Settings", "Assistant", "User"]) {
+      await entry(page).click();
+      await expect(heading()).toHaveText(page);
+      rows.push({
+        page,
+        top:
+          (await heading().getLocation("y")) -
+          (await browser.$("main:not([hidden])").getLocation("y")),
+        height: await heading().getSize("height"),
+      });
+    }
+    expect(rows).toEqual([
+      { page: "Settings", top: 0, height: 34 },
+      { page: "Assistant", top: 0, height: 34 },
+      { page: "User", top: 0, height: 34 },
+    ]);
+  });
+
+  it("keeps User inside its page when the window is narrow beside the sidebar", async () => {
+    await entry("User").click();
+    await expect(heading()).toHaveText("User");
+    try {
+      await browser.setWindowSize(415, 720);
+      const page = () =>
+        inWindow<{ width: number; left: number; scrollsSideways: boolean }>(
+          browser,
+          `
+          const page = document.querySelector("main:not([hidden])");
+          const edge = page.getBoundingClientRect();
+          return {
+            width: page.clientWidth,
+            left: Math.min(
+              ...[...page.querySelectorAll("section, section *, h2, p")]
+                .filter((element) => element.getClientRects().length > 0)
+                .map((element) => element.getBoundingClientRect().left - edge.left),
+            ),
+            scrollsSideways: page.scrollWidth > page.clientWidth,
+          };
+        `,
+        );
+      await expectSoon(async () => (await page()).width < 214, true);
+      const { left, scrollsSideways } = await page();
+      expect({ left, scrollsSideways }).toEqual({
+        left: 4,
+        scrollsSideways: false,
+      });
+    } finally {
+      await browser.setWindowSize(1280, 800);
+      await expectSoon(
+        () => browser.execute("return [innerWidth, innerHeight]"),
+        [1280, 800],
+      );
+    }
   });
 
   it("offers a Lichess connection while Chess.com is under construction and Zobrist sign-in is unavailable", async () => {

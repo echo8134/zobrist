@@ -4,7 +4,7 @@ import type { CollectionEntry } from "../../generated/CollectionEntry";
 import { ask, errorText } from "../../ipc";
 import styles from "./RecentFiles.module.css";
 
-const { recent, path, empty } = styles;
+const { recent, path } = styles;
 const readers = new Set<() => void>();
 
 // Home can already be visible when a file finishes opening on Files.
@@ -43,7 +43,7 @@ export function RecentFiles({ onOpen }: Props) {
         {typeof files === "string" ? (
           <p role="alert">{files}</p>
         ) : files?.length === 0 ? (
-          <div className={empty}>
+          <div className="emptyState">
             <FolderInput aria-hidden="true" />
             <p>No recent files yet.</p>
             <span>Drop a PGN anywhere in this window to open it.</span>

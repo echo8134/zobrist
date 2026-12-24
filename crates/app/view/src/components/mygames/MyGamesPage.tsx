@@ -37,12 +37,13 @@ const {
   content,
   rows: rowList,
   open: openRow,
-  empty,
   refusal,
   panel,
   actions,
   action,
 } = styles;
+
+type ImportService = "Lichess" | "Chess.com";
 
 export type MyGamesRow = {
   path: string;
@@ -96,17 +97,42 @@ export function myGamesRows(
 export function MyGamesList({
   rows,
   open,
+  importFrom,
+  chessComBusy,
 }: {
   rows: readonly MyGamesRow[];
   open: (row: MyGamesRow, background: boolean) => void;
+  importFrom: (service: ImportService) => void;
+  chessComBusy: boolean;
 }) {
   if (rows.length === 0)
     return (
-      <p className={empty} role="status">
-        No collections here yet. In Files, open the menu of a database and
-        choose Use as, then My games, or add a tag that shows in My games.
-        Import brings in your Lichess games or public Chess.com games.
-      </p>
+      <div className="emptyState">
+        <UserRoundCheck aria-hidden="true" />
+        <h2>Bring your own games together</h2>
+        <p role="status">
+          No collections here yet. Import your games, or open the menu of a
+          database in Files and choose Use as, then My games, or add a tag that
+          shows in My games.
+        </p>
+        <div>
+          <button
+            type="button"
+            className="actionButton"
+            disabled={chessComBusy}
+            onClick={() => importFrom("Lichess")}
+          >
+            Import from Lichess
+          </button>
+          <button
+            type="button"
+            className="actionButton"
+            onClick={() => importFrom("Chess.com")}
+          >
+            Import from Chess.com
+          </button>
+        </div>
+      </div>
     );
   return (
     <ul className={rowList} aria-label="My games collections">
@@ -302,7 +328,7 @@ export function MyGamesPage({
     lichessDownload.current,
   );
   // On returning to My games, a task that is still running is in view again.
-  const [importing, setImporting] = useState<"Lichess" | "Chess.com" | null>(
+  const [importing, setImporting] = useState<ImportService | null>(
     chessCom?.busy ? "Chess.com" : download?.busy ? "Lichess" : null,
   );
   const [account, setAccount] = useState<LichessRow>();
@@ -447,6 +473,8 @@ export function MyGamesPage({
               open={({ path, title }, background) =>
                 app.tell("openDatabase", { path, title, background })
               }
+              importFrom={setImporting}
+              chessComBusy={!!chessCom?.busy}
             />
           )
         )}
