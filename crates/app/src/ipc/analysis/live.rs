@@ -12,7 +12,7 @@ use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_engine::{Engine, LineCount, MoveGrade, Position as EnginePosition, grade_moves};
 
-use crate::ipc::engines::program_to_start;
+use crate::ipc::engines::{program_to_start, this_computer};
 use crate::ipc::{MoveSquares, Response, SharedGames};
 
 /// The colors settle within this time, and the engine then rests until the next position.
@@ -224,6 +224,7 @@ impl Run {
             shown.search.clone(),
             every_move,
             values,
+            Some(this_computer().share),
             THINKING_TIME,
         )?;
         Ok(Self {
