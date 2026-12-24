@@ -166,7 +166,7 @@ done
         await expect(field("Threads")).toHaveValue("4");
         await expect(field("Memory (Hash, MB)")).toHaveValue("4096");
         await dialog().$("summary=Advanced options").click();
-        await expect(field("Use book")).toBeChecked();
+        await expect(field("Use book")).toBeSelected();
         await expect(field("Book file")).toHaveValue("My lines.bin");
         // The aria selector follows a label to an input or textarea, not to a select.
         await expect(
@@ -176,7 +176,7 @@ done
         ).toHaveValue("Active");
         await field("Reset to defaults").click();
         await expect(field("Threads")).toHaveValue("512");
-        await expect(field("Use book")).not.toBeChecked();
+        await expect(field("Use book")).not.toBeSelected();
         await field("Cancel").click();
         await open("second");
         await expect(field("Threads")).toHaveValue("4");
@@ -361,8 +361,10 @@ done
         await expect(more.$("aria/Retry PlentyChess")).toBeDisplayed();
 
         const cloud = page.$('section[aria-label="Cloud engines"]');
-        await cloud.$("button=Make default").click();
-        await expect(cloud.$("span=Default")).toBeDisplayed();
+        await expect(cloud.$("aria/About ChessDB")).toBeDisplayed();
+        await expect(cloud.$("button=Make default")).not.toExist();
+        await cloud.$("aria/Use ChessDB").click();
+        await expect(cloud.$("aria/Use ChessDB")).not.toBeSelected();
         expect(
           await session.execute(
             "return arguments[0].contains(document.activeElement)",
