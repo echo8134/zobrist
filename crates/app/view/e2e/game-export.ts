@@ -200,6 +200,11 @@ export async function startGameExports() {
 
     const path = request.url ?? "/";
     const url = new URL(path, "http://127.0.0.1");
+    // Files asks for the public list of tournaments by itself, whatever a test does.
+    if (path === "/api/broadcast/top") {
+      response.writeHead(404).end();
+      return;
+    }
     requests.push(path);
     if (url.pathname.startsWith("/api/study/")) {
       if (

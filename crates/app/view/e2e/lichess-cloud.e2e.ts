@@ -58,6 +58,11 @@ async function onBoard(
   const program = join(work, "local");
   const requests: ServerResponse[] = [];
   const server = createServer(async (request, response) => {
+    // Files asks for the public list of tournaments by itself, whatever a test does.
+    if (request.url === "/api/broadcast/top") {
+      response.writeHead(404).end();
+      return;
+    }
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const fields = url.searchParams;
     const lichess =

@@ -107,6 +107,11 @@ describe("tablebase files on the computer", () => {
     let stalled = true;
     // The third table arrives in part until the player has cancelled once.
     const mirror = createServer((request, response) => {
+      // Files asks for the public list of tournaments by itself, whatever a test does.
+      if (request.url === "/api/broadcast/top") {
+        response.writeHead(404).end();
+        return;
+      }
       const [, name = ""] =
         /^\/tables\/standard\/3-4-5-(?:wdl|dtz)\/(\w+\.rtb[wz])$/.exec(
           request.url ?? "",

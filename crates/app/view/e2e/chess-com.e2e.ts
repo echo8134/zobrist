@@ -113,6 +113,11 @@ describe("public Chess.com games", () => {
     hold = false;
     requests = [];
     server = createServer(async (request, response) => {
+      // Files asks for the public list of tournaments by itself, whatever a test does.
+      if (request.url === "/api/broadcast/top") {
+        response.writeHead(404).end();
+        return;
+      }
       requests.push(`${request.method} ${request.url}`);
       const answer =
         request.headers.cookie || request.headers.authorization ? 400 : status;

@@ -88,3 +88,18 @@ export function moreBroadcasts(
     )
     .slice(0, 3);
 }
+
+type Rated = Pick<BroadcastGame, "result" | "whiteElo" | "blackElo">;
+
+/** The running game with the highest average rating. An unrated player counts as zero. */
+export function highestRated<T extends Rated>(games: readonly T[]) {
+  const rating = (game: T) =>
+    (Number.parseInt(game.whiteElo, 10) || 0) +
+    (Number.parseInt(game.blackElo, 10) || 0);
+  return games
+    .filter((game) => game.result === "*")
+    .reduce<T | undefined>(
+      (best, game) => (!best || rating(game) > rating(best) ? game : best),
+      undefined,
+    );
+}

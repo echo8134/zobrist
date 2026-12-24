@@ -19,6 +19,7 @@ import {
   documentKey,
   focusOf,
   gameOf,
+  lastBoard,
   openTab,
   refusedSaveLine,
   reopenRecent,
@@ -26,6 +27,7 @@ import {
   save,
   setTag,
   stripOf,
+  type Tab,
   tabName,
   toolForKey,
 } from "./tabs";
@@ -3209,4 +3211,21 @@ test("recent games reuse unsaved boards but do not follow a Save as copy", async
     number: 2,
   });
   expect(shown().shownTab).toBe(5);
+});
+
+test("Files continues the board used last and passes over one without a move", () => {
+  const board = (game: number, notation: NotationMove[] = [move("e4", [0])]) =>
+    ({ game, picture: { ...picture, notation } }) as Tab;
+  const shown = {
+    tabs: [board(1), board(2), board(3, [])],
+    page: "Home",
+    shownTab: undefined,
+  } as const;
+  expect(lastBoard({ ...shown, awayFrom: [{ board: 3 }, { board: 1 }] })).toBe(
+    shown.tabs[0],
+  );
+  expect(lastBoard({ ...shown, shownTab: 2 })).toBe(shown.tabs[1]);
+  // After a restart no board has been left yet.
+  expect(lastBoard(shown)).toBe(shown.tabs[1]);
+  expect(lastBoard({ ...shown, tabs: [board(3, [])] })).toBeUndefined();
 });

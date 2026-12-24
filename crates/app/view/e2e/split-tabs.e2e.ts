@@ -705,7 +705,9 @@ describe("split tabs and the sidebar preview", function () {
         "aria-valuetext",
         "Left pane 50%",
       );
-      await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(2);
+      await expect(app.$$("main[data-game] cg-board")).toBeElementsArrayOfSize(
+        2,
+      );
       await expect(pane(app, "Left").$(currentMove)).not.toExist();
       await expect(pane(app, "Right").$(currentMove)).toHaveText("e4");
       await app.saveScreenshot(`${screenshots}/two-pairs.png`);

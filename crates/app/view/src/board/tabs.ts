@@ -77,6 +77,22 @@ export type DocumentTab = {
   key?: string;
 };
 
+/** The board the player used last, unless nothing was ever done on it. */
+export function lastBoard({ tabs, shownTab, awayFrom = [] }: Shown) {
+  const latest = [
+    shownTab,
+    ...awayFrom.map((key) => ("board" in key ? key.board : undefined)),
+    ...tabs.map(({ game }) => game).reverse(),
+  ];
+  const used = tabs.filter(
+    ({ picture }) =>
+      picture.notation.length > 0 || picture.unsaved || picture.file,
+  );
+  return latest
+    .map((game) => used.find((tab) => tab.game === game))
+    .find((tab) => tab !== undefined);
+}
+
 export function documentKey(document: DocumentTab) {
   return document.key ?? document.path;
 }

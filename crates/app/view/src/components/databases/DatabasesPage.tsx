@@ -86,6 +86,8 @@ type Kept = {
   selected: Selection | null;
   error: { source: "Import" | "Page"; message: string } | null;
   activity: "Ready" | "Busy" | { source: string; destination: string };
+  /** The repertoire that another page asked to train, until its page takes it. */
+  toTrain: string | null;
 };
 
 let kept: Kept = {
@@ -98,6 +100,7 @@ let kept: Kept = {
   selected: null,
   error: null,
   activity: "Ready",
+  toTrain: null,
 };
 const listeners = new Set<() => void>();
 
@@ -173,6 +176,10 @@ export function openDatabase(
     void readLists().then(open, (cause: unknown) =>
       keep({ error: { source: "Page", message: errorText(cause) } }),
     );
+}
+
+export function trainRepertoire(path: string) {
+  keep({ toTrain: path });
 }
 
 export function convertPgn(path: string, app: PageApp) {
@@ -419,6 +426,12 @@ export function DatabasesPage({
   const [chessBase, setChessBase] = useState<Choice>();
   const [archive, setArchive] = useState<Archive | null>(null);
   const [training, train] = useState<string>();
+  const { toTrain } = state;
+  useEffect(() => {
+    if (!repertoire || !toTrain) return;
+    train(toTrain);
+    keep({ toTrain: null });
+  }, [repertoire, toTrain]);
 
   function compose(sources: string[], name?: string, backup = false) {
     run(async () => {
