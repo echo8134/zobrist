@@ -45,9 +45,9 @@ export async function openSession(
 
 export function loginMessage(result: string | null) {
   if (result === null) return "";
-  if (result === "cancelled") return "Google sign-in was cancelled.";
-  if (result === "denied") return "Google sign-in was denied.";
-  return "Google sign-in failed. Try again.";
+  if (result === "cancelled") return "Sign-in was cancelled.";
+  if (result === "denied") return "Sign-in was denied.";
+  return "Sign-in failed. Try again.";
 }
 
 /** Replaces the workspace while an account has no access. */
@@ -133,6 +133,9 @@ export function Login({ google, resume, recovery, error, signIn }: Props) {
   const [codeShown, setCodeShown] = useState(recovery === "code");
   const codeField = useRef<HTMLInputElement>(null);
   const recoverGoogle = recovery === "google";
+  const newTab = recoverGoogle
+    ? { target: "_blank", rel: "noopener" }
+    : undefined;
 
   // The field loses focus while a submitted code is checked, so a retry needs it back too.
   useEffect(() => {
@@ -145,7 +148,7 @@ export function Login({ google, resume, recovery, error, signIn }: Props) {
     try {
       const credentials = code ?? (await readSession());
       if (typeof credentials !== "string" && !credentials.nonce) {
-        setNotice("Sign in with Google first, then return to this tab.");
+        setNotice("Sign in first, then return to this tab.");
       } else if (!(await signIn(credentials))) {
         setNotice(
           recoverGoogle
@@ -165,7 +168,7 @@ export function Login({ google, resume, recovery, error, signIn }: Props) {
       <main className="login">
         <div>
           <h1 className="brand">Zobrist</h1>
-          <p>There is already a Google session in this browser.</p>
+          <p>This browser is already signed in.</p>
           <form action="/" method="get">
             <button type="submit" className="primary">
               Continue existing session
@@ -182,32 +185,34 @@ export function Login({ google, resume, recovery, error, signIn }: Props) {
           <p>
             Keep this tab open to recover your edits.{" "}
             {recoverGoogle
-              ? "Sign in with the same Google account in the new tab, then return here."
+              ? "Sign in with the same account in the new tab, then return here."
               : "Enter the access code for the same account."}
           </p>
         )}
         {google && recovery !== "code" && (
-          <form
-            action="/auth/google"
-            method="post"
-            target={recoverGoogle ? "_blank" : undefined}
-            rel={recoverGoogle ? "noopener" : undefined}
-          >
-            <button type="submit" className="google" disabled={pending}>
-              <picture>
-                <source
-                  srcSet={googleDark}
-                  media="(prefers-color-scheme: dark)"
-                />
-                <img
-                  src={googleLight}
-                  width="198"
-                  height="44"
-                  alt="Sign in with Google"
-                />
-              </picture>
-            </button>
-          </form>
+          <>
+            <form {...newTab} action="/auth/google" method="post">
+              <button type="submit" className="google" disabled={pending}>
+                <picture>
+                  <source
+                    srcSet={googleDark}
+                    media="(prefers-color-scheme: dark)"
+                  />
+                  <img
+                    src={googleLight}
+                    width="198"
+                    height="44"
+                    alt="Sign in with Google"
+                  />
+                </picture>
+              </button>
+            </form>
+            <form {...newTab} action="/auth/email" method="post">
+              <button type="submit" className="email" disabled={pending}>
+                Continue with email
+              </button>
+            </form>
+          </>
         )}
         {notice && <p role="alert">{notice}</p>}
         {recoverGoogle ? (

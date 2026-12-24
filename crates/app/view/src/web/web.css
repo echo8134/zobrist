@@ -28,6 +28,7 @@
     --top-bar-line-color: #dde3e6;
     --field-line-color: #87949b;
     --current-move-color: #fff;
+    --current-entry-background-color: #e1ebe8;
     --refusal-color: #b3261e;
   }
 }
@@ -217,8 +218,20 @@ select {
 .login .google:enabled:active {
   opacity: 0.86;
 }
-.login .google:disabled {
+.login .google:disabled,
+.login .email:disabled {
   opacity: 0.55;
+}
+
+.login .email {
+  justify-self: center;
+  width: 198px;
+  max-width: 100%;
+  min-height: 44px;
+  border: 1px solid #8e918f;
+  border-radius: 5px;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .login .code {
