@@ -25,6 +25,13 @@ impl SearchText {
         holds(lowercase, self.0.as_bytes()) || any_pair(lowercase, next, starts_other_letter)
     }
 
+    /// Whether this one name can hold the text. It saves most names the work of [`Self::is_in`].
+    pub(super) fn may_be_in_name(&self, name: &[u8]) -> bool {
+        let part = self.0.as_bytes();
+        let mut places = name.windows(part.len().max(1));
+        part.is_empty() || places.any(|place| place.eq_ignore_ascii_case(part)) || !name.is_ascii()
+    }
+
     /// Whether the name holds the text, in either spelling.
     #[must_use]
     pub fn is_in(&self, name: &str) -> bool {
@@ -83,7 +90,11 @@ fn holds(bytes: &[u8], part: &[u8]) -> bool {
         let fits = |start, end| u8::from(start == first) & u8::from(end == last);
         let start = group * TOGETHER;
         any_pair(starts, ends, fits)
-            && (start..start + ends.len()).any(|start| bytes[start..].starts_with(part))
+            && (start..)
+                .zip(starts.iter().zip(ends))
+                .any(|(start, (one, other))| {
+                    *one == first && *other == last && bytes[start..].starts_with(part)
+                })
     })
 }
 
@@ -130,10 +141,13 @@ mod tests {
             assert!(text.is_in(name), "{text:?} {name}");
             let bytes = format!("\u{3}{name}\u{5}").to_ascii_lowercase();
             assert!(text.may_be_in(bytes.as_bytes()), "{text:?} {name}");
+            assert!(text.may_be_in_name(name.as_bytes()), "{text:?} {name}");
         }
         let others = b"\xc2\x05carlsen, m\x80\xff\x07";
         assert!(!SearchText::new("karpov").may_be_in(others));
         assert!(!SearchText::new("Карпов").may_be_in(others));
+        assert!(!SearchText::new("karpov").may_be_in_name(b"Carlsen, M"));
+        assert!(!SearchText::new("karpov").may_be_in_name(b"Karp"));
         for letter in '\u{80}'..=char::MAX {
             let mut bytes = [0; 4];
             let bytes = letter.encode_utf8(&mut bytes).as_bytes();

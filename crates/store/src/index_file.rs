@@ -346,8 +346,19 @@ impl Wanted {
 #[derive(Debug, Default)]
 pub(super) struct Narrowing {
     pub wanted: Option<Wanted>,
-    /// Each is in some text of the row.
-    pub parts: Vec<SearchText>,
+    /// Each is in the name of White or Black.
+    pub players: Vec<SearchText>,
+    /// Each is in the event.
+    pub events: Vec<SearchText>,
+}
+
+impl Narrowing {
+    fn may_name(&self, [white, black, _, event]: [&[u8]; 4]) -> bool {
+        let mut players = self.players.iter();
+        let mut events = self.events.iter();
+        players.all(|name| name.may_be_in_name(white) || name.may_be_in_name(black))
+            && events.all(|part| part.may_be_in_name(event))
+    }
 }
 
 fn write_card(
@@ -1137,17 +1148,14 @@ impl IndexPiece {
                     }
                     let block_bytes = unseal(block_bytes)?;
                     // A block has every text of its games at least once in full.
-                    if !narrowing.parts.is_empty() {
+                    let mut names = narrowing.players.iter().chain(&narrowing.events).peekable();
+                    if names.peek().is_some() {
                         lowercase.clear();
                         // Behind the place of its first game.
                         lowercase
                             .extend_from_slice(&block_bytes[LOCATION.min(block_bytes.len())..]);
                         lowercase.make_ascii_lowercase();
-                        if !narrowing
-                            .parts
-                            .iter()
-                            .all(|part| part.may_be_in(&lowercase))
-                        {
+                        if !names.all(|name| name.may_be_in(&lowercase)) {
                             continue;
                         }
                     }
@@ -1156,7 +1164,8 @@ impl IndexPiece {
                     while stored.next < self.covered.games.min(games + BLOCK_GAMES) {
                         stored.read()?;
                         let [white, black, date, event, ..] = stored.texts;
-                        if worth(&selected, [white, black, date, event]) {
+                        let texts = [white, black, date, event];
+                        if narrowing.may_name(texts) && worth(&selected, texts) {
                             stored.copy_to(&mut row)?;
                             select(&mut selected, &row);
                         }

@@ -955,14 +955,14 @@ impl Database {
                 && (query.results.is_empty() || query.results.contains(&row.result))
                 && predicate.is_none_or(|predicate| predicate(row))
         };
-        let parts: Vec<_> = players.iter().chain(&events).cloned().collect();
         if let Some(index) = &self.index {
-            let list = if parts.is_empty() && predicate.is_none() {
+            let list = if players.is_empty() && events.is_empty() && predicate.is_none() {
                 self.list_by_year(index, query, offset..end, matches)
             } else {
                 let narrowing = Narrowing {
                     wanted: query.wanted(),
-                    parts,
+                    players: players.clone(),
+                    events: events.clone(),
                 };
                 self.select_list(index, query, offset..end, &narrowing, None, matches)
             };
@@ -1041,7 +1041,7 @@ impl Database {
         };
         let mut narrowing = Narrowing {
             wanted: query.wanted(),
-            parts: Vec::new(),
+            ..Narrowing::default()
         };
         let mut wanted = narrowing.wanted.clone().unwrap_or(EVERY_GAME);
         let total = numbers(wanted.clone()).count();
