@@ -190,6 +190,11 @@ fn check(bytes: &[u8], directory: &Path) {
             .expect("the index can be read")
     );
     assert_eq!(answers(&pair, &targets), together);
+    let indexed = pair[0].reference_counts(&line);
+    assert_eq!(
+        indexed.expect("counts of a whole collection"),
+        counts.expect("counts of a whole collection")
+    );
     check_numbers(&mut database, &games, whole);
     let again = database
         .query(&sorted, None)

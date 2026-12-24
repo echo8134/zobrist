@@ -9,7 +9,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
-use shakmaty::Chess;
+use shakmaty::{Chess, Move, Position as _};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_fuzz::{random, scratch, seal_index, within_memory, write};
 use zobrist_store::{
@@ -25,6 +25,8 @@ struct Collection {
     /// Sound indexes of the whole collection and of its first games.
     indexes: [Vec<u8>; 2],
     targets: Vec<Chess>,
+    /// The first legal move of each target.
+    moves: Vec<(Chess, Move)>,
 }
 
 thread_local! {
@@ -69,6 +71,10 @@ fn collection() -> Collection {
         twin: Database::open(&path).expect("a sound database"),
         path,
         indexes,
+        moves: targets
+            .iter()
+            .filter_map(|target| Some((target.clone(), *target.legal_moves().first()?)))
+            .collect(),
         targets,
     }
 }
@@ -98,6 +104,8 @@ fn check(bytes: &[u8], collection: &Collection) {
         let game = database.game(number);
         assert!(matches!(game, Ok(_) | Err(OpenError::Damaged)));
     }
+    let counts = database.reference_counts(&collection.moves);
+    assert!(matches!(counts, Ok(_) | Err(OpenError::Damaged)));
     // The second collection has the same games and no index.
     let pair = [database, collection.twin.clone()];
     for target in &collection.targets {
