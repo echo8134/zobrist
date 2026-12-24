@@ -65,7 +65,9 @@ impl PendingWrite {
         create: impl FnOnce(Arc<StagingDirectory>) -> io::Result<T>,
     ) -> io::Result<T> {
         self.prepare(|directories| {
+            StagingDirectory::sweep(target);
             let directory = Arc::new(StagingDirectory::beside(target)?);
+            directory.claim();
             directories.push(Arc::downgrade(&directory));
             create(directory)
         })

@@ -2,8 +2,11 @@
 
 use std::collections::HashMap;
 
-use shakmaty::{Chess, Move};
+use shakmaty::{Chess, Move, Position};
+use zobrist_core::game;
 
+use crate::codec::{Decoder, Location};
+use crate::index_file::{Games, IndexFile};
 use crate::{Database, OpenError};
 
 /// Evidence for one move from its exact parent position in a single reference.
@@ -39,24 +42,33 @@ struct Parent {
     moves: HashMap<Move, GameCount>,
 }
 
+fn parents(line: &[(Chess, Move)]) -> HashMap<&Chess, Parent> {
+    let mut parents = HashMap::<_, Parent>::new();
+    for (position, played) in line {
+        let parent = parents.entry(position).or_default();
+        parent.moves.entry(*played).or_default();
+    }
+    parents
+}
+
 impl Database {
-    /// Counts games for each (parent, move) pair in input order in one main-line scan.
+    /// Counts games for each (parent, move) pair in input order.
     /// A later occurrence can disprove a novelty even if a game first chose another move.
     pub fn reference_counts(
         &self,
         line: &[(Chess, Move)],
     ) -> Result<Vec<ReferenceCount>, OpenError> {
-        let mut parents = HashMap::<&Chess, Parent>::new();
-        for (position, played) in line {
-            parents
-                .entry(position)
-                .or_default()
-                .moves
-                .entry(*played)
-                .or_default();
-        }
-        let mut decoder = self.decoder()?;
-        for number in 1..=self.game_count() {
+        let listed = self.index.as_ref().and_then(|index| {
+            let mut parents = parents(line);
+            for (position, parent) in &mut parents {
+                self.count_listed(index, position, parent).ok()?;
+            }
+            Some((parents, index.games, index.end))
+        });
+        let (mut parents, listed, start) =
+            listed.unwrap_or_else(|| (parents(line), 0, Location::default()));
+        let mut decoder = Decoder::for_few_games(self, listed, start)?;
+        for number in listed + 1..=self.game_count() {
             decoder.inspect_main_line(|position, next| {
                 if let Some(parent) = parents.get_mut(position) {
                     parent.reached.include(number);
@@ -81,5 +93,76 @@ impl Database {
                 }
             })
             .collect())
+    }
+
+    /// Counts the games of the index for one position.
+    fn count_listed(
+        &self,
+        index: &IndexFile,
+        position: &Chess,
+        parent: &mut Parent,
+    ) -> Result<(), OpenError> {
+        let mut replayed = Vec::new();
+        let common = match index.find(position)? {
+            Games::Candidates(games) => {
+                replayed = games;
+                false
+            }
+            Games::Common(list) => {
+                // The list tells the move after the first occurrence only. A game that plays
+                // one of these moves after a later one has the position after that move too.
+                let next = list.played(position)?;
+                let next: Vec<_> = next.into_iter().map(|next| Some(next?.0)).collect();
+                parent.reached.total = list.count;
+                for (next, [games, ..]) in next.iter().zip(&list.counts) {
+                    if let Some(game::Move::Legal(played)) = next {
+                        parent.continued.total += games;
+                        if let Some(count) = parent.moves.get_mut(played) {
+                            count.total += games;
+                        }
+                    }
+                }
+                for played in parent.moves.keys() {
+                    let mut child = position.clone();
+                    child.play_unchecked(*played);
+                    let mut children = index.games_with(&child)?.into_iter().peekable();
+                    let played = Some(game::Move::Legal(*played));
+                    index.visit_all(&list, |game| {
+                        while children.next_if(|number| *number < game.number).is_some() {}
+                        let later = children.next_if_eq(&game.number).is_some();
+                        let next = next[game.next];
+                        if later && next != played || next == Some(game::Move::Null) {
+                            replayed.push(game.number);
+                        }
+                    })?;
+                }
+                replayed.sort_unstable();
+                replayed.dedup();
+                true
+            }
+        };
+        let replayed: Vec<_> = replayed.into_iter().map(|number| number + 1).collect();
+        let found = self.read_shares(&replayed, |games, number| {
+            let mut nexts = Vec::new();
+            games.at(number - 1)?.inspect_main_line(|reached, next| {
+                if reached == position {
+                    nexts.push(next);
+                }
+            })?;
+            Ok((!nexts.is_empty()).then_some(nexts))
+        })?;
+        for nexts in found {
+            // What the list counted already.
+            let known = common.then_some(nexts[0]);
+            let continued = nexts.iter().any(Option::is_some);
+            parent.reached.total += usize::from(known.is_none());
+            parent.continued.total +=
+                usize::from(continued && known.is_none_or(|first| first.is_none()));
+            for (played, count) in &mut parent.moves {
+                let later = nexts.contains(&Some(*played)) && known != Some(Some(*played));
+                count.total += usize::from(later);
+            }
+        }
+        Ok(())
     }
 }
