@@ -1510,9 +1510,7 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::{env, process, slice};
 
-    use zobrist_core::game::{GameBuilder, Tag};
-
-    use zobrist_core::game::Game;
+    use zobrist_core::game::{Game, GameBuilder, Tag};
 
     use super::*;
     use crate::{DatabaseWriter, GameColumn, GameQuery, append_database_game};
