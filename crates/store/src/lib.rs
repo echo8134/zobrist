@@ -86,6 +86,7 @@ mod novelty;
 mod pending_write;
 mod pgn_file;
 mod pgn_history;
+mod placement;
 mod positions;
 mod query;
 mod reference;
@@ -109,6 +110,7 @@ pub use pgn_file::{
     PgnBatch, PgnGameRow, PgnWriteConflict, add_pgn_game, add_pgn_games, list_pgn_games,
     read_pgn_game, replace_pgn_game,
 };
+pub use placement::PlacementQuery;
 
 pub use pgn_history::{
     PgnHistory, PgnState, PgnStateDetails, delete_pgn_game, pgn_states, prepare_pgn_restore,
@@ -215,6 +217,7 @@ struct Indexes {
     repertoire: Mutex<positions::Repertoire>,
     annotated: Mutex<Option<game_set::Answer<AnnotationQuery>>>,
     with_material: Mutex<Option<game_set::Answer<MaterialQuery>>>,
+    with_placement: Mutex<Option<game_set::Answer<PlacementQuery>>>,
 }
 
 /// An open database. Opening it reads its directories, and every block of games is verified when
