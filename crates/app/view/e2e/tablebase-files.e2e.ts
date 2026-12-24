@@ -41,7 +41,7 @@ describe("tablebase files on the computer", () => {
         await showBoardTile("Endgame tablebase", app);
         const tablebase = tile("Endgame tablebase", app);
         // Without an answer from a file, the tile offers Lichess and names it.
-        await expect(tablebase.$("button=Ask Lichess")).toBeDisplayed();
+        await tablebase.$("button=Ask Lichess").click();
         await chooseBoardTool("Edit", "Set up position…", app);
         const board = app.$("main:not([hidden])");
         await board.$("aria/FEN").setValue("4k3/3Q4/8/8/8/8/8/K7 b - - 17 42");
@@ -49,6 +49,9 @@ describe("tablebase files on the computer", () => {
         await expect(tablebase.$('[role="status"]')).toHaveText(
           "Black to move: Draw · Your tablebase files",
         );
+        // Lichess stays allowed for other positions, so the player can still stop it here.
+        await tablebase.$("button=Stop asking Lichess").click();
+        await expect(tablebase.$("button=Stop asking Lichess")).not.toExist();
         await expect(tablebase.$("button=Ask Lichess")).not.toExist();
         await expect(tablebase.$$("tbody tr")).toBeElementsArrayOfSize(2);
         await tablebase.$("aria/Play Kf8").click();

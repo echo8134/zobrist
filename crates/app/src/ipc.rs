@@ -35,10 +35,10 @@ pub use broadcasts::{
 };
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
-    BetterLine, CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember,
-    DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition,
-    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, PreviewPosition, Training,
-    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    BetterLine, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry, DatabaseImport,
+    DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove,
+    ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
+    PreviewPosition, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -792,6 +792,15 @@ pub enum Response {
     TrainRepertoire {
         /// With the next question, if one is left.
         training: Training,
+    },
+    /// The games of a repertoire that count for one side only, by their numbers.
+    RepertoireColors {
+        /// Those that the player trains as White.
+        #[ts(type = "Array<number>")]
+        white: Vec<NonZeroU64>,
+        /// Those that the player trains as Black.
+        #[ts(type = "Array<number>")]
+        black: Vec<NonZeroU64>,
     },
     /// What a move in a training is worth.
     AnswerTraining {

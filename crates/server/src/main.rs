@@ -1,12 +1,14 @@
 //! Shared reference searches and private, versioned analyses for the web client.
 
 mod accounts;
+mod administration;
 mod analyses;
 mod diagnostics;
 mod editor;
 mod origin;
 mod references;
 mod reports;
+mod storage;
 mod web;
 mod workos;
 
@@ -19,19 +21,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use clap::Parser;
+use serde::Serialize;
 use serde_json::json;
 use tokio::net::TcpListener;
 
-use accounts::{Accounts, User};
+use accounts::{Accounts, Collection, User};
 use diagnostics::SaveDiagnostics;
 use origin::Origin;
 use reports::Reports;
+use storage::{Overview, Standing};
 
 #[derive(Parser)]
 #[command(about = "Serve a zobrist library locally or behind an HTTPS reverse proxy")]
@@ -76,13 +80,14 @@ fn router(
     }
     let origin = arguments.public_origin.clone().unwrap_or(Origin::Local);
     let accounts = Arc::new(Accounts::load(&arguments.config, origin)?);
+    let storage = accounts.storage.clone();
     let auth = workos::routes(accounts.workos.clone(), arguments.port, exchange)?;
     let web_errors = reports.web.is_some();
     let api = Router::new()
         .route(
             "/me",
-            get(move |Extension(user): Extension<User>| async move {
-                let mut response = Json(user).into_response();
+            get(move |Extension(profile): Extension<Profile>| async move {
+                let mut response = Json(profile).into_response();
                 if web_errors {
                     response
                         .headers_mut()
@@ -93,10 +98,11 @@ fn router(
         )
         .merge(references::routes())
         .merge(analyses::routes(
-            arguments.config.with_added_extension("analyses"),
+            storage.clone(),
             arguments.save_diagnostics.clone(),
         ))
         .merge(editor::routes())
+        .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
         .attach(api)
@@ -114,12 +120,40 @@ fn router(
     Ok(app)
 }
 
+/// The answer of `/me`. Only an active account learns which collections it may read.
+#[derive(Clone, Serialize)]
+struct Profile {
+    #[serde(flatten)]
+    account: Overview,
+    collections: Vec<Collection>,
+}
+
 async fn authenticate(
     State(accounts): State<Arc<Accounts>>,
     mut request: Request,
     next: Next,
 ) -> Response {
-    let mut response = if let Some(user) = accounts.identify(request.headers()) {
+    let identified = accounts
+        .identify(request.headers())
+        .and_then(|user| Some((accounts.storage.account(&user.id)?, user)));
+    let response = if let Some((account, user)) = identified {
+        let refusal = match account.standing() {
+            Standing::Active { .. } => None,
+            Standing::Waiting => Some("This account waits for approval."),
+            Standing::Blocked { .. } => Some("This account is blocked."),
+        };
+        let own_state = request.method() == Method::GET && request.uri().path() == "/me";
+        if let Some(message) = refusal.filter(|_| !own_state) {
+            return no_store(ApiError(StatusCode::FORBIDDEN, message).into_response());
+        }
+        request.extensions_mut().insert(Profile {
+            account,
+            collections: if refusal.is_none() {
+                user.collections.clone()
+            } else {
+                Vec::new()
+            },
+        });
         request.headers_mut().remove(header::AUTHORIZATION);
         request.headers_mut().remove(header::COOKIE);
         request.headers_mut().remove(workos::NONCE);
@@ -133,6 +167,10 @@ async fn authenticate(
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         response
     };
+    no_store(response)
+}
+
+fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

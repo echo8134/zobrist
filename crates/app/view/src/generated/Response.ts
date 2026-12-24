@@ -183,7 +183,15 @@ answer: ExerciseAnswer, } | { "type": "TrainRepertoire",
 /**
  * With the next question, if one is left.
  */
-training: Training, } | { "type": "AnswerTraining", 
+training: Training, } | { "type": "RepertoireColors", 
+/**
+ * Those that the player trains as White.
+ */
+white: Array<number>, 
+/**
+ * Those that the player trains as Black.
+ */
+black: Array<number>, } | { "type": "AnswerTraining", 
 /**
  * Holds the moves of the repertoire only once the question is over.
  */

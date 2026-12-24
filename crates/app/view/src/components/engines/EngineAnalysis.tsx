@@ -1,6 +1,8 @@
 import { Cloud, Minus, Play, Plus, Settings, Square } from "lucide-react";
 import {
+  Fragment,
   type MouseEvent,
+  type PointerEvent,
   use,
   useCallback,
   useEffect,
@@ -16,6 +18,7 @@ import {
   CloseTile,
   FaceIdentity,
   PublishAnalysis,
+  ShowOnBoard,
   StartFaceTasks,
   sameBoardPlace,
 } from "../../component";
@@ -29,6 +32,7 @@ import type { EngineEntry } from "../../generated/EngineEntry";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import {
+  chosenEngines,
   EngineSetup,
   engineLabel,
   holdDefaultForStart,
@@ -38,6 +42,7 @@ import {
 import {
   cloudDisclosure,
   cloudEngines,
+  isCloudEngine,
   lichessLineTiles,
   useCloudEngines,
   useCloudLookup,
@@ -60,6 +65,7 @@ export function followAnalysis(
   show: (snapshot: Snapshot) => void,
   name = "Engine analysis",
   tile = 1,
+  engine?: string,
 ) {
   const generation = ++lastGeneration;
   const target = tile === 1 ? {} : { tile };
@@ -98,6 +104,7 @@ export function followAnalysis(
         line_count: Math.min(askedLines, maximumLines),
         maximum_lines: maximumLines,
         lines: [],
+        ending: null,
       },
     });
   }
@@ -113,6 +120,7 @@ export function followAnalysis(
         type: "Analysis",
         game,
         ...target,
+        ...(type === "Start" && engine !== undefined && { engine }),
         action: type,
         line_count: askedCount,
         generation,
@@ -228,7 +236,7 @@ export function EngineAnalysis({
   const {
     state: inventory,
     entries,
-    localDefault: selected,
+    localDefault,
     busy,
     startBlocked,
     reading,
@@ -239,15 +247,21 @@ export function EngineAnalysis({
   const [program, setProgram] =
     useState<Pick<EngineEntry, "name" | "path" | "test">>();
   const { preferred, available } = useCloudEngines();
+  // Without a choice, or when the chosen engine is gone, the tile follows the default.
+  const [chosen, setChosen] = useState(() => chosenEngines.get(identity));
+  const chosenCloud = available.find((engine) => engine === chosen);
+  const chosenLocal = entries?.find(({ path }) => path === chosen);
+  const cloudChoice = chosenCloud ?? (chosenLocal ? undefined : preferred);
+  const selected = chosenLocal ?? localDefault;
   const opening = use(StartFaceTasks);
   const [run, setRun] = useState<Run | undefined>(
-    opening ? (preferred ?? "Starting local") : undefined,
+    opening ? (cloudChoice ?? "Starting local") : undefined,
   );
   const [storedLines, setStoredLines] = useState(2);
   const cloudRun =
     run === "Starting local" || run === "Local" ? undefined : run;
-  // An idle tile previews the preferred engine. A running tile keeps the one it started.
-  const service = run ? cloudRun : preferred;
+  // An idle tile previews the engine it would start. A running tile keeps the one it started.
+  const service = run ? cloudRun : cloudChoice;
   const lichessListed = available.includes("Lichess");
   const [showLine, setShowLine] = useState(() =>
     lichessLineTiles(board).has(number),
@@ -269,9 +283,17 @@ export function EngineAnalysis({
     requestedLines = count;
     setAskedLines(count);
   }
-  const start = useCallback(() => {
-    setRun(preferred ?? "Starting local");
-  }, [preferred]);
+  const start = useCallback(
+    (engine?: string) => {
+      if (engine !== undefined) {
+        chosenEngines.set(identity, engine);
+        setChosen(engine);
+      }
+      if (engine === undefined) setRun(cloudChoice ?? "Starting local");
+      else setRun(isCloudEngine(engine) ? engine : "Starting local");
+    },
+    [identity, cloudChoice],
+  );
   useLayoutEffect(() => {
     if (search.current) {
       search.current.follow(origin, askedLines);
@@ -305,8 +327,18 @@ export function EngineAnalysis({
       },
       name,
       number,
+      chosenLocal?.path,
     );
-  }, [game, origin, askedLines, selected, startBlocked, number, run]);
+  }, [
+    game,
+    origin,
+    askedLines,
+    selected,
+    chosenLocal,
+    startBlocked,
+    number,
+    run,
+  ]);
   useLayoutEffect(
     () => () => {
       search.current?.stop();
@@ -334,24 +366,19 @@ export function EngineAnalysis({
   useLayoutEffect(() => {
     publish?.(identity, {
       running: run !== undefined,
-      current: preferred
-        ? run === preferred
-        : run === "Starting local" ||
-          (running && !service && program?.path === selected?.path),
-      start: preferred || selected || startBlocked ? start : undefined,
+      engine: service ?? (running ? program?.path : selected?.path),
+      start,
     });
     return () => publish?.(identity, undefined);
   }, [
     identity,
-    preferred,
     publish,
     run,
     running,
     service,
     start,
     program?.path,
-    selected,
-    startBlocked,
+    selected?.path,
   ]);
   // A tablebase answer has no search depth to report.
   const storedDepth =
@@ -361,6 +388,7 @@ export function EngineAnalysis({
     service && storedDepth
       ? `Stored · ${storedDepth}`
       : searching &&
+        !searching.ending &&
         searchMeasurements(searching.depth, searching.nodes_per_second);
   const lineLimit = service ? cloudEngines[service].lines : maximumLines;
   const shownLines = service
@@ -446,6 +474,24 @@ export function EngineAnalysis({
     </span>
   );
 
+  const showOnBoard = use(ShowOnBoard);
+  const shownRows = [...cloudLines, ...localLines];
+  const listed = shownRows.length > 0;
+  // The rows can go away under a pointer that rests on them.
+  useLayoutEffect(
+    () => () => showOnBoard?.(undefined),
+    [showOnBoard, origin, listed],
+  );
+  function showStep({ target }: PointerEvent<HTMLElement>) {
+    if (!(target instanceof Element)) return;
+    const row = target.closest("li");
+    const rows = [...(row?.parentElement?.children ?? [])];
+    const line = row ? shownRows[rows.indexOf(row)] : undefined;
+    const step = target.closest<HTMLElement>("[data-step]");
+    // Beside the moves of a line, its first move shows.
+    showOnBoard?.(line?.steps[Number(step?.dataset["step"] ?? 0)]);
+  }
+
   function variation(line: AnalysisLine, row: VariationSource) {
     const local = "generation" in row;
     const open = (event: MouseEvent<HTMLElement>) =>
@@ -462,7 +508,15 @@ export function EngineAnalysis({
           onContextMenu={open}
         >
           <strong>{line.evaluation}</strong>
-          <span>{line.notation}</span>
+          <span>
+            {line.steps.map(({ text }, index) => (
+              // A move belongs to its place in the line.
+              <Fragment key={`${index}/${text}`}>
+                {index > 0 && " "}
+                <span data-step={index}>{text}</span>
+              </Fragment>
+            ))}
+          </span>
           {!local && extra && storedDepth && (
             <small className={stored} title={`Lichess · ${storedDepth}`}>
               <Cloud aria-label="Lichess" /> {cloud.depth}
@@ -507,6 +561,8 @@ export function EngineAnalysis({
         className={panel}
         aria-label={service ? cloudEngines[service].name : "Engine analysis"}
         onContextMenu={openMenu}
+        onPointerMove={showStep}
+        onPointerLeave={() => showOnBoard?.(undefined)}
       >
         <header>
           <IconButton
@@ -570,13 +626,15 @@ export function EngineAnalysis({
               : "Start the engine to analyse this position."}
           </p>
         )}
-        {searching && localLines.length === 0 && <p>Analysing…</p>}
+        {searching && localLines.length === 0 && (
+          <p>{searching.ending ?? "Analysing…"}</p>
+        )}
         {cloudRun && !cloud && <p role="status">Looking up saved analysis…</p>}
         {cloudRun && cloud?.type === "Missing" && (
           <p role="status">No stored evaluation for this position.</p>
         )}
         {cloud?.type === "Refused" && <p role="alert">{cloud.reason}</p>}
-        {(localLines.length > 0 || cloudLines.length > 0) && (
+        {listed && (
           <ol>
             {provider &&
               cloudLines.map((line) =>
