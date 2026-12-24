@@ -1,12 +1,21 @@
 import {
   Bookmark,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Columns3,
-  Copy,
-  PanelRightOpen,
+  ListFilter,
+  PanelRight,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import files from "../../controls/CollectionPage.module.css";
 import {
   basicColumns,
@@ -14,6 +23,7 @@ import {
   type GameColumn,
   GameRows,
   type GameSelection,
+  gameEntries,
   gamesFor,
 } from "../../controls/GameRows";
 import { Menu, type MenuPoint } from "../../controls/Menu";
@@ -28,10 +38,10 @@ import styles from "./DatabaseGames.module.css";
 import { GamePreview } from "./GamePreview";
 import { PrintGames } from "./PrintGames";
 
-const { saved: stylesSaved, table: stylesTable, selectionTools } = styles;
-const { filters, paging, sort, detail, tableWidth } = styles;
-const { numberColumn, resultColumn, dateColumn, button, count, refusal, list } =
-  files;
+const { saved: stylesSaved, table: stylesTable, tableWidth } = styles;
+const { bar, trigger, badge, divider, message, pages } = styles;
+const { filters, sort, detail } = styles;
+const { numberColumn, resultColumn, dateColumn, button, refusal, list } = files;
 
 const columns: readonly {
   key: GameColumn;
@@ -79,6 +89,10 @@ type Page = Extract<Response, { type: "ListDatabaseGames" }>;
 type Props = {
   selectBeforeOpen?: boolean;
   refresh?: number;
+  /** Stands first in the bar. */
+  heading?: ReactNode;
+  /** Stands between the bar and the games. */
+  children?: ReactNode;
   path: string;
   card: CollectionCard;
   saveCard: (card: CollectionCard) => Promise<void>;
@@ -95,8 +109,42 @@ type Props = {
   ) => void;
 };
 
+/** The bar of a database. It holds only the heading until the games can be listed. */
+export function DatabaseBar({ children }: { children: ReactNode }) {
+  return (
+    <div role="toolbar" aria-label="Database" className={bar}>
+      {children}
+    </div>
+  );
+}
+
+export function activeFilters({
+  player,
+  event,
+  year,
+  result,
+  extra,
+}: DatabaseGameQuery) {
+  const years = extra && (extra.since !== null || extra.until !== null);
+  return [
+    player,
+    event,
+    year,
+    result,
+    extra?.white,
+    extra?.black,
+    years,
+  ].filter(Boolean).length;
+}
+
+function focusField(field: HTMLInputElement | null) {
+  field?.focus();
+}
+
 export function DatabaseGames({
   selectBeforeOpen = false,
+  heading,
+  children,
   path,
   open,
   card,
@@ -106,14 +154,18 @@ export function DatabaseGames({
   openDatabase,
   refresh = 0,
 }: Props) {
+  const [filtering, setFiltering] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const [actionMenu, setActionMenu] = useState<MenuPoint>();
+  const actionButton = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useState(basicColumns);
   const visible = columns.filter(({ key }) => shown.includes(key));
   const [columnMenu, setColumnMenu] = useState<MenuPoint>();
   const chooser = useRef<HTMLButtonElement>(null);
-  function chooseColumnsBelow(element: Element) {
+  function below(element: Element): MenuPoint {
     const { left, bottom } = element.getBoundingClientRect();
-    setColumnMenu({ x: left, y: bottom });
+    return { x: left, y: bottom };
   }
   const [naming, setNaming] = useState(false);
   const [picked, setPicked] = useState<{
@@ -175,8 +227,7 @@ export function DatabaseGames({
       next.white || next.black || next.since !== null || next.until !== null;
     setQuery({ ...basic, ...(active && { extra: next }), page: 1 });
   }
-  const filtered =
-    query.player || query.event || query.year || query.result || query.extra;
+  const filtered = activeFilters(query);
   const taken = card.searches.some(
     (saved) => saved.name.toLowerCase() === label.trim().toLowerCase(),
   );
@@ -281,10 +332,8 @@ export function DatabaseGames({
   let status = "";
   if (updating) {
     status = "Loading games…";
-  } else if (typeof result === "string") {
-    status = result;
   } else if (!page) {
-    status = "Loading games…";
+    status = result === null ? "Loading games…" : "";
   } else if (page.rows.length === 0) {
     status = "No matching games";
   } else if (hasPages) {
@@ -294,8 +343,165 @@ export function DatabaseGames({
     status = `${page.total} ${page.total === 1 ? "match" : "matches"}`;
   }
 
+  const selectedEntries = (current: number) =>
+    gameEntries({
+      selected: true,
+      act: (action) => void act(current, action),
+      copy: () => void copy(current),
+    });
+
   return (
     <>
+      <DatabaseBar>
+        {heading}
+        {heading && <span className={divider} />}
+        <button
+          type="button"
+          ref={filterButton}
+          className={trigger}
+          aria-expanded={filtering}
+          onClick={() => setFiltering(!filtering)}
+        >
+          <ListFilter aria-hidden="true" />
+          Filter
+          {filtered > 0 && <span className={badge}>{filtered}</span>}
+        </button>
+        {filtered > 0 && (
+          <button
+            type="button"
+            className={trigger}
+            aria-label="Clear filters"
+            title="Clear filters"
+            onClick={() => {
+              setQuery({
+                ...firstPage,
+                sort: query.sort,
+                descending: query.descending,
+              });
+              // This button goes away with the last filter.
+              filterButton.current?.focus();
+            }}
+          >
+            <X aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          ref={actionButton}
+          className={trigger}
+          aria-haspopup="menu"
+          aria-expanded={!!actionMenu}
+          disabled={updating || !selection?.current}
+          title="Actions for the selected games"
+          onClick={(event) => setActionMenu(below(event.currentTarget))}
+        >
+          Actions
+          <ChevronDown aria-hidden="true" />
+        </button>
+        {actionMenu && (
+          <Menu
+            name="Actions"
+            placement={{ point: actionMenu }}
+            entries={
+              selection?.current ? selectedEntries(selection.current) : []
+            }
+            onClose={(reason) => {
+              setActionMenu(undefined);
+              if (reason === "dismiss") actionButton.current?.focus();
+            }}
+          />
+        )}
+        <span role="status">
+          {done || (countSelected > 0 ? `${countSelected} selected` : "")}
+        </span>
+        <p aria-live="polite" className={pages}>
+          {status}
+        </p>
+        {hasPages && (
+          <>
+            <button
+              type="button"
+              className={trigger}
+              aria-label="Previous page"
+              title="Previous page"
+              disabled={updating || !page || query.page === 1}
+              onClick={() => setQuery({ ...query, page: query.page - 1 })}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={trigger}
+              aria-label="Next page"
+              title="Next page"
+              disabled={
+                updating || !page || query.page * pageSize >= page.total
+              }
+              onClick={() => setQuery({ ...query, page: query.page + 1 })}
+            >
+              <ChevronRight aria-hidden="true" />
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          ref={chooser}
+          className={trigger}
+          aria-label="Choose game columns"
+          title="Choose game columns"
+          aria-haspopup="menu"
+          aria-expanded={!!columnMenu}
+          onClick={(event) => setColumnMenu(below(event.currentTarget))}
+        >
+          <Columns3 aria-hidden="true" />
+        </button>
+        {columnMenu && (
+          <Menu
+            name="Game columns"
+            placement={{ point: columnMenu }}
+            entries={[
+              {
+                name: "#",
+                checked: true,
+                disabled: true,
+                run: () => undefined,
+              },
+              ...columns.map(({ key, title }) => {
+                const checked = shown.includes(key);
+                return {
+                  name: title,
+                  checked,
+                  disabled: false,
+                  staysOpen: true,
+                  run: () =>
+                    setShown(
+                      checked
+                        ? shown.filter((other) => other !== key)
+                        : [...shown, key],
+                    ),
+                };
+              }),
+            ]}
+            onClose={(reason) => {
+              setColumnMenu(undefined);
+              // The heading under the cursor may be hidden by now.
+              if (reason === "dismiss")
+                chooser.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+        <button
+          type="button"
+          className={trigger}
+          aria-label="Show preview"
+          title={previewHidden ? "Show preview" : "Hide preview"}
+          aria-pressed={!previewHidden}
+          onClick={() => hidePreview(!previewHidden)}
+        >
+          <PanelRight aria-hidden="true" />
+        </button>
+      </DatabaseBar>
+      {children}
       {printed && (
         <PrintGames
           path={path}
@@ -304,8 +510,13 @@ export function DatabaseGames({
         />
       )}
       {failure && (
-        <p role="alert" className={refusal}>
+        <p role="alert" className={`${message} ${refusal}`}>
           {failure}
+        </p>
+      )}
+      {typeof result === "string" && !updating && (
+        <p role="status" className={`${message} ${refusal}`}>
+          {result}
         </p>
       )}
       <AnalyseGames
@@ -315,277 +526,173 @@ export function DatabaseGames({
         created={created}
         openDatabase={openDatabase}
       />
-      {card.searches.length > 0 && (
-        <div className={stylesSaved}>
-          <span>Saved searches</span>
-          {card.searches.map((search) => (
-            <div key={search.name}>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdvanced(!!search.query.extra);
-                  setQuery({ ...search.query, page: 1 });
-                }}
-              >
-                {search.name}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                title="Remove saved search"
-                aria-label={`Remove saved search ${search.name}`}
-                onClick={() =>
-                  void save({
-                    ...card,
-                    searches: card.searches.filter((other) => other !== search),
-                  })
-                }
-              >
-                <X size={13} aria-hidden="true" />
-              </button>
+      {filtering && (
+        <div>
+          {card.searches.length > 0 && (
+            <div className={stylesSaved}>
+              <span>Saved searches</span>
+              {card.searches.map((search) => (
+                <div key={search.name}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdvanced(!!search.query.extra);
+                      setQuery({ ...search.query, page: 1 });
+                    }}
+                  >
+                    {search.name}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title="Remove saved search"
+                    aria-label={`Remove saved search ${search.name}`}
+                    onClick={() =>
+                      void save({
+                        ...card,
+                        searches: card.searches.filter(
+                          (other) => other !== search,
+                        ),
+                      })
+                    }
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
-      <div className={filters}>
-        {textFilters.map(([key, label]) => (
-          <label key={key}>
-            {label}
-            <input
-              type="text"
-              size={key === "year" ? 4 : 14}
-              inputMode={key === "year" ? "numeric" : "text"}
-              maxLength={key === "year" ? 4 : undefined}
-              value={query[key] ?? ""}
-              onChange={(event) => filter(key, event.target.value)}
-            />
-          </label>
-        ))}
-        <label>
-          Result
-          <select
-            value={query.result ?? ""}
-            onChange={(event) => filter("result", event.target.value)}
-          >
-            <option value="">All results</option>
-            {["1-0", "0-1", "1/2-1/2", "*"].map((value) => (
-              <option key={value}>{value}</option>
+          )}
+          <div className={filters}>
+            {textFilters.map(([key, label]) => (
+              <label key={key}>
+                {label}
+                <input
+                  type="text"
+                  ref={key === "player" ? focusField : undefined}
+                  size={key === "year" ? 4 : 14}
+                  inputMode={key === "year" ? "numeric" : "text"}
+                  maxLength={key === "year" ? 4 : undefined}
+                  value={query[key] ?? ""}
+                  onChange={(event) => filter(key, event.target.value)}
+                />
+              </label>
             ))}
-          </select>
-        </label>
-        <button
-          type="button"
-          className={button}
-          aria-expanded={advanced}
-          onClick={() => setAdvanced(!advanced)}
-        >
-          <SlidersHorizontal aria-hidden="true" />
-          {query.extra ? "More filters •" : "More filters"}
-        </button>
-        <button
-          type="button"
-          className={button}
-          aria-expanded={naming}
-          onClick={() => setNaming(!naming)}
-          disabled={busy}
-        >
-          <Bookmark aria-hidden="true" />
-          Save search…
-        </button>
-        <button
-          type="button"
-          className={button}
-          disabled={!filtered}
-          onClick={() =>
-            setQuery({
-              ...firstPage,
-              sort: query.sort,
-              descending: query.descending,
-            })
-          }
-        >
-          Clear filters
-        </button>
-      </div>
-      {advanced && (
-        <div className={filters}>
-          {(["white", "black"] as const).map((key) => (
-            <label key={key}>
-              {key === "white" ? "White player" : "Black player"}
-              <input
-                type="text"
-                size={14}
-                value={query.extra?.[key] ?? ""}
-                onChange={(event) => updateExtra({ [key]: event.target.value })}
-              />
+            <label>
+              Result
+              <select
+                value={query.result ?? ""}
+                onChange={(event) => filter("result", event.target.value)}
+              >
+                <option value="">All results</option>
+                {["1-0", "0-1", "1/2-1/2", "*"].map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
             </label>
-          ))}
-          {(["since", "until"] as const).map((key) => (
-            <label key={key}>
-              {key === "since" ? "From year" : "Through year"}
-              <input
-                type="text"
-                size={4}
-                maxLength={4}
-                inputMode="numeric"
-                value={query.extra?.[key] ?? ""}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (/^\d{0,4}$/.test(value))
-                    updateExtra({ [key]: value ? Number(value) : null });
-                }}
-              />
-            </label>
-          ))}
-        </div>
-      )}
-      {naming && (
-        <form
-          className={filters}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (busy || !label.trim() || taken || updating || !page) return;
-            void save(
-              {
-                ...card,
-                searches: [
-                  ...card.searches,
-                  { name: label.trim(), query: { ...query, page: 1 } },
-                ],
-              },
-              true,
-            );
-          }}
-        >
-          <label>
-            Search name
-            <input
-              type="text"
-              required
+            <button
+              type="button"
+              className={button}
+              aria-expanded={advanced}
+              onClick={() => setAdvanced(!advanced)}
+            >
+              <SlidersHorizontal aria-hidden="true" />
+              {query.extra ? "More filters •" : "More filters"}
+            </button>
+            <button
+              type="button"
+              className={button}
+              aria-expanded={naming}
+              onClick={() => setNaming(!naming)}
               disabled={busy}
-              maxLength={60}
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-            />
-          </label>
-          {taken && <span className={refusal}>Choose a different name.</span>}
-          <button
-            type="submit"
-            className={button}
-            disabled={busy || taken || !label.trim() || !page || updating}
-          >
-            Save filters and sort
-          </button>
-          <button
-            type="button"
-            className={button}
-            onClick={() => setNaming(false)}
-          >
-            Cancel
-          </button>
-        </form>
-      )}
-      <div className={paging}>
-        <p
-          aria-live="polite"
-          className={typeof result === "string" ? refusal : count}
-        >
-          {status}
-        </p>
-        <div className={selectionTools}>
-          <button
-            type="button"
-            ref={chooser}
-            className={button}
-            aria-label="Choose game columns"
-            title="Choose game columns"
-            aria-haspopup="menu"
-            aria-expanded={!!columnMenu}
-            onClick={(event) => chooseColumnsBelow(event.currentTarget)}
-          >
-            <Columns3 size={15} aria-hidden="true" />
-          </button>
-          {columnMenu && (
-            <Menu
-              name="Game columns"
-              placement={{ point: columnMenu }}
-              entries={[
-                {
-                  name: "#",
-                  checked: true,
-                  disabled: true,
-                  run: () => undefined,
-                },
-                ...columns.map(({ key, title }) => {
-                  const checked = shown.includes(key);
-                  return {
-                    name: title,
-                    checked,
-                    disabled: false,
-                    staysOpen: true,
-                    run: () =>
-                      setShown(
-                        checked
-                          ? shown.filter((other) => other !== key)
-                          : [...shown, key],
-                      ),
-                  };
-                }),
-              ]}
-              onClose={(reason) => {
-                setColumnMenu(undefined);
-                // The heading under the cursor may be hidden by now.
-                if (reason === "dismiss")
-                  chooser.current?.focus({ preventScroll: true });
+            >
+              <Bookmark aria-hidden="true" />
+              Save search…
+            </button>
+          </div>
+          {advanced && (
+            <div className={filters}>
+              {(["white", "black"] as const).map((key) => (
+                <label key={key}>
+                  {key === "white" ? "White player" : "Black player"}
+                  <input
+                    type="text"
+                    size={14}
+                    value={query.extra?.[key] ?? ""}
+                    onChange={(event) =>
+                      updateExtra({ [key]: event.target.value })
+                    }
+                  />
+                </label>
+              ))}
+              {(["since", "until"] as const).map((key) => (
+                <label key={key}>
+                  {key === "since" ? "From year" : "Through year"}
+                  <input
+                    type="text"
+                    size={4}
+                    maxLength={4}
+                    inputMode="numeric"
+                    value={query.extra?.[key] ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (/^\d{0,4}$/.test(value))
+                        updateExtra({ [key]: value ? Number(value) : null });
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          {naming && (
+            <form
+              className={filters}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (busy || !label.trim() || taken || updating || !page) return;
+                void save(
+                  {
+                    ...card,
+                    searches: [
+                      ...card.searches,
+                      { name: label.trim(), query: { ...query, page: 1 } },
+                    ],
+                  },
+                  true,
+                );
               }}
-            />
-          )}
-          {previewHidden && (
-            <button
-              type="button"
-              className={button}
-              onClick={() => hidePreview(false)}
             >
-              <PanelRightOpen size={15} aria-hidden="true" /> Show preview
-            </button>
+              <label>
+                Search name
+                <input
+                  type="text"
+                  required
+                  disabled={busy}
+                  maxLength={60}
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                />
+              </label>
+              {taken && (
+                <span className={refusal}>Choose a different name.</span>
+              )}
+              <button
+                type="submit"
+                className={button}
+                disabled={busy || taken || !label.trim() || !page || updating}
+              >
+                Save filters and sort
+              </button>
+              <button
+                type="button"
+                className={button}
+                onClick={() => setNaming(false)}
+              >
+                Cancel
+              </button>
+            </form>
           )}
-          <span role="status">
-            {done || (countSelected > 0 ? `${countSelected} selected` : "")}
-          </span>
-          <button
-            type="button"
-            className={button}
-            disabled={updating || !selection?.current}
-            title="Copy selected table rows (Ctrl+C)"
-            onClick={() => selection?.current && void copy(selection.current)}
-          >
-            <Copy aria-hidden="true" />
-            Copy rows
-          </button>
         </div>
-        {hasPages && (
-          <>
-            <button
-              type="button"
-              className={button}
-              disabled={updating || !page || query.page === 1}
-              onClick={() => setQuery({ ...query, page: query.page - 1 })}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className={button}
-              disabled={
-                updating || !page || query.page * pageSize >= page.total
-              }
-              onClick={() => setQuery({ ...query, page: query.page + 1 })}
-            >
-              Next
-            </button>
-          </>
-        )}
-      </div>
+      )}
       <GamePreview
         game={
           preview
@@ -617,7 +724,7 @@ export function DatabaseGames({
                   if (event.clientX)
                     setColumnMenu({ x: event.clientX, y: event.clientY });
                   else if (event.target instanceof Element)
-                    chooseColumnsBelow(event.target);
+                    setColumnMenu(below(event.target));
                 }}
               >
                 <tr>

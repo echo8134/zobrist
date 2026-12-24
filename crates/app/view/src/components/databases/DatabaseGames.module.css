@@ -1,11 +1,90 @@
+/* The bar follows the Files toolbar. In a tile it has no row of its own to fill. */
+.bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--list-line-color);
+  font-size: 12px;
+  font-weight: 500;
+}
+section > .bar {
+  padding: var(--page-row-padding) var(--page-row-inset);
+}
+.bar > :is(h2, span, p) {
+  margin: 0 var(--files-toolbar-gap) 0 0;
+}
+.bar > h2 {
+  margin-left: calc(var(--page-content-inset) - var(--page-row-inset));
+}
+.bar > span[role="status"] {
+  margin-left: var(--tab-strip-gap);
+  color: var(--analysis-accent);
+}
+.bar > .divider {
+  height: 15px;
+  margin: 0 4px 0 0;
+  border-left: 1px solid var(--button-line-color);
+}
+.bar > .pages {
+  margin-left: auto;
+  color: var(--file-line-color);
+  font-variant-numeric: tabular-nums;
+}
+.trigger {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: var(--button-corner-radius);
+  background: transparent;
+  white-space: nowrap;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.trigger svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: var(--icon-button-icon-stroke);
+}
+.trigger[aria-haspopup] svg:last-child:not(:first-child) {
+  width: 12px;
+  height: 12px;
+}
+.trigger[aria-pressed="true"] {
+  color: var(--analysis-accent);
+}
+.trigger:enabled:hover,
+.trigger[aria-expanded="true"] {
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+.trigger:disabled {
+  color: var(--dim-icon-button-color);
+  cursor: default;
+}
+.badge {
+  color: var(--analysis-accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.message {
+  margin: var(--files-toolbar-gap) 0 0;
+  overflow-wrap: anywhere;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: var(--files-toolbar-gap);
-  margin-top: var(--list-gap-above);
-  padding-top: var(--list-gap-above);
-  border-top: 1px solid var(--list-line-color);
+  margin-top: var(--files-toolbar-gap);
 }
 
 .filters label {
@@ -29,11 +108,6 @@
   font: inherit;
 }
 
-.filters + .filters {
-  margin-top: var(--files-toolbar-gap);
-  padding-top: 0;
-  border: 0;
-}
 /* WebKit resets the scroll position of a hidden box that is itself a query container, so its parent is the container. */
 .tableWidth {
   container: games / inline-size;
@@ -92,7 +166,7 @@
 }
 .saved {
   flex-wrap: wrap;
-  margin-top: var(--list-gap-above);
+  margin-top: var(--files-toolbar-gap);
   color: var(--file-line-color);
 }
 .saved div {
@@ -113,32 +187,6 @@
 .saved button:hover {
   color: var(--text-color);
 }
-.paging {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--files-toolbar-gap);
-}
-
-.paging:has(p:not(:empty)) {
-  margin-top: var(--list-gap-above);
-}
-
-.paging p {
-  margin: 0 auto 0 0;
-}
-
-.selectionTools {
-  display: flex;
-  align-items: center;
-  gap: var(--files-toolbar-gap);
-  color: var(--analysis-accent);
-}
-
-.paging:has(.selectionTools) {
-  margin-top: var(--files-toolbar-gap);
-}
-
 .sort {
   display: inline-flex;
   align-items: center;

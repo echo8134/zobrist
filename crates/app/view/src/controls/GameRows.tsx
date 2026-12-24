@@ -7,7 +7,7 @@ import {
 } from "react";
 import { CloseTile } from "../component";
 import type { GameRow } from "../generated/GameRow";
-import { Menu, type MenuPoint } from "./Menu";
+import { Menu, type MenuAction, type MenuPoint } from "./Menu";
 
 export type GameSelection = {
   anchor: number;
@@ -78,6 +78,37 @@ const gameActions = [
   ["Analyse", "Analyse game…", "Analyse selected games…"],
 ] as const;
 export type GameAction = (typeof gameActions)[number][0];
+
+/** What a menu offers for the selected games, or for a single game outside the selection. */
+export function gameEntries({
+  selected,
+  act,
+  copy,
+}: {
+  selected: boolean;
+  act?: (action: GameAction) => void;
+  copy?: () => void;
+}): MenuAction[] {
+  return [
+    ...(act
+      ? gameActions.map(([action, one, several]) => ({
+          name: selected ? several : one,
+          disabled: false,
+          run: () => act(action),
+        }))
+      : []),
+    ...(copy
+      ? [
+          {
+            name: selected ? "Copy selected rows" : "Copy row",
+            shortcut: "Ctrl+C",
+            disabled: false,
+            run: copy,
+          },
+        ]
+      : []),
+  ];
+}
 
 /** A column after the number, which every list shows because its cell opens the game. */
 export type GameColumn = Exclude<keyof GameRow, "number">;
@@ -192,26 +223,7 @@ export function GameLine({
               disabled: false,
               run: () => open(true),
             },
-            ...gameActions.flatMap(([action, one, selected]) =>
-              row?.act
-                ? [
-                    {
-                      name: row.selected ? selected : one,
-                      disabled: false,
-                      run: () => row.act?.(action),
-                    },
-                  ]
-                : [],
-            ),
-            ...(row?.copy
-              ? [
-                  {
-                    name: row.selected ? "Copy selected rows" : "Copy row",
-                    disabled: false,
-                    run: row.copy,
-                  },
-                ]
-              : []),
+            ...(row ? gameEntries(row) : []),
             ...(closeTile
               ? [
                   { separator: "tile" },
