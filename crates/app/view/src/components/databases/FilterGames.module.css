@@ -1,0 +1,177 @@
+.bar,
+.saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: var(--files-toolbar-gap) 0 0;
+  padding: 0;
+  border: none;
+  font-size: 12px;
+}
+
+.bar button,
+.saved button,
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--field-corner-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.bar > button,
+.chip {
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+
+.bar > .chip {
+  padding-right: 0;
+  color: var(--text-color);
+}
+
+.saved .chip {
+  gap: 0;
+  padding: 0;
+}
+
+.bar button,
+.saved button {
+  cursor: pointer;
+}
+
+.chip button[aria-label] {
+  padding: 0 6px;
+  color: var(--file-line-color);
+}
+
+.bar button:hover,
+.saved button:hover {
+  color: var(--text-color);
+}
+
+.bar svg,
+.saved svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+/* Two columns of fields need more room than a question. */
+.roomy {
+  width: min(4 / 3 * var(--dialog-width), 90vw);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--collection-inset) var(--list-gap-above);
+  margin-top: var(--list-gap-above);
+}
+
+.fields .wide {
+  grid-column: 1 / -1;
+}
+
+.fields fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.fields label,
+.naming label {
+  display: grid;
+  min-width: 0;
+  gap: var(--tab-strip-gap);
+  color: var(--list-head-color);
+}
+
+.fields legend {
+  margin-bottom: var(--tab-strip-gap);
+  padding: 0;
+  color: var(--list-head-color);
+}
+
+.range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--files-toolbar-gap);
+}
+
+.fields :is(input, select),
+.naming input {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--field-height);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: var(--text-color);
+  font: inherit;
+}
+
+.fields input::placeholder {
+  color: var(--dim-icon-button-color);
+}
+
+.results {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--files-toolbar-gap);
+}
+
+.results button {
+  height: var(--field-height);
+  padding: 0;
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.results button[aria-pressed="true"] {
+  border-color: var(--analysis-accent);
+  background: var(--analysis-tint);
+  color: var(--analysis-accent);
+}
+
+.naming {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--files-toolbar-gap);
+  margin-top: var(--list-gap-above);
+}
+
+.naming label {
+  flex: 1;
+}
+
+.naming p {
+  width: 100%;
+  margin: 0;
+}
+
+.actions {
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+/* Cancel and the main button stand apart from the others. */
+.spread {
+  margin-right: auto;
+}

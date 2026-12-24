@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { basicColumns, GameRows, selectGames } from "../../controls/GameRows";
 import type { GameRow } from "../../generated/GameRow";
 import { ask } from "../../ipc";
-import { activeFilters, DatabaseGames, firstPage } from "./DatabaseGames";
+import { DatabaseGames, firstPage } from "./DatabaseGames";
+import { activeFilters } from "./FilterGames";
 
 const path = "Club.zobrist";
 
@@ -104,12 +105,39 @@ test("the sort marker stays with the visible rows while another order loads", ()
 });
 
 test.each([
-  [0, {}],
-  [2, { player: "Ada", result: "1-0" }],
-  [1, { extra: { white: "", black: "", since: 1990, until: 2000 } }],
-  [2, { extra: { white: "Ada", black: "", since: null, until: 0 } }],
-])("counts %i active filters in %j", (expected, filters) => {
-  expect(activeFilters({ ...firstPage, ...filters })).toBe(expected);
+  [{}, {}, []],
+  [
+    { player: "Ada" },
+    { results: ["0-1", "1-0"] },
+    ["Player: Ada", "1-0 or 0-1"],
+  ],
+  [{}, { since: 1990, until: 2000 }, ["Year 1990–2000"]],
+  [{}, { white: "Ada", until: 0 }, ["White: Ada", "Year through 0"]],
+  [
+    { event: "Cup" },
+    { opponent: "Ben", black: "Cora", since: 2025, until: 2025 },
+    ["Opponent: Ben", "Black: Cora", "Event: Cup", "Year 2025"],
+  ],
+  [
+    {},
+    { eco_from: "B9", elo_from: 2500, elo_of: "One" as const },
+    ["ECO from B9", "Elo from 2500, at least one player"],
+  ],
+])("names the active filters in %j and %j", (basic, extra, names) => {
+  const query = {
+    ...firstPage,
+    ...basic,
+    extra: { ...firstPage.extra, ...extra },
+    page: 3,
+  };
+  const active = activeFilters(query);
+  expect(active.map(({ text }) => text)).toEqual(names);
+  for (const { text, without } of active) {
+    expect(without.page).toBe(1);
+    expect(activeFilters(without).map((left) => left.text)).toEqual(
+      names.filter((name) => name !== text),
+    );
+  }
 });
 
 const five = [5, 4, 3, 2, 1].map((number) => row(number, `W${number}`, "B"));

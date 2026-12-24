@@ -79,35 +79,6 @@ section > .bar {
   overflow-wrap: anywhere;
 }
 
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--files-toolbar-gap);
-  margin-top: var(--files-toolbar-gap);
-}
-
-.filters label {
-  display: grid;
-  flex-grow: 1;
-  min-width: 0;
-  gap: var(--tab-strip-gap);
-  color: var(--list-head-color);
-}
-
-.filters input,
-.filters select {
-  box-sizing: border-box;
-  min-width: 0;
-  height: var(--field-height);
-  padding: var(--field-padding);
-  border: 1px solid var(--field-line-color);
-  border-radius: var(--field-corner-radius);
-  background: var(--background-color);
-  color: var(--text-color);
-  font: inherit;
-}
-
 /* WebKit resets the scroll position of a hidden box that is itself a query container, so its parent is the container. */
 .tableWidth {
   container: games / inline-size;
@@ -156,36 +127,6 @@ section > .bar {
       var(--list-result-width)
     );
   }
-}
-.saved,
-.saved div,
-.saved button {
-  display: flex;
-  align-items: center;
-  gap: var(--files-toolbar-gap);
-}
-.saved {
-  flex-wrap: wrap;
-  margin-top: var(--files-toolbar-gap);
-  color: var(--file-line-color);
-}
-.saved div {
-  gap: 0;
-  border-radius: var(--field-corner-radius);
-  background: var(--analysis-tint);
-  color: var(--analysis-accent);
-}
-.saved button {
-  min-height: var(--field-height);
-  background: none;
-  border: none;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-.saved button:hover {
-  color: var(--text-color);
 }
 .sort {
   display: inline-flex;
