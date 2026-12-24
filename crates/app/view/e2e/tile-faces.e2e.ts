@@ -529,6 +529,33 @@ describe("the faces in their tiles", function () {
       },
       app,
     );
+
+    // Through its own tile down to the edge of the page.
+    const lower = await rectangleOf(grip, app);
+    const spanning = { x: 54, y: 643, width: 1220, height: 151 };
+    try {
+      nativePointer(
+        ...to(lower.x + 10, lower.y + 10),
+        "press",
+        "1",
+        ...to(1100, 700),
+        ...to(1100, 790),
+      );
+      await app.waitUntil(async () =>
+        isDeepStrictEqual(await rectangleOf(landing, app), spanning),
+      );
+    } finally {
+      nativePointer("release", "1");
+    }
+    await expectTiles(
+      {
+        Board: { ...board, height: 551 },
+        Notation: { ...notation, height: 300 },
+        Database: { ...reference, y: 392, height: 245 },
+        Engine: spanning,
+      },
+      app,
+    );
     await expectWritten(["e4", "[e5]"]);
     await choose("Layout", "Arrange automatically", app);
     await expectTiles(initial, app);
