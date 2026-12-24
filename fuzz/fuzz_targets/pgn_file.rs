@@ -70,7 +70,8 @@ fn check(change: u8, choice: u8, bytes: &[u8], directory: &Path) {
         Some((game, _)) if change & 4 != 0 => game.clone(),
         _ => new_game(change >> 2),
     };
-    // A tag line that the file breaks off is read in another way once a line follows it.
+    // A tag line that the file breaks off is read in another way once a line follows it. It can
+    // then even stand in a game of its own.
     let unfinished = matches!(games.last(), Some((_, Some(Reason::UnreadableTagLine))));
     let accepted = match change % 4 {
         0 => {
@@ -107,7 +108,7 @@ fn check(change: u8, choice: u8, bytes: &[u8], directory: &Path) {
     if accepted {
         let mut after = read(&path);
         if unfinished && change.is_multiple_of(4) && after.len() > games.len() {
-            after.remove(games.len() - 1);
+            after.drain(games.len() - 1..after.len() - 1);
         }
         assert_eq!(after.len(), games.len());
         for (number, (after, expected)) in (1..).zip(after.iter().zip(&games)) {
