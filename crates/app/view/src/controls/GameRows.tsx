@@ -74,6 +74,7 @@ const gameActions = [
   ["Copy", "Copy game", "Copy selected games"],
   ["Export", "Export game…", "Export selected games…"],
   ["Train", "Train with game…", "Train with selected games…"],
+  ["Analyse", "Analyse game…", "Analyse selected games…"],
 ] as const;
 export type GameAction = (typeof gameActions)[number][0];
 

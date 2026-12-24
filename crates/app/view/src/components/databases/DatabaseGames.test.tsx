@@ -73,6 +73,7 @@ function render() {
       saveCard={vi.fn()}
       open={vi.fn()}
       created={created}
+      openDatabase={vi.fn()}
     />,
   );
 }

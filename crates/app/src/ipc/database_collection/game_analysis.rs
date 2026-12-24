@@ -8,14 +8,29 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use zobrist_core::game::Game;
 use zobrist_engine::GameAnalyser;
 use zobrist_store::PgnGameRow;
 
 use super::{RunningWrite, selection};
-use crate::ipc::engines::default_program;
+use crate::ipc::{Response, engines::default_program};
+
+/// The games the player selected for the default engine.
+#[derive(Deserialize, TS)]
+pub struct GamesToAnalyse {
+    /// Collection containing the games. It stays unchanged.
+    path: PathBuf,
+    /// Distinct original game numbers, in the order the player sees them.
+    #[ts(type = "Array<number>")]
+    numbers: Vec<NonZeroU64>,
+    /// The new collection for the analysed games.
+    destination: PathBuf,
+    /// Thinking time for each position in milliseconds.
+    #[ts(type = "number")]
+    thinking_time: NonZeroU32,
+}
 
 /// The latest analysis of this session, while it runs and after its end.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
@@ -33,6 +48,15 @@ pub struct GameAnalysis {
     finished: Vec<AnalysedRow>,
     /// Absent while the engine works.
     end: Option<AnalysisEnd>,
+}
+
+impl GameAnalysis {
+    /// Counts the positions that the engine has seen and the time for those it has not.
+    fn reach(&mut self, done: usize, thinking_time: Duration) {
+        self.done = done;
+        let left = u32::try_from(self.positions.saturating_sub(done)).unwrap_or(u32::MAX);
+        self.seconds_left = thinking_time.saturating_mul(left).as_secs();
+    }
 }
 
 /// Centipawns lost per move on average. A side without a move has no loss.
@@ -69,12 +93,12 @@ pub(in crate::ipc) struct GameAnalysisTask {
 }
 
 impl GameAnalysisTask {
-    pub(in crate::ipc) fn new(source: PathBuf, destination: PathBuf, games: usize) -> Self {
+    pub(in crate::ipc) fn new(games: &GamesToAnalyse) -> Self {
         Self {
             state: Mutex::new(GameAnalysis {
-                source,
-                destination,
-                games,
+                source: games.path.clone(),
+                destination: games.destination.clone(),
+                games: games.numbers.len(),
                 ..GameAnalysis::default()
             }),
             ..Self::default()
@@ -99,108 +123,97 @@ impl GameAnalysisTask {
     }
 }
 
-pub(super) fn answer(
-    directory: &Path,
-    source: &Path,
-    numbers: &[NonZeroU64],
-    destination: &Path,
-    thinking_time: NonZeroU32,
-    write: &RunningWrite,
-) -> io::Result<GameAnalysis> {
-    let task = write
-        .game_analysis()
-        .ok_or_else(|| io::Error::other("The analysis was not started."))?;
-    let worker = task.worker.lock().unwrap_or_else(PoisonError::into_inner);
-    let thinking_time = Duration::from_millis(thinking_time.get().into());
-    let end = run(
-        directory,
-        source,
-        numbers,
-        destination,
-        thinking_time,
-        write,
-        task,
-    )
-    .unwrap_or_else(|error| AnalysisEnd::Failed {
-        message: error.to_string(),
-    });
-    drop(worker);
-    let mut state = task.state();
-    state.end = Some(end);
-    Ok(state.clone())
-}
-
-fn run(
-    directory: &Path,
-    source: &Path,
-    numbers: &[NonZeroU64],
-    destination: &Path,
-    thinking_time: Duration,
-    write: &RunningWrite,
-    task: &GameAnalysisTask,
-) -> io::Result<AnalysisEnd> {
-    // The engine may work for hours. A name that cannot be used must show before that.
-    selection::check_new_collection(destination)?;
-    let games = selection::selected(source, numbers)?;
-    // The engine sees the position before each move and the one after the last.
-    let positions = |game: &Game| match game.counts().main_line_moves {
-        0 => 0,
-        moves => moves + 1,
-    };
-    task.state().positions = games.iter().map(positions).sum();
-    let (program, options) = default_program(directory)?;
-    let mut finished = Vec::new();
-    let failure = analyse(
-        &program,
-        &options,
-        thinking_time,
-        numbers,
-        games,
-        task,
-        &mut finished,
-    )
-    .err();
-    if finished.is_empty() {
-        return failure.map_or(Ok(AnalysisEnd::Stopped), Err);
+impl GamesToAnalyse {
+    pub(super) fn answer(
+        &self,
+        directory: &Path,
+        write: Option<&RunningWrite>,
+    ) -> io::Result<Response> {
+        let not_started = || io::Error::other("The analysis was not started.");
+        let write = write.ok_or_else(not_started)?;
+        let task = write.game_analysis().ok_or_else(not_started)?;
+        let worker = task.worker.lock().unwrap_or_else(PoisonError::into_inner);
+        let end = self
+            .run(directory, write, task)
+            .unwrap_or_else(|error| AnalysisEnd::Failed {
+                message: error.to_string(),
+            });
+        drop(worker);
+        let mut state = task.state();
+        state.end = Some(end);
+        Ok(Response::AnalyseDatabaseGames {
+            analysis: state.clone(),
+        })
     }
-    selection::save_new(directory, &finished, destination, None, write.permission())?;
-    Ok(AnalysisEnd::Saved {
-        failure: failure.map(|error| error.to_string()),
-    })
-}
 
-/// Leaves the games finished before a stop or an error in `finished`.
-fn analyse(
-    program: &Path,
-    options: &BTreeMap<String, String>,
-    thinking_time: Duration,
-    numbers: &[NonZeroU64],
-    games: Vec<Game>,
-    task: &GameAnalysisTask,
-    finished: &mut Vec<Game>,
-) -> io::Result<()> {
-    let mut engine = GameAnalyser::start(program, options, thinking_time)?;
-    for (number, game) in numbers.iter().zip(games) {
-        let analysed = engine.analyse(game, &task.stop, || {
+    fn run(
+        &self,
+        directory: &Path,
+        write: &RunningWrite,
+        task: &GameAnalysisTask,
+    ) -> io::Result<AnalysisEnd> {
+        // The engine may work for hours. A name that cannot be used must show before that.
+        selection::check_new_collection(&self.destination)?;
+        let games = selection::selected(&self.path, &self.numbers)?;
+        // The engine sees the position before each move and the one after the last.
+        let positions = |game: &Game| match game.counts().main_line_moves {
+            0 => 0,
+            moves => moves + 1,
+        };
+        {
             let mut state = task.state();
-            state.done += 1;
-            let left = state.positions.saturating_sub(state.done);
-            state.seconds_left = thinking_time
-                .saturating_mul(u32::try_from(left).unwrap_or(u32::MAX))
-                .as_secs();
-        })?;
-        let Some(analysed) = analysed else { break };
-        let row = PgnGameRow::new(number.get(), &analysed.game);
-        task.state().finished.push(AnalysedRow {
-            number: *number,
-            white: row.white,
-            black: row.black,
-            white_loss: analysed.white_loss,
-            black_loss: analysed.black_loss,
-        });
-        finished.push(analysed.game);
+            state.positions = games.iter().map(positions).sum();
+            state.reach(0, self.thinking_time());
+        }
+        let (program, options) = default_program(directory)?;
+        let mut finished = Vec::new();
+        let failure = self
+            .analyse(&program, &options, games, task, &mut finished)
+            .err();
+        if finished.is_empty() {
+            return failure.map_or(Ok(AnalysisEnd::Stopped), Err);
+        }
+        let task = write.permission();
+        selection::save_new(directory, &finished, &self.destination, None, task)?;
+        Ok(AnalysisEnd::Saved {
+            failure: failure.map(|error| error.to_string()),
+        })
     }
-    Ok(())
+
+    /// Leaves the games finished before a stop or an error in `finished`.
+    fn analyse(
+        &self,
+        program: &Path,
+        options: &BTreeMap<String, String>,
+        games: Vec<Game>,
+        task: &GameAnalysisTask,
+        finished: &mut Vec<Game>,
+    ) -> io::Result<()> {
+        let thinking_time = self.thinking_time();
+        let mut engine = GameAnalyser::start(program, options, thinking_time)?;
+        for (number, game) in self.numbers.iter().zip(games) {
+            let analysed = engine.analyse(game, &task.stop, || {
+                let mut state = task.state();
+                let done = state.done + 1;
+                state.reach(done, thinking_time);
+            })?;
+            let Some(analysed) = analysed else { break };
+            let row = PgnGameRow::new(number.get(), &analysed.game);
+            task.state().finished.push(AnalysedRow {
+                number: *number,
+                white: row.white,
+                black: row.black,
+                white_loss: analysed.white_loss,
+                black_loss: analysed.black_loss,
+            });
+            finished.push(analysed.game);
+        }
+        Ok(())
+    }
+
+    fn thinking_time(&self) -> Duration {
+        Duration::from_millis(self.thinking_time.get().into())
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -314,6 +327,19 @@ done
                 Ok((answer, result))
             })
         }
+    }
+
+    #[test]
+    fn the_time_left_counts_from_the_start() {
+        let mut analysis = GameAnalysis {
+            positions: 85,
+            ..GameAnalysis::default()
+        };
+        let five_seconds = Duration::from_secs(5);
+        analysis.reach(0, five_seconds);
+        assert_eq!((analysis.done, analysis.seconds_left), (0, 425));
+        analysis.reach(84, five_seconds);
+        assert_eq!((analysis.done, analysis.seconds_left), (84, 5));
     }
 
     #[test]

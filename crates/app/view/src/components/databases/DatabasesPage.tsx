@@ -830,6 +830,9 @@ export function DatabaseDocument({
           card={cards[entry.path] ?? blankCard}
           saveCard={(card) => saveCard(entry.path, card)}
           created={() => databaseCreated(app)}
+          openDatabase={(path, title) =>
+            openDatabase({ path, title, background: false }, app)
+          }
           busy={busy}
           open={async (
             number,

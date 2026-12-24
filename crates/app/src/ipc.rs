@@ -33,7 +33,7 @@ pub use broadcasts::{
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
-    GameAnalysis, PreviewFrame,
+    GameAnalysis, GamesToAnalyse, PreviewFrame,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,

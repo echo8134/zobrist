@@ -72,15 +72,14 @@ impl GameAnalyser {
         let mut losses = [Vec::new(), Vec::new()];
         let mut before = None;
         for step in game.steps() {
-            let earlier = match before {
-                Some(earlier) => earlier,
-                None => {
-                    let Some(start) = self.evaluate(&game, &moves, &position, stop)? else {
-                        return Ok(None);
-                    };
-                    on_position();
-                    start
-                }
+            let earlier = if let Some(earlier) = before {
+                earlier
+            } else {
+                let Some(start) = self.evaluate(&game, &moves, &position, stop)? else {
+                    return Ok(None);
+                };
+                on_position();
+                start
             };
             let played = step.node().played();
             let side = position.turn();

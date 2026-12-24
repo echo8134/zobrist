@@ -349,15 +349,8 @@ impl CollectionRequest {
             Self::CancelDatabaseImport { destination } => Ok(Response::CancelDatabaseImport {
                 abandoned: games().cancel_database_import(&destination),
             }),
-            Self::PollGameAnalysis => Ok(Response::PollGameAnalysis {
-                analysis: games().game_analysis().map(|task| task.picture()),
-            }),
-            Self::StopGameAnalysis => {
-                if let Some(task) = games().game_analysis() {
-                    task.stop();
-                }
-                Ok(Response::StopGameAnalysis)
-            }
+            Self::PollGameAnalysis => Ok(games().poll_game_analysis()),
+            Self::StopGameAnalysis => Ok(games().stop_game_analysis()),
             Self::PickChessBaseSource => Ok(Response::PickChessBaseSource {
                 path: picker_path(
                     file_dialog()

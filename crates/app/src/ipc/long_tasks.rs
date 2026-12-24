@@ -38,7 +38,7 @@ impl Task {
             | DesktopRequest::Broadcast(super::BroadcastRequest::SaveBroadcastGames { .. }) => {
                 Self::Import
             }
-            DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames { .. }) => {
+            DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames(_)) => {
                 Self::GameAnalysis
             }
             DesktopRequest::Account(AccountRequest::ImportLichessGames { .. }) => {
@@ -218,18 +218,8 @@ impl SharedGames {
             tasks.chess_base = Arc::downgrade(&conversion);
             write.chess_base = Some(conversion);
         }
-        if let DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames {
-            path,
-            numbers,
-            destination,
-            ..
-        }) = request
-        {
-            let analysis = Arc::new(GameAnalysisTask::new(
-                path.clone(),
-                destination.clone(),
-                numbers.len(),
-            ));
+        if let DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames(games)) = request {
+            let analysis = Arc::new(GameAnalysisTask::new(games));
             tasks.game_analysis = Some(Arc::clone(&analysis));
             write.game_analysis = Some(analysis);
         }
@@ -237,6 +227,18 @@ impl SharedGames {
             .running
             .push((kind, Arc::downgrade(&write.permission)));
         Ok(Some(write))
+    }
+
+    pub(super) fn poll_game_analysis(&self) -> Response {
+        let analysis = self.game_analysis().map(|task| task.picture());
+        Response::PollGameAnalysis { analysis }
+    }
+
+    pub(super) fn stop_game_analysis(&self) -> Response {
+        if let Some(task) = self.game_analysis() {
+            task.stop();
+        }
+        Response::StopGameAnalysis
     }
 
     pub(super) fn game_analysis(&self) -> Option<Arc<GameAnalysisTask>> {

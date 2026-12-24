@@ -12,15 +12,15 @@ pub(super) use index_files::{
 };
 pub(super) use open_files::with_position_source;
 
-pub use game_analysis::GameAnalysis;
 pub(super) use game_analysis::GameAnalysisTask;
+pub use game_analysis::{GameAnalysis, GamesToAnalyse};
 pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
 pub use selection::SelectionAction;
 
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, ErrorKind};
-use std::num::{NonZeroU32, NonZeroU64};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -103,18 +103,7 @@ pub enum DatabaseRequest {
         action: SelectionAction,
     },
     /// Let the default engine evaluate the games selected in one collection.
-    AnalyseDatabaseGames {
-        /// Collection containing the games. It stays unchanged.
-        path: PathBuf,
-        /// Distinct original game numbers, in the order the player sees them.
-        #[ts(type = "Array<number>")]
-        numbers: Vec<NonZeroU64>,
-        /// The new collection for the analysed games.
-        destination: PathBuf,
-        /// Thinking time for each position in milliseconds.
-        #[ts(type = "number")]
-        thinking_time: NonZeroU32,
-    },
+    AnalyseDatabaseGames(GamesToAnalyse),
     /// Create an empty, copied or merged collection at a new path.
     ComposeDatabase {
         /// Zero, one or multiple registered inputs in the intended order.
@@ -201,24 +190,7 @@ impl DatabaseRequest {
                 numbers,
                 action,
             } => selection::answer(directory, &path, &numbers, action, write),
-            Self::AnalyseDatabaseGames {
-                path,
-                numbers,
-                destination,
-                thinking_time,
-            } => {
-                let write =
-                    write.ok_or_else(|| io::Error::other("The analysis was not started."))?;
-                let analysis = game_analysis::answer(
-                    directory,
-                    &path,
-                    &numbers,
-                    &destination,
-                    thinking_time,
-                    write,
-                )?;
-                Ok(Response::AnalyseDatabaseGames { analysis })
-            }
+            Self::AnalyseDatabaseGames(games) => games.answer(directory, write),
             Self::ComposeDatabase {
                 sources,
                 destination,

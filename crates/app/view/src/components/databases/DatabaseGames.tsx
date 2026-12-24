@@ -19,6 +19,7 @@ import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
 import type { HeaderFilters } from "../../generated/HeaderFilters";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
+import { AnalyseGames } from "./AnalyseGames";
 import { Choices } from "./DatabaseChoices";
 import styles from "./DatabaseGames.module.css";
 import { GamePreview } from "./GamePreview";
@@ -72,6 +73,7 @@ type Props = {
   busy: boolean;
   /** Announces a new collection that Rust has saved and registered. */
   created: (path: string) => void;
+  openDatabase: (path: string, title: string) => void;
   open: (
     number: number,
     query: DatabaseGameQuery,
@@ -90,6 +92,7 @@ export function DatabaseGames({
   saveCard,
   busy,
   created,
+  openDatabase,
   refresh = 0,
 }: Props) {
   const [advanced, setAdvanced] = useState(false);
@@ -103,6 +106,7 @@ export function DatabaseGames({
   }>();
   const [previewHidden, hidePreview] = useState(false);
   const [done, setDone] = useState("");
+  const [analysing, setAnalysing] = useState<number[]>();
   const [label, setLabel] = useState("");
   const [failure, setFailure] = useState("");
   async function save(next: CollectionCard, adding = false) {
@@ -203,6 +207,10 @@ export function DatabaseGames({
     const numbers = gamesFor(page.rows, selection, number).map(
       (row) => row.number,
     );
+    if (action === "Analyse") {
+      setAnalysing(numbers);
+      return;
+    }
     const games = numbers.length === 1 ? "1 game" : `${numbers.length} games`;
     setFailure("");
     try {
@@ -280,6 +288,13 @@ export function DatabaseGames({
           {failure}
         </p>
       )}
+      <AnalyseGames
+        path={path}
+        numbers={analysing}
+        onClose={() => setAnalysing(undefined)}
+        created={created}
+        openDatabase={openDatabase}
+      />
       {card.searches.length > 0 && (
         <div className={stylesSaved}>
           <span>Saved searches</span>
