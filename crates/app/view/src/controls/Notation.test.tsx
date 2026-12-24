@@ -312,6 +312,37 @@ test("training hides the solution, other branches, result and annotations only o
   expect(render(face, [], [])).not.toContain("Initial spoiler");
 });
 
+const caroKann = { code: "B12", name: "Caro-Kann Defense" };
+
+test("the heading names the opening on the board, also in a game without tags", () => {
+  const named = render({}, [0], moves, {}, { tags: [], opening: caroKann });
+  expect(named).toContain("<strong>B12</strong> Caro-Kann Defense</p>");
+  const unnamed = render({}, [], moves, {}, { tags: [] });
+  expect(unnamed).not.toContain("<strong>");
+});
+
+test("the heading shows a code or name of the file once when the board has the same", () => {
+  const tags = [
+    { name: "White", value: "Alpha" },
+    { name: "Date", value: "2024.01.01" },
+    { name: "ECO", value: "B12" },
+    { name: "Opening", value: "Caro-Kann Defense" },
+  ];
+  const same = render({}, [0], moves, {}, { tags, opening: caroKann });
+  expect(same).toContain(">2024.01.01</div>");
+  expect(same).toContain("<strong>B12</strong> Caro-Kann Defense</p>");
+  const kingsPawn = { code: "B00", name: "King's Pawn Game" };
+  const other = render({}, [0], moves, {}, { tags, opening: kingsPawn });
+  expect(other).toContain(">2024.01.01 · B12 · Caro-Kann Defense</div>");
+});
+
+test("training leaves out the name of the opening", () => {
+  const face = {};
+  notationViews.set(face, { training: true, folded: false });
+  const hidden = render(face, [0], moves, {}, { tags: [], opening: caroKann });
+  expect(hidden).not.toContain("Caro-Kann");
+});
+
 test("the notation shows the evaluation and the Times editor but leaves the times to the board", () => {
   const times: Partial<GamePicture> = {
     clock: { side: "black", time: "0:04:56" },

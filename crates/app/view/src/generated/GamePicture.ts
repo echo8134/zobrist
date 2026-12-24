@@ -7,6 +7,7 @@ import type { LegalMove } from "./LegalMove";
 import type { MoveSquares } from "./MoveSquares";
 import type { MoveSymbol } from "./MoveSymbol";
 import type { NotationMove } from "./NotationMove";
+import type { OpeningName } from "./OpeningName";
 import type { PositionSymbol } from "./PositionSymbol";
 import type { RecordedClock } from "./RecordedClock";
 import type { Side } from "./Side";
@@ -15,7 +16,11 @@ import type { Tag } from "./Tag";
 /**
  * Everything the view draws for one game, taken from the same editor position.
  */
-export type GamePicture = { revision: number, editRevision: number, tablebaseUnavailableReason: string | null, tags: Array<Tag>, result: GameResult, fen: string, turn: Side, inCheck: boolean, legalMoves: Array<LegalMove>, comment: string, canUndo: boolean, canRedo: boolean, 
+export type GamePicture = { revision: number, editRevision: number, tablebaseUnavailableReason: string | null, tags: Array<Tag>, result: GameResult, fen: string, turn: Side, inCheck: boolean, legalMoves: Array<LegalMove>, 
+/**
+ * The opening on the board, or the last one before the moves left the known names.
+ */
+opening?: OpeningName, comment: string, canUndo: boolean, canRedo: boolean, 
 /**
  * A loaded copy can be saved to a PGN even before the first edit.
  */

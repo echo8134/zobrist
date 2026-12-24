@@ -45,6 +45,7 @@ const {
   heading,
   headline,
   context,
+  openingOnBoard,
   result,
   empty,
   commentTools,
@@ -940,10 +941,17 @@ function GameHeading({ picture }: Pick<Game, "picture">) {
   const players =
     white || black ? [white ?? "White", black ?? "Black"] : undefined;
   const title = players?.join(" – ") ?? event ?? opening ?? code;
+  const onBoard = picture.opening;
   const details = [event, date, code, opening]
-    .filter((value) => value && value !== title)
+    .filter(
+      (value) =>
+        value &&
+        value !== title &&
+        value !== onBoard?.code &&
+        value !== onBoard?.name,
+    )
     .join(" · ");
-  if (!title && !details) return null;
+  if (!title && !details && !onBoard) return null;
   return (
     <div className={heading}>
       {title && (
@@ -963,6 +971,11 @@ function GameHeading({ picture }: Pick<Game, "picture">) {
         <div className={context} title={details}>
           {details}
         </div>
+      )}
+      {onBoard && (
+        <p className={openingOnBoard} title={`${onBoard.code} ${onBoard.name}`}>
+          <strong>{onBoard.code}</strong> {onBoard.name}
+        </p>
       )}
     </div>
   );
