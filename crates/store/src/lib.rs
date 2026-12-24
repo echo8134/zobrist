@@ -7,7 +7,7 @@
 //! The segment starts at byte 12 with its `u64` length, including that length field.
 //! Seven parts follow immediately in kind order, without padding.
 //!
-//! The last 172 bytes are the part table (168 bytes) and its CRC-32 (4 bytes).
+//! The last 172 bytes of the segment are the part table (168 bytes) and its CRC-32 (4 bytes).
 //! Each row below gives the byte range of a field within a 24-byte entry.
 //!
 //! | Bytes | Field |
@@ -45,10 +45,42 @@
 //! | 4 | End the current variation. |
 //! | 5 | Add the following string as a comment. |
 //! | 6 | Add the following `u8` annotation symbol to the preceding move. |
+//!
+//! # File format, version 2
+//!
+//! A large version 1 file becomes a version 2 file when a game is added to it. The games that it
+//! has stay where they are. The seven parts of the added games follow the old end of the file,
+//! again without padding, as another segment. Each part of the collection consists of that part of
+//! all segments, one after the other. All indexes count from the start of the first segment. A tag
+//! value may occur again in a later segment, with an ID of its own.
+//!
+//! The `u64` at byte 12 says where the collection ends, counted from byte 12. Bytes after that end
+//! belong to an append that did not finish, and readers ignore them, in version 1 too. Bytes
+//! before it never change.
+//! The collection ends with a table of its segments in file order, 92 bytes each, and 28 bytes
+//! that close it. Other bytes between the segments are superseded.
+//!
+//! | Bytes of a segment's entry | Field |
+//! |---|---|
+//! | 0–7 | Absolute file offset of its first part, a `u64` |
+//! | 8–91 | For each part its number of bytes, a `u64`, and their CRC-32, a `u32` |
+//!
+//! | Closing bytes | Field |
+//! |---|---|
+//! | 0–7 | Number of tag values in all segments, a `u64` |
+//! | 8–15 | Number of segments, a `u64` |
+//! | 16–23 | Where the collection ends, as an absolute file offset, a `u64` |
+//! | 24–27 | CRC-32 of the table and the 24 bytes before this field, a `u32` |
+//!
+//! An append writes its segment and the new table after the end and syncs them. Then it replaces
+//! bytes 8 to 19, the version and the end, in one write. They lie in one disk sector, so after a
+//! crash the file has either the old games or also the new one. An append that finds small
+//! segments at the end writes their games again in its own segment, which keeps the table short.
 
 mod codec;
 mod compose;
 mod import;
+mod in_place;
 mod index_file;
 mod pending_write;
 mod pgn_file;
@@ -99,10 +131,14 @@ use zobrist_core::game::Game;
 
 const MAGIC: &[u8; 8] = b"ZOBRIST\0";
 const VERSION: u32 = 1;
+/// A file to which games were added in place.
+const GROWN_VERSION: u32 = 2;
 const FILE_HEADER: u64 = 12;
 const FIRST_PART: u64 = FILE_HEADER + 8;
 const PARTS: usize = 7;
 const TABLE_BYTES: usize = PARTS * 24;
+const SEGMENT_ENTRY: u64 = 8 + PARTS as u64 * 12;
+const CLOSING_BYTES: u64 = 28;
 const POSITION_STRIDE: u64 = 8;
 const COPY_BUFFER: usize = 128 * 1024;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -160,11 +196,40 @@ impl From<io::Error> for OpenError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Part {
-    offset: u64,
     length: u64,
     checksum: u32,
+}
+
+impl Part {
+    /// Adds the bytes that follow this part.
+    fn extend(&mut self, added: Self) {
+        let mut checksum = Hasher::new_with_initial_len(self.checksum, self.length);
+        checksum.combine(&Hasher::new_with_initial_len(added.checksum, added.length));
+        self.length += added.length;
+        self.checksum = checksum.finalize();
+    }
+}
+
+/// Seven parts that lie back to back in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Segment {
+    offset: u64,
+    parts: [Part; PARTS],
+}
+
+impl Segment {
+    fn length(&self) -> u64 {
+        self.parts.iter().map(|part| part.length).sum()
+    }
+
+    /// Where a part of this segment starts and ends in the file.
+    fn range(&self, part: usize) -> (u64, u64) {
+        let before: u64 = self.parts[..part].iter().map(|part| part.length).sum();
+        let start = self.offset + before;
+        (start, start + self.parts[part].length)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -186,20 +251,45 @@ struct Indexes {
 #[derive(Clone, Debug)]
 pub struct Database {
     file: Arc<File>,
+    segments: Arc<[Segment]>,
+    /// The parts of all segments together.
     parts: [Part; PARTS],
+    /// Where the collection ends in the file.
+    end: u64,
+    /// The number of tag values, if the file says it.
+    values: Option<u64>,
     indexes: Arc<Indexes>,
     positions: Arc<positions::PositionIndex>,
     index: Option<Arc<index_file::IndexFile>>,
 }
 
 impl Database {
-    /// Opens a version 1 database and verifies every part before returning.
+    /// Opens a database and verifies every part before returning.
     pub fn open(path: &Path) -> Result<Self, OpenError> {
         Self::from_file(File::open(path).map_err(OpenError::Read)?)
     }
 
     /// Verify and read the same handle for which the caller obtained a file identity.
-    pub fn from_file(mut file: File) -> Result<Self, OpenError> {
+    pub fn from_file(file: File) -> Result<Self, OpenError> {
+        let database = Self::unverified(file)?;
+        database.verify(&database.segments)?;
+        Ok(database)
+    }
+
+    /// Opens the collection again after its file changed, without its indexes.
+    /// If games were only added in place, just the segments that this snapshot lacks are verified.
+    pub fn reopen(&self, file: File) -> Result<Self, OpenError> {
+        let database = Self::unverified(file)?;
+        let mut unknown = database.segments.to_vec();
+        if database.end > self.end && database.file_identity()? == self.file_identity()? {
+            unknown.retain(|segment| !self.segments.contains(segment));
+        }
+        database.verify(&unknown)?;
+        Ok(database)
+    }
+
+    /// Reads where the parts lie. The checksums of the parts are still to be compared.
+    fn unverified(mut file: File) -> Result<Self, OpenError> {
         file.rewind()?;
 
         match read_bytes(&mut file) {
@@ -211,18 +301,23 @@ impl Database {
             Err(error) => return Err(OpenError::Read(error)),
         }
         let version = u32::from_le_bytes(read_bytes(&mut file)?);
-        if version != VERSION {
+        if version != VERSION && version != GROWN_VERSION {
             return Err(OpenError::Version {
                 found: version,
-                expected: VERSION,
+                expected: GROWN_VERSION,
             });
         }
         let length = file.metadata()?.len();
-        let segment_length = u64::from_le_bytes(read_bytes(&mut file)?);
-        if segment_length.checked_add(FILE_HEADER) != Some(length) {
+        let end = u64::from_le_bytes(read_bytes(&mut file)?)
+            .checked_add(FILE_HEADER)
+            .ok_or(OpenError::Damaged)?;
+        if end > length {
             return Err(OpenError::Damaged);
         }
-        let table_offset = length
+        if version == GROWN_VERSION {
+            return Self::grown(file, end);
+        }
+        let table_offset = end
             .checked_sub(TABLE_BYTES as u64 + 4)
             .filter(|offset| *offset >= FIRST_PART)
             .ok_or(OpenError::Damaged)?;
@@ -243,58 +338,128 @@ impl Database {
             if stored_kind != kind || offset != next || length > table_offset - next {
                 return Err(OpenError::Damaged);
             }
-            *part = Part {
-                offset,
-                length,
-                checksum,
-            };
+            *part = Part { length, checksum };
             next += length;
         }
         if next != table_offset || !parts[0].length.is_multiple_of(codec::GAME_WIDTH) {
             return Err(OpenError::Damaged);
         }
-        let database = Self {
-            file: Arc::new(file),
+        let segment = Segment {
+            offset: FIRST_PART,
             parts,
+        };
+        Ok(Self::with_segments(file, vec![segment], end, None))
+    }
+
+    /// Reads the segment table of a version 2 collection that ends here.
+    fn grown(mut file: File, end: u64) -> Result<Self, OpenError> {
+        let closing = end
+            .checked_sub(CLOSING_BYTES)
+            .filter(|offset| *offset >= FIRST_PART)
+            .ok_or(OpenError::Damaged)?;
+        file.seek(SeekFrom::Start(closing + 8))?;
+        let count = u64::from_le_bytes(read_bytes(&mut file)?);
+        let table_offset = count
+            .checked_mul(SEGMENT_ENTRY)
+            .and_then(|length| closing.checked_sub(length))
+            .filter(|offset| count > 0 && *offset >= FIRST_PART)
+            .ok_or(OpenError::Damaged)?;
+        file.seek(SeekFrom::Start(table_offset))?;
+        let mut table = Vec::new();
+        (&file)
+            .take(end - 4 - table_offset)
+            .read_to_end(&mut table)?;
+        if crc32fast::hash(&table) != u32::from_le_bytes(read_bytes(&mut file)?) {
+            return Err(OpenError::Damaged);
+        }
+
+        let mut entries = table.as_slice();
+        let mut segments = Vec::new();
+        let mut next = FIRST_PART;
+        for _ in 0..count {
+            let offset = u64::from_le_bytes(read_bytes(&mut entries)?);
+            if offset < next || offset > table_offset {
+                return Err(OpenError::Damaged);
+            }
+            next = offset;
+            let mut parts = [Part::default(); PARTS];
+            for part in &mut parts {
+                part.length = u64::from_le_bytes(read_bytes(&mut entries)?);
+                part.checksum = u32::from_le_bytes(read_bytes(&mut entries)?);
+                if part.length > table_offset - next {
+                    return Err(OpenError::Damaged);
+                }
+                next += part.length;
+            }
+            if !parts[0].length.is_multiple_of(codec::GAME_WIDTH) {
+                return Err(OpenError::Damaged);
+            }
+            segments.push(Segment { offset, parts });
+        }
+        let values = u64::from_le_bytes(read_bytes(&mut entries)?);
+        let [_, stored_end] = [read_bytes(&mut entries)?, read_bytes(&mut entries)?];
+        if u64::from_le_bytes(stored_end) != end {
+            return Err(OpenError::Damaged);
+        }
+        Ok(Self::with_segments(file, segments, end, Some(values)))
+    }
+
+    fn with_segments(file: File, segments: Vec<Segment>, end: u64, values: Option<u64>) -> Self {
+        let mut parts = [Part::default(); PARTS];
+        for segment in &segments {
+            for (part, added) in parts.iter_mut().zip(segment.parts) {
+                part.extend(added);
+            }
+        }
+        Self {
+            file: Arc::new(file),
+            segments: segments.into(),
+            parts,
+            end,
+            values,
             indexes: Arc::default(),
             positions: Arc::default(),
             index: None,
-        };
-        database.verify_parts()?;
-        Ok(database)
+        }
     }
 
-    /// Reads every part on several cores and compares its checksum with the stored one.
-    fn verify_parts(&self) -> Result<(), OpenError> {
+    /// Reads every part of these segments on several cores and compares its checksum with the
+    /// stored one.
+    fn verify(&self, segments: &[Segment]) -> Result<(), OpenError> {
         const PIECE: u64 = 8 * 1024 * 1024;
+        let stored: Vec<_> = segments
+            .iter()
+            .flat_map(|segment| (0..PARTS).map(move |part| (segment, part)))
+            .collect();
         let mut pieces = Vec::new();
-        for (part, stored) in self.parts.iter().enumerate() {
-            pieces.extend((0..stored.length.div_ceil(PIECE)).map(|piece| (part, piece * PIECE)));
+        for (number, (segment, part)) in stored.iter().enumerate() {
+            let length = segment.parts[*part].length;
+            pieces.extend((0..length.div_ceil(PIECE)).map(|piece| (number, piece * PIECE)));
         }
-        let mut measured = [const { None }; PARTS];
+        let mut measured = vec![Part::default(); stored.len()];
         index_file::in_order(
             pieces.len(),
             |job| {
-                let (part, skip) = pieces[job];
-                let source = self.part_reader(part, skip)?.take(PIECE);
+                let (number, skip) = pieces[job];
+                let (segment, part) = stored[number];
+                let (start, end) = segment.range(part);
+                let source = self.range_reader(start + skip, end.min(start + skip + PIECE));
                 let (length, checksum) = copy_with_checksum(source, io::sink())?;
-                Ok((part, Hasher::new_with_initial_len(checksum, length), length))
+                Ok((number, Part { length, checksum }))
             },
-            |(part, checksum, length)| {
-                let (joined, total) = measured[part].get_or_insert_with(|| (Hasher::new(), 0));
-                joined.combine(&checksum);
-                *total += length;
+            |(number, piece)| {
+                measured[number].extend(piece);
                 Ok(())
             },
         )?;
-        let intact = self.parts.iter().zip(measured).all(|(stored, measured)| {
-            let (checksum, length) = measured.unwrap_or_default();
-            (length, checksum.finalize()) == (stored.length, stored.checksum)
-        });
+        let intact = stored
+            .iter()
+            .zip(measured)
+            .all(|((segment, part), measured)| segment.parts[*part] == measured);
         intact.then_some(()).ok_or(OpenError::Damaged)
     }
 
-    /// The number of games in the segment.
+    /// The number of games in the collection.
     #[must_use]
     pub fn game_count(&self) -> u64 {
         self.parts[0].length / codec::GAME_WIDTH
@@ -350,21 +515,42 @@ impl Database {
         self.part_reader(part, skip).map(BufReader::new)
     }
 
-    fn part_reader(&self, part: usize, skip: u64) -> io::Result<PartReader<'_>> {
-        let part = self.parts[part];
-        if skip > part.length {
+    fn part_reader(&self, part: usize, mut skip: u64) -> io::Result<PartReader<'_>> {
+        let mut reader = PartReader {
+            part,
+            position: skip,
+            later: &self.segments,
+            ..self.range_reader(0, 0)
+        };
+        while reader.next_segment() {
+            let length = reader.end - reader.next;
+            if skip < length {
+                reader.next += skip;
+                return Ok(reader);
+            }
+            skip -= length;
+            reader.next = reader.end;
+        }
+        if skip > 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(PartReader {
+        Ok(reader)
+    }
+
+    /// Reads these bytes of the file, whatever part they belong to.
+    fn range_reader(&self, next: u64, end: u64) -> PartReader<'_> {
+        PartReader {
             #[cfg(test)]
             bytes_read: &self.indexes.bytes_read,
             #[cfg(not(unix))]
             cursor: &self.indexes.cursor,
             file: &self.file,
-            start: part.offset,
-            next: part.offset + skip,
-            end: part.offset + part.length,
-        })
+            part: 0,
+            position: 0,
+            next,
+            end,
+            later: &[],
+        }
     }
 }
 
@@ -374,13 +560,34 @@ struct PartReader<'file> {
     #[cfg(not(unix))]
     cursor: &'file Mutex<()>,
     file: &'file File,
-    start: u64,
+    part: usize,
+    /// The bytes of the part before the next one.
+    position: u64,
+    /// The bytes still to be read from the current segment.
     next: u64,
     end: u64,
+    later: &'file [Segment],
+}
+
+impl PartReader<'_> {
+    /// Goes on to this part of the next segment, if there is one.
+    fn next_segment(&mut self) -> bool {
+        let Some((segment, later)) = self.later.split_first() else {
+            return false;
+        };
+        (self.next, self.end) = segment.range(self.part);
+        self.later = later;
+        true
+    }
 }
 
 impl Read for PartReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        while self.next == self.end {
+            if !self.next_segment() {
+                return Ok(0);
+            }
+        }
         let remaining = usize::try_from(self.end - self.next).unwrap_or(usize::MAX);
         let limit = remaining.min(buffer.len());
         if limit == 0 {
@@ -402,6 +609,7 @@ impl Read for PartReader<'_> {
         #[cfg(test)]
         self.bytes_read.fetch_add(count as u64, Ordering::Relaxed);
         self.next += count as u64;
+        self.position += count as u64;
         Ok(count)
     }
 }

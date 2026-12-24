@@ -378,6 +378,144 @@ fn append_database_game_requires_an_existing_writable_unlocked_database() {
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 }
 
+/// A collection of more than 16 MiB, to which games are added in place, and games to add.
+fn large(path: &Path) -> io::Result<Vec<Game>> {
+    let game = |number: usize, comment: String| -> io::Result<Game> {
+        let mut game = GameBuilder::new(
+            vec![tag("White", &format!("Player {number}")), tag("Round", "1")],
+            Chess::new(),
+        );
+        play(&mut game, &["d4", "d5"]).map_err(io::Error::other)?;
+        game.comment(comment);
+        Ok(game.finish(Outcome::Unknown))
+    };
+    let mut games = vec![game(0, "0123456789".repeat(1_700_000))?];
+    store(path, &games)?;
+    for number in 1..6 {
+        games.push(game(number, "Added".to_owned())?);
+    }
+    Ok(games)
+}
+
+/// Compares without printing the long games.
+fn holds(path: &Path, games: &[Game]) -> bool {
+    read(path).is_ok_and(|found| found == games)
+}
+
+#[test]
+fn an_append_that_was_interrupted_anywhere_leaves_the_earlier_games() {
+    let directory = Directory::new("interrupted").unwrap();
+    let path = directory.0.join("games");
+    let games = large(&path).unwrap();
+    for held in 1..4 {
+        let first = Database::open(&path).unwrap();
+        let before = fs::read(&path).unwrap();
+        append_database_game(&path, &games[held]).unwrap();
+        let after = fs::read(&path).unwrap();
+        let mut file = fs::File::options().write(true).open(&path).unwrap();
+        let mut write = |offset: usize, bytes: &[u8]| {
+            file.seek(io::SeekFrom::Start(offset as u64)).unwrap();
+            file.write_all(bytes).unwrap();
+        };
+        // The end of the collection is written last, so until then it is the old one.
+        write(8, &before[8..20]);
+        for length in (before.len()..after.len()).step_by(17).chain([after.len()]) {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(length as u64)
+                .unwrap();
+            let mut found = first.reopen(fs::File::open(&path).unwrap()).unwrap();
+            let found: Vec<_> = found.games().unwrap().map(Result::unwrap).collect();
+            assert!(found == games[..held], "cut at byte {length}");
+        }
+        write(before.len(), &[b'x'; 5_000]);
+        assert!(holds(&path, &games[..held]));
+
+        // The next append removes what the interrupted one left.
+        append_database_game(&path, &games[held]).unwrap();
+        assert!(fs::read(&path).unwrap() == after);
+        assert!(holds(&path, &games[..=held]));
+    }
+}
+
+#[test]
+fn a_changed_byte_after_games_were_added_never_changes_a_game() {
+    let directory = Directory::new("grown-damage").unwrap();
+    let path = directory.0.join("games");
+    let games = large(&path).unwrap();
+    let first = Database::open(&path).unwrap();
+    let start = usize::try_from(fs::metadata(&path).unwrap().len()).unwrap();
+    for game in &games[1..] {
+        append_database_game(&path, game).unwrap();
+    }
+    let bytes = fs::read(&path).unwrap();
+    let mut file = fs::File::options().write(true).open(&path).unwrap();
+    let mut write = |offset: usize, byte| {
+        file.seek(io::SeekFrom::Start(offset as u64)).unwrap();
+        file.write_all(&[byte]).unwrap();
+    };
+    let mut refused = 0;
+    for offset in (0..20).chain((start..bytes.len()).step_by(3)) {
+        write(offset, bytes[offset] ^ 1);
+        // The first game's bytes were verified when the collection was opened.
+        match first.reopen(fs::File::open(&path).unwrap()) {
+            // Only bytes that a later append has superseded may change unnoticed.
+            Ok(mut database) => {
+                let found: Vec<_> = database.games().unwrap().map(Result::unwrap).collect();
+                assert!(found == games, "changed byte {offset}");
+            }
+            Err(_) => refused += 1,
+        }
+        write(offset, bytes[offset]);
+    }
+    assert!(refused > 150, "{refused} changes were refused");
+    for length in [start, bytes.len() - 1] {
+        fs::write(&path, &bytes[..length]).unwrap();
+        assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
+        assert!(append_database_game(&path, &games[1]).is_err());
+        assert_eq!(fs::metadata(&path).unwrap().len(), length as u64);
+    }
+}
+
+#[test]
+fn a_large_collection_is_written_again_when_its_old_bytes_must_go_or_stay() {
+    let directory = Directory::new("written-again").unwrap();
+    let path = directory.0.join("games");
+    let mut games = large(&path).unwrap();
+    let version = || fs::read(&path).unwrap()[8];
+    append_database_game(&path, &games[1]).unwrap();
+    assert_eq!(version(), 2);
+
+    // A second name of the file keeps its games.
+    let copy = directory.0.join("copy");
+    fs::hard_link(&path, &copy).unwrap();
+    let identity = Database::open(&path).unwrap().file_identity().unwrap();
+    let added = append_database_game(&path, &games[2]).unwrap();
+    assert!(holds(&path, &games[..3]));
+    assert_ne!(added.file_identity, identity);
+    assert!(holds(&copy, &games[..2]));
+    assert_eq!(version(), 1);
+
+    // The second long game is written twice, which leaves too many superseded bytes.
+    games.truncate(3);
+    for expected in [2, 1] {
+        let mut long = GameBuilder::new(Vec::new(), Chess::new());
+        long.comment("9876543210".repeat(300_000));
+        games.push(long.finish(Outcome::Unknown));
+        append_database_game(&path, games.last().unwrap()).unwrap();
+        assert_eq!(version(), expected);
+        assert!(holds(&path, &games));
+    }
+
+    let lock = fs::File::open(&path).unwrap();
+    lock.try_lock().unwrap();
+    let before = fs::metadata(&path).unwrap().len();
+    assert!(append_database_game(&path, &games[1]).is_err());
+    assert_eq!(fs::metadata(&path).unwrap().len(), before);
+}
+
 #[test]
 fn comments_on_adjacent_moves_keep_their_owners_in_a_database() {
     let directory = Directory::new("before-comment").unwrap();
@@ -1383,7 +1521,7 @@ fn open_distinguishes_read_failure_file_type_and_format_version() {
         Database::open(&path),
         Err(OpenError::Version {
             found: 27,
-            expected: 1
+            expected: 2
         })
     ));
 }

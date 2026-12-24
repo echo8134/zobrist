@@ -20,6 +20,7 @@ struct Revision {
     length: u64,
     modified: SystemTime,
     created: Option<SystemTime>,
+    head: [u8; 20],
     tail: Vec<u8>,
     #[cfg(windows)]
     identity: same_file::Handle,
@@ -52,6 +53,10 @@ impl Revision {
                 metadata.ctime_nsec(),
             )
         };
+        // The start says where the collection ends. An append in place changes it last.
+        let mut head = [0; 20];
+        let count = file.read(&mut head)?;
+        head[count..].fill(0);
         // Include the end of the file, where native collections carry their checksums.
         // This distinguishes replacements even on a volume with coarse timestamps.
         let length = metadata.len();
@@ -64,6 +69,7 @@ impl Revision {
                 length,
                 modified: metadata.modified()?,
                 created: metadata.created().ok(),
+                head,
                 tail,
                 #[cfg(any(unix, windows))]
                 identity,
@@ -114,14 +120,20 @@ fn verified_source(path: &Path, rank: usize) -> io::Result<(Database, Revision)>
     let mut file = slot.file.lock().unwrap_or_else(PoisonError::into_inner);
     let (revision, reader) =
         Revision::read(path).map_err(|error| io::Error::new(error.kind(), "File unavailable"))?;
-    if let Some(verified) = &*file
-        && verified.opened.elapsed() < REVERIFY
-        && revision == verified.revision
-    {
-        return Ok((verified.database.clone(), revision));
-    }
-    *file = None;
-    let database = Database::from_file(reader).map_err(database_error)?;
+    let known = file
+        .take()
+        .filter(|verified| verified.opened.elapsed() < REVERIFY);
+    let (database, opened) = match known {
+        Some(verified) if verified.revision == revision => {
+            let database = verified.database.clone();
+            *file = Some(verified);
+            return Ok((database, revision));
+        }
+        // After an append in place only the added games are read and verified.
+        Some(verified) => (verified.database.reopen(reader), verified.opened),
+        None => (Database::from_file(reader), Instant::now()),
+    };
+    let database = database.map_err(database_error)?;
     let (current, _) = Revision::read(path)?;
     if current != revision {
         return Err(io::Error::other(
@@ -130,7 +142,7 @@ fn verified_source(path: &Path, rank: usize) -> io::Result<(Database, Revision)>
     }
     *file = Some(Verified {
         revision,
-        opened: Instant::now(),
+        opened,
         database: database.clone(),
     });
     Ok((database, current))
@@ -161,7 +173,9 @@ pub(super) fn forget(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shakmaty::{Chess, Outcome};
     use std::{env, fs, process};
+    use zobrist_core::game::GameBuilder;
     use zobrist_store::DatabaseWriter;
 
     #[cfg(windows)]
@@ -241,6 +255,37 @@ mod tests {
             "The collection changed during the search. Please retry."
         );
         Ok(())
+    }
+
+    #[test]
+    fn shows_a_game_added_in_place_and_still_notices_damage() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("zobrist-grown-cache-{}", process::id()));
+        fs::create_dir(&root)?;
+        let path = root.join("games.zobrist");
+        let mut long = GameBuilder::new(Vec::new(), Chess::new());
+        // Only a collection of more than 16 MiB keeps its games where they are.
+        long.comment("0123456789".repeat(1_700_000));
+        let mut writer = DatabaseWriter::create(&path)?;
+        writer.push(&long.finish(Outcome::Unknown))?;
+        writer.finish()?;
+        let prior = open(&path, 0)?;
+        let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+        for number in 2..4 {
+            zobrist_store::append_database_game(&path, &game)?;
+            let current = open(&path, 0)?;
+            assert_eq!(current.game_count(), number);
+            #[cfg(unix)]
+            assert_eq!(current.file_identity()?, prior.file_identity()?);
+        }
+        assert_eq!(prior.game_count(), 1);
+        drop(prior);
+
+        let mut bytes = fs::read(&path)?;
+        bytes[1_000] ^= 1;
+        fs::write(&path, bytes)?;
+        assert!(open(&path, 0).is_err());
+        forget(&path);
+        fs::remove_dir_all(root)
     }
 
     #[test]

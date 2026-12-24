@@ -842,6 +842,71 @@ fn an_added_game_gives_the_same_file_as_writing_all_games_at_once() {
 }
 
 #[test]
+fn games_added_in_place_give_the_same_answers_as_a_file_written_at_once() {
+    let directory = Directory::new("in-place").unwrap();
+    let mut games = varied_games(140).unwrap();
+    // Only a collection of more than 16 MiB keeps its games where they are.
+    let mut long = played(Vec::new(), "e4 e5").unwrap();
+    long.comment("0123456789".repeat(1_700_000));
+    games.insert(20, long.finish(WHITE.into()));
+    let whole = directory.0.join("whole");
+    store(&whole, &games).unwrap();
+    let whole = Database::open(&whole).unwrap();
+    let targets = ["", "e4", "d4 d5", "e4 e5 Nf3"].map(|moves| after(moves).unwrap());
+    let answers = |database: &Database| {
+        let mut list = database.clone();
+        let read: Vec<_> = list
+            .games()
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(read.iter().eq(&games));
+        let listed = list.query(&GameQuery::default(), None).unwrap();
+        let found = targets
+            .each_ref()
+            .map(|target| search(database, target, None, 1, None).unwrap());
+        format!("{listed:?} {found:?}")
+    };
+    let expected = answers(&whole);
+
+    for with_index in [false, true] {
+        let path = directory.0.join(format!("{with_index}"));
+        store(&path, &games[..60]).unwrap();
+        let index = position_index_path(&path);
+        if with_index {
+            write_index(&path, &index).unwrap();
+        }
+        let before = fs::read(&path).unwrap();
+        let mut snapshot = Database::open(&path).unwrap();
+        for (number, game) in (1..).zip(&games).skip(60) {
+            assert_eq!(append_database_game(&path, game).unwrap().number, number);
+        }
+        let after = fs::read(&path).unwrap();
+        assert_eq!(after[8..12], 2_u32.to_le_bytes());
+        assert!(after[20..before.len()] == before[20..]);
+        let (added, plain) = (after.len() - before.len(), 81 * 700);
+        assert!(added < 8 * plain, "{added} bytes for 81 games");
+
+        let mut database = snapshot.reopen(File::open(&path).unwrap()).unwrap();
+        assert_eq!(database.use_position_index(&index).unwrap(), with_index);
+        assert_eq!(answers(&database), expected);
+        assert_eq!(answers(&Database::open(&path).unwrap()), expected);
+        assert_eq!(snapshot.game_count(), 60);
+        assert!(
+            snapshot
+                .games()
+                .unwrap()
+                .map(std::result::Result::unwrap)
+                .eq(games[..60].iter().cloned())
+        );
+        assert_eq!(
+            snapshot.file_identity().unwrap(),
+            database.file_identity().unwrap()
+        );
+    }
+}
+
+#[test]
 fn damage_never_changes_an_answer() {
     let directory = Directory::new("damaged").unwrap();
     let (path, index) = (directory.0.join("games"), directory.0.join("index"));

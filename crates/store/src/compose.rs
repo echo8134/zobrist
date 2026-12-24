@@ -9,6 +9,7 @@ use zobrist_core::game::Game;
 use zobrist_core::pgn::Entry;
 
 use crate::codec::Location;
+use crate::in_place::append_in_place;
 use crate::{Database, DatabaseWriter, PendingWrite, PgnBatch, position_index_path};
 
 impl Database {
@@ -19,13 +20,13 @@ impl Database {
 }
 
 #[cfg(windows)]
-fn file_identity(file: &File) -> io::Result<[u64; 2]> {
+pub(super) fn file_identity(file: &File) -> io::Result<[u64; 2]> {
     let info = winapi_util::file::information(file)?;
     Ok([info.volume_serial_number(), info.file_index()])
 }
 
 #[cfg(unix)]
-fn file_identity(file: &File) -> io::Result<[u64; 2]> {
+pub(super) fn file_identity(file: &File) -> io::Result<[u64; 2]> {
     use std::os::unix::fs::MetadataExt as _;
     let info = file.metadata()?;
     Ok([info.dev(), info.ino()])
@@ -36,7 +37,7 @@ fn file_identity(file: &File) -> io::Result<[u64; 2]> {
 pub struct AppendedGame {
     /// One-based number of the new game.
     pub number: u64,
-    /// The identity of the verified replacement before it became visible.
+    /// The identity of the file that holds the game, which stays the same after an append in place.
     pub file_identity: [u64; 2],
     /// The new file is visible but the directory could not be flushed to disk.
     pub sync_error: Option<io::Error>,
@@ -55,14 +56,20 @@ pub fn append_database_game_excluding(
     original_file: Option<[u64; 2]>,
 ) -> io::Result<AppendedGame> {
     let path = std::path::absolute(path)?;
-    let (parent, source, original) = open_for_append(&path)?;
+    if !fs::symlink_metadata(&path)?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     if let Some(identity) = original_file
-        && identity == file_identity(&source)?
+        && identity == file_identity(&File::open(&path)?)?
     {
         return Err(io::Error::other(
             "Choose a different database to keep the source unchanged.",
         ));
     }
+    if let Some(added) = append_in_place(&path, game)? {
+        return Ok(added);
+    }
+    let (parent, source, original) = open_for_append(&path)?;
     let mut earlier = Database::from_file(source.try_clone()?).map_err(io::Error::other)?;
     let task = PendingWrite::default();
     // An index that fits these games was written from a replay of them all.
@@ -312,7 +319,7 @@ fn publish_append(
     fs::rename(prepared, path)
 }
 
-fn changed_collection() -> io::Error {
+pub(super) fn changed_collection() -> io::Error {
     io::Error::other("The collection changed while the game was being saved. Please retry.")
 }
 

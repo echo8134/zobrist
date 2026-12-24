@@ -920,7 +920,7 @@ pub(super) struct ListedGame {
 }
 
 impl IndexFile {
-    fn read(mut file: File, database: &Database) -> io::Result<Self> {
+    pub(super) fn read(mut file: File, database: &Database) -> io::Result<Self> {
         if crate::read_bytes(&mut file)? != *MAGIC
             || u32::from_le_bytes(crate::read_bytes(&mut file)?) != VERSION
         {
@@ -1002,9 +1002,11 @@ impl IndexFile {
             #[cfg(not(unix))]
             cursor: &self.cursor,
             file: &self.file,
-            start: 0,
+            part: 0,
+            position: 0,
             next: offset,
             end: self.length,
+            later: &[],
         };
         if offset > self.length || length as u64 > self.length - offset {
             return Err(damaged());

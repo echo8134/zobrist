@@ -74,6 +74,27 @@ impl Encoder {
         })
     }
 
+    /// Continues after a collection with these tag names and this many tag values. Its values are
+    /// not read, so the added games store theirs again.
+    pub(super) fn after_values(
+        earlier: &Database,
+        names: impl BufRead,
+        values: u64,
+    ) -> io::Result<Self> {
+        Ok(Self {
+            names: Texts::stored(names, &|_| true)?,
+            values: Texts {
+                known: HashMap::new(),
+                count: values,
+            },
+            move_index: Location::after(earlier).move_index,
+        })
+    }
+
+    pub(super) fn values(&self) -> u64 {
+        self.values.count
+    }
+
     pub(super) fn push(&mut self, game: &Game, parts: &mut [impl Write; 7]) -> io::Result<()> {
         let [games, moves, starts, names, values, tags, annotations] = parts;
         tags.write_all(&(game.tags().len() as u64).to_le_bytes())?;
@@ -258,6 +279,17 @@ impl Dictionary {
         Ok(index.dictionary.get_or_init(|| dictionary))
     }
 
+    /// Knows only the values that follow the first `listed` ones, for games that use no others.
+    pub(super) fn of_added(database: &Database, listed: u64, length: u64) -> io::Result<Self> {
+        Ok(Self {
+            names: read_dictionary(database.reader(3, 0)?)?,
+            values: Values::Indexed {
+                listed: usize::try_from(listed).map_err(|_| damaged())?,
+                added: read_dictionary(database.reader(4, length)?)?,
+            },
+        })
+    }
+
     fn values(&self) -> usize {
         match &self.values {
             Values::Loaded(values) => values.len(),
@@ -401,7 +433,7 @@ impl<'file> Decoder<'file> {
         Self::with_dictionary(database, Dictionary::on_demand(database)?, index, location)
     }
 
-    fn with_dictionary(
+    pub(super) fn with_dictionary(
         database: &'file Database,
         dictionary: &'file Dictionary,
         index: u64,
@@ -428,7 +460,7 @@ impl<'file> Decoder<'file> {
     pub(super) fn location(&self) -> Location {
         let offset = |reader: &Reader<'_>| {
             let part = reader.get_ref();
-            part.next - part.start - reader.buffer().len() as u64
+            part.position - reader.buffer().len() as u64
         };
         Location {
             move_index: self.move_index,
