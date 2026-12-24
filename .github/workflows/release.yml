@@ -83,6 +83,7 @@ jobs:
   # otherwise. Nothing is published unless all three systems succeed.
   # The job runs the build scripts of every dependency, so its token can only read.
   build:
+    name: build (${{ matrix.os }})
     needs: release
     # The release job is skipped on a pull request. Without !cancelled() a skipped need would
     # skip this job as well.
