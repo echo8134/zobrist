@@ -1,12 +1,12 @@
 //! Public monthly game archives from Chess.com, read without an account.
 
+use std::borrow::Cow;
 use std::io::{self, Read};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
-use zobrist_core::game::Game;
 use zobrist_core::pgn::{self, Entry};
-use zobrist_store::{PendingWrite, PgnBatch};
+use zobrist_store::{GameKey, PendingWrite, PgnBatch};
 
 use crate::{Endpoint, FetchError, read_bounded, request};
 
@@ -55,15 +55,16 @@ pub fn chess_com_games_for_import(
 
 /// The ID that Chess.com gives a game, such as `live/123`, from the `Link` tag of its export.
 /// Live and daily games are numbered separately.
-#[must_use]
-pub fn chess_com_game_id(game: &Game) -> Option<String> {
-    let path = game.tag("Link")?.strip_prefix("https://www.chess.com/")?;
+pub const CHESS_COM_GAME: GameKey = GameKey(&[("Link", chess_com_id)]);
+
+fn chess_com_id(link: &str) -> Option<Cow<'_, str>> {
+    let path = link.strip_prefix("https://www.chess.com/")?;
     let (kind, number) = path
         .strip_prefix("game/")
         .and_then(|rest| rest.split_once('/'))
         .or_else(|| path.split_once("/game/"))?;
     let canonical = number.parse::<NonZeroU64>().ok()?.to_string() == number;
-    (matches!(kind, "live" | "daily") && canonical).then(|| format!("{kind}/{number}"))
+    (matches!(kind, "live" | "daily") && canonical).then(|| format!("{kind}/{number}").into())
 }
 
 fn archive_path(username: &str, month: &str) -> io::Result<String> {
@@ -137,7 +138,7 @@ fn stage_game(batch: &mut PgnBatch, archive: &str, entry: &Entry) -> io::Result<
     else {
         return Err(invalid_archive());
     };
-    chess_com_game_id(game).ok_or_else(invalid_archive)?;
+    CHESS_COM_GAME.of(game).ok_or_else(invalid_archive)?;
     let start = usize::try_from(range.start).map_err(io::Error::other)?;
     let end = usize::try_from(range.end).map_err(io::Error::other)?;
     batch.push(archive.get(start..end).ok_or_else(invalid_archive)?)
@@ -240,7 +241,7 @@ mod tests {
         let path = folder.0.join("Chess.com rookexample.zobrist");
         let open = || Database::open(&path).map_err(io::Error::other);
         let add = |expected| {
-            staged(ARCHIVE)?.add_new_to_database(&path, expected, chess_com_game_id, |_| Ok(()))
+            staged(ARCHIVE)?.add_new_to_database(&path, expected, CHESS_COM_GAME, |_| Ok(()))
         };
         assert_eq!(
             add(None)?,
@@ -264,7 +265,7 @@ mod tests {
             .map_err(io::Error::other)?
             .map(|game| {
                 let game = game.map_err(io::Error::other)?;
-                Ok((chess_com_game_id(&game), game.counts().main_line_moves))
+                Ok((CHESS_COM_GAME.of(&game), game.counts().main_line_moves))
             })
             .collect::<io::Result<Vec<_>>>()?;
         assert_eq!(
@@ -285,7 +286,7 @@ mod tests {
             "{ARCHIVE}\n[Variant \"Antichess\"]\n[Result \"1-0\"]\n[Link \"https://www.chess.com/game/live/7\"]\n\n1. Ke3 1-0\n"
         );
         assert_eq!(
-            staged(&archive)?.add_new_to_database(&path, None, chess_com_game_id, |_| Ok(()))?,
+            staged(&archive)?.add_new_to_database(&path, None, CHESS_COM_GAME, |_| Ok(()))?,
             AddedGames {
                 added: 2,
                 skipped: 0,
@@ -320,7 +321,7 @@ mod tests {
             let record = format!("[Link \"{link}\"]\n\n1. e4 e5 1-0\n");
             pgn::read_games(record.as_bytes(), |entry| {
                 if let Entry::Game { game, .. } = entry {
-                    found = chess_com_game_id(&game);
+                    found = CHESS_COM_GAME.of(&game);
                 }
             })?;
             Ok(found)

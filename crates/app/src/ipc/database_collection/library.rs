@@ -10,9 +10,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shakmaty::{Color, EnPassantMode, Position, fen::Fen};
 use ts_rs::TS;
-use zobrist_core::game::Game;
 use zobrist_store::{
-    AddedGames, Database, ImportError, PendingWrite, PgnBatch, compose_collection,
+    AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, compose_collection,
     import_pgn_export_for_task,
 };
 
@@ -261,19 +260,19 @@ pub(super) fn edit_tags(directory: &Path, edit: TagEdit) -> io::Result<Response>
 struct OnlineSource {
     provider: &'static str,
     list: &'static str,
-    game_id: fn(&Game) -> Option<String>,
+    game: GameKey,
 }
 
 const LICHESS: OnlineSource = OnlineSource {
     provider: "Lichess",
     list: "lichess-collections.json",
-    game_id: zobrist_online::lichess_game_id,
+    game: zobrist_online::LICHESS_GAME,
 };
 
 const CHESS_COM: OnlineSource = OnlineSource {
     provider: "Chess.com",
     list: "chess-com-collections.json",
-    game_id: zobrist_online::chess_com_game_id,
+    game: zobrist_online::CHESS_COM_GAME,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -458,7 +457,7 @@ fn add_online_games(
     };
     let report = match batch {
         Some(batch) => {
-            batch.add_new_to_database(&collection, expected, source.game_id, |prepared| {
+            batch.add_new_to_database(&collection, expected, source.game, |prepared| {
                 owned.insert(
                     account.to_owned(),
                     OnlineCollection::prepared(&collection, prepared, registering)?,

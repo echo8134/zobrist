@@ -54,7 +54,6 @@ use std::thread;
 
 use crc32fast::Hasher;
 use shakmaty::{Chess, Color, EnPassantMode, Outcome, Position};
-use zobrist_core::game::Game;
 
 use crate::codec::{
     Decoder, IndexedGame, Location, damaged, read_number, result_code, result_from_code,
@@ -680,37 +679,27 @@ impl Database {
         Ok((locations, decoder.location()))
     }
 
-    /// Replays every game with its variations and returns what `visit` found, in stored order.
-    pub(super) fn replay<T: Send>(
-        &self,
-        task: &PendingWrite,
-        visit: impl Fn(&Game) -> Option<T> + Sync,
-    ) -> io::Result<Vec<T>> {
+    /// Replays every game with its variations and finds damage.
+    pub(super) fn replay(&self, task: &PendingWrite) -> io::Result<()> {
         let games = self.game_count();
         let (locations, _) = self.block_locations(Covered::default())?;
         let spans: Vec<_> = locations
             .chunks(SPAN_BLOCKS)
             .map(|blocks| blocks[0])
             .collect();
-        let mut results = Vec::new();
         in_order(
             spans.len(),
             |span| {
                 task.check()?;
                 let first = span as u64 * SPAN_GAMES;
                 let mut decoder = Decoder::new(self, first, spans[span])?;
-                let mut found = Vec::new();
                 for _ in first..games.min(first + SPAN_GAMES) {
-                    found.extend(decoder.next_game()?.as_ref().and_then(&visit));
+                    decoder.next_game()?;
                 }
-                Ok(found)
-            },
-            |found| {
-                results.extend(found);
                 Ok(())
             },
-        )?;
-        Ok(results)
+            Ok,
+        )
     }
 }
 
@@ -1522,6 +1511,8 @@ mod tests {
     use std::{env, process, slice};
 
     use zobrist_core::game::{GameBuilder, Tag};
+
+    use zobrist_core::game::Game;
 
     use super::*;
     use crate::{DatabaseWriter, GameColumn, GameQuery, append_database_game};

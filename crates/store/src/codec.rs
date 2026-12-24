@@ -968,6 +968,47 @@ fn coordinates(word: u16) -> io::Result<UciMove> {
     })
 }
 
+/// Passes on the tag values with their numbers. One of them is in memory at a time.
+pub(super) fn visit_values(
+    database: &Database,
+    mut visit: impl FnMut(u64, &str) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut part = database.reader(VALUES, 0)?;
+    let mut index = 0;
+    while !part.fill_buf()?.is_empty() {
+        visit(index, &read_string(&mut part, usize::MAX)?)?;
+        index += 1;
+    }
+    if index != database.state.values {
+        return Err(damaged());
+    }
+    Ok(())
+}
+
+/// Passes on the tag names and the numbers of the tag values of each game.
+pub(super) fn visit_tags(
+    database: &Database,
+    mut visit: impl FnMut(&[(&str, u64)]) -> io::Result<()>,
+) -> io::Result<()> {
+    let names = read_dictionary(database.reader(NAMES, 0)?)?;
+    let mut games = database.reader(GAMES, 0)?;
+    let mut tags = Vec::new();
+    for _ in 0..database.game_count() {
+        Header::read(&mut games)?.skip_start(&mut games)?;
+        tags.clear();
+        for _ in 0..read_number(&mut games)? {
+            let name = read_reference(&mut games, &names)?;
+            let value = read_number(&mut games)?;
+            if value >= database.state.values {
+                return Err(damaged());
+            }
+            tags.push((name, value));
+        }
+        visit(&tags)?;
+    }
+    check_ends([&mut games])
+}
+
 fn read_dictionary(mut part: impl BufRead) -> io::Result<Vec<Box<str>>> {
     let mut entries = Vec::new();
     while !part.fill_buf()?.is_empty() {

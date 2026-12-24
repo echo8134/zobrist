@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read as _};
 use std::path::Path;
@@ -5,8 +6,7 @@ use std::sync::Arc;
 
 use time::Date;
 use time::format_description::well_known::Iso8601;
-use zobrist_core::game::Game;
-use zobrist_store::{PendingWrite, PgnBatch, PgnHistory};
+use zobrist_store::{GameKey, PendingWrite, PgnBatch, PgnHistory};
 
 use crate::{Endpoint, FetchError, request};
 
@@ -147,12 +147,14 @@ pub fn player_games_for_import(
 
 /// The case-sensitive ID that Lichess gives a game, from the `GameId` tag of its export or
 /// from its canonical address in the `Site` tag.
-#[must_use]
-pub fn lichess_game_id(game: &Game) -> Option<String> {
-    let id = game
-        .tag("GameId")
-        .or_else(|| game.tag("Site")?.strip_prefix("https://lichess.org/"))?;
-    (id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())).then(|| id.to_owned())
+pub const LICHESS_GAME: GameKey = GameKey(&[("GameId", lichess_id), ("Site", lichess_address)]);
+
+fn lichess_id(id: &str) -> Option<Cow<'_, str>> {
+    (id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())).then(|| id.into())
+}
+
+fn lichess_address(site: &str) -> Option<Cow<'_, str>> {
+    lichess_id(site.strip_prefix("https://lichess.org/")?)
 }
 
 fn fetch_batch(
@@ -295,7 +297,7 @@ mod tests {
                 format!("{tags}\n\n1. e4 e5 1-0\n").as_bytes(),
                 |entry| {
                     if let zobrist_core::pgn::Entry::Game { game, .. } = entry {
-                        found = lichess_game_id(&game);
+                        found = LICHESS_GAME.of(&game);
                     }
                 },
             )

@@ -103,7 +103,7 @@ pub fn upgrade_database(path: &Path, task: &PendingWrite) -> io::Result<()> {
     growth.encoder = Encoder::new(Vec::new(), value_count);
 
     let written = growth.finish(&path, task)?;
-    written.replay(task, |_| None::<()>)?;
+    written.replay(task)?;
     if written.game_count() != count {
         return Err(damaged());
     }
