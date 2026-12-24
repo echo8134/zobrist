@@ -9,15 +9,10 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{
-    CastlingMode, Chess, Color, EnPassantMode, Position, fen::Fen, san::SanPlus, uci::UciMove,
-};
+use shakmaty::{Chess, Color, Position, san::SanPlus, uci::UciMove};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
-use zobrist_core::{
-    editor::{GameEditor, Place},
-    game::Move,
-};
+use zobrist_core::editor::{GameEditor, Place};
 use zobrist_engine::{Engine, Line, LineCount, Position as EnginePosition, Score};
 
 use super::{GamePicture, Response, SharedGames, engines::default_program};
@@ -212,34 +207,11 @@ impl BoardPosition {
 }
 
 fn search_position(editor: &GameEditor) -> EnginePosition {
-    let start = editor.game().start_position();
-    let mode = start.castles().mode();
-    let fen = Fen::from_position(start, EnPassantMode::Always);
-    let mut command = if fen == Fen::default() {
-        "position startpos".to_owned()
-    } else {
-        format!("position fen {fen}")
-    };
-    let moves = editor.moves_to_place();
-    if !moves.is_empty() {
-        command.push_str(" moves");
-    }
-    for played in moves {
-        let Move::Legal(chess_move) = played else {
-            // PGN threat annotations can pass a turn. UCI game histories contain legal moves.
-            command = format!(
-                "position fen {}",
-                Fen::from_position(editor.position(), EnPassantMode::Always)
-            );
-            break;
-        };
-        command.push(' ');
-        command.push_str(&UciMove::from_move(chess_move, mode).to_string());
-    }
-    EnginePosition {
-        command,
-        chess960: mode == CastlingMode::Chess960,
-    }
+    EnginePosition::after(
+        editor.game().start_position(),
+        &editor.moves_to_place(),
+        editor.position(),
+    )
 }
 
 #[derive(Default)]

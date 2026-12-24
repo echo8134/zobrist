@@ -1,6 +1,6 @@
 //! Evaluation, remaining time and prose recorded after a move.
 
-use zobrist_core::comment::MoveReadings;
+use zobrist_core::comment::{Evaluation, MoveReadings};
 
 #[test]
 fn reads_the_first_valid_score_and_clock_and_keeps_the_other_text() {
@@ -59,5 +59,21 @@ fn leaves_malformed_commands_in_the_notation() {
         assert_eq!(readings.read_comment(input), input);
         assert_eq!(readings.evaluation, None);
         assert_eq!(readings.clock, None);
+    }
+}
+
+#[test]
+fn an_evaluation_is_written_in_the_form_that_the_notation_reads() {
+    for (evaluation, written, shown) in [
+        (Evaluation::Centipawns(34), "0.34", "+0.34"),
+        (Evaluation::Centipawns(-5), "-0.05", "-0.05"),
+        (Evaluation::Centipawns(1203), "12.03", "+12.03"),
+        (Evaluation::Mate(3), "#3", "#3"),
+        (Evaluation::Mate(-1), "#-1", "#-1"),
+    ] {
+        assert_eq!(evaluation.to_string(), written);
+        let mut readings = MoveReadings::default();
+        assert_eq!(readings.read_comment(&format!("[%eval {evaluation}]")), "");
+        assert_eq!(readings.evaluation.as_deref(), Some(shown));
     }
 }

@@ -13,7 +13,8 @@ type Picker =
   | "PickCollectionFile"
   | "PickPgnPath"
   | "PickNewDatabasePath"
-  | "PickEnginePath";
+  | "PickEnginePath"
+  | "PrintPages";
 
 /** WebDriver cannot drive the system dialog. Only its next answer is supplied by the test. */
 export async function answerNextPicker<T extends Picker>(

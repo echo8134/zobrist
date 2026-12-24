@@ -6,6 +6,7 @@ use shakmaty::{
     Chess, Color, EnPassantMode, Outcome, Position, Role, Square, fen::Fen, uci::UciMove,
 };
 
+use crate::comment::Evaluation;
 use crate::game::{
     AnnotationSymbol, Game, GameBuilder, Line, MAX_VARIATION_DEPTH, MainLine, Move, Node, Step,
     Steps, Tag,
@@ -606,6 +607,20 @@ impl GameEditor {
         }
         self.replace_state(next);
         Ok(())
+    }
+
+    /// Records the evaluation after each move of the main line, in order, in one undo step.
+    /// A move without a new evaluation keeps what it has.
+    pub fn record_evaluations(&mut self, evaluations: &[Option<Evaluation>]) {
+        self.change(|state| {
+            if let MainLine::Moves(line) = &mut state.game.main_line {
+                for (node, evaluation) in line.nodes_mut().zip(evaluations) {
+                    if let Some(evaluation) = *evaluation {
+                        crate::comment::set_evaluation(&mut node.comments_after, evaluation);
+                    }
+                }
+            }
+        });
     }
 
     /// Replaces the shapes at the current place and keeps its comment text.

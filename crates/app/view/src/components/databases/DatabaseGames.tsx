@@ -25,6 +25,7 @@ import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import styles from "./DatabaseGames.module.css";
 import { GamePreview } from "./GamePreview";
+import { PrintGames } from "./PrintGames";
 
 const { saved: stylesSaved, table: stylesTable, selectionTools } = styles;
 const { filters, paging, sort, detail, tableWidth } = styles;
@@ -120,6 +121,7 @@ export function DatabaseGames({
   const [done, setDone] = useState("");
   const [label, setLabel] = useState("");
   const [failure, setFailure] = useState("");
+  const [printed, setPrinted] = useState<number[]>();
   async function save(next: CollectionCard, adding = false) {
     setFailure("");
     try {
@@ -220,6 +222,10 @@ export function DatabaseGames({
     );
     const games = numbers.length === 1 ? "1 game" : `${numbers.length} games`;
     setFailure("");
+    if (action === "Print") {
+      setPrinted(numbers);
+      return;
+    }
     try {
       if (action === "Copy") {
         await copyPgn(numbers);
@@ -282,6 +288,13 @@ export function DatabaseGames({
 
   return (
     <>
+      {printed && (
+        <PrintGames
+          path={path}
+          numbers={printed}
+          onClose={() => setPrinted(undefined)}
+        />
+      )}
       {failure && (
         <p role="alert" className={refusal}>
           {failure}

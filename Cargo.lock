@@ -5680,6 +5680,7 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "zobrist-core",
+ "zobrist-engine",
  "zobrist-online",
  "zobrist-store",
 ]
@@ -5695,6 +5696,10 @@ dependencies = [
 [[package]]
 name = "zobrist-engine"
 version = "0.3.0"
+dependencies = [
+ "shakmaty",
+ "zobrist-core",
+]
 
 [[package]]
 name = "zobrist-online"

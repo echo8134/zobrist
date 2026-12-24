@@ -116,38 +116,31 @@
   font-size: var(--refused-save-size);
 }
 
-.progress span,
-.report span {
+.progress span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.progress svg,
-.report svg {
+.progress svg {
   flex: none;
   width: var(--icon-button-icon-size);
   height: var(--icon-button-icon-size);
 }
 
 .report {
-  flex-wrap: wrap;
-}
-
-.report div {
-  display: flex;
-  align-items: center;
-  gap: var(--files-toolbar-gap);
-  margin-right: auto;
-  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  background: color-mix(
+    in srgb,
+    var(--refusal-color) 6%,
+    var(--background-color)
+  );
+  color: var(--refusal-color);
 }
 
 .report p {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.problem {
-  color: var(--refusal-color);
 }
 
 .refresh {

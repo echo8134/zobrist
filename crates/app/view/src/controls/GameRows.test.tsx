@@ -93,6 +93,7 @@ test("the menu names the games it acts on and leaves the selection alone", () =>
     "Open in background tab",
     "Copy game",
     "Export game…",
+    "Print game…",
     "Train with game…",
     "Copy row",
   ]);
@@ -100,13 +101,15 @@ test("the menu names the games it acts on and leaves the selection alone", () =>
   expect(selected?.map((entry) => entry.name)).toEqual([
     "Copy selected games",
     "Export selected games…",
+    "Print selected games…",
     "Train with selected games…",
     "Copy selected rows",
   ]);
-  for (const entry of selected?.slice(0, 3) ?? []) entry.run();
+  for (const entry of selected?.slice(0, 4) ?? []) entry.run();
   expect(act.mock.calls).toEqual([
     [17, "Copy"],
     [17, "Export"],
+    [17, "Print"],
     [17, "Train"],
   ]);
   expect(select).not.toHaveBeenCalled();

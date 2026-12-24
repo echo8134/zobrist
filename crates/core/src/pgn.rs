@@ -4,6 +4,7 @@
 //! problem, and the [`Problem`] travels next to it in an [`Entry::Game`].
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::mem;
@@ -24,6 +25,10 @@ use crate::game::{
     AnnotationSymbol, Game, GameBuilder, MAX_GAME_SIZE, MAX_VARIATION_DEPTH, MainLine, MoveError,
     Steps, Tag, VariationError,
 };
+
+mod words;
+
+use words::{LOOKAHEAD, Replacement, Scanner, Step, UNREAD, UNREAD_MOVE};
 
 /// pgn-reader's default of 255 bytes fails or not depending on where a longer tag line falls in
 /// its buffer, and real `Annotator` and `Event` tags can be longer.
@@ -87,10 +92,10 @@ enum Input {
 
 fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io::Result<()> {
     let trail = RefCell::new(Trail::default());
-    let mut reader = Reader::build(WithoutByteOrderMarks::new(source, &trail))
+    let mut reader = Reader::build(PreparedText::new(source, &trail))
         .set_supported_tag_line_length(SUPPORTED_TAG_LINE_LENGTH)
         .finish();
-    let mut collector = Collector::new(each);
+    let mut collector = Collector::new(each, &trail);
     // pgn-reader tells its place only between two calls, as the bytes it holds unread.
     let place = |reader: &Reader<_>| trail.borrow().handed() - reader.buffer().len() as u64;
     loop {
@@ -105,6 +110,7 @@ fn read_entries(source: impl Read, each: impl FnMut(Entry), input: Input) -> io:
             }
             start = settled;
         }
+        trail.borrow_mut().forget_unread_words_before(start);
         collector.begin(trail.borrow().start_at(start)?);
         let end = |reader| trail.borrow().end_before(place(reader));
         match reader.read_game(&mut collector) {
@@ -316,6 +322,8 @@ pub enum Reason {
     IllegalMove(MoveText),
     /// A move matches more than one legal move.
     AmbiguousMove(MoveText),
+    /// A word that names a square or looks like castling is in no notation that the reader knows.
+    UnreadableMove(MoveText),
     /// An annotation symbol came before the first move of a line.
     AnnotationWithoutMove(AnnotationSymbol),
     /// A variation came before the first move of a line, so it replaces nothing.
@@ -340,7 +348,8 @@ pub enum Reason {
 /// A move that failed, with its place in the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveText {
-    /// The move as shakmaty writes it, like `Ke3`. `0-0` in a file shows as `O-O`.
+    /// The move as shakmaty writes it, like `Ke3`. `0-0` in a file shows as `O-O`. An unreadable
+    /// move is the word in the file.
     pub text: String,
     /// The fullmove number, like 2 in `2. Ke3`.
     pub number: NonZeroU32,
@@ -353,6 +362,7 @@ impl fmt::Display for Reason {
         match self {
             Reason::IllegalMove(move_text) => write!(formatter, "illegal move {move_text}"),
             Reason::AmbiguousMove(move_text) => write!(formatter, "ambiguous move {move_text}"),
+            Reason::UnreadableMove(move_text) => write!(formatter, "cannot read move {move_text}"),
             Reason::AnnotationWithoutMove(AnnotationSymbol(number)) => write!(
                 formatter,
                 "annotation symbol ${number} before the first move of a line"
@@ -395,13 +405,17 @@ impl fmt::Display for MoveText {
 ///
 /// It never returns `ControlFlow::Break`, because a break makes pgn-reader skip the result
 /// marker.
-struct Collector<F> {
+struct Collector<'trail, F> {
     each: F,
+    trail: &'trail RefCell<Trail>,
     games: u64,
     phase: Phase,
     problem: Option<Problem>,
     result: Option<Outcome>,
     invalid_ending: bool,
+    /// Whether the entry holds more than words that cannot be read, so that it is a game and not
+    /// stray text.
+    holds_more_than_words: bool,
     comment: Vec<u8>,
     start: Start,
 }
@@ -427,15 +441,17 @@ impl Default for Phase {
     }
 }
 
-impl<F: FnMut(Entry)> Collector<F> {
-    fn new(each: F) -> Collector<F> {
+impl<'trail, F: FnMut(Entry)> Collector<'trail, F> {
+    fn new(each: F, trail: &'trail RefCell<Trail>) -> Collector<'trail, F> {
         Collector {
             each,
+            trail,
             games: 0,
             phase: Phase::default(),
             problem: None,
             result: None,
             invalid_ending: false,
+            holds_more_than_words: false,
             comment: Vec::new(),
             start: Start::Unset,
         }
@@ -499,6 +515,7 @@ impl<F: FnMut(Entry)> Collector<F> {
     }
 
     fn collect_comment(&mut self, bytes: &[u8]) {
+        self.holds_more_than_words = true;
         if self.unfrozen_builder().is_none() {
             return;
         }
@@ -532,8 +549,11 @@ impl<F: FnMut(Entry)> Collector<F> {
         let game = builder.finish(result);
         let problem = self.problem.take();
         self.comment.clear();
+        let holds_more_than_words = mem::take(&mut self.holds_more_than_words);
         let holds_nothing = marker.is_none()
-            && problem.is_none()
+            && problem.as_ref().is_none_or(|problem| {
+                matches!(problem.reason, Reason::UnreadableMove(_)) && !holds_more_than_words
+            })
             && game.tags().is_empty()
             && matches!(game.main_line(), MainLine::Empty { comments } if comments.is_empty());
         let entry = match range {
@@ -555,7 +575,7 @@ impl<F: FnMut(Entry)> Collector<F> {
     }
 }
 
-impl<F: FnMut(Entry)> Visitor for Collector<F> {
+impl<F: FnMut(Entry)> Visitor for Collector<'_, F> {
     type Tags = ();
     type Movetext = ();
     type Output = ();
@@ -599,9 +619,18 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
 
     fn san(&mut self, _movetext: &mut (), san_plus: SanPlus) -> ControlFlow<()> {
         self.invalid_ending |= self.result.is_some();
+        let is_unread = san_plus.san == UNREAD_MOVE;
+        self.holds_more_than_words |= !is_unread;
         let Some(builder) = self.unfrozen_builder() else {
             return ControlFlow::Continue(());
         };
+        if is_unread {
+            let position = builder.position();
+            let (number, side) = (position.fullmoves(), position.turn());
+            let text = self.trail.borrow_mut().next_unread_word();
+            self.record_first_problem(Reason::UnreadableMove(MoveText { text, number, side }));
+            return ControlFlow::Continue(());
+        }
         let played = match builder.play(san_plus.san) {
             Err(MoveError::IllegalMove) => builder.play(as_meant(san_plus.san, builder.position())),
             played => played,
@@ -623,6 +652,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn nag(&mut self, _movetext: &mut (), nag: RawNag) -> ControlFlow<()> {
+        self.holds_more_than_words = true;
         let symbol = AnnotationSymbol(nag.0);
         if let Some(builder) = self.unfrozen_builder()
             && builder.annotate(symbol).is_err()
@@ -650,6 +680,7 @@ impl<F: FnMut(Entry)> Visitor for Collector<F> {
     }
 
     fn begin_variation(&mut self, _movetext: &mut ()) -> ControlFlow<(), Skip> {
+        self.holds_more_than_words = true;
         self.invalid_ending |= self.result.is_some();
         let Some(builder) = self.unfrozen_builder() else {
             return ControlFlow::Continue(Skip(true));
@@ -773,9 +804,11 @@ struct Trail {
     kept_start: u64,
     /// The source offset behind the last byte that left `kept` and is not white space.
     end_before_kept: u64,
-    /// Each removed byte order mark puts the source further ahead of the bytes that pgn-reader
-    /// was handed: from which of those bytes on, and by how many bytes.
-    leads: Vec<(u64, u64)>,
+    /// Where the bytes that pgn-reader was handed leave the source: from which of those bytes on,
+    /// and the source offset of that byte.
+    turns: Vec<(u64, u64)>,
+    /// The words that [`UNREAD`] stands for, each with its place in the bytes handed out.
+    unread_words: VecDeque<(u64, String)>,
 }
 
 impl Trail {
@@ -791,8 +824,8 @@ impl Trail {
             }
             self.kept.drain(..dropped);
             self.kept_start += dropped as u64;
-            let passed = self.leads_up_to(self.kept_start);
-            self.leads.drain(..passed.saturating_sub(1));
+            let passed = self.turns_up_to(self.kept_start);
+            self.turns.drain(..passed.saturating_sub(1));
         }
         self.kept.extend_from_slice(bytes);
     }
@@ -806,19 +839,40 @@ impl Trail {
         })
     }
 
-    fn leads_up_to(&self, handed: u64) -> usize {
-        self.leads.partition_point(|(from, _)| *from <= handed)
+    fn turns_up_to(&self, handed: u64) -> usize {
+        self.turns.partition_point(|(from, _)| *from <= handed)
     }
 
-    /// The source holds this many bytes here that pgn-reader does not get.
-    fn skip(&mut self, source_bytes: u64) {
-        let lead = self.leads.last().map_or(0, |(_, lead)| *lead);
-        self.leads.push((self.handed(), lead + source_bytes));
+    /// The next byte handed out stands at this offset of the source.
+    fn turn_to(&mut self, source_offset: u64) {
+        self.turns.push((self.handed(), source_offset));
     }
 
     fn in_source(&self, handed: u64) -> u64 {
-        let lead = self.leads[..self.leads_up_to(handed)].last();
-        handed + lead.map_or(0, |(_, lead)| *lead)
+        let turn = self.turns[..self.turns_up_to(handed)].last();
+        turn.map_or(handed, |(from, source_offset)| {
+            source_offset + (handed - from)
+        })
+    }
+
+    /// Notes the word that the next bytes handed out stand for.
+    fn add_unread_word(&mut self, word: String) {
+        // pgn-reader does not hand on the words of a skipped variation. It never falls further
+        // behind than this, so the words before were skipped and memory stays flat.
+        let passed = self.handed().saturating_sub(KEPT_BYTES as u64);
+        self.forget_unread_words_before(passed);
+        self.unread_words.push_back((self.handed(), word));
+    }
+
+    fn forget_unread_words_before(&mut self, handed: u64) {
+        while (self.unread_words.front()).is_some_and(|(place, _)| *place < handed) {
+            self.unread_words.pop_front();
+        }
+    }
+
+    fn next_unread_word(&mut self) -> String {
+        let word = self.unread_words.pop_front();
+        word.map_or_else(|| UNREAD.to_owned(), |(_, word)| word)
     }
 
     /// The source offset behind the last of the first kept bytes that is not white space.
@@ -851,6 +905,8 @@ impl Trail {
 
 const MARKED_TAG_LINE: &str = "\u{feff}[";
 
+/// The text of the source as pgn-reader can read it.
+///
 /// Removes a UTF-8 byte order mark directly in front of `[`. At the start of a line, or of the
 /// source, the mark is dropped. Anywhere else it becomes a line break.
 ///
@@ -859,28 +915,45 @@ const MARKED_TAG_LINE: &str = "\u{feff}[";
 /// tag line behind it. A file joined without a final line break puts the mark at the end of the
 /// last line of move text, and the line break makes the tag line behind it start a line.
 ///
+/// Rewrites moves in other notations, and puts [`UNREAD`] in place of a move that cannot be
+/// read, because pgn-reader skips both without a report.
+///
 /// Also ends the source with a line break behind an annotation symbol like `$1`, because
 /// pgn-reader drops a symbol that no other byte follows.
-struct WithoutByteOrderMarks<'trail, R> {
+struct PreparedText<'trail, R> {
     source: R,
     trail: &'trail RefCell<Trail>,
     buffer: Box<[u8]>,
     start: usize,
     end: usize,
+    /// No marked tag line starts before this place in the buffer.
+    unmarked_end: usize,
+    /// The source offset of `start`.
+    source_offset: u64,
     at_line_start: bool,
     source_done: bool,
+    scanner: Scanner,
+    /// How many bytes from `start` on go to pgn-reader as they are.
+    kept: usize,
+    /// What pgn-reader gets behind the kept bytes in place of the next bytes.
+    replacement: Option<Replacement>,
 }
 
-impl<'trail, R: Read> WithoutByteOrderMarks<'trail, R> {
-    fn new(source: R, trail: &'trail RefCell<Trail>) -> WithoutByteOrderMarks<'trail, R> {
-        WithoutByteOrderMarks {
+impl<'trail, R: Read> PreparedText<'trail, R> {
+    fn new(source: R, trail: &'trail RefCell<Trail>) -> PreparedText<'trail, R> {
+        PreparedText {
             source,
             trail,
             buffer: vec![0; 1 << 16].into_boxed_slice(),
             start: 0,
             end: 0,
+            unmarked_end: 0,
+            source_offset: 0,
             at_line_start: true,
             source_done: false,
+            scanner: Scanner::new(),
+            kept: 0,
+            replacement: None,
         }
     }
 
@@ -888,59 +961,137 @@ impl<'trail, R: Read> WithoutByteOrderMarks<'trail, R> {
         self.buffer.copy_within(self.start..self.end, 0);
         self.end -= self.start;
         self.start = 0;
+        // Set before the read, because the source can fail.
+        self.unmarked_end = 0;
         let read = self.source.read(&mut self.buffer[self.end..])?;
         if read == 0 {
             self.source_done = true;
         }
         self.end += read;
+        self.find_mark();
         Ok(())
+    }
+
+    fn find_mark(&mut self) {
+        let mark = MARKED_TAG_LINE.as_bytes();
+        let window = &self.buffer[self.start..self.end];
+        let mut searched = 0;
+        while let Some(found) = window[searched..].iter().position(|byte| *byte == mark[0]) {
+            let rest = &window[searched + found..];
+            if rest.starts_with(mark) || (rest.len() < mark.len() && !self.source_done) {
+                self.unmarked_end = self.start + searched + found;
+                return;
+            }
+            searched += found + 1;
+        }
+        self.unmarked_end = self.end;
+    }
+
+    fn at_mark(&self) -> bool {
+        self.buffer[self.unmarked_end..self.end].starts_with(MARKED_TAG_LINE.as_bytes())
+    }
+
+    fn consume(&mut self, bytes: usize) {
+        self.start += bytes;
+        self.source_offset += bytes as u64;
+    }
+
+    /// Passes the bytes that stay as they are, up to the next replacement.
+    fn scan(&mut self, text_ends: bool) {
+        while self.replacement.is_none() {
+            let text = &self.buffer[self.start + self.kept..self.unmarked_end];
+            if text.is_empty() || (text.len() < LOOKAHEAD && !text_ends) {
+                return;
+            }
+            match self.scanner.step(text) {
+                Step::Keep(length) => self.kept += length,
+                Step::Replace(replacement) => self.replacement = Some(replacement),
+            }
+        }
+    }
+
+    fn hand_kept(&mut self, out: &mut [u8]) -> usize {
+        let count = self.kept.min(out.len());
+        let bytes = &self.buffer[self.start..self.start + count];
+        out[..count].copy_from_slice(bytes);
+        self.trail.borrow_mut().hand(bytes);
+        self.at_line_start = bytes[count - 1] == b'\n';
+        self.kept -= count;
+        self.consume(count);
+        count
+    }
+
+    /// Hands out the last byte on its own, because it stands for the last byte of the source
+    /// text: an entry that ends here ends behind that byte.
+    fn hand_replacement(&mut self, mut replacement: Replacement, out: &mut [u8]) -> usize {
+        let mut trail = self.trail.borrow_mut();
+        if let Some(word) = replacement.unread_word.take() {
+            trail.add_unread_word(word);
+        }
+        let count = (replacement.by.len() - 1).clamp(1, out.len());
+        let is_last = count == replacement.by.len();
+        if is_last {
+            trail.turn_to(self.source_offset + replacement.length as u64 - 1);
+        }
+        out[..count].copy_from_slice(&replacement.by[..count]);
+        trail.hand(&replacement.by[..count]);
+        drop(trail);
+        if is_last {
+            self.consume(replacement.length);
+        } else {
+            replacement.by.drain(..count);
+            self.replacement = Some(replacement);
+        }
+        self.at_line_start = false;
+        count
     }
 }
 
-impl<R: Read> Read for WithoutByteOrderMarks<'_, R> {
+impl<R: Read> Read for PreparedText<'_, R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if out.is_empty() {
             return Ok(0);
         }
         loop {
-            let mark = MARKED_TAG_LINE.as_bytes();
-            let window = &self.buffer[self.start..self.end];
-            let undecided =
-                window.is_empty() || (window[0] == mark[0] && window.len() < mark.len());
-            if undecided && !self.source_done {
+            if self.kept > 0 {
+                return Ok(self.hand_kept(out));
+            }
+            if let Some(replacement) = self.replacement.take() {
+                return Ok(self.hand_replacement(replacement, out));
+            }
+            let at_mark = self.at_mark();
+            let text_ends = at_mark || self.source_done;
+            if !text_ends && self.unmarked_end - self.start < LOOKAHEAD {
                 self.refill()?;
                 continue;
             }
-            if window.is_empty() {
-                let mut trail = self.trail.borrow_mut();
-                if !trail.ends_with_symbol() {
-                    return Ok(0);
-                }
-                out[0] = b'\n';
-                trail.hand(b"\n");
-                return Ok(1);
+            if self.start < self.unmarked_end {
+                self.scan(text_ends);
+                continue;
             }
-            if window.starts_with(mark) {
-                self.start += 3;
+            if at_mark {
+                self.scanner.pass_mark(!self.at_line_start);
+                self.consume(3);
+                self.find_mark();
                 let mut trail = self.trail.borrow_mut();
                 if self.at_line_start {
-                    trail.skip(3);
+                    trail.turn_to(self.source_offset);
                     continue;
                 }
+                // The line break stands for the last byte of the mark.
+                trail.turn_to(self.source_offset - 1);
                 out[0] = b'\n';
                 trail.hand(b"\n");
-                trail.skip(2);
                 self.at_line_start = true;
                 return Ok(1);
             }
-            let limit = window.len().min(out.len());
-            let next_possible_mark = (1..limit).find(|&index| window[index] == mark[0]);
-            let stop = next_possible_mark.unwrap_or(limit);
-            out[..stop].copy_from_slice(&window[..stop]);
-            self.trail.borrow_mut().hand(&window[..stop]);
-            self.at_line_start = window[stop - 1] == b'\n';
-            self.start += stop;
-            return Ok(stop);
+            let mut trail = self.trail.borrow_mut();
+            if !trail.ends_with_symbol() {
+                return Ok(0);
+            }
+            out[0] = b'\n';
+            trail.hand(b"\n");
+            return Ok(1);
         }
     }
 }

@@ -497,9 +497,9 @@ total: number, } | { "type": "AddDatabase",
  */
 entries: Array<DatabaseEntry>, 
 /**
- * The verified number of games in the database.
+ * The verified number of games, or none while an earlier format is being converted.
  */
-games: number, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
+games: number | null, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
 /**
  * The registered collections after the import.
  */
@@ -529,9 +529,9 @@ warnings: number,
  */
 cleanup: string | null, } | { "type": "InspectDatabase", 
 /**
- * The verified number of games in the database.
+ * The verified number of games, or none while an earlier format is being converted.
  */
-games: number, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
+games: number | null, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
 /**
  * Names and locations after removal.
  */
