@@ -745,6 +745,74 @@ describe("the PGN files page", () => {
     await browser.$("header").$("aria/Close Cora - Dan").click();
   });
 
+  it("copies, exports and trains with the selected games in the order of the list", async () => {
+    const path = `${work}/chosen.pgn`;
+    const [first, second, third] = [
+      '[White "Ada"]\n[Black "Ben"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n',
+      '[White "Cora"]\n[Black "Dan"]\n[Result "*"]\n\n1. d4 {Main.} (1. c4) 1... d5 *\n',
+      '[White "Eve"]\n[Black "Finn"]\n[Result "*"]\n\n1. Nf3 *\n',
+    ];
+    const contents = `${first}\n${second}\n${third}`;
+    writeFileSync(path, contents);
+    await open(path);
+    const status = () => selection().$('[role="toolbar"] span[role="status"]');
+    const actions = () => selection().$("button=Actions");
+    async function act(name: string) {
+      await actions().click();
+      const entry = browser
+        .$('[role="menu"][aria-label="Actions"]')
+        .$(`[role="menuitem"][aria-label="${name}"]`);
+      await browser.execute("arguments[0].focus()", await entry.getElement());
+      await expect(entry).toBeFocused();
+      // Only real input may write to the clipboard.
+      nativeKey("enter");
+    }
+    await expect(actions()).toBeDisabled();
+    await list().$("aria/Number").click();
+    await rows()[0]?.click();
+    await browser.keys(["Shift", "ArrowDown"]);
+    await expect(status()).toHaveText("2 selected");
+
+    await actions().click();
+    expect(
+      await browser
+        .$('[role="menu"][aria-label="Actions"]')
+        .$$('[role="menuitem"]')
+        .map((entry) => entry.getAttribute("aria-label")),
+    ).toEqual([
+      "Copy selected games",
+      "Export selected games…",
+      "Train with selected games…",
+      "Copy selected rows",
+    ]);
+    await browser.keys("Escape");
+    await expect(actions()).toBeFocused();
+
+    await act("Copy selected games");
+    await expect(status()).toHaveText("Copied 2 games");
+
+    const exported = `${work}/chosen-two.pgn`;
+    await answerNextPicker("PickPgnPath", exported);
+    await act("Export selected games…");
+    await expect(status()).toHaveText("Exported 2 games");
+    expect(readFileSync(exported, "utf8")).toBe(`${third}\n${second}`);
+    expect(readFileSync(path, "utf8")).toBe(contents);
+
+    const drill = `${work}/chosen-drill.zobrist`;
+    await answerNextPicker("PickNewDatabasePath", drill);
+    await act("Train with selected games…");
+    await expect(status()).toHaveText(
+      "Created a training collection with 2 games",
+    );
+    expect(existsSync(drill)).toBe(true);
+
+    writeFileSync(path, `${second}\n${contents}`);
+    await act("Copy selected games");
+    await expect(line()).toHaveText(
+      "This file changed since the list was read. Reopen the file and choose the game again.",
+    );
+  });
+
   it("keeps a sorted PGN in front while opening two games in background tabs", async () => {
     const path = `${work}/background.pgn`;
     copyFileSync(clean, path);

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -414,6 +415,36 @@ pub fn read_pgn_game(source: &Path, number: NonZeroU64) -> io::Result<Option<Gam
             }
         }
     })?;
+    Ok(found)
+}
+
+/// Reads the games with these numbers in the order asked for, if the file still has the version
+/// its list was read from. `None` stands for a number behind the last game.
+/// A game with a problem comes as the part that the reader kept.
+pub fn read_listed_pgn_games(
+    path: &Path,
+    version: &str,
+    numbers: &[NonZeroU64],
+) -> io::Result<Vec<Option<Game>>> {
+    let destination = path.canonicalize()?;
+    let mut source = VersionReader::new(&destination, File::open(&destination)?);
+    let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (place, number) in numbers.iter().enumerate() {
+        places.entry(number.get()).or_default().push(place);
+    }
+    let mut found = vec![None; numbers.len()];
+    let mut games = 0;
+    pgn::read_games(&mut source, |entry| {
+        if let Entry::Game { game, .. } = entry {
+            games += 1;
+            for place in places.get(&games).into_iter().flatten() {
+                found[*place] = Some((*game).clone());
+            }
+        }
+    })?;
+    if source.version() != version {
+        return Err(list_changed());
+    }
     Ok(found)
 }
 

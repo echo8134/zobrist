@@ -45,9 +45,13 @@ path: string,
  */
 number: number, } | { "type": "UseDatabaseGames", 
 /**
- * Collection containing the games. It stays unchanged.
+ * Collection or PGN file containing the games. It stays unchanged.
  */
 path: string, 
+/**
+ * Present for a PGN file: the version its list was read from.
+ */
+pgn_version?: string, 
 /**
  * Distinct original game numbers, in the order the player sees them.
  */
