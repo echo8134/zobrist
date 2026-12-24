@@ -391,6 +391,13 @@ describe("the default engine on the board", () => {
         await expect(named("Black")).toBeSelected();
         await named("Use position").click();
         await expectLines([["Black mates in 1", "1... Qg2#"]]);
+        await clickSquare("g3", session);
+        await clickSquare("g2", session);
+        await expect(panel().$("p")).toHaveText("Checkmate");
+        await expect(panel().$("header small")).not.toExist();
+        await expect(control("Stop engine")).toBeEnabled();
+        await session.keys("ArrowLeft");
+        await expectLines([["Black mates in 1", "1... Qg2#"]]);
         const onePid = Number(readFileSync(`${one}.pid`, "utf8"));
         await session
           .$("header [role=tab][data-board-tab][aria-selected=true] + button")

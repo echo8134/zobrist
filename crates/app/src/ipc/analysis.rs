@@ -15,7 +15,7 @@ use shakmaty::{Chess, Position, uci::UciMove};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_engine::{Engine, Line, LineCount, Position as EnginePosition, numbered_moves};
+use zobrist_engine::{Engine, Line, LineCount, Position as EnginePosition, ending, numbered_moves};
 
 use super::{GamePicture, Response, SharedGames, engines::default_program};
 
@@ -120,6 +120,8 @@ enum AnalysisState {
         line_count: u8,
         maximum_lines: u8,
         lines: Vec<AnalysisLine>,
+        /// How the game ended, if the position has no legal move. The engine then has no line.
+        ending: Option<&'static str>,
     },
     Failed {
         message: String,
@@ -316,6 +318,7 @@ impl AnalysisRequest {
                                 .into_iter()
                                 .filter_map(|line| AnalysisLine::at(line, &position))
                                 .collect(),
+                            ending: ending(&position),
                         },
                         Err(message) => {
                             analysis.run = Some(Err(message.clone()));
@@ -785,6 +788,59 @@ mod tests {
         );
         edit(Request::CloseGame { game })?;
         fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn a_board_without_legal_moves_names_its_ending() -> io::Result<()> {
+        let _starting = ENGINE_START
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let directory = tempfile::tempdir()?;
+        register_engine(directory.path())?;
+        let games = SharedGames::default();
+        for (pgn, last, before, expected) in [
+            (
+                "1. e4 f6 2. d4 g5 3. Qh5# 1-0",
+                vec![0; 5],
+                vec![0; 4],
+                "Checkmate",
+            ),
+            (
+                "[SetUp \"1\"]\n[FEN \"7k/8/8/8/8/8/8/4KQ2 w - - 0 1\"]\n\n1. Qf7 1/2-1/2",
+                vec![0],
+                vec![],
+                "Stalemate",
+            ),
+        ] {
+            let edit = |request| block_on(games.answer(request)).map_err(io::Error::other);
+            let Response::OpenPgnText {
+                opened: Some(opened),
+            } = edit(Request::OpenPgnText { text: pgn.into() })?
+            else {
+                unreachable!()
+            };
+            let game = opened.game;
+            let ending_at = |place: Vec<usize>, action: &str| -> io::Result<_> {
+                edit(Request::GoTo { game, place })?;
+                let request: AnalysisRequest = serde_json::from_value(
+                    json!({"type":"Analysis", "game":game, "generation":1, "action":action, "line_count":1}),
+                )?;
+                let Response::Analysis { snapshot } =
+                    block_on(request.answer(&games, directory.path().to_owned()))
+                        .map_err(io::Error::other)?
+                else {
+                    unreachable!()
+                };
+                let AnalysisState::Searching { ending, .. } = snapshot.state else {
+                    unreachable!("Unexpected analysis state: {:?}", snapshot.state);
+                };
+                Ok(ending)
+            };
+            assert_eq!(ending_at(last, "Start")?, Some(expected));
+            assert_eq!(ending_at(before, "Status")?, None);
+            edit(Request::CloseGame { game })?;
+        }
+        Ok(())
     }
 
     #[test]

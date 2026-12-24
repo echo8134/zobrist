@@ -783,6 +783,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
             lines: [
               { evaluation, notation: "1. e4 e5", moves: ["e2e4", "e7e5"] },
             ],
+            ending: null,
           },
         },
       };
@@ -810,6 +811,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       line_count: 2,
       maximum_lines: 5,
       lines: [],
+      ending: null,
     });
     expect(ask).toHaveBeenCalledTimes(2);
     answer(lines(10, "+9.99"));
@@ -822,6 +824,7 @@ test("a poll from the first visit cannot put its lines on the board after the pl
       line_count: 2,
       maximum_lines: 5,
       lines: [],
+      ending: null,
     });
     expect(ask).toHaveBeenCalledTimes(3);
     answer(lines(12, "+0.41"));
