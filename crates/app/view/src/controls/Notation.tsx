@@ -56,6 +56,7 @@ const {
   displayTools,
   branchCount,
   timeFields,
+  quickTimes,
 } = styles;
 
 type MoveMenu = {
@@ -750,6 +751,15 @@ export function NotationFace({
   );
 }
 
+const usualTimes = [
+  ["30 s", "0:00:30"],
+  ["1 min", "0:01:00"],
+  ["2 min", "0:02:00"],
+  ["5 min", "0:05:00"],
+  ["10 min", "0:10:00"],
+  ["20 min", "0:20:00"],
+] as const;
+
 function MoveTimeDialog({
   game,
   move,
@@ -774,6 +784,7 @@ function MoveTimeDialog({
     "editing" | "saving" | "refused" | "failed"
   >("editing");
   const saving = status === "saving";
+  const [elapsed, setElapsed] = useState(picture.elapsed?.time ?? "");
   useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -826,28 +837,46 @@ function MoveTimeDialog({
         }}
         onChange={() => setStatus("editing")}
       >
-        <h2 className={title}>
-          {move.side === "white" ? "White" : "Black"} · {moveLabel(move)}
-        </h2>
+        <h2 className={title}>Move times · {moveLabel(move)}</h2>
         <p className={hint}>
-          Use H:MM:SS or H:MM:SS.ss. Leave a field blank to clear it.
+          Write 5:30 or 1:05:30. An empty field clears the time.
         </p>
         <div className={timeFields}>
+          <label>
+            Time spent
+            <input
+              name="elapsed"
+              value={elapsed}
+              onChange={(event) => setElapsed(event.target.value)}
+              placeholder="5:30"
+              autoComplete="off"
+              readOnly={saving}
+            />
+          </label>
+          <div className={quickTimes}>
+            {usualTimes.map(([name, time]) => (
+              <button
+                key={time}
+                type="button"
+                className={button}
+                aria-pressed={elapsed === time}
+                disabled={saving}
+                onClick={() => {
+                  setElapsed(time);
+                  setStatus("editing");
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
           <label>
             Remaining time
             <input
               name="clock"
               defaultValue={picture.clock?.time}
-              placeholder="H:MM:SS"
-              readOnly={saving}
-            />
-          </label>
-          <label>
-            Time spent
-            <input
-              name="elapsed"
-              defaultValue={picture.elapsed?.time}
-              placeholder="H:MM:SS"
+              placeholder="1:05:30"
+              autoComplete="off"
               readOnly={saving}
             />
           </label>
@@ -855,7 +884,7 @@ function MoveTimeDialog({
         {(status === "refused" || status === "failed") && (
           <p role="alert" className={refusal}>
             {status === "refused"
-              ? "Check both times. Minutes and seconds must be between 00 and 59."
+              ? "Check both times. Write minutes and seconds as 5:30, or hours too as 1:05:30."
               : "Could not save the move times. Try again."}
           </p>
         )}
