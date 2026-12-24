@@ -11,7 +11,10 @@ use shakmaty::{Chess, Color, KnownOutcome, Outcome, san::SanPlus};
 use zobrist_core::game::{Game, Move};
 
 use crate::codec::{self, Decoder, Location};
-use crate::index_file::{self, Card, Covered, Games, IndexPiece, List, PositionIndex};
+use crate::index_file::{
+    self, Card, Covered, Games, IndexPiece, List, Narrowing, PositionIndex, Wanted, findable_part,
+    known_year, packed_year,
+};
 use crate::shared_games::SharedGames;
 use crate::{Database, OpenError, PgnGameRow};
 
@@ -31,6 +34,17 @@ pub fn pgn_year(date: &str) -> Option<u16> {
 pub fn pgn_rating(elo: &str) -> Option<u16> {
     elo.trim().parse().ok().filter(|&elo| elo > 0)
 }
+
+/// The result markers by their stored codes.
+const RESULTS: [&str; 4] = ["*", "1-0", "0-1", "1/2-1/2"];
+
+const EVERY_GAME: Wanted = Wanted {
+    years: 0..=u16::MAX,
+    unknown_years: true,
+    results: [true; 4],
+};
+
+type Predicate<'a> = &'a (dyn Fn(&PgnGameRow) -> bool + Sync);
 
 /// The column that orders a game list.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -69,14 +83,14 @@ impl FromStr for GameColumn {
 /// All supplied filters must match the same game.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct GameQuery {
-    /// Case-insensitive substring of either player's name.
-    pub player: Option<String>,
-    /// Case-insensitive substring of the event.
-    pub event: Option<String>,
-    /// The exact four-digit year of the PGN date.
-    pub year: Option<String>,
-    /// The exact result marker.
-    pub result: Option<String>,
+    /// Case-insensitive substrings, each of either player's name.
+    pub players: Vec<String>,
+    /// Case-insensitive substrings of the event.
+    pub events: Vec<String>,
+    /// The four-digit years of the PGN date. An unknown year is in no range.
+    pub years: Option<RangeInclusive<u16>>,
+    /// Any of these result markers, or every result if there is none.
+    pub results: Vec<String>,
     /// The column to order matches by.
     pub sort: GameColumn,
     /// Put larger values first. Ties always keep their original order.
@@ -86,6 +100,23 @@ pub struct GameQuery {
 impl GameQuery {
     fn keeps_stored_order(&self) -> bool {
         self.sort == GameColumn::Number && !self.descending
+    }
+
+    /// What the years and results of the games rule out.
+    fn wanted(&self) -> Option<Wanted> {
+        let admits = |marker: &str| self.results.iter().any(|result| result == marker);
+        (self.years.is_some() || !self.results.is_empty()).then(|| Wanted {
+            years: self.years.clone().unwrap_or(EVERY_GAME.years),
+            unknown_years: self.years.is_none(),
+            results: RESULTS.map(|marker| self.results.is_empty() || admits(marker)),
+        })
+    }
+
+    fn takes_all(&self) -> bool {
+        self.players.is_empty()
+            && self.events.is_empty()
+            && self.years.is_none()
+            && self.results.is_empty()
     }
 
     fn compare(&self, left: &PgnGameRow, right: &PgnGameRow) -> Ordering {
@@ -150,6 +181,27 @@ impl MatchingRows {
                 .select_nth_unstable_by(end - 1, |a, b| query.compare(a, b));
             self.rows.truncate(end);
             self.sorted = true;
+        }
+    }
+
+    /// Whether a later game with this White, Black, date and event is on no wanted page.
+    fn excludes(&self, texts: [&[u8]; 4], query: &GameQuery, end: usize) -> bool {
+        if !self.sorted {
+            return false;
+        }
+        let worst = &self.rows[end - 1];
+        let [white, black, date, event] = texts;
+        let order = match query.sort {
+            GameColumn::Number | GameColumn::Result => return false,
+            GameColumn::White => white.cmp(worst.white.as_bytes()),
+            GameColumn::Black => black.cmp(worst.black.as_bytes()),
+            GameColumn::Date => date.cmp(worst.date.as_bytes()),
+            GameColumn::Event => event.cmp(worst.event.as_bytes()),
+        };
+        if query.descending {
+            order.is_le()
+        } else {
+            order.is_ge()
         }
     }
 
@@ -777,14 +829,11 @@ impl Database {
     ) -> Result<GameList, OpenError> {
         if let Some(page) = page
             && query.sort == GameColumn::Number
-            && query.player.is_none()
-            && query.event.is_none()
-            && query.year.is_none()
-            && query.result.is_none()
+            && query.takes_all()
         {
             return self.numbered_page(page, query.descending);
         }
-        self.query_filtered(query, page, |_| true)
+        self.list(query, page, None)
     }
 
     fn numbered_page(&self, page: NonZeroUsize, descending: bool) -> Result<GameList, OpenError> {
@@ -855,7 +904,10 @@ impl Database {
         if let Some(index) = &self.index {
             let mut indexed = T::default();
             let take = |part| join(&mut indexed, part);
-            if index.select_rows(&select, take).is_ok() {
+            if index
+                .select_rows(&Narrowing::default(), |_, _| true, &select, take)
+                .is_ok()
+            {
                 all = indexed;
                 covered = index.covered;
             }
@@ -877,51 +929,203 @@ impl Database {
         page: Option<NonZeroUsize>,
         predicate: impl Fn(&PgnGameRow) -> bool + Sync,
     ) -> Result<GameList, OpenError> {
+        self.list(query, page, Some(&predicate))
+    }
+
+    fn list(
+        &self,
+        query: &GameQuery,
+        page: Option<NonZeroUsize>,
+        predicate: Option<Predicate<'_>>,
+    ) -> Result<GameList, OpenError> {
         let offset = page.map_or(0, |page| (page.get() - 1).saturating_mul(PAGE_SIZE));
         let end = page.map_or(usize::MAX, |_| offset.saturating_add(PAGE_SIZE));
-        let player = query.player.as_deref().map(str::to_lowercase);
-        let event = query.event.as_deref().map(str::to_lowercase);
+        let [players, events] = [&query.players, &query.events].map(|parts| {
+            let parts = parts.iter().map(|part| part.to_lowercase());
+            parts.collect::<Vec<_>>()
+        });
         let matches = |row: &PgnGameRow| {
-            player.as_ref().is_none_or(|name| {
-                row.white.to_lowercase().contains(name) || row.black.to_lowercase().contains(name)
-            }) && event
-                .as_ref()
-                .is_none_or(|text| row.event.to_lowercase().contains(text))
-                && query.year.as_deref().is_none_or(|year| {
-                    year.len() == 4
-                        && year.bytes().all(|digit| digit.is_ascii_digit())
-                        && row.date.split('.').next() == Some(year)
+            let has = |text: &str, part: &String| text.to_lowercase().contains(part);
+            players
+                .iter()
+                .all(|name| has(&row.white, name) || has(&row.black, name))
+                && events.iter().all(|part| has(&row.event, part))
+                && query.years.as_ref().is_none_or(|years| {
+                    pgn_year(&row.date).is_some_and(|year| years.contains(&year))
                 })
-                && query
-                    .result
-                    .as_ref()
-                    .is_none_or(|result| row.result == *result)
+                && (query.results.is_empty() || query.results.contains(&row.result))
+                && predicate.is_none_or(|predicate| predicate(row))
         };
-        let mut found = MatchingRows::default();
-        let mut covered = Covered::default();
+        let parts = players.iter().chain(&events);
+        let parts: Vec<_> = parts.map(|part| findable_part(part).to_vec()).collect();
         if let Some(index) = &self.index {
-            let select = |rows: &mut MatchingRows, row: &PgnGameRow| {
-                if matches(row) && predicate(row) {
-                    rows.add(row, query, 0..end);
-                }
+            let list = if parts.is_empty() && predicate.is_none() {
+                self.list_by_year(index, query, offset..end, matches)
+            } else {
+                let narrowing = Narrowing {
+                    wanted: query.wanted(),
+                    parts,
+                };
+                self.select_list(index, query, offset..end, &narrowing, None, matches)
             };
-            let mut indexed = MatchingRows::default();
-            let take = |rows| indexed.append(rows, query, offset..end);
-            if index.select_rows(select, take).is_ok() {
-                found = indexed;
-                covered = index.covered;
+            if let Ok(list) = list {
+                return Ok(list);
             }
         }
-        let mut decoder = self.decoder_after(covered)?;
-        for number in covered.games + 1.. {
+        let mut found = MatchingRows::default();
+        let mut decoder = Decoder::new(self, 0, Location::default())?;
+        for number in 1.. {
             let Some(row) = decoder.next_row(number)? else {
                 break;
             };
-            if matches(&row) && predicate(&row) {
+            if matches(&row) {
                 found.add(&row, query, offset..end);
             }
         }
         Ok(found.finish(query, offset..end))
+    }
+
+    /// Finds the matches by reading the cards that the narrowing leaves. If their total is known,
+    /// games that are on no wanted page cost less.
+    fn select_list(
+        &self,
+        index: &PositionIndex,
+        query: &GameQuery,
+        page: Range<usize>,
+        narrowing: &Narrowing,
+        total: Option<usize>,
+        matches: impl Fn(&PgnGameRow) -> bool + Sync,
+    ) -> io::Result<GameList> {
+        let end = page.end;
+        let mut found = MatchingRows::default();
+        let select = |rows: &mut MatchingRows, row: &PgnGameRow| {
+            if matches(row) {
+                rows.add(row, query, 0..end);
+            }
+        };
+        let worth = |rows: &MatchingRows, texts: [&[u8]; 4]| {
+            total.is_none() || !rows.excludes(texts, query, end)
+        };
+        let take = |rows| found.append(rows, query, page.clone());
+        index.select_rows(narrowing, worth, select, take)?;
+        for row in self.rows_after(index.covered)? {
+            if matches(&row) {
+                found.add(&row, query, page.clone());
+            }
+        }
+        found.total = total.unwrap_or(found.total);
+        Ok(found.finish(query, page))
+    }
+
+    /// Answers a query that asks for no names. The years and results of all games tell how many
+    /// match, and for most orders also which few cards the page needs.
+    fn list_by_year(
+        &self,
+        index: &PositionIndex,
+        query: &GameQuery,
+        page: Range<usize>,
+        matches: impl Fn(&PgnGameRow) -> bool + Sync,
+    ) -> io::Result<GameList> {
+        let later = self.rows_after(index.covered)?;
+        let later_years = later
+            .iter()
+            .map(|row| {
+                let code = (0..).zip(RESULTS).find(|(_, result)| *result == row.result);
+                packed_year(&row.date, code.map_or(0, |(code, _)| code))
+            })
+            .collect::<Vec<_>>();
+        let mut years = index.years()?;
+        years.push(&later_years);
+        let years = years.into_iter().flatten().copied();
+        let numbers = |wanted: Wanted| {
+            let games = (0_u64..).zip(years.clone());
+            games.filter_map(move |(number, year)| wanted.admits(year).then_some(number))
+        };
+        let mut narrowing = Narrowing {
+            wanted: query.wanted(),
+            parts: Vec::new(),
+        };
+        let mut wanted = narrowing.wanted.clone().unwrap_or(EVERY_GAME);
+        let total = numbers(wanted.clone()).count();
+        let every_page = page.end == usize::MAX;
+        let mut numbers: Vec<_> = match query.sort {
+            GameColumn::Number if !every_page => {
+                let page = if query.descending {
+                    total.saturating_sub(page.end)..total.saturating_sub(page.start)
+                } else {
+                    page.clone()
+                };
+                numbers(wanted).skip(page.start).take(page.len()).collect()
+            }
+            GameColumn::Result if !every_page => {
+                let mut results = wanted.results.into_iter().enumerate().collect::<Vec<_>>();
+                results.sort_by_key(|(code, _)| RESULTS[*code]);
+                if query.descending {
+                    results.reverse();
+                }
+                let numbers = results.into_iter().flat_map(|(code, admitted)| {
+                    let mut results = [false; 4];
+                    results[code] = admitted;
+                    numbers(Wanted {
+                        results,
+                        ..wanted.clone()
+                    })
+                });
+                numbers.skip(page.start).take(page.len()).collect()
+            }
+            GameColumn::Date if !every_page => {
+                let mut games = vec![0; usize::from(u16::MAX) + 1];
+                for year in years.filter(|year| wanted.admits(*year)) {
+                    if let Some(year) = known_year(year) {
+                        games[usize::from(year)] += 1;
+                    }
+                }
+                // Games of these years fill all pages up to the wanted one. The text of an
+                // unknown year can come before or behind them.
+                let mut left = page.end;
+                let fills = |year: &u16| {
+                    left = left.saturating_sub(games[usize::from(*year)]);
+                    left == 0
+                };
+                let (first, last) = wanted.years.clone().into_inner();
+                if query.descending {
+                    let from = (first..=last).rev().find(fills).unwrap_or(first);
+                    wanted.years = from..=last;
+                } else {
+                    let through = (first..=last).find(fills).unwrap_or(last);
+                    wanted.years = first..=through;
+                }
+                narrowing.wanted = Some(wanted);
+                return self.select_list(index, query, page, &narrowing, Some(total), matches);
+            }
+            GameColumn::Number
+            | GameColumn::White
+            | GameColumn::Black
+            | GameColumn::Result
+            | GameColumn::Date
+            | GameColumn::Event => {
+                return self.select_list(index, query, page, &narrowing, Some(total), matches);
+            }
+        };
+        numbers.sort_unstable();
+        let covered = numbers.partition_point(|number| *number < index.covered.games);
+        let (covered, behind) = numbers.split_at(covered);
+        let cards = index.cards(covered)?;
+        let mut rows: Vec<_> = cards.into_iter().map(|card| card.row).collect();
+        let behind = |row: &PgnGameRow| behind.binary_search(&(row.number - 1)).is_ok();
+        rows.extend(later.into_iter().filter(behind));
+        rows.sort_unstable_by(|a, b| query.compare(a, b));
+        Ok(GameList { rows, total })
+    }
+
+    /// Reads the rows of the games that no index covers.
+    fn rows_after(&self, covered: Covered) -> io::Result<Vec<PgnGameRow>> {
+        let mut decoder = self.decoder_after(covered)?;
+        let mut rows = Vec::new();
+        while let Some(row) = decoder.next_row(covered.games + rows.len() as u64 + 1)? {
+            rows.push(row);
+        }
+        Ok(rows)
     }
 
     /// Reads the complete game with this original number, or `None` past the last game.

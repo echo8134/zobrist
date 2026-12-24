@@ -1814,7 +1814,7 @@ fn pages_sorted_headers_across_the_collection_and_reports_the_full_total() {
         );
     }
     let query = GameQuery {
-        player: Some("OË".into()),
+        players: vec!["OË".into()],
         ..query
     };
     let result = database.query(&query, NonZeroUsize::new(3)).unwrap();

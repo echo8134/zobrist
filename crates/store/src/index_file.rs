@@ -44,7 +44,6 @@
 //! it) and the index of its next move in this list.
 
 use std::collections::VecDeque;
-use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::ops::{Range, RangeInclusive};
@@ -64,7 +63,8 @@ use crate::writer::Output;
 use crate::{Database, PendingWrite, PgnGameRow, StagingDirectory, pgn_year};
 
 const FOOTER: usize = 11 * 8 + 4 * 4;
-pub(super) const BLOCK_GAMES: u64 = 32;
+const CARDS: usize = 32;
+pub(super) const BLOCK_GAMES: u64 = CARDS as u64;
 const SPAN_BLOCKS: usize = 512;
 const SPAN_GAMES: u64 = SPAN_BLOCKS as u64 * BLOCK_GAMES;
 const COMMON_GAMES: usize = 32;
@@ -300,9 +300,8 @@ impl Span {
                 write_number(output, number - previous[partition]);
                 previous[partition] = number;
             })?;
-            let year = pgn_year(&game.row.date).unwrap_or(UNKNOWN_YEAR);
             span.years
-                .push(year | u16::from(result_code(game.result)) << 14);
+                .push(packed_year(&game.row.date, result_code(game.result)));
             write_card(&mut span.cards, game, block_games, &mut texts);
             if (number + 1).is_multiple_of(BLOCK_GAMES) || (last && number + 1 == end) {
                 seal(&mut span.cards, block);
@@ -310,6 +309,71 @@ impl Span {
         }
         Ok(span)
     }
+}
+
+/// The year and the result of a game as the index holds them.
+pub(super) fn packed_year(date: &str, result: u8) -> u16 {
+    pgn_year(date).unwrap_or(UNKNOWN_YEAR) | u16::from(result) << 14
+}
+
+/// The year in this form, or none if the game has an unknown one.
+pub(super) fn known_year(packed: u16) -> Option<u16> {
+    let year = packed & UNKNOWN_YEAR;
+    (year != UNKNOWN_YEAR).then_some(year)
+}
+
+/// The games that a list can hold, told from their years and results alone.
+#[derive(Clone, Debug)]
+pub(super) struct Wanted {
+    pub years: RangeInclusive<u16>,
+    pub unknown_years: bool,
+    /// Whether games with each stored code of a result are wanted.
+    pub results: [bool; 4],
+}
+
+impl Wanted {
+    pub(super) fn admits(&self, packed: u16) -> bool {
+        self.results[usize::from(packed >> 14)]
+            && known_year(packed).map_or(self.unknown_years, |year| self.years.contains(&year))
+    }
+}
+
+/// What a row must have to be selected. Blocks of cards without it are passed over.
+#[derive(Debug, Default)]
+pub(super) struct Narrowing {
+    pub wanted: Option<Wanted>,
+    /// Lowercase bytes that some text of the row holds in either case.
+    pub parts: Vec<Vec<u8>>,
+}
+
+/// The longest run of a lowercase text that keeps its bytes, but for ASCII case, in every text
+/// whose lowercase form has the whole text in it. Only `K` and `İ` outside ASCII have a lowercase
+/// form with ASCII letters in it, `k` and `i`.
+pub(super) fn findable_part(lowercase: &str) -> &[u8] {
+    lowercase
+        .split(|letter: char| !letter.is_ascii() || matches!(letter, 'i' | 'k'))
+        .max_by_key(|part| part.len())
+        .unwrap_or_default()
+        .as_bytes()
+}
+
+/// Whether the bytes hold this part. Whole groups are compared at once, since few hold both its
+/// first and its last byte at the right distance.
+fn holds(bytes: &[u8], part: &[u8]) -> bool {
+    const TOGETHER: usize = 64;
+    let [first, .., last] = part else {
+        return part.first().is_none_or(|only| bytes.contains(only));
+    };
+    let ends = bytes.get(part.len() - 1..).unwrap_or_default();
+    let groups = bytes.chunks(TOGETHER).zip(ends.chunks(TOGETHER));
+    groups.enumerate().any(|(group, (starts, ends))| {
+        let pairs = starts.iter().zip(ends);
+        // Counting all of them takes a few instructions for many bytes.
+        let possible = pairs.filter(|(start, end)| *start == first && *end == last);
+        let start = group * TOGETHER;
+        possible.count() > 0
+            && (start..start + ends.len()).any(|start| bytes[start..].starts_with(part))
+    })
 }
 
 fn write_card(
@@ -871,15 +935,24 @@ impl PositionIndex {
     }
 
     /// Runs this work for the rows of adjacent games on several cores and hands over the results
-    /// in the order of the games. The row changes from call to call.
+    /// in the order of the games. The row changes from call to call. Games that miss the
+    /// narrowing are left out where that saves work, but not all of them. A row is only made if
+    /// its White, Black, date and event are worth it.
     pub(super) fn select_rows<T: Default + Send>(
         &self,
+        narrowing: &Narrowing,
+        worth: impl Fn(&T, [&[u8]; 4]) -> bool + Sync,
         select: impl Fn(&mut T, &PgnGameRow) + Sync,
         mut take: impl FnMut(T),
     ) -> io::Result<()> {
         self.pieces
             .iter()
-            .try_for_each(|piece| piece.select_rows(&select, &mut take))
+            .try_for_each(|piece| piece.select_rows(narrowing, &worth, &select, &mut take))
+    }
+
+    /// The packed year and result of every game, in one run for each index.
+    pub(super) fn years(&self) -> io::Result<Vec<&[u16]>> {
+        self.pieces.iter().map(IndexPiece::years).collect()
     }
 
     /// Reads one of the tag values of the indexed games.
@@ -1039,35 +1112,69 @@ impl IndexPiece {
 
     fn select_rows<T: Default + Send>(
         &self,
+        narrowing: &Narrowing,
+        worth: &(impl Fn(&T, [&[u8]; 4]) -> bool + Sync),
         select: &(impl Fn(&mut T, &PgnGameRow) + Sync),
         take: &mut impl FnMut(T),
     ) -> io::Result<()> {
         const BLOCKS: usize = 512;
+        let wanted = match &narrowing.wanted {
+            Some(wanted) => Some((wanted, self.years()?)),
+            None => None,
+        };
+        let admits = |block: usize| {
+            wanted.is_none_or(|(wanted, years)| {
+                let games = &years[block * CARDS..years.len().min((block + 1) * CARDS)];
+                games.iter().any(|packed| wanted.admits(*packed))
+            })
+        };
         let blocks = self.blocks.len() - 1;
         in_order(
             blocks.div_ceil(BLOCKS),
             |run| {
-                let first = run * BLOCKS;
-                let blocks = &self.blocks[first..=blocks.min(first + BLOCKS)];
+                let run = run * BLOCKS..blocks.min((run + 1) * BLOCKS);
+                let mut admitted = run.filter(|block| admits(*block));
+                let Some(first) = admitted.next() else {
+                    return Ok(T::default());
+                };
+                let last = admitted.next_back().unwrap_or(first);
+                let blocks = &self.blocks[first..=last + 1];
                 let length = blocks[blocks.len() - 1].checked_sub(blocks[0]);
                 let length = length.and_then(|length| usize::try_from(length).ok());
                 let bytes = self.bytes(blocks[0], length.ok_or_else(damaged)?)?;
                 let mut bytes = bytes.as_slice();
                 let mut selected = T::default();
                 let mut row = PgnGameRow::default();
-                for (block, ends) in (first as u64..).zip(blocks.windows(2)) {
+                let mut lowercase = Vec::new();
+                for (block, ends) in (first..).zip(blocks.windows(2)) {
                     let length = ends[1].checked_sub(ends[0]);
                     let length = length.and_then(|length| usize::try_from(length).ok());
                     let (block_bytes, rest) = length
                         .and_then(|length| bytes.split_at_checked(length))
                         .ok_or_else(damaged)?;
                     bytes = rest;
-                    let games = self.before.games + block * BLOCK_GAMES;
-                    let mut stored = StoredCards::new(unseal(block_bytes)?, games)?;
+                    if !admits(block) {
+                        continue;
+                    }
+                    let block_bytes = unseal(block_bytes)?;
+                    // A block has every text of its games at least once in full.
+                    if !narrowing.parts.is_empty() {
+                        lowercase.clear();
+                        lowercase.extend_from_slice(block_bytes);
+                        lowercase.make_ascii_lowercase();
+                        if !narrowing.parts.iter().all(|part| holds(&lowercase, part)) {
+                            continue;
+                        }
+                    }
+                    let games = self.before.games + block as u64 * BLOCK_GAMES;
+                    let mut stored = StoredCards::new(block_bytes, games)?;
                     while stored.next < self.covered.games.min(games + BLOCK_GAMES) {
                         stored.read()?;
-                        stored.copy_to(&mut row)?;
-                        select(&mut selected, &row);
+                        let [white, black, date, event, ..] = stored.texts;
+                        if worth(&selected, [white, black, date, event]) {
+                            stored.copy_to(&mut row)?;
+                            select(&mut selected, &row);
+                        }
                     }
                 }
                 Ok(selected)
@@ -1386,7 +1493,7 @@ struct StoredCards<'a> {
     flags: u8,
     moves: u64,
     set_up: Option<u64>,
-    texts: [&'a str; 7],
+    texts: [&'a [u8]; 7],
 }
 
 impl<'a> StoredCards<'a> {
@@ -1400,7 +1507,7 @@ impl<'a> StoredCards<'a> {
             flags: 0,
             moves: 0,
             set_up: None,
-            texts: [""; 7],
+            texts: [&[]; 7],
         })
     }
 
@@ -1423,9 +1530,8 @@ impl<'a> StoredCards<'a> {
             }
             let length = usize::try_from(read_number(&mut self.input)?).map_err(|_| damaged())?;
             if let Some(length) = length.checked_sub(1) {
-                let (bytes, rest) = self.input.split_at_checked(length).ok_or_else(damaged)?;
-                self.texts[index] = str::from_utf8(bytes).map_err(|_| damaged())?;
-                self.input = rest;
+                (self.texts[index], self.input) =
+                    self.input.split_at_checked(length).ok_or_else(damaged)?;
             }
         }
         self.next += 1;
@@ -1446,26 +1552,32 @@ impl<'a> StoredCards<'a> {
             (2, &mut row.date),
             (3, &mut row.event),
         ] {
-            text.clear();
-            text.push_str(self.texts[index]);
+            replace_text(text, self.texts[index])?;
         }
         row.result.clear();
-        write!(row.result, "{result}").map_err(io::Error::other)?;
+        row.result.push_str(result.as_str());
         for (index, text) in [
             (4, &mut row.eco),
             (5, &mut row.white_elo),
             (6, &mut row.black_elo),
         ] {
             if self.has_text(index) {
-                let text = text.get_or_insert_default();
-                text.clear();
-                text.push_str(self.texts[index]);
+                replace_text(text.get_or_insert_default(), self.texts[index])?;
             } else {
                 *text = None;
             }
         }
         Ok(result)
     }
+}
+
+/// Neighbours often share a text, which then needs neither a check nor a copy.
+fn replace_text(text: &mut String, bytes: &[u8]) -> io::Result<()> {
+    if text.as_bytes() != bytes {
+        text.clear();
+        text.push_str(str::from_utf8(bytes).map_err(|_| damaged())?);
+    }
+    Ok(())
 }
 
 fn read_location(input: &mut &[u8]) -> io::Result<Location> {
@@ -1563,7 +1675,7 @@ mod tests {
         let common = read();
         assert!(common < 30_000, "{common} bytes read");
         let query = GameQuery {
-            result: Some("*".to_owned()),
+            results: vec!["*".to_owned()],
             sort: GameColumn::Date,
             ..GameQuery::default()
         };
@@ -1588,6 +1700,119 @@ mod tests {
         assert_eq!(search(&[database.clone(), database.clone()], "a3 h6")?, 4);
         let together = read();
         assert!(together < 200_000, "{together} bytes read");
+        Ok(())
+    }
+
+    #[test]
+    fn only_letters_with_two_forms_outside_ascii_end_a_findable_part() {
+        for (text, part) in [
+            ("carlsen", "carlsen"),
+            ("karpov", "arpov"),
+            ("ødegård, m", "rd, m"),
+            ("kiki", ""),
+        ] {
+            assert_eq!(findable_part(text), part.as_bytes());
+        }
+        for letter in '\u{80}'..=char::MAX {
+            let lowercase = letter.to_lowercase().to_string();
+            assert_eq!(findable_part(&lowercase), b"", "{letter:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_is_found_wherever_it_lies() {
+        let text = "The quick brown fox jumps over the lazy dog. "
+            .repeat(4)
+            .into_bytes();
+        for start in 0..text.len() {
+            for end in start..text.len().min(start + 70) {
+                assert!(holds(&text, &text[start..end]), "{start}..{end}");
+            }
+        }
+        for missing in ["z ", "foxy", "dog. T.", "#"] {
+            assert!(!holds(&text, missing.as_bytes()), "{missing}");
+        }
+        assert!(!holds(b"fo", b"fox"));
+        assert!(!holds(b"", b"f"));
+    }
+
+    #[test]
+    fn a_list_by_year_or_result_reads_only_the_rows_it_may_show() -> Result<(), Box<dyn Error>> {
+        const GAMES: u64 = 40_000;
+        let name = format!("zobrist-index-years-{}", process::id());
+        let directory = StagingDirectory::beside(&env::temp_dir().join(name))?;
+        let mut writer = DatabaseWriter::create(&directory.0.join("games"))?;
+        for number in 0..GAMES {
+            let tag = |name: &str, value: String| Tag {
+                name: name.to_owned(),
+                value,
+            };
+            let tags = vec![
+                tag("White", format!("White {number:0100}")),
+                tag("Date", format!("{}.01.01", 1900 + number / 400)),
+            ];
+            let result = if number % 1000 == 7 {
+                result_from_code(3)?
+            } else {
+                Outcome::Unknown
+            };
+            writer.push(&GameBuilder::new(tags, Chess::new()).finish(result))?;
+        }
+        writer.finish()?;
+        let mut database = Database::open(&directory.0.join("games"))?;
+        // The first list also reads the years and results.
+        for (sort, descending, years, results, total, first) in [
+            (
+                GameColumn::Number,
+                false,
+                Some(1950..=1951),
+                vec![],
+                800,
+                20_001,
+            ),
+            (
+                GameColumn::Number,
+                true,
+                Some(1950..=1951),
+                vec![],
+                800,
+                20_800,
+            ),
+            (
+                GameColumn::White,
+                true,
+                Some(1950..=1951),
+                vec![],
+                800,
+                20_800,
+            ),
+            (GameColumn::Date, true, None, vec![], 40_000, 39_601),
+            (GameColumn::Date, false, None, vec![], 40_000, 1),
+            (GameColumn::Result, true, None, vec![], 40_000, 8),
+            (GameColumn::Result, false, None, vec![], 40_000, 1),
+            (
+                GameColumn::Number,
+                false,
+                None,
+                vec!["1/2-1/2".to_owned()],
+                40,
+                8,
+            ),
+        ] {
+            let before = database.source.bytes_read.load(Ordering::Relaxed);
+            let query = GameQuery {
+                years,
+                results,
+                sort,
+                descending,
+                ..GameQuery::default()
+            };
+            let list = database.query(&query, Some(NonZeroUsize::MIN))?;
+            assert_eq!(list.total, total, "{query:?}");
+            assert_eq!(list.rows[0].number, first, "{query:?}");
+            let read = database.source.bytes_read.load(Ordering::Relaxed) - before;
+            assert!(read < 400_000, "{query:?}: {read} bytes read");
+        }
         Ok(())
     }
 
