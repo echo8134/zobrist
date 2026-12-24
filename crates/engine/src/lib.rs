@@ -1,10 +1,12 @@
 //! A local UCI engine and the lines it reports for the current board position.
 
+mod exchange;
 mod game_analysis;
 
 pub use game_analysis::{AnalysedGame, GameAnalyser, Mistake};
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -13,8 +15,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Fen, uci::UciMove};
+use shakmaty::{
+    CastlingMode, Chess, Color, EnPassantMode, Position as _, fen::Fen, san::SanPlus, uci::UciMove,
+};
 use zobrist_core::game::Move;
+
+use exchange::{Analysis, Exchange, Report};
 
 /// The evaluation in the root side-to-move's perspective.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +29,56 @@ pub enum Score {
     Centipawns(i32),
     /// Moves to mate. A negative value means the opponent delivers mate.
     Mate(i32),
+}
+
+impl Score {
+    /// The evaluation as a player reads it, from White's point of view. `perspective` is the
+    /// side that this score favours when it is positive.
+    #[must_use]
+    pub fn for_white(self, perspective: Color) -> String {
+        match self {
+            Self::Centipawns(value) => {
+                let white = perspective.fold_wb(i64::from(value), -i64::from(value));
+                let sign = if white < 0 { "−" } else { "+" };
+                let magnitude = white.unsigned_abs();
+                format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100)
+            }
+            Self::Mate(value) => {
+                let winner = if value > 0 { perspective } else { !perspective };
+                let side = winner.fold_wb("White", "Black");
+                format!("{side} mates in {}", value.unsigned_abs())
+            }
+        }
+    }
+}
+
+/// Writes UCI moves played from `root` as numbered notation. Nothing if one of them is illegal.
+#[must_use]
+pub fn numbered_moves(moves: &[String], root: &Chess) -> Option<String> {
+    let mut position = root.clone();
+    let mut notation = String::new();
+    for coordinates in moves {
+        let chess_move = coordinates
+            .parse::<UciMove>()
+            .ok()?
+            .to_move(&position)
+            .ok()?;
+        if !notation.is_empty() {
+            notation.push(' ');
+        }
+        if position.turn() == Color::White {
+            write!(notation, "{}. ", position.fullmoves()).ok()?;
+        } else if notation.is_empty() {
+            write!(notation, "{}... ", position.fullmoves()).ok()?;
+        }
+        write!(
+            notation,
+            "{}",
+            SanPlus::from_move_and_play_unchecked(&mut position, chess_move)
+        )
+        .ok()?;
+    }
+    Some(notation)
 }
 
 /// A scored principal variation. The app replays the moves on its board.
@@ -113,54 +169,6 @@ pub struct Snapshot {
     pub maximum_lines: LineCount,
     /// The scored variations received so far, in rank order.
     pub lines: Vec<Line>,
-}
-
-struct Search {
-    revision: usize,
-    position: Position,
-    line_count: LineCount,
-}
-
-struct Analysis {
-    // Two changes can return to the same position and count before the worker wakes.
-    search_number: usize,
-    name: String,
-    desired: Option<Search>,
-    maximum_lines: LineCount,
-    report: Result<Report, String>,
-}
-
-#[derive(Default)]
-struct Report {
-    depth: Option<u32>,
-    nodes_per_second: Option<u64>,
-    lines: BTreeMap<usize, Line>,
-}
-
-impl Analysis {
-    fn target(&self) -> Option<(usize, LineCount)> {
-        self.desired
-            .as_ref()
-            .map(|search| (search.revision, search.line_count.min(self.maximum_lines)))
-    }
-
-    fn new(path: &Path, revision: usize, position: Position, line_count: LineCount) -> Self {
-        Self {
-            search_number: 0,
-            name: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            desired: Some(Search {
-                revision,
-                position,
-                line_count,
-            }),
-            maximum_lines: LineCount(5),
-            report: Ok(Report::default()),
-        }
-    }
 }
 
 enum Event {
@@ -415,39 +423,14 @@ impl Engine {
 
     /// Follow the newest position and immediately clear lines when its search changes.
     pub fn set_search(&mut self, revision: usize, position: Position, line_count: LineCount) {
-        let mut analysis = lock(&self.analysis);
-        let line_count = line_count.min(analysis.maximum_lines);
-        if analysis.target().is_some_and(|(current, count)| {
-            current > revision || (current, count) == (revision, line_count)
-        }) {
-            return;
+        if lock(&self.analysis).set_search(revision, position, line_count) {
+            drop(self.events.try_send(Event::SearchChanged));
         }
-        analysis.search_number = analysis.search_number.strict_add(1);
-        analysis.desired = Some(Search {
-            revision,
-            position,
-            line_count,
-        });
-        if let Ok(report) = &mut analysis.report {
-            *report = Report::default();
-        }
-        drop(self.events.try_send(Event::SearchChanged));
     }
 
     /// Read the latest scored lines, in rank order, and their position revision.
     pub fn snapshot(&self) -> Result<Snapshot, String> {
-        let analysis = lock(&self.analysis);
-        let (revision, line_count) = analysis.target().ok_or("Engine stopped.")?;
-        let report = analysis.report.as_ref().map_err(Clone::clone)?;
-        Ok(Snapshot {
-            revision,
-            name: analysis.name.clone(),
-            depth: report.depth,
-            nodes_per_second: report.nodes_per_second,
-            line_count,
-            maximum_lines: analysis.maximum_lines,
-            lines: report.lines.values().cloned().collect(),
-        })
+        lock(&self.analysis).snapshot()
     }
 }
 
@@ -466,17 +449,6 @@ fn lock(analysis: &Mutex<Analysis>) -> MutexGuard<'_, Analysis> {
     analysis.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[derive(Clone, Copy)]
-enum Phase {
-    Configure,
-    Start,
-    Identify,
-    Ready,
-    Search(usize),
-    Stop,
-    Finished(usize),
-}
-
 fn run(
     analysis: &Mutex<Analysis>,
     receive: &Receiver<Event>,
@@ -485,57 +457,24 @@ fn run(
 ) -> Result<(), &'static str> {
     const DISCONNECTED: &str = "The engine disconnected.";
     const TIMED_OUT: &str = "The engine did not answer in time.";
-    let send = |command: &str| write.send(command.to_owned()).map_err(|_| DISCONNECTED);
+    let send = |command: String| write.send(command).map_err(|_| DISCONNECTED);
     let deadline = || Instant::now() + Duration::from_secs(5);
-    let mut phase = Phase::Identify;
+    let mut exchange = Exchange::new(values.clone());
     let mut until = Some(deadline());
-    let mut maximum_lines = LineCount(1);
-    let mut line_count = LineCount(1);
-    let mut supports_chess960 = false;
-    let mut options = Options::default();
-    let mut chess960 = false;
-    send("uci")?;
+    send("uci".to_owned())?;
     loop {
-        {
+        let commands = {
             let analysis = lock(analysis);
             let Some(search) = &analysis.desired else {
                 return Ok(());
             };
-            let requested = search.line_count.min(analysis.maximum_lines);
-            if let Phase::Search(number) = phase
-                && number != analysis.search_number
-            {
-                send("stop")?;
-                phase = Phase::Stop;
-                until = Some(deadline());
-            } else if let Phase::Finished(number) = phase
-                && number != analysis.search_number
-            {
-                phase = Phase::Start;
+            exchange.follow(&analysis, search)?
+        };
+        if !commands.is_empty() {
+            for command in commands {
+                send(command)?;
             }
-            if matches!(phase, Phase::Configure | Phase::Start) {
-                if matches!(phase, Phase::Configure) || line_count != requested {
-                    line_count = requested;
-                    if maximum_lines.0 > 1 {
-                        send(&format!("setoption name MultiPV value {}", line_count.0))?;
-                    }
-                } else if chess960 != search.position.chess960 {
-                    if !supports_chess960 {
-                        return Err("This engine does not support Chess960 castling.");
-                    }
-                    chess960 = search.position.chess960;
-                    send(&format!("setoption name UCI_Chess960 value {chess960}"))?;
-                } else {
-                    send(&search.position.command)?;
-                    send("go infinite")?;
-                    phase = Phase::Search(analysis.search_number);
-                    until = None;
-                    continue;
-                }
-                send("isready")?;
-                phase = Phase::Ready;
-                until = Some(deadline());
-            }
+            until = exchange.awaits_answer().then(deadline);
         }
         let event = match until {
             Some(end) => {
@@ -546,40 +485,14 @@ fn run(
             }
             None => receive.recv().map_err(|_| DISCONNECTED)?,
         };
-        let line = match event {
-            Event::Output(line) => line,
-            Event::SearchChanged => continue,
+        match event {
+            Event::Output(line) => {
+                for command in exchange.receive(&line, &mut lock(analysis)) {
+                    send(command)?;
+                }
+            }
+            Event::SearchChanged => {}
             Event::Disconnected => return Err(DISCONNECTED),
-        };
-        let mut words = line.split_ascii_whitespace().peekable();
-        match (phase, words.next()) {
-            (Phase::Identify, Some("id")) => {
-                if let Some(("name", name)) = identification(&line) {
-                    lock(analysis).name = name;
-                }
-            }
-            (Phase::Identify, Some("uciok")) => {
-                (maximum_lines, supports_chess960) = options.board_controls();
-                for command in options.commands(values) {
-                    send(&command)?;
-                }
-                lock(analysis).maximum_lines = maximum_lines;
-                phase = Phase::Configure;
-            }
-            (Phase::Identify, _) => options.observe(&line),
-            (Phase::Ready, Some("readyok")) | (Phase::Stop, Some("bestmove")) => {
-                phase = Phase::Start;
-            }
-            (Phase::Search(number), Some("bestmove")) => phase = Phase::Finished(number),
-            (Phase::Search(number), Some("info")) => {
-                let mut analysis = lock(analysis);
-                if analysis.search_number == number
-                    && let Ok(report) = &mut analysis.report
-                {
-                    report.update(words, usize::from(line_count.0));
-                }
-            }
-            _ => {}
         }
     }
 }
@@ -839,66 +752,6 @@ impl EngineOption {
             return Some("Network services are unavailable during local analysis.");
         }
         None
-    }
-}
-
-impl Report {
-    fn update<'a>(
-        &mut self,
-        mut words: std::iter::Peekable<impl Iterator<Item = &'a str>>,
-        line_count: usize,
-    ) {
-        let mut score = None;
-        let mut rank = 1;
-        let mut bound = false;
-        while let Some(field) = words.next() {
-            match field {
-                "depth" => {
-                    if let Some(depth) = words.peek().and_then(|value| value.parse().ok()) {
-                        self.depth = Some(depth);
-                    }
-                }
-                "nps" => {
-                    if let Some(speed) = words.peek().and_then(|value| value.parse().ok()) {
-                        self.nodes_per_second = Some(speed);
-                    }
-                }
-                "score" => {
-                    let kind = words.next();
-                    let value = words.next().and_then(|value| value.parse().ok());
-                    score = match kind {
-                        Some("cp") => value.map(Score::Centipawns),
-                        Some("mate") => value.map(Score::Mate),
-                        _ => None,
-                    };
-                }
-                "multipv" => {
-                    rank = words
-                        .next()
-                        .and_then(|value| value.parse().ok())
-                        .unwrap_or(0);
-                }
-                "lowerbound" | "upperbound" => bound = true,
-                "string" => break,
-                "pv" => {
-                    if let Some(score) = score
-                        && !bound
-                        && (1..=line_count).contains(&rank)
-                        && words.peek().is_some()
-                    {
-                        self.lines.insert(
-                            rank,
-                            Line {
-                                score,
-                                moves: words.map(str::to_owned).collect(),
-                            },
-                        );
-                    }
-                    break;
-                }
-                _ => {}
-            }
-        }
     }
 }
 

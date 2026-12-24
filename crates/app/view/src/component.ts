@@ -3,6 +3,8 @@ import { createContext, type ReactNode } from "react";
 import type { ChangedGameFile } from "./generated/ChangedGameFile";
 import type { DatabaseGameTarget } from "./generated/DatabaseGameTarget";
 import type { DesktopRequest } from "./generated/DesktopRequest";
+import type { ExerciseMove } from "./generated/ExerciseMove";
+import type { ExercisePosition } from "./generated/ExercisePosition";
 import type { GameFile } from "./generated/GameFile";
 import type { GamePicture } from "./generated/GamePicture";
 import type { MoveSquares } from "./generated/MoveSquares";
@@ -62,6 +64,16 @@ export const PreviewBoard = createContext<
       lastMove?: MoveSquares | null;
       /** Puts the board in a frame that carries the coordinates and the drawings on it. */
       framed?: Pick<GamePicture, "squares" | "arrows">;
+    }) => ReactNode)
+  | null
+>(null);
+
+/** A board that takes a move in a position of no open game. A new position object resets it. */
+export const ExerciseBoard = createContext<
+  | ((props: {
+      position: ExercisePosition;
+      bottomSide: Side;
+      onMove: (move: ExerciseMove) => void;
     }) => ReactNode)
   | null
 >(null);

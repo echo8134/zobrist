@@ -447,7 +447,7 @@ export function ThemeSettings() {
               </button>
               <button
                 type="button"
-                className="actionButton"
+                className="actionButton mainButton"
                 disabled={!result?.colours}
                 onClick={() => {
                   saveDraft();

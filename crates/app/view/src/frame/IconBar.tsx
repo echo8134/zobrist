@@ -26,8 +26,9 @@ const pages: readonly { page: PageName; icon: LucideIcon }[] = [
     "page" in entry &&
     entry.name !== "Databases" &&
     entry.name !== "Files" &&
-    // My games keeps its place among the pages below.
-    entry.name !== "My games"
+    // These keep their places among the pages below.
+    entry.name !== "My games" &&
+    entry.name !== "Tactics"
       ? [{ page: entry.name, icon: entry.page.icon }]
       : [],
   ),

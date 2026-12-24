@@ -13,10 +13,7 @@ use zobrist_store::{DatabaseWriter, PendingWrite};
 use crate::ipc::{DatabaseGame, pgn_text};
 
 use super::library::{self, CollectionCard};
-use super::{
-    CatalogEdit, Response, RunningWrite, database_error, file_name, open_database,
-    publish_collection,
-};
+use super::{CatalogEdit, Response, RunningWrite, database_error, file_name, open_database};
 
 /// What to do with the selected games. A destination must be a new file.
 #[derive(Deserialize, TS)]
@@ -175,7 +172,7 @@ pub(super) fn save_new(
     writer.finish().map_err(refused)?;
     let labelled = card.map_or(Ok(()), |card| {
         cards.insert(destination.to_owned(), card);
-        publish_collection(&directory.join("library.json"), &cards)
+        library::publish(directory, &cards)
     });
     labelled
         .and_then(|()| catalog.update(|paths| paths.insert(destination.to_owned())))

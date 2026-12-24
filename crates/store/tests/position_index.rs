@@ -956,6 +956,16 @@ fn an_append_leaves_the_bytes_of_the_other_games_alone() {
         .map(|game| game.unwrap())
         .collect();
     assert_eq!(kept, games[..600]);
+    for number in [1, 2, 128, 130, 599, 600, 601, 900] {
+        let first = NonZeroU64::new(number).unwrap();
+        let read: Vec<_> = snapshot
+            .games_starting_at(first)
+            .unwrap()
+            .map(|game| game.unwrap())
+            .collect();
+        let start = usize::try_from(number - 1).unwrap().min(600);
+        assert_eq!(read, games[start..600]);
+    }
     let current = Database::open(&path).unwrap();
     assert_eq!(current.game_count(), 700);
     assert_eq!(
