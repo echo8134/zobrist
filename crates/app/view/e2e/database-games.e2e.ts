@@ -280,6 +280,14 @@ describe("games in a collection", () => {
       await dialog.$("button=Save search…").click();
       await expect(field(app, "Search name")).toBeFocused();
       await field(app, "Search name").setValue("Ada as White");
+      // The filters stay editable beside the name.
+      await field(app, "Black").click();
+      await app.keys("Dan");
+      await expect(field(app, "Black")).toHaveValue("Dan");
+      await expect(field(app, "Search name")).toHaveValue("Ada as White");
+      await field(app, "Black").click();
+      await app.keys(["Backspace", "Backspace", "Backspace"]);
+      await expect(field(app, "Black")).toHaveValue("");
       await dialog.$("button=Save filters and sort").click();
       await expect(dialog.$("button=Ada as White")).toBeDisplayed();
       await dialog.$("button=Cancel").click();

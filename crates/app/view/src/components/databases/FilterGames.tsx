@@ -130,6 +130,11 @@ export function FilterBar({
   );
 }
 
+// A function of its own runs only when the field appears, not on every render.
+function focusField(field: HTMLInputElement | null) {
+  field?.focus();
+}
+
 /** The window with all filters. The list behind it changes only when they are applied. */
 export function FilterGames({
   path,
@@ -369,7 +374,7 @@ export function FilterGames({
             <input
               type="text"
               required
-              ref={(node) => node?.focus()}
+              ref={focusField}
               disabled={busy}
               maxLength={60}
               value={label}
