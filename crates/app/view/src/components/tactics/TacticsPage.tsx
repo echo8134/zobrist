@@ -1,5 +1,12 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import {
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { ExerciseBoard, LibraryRevision, type PageApp } from "../../component";
 import { IconButton } from "../../controls/IconButton";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
@@ -100,7 +107,7 @@ export function TacticsPage({
   return (
     <div className={page}>
       {chosen ? (
-        <Players key={chosen} path={chosen} app={app}>
+        <Players key={chosen} path={chosen} app={app} active={active}>
           {select}
         </Players>
       ) : (
@@ -120,23 +127,33 @@ export function TacticsPage({
 function Players({
   path,
   app,
+  active,
   children,
 }: {
   path: string;
   app: PageApp;
+  active: boolean;
   children: React.ReactNode;
 }) {
+  const library = use(LibraryRevision);
   const [players, setPlayers] = useState<string[]>();
   const [player, choose] = useState<string | null>(null);
   const [problem, report] = useState<string>();
 
+  const receive = useEffectEvent((names: string[], owner: string | null) => {
+    if (players === undefined) choose(owner);
+    // The list holds only the names with the most games.
+    const missing = player !== null && !names.includes(player);
+    setPlayers(missing ? [...names, player] : names);
+    report(undefined);
+  });
+  // Games may have been added since the last visit.
   useEffect(() => {
+    if (!active) return;
     let current = true;
     ask({ type: "ListExercisePlayers", path }).then(
       ({ players, owner }) => {
-        if (!current) return;
-        setPlayers(players);
-        choose(owner);
+        if (current) receive(players, owner);
       },
       (cause) => {
         if (current) report(errorText(cause));
@@ -145,7 +162,7 @@ function Players({
     return () => {
       current = false;
     };
-  }, [path]);
+  }, [path, active, library]);
 
   return (
     <>
@@ -168,7 +185,13 @@ function Players({
       </div>
       {problem && <p role="alert">{problem}</p>}
       {players && (
-        <Exercises key={player} path={path} player={player} app={app} />
+        <Exercises
+          key={player}
+          path={path}
+          player={player}
+          app={app}
+          active={active}
+        />
       )}
     </>
   );
@@ -178,18 +201,29 @@ function Exercises({
   path,
   player,
   app,
+  active,
 }: {
   path: string;
   player: string | null;
   app: PageApp;
+  active: boolean;
 }) {
+  const library = use(LibraryRevision);
   const [found, setFound] = useState<Exercise[]>([]);
   const [next, setNext] = useState<number | null>(1);
   const [index, goTo] = useState(0);
   const [problem, report] = useState<string>();
   const shown = found[index];
   // The next games are read while the player still solves the last known position.
-  const wanted = problem === undefined && index >= found.length - 1;
+  const wanted = active && problem === undefined && index >= found.length - 1;
+
+  const lookAgain = useEffectEvent(() => {
+    if (next === null) setNext((found.at(-1)?.number ?? 0) + 1);
+  });
+  // A database only grows at its end, so the positions found so far stay.
+  useEffect(() => {
+    if (active) lookAgain();
+  }, [active, library]);
 
   useEffect(() => {
     if (!wanted || next === null) return;
@@ -207,7 +241,7 @@ function Exercises({
     return () => {
       current = false;
     };
-  }, [wanted, next, path, player]);
+  }, [wanted, next, path, player, library]);
 
   const alert = problem && (
     <p role="alert">

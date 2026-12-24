@@ -3,11 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@wdio/globals";
 import { clickAt, expectMove } from "./board";
-import { fixture, root } from "./collection-games";
+import { fixture, root, table } from "./collection-games";
 import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
-import { expectFilePickerReady } from "./library";
+import { documentTab, expectFilePickerReady } from "./library";
+import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
+import { choose as chooseEntry } from "./tiles";
 
 /** Ada, who plays in every game, went wrong in the first two and Ben in the last. */
 const analysed = `[White "Ben"]
@@ -27,12 +29,19 @@ const analysed = `[White "Ben"]
 
 1. f4 $6 {[%eval -0.60]} (1. e4 {[%eval 0.30]}) 1... e5 *
 `;
+const later = `[White "Dora"]
+[Black "Ada"]
+
+1. g4 $4 {[%eval -1.90]} (1. d4 {[%eval 0.20]}) 1... d5 *
+`;
 
 describe("the page Tactics", () => {
   it("asks for better moves in the marked positions of a database", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-tactics-"));
     const source = join(work, "Analysed.pgn");
     writeFileSync(source, analysed);
+    const laterSource = join(work, "Later.pgn");
+    writeFileSync(laterSource, later);
     const screenshots = join(root, "target/e2e");
     mkdirSync(screenshots, { recursive: true });
     try {
@@ -42,6 +51,8 @@ describe("the page Tactics", () => {
         const plain = join(work, "Plain.zobrist");
         await importPgn(app, source, marked);
         await importPgn(app, fixture, plain);
+        const other = join(work, "Later.zobrist");
+        await importPgn(app, laterSource, other);
         const main = () => app.$("main:not([hidden])");
         const label = (text: string) => main().$(`label*=${text}`).$("select");
         const choose = async (select: string, value: string) =>
@@ -124,6 +135,37 @@ describe("the page Tactics", () => {
         await expect(pager()).toHaveText("2 of 2");
         await choose("Mistakes by", "");
         await expect(pager()).toHaveText("1 of 3");
+
+        // A game that comes into the database later brings its mistake along.
+        await panel().$("aria/Skip to next position").click();
+        await panel().$("aria/Skip to next position").click();
+        await expect(pager()).toHaveText("3 of 3");
+        await documentTab(app, other).click();
+        await nativeClick(
+          app,
+          app.$(`${table} tbody td:nth-child(2)`),
+          "double",
+        );
+        await app.$("main[data-game]").waitForDisplayed();
+        await chooseEntry("Game", "Save as new game", app);
+        const dialog = main().$("dialog[open]");
+        await app.execute(
+          `arguments[0].value = arguments[1];
+          arguments[0].dispatchEvent(new Event("change", { bubbles: true }));`,
+          await dialog
+            .$('select[aria-label="Destination database"]')
+            .getElement(),
+          marked,
+        );
+        await dialog.$("button=Add game").click();
+        await expect(dialog).not.toExist();
+        await app.$('header [role="tab"][aria-label="Tactics"]').click();
+        await expect(pager()).toHaveText("3 of 4");
+        await expect(label("Mistakes by").$("option=Dora")).toExist();
+        await panel().$("aria/Skip to next position").click();
+        await expect(
+          panel().$("p=The game went 1. g4??. Find a better move."),
+        ).toBeDisplayed();
 
         await choose("Database", plain);
         await expect(
