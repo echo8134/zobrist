@@ -128,8 +128,11 @@ async function expectPieceSize(app: WebdriverIO.Browser, percent: number) {
   const size = `${percent}% ${percent}%`;
   await app.waitUntil(
     async () =>
-      (await app.$("main[data-game] cg-board piece").getCSSProperty("background-size"))
-        .value === size,
+      (
+        await app
+          .$("main[data-game] cg-board piece")
+          .getCSSProperty("background-size")
+      ).value === size,
     { timeoutMsg: `Expected pieces scaled to ${percent}%` },
   );
 }

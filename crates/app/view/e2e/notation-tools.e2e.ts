@@ -124,7 +124,9 @@ describe("the tools of the notation", () => {
       notation: "1. [e4]",
       dimTools: ["Promote variation", "Delete variation", "Delete the rest"],
     });
-    expect(await browser.$$("main[data-game] cg-board piece.black.pawn").length).toBe(8);
+    expect(
+      await browser.$$("main[data-game] cg-board piece.black.pawn").length,
+    ).toBe(8);
 
     await boardAction("Redo").click();
 
