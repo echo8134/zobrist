@@ -406,11 +406,11 @@ impl Database {
             )
             .into());
         }
+        let years: Vec<_> = (0..sources.len()).map(years).collect();
         let offset = (page.get() - 1).saturating_mul(PAGE_SIZE);
-        if let [database] = sources
+        if let ([database], [None]) = (sources, years.as_slice())
             && source.is_none()
             && san.is_none()
-            && years(0).is_none()
             && let Some(summary) = database.openings()?.and_then(|book| book.get(target))
         {
             return database.opening_page(summary, target, offset);
@@ -433,7 +433,7 @@ impl Database {
             sources[index].visit_positions(
                 target,
                 tag_rows.as_ref(),
-                years(index),
+                years[index],
                 |number, record, found, line| {
                     let next = found.next.map(|played| {
                         count_move(
