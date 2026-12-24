@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { AnalyseGames } from "../../controls/AnalyseGames";
 import styles from "../../controls/CollectionPage.module.css";
 import page from "../../controls/DocumentPage.module.css";
 import { GameActions, runGameAction } from "../../controls/GameActions";
@@ -201,8 +202,6 @@ export function GamePages({ matches, query, onChange }: ViewProps) {
   );
 }
 
-const fileActions = ["Copy", "Export", "Print", "Train"] as const;
-
 /** The games chosen on this page of the list, and what the player can do with them. */
 export function useChosenGames({
   path,
@@ -230,10 +229,10 @@ export function useChosenGames({
     picked?.matches === matches && picked.page === page
       ? picked.selection
       : undefined;
-  const [printed, setPrinted] = useState<{
-    pgnVersion: string;
-    numbers: number[];
-  }>();
+  // Each holds the version its games were chosen in.
+  type Chosen = { pgnVersion: string; numbers: number[] };
+  const [printed, setPrinted] = useState<Chosen>();
+  const [analysed, setAnalysed] = useState<Chosen>();
   async function run(work: () => Promise<string | undefined>) {
     report({});
     try {
@@ -245,24 +244,27 @@ export function useChosenGames({
   }
   const act = (number: number, action: GameAction) =>
     run(async () => {
-      const possible = fileActions.find((known) => known === action);
-      if (version === undefined || !possible) return;
+      if (version === undefined) return;
       const numbers = gamesFor(visible, selection, number).map(
         (row) => row.number,
       );
-      if (possible === "Print") {
-        setPrinted({ pgnVersion: version, numbers });
+      if (action === "Print" || action === "Analyse") {
+        const open = action === "Print" ? setPrinted : setAnalysed;
+        open({ pgnVersion: version, numbers });
         return;
       }
       return runGameAction(
         { path, pgn_version: version, numbers },
-        possible,
+        action,
         created,
       );
     });
   return {
     printed,
     closePrinted: () => setPrinted(undefined),
+    analysed,
+    closeAnalysed: () => setAnalysed(undefined),
+    created,
     selection,
     select: (next: GameSelection) =>
       setPicked({ matches, page, selection: next }),
@@ -271,13 +273,12 @@ export function useChosenGames({
         copyRows(gamesFor(visible, selection, number), basicColumns),
       ),
     act: (number: number, action: GameAction) => void act(number, action),
-    actions: fileActions,
   };
 }
 
 /** Stands in the bar after the filters. */
 export function ChosenGameActions({
-  chosen: { selection, act, copy, actions },
+  chosen: { selection, act, copy },
 }: {
   chosen: ReturnType<typeof useChosenGames>;
 }) {
@@ -289,7 +290,6 @@ export function ChosenGameActions({
         current
           ? gameEntries({
               selected: true,
-              actions,
               act: (action) => act(current, action),
               copy: () => copy(current),
             })
@@ -311,6 +311,7 @@ type Props = ViewProps & {
   onDelete: ((row: GameRow) => void) | undefined;
   deleting: boolean;
   selectBeforeOpen?: boolean;
+  openDatabase: (path: string, title: string) => void;
 };
 
 export function GameList({
@@ -327,12 +328,12 @@ export function GameList({
   onDelete,
   deleting,
   selectBeforeOpen = false,
+  openDatabase,
 }: Props) {
   const { sort, descending } = query;
   const { page, visible } = pageOf(matches, query);
   const table = useRef<HTMLDivElement>(null);
-  const { printed, closePrinted, ...browse } = chosen;
-  const { selection } = browse;
+  const { selection, select, act, copy, printed, analysed } = chosen;
   // Keep the pointer over the same cell between the two clicks of a double-click.
   const preview =
     !previewHidden &&
@@ -347,8 +348,15 @@ export function GameList({
   return (
     <div className={games}>
       {printed && (
-        <PrintGames path={path} {...printed} onClose={closePrinted} />
+        <PrintGames path={path} {...printed} onClose={chosen.closePrinted} />
       )}
+      <AnalyseGames
+        path={path}
+        {...(analysed ?? { numbers: undefined })}
+        onClose={chosen.closeAnalysed}
+        created={chosen.created}
+        openDatabase={openDatabase}
+      />
       <GamePreview
         game={
           preview
@@ -410,7 +418,10 @@ export function GameList({
                 rows={visible}
                 open={onOpen}
                 browse={{
-                  ...browse,
+                  selection,
+                  select,
+                  act,
+                  copy,
                   showPreview: () => hidePreview(false),
                 }}
                 renderEvent={(row) => (

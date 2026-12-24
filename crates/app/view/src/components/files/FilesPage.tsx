@@ -908,6 +908,9 @@ export function PgnDocument({
             previewHidden={previewHidden}
             hidePreview={hidePreview}
             chosen={chosen}
+            openDatabase={(path, title) =>
+              app.tell("openDatabase", { path, title, background: false })
+            }
             selectBeforeOpen={selectBeforeOpen}
             empty={file.rows.length === 0}
             matches={matches}
