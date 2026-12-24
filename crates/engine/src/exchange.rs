@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{Line, LineCount, Options, Position, Score, Share, Snapshot, identification};
+use super::{Chances, Line, LineCount, Options, Position, Score, Share, Snapshot, identification};
 
 pub(super) struct Search {
     revision: usize,
@@ -25,6 +25,7 @@ pub(super) struct Analysis {
 #[derive(Default)]
 pub(super) struct Report {
     pub(super) depth: Option<u32>,
+    pub(super) nodes: Option<u64>,
     pub(super) nodes_per_second: Option<u64>,
     pub(super) lines: BTreeMap<usize, Line>,
 }
@@ -94,6 +95,7 @@ impl Analysis {
             revision,
             name: self.name.clone(),
             depth: report.depth,
+            nodes: report.nodes,
             nodes_per_second: report.nodes_per_second,
             threads: self.threads,
             hash: self.hash,
@@ -111,6 +113,7 @@ impl Report {
         line_count: usize,
     ) {
         let mut score = None;
+        let mut chances = None;
         let mut rank = 1;
         let mut bound = false;
         while let Some(field) = words.next() {
@@ -119,6 +122,25 @@ impl Report {
                     if let Some(depth) = words.peek().and_then(|value| value.parse().ok()) {
                         self.depth = Some(depth);
                     }
+                }
+                "nodes" => {
+                    if let Some(nodes) = words.peek().and_then(|value| value.parse().ok()) {
+                        self.nodes = Some(nodes);
+                    }
+                }
+                "wdl" => {
+                    let mut games = || {
+                        let games = words.peek()?.parse().ok().filter(|games| *games <= 1000)?;
+                        words.next();
+                        Some(games)
+                    };
+                    chances = games().and_then(|wins| {
+                        Some(Chances {
+                            wins,
+                            draws: games()?,
+                            losses: games()?,
+                        })
+                    });
                 }
                 "nps" => {
                     if let Some(speed) = words.peek().and_then(|value| value.parse().ok()) {
@@ -152,6 +174,7 @@ impl Report {
                             rank,
                             Line {
                                 score,
+                                chances,
                                 moves: words.map(str::to_owned).collect(),
                             },
                         );

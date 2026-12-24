@@ -113,8 +113,36 @@ pub fn ending(position: &Chess) -> Option<&'static str> {
 pub struct Line {
     /// The engine's evaluation of this line.
     pub score: Score,
+    /// How often the engine expects each result, if it says so.
+    pub chances: Option<Chances>,
     /// Moves written in UCI coordinates, beginning at the search position.
     pub moves: Vec<String>,
+}
+
+/// Expected results out of a thousand games, from the perspective of the side to move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chances {
+    /// Games won.
+    pub wins: u16,
+    /// Games drawn.
+    pub draws: u16,
+    /// Games lost.
+    pub losses: u16,
+}
+
+impl Chances {
+    /// White's expected score, then its wins, draws and losses, all in percent. The draws take
+    /// what rounding leaves, so that the three make 100.
+    #[must_use]
+    pub fn for_white(self, perspective: Color) -> String {
+        let percent = |games: u32| (games + 5) / 10;
+        let (wins, losses) =
+            perspective.fold_wb((self.wins, self.losses), (self.losses, self.wins));
+        let score = (u32::from(wins) * 2 + u32::from(self.draws) + 10) / 20;
+        let (wins, losses) = (percent(wins.into()), percent(losses.into()));
+        let draws = 100_u32.saturating_sub(wins + losses);
+        format!("{score}% (+{wins} ={draws} −{losses})")
+    }
 }
 
 /// What a program may take of the computer when the player has not decided.
@@ -223,6 +251,8 @@ pub struct Snapshot {
     pub name: String,
     /// Most recent search depth in plies for this search.
     pub depth: Option<u32>,
+    /// Positions searched so far.
+    pub nodes: Option<u64>,
     /// Most recent speed reported for this search.
     pub nodes_per_second: Option<u64>,
     /// Search threads the program was started with, if it has such a setting.
@@ -627,6 +657,14 @@ impl Options {
                 values.insert(option.name.clone(), value);
             }
         }
+        // Engines keep the chances to themselves unless asked.
+        if let Some(option) = self.0.get("uci_showwdl")
+            && !values
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(&option.name))
+        {
+            values.insert(option.name.clone(), "true".to_owned());
+        }
         values
     }
 
@@ -999,6 +1037,34 @@ mod tests {
     }
 
     #[test]
+    fn reads_nodes_and_chances_and_tells_them_for_white() {
+        let mut report = Report::default();
+        let info = "depth 20 multipv 1 score cp 20 wdl 47 945 8 nodes 25310000 nps 1000 pv e2e4";
+        report.update(info.split_ascii_whitespace().peekable(), 1);
+        assert_eq!(report.nodes, Some(25_310_000));
+        let chances = report.lines[&1].chances.unwrap();
+        assert_eq!(chances.for_white(Color::White), "52% (+5 =94 −1)");
+        assert_eq!(chances.for_white(Color::Black), "48% (+1 =94 −5)");
+        let info = "score cp 20 wdl 47 pv e2e4";
+        report.update(info.split_ascii_whitespace().peekable(), 1);
+        assert_eq!(report.lines[&1].chances, None);
+        assert_eq!(report.lines[&1].moves, ["e2e4"]);
+    }
+
+    #[test]
+    fn asks_for_the_chances_unless_the_player_turned_them_off() {
+        let mut options = Options::default();
+        options.observe("option name UCI_ShowWDL type check default false");
+        let commands = |values| options.commands(&options.with_share(values, None));
+        assert_eq!(
+            commands(BTreeMap::new()),
+            ["setoption name UCI_ShowWDL value true"]
+        );
+        let off = BTreeMap::from([("UCI_ShowWDL".to_owned(), "false".to_owned())]);
+        assert_eq!(commands(off), Vec::<String>::new());
+    }
+
+    #[test]
     fn reads_scored_lines_and_discards_bounds_and_unrequested_ranks() {
         let principal_variation = |info: &str, count| {
             let mut report = Report::default();
@@ -1011,6 +1077,7 @@ mod tests {
                 1,
                 Line {
                     score: Score::Centipawns(34),
+                    chances: None,
                     moves: vec!["e2e4".into(), "e7e5".into()]
                 }
             ))
@@ -1021,6 +1088,7 @@ mod tests {
                 2,
                 Line {
                     score: Score::Mate(-3),
+                    chances: None,
                     moves: vec!["g3g2".into()]
                 }
             ))
@@ -1114,6 +1182,7 @@ mod tests {
                 revision: 2,
                 name: "unresponsive".into(),
                 depth: None,
+                nodes: None,
                 nodes_per_second: None,
                 threads: None,
                 hash: None,

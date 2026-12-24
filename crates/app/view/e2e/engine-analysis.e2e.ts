@@ -133,6 +133,24 @@ describe("the default engine on the board", () => {
         await expect(analysis.$("header small")).toHaveText(
           "depth 30 · 7,555 kN/s",
         );
+        stage = "choosing what the tile shows";
+        await analysis.$("ol li button").click();
+        const tools = () =>
+          session.$('[role="menu"][aria-label="Engine tools"]');
+        await tools().$("aria/Show win probability").click();
+        await tools().$("aria/Show node count").click();
+        await tools().$("aria/Show node speed").click();
+        await expect(analysis.$("ol li small")).toHaveText("54% (+8 =91 −1)");
+        await expect(analysis.$("header small")).toHaveText(
+          "depth 30 · 25,310 kN",
+        );
+        await tools().$("aria/Show node speed").click();
+        await session.keys("Escape");
+        await expect(tools()).not.toExist();
+        await expect(analysis.$("header small")).toHaveText(
+          "depth 30 · 25,310 kN · 7,555 kN/s",
+        );
+        stage = "asking for all five lines";
         await more.click();
         await more.click();
         await expect(count).toHaveText("5");

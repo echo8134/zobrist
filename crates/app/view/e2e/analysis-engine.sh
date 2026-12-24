@@ -25,7 +25,7 @@ while IFS= read -r command; do
             case "$position" in
                 'position startpos')
                     if [ "$lines" -ge 2 ]; then
-                        echo 'info depth 30 multipv 1 score cp 34 nps 7555000 pv e2e4 e7e5'
+                        echo 'info depth 30 multipv 1 score cp 34 wdl 84 911 5 nodes 25310000 nps 7555000 pv e2e4 e7e5'
                         if [ "${0##*/}" = variation ]; then
                             echo 'info multipv 2 score cp 12 pv e2e4 c7c5 g1f3'
                             if [ -e "$0.rerank" ]; then

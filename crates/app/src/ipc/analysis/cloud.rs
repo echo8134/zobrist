@@ -272,6 +272,7 @@ mod tests {
                 lines: vec![AnalysisLine {
                     moves: vec!["g8f6".into(), "e1h1".into()],
                     evaluation: "+0.18".into(),
+                    chances: None,
                     notation: "3... Nf6 4. O-O".into(),
                     steps: vec![
                         step(
@@ -305,6 +306,7 @@ mod tests {
                 lines: vec![AnalysisLine {
                     moves: vec!["g3g2".into()],
                     evaluation: "Black mates in 1".into(),
+                    chances: None,
                     notation: "1... Qg2#".into(),
                     steps: vec![step(
                         "1... Qg2#",
@@ -348,6 +350,7 @@ mod tests {
                 lines: vec![AnalysisLine {
                     moves: vec!["g8f6".into(), "e1g1".into(), "f6e4".into()],
                     evaluation: "+0.01".into(),
+                    chances: None,
                     notation: "3... Nf6 4. O-O Nxe4".into(),
                     steps: vec![
                         step(
@@ -410,6 +413,7 @@ mod tests {
             lines: vec![AnalysisLine {
                 moves: vec![squares.concat()],
                 evaluation: evaluation.into(),
+                chances: None,
                 notation: notation.into(),
                 steps: vec![step(notation, fen, squares)],
             }],

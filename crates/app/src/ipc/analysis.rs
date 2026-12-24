@@ -127,6 +127,9 @@ enum AnalysisState {
     Searching {
         name: String,
         depth: Option<u32>,
+        /// Positions searched so far.
+        #[ts(type = "number | null")]
+        nodes: Option<u64>,
         #[ts(type = "number | null")]
         nodes_per_second: Option<u64>,
         /// Search threads the engine runs with, if it has such a setting.
@@ -149,6 +152,8 @@ enum AnalysisState {
 pub struct AnalysisLine {
     moves: Vec<String>,
     evaluation: String,
+    /// The results that the engine expects, in percent from White's side.
+    chances: Option<String>,
     notation: String,
     steps: Vec<LineStep>,
 }
@@ -175,7 +180,11 @@ impl LineStep {
 
 impl AnalysisLine {
     fn at(line: Line, root: &Chess) -> Option<Self> {
-        Self::replay(line.moves, line.score.for_white(root.turn()), root)
+        let chances = line.chances.map(|chances| chances.for_white(root.turn()));
+        Some(Self {
+            chances,
+            ..Self::replay(line.moves, line.score.for_white(root.turn()), root)?
+        })
     }
 
     fn replay(moves: Vec<String>, evaluation: String, root: &Chess) -> Option<Self> {
@@ -188,6 +197,7 @@ impl AnalysisLine {
         Some(Self {
             moves,
             evaluation,
+            chances: None,
             notation,
             steps,
         })
@@ -395,6 +405,7 @@ impl AnalysisState {
         Self::Searching {
             name: snapshot.name,
             depth: snapshot.depth,
+            nodes: snapshot.nodes,
             nodes_per_second: snapshot.nodes_per_second,
             threads: snapshot.threads,
             hash: snapshot.hash,
