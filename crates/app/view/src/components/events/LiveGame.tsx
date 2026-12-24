@@ -56,16 +56,21 @@ async function bestOf(event: BroadcastEvent): Promise<Live | undefined> {
 /** The highest rated game of the live tournaments that `wanted` still waits for. */
 export async function topGame(wanted: () => boolean) {
   if (chosen && Date.now() - chosen.at < compareAgain) {
-    const again = await bestOf(chosen.event);
+    const again = await bestOf(chosen.event).catch(() => undefined);
     if (again) return again;
   }
   const found: Live[] = [];
+  let problem: unknown;
   for (const event of (await liveEvents()).slice(0, comparedRounds)) {
     if (!wanted()) return undefined;
     // One unreadable round must not hide the games of the others.
-    const best = await bestOf(event).catch(() => undefined);
+    const best = await bestOf(event).catch((cause: unknown) => {
+      problem = cause;
+      return undefined;
+    });
     if (best) found.push(best);
   }
+  if (found.length === 0 && problem) throw problem;
   const game = highestRated(found.map(({ game }) => game));
   const top = found.find((each) => each.game === game);
   chosen = top && { at: Date.now(), event: top.event };

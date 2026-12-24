@@ -671,6 +671,7 @@ export function DatabasesPage({
     const card = cards[trained.path] ?? blankCard;
     return (
       <RepertoireTraining
+        key={trained.path}
         path={trained.path}
         name={displayName(trained, card)}
         bothColors={

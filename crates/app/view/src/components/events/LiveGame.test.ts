@@ -50,3 +50,24 @@ test("the top game comes from any live round and later only its own round is rea
   rounds["round open"] = [game("Oak", "2600", "0-1")];
   expect(await topGame(() => true)).toMatchObject({ game: { white: "Ash" } });
 });
+
+test("another round takes over when the chosen one fails, and a lost connection is an error", async () => {
+  vi.resetModules();
+  const { topGame } = await import("./LiveGame");
+  const rounds: Record<string, object[]> = {
+    "round club": [game("Ash", "1900")],
+    "round open": [game("Oak", "2600")],
+  };
+  ask.mockImplementation(async ({ type, roundId }) => {
+    if (type === "ListBroadcasts")
+      return { events: [event("club"), event("open")], error: null };
+    const games = rounds[roundId];
+    return { snapshot: "1", games: games ?? [], error: games ? null : "No" };
+  });
+  expect(await topGame(() => true)).toMatchObject({ game: { white: "Oak" } });
+  delete rounds["round open"];
+  expect(await topGame(() => true)).toMatchObject({ game: { white: "Ash" } });
+  // Files then keeps the last game on the board.
+  delete rounds["round club"];
+  await expect(topGame(() => true)).rejects.toThrow("No");
+});
