@@ -9,8 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Color, EnPassantMode, Position as _, fen::Epd};
 use ts_rs::TS;
-use zobrist_core::game::Move;
-use zobrist_store::Database;
+use zobrist_core::game::{Game, Move};
 
 use super::exercises::{ExerciseMove, ExercisePosition, judged_wrong, numbered_move};
 use super::{database_error, library, open_database};
@@ -18,6 +17,7 @@ use crate::ipc::file_collection::{lock_collection, publish_collection, read_list
 use crate::ipc::{MoveSquares, Response, Side};
 
 const PROGRESS: &str = "repertoire-training.json";
+const COLORS: &str = "repertoire-colors.json";
 /// Each question reads all lines again, so a collection of whole games would answer too slowly.
 const POSITIONS: usize = 100_000;
 const MISSED_AGAIN: u64 = 10 * 60;
@@ -33,6 +33,16 @@ pub struct TrainingQuery {
     /// A collection that is used as a repertoire.
     path: PathBuf,
     /// The side to play, or none for every side of the repertoire.
+    side: Option<Side>,
+}
+
+/// The side to train in some games of a repertoire for both colors.
+#[derive(Deserialize, TS)]
+pub struct ColorChoice {
+    /// Original game numbers.
+    #[ts(type = "Array<number>")]
+    numbers: Vec<NonZeroU64>,
+    /// The side, or none for both.
     side: Option<Side>,
 }
 
@@ -114,6 +124,9 @@ struct Recall {
 /// By position, because the same position is the same question in every file and move order.
 type Progress = BTreeMap<String, Recall>;
 
+/// The games that count for one side only. All others count for both.
+type Colors = BTreeMap<NonZeroU64, Side>;
+
 /// The order in which positions are asked. Among equals the order of the repertoire decides.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Standing {
@@ -180,7 +193,7 @@ impl Walk {
     }
 }
 
-/// All lines of a repertoire. Transpositions meet in one place.
+/// The lines of a repertoire that count for one side. Transpositions meet in one place.
 #[derive(Default)]
 struct Lines {
     places: Vec<Place>,
@@ -189,43 +202,36 @@ struct Lines {
 }
 
 impl Lines {
-    fn read(database: &Database) -> io::Result<Self> {
-        let mut lines = Self::default();
-        for game in database
-            .games_starting_at(NonZeroU64::MIN)
-            .map_err(database_error)?
-        {
-            let game = game.map_err(database_error)?;
-            let Some(first) = game.steps().next() else {
-                continue;
-            };
-            let start = lines.place(first.position_before());
-            lines.starts.push(start);
-            let mut pending = vec![game.steps()];
-            while let Some(line) = pending.pop() {
-                for step in line {
-                    pending.extend(step.variations());
-                    // No side can train what follows a move that nobody may play.
-                    let Move::Legal(played) = step.node().played() else {
-                        break;
-                    };
-                    let from = lines.place(step.position_before());
-                    let to = lines.place(&step.position_after());
-                    let wrong = judged_wrong(&step).is_some();
-                    let moves = &mut lines.places[from].moves;
-                    match moves.iter_mut().find(|next| next.played == played) {
-                        Some(next) => next.wrong &= wrong,
-                        None => moves.push(Continuation { played, to, wrong }),
-                    }
-                    if lines.places.len() > POSITIONS {
-                        return Err(io::Error::other(
-                            "This repertoire is too large to train. Choose one with at most 100,000 positions.",
-                        ));
-                    }
+    fn add(&mut self, game: &Game) -> io::Result<()> {
+        let Some(first) = game.steps().next() else {
+            return Ok(());
+        };
+        let start = self.place(first.position_before());
+        self.starts.push(start);
+        let mut pending = vec![game.steps()];
+        while let Some(line) = pending.pop() {
+            for step in line {
+                pending.extend(step.variations());
+                // No side can train what follows a move that nobody may play.
+                let Move::Legal(played) = step.node().played() else {
+                    break;
+                };
+                let from = self.place(step.position_before());
+                let to = self.place(&step.position_after());
+                let wrong = judged_wrong(&step).is_some();
+                let moves = &mut self.places[from].moves;
+                match moves.iter_mut().find(|next| next.played == played) {
+                    Some(next) => next.wrong &= wrong,
+                    None => moves.push(Continuation { played, to, wrong }),
+                }
+                if self.places.len() > POSITIONS {
+                    return Err(io::Error::other(
+                        "This repertoire is too large to train. Choose one with at most 100,000 positions.",
+                    ));
                 }
             }
         }
-        Ok(lines)
+        Ok(())
     }
 
     fn place(&mut self, position: &Chess) -> usize {
@@ -289,98 +295,176 @@ impl Lines {
     }
 }
 
-/// The lines of a repertoire with the walk of each side that the player trains.
+/// One side that the player trains.
 struct Course {
-    lines: Lines,
-    walks: Vec<(Color, Walk)>,
-}
-
-/// The move that the player just found or saw.
-#[derive(Clone, Copy)]
-struct Found {
     side: Color,
-    from: usize,
-    played: shakmaty::Move,
-    to: usize,
+    lines: Lines,
+    walk: Walk,
 }
 
 impl Course {
-    fn open(directory: &Path, query: &TrainingQuery) -> io::Result<Self> {
-        let cards = library::read(directory)?;
-        let sides: Vec<_> = cards
-            .get(&query.path)
-            .map_or(&[][..], |card| card.repertoire_sides())
+    fn positions(&self) -> impl Iterator<Item = usize> {
+        self.walk
+            .order
             .iter()
             .copied()
-            .filter(|&color| query.side.is_none_or(|side| side == color.into()))
-            .collect();
-        if sides.is_empty() {
-            return Err(io::Error::other(
-                "This database is no longer used as this repertoire.",
-            ));
-        }
-        let lines = Lines::read(&open_database(&query.path)?)?;
-        let walks = sides
-            .into_iter()
-            .map(|side| (side, lines.walk(side, &lines.starts)))
-            .collect();
-        Ok(Self { lines, walks })
+            .filter(|&place| self.lines.places[place].asks(self.side))
     }
 
-    /// Every position to train, with the walk that leads to it.
-    fn positions(&self) -> impl Iterator<Item = (Color, &Walk, usize)> {
-        self.walks.iter().flat_map(|(side, walk)| {
-            walk.order
-                .iter()
-                .filter(|&&place| self.lines.places[place].asks(*side))
-                .map(move |&place| (*side, walk, place))
-        })
-    }
-
-    fn training(&self, progress: &Progress, now: u64, after: Option<Found>) -> Training {
-        let standings: Vec<_> = self
-            .positions()
-            .map(|(_, walk, place)| {
-                let standing = self.lines.places[place].standing(progress, now);
-                (standing, walk, place)
-            })
-            .collect();
-        let next = after
-            .and_then(|played| self.reply(played, progress, now))
-            .unwrap_or_else(
-                || match standings.iter().min_by_key(|(standing, ..)| *standing) {
-                    Some((Standing::Known(due), ..)) => TrainingStep::Done { due: Some(*due) },
-                    Some((_, walk, place)) => self.lines.question(*place, walk.way_to(*place)),
-                    None => TrainingStep::Done { due: None },
-                },
-            );
-        Training {
-            positions: standings.len(),
-            left: standings
-                .iter()
-                .filter(|(standing, ..)| !matches!(standing, Standing::Known(_)))
-                .count(),
-            next,
-        }
+    fn question(&self, place: usize) -> TrainingStep {
+        self.lines.question(place, self.walk.way_to(place))
     }
 
     /// The first position left in the line that goes on with this move.
     fn reply(&self, after: Found, progress: &Progress, now: u64) -> Option<TrainingStep> {
-        let onward = self.lines.walk(after.side, &[after.to]);
+        let onward = self.lines.walk(self.side, &[after.to]);
         let place = onward.order.iter().copied().find(|&place| {
             let place = &self.lines.places[place];
-            place.asks(after.side)
+            place.asks(self.side)
                 && matches!(
                     place.standing(progress, now),
                     Standing::Due(_) | Standing::New
                 )
         })?;
-        let (_, walk) = self.walks.iter().find(|(side, _)| *side == after.side)?;
-        let (start, mut moves) = walk.way_to(after.from);
+        let (start, mut moves) = self.walk.way_to(after.from);
         moves.push(after.played);
         moves.extend(onward.way_to(place).1);
         Some(self.lines.question(place, (start, moves)))
     }
+}
+
+/// The move that the player just found or saw.
+#[derive(Clone, Copy)]
+struct Found {
+    from: usize,
+    played: shakmaty::Move,
+    to: usize,
+}
+
+fn open_courses(directory: &Path, query: &TrainingQuery) -> io::Result<Vec<Course>> {
+    let cards = library::read(directory)?;
+    let sides = cards
+        .get(&query.path)
+        .map_or(&[][..], |card| card.repertoire_sides());
+    let mut trained: Vec<_> = sides
+        .iter()
+        .filter(|&&color| query.side.is_none_or(|side| side == color.into()))
+        .map(|&color| (color, Lines::default()))
+        .collect();
+    if trained.is_empty() {
+        return Err(io::Error::other(
+            "This database is no longer used as this repertoire.",
+        ));
+    }
+    // A repertoire for one color trains it in every game.
+    let colors = if sides.len() > 1 {
+        read_colors(directory)?
+            .remove(&query.path)
+            .unwrap_or_default()
+    } else {
+        Colors::new()
+    };
+    let database = open_database(&query.path)?;
+    let games = database
+        .games_starting_at(NonZeroU64::MIN)
+        .map_err(database_error)?;
+    let mut number = NonZeroU64::MIN;
+    for game in games {
+        let game = game.map_err(database_error)?;
+        let only = colors.get(&number);
+        for (side, lines) in &mut trained {
+            if only.is_none_or(|only| *only == (*side).into()) {
+                lines.add(&game)?;
+            }
+        }
+        number = number.saturating_add(1);
+    }
+    Ok(trained
+        .into_iter()
+        .map(|(side, lines)| Course {
+            side,
+            walk: lines.walk(side, &lines.starts),
+            lines,
+        })
+        .collect())
+}
+
+/// Goes on with the reply to a move, or else with the position that is most urgent.
+fn training(
+    courses: &[Course],
+    progress: &Progress,
+    now: u64,
+    reply: Option<TrainingStep>,
+) -> Training {
+    let standings: Vec<_> = courses
+        .iter()
+        .flat_map(|course| course.positions().map(move |place| (course, place)))
+        .map(|(course, place)| {
+            let standing = course.lines.places[place].standing(progress, now);
+            (standing, course, place)
+        })
+        .collect();
+    let next =
+        reply.unwrap_or_else(
+            || match standings.iter().min_by_key(|(standing, ..)| *standing) {
+                Some((Standing::Known(due), ..)) => TrainingStep::Done { due: Some(*due) },
+                Some((_, course, place)) => course.question(*place),
+                None => TrainingStep::Done { due: None },
+            },
+        );
+    Training {
+        positions: standings.len(),
+        left: standings
+            .iter()
+            .filter(|(standing, ..)| !matches!(standing, Standing::Known(_)))
+            .count(),
+        next,
+    }
+}
+
+fn read_colors(directory: &Path) -> io::Result<BTreeMap<PathBuf, Colors>> {
+    read_list(
+        &directory.join(COLORS),
+        "the colors of your repertoire games",
+        "Your databases are untouched. Restore the file from a backup, or move it aside to start again.",
+        |bytes| Ok(serde_json::from_slice(bytes)?),
+    )
+}
+
+/// Changes the colors of some games if asked to, and answers with those of the whole collection.
+pub(super) fn colors(
+    directory: &Path,
+    path: PathBuf,
+    change: Option<ColorChoice>,
+) -> io::Result<Response> {
+    let colors = if let Some(ColorChoice { numbers, side }) = change {
+        let _lock = lock_collection(directory, "repertoire-colors.lock")?;
+        let mut all = read_colors(directory)?;
+        let colors = all.entry(path).or_default();
+        for number in numbers {
+            match side {
+                Some(side) => colors.insert(number, side),
+                None => colors.remove(&number),
+            };
+        }
+        let colors = colors.clone();
+        all.retain(|_, colors| !colors.is_empty());
+        publish_collection(&directory.join(COLORS), &all)?;
+        colors
+    } else {
+        read_colors(directory)?.remove(&path).unwrap_or_default()
+    };
+    let games = |wanted: Side| {
+        colors
+            .iter()
+            .filter(|(_, side)| **side == wanted)
+            .map(|(number, _)| *number)
+            .collect()
+    };
+    Ok(Response::RepertoireColors {
+        white: games(Side::White),
+        black: games(Side::Black),
+    })
 }
 
 fn read_progress(directory: &Path) -> io::Result<Progress> {
@@ -426,9 +510,9 @@ pub(super) fn now() -> io::Result<u64> {
 
 impl TrainingQuery {
     pub(super) fn start(&self, directory: &Path, now: u64) -> io::Result<Response> {
-        let course = Course::open(directory, self)?;
+        let courses = open_courses(directory, self)?;
         Ok(Response::TrainRepertoire {
-            training: course.training(&read_progress(directory)?, now, None),
+            training: training(&courses, &read_progress(directory)?, now, None),
         })
     }
 }
@@ -436,19 +520,20 @@ impl TrainingQuery {
 impl TrainingMove {
     pub(super) fn answer(self, directory: &Path, now: u64) -> io::Result<Response> {
         let Self {
-            training,
+            training: query,
             key,
             played,
             missed,
         } = self;
         let gone =
             || io::Error::other("This position is no longer in the repertoire. Train it again.");
-        let course = Course::open(directory, &training)?;
-        let (side, from) = course
-            .positions()
-            .map(|(side, _, place)| (side, place))
-            .find(|&(_, place)| course.lines.places[place].key() == key)
+        let courses = open_courses(directory, &query)?;
+        let (course, from) = courses
+            .iter()
+            .flat_map(|course| course.positions().map(move |place| (course, place)))
+            .find(|&(course, place)| course.lines.places[place].key() == key)
             .ok_or_else(gone)?;
+        let side = course.side;
         let place = &course.lines.places[from];
         let before = &place.position;
         let chosen = match played {
@@ -472,7 +557,6 @@ impl TrainingMove {
             record(directory, key, played.is_some(), now)?
         };
         let after = Found {
-            side,
             from,
             played: chosen.played,
             to: chosen.to,
@@ -489,7 +573,12 @@ impl TrainingMove {
                     &course.lines.places[chosen.to].position,
                     MoveSquares::from_move(chosen.played, side),
                 ),
-                training: Box::new(course.training(&progress, now, Some(after))),
+                training: Box::new(training(
+                    &courses,
+                    &progress,
+                    now,
+                    course.reply(after, &progress, now),
+                )),
             },
         })
     }
@@ -730,6 +819,57 @@ mod tests {
             club.start(Some("white"), NOON).unwrap_err().to_string(),
             "This database is no longer used as this repertoire."
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_with_a_color_is_only_trained_from_that_side() -> io::Result<()> {
+        let pgn = "1. e4 e5 2. Nf3 *\n\n1. d4 d5 2. c4 *\n\n1. e4 c5 *\n";
+        let club = Club::new(pgn, "BothRepertoire")?;
+        let bytes = fs::read(club.path())?;
+        let colors = |change: Value| {
+            club.ask(json!({"type":"RepertoireColors","path":club.path(),"change":change}))
+        };
+        let answer = |white: Value, black: Value| json!({"type":"RepertoireColors","white":white,"black":black});
+        let positions =
+            |side| Ok::<_, io::Error>(club.start(Some(side), NOON)?["positions"].clone());
+        assert_eq!(colors(Value::Null)?, answer(json!([]), json!([])));
+        assert_eq!(
+            (positions("white")?, positions("black")?),
+            (json!(3), json!(2))
+        );
+
+        assert_eq!(
+            colors(json!({"numbers":[1, 3],"side":"white"}))?,
+            answer(json!([1, 3]), json!([]))
+        );
+        assert_eq!(
+            colors(json!({"numbers":[3, 2],"side":"black"}))?,
+            answer(json!([1]), json!([2, 3]))
+        );
+        // White starts with 1. e4 alone, and Black meets 1. e4 and 1. d4.
+        assert_eq!(
+            (positions("white")?, positions("black")?),
+            (json!(2), json!(2))
+        );
+        let start = club.start(Some("white"), NOON)?;
+        assert_eq!(
+            club.answer(&start, &squares("d2", "d4"), false, NOON)?["type"],
+            "Wrong"
+        );
+        let black = club.start(Some("black"), NOON)?;
+        assert_eq!(black["next"]["line"], "1. d4");
+        let training = club.right(&black, "d7", "d5", NOON)?;
+        assert_eq!(training["positions"], 4);
+
+        assert_eq!(
+            colors(json!({"numbers":[1, 2],"side":null}))?,
+            answer(json!([]), json!([3]))
+        );
+        assert_eq!(positions("white")?, 3);
+        club.use_as("WhiteRepertoire")?;
+        assert_eq!(club.start(None, NOON)?["positions"], 3);
+        assert_eq!(fs::read(club.path())?, bytes);
         Ok(())
     }
 
