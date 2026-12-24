@@ -1,16 +1,16 @@
-import {
-  copyFileSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool, fromMiddleOfBoard, showBoardTile } from "./board";
+import {
+  chooseBoardTool,
+  clickAt,
+  fromMiddleOfBoard,
+  showBoardTile,
+} from "./board";
 import { answerNextPicker, pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -65,8 +65,8 @@ async function playMove(from: string, to: string) {
   const movesBefore = await browser.$$(
     "main section[aria-label=Notation] ol li",
   ).length;
-  await board().click(await fromMiddleOfBoard(from));
-  await board().click(await fromMiddleOfBoard(to));
+  await clickAt(board(), await fromMiddleOfBoard(from));
+  await clickAt(board(), await fromMiddleOfBoard(to));
   await browser.waitUntil(
     async () =>
       (await browser.$$("main section[aria-label=Notation] ol li").length) ===
@@ -148,7 +148,7 @@ describe("the games of a file in tabs", () => {
     // Before each command the service asks a second plugin which window has the focus, and
     // the app does not carry that plugin. A window that the test chose itself turns that off.
     await browser.switchToWindow("main");
-    rmSync(work, { recursive: true, force: true });
+    removeFolder(work);
     mkdirSync(work, { recursive: true });
     copyFileSync(fixture, file);
   });
@@ -247,7 +247,7 @@ describe("the games of a file in tabs", () => {
     );
     await showBoardTile("Comments");
     await commentField().setValue("Fool's mate");
-    await board().click(await fromMiddleOfBoard("a5"));
+    await clickAt(board(), await fromMiddleOfBoard("a5"));
 
     await expect(dot(2)).toExist();
     await expect(tab(2)).toHaveAttribute(

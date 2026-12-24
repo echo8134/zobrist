@@ -1,5 +1,11 @@
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool, expectMove, play, rightClick } from "./board";
+import {
+  chooseBoardTool,
+  clickAt,
+  expectMove,
+  play,
+  rightClick,
+} from "./board";
 import { nativeKey } from "./native-key";
 import { choose, tile } from "./tiles";
 
@@ -105,13 +111,19 @@ describe("the move menu in the desktop window", () => {
   it("keeps a selected knight when the board menu is dismissed and replaces a move menu on another right click", async () => {
     const board = tile("Board").$("cg-board");
     const side = (await board.getSize("width")) / 8;
-    await board.click({ x: Math.round(2.5 * side), y: Math.round(3.5 * side) });
+    await clickAt(board, {
+      x: Math.round(2.5 * side),
+      y: Math.round(3.5 * side),
+    });
     await rightClick(board);
     const squareMenu = browser.$('[role="menu"][aria-label="Board tools"]');
     await expect(squareMenu.$("button:last-child")).toHaveText("Close tile");
     nativeKey("escape");
     await expect(squareMenu).not.toExist();
-    await board.click({ x: Math.round(1.5 * side), y: Math.round(1.5 * side) });
+    await clickAt(board, {
+      x: Math.round(1.5 * side),
+      y: Math.round(1.5 * side),
+    });
     await expectMove(browser, "Nf3");
     await rightClick(tile("Notation").$("button=e4"));
     await expect(menu()).toBeDisplayed();

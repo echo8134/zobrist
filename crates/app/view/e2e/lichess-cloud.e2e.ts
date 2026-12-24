@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
 } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -13,10 +12,10 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { chooseBoardTool, play, showBoardTile } from "./board";
+import { chooseBoardTool, play, reload, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
-
+import { removeFolder } from "./remove-folder";
 import { choose, menu, title } from "./tiles";
 
 const opening = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -128,7 +127,7 @@ async function onBoard(
   } finally {
     server.close();
     server.closeAllConnections();
-    rmSync(work, { recursive: true, force: true });
+    removeFolder(work);
   }
 }
 
@@ -210,7 +209,7 @@ describe("stored Lichess analysis", () => {
       await expect(cloud(app)).toHaveText(
         expect.stringContaining("No stored evaluation for this position."),
       );
-      await app.refresh();
+      await reload(app);
       await app.$("header").$("aria/New board").click();
       await expect(cloud(app).$("aria/Start engine")).toBeEnabled();
       await play(app, "d2", "d4", "d4");
@@ -656,15 +655,8 @@ describe("stored ChessDB analysis", () => {
         cloudRow(app, "Lichess").$("button=Make default"),
       ).toBeDisplayed();
 
-      // A refresh can return while the old page still accepts clicks.
-      await app.execute(
-        'document.documentElement.setAttribute("data-reloading", "")',
-      );
-      await app.refresh();
-      await app
-        .$("html:not([data-reloading]) header")
-        .$("aria/New board")
-        .click();
+      await reload(app);
+      await app.$("header").$("aria/New board").click();
       await expect(local(app).$("aria/Add engine…")).toBeEnabled();
       await expect(chessdb(app)).not.toExist();
       await expect(cloud(app)).not.toExist();

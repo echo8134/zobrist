@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::RangeInclusive;
@@ -24,18 +25,61 @@ const SYMBOL: u8 = 6;
 
 #[derive(Default)]
 pub(super) struct Encoder {
-    names: HashMap<Box<str>, u64>,
-    values: HashMap<Box<str>, u64>,
+    names: Texts,
+    values: Texts,
     move_index: u64,
 }
 
+/// The texts that a part already holds, by their index in it.
+#[derive(Default)]
+struct Texts {
+    known: HashMap<Box<str>, u64>,
+    count: u64,
+}
+
+impl Texts {
+    /// Remembers only the texts that later games `need`, because a large collection has millions.
+    fn stored(mut part: impl BufRead, need: &impl Fn(&str) -> bool) -> io::Result<Self> {
+        let mut texts = Self::default();
+        while !part.fill_buf()?.is_empty() {
+            let text = read_string(&mut part)?;
+            if need(&text) {
+                texts.known.insert(text.into_boxed_str(), texts.count);
+            }
+            texts.count += 1;
+        }
+        Ok(texts)
+    }
+
+    fn index(&mut self, part: &mut impl Write, text: &str) -> io::Result<u64> {
+        if let Some(&index) = self.known.get(text) {
+            return Ok(index);
+        }
+        let index = self.count;
+        write_string(part, text)?;
+        self.known.insert(text.into(), index);
+        self.count += 1;
+        Ok(index)
+    }
+}
+
 impl Encoder {
+    /// Continues after the games of a collection, with the tag names and values that the added
+    /// games `need`.
+    pub(super) fn after(earlier: &Database, need: impl Fn(&str) -> bool) -> io::Result<Self> {
+        Ok(Self {
+            names: Texts::stored(earlier.reader(3, 0)?, &need)?,
+            values: Texts::stored(earlier.reader(4, 0)?, &need)?,
+            move_index: Location::after(earlier).move_index,
+        })
+    }
+
     pub(super) fn push(&mut self, game: &Game, parts: &mut [impl Write; 7]) -> io::Result<()> {
         let [games, moves, starts, names, values, tags, annotations] = parts;
         tags.write_all(&(game.tags().len() as u64).to_le_bytes())?;
         for tag in game.tags() {
-            let name = intern(&mut self.names, names, &tag.name)?;
-            let value = intern(&mut self.values, values, &tag.value)?;
+            let name = self.names.index(names, &tag.name)?;
+            let value = self.values.index(values, &tag.value)?;
             tags.write_all(&name.to_le_bytes())?;
             tags.write_all(&value.to_le_bytes())?;
         }
@@ -112,20 +156,6 @@ pub(super) fn result_from_code(code: u8) -> io::Result<Outcome> {
     })
 }
 
-fn intern(
-    dictionary: &mut HashMap<Box<str>, u64>,
-    part: &mut impl Write,
-    text: &str,
-) -> io::Result<u64> {
-    if let Some(&index) = dictionary.get(text) {
-        return Ok(index);
-    }
-    let index = dictionary.len() as u64;
-    write_string(part, text)?;
-    dictionary.insert(text.into(), index);
-    Ok(index)
-}
-
 fn write_line(output: &mut impl Write, line: &Line, main: bool) -> io::Result<()> {
     let mut uninterrupted = false;
     for node in line.nodes() {
@@ -191,40 +221,67 @@ pub(super) struct Dictionary {
 #[derive(Debug)]
 enum Values {
     Loaded(Vec<Box<str>>),
-    // A prepared reader shares just the ends of the validated UTF-8 strings.
-    Offsets(Vec<u32>),
+    // The index file finds the first of these values one by one. Later games added the others.
+    Indexed { listed: usize, added: Vec<Box<str>> },
 }
 
 impl Dictionary {
-    pub(super) fn for_search(database: &Database) -> io::Result<Self> {
-        const MAX_VALUES: usize = 32 * 1024 * 1024;
-        let length = database.parts[4].length;
-        if database.parts[3].length > 1024 * 1024 || length > u64::from(u32::MAX) {
-            return Err(crate::positions::too_large());
+    pub(super) fn loaded(database: &Database) -> io::Result<&Self> {
+        let dictionary = &database.indexes.dictionary;
+        if let Some(loaded) = dictionary.get() {
+            return Ok(loaded);
         }
-        let mut part = database.reader(4, 0)?;
-        let mut ends = Vec::new();
-        let limit = MAX_VALUES.min(usize::try_from(length / 8).map_err(|_| damaged())?);
-        ends.try_reserve_exact(limit).map_err(io::Error::other)?;
-        let mut offset = 0;
-        while !part.fill_buf()?.is_empty() {
-            if ends.len() == limit {
-                return Err(crate::positions::too_large());
-            }
-            let size = u64::from_le_bytes(read_bytes(&mut part)?);
-            if size > 1024 * 1024 {
-                return Err(crate::positions::too_large());
-            }
-            let mut bytes = vec![0; usize::try_from(size).map_err(|_| damaged())?];
-            part.read_exact(&mut bytes)?;
-            std::str::from_utf8(&bytes).map_err(|_| damaged())?;
-            offset += size + 8;
-            ends.push(u32::try_from(offset).map_err(|_| damaged())?);
-        }
-        Ok(Self {
+        let loaded = Self {
             names: read_dictionary(database.reader(3, 0)?)?,
-            values: Values::Offsets(ends),
-        })
+            values: Values::Loaded(read_dictionary(database.reader(4, 0)?)?),
+        };
+        Ok(dictionary.get_or_init(|| loaded))
+    }
+
+    /// Reads values on demand if an index allows it. A large collection has gigabytes of them.
+    fn on_demand(database: &Database) -> io::Result<&Self> {
+        let Some(index) = &database.index else {
+            return Self::loaded(database);
+        };
+        if let Some(loaded) = database.indexes.dictionary.get().or(index.dictionary.get()) {
+            return Ok(loaded);
+        }
+        let dictionary = Self {
+            names: read_dictionary(database.reader(3, 0)?)?,
+            values: Values::Indexed {
+                listed: usize::try_from(index.values).map_err(|_| damaged())?,
+                added: read_dictionary(database.reader(4, index.values_length)?)?,
+            },
+        };
+        Ok(index.dictionary.get_or_init(|| dictionary))
+    }
+
+    fn values(&self) -> usize {
+        match &self.values {
+            Values::Loaded(values) => values.len(),
+            Values::Indexed { listed, added } => listed + added.len(),
+        }
+    }
+
+    fn value<'a>(&'a self, database: &'a Database, index: usize) -> io::Result<Cow<'a, str>> {
+        match &self.values {
+            // An index file can claim more values than the collection has.
+            Values::Loaded(values) => {
+                let value = values.get(index).ok_or_else(damaged)?;
+                Ok(Cow::Borrowed(value))
+            }
+            Values::Indexed { listed, added } => {
+                if let Some(later) = index.checked_sub(*listed) {
+                    return Ok(Cow::Borrowed(&added[later]));
+                }
+                let near = database.index.as_ref().ok_or_else(damaged)?;
+                if let Ok(value) = near.value(database, index as u64) {
+                    return Ok(Cow::Owned(value));
+                }
+                // The index file is damaged here.
+                Self::loaded(database)?.value(database, index)
+            }
+        }
     }
 }
 
@@ -234,6 +291,19 @@ pub(super) struct Location {
     pub starts: u64,
     pub tags: u64,
     pub annotations: u64,
+}
+
+impl Location {
+    /// Where the first game added to this collection starts.
+    pub(super) fn after(earlier: &Database) -> Self {
+        let [_, moves, starts, _, _, tags, annotations] = earlier.parts.map(|part| part.length);
+        Self {
+            move_index: moves / 2,
+            starts,
+            tags,
+            annotations,
+        }
+    }
 }
 
 type Reader<'file> = BufReader<PartReader<'file>>;
@@ -277,16 +347,24 @@ impl<'file> Decoder<'file> {
         index: u64,
         location: Location,
     ) -> io::Result<Self> {
-        let dictionary = &database.indexes.dictionary;
-        let dictionary = if let Some(loaded) = dictionary.get() {
-            loaded
-        } else {
-            let loaded = Dictionary {
-                names: read_dictionary(database.reader(3, 0)?)?,
-                values: Values::Loaded(read_dictionary(database.reader(4, 0)?)?),
-            };
-            dictionary.get_or_init(|| loaded)
-        };
+        Self::with_dictionary(database, Dictionary::loaded(database)?, index, location)
+    }
+
+    /// For the tags of a few games, which need not wait for those of all games.
+    pub(super) fn for_few_games(
+        database: &'file Database,
+        index: u64,
+        location: Location,
+    ) -> io::Result<Self> {
+        Self::with_dictionary(database, Dictionary::on_demand(database)?, index, location)
+    }
+
+    fn with_dictionary(
+        database: &'file Database,
+        dictionary: &'file Dictionary,
+        index: u64,
+        location: Location,
+    ) -> io::Result<Self> {
         let remaining = database
             .game_count()
             .checked_sub(index)
@@ -372,32 +450,14 @@ impl<'file> Decoder<'file> {
         let name = read_reference(&mut self.tags, &self.dictionary.names)?;
         let index = usize::try_from(u64::from_le_bytes(read_bytes(&mut self.tags)?))
             .map_err(|_| damaged())?;
-        let count = match &self.dictionary.values {
-            Values::Loaded(values) => values.len(),
-            Values::Offsets(ends) => ends.len(),
-        };
-        if index >= count {
+        if index >= self.dictionary.values() {
             return Err(damaged());
         }
         Ok((name, index))
     }
 
-    fn value(&self, index: usize) -> io::Result<std::borrow::Cow<'_, str>> {
-        match &self.dictionary.values {
-            Values::Loaded(values) => Ok(std::borrow::Cow::Borrowed(&values[index])),
-            Values::Offsets(ends) => {
-                let start = index.checked_sub(1).map_or(0, |previous| ends[previous]) + 8;
-                let len = usize::try_from(ends[index] - start).map_err(|_| damaged())?;
-                let mut bytes = vec![0; len];
-                // Bypass read-ahead for one dictionary entry at an unrelated offset.
-                self.database
-                    .part_reader(4, u64::from(start))?
-                    .read_exact(&mut bytes)?;
-                String::from_utf8(bytes)
-                    .map(std::borrow::Cow::Owned)
-                    .map_err(|_| damaged())
-            }
-        }
+    fn value(&self, index: usize) -> io::Result<Cow<'_, str>> {
+        self.dictionary.value(self.database, index)
     }
 
     fn collect_tags(
@@ -490,16 +550,16 @@ impl<'file> Decoder<'file> {
         &mut self,
         signature: &mut crate::positions::Signature<'_>,
     ) -> io::Result<()> {
-        let (count, result, flags) = self.header()?;
+        let (count, _, flags) = self.header()?;
         let mut position = self.start(flags)?;
         self.skip_tags()?;
         for _ in 0..count {
             let legal = read_main_move(&mut self.moves, &position)?;
             let played = legal.map_or(Move::Null, Move::Legal);
-            signature.add(&position, Some(played), result);
+            signature.add(&position, Some(played));
             advance(&mut position, legal)?;
         }
-        signature.add(&position, None, result);
+        signature.add(&position, None);
         self.remaining -= 1;
         Ok(())
     }
@@ -516,20 +576,7 @@ impl<'file> Decoder<'file> {
             self.check_main_lines_end()?;
             return Ok(None);
         }
-        let (count, result, flags) = self.header()?;
-        let mut record = PositionRecord {
-            start: self.start(flags)?,
-            result,
-            tags: Vec::new(),
-            found: None,
-        };
-        self.remaining -= 1;
-        // Keep the compact main line for identifying copies across sources.
-        let bytes = count.checked_mul(2).ok_or_else(damaged)?;
-        line.clear();
-        if self.moves.by_ref().take(bytes).read_to_end(line)? as u64 != bytes {
-            return Err(damaged());
-        }
+        let mut record = self.read_line(line)?;
         let mut position = record.start.clone();
         let mut moves = line.as_slice();
         let required = crate::positions::home_pawns(target);
@@ -561,6 +608,31 @@ impl<'file> Decoder<'file> {
             self.skip_tags()?;
         }
         Ok(Some(record))
+    }
+
+    /// Reads the main line and the tags of the next game without replaying it.
+    pub(super) fn next_main_line(&mut self, line: &mut Vec<u8>) -> io::Result<PositionRecord> {
+        let mut record = self.read_line(line)?;
+        record.tags = self.read_tags()?;
+        Ok(record)
+    }
+
+    /// Keeps the compact main line, which also identifies copies in other collections.
+    fn read_line(&mut self, line: &mut Vec<u8>) -> io::Result<PositionRecord> {
+        let (count, result, flags) = self.header()?;
+        let record = PositionRecord {
+            start: self.start(flags)?,
+            result,
+            tags: Vec::new(),
+            found: None,
+        };
+        self.remaining = self.remaining.checked_sub(1).ok_or_else(damaged)?;
+        let bytes = count.checked_mul(2).ok_or_else(damaged)?;
+        line.clear();
+        if self.moves.by_ref().take(bytes).read_to_end(line)? as u64 != bytes {
+            return Err(damaged());
+        }
+        Ok(record)
     }
 
     pub(super) fn skip_position(&mut self) -> io::Result<()> {
@@ -769,13 +841,9 @@ pub(super) fn find_position(
     } else {
         Chess::new()
     };
-    let bytes = moves
-        .checked_mul(2)
-        .and_then(|bytes| usize::try_from(bytes).ok())
-        .ok_or_else(damaged)?;
-    let mut line = vec![0; bytes];
+    let bytes = moves.checked_mul(2).ok_or_else(damaged)?;
     let first = location.move_index.checked_mul(2).ok_or_else(damaged)?;
-    database.part_reader(1, first)?.read_exact(&mut line)?;
+    let line = database.part_reader(1, first)?.read_vec(bytes)?;
     let mut line = line.as_slice();
     let required = crate::positions::home_pawns(target);
     for ply in 0.. {
@@ -796,76 +864,6 @@ pub(super) fn find_position(
         advance(&mut position, legal)?;
     }
     Ok(None)
-}
-
-// Standard starts need only a fixed-size game header and the compact move stream.
-// Setup games need the decoder's separate start-position cursor.
-fn standard_moves(database: &Database, number: u64) -> io::Result<Option<(PartReader<'_>, u64)>> {
-    let mut entry = database.part_reader(0, number * GAME_WIDTH)?;
-    let header = read_bytes::<18>(&mut entry)?;
-    let mut fields = header.as_slice();
-    let offset = u64::from_le_bytes(read_bytes(&mut fields)?);
-    let length = u64::from_le_bytes(read_bytes(&mut fields)?);
-    let [_, flags] = read_bytes(&mut fields)?;
-    if flags & 1 != 0 {
-        return Ok(None);
-    }
-    let moves = database.part_reader(1, offset.checked_mul(2).ok_or_else(damaged)?)?;
-    Ok(Some((moves, length)))
-}
-
-// Only run after full validation. Most filter candidates miss. Avoid seeking into
-// the much larger tag stream and decoding intervening games until a line matches.
-pub(super) fn possible_match(
-    database: &Database,
-    number: u64,
-    target: &Chess,
-    line: &mut Vec<u8>,
-) -> io::Result<bool> {
-    let Some((mut moves, length)) = standard_moves(database, number)? else {
-        return Ok(true);
-    };
-    let bytes =
-        usize::try_from(length.checked_mul(2).ok_or_else(damaged)?).map_err(|_| damaged())?;
-    line.resize(bytes, 0);
-    moves.read_exact(line)?;
-    let mut board = Chess::new();
-    let required = crate::positions::home_pawns(target);
-    let mut moves = line.as_slice();
-    while board != *target {
-        if moves.is_empty() || required & !crate::positions::home_pawns(&board) != 0 {
-            return Ok(false);
-        }
-        let played = read_main_move(&mut moves, &board)?;
-        advance(&mut board, played)?;
-    }
-    Ok(true)
-}
-
-pub(super) fn sample_opening(
-    database: &Database,
-    number: u64,
-    mut visit: impl FnMut(&Chess),
-) -> io::Result<()> {
-    let Some((moves, length)) = standard_moves(database, number)? else {
-        return Ok(());
-    };
-    let mut moves = BufReader::new(moves);
-    let mut board = Chess::new();
-    for ply in 0..12 {
-        if crate::positions::home_pawns(&board).count_ones() < 12 {
-            break;
-        }
-        visit(&board);
-        if ply == length {
-            break;
-        }
-        let Some(played) = read_main_move(&mut moves, &board)? else {
-            break;
-        };
-        board.play_unchecked(played);
-    }
-    Ok(())
 }
 
 fn read_main_move(input: &mut impl Read, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
@@ -956,24 +954,6 @@ mod tests {
     use crate::Database;
 
     #[test]
-    fn prepared_miss_reads_only_the_header_and_main_line() {
-        use std::sync::atomic::Ordering;
-        use zobrist_core::game::GameBuilder;
-        let database =
-            Database::open_for_position_search(Path::new("tests/fixtures/clean.zobrist")).unwrap();
-        let mut target = GameBuilder::new(Vec::new(), Chess::new());
-        target.play("f3".parse().unwrap()).unwrap();
-        let mut line = Vec::new();
-        let before = database.indexes.bytes_read.load(Ordering::Relaxed);
-        assert!(!super::possible_match(&database, 0, target.position(), &mut line).unwrap());
-        assert_eq!(
-            database.indexes.bytes_read.load(Ordering::Relaxed) - before,
-            super::GAME_WIDTH + 7 * 2
-        );
-        assert!(super::possible_match(&database, 1, target.position(), &mut line).unwrap());
-    }
-
-    #[test]
     fn a_rejected_year_leaves_the_row_unallocated_for_the_next_match() {
         let database = Database::open(Path::new("tests/fixtures/clean.zobrist")).unwrap();
         let mut decoder = database.decoder().unwrap();
@@ -992,5 +972,15 @@ mod tests {
         assert_eq!(second.tags.len(), 7);
         assert_eq!(second.tags[4].name, "White");
         assert_eq!(second.tags[4].value, "Gamma");
+    }
+
+    #[test]
+    fn a_value_that_the_collection_lacks_is_damage() {
+        let database = Database::open(Path::new("tests/fixtures/clean.zobrist")).unwrap();
+        let dictionary = super::Dictionary::loaded(&database).unwrap();
+        let last = dictionary.values() - 1;
+        assert!(dictionary.value(&database, last).is_ok());
+        let missing = dictionary.value(&database, last + 1).unwrap_err();
+        assert_eq!(missing.kind(), std::io::ErrorKind::InvalidData);
     }
 }

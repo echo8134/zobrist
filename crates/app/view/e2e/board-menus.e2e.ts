@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import {
@@ -9,10 +9,11 @@ import {
   showBoardTile,
   startPositionWithWhiteAtBottom,
 } from "./board";
-import { visitPage } from "./desktop-session";
+import { shareApp, visitPage } from "./desktop-session";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 import {
   boardMenus,
   boardMenuTitles,
@@ -46,18 +47,15 @@ const fixture = fileURLToPath(
   new URL("../../../cli/tests/fixtures/clean.pgn", import.meta.url),
 );
 
-function onNewBoard(
-  description: string,
-  check: (app: WebdriverIO.Browser) => Promise<void>,
-) {
-  it(description, async () => {
+describe("the board menus", () => {
+  const inApp = shareApp(async (visit) => {
     const work = mkdtempSync(
       fileURLToPath(
         new URL("../../../../target/board-menus-", import.meta.url),
       ),
     );
     try {
-      await visitPage(work, "Files", async (app) => {
+      await visitPage(work, "Files", async (app, window) => {
         await expect(
           app.$("main:not([hidden])").$("h2=Open a file to get started"),
         ).toBeDisplayed();
@@ -68,17 +66,26 @@ function onNewBoard(
         await expect(
           app.$("main:not([hidden])").$("button=Game"),
         ).not.toExist();
+        await visit(app, window);
+      });
+    } finally {
+      removeFolder(work);
+    }
+  });
+
+  function onNewBoard(
+    description: string,
+    check: (app: WebdriverIO.Browser) => Promise<void>,
+  ) {
+    it(description, () =>
+      inApp(async (app) => {
         await app.$("header").$("aria/New board").click();
         await expect(app.$("main cg-board")).toBeDisplayed();
         await check(app);
-      });
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  });
-}
+      }),
+    );
+  }
 
-describe("the board menus", () => {
   onNewBoard(
     "keeps two games independent while splitting, resizing and returning to tabs",
     async (app) => {

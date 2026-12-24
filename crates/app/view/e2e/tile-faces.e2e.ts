@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +16,7 @@ import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativePointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 import {
   choose,
   expectTiles,
@@ -295,7 +295,7 @@ describe("the faces in their tiles", function () {
   after(async () => {
     leave();
     await left;
-    rmSync(work, { recursive: true, force: true });
+    removeFolder(work);
   });
 
   it("shows the row of icons at the top of the tile Notation, and the notation follows the board", async () => {

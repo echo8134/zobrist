@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { exportOrigin, exportPaths, replyWith } from "./game-export";
 import { expectFilePickerReady, expectSelectedCollection } from "./library";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 import { choose, menu, title } from "./tiles";
 
 const opening = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -60,7 +61,7 @@ describe("Lichess in a database tile", () => {
     );
     await replyWith(404);
   });
-  afterEach(() => rmSync(work, { recursive: true, force: true }));
+  afterEach(() => removeFolder(work));
 
   for (const source of ["Masters", "Online"]) {
     it(`opens a game from the ${source} sample at e4 and keeps the original board`, async () => {

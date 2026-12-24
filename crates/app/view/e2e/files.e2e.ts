@@ -7,14 +7,13 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  rmSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createZipArchiveSync, ZipEntry } from "node:zlib";
 import { browser, expect } from "@wdio/globals";
-import { chooseBoardTool } from "./board";
+import { chooseBoardTool, reload } from "./board";
 import { visitPage } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { answerNextPicker, openFile, pick } from "./file-picker";
@@ -33,6 +32,7 @@ import {
 } from "./library";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -156,7 +156,7 @@ describe("the PGN files page", () => {
     // Before each command the service asks a second plugin which window has the focus, and
     // the app does not carry that plugin. A window that the test chose itself turns that off.
     await browser.switchToWindow("main");
-    rmSync(work, { recursive: true, force: true });
+    removeFolder(work);
     mkdirSync(work, { recursive: true });
   });
 
@@ -385,7 +385,7 @@ describe("the PGN files page", () => {
     );
     expect(await cellTexts()).toEqual(cleanRows);
 
-    await browser.refresh();
+    await reload();
     await browser.$("nav").$("aria/Files").click();
     await expect(entry(repertoire)).toBeDisplayed();
     await entry(folder).click();

@@ -1,9 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { visitPage } from "./desktop-session";
+import { shareApp, visitPage } from "./desktop-session";
 import { nativeKey } from "./native-key";
-import { nativeClick, nativePointer } from "./native-pointer";
+import {
+  nativeClick,
+  nativePointer,
+  resizeUnderPointer,
+} from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 import { inWindow } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -41,14 +46,6 @@ const plusButton = (app: WebdriverIO.Browser) =>
   app.$("header").$("aria/New board");
 const heading = (app: WebdriverIO.Browser) => app.$("main:not([hidden]) h1");
 
-async function resize(app: WebdriverIO.Browser, width: number) {
-  await app.setWindowSize(width, 600);
-  await app.waitUntil(
-    async () => (await inWindow<number>(app, "return innerWidth;")) === width,
-    { timeoutMsg: `The window does not get ${width}px wide` },
-  );
-}
-
 async function pairBoards(app: WebdriverIO.Browser) {
   await nativeClick(
     app,
@@ -76,26 +73,30 @@ async function splitFiles(app: WebdriverIO.Browser) {
   await expect(filesPane(app, "Right")).toBeDisplayed();
 }
 
-function onFiles(
-  description: string,
-  check: (app: WebdriverIO.Browser) => Promise<void>,
-) {
-  it(description, async () => {
+describe("the Application menu", () => {
+  const inApp = shareApp(async (visit) => {
     const work = mkdtempSync(
       fileURLToPath(new URL("../../../../target/app-menus-", import.meta.url)),
     );
     try {
-      await visitPage(work, "Files", async (app) => {
-        await expect(heading(app)).toHaveText("Files");
-        await check(app);
-      });
+      await visitPage(work, "Files", visit);
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
-}
 
-describe("the Application menu", () => {
+  function onFiles(
+    description: string,
+    check: (app: WebdriverIO.Browser) => Promise<void>,
+  ) {
+    it(description, () =>
+      inApp(async (app) => {
+        await expect(heading(app)).toHaveText("Files");
+        await check(app);
+      }),
+    );
+  }
+
   onFiles(
     "starts a board from File as the plus button does, and File leads to the control that opens files",
     async (app) => {
@@ -203,12 +204,7 @@ describe("the Application menu", () => {
 
       // Exercise both the single-row and wrapped Files toolbar.
       for (const width of [1000, 720]) {
-        await app.setWindowSize(width, 600);
-        await app.waitUntil(
-          async () =>
-            (await inWindow<number>(app, "return innerWidth;")) === width,
-          { timeoutMsg: `The window does not get ${width}px wide` },
-        );
+        await resizeUnderPointer(app, width, 600);
         await search.click();
         await app.$(trigger).click();
         await entry(app, "File", "Open…").click();
@@ -411,7 +407,7 @@ describe("the Application menu", () => {
           };`,
         );
 
-      await resize(app, 1440);
+      await resizeUnderPointer(app, 1440, 600);
       for (let board = 1; board <= 5; board += 1) await plusButton(app).click();
       await expect(boardTabs(app)).toBeElementsArrayOfSize(5);
       await expect(boardTabs(app)[4]).toHaveAttribute("aria-selected", "true");
@@ -421,7 +417,7 @@ describe("the Application menu", () => {
         tabsScroll: false,
       });
 
-      await resize(app, 720);
+      await resizeUnderPointer(app, 720, 600);
       // The strip can follow the window a frame later.
       await app.waitUntil(async () => (await lastTab()).cutOff === 0, {
         timeout: 2000,
@@ -481,13 +477,13 @@ describe("the Application menu", () => {
           };`,
         );
 
-      await resize(app, 1440);
+      await resizeUnderPointer(app, 1440, 600);
       for (let board = 1; board <= 5; board += 1) await plusButton(app).click();
       await expect(boardTabs(app)).toBeElementsArrayOfSize(5);
       await expect(scrollButton("left")).not.toExist();
       await expect(scrollButton("right")).not.toExist();
 
-      await resize(app, 720);
+      await resizeUnderPointer(app, 720, 600);
       await expect(scrollButton("right")).toBeDisplayed();
       await app.waitUntil(async () => (await hidden()).right === 0, {
         timeoutMsg: "The selected last tab does not come into view",
@@ -520,7 +516,7 @@ describe("the Application menu", () => {
       );
       await expect(boardTabs(app)).toBeElementsArrayOfSize(4);
 
-      await resize(app, 1440);
+      await resizeUnderPointer(app, 1440, 600);
       await expect(scrollButton("left")).not.toExist();
       await expect(scrollButton("right")).not.toExist();
     },
@@ -530,7 +526,7 @@ describe("the Application menu", () => {
     "hides the scroll buttons when pairing two tabs frees just enough space",
     async (app) => {
       // Five separate tabs need 816 px. A pair removes one 4 px gap and fits in 814 px.
-      await resize(app, 1150);
+      await resizeUnderPointer(app, 1150, 600);
       for (let board = 1; board <= 5; board += 1) await plusButton(app).click();
       await expect(boardTabs(app)).toBeElementsArrayOfSize(5);
       const left = app.$("header").$("aria/Scroll tabs left");

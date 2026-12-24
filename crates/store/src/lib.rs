@@ -56,6 +56,7 @@ mod pgn_history;
 mod positions;
 mod query;
 mod reference;
+mod shared_games;
 
 pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
@@ -91,7 +92,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 
 use crc32fast::Hasher;
 use zobrist_core::game::Game;
@@ -103,6 +104,7 @@ const FIRST_PART: u64 = FILE_HEADER + 8;
 const PARTS: usize = 7;
 const TABLE_BYTES: usize = PARTS * 24;
 const POSITION_STRIDE: u64 = 8;
+const COPY_BUFFER: usize = 128 * 1024;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 /// Why a database could not be opened or a stored game could not be read.
@@ -176,6 +178,7 @@ struct Indexes {
     pages: OnceLock<Vec<codec::Location>>,
     games: Mutex<Vec<codec::Location>>,
     main_lines: OnceLock<Vec<codec::Location>>,
+    shared_games: Mutex<Option<Arc<shared_games::SharedGames>>>,
 }
 
 /// An open database whose header, part table and part checksums have been verified.
@@ -232,17 +235,12 @@ impl Database {
         let mut parts = [Part::default(); PARTS];
         let mut entries = table.as_slice();
         let mut next = FIRST_PART;
-        file.seek(SeekFrom::Start(next))?;
         for (kind, part) in (1_u32..).zip(&mut parts) {
             let stored_kind = u32::from_le_bytes(read_bytes(&mut entries)?);
             let offset = u64::from_le_bytes(read_bytes(&mut entries)?);
             let length = u64::from_le_bytes(read_bytes(&mut entries)?);
             let checksum = u32::from_le_bytes(read_bytes(&mut entries)?);
             if stored_kind != kind || offset != next || length > table_offset - next {
-                return Err(OpenError::Damaged);
-            }
-            let measured = copy_with_checksum((&mut file).take(length), io::sink())?;
-            if measured != (length, checksum) {
                 return Err(OpenError::Damaged);
             }
             *part = Part {
@@ -255,13 +253,45 @@ impl Database {
         if next != table_offset || !parts[0].length.is_multiple_of(codec::GAME_WIDTH) {
             return Err(OpenError::Damaged);
         }
-        Ok(Self {
+        let database = Self {
             file: Arc::new(file),
             parts,
             indexes: Arc::default(),
             positions: Arc::default(),
             index: None,
-        })
+        };
+        database.verify_parts()?;
+        Ok(database)
+    }
+
+    /// Reads every part on several cores and compares its checksum with the stored one.
+    fn verify_parts(&self) -> Result<(), OpenError> {
+        const PIECE: u64 = 8 * 1024 * 1024;
+        let mut pieces = Vec::new();
+        for (part, stored) in self.parts.iter().enumerate() {
+            pieces.extend((0..stored.length.div_ceil(PIECE)).map(|piece| (part, piece * PIECE)));
+        }
+        let mut measured = [const { None }; PARTS];
+        index_file::in_order(
+            pieces.len(),
+            |job| {
+                let (part, skip) = pieces[job];
+                let source = self.part_reader(part, skip)?.take(PIECE);
+                let (length, checksum) = copy_with_checksum(source, io::sink())?;
+                Ok((part, Hasher::new_with_initial_len(checksum, length), length))
+            },
+            |(part, checksum, length)| {
+                let (joined, total) = measured[part].get_or_insert_with(|| (Hasher::new(), 0));
+                joined.combine(&checksum);
+                *total += length;
+                Ok(())
+            },
+        )?;
+        let intact = self.parts.iter().zip(measured).all(|(stored, measured)| {
+            let (checksum, length) = measured.unwrap_or_default();
+            (length, checksum.finalize()) == (stored.length, stored.checksum)
+        });
+        intact.then_some(()).ok_or(OpenError::Damaged)
     }
 
     /// The number of games in the segment.
@@ -275,7 +305,15 @@ impl Database {
     pub fn games(
         &mut self,
     ) -> Result<impl Iterator<Item = Result<Game, OpenError>> + '_, OpenError> {
-        let mut decoder = self.decoder()?;
+        self.games_from(0, codec::Location::default())
+    }
+
+    fn games_from(
+        &self,
+        number: u64,
+        location: codec::Location,
+    ) -> Result<impl Iterator<Item = Result<Game, OpenError>> + '_, OpenError> {
+        let mut decoder = codec::Decoder::new(self, number, location)?;
         let mut finished = false;
         Ok(iter::from_fn(move || {
             if finished {
@@ -304,7 +342,8 @@ impl Database {
         } else {
             return Ok(None);
         };
-        Ok(Some((start, codec::Decoder::new(self, start, location)?)))
+        let decoder = codec::Decoder::for_few_games(self, start, location)?;
+        Ok(Some((start, decoder)))
     }
 
     fn reader(&self, part: usize, skip: u64) -> io::Result<BufReader<PartReader<'_>>> {
@@ -338,6 +377,20 @@ struct PartReader<'file> {
     start: u64,
     next: u64,
     end: u64,
+}
+
+impl PartReader<'_> {
+    /// Reads the next bytes. A stored length can be wrong, so this sets memory aside only for
+    /// bytes that are there.
+    fn read_vec(mut self, length: u64) -> io::Result<Vec<u8>> {
+        if length > self.end - self.next {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let length = usize::try_from(length).map_err(|_| io::ErrorKind::InvalidData)?;
+        let mut bytes = vec![0; length];
+        self.read_exact(&mut bytes)?;
+        Ok(bytes)
+    }
 }
 
 impl Read for PartReader<'_> {
@@ -391,7 +444,8 @@ fn copy_with_checksum(mut source: impl Read, mut target: impl Write) -> io::Resu
     }
 }
 
-struct StagingDirectory(PathBuf, Once);
+/// A folder for unfinished files, with the lock that says its program still runs.
+struct StagingDirectory(PathBuf, Once, Mutex<Option<File>>);
 
 impl StagingDirectory {
     fn beside(target: &Path) -> io::Result<Self> {
@@ -413,15 +467,51 @@ impl StagingDirectory {
             }
             let path = parent.join(temporary);
             match directory.create(&path) {
-                Ok(()) => return Ok(Self(path, Once::new())),
+                Ok(()) => return Ok(Self(path, Once::new(), Mutex::default())),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         }
     }
 
+    /// Tells other programs that this folder is in use until it is removed. Without support for
+    /// locks it stays unmarked, and nobody else removes it.
+    fn claim(&self) {
+        let unlocked = self.0.join("new-lock");
+        // Nobody may see the lock file before it is locked.
+        if let Ok(lock) = File::create_new(&unlocked)
+            && lock.try_lock().is_ok()
+            && fs::rename(unlocked, self.0.join("lock")).is_ok()
+        {
+            *self.2.lock().unwrap_or_else(PoisonError::into_inner) = Some(lock);
+        }
+    }
+
+    /// Removes the folders beside the target whose programs were killed before they finished.
+    fn sweep(target: &Path) {
+        let entries = target.parent().and_then(|parent| fs::read_dir(parent).ok());
+        for entry in entries.into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let numbers = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(".zobrist-")?.split_once('-'));
+            if let Some((process, number)) = numbers
+                && process.parse::<u32>().is_ok()
+                && number.parse::<u64>().is_ok()
+                // Network folders lock only files that are open for writing.
+                && let Ok(lock) = File::options().write(true).open(entry.path().join("lock"))
+                && lock.try_lock().is_ok()
+            {
+                drop(lock);
+                fs::remove_dir_all(entry.path()).ok();
+            }
+        }
+    }
+
     fn remove(&self) {
         self.1.call_once(|| {
+            // Windows removes no folder with an open file in it.
+            drop(self.2.lock().unwrap_or_else(PoisonError::into_inner).take());
             fs::remove_dir_all(&self.0).ok();
         });
     }
@@ -436,6 +526,8 @@ impl Drop for StagingDirectory {
 /// Accepts one game at a time. Finishing the writer publishes the complete database.
 pub struct DatabaseWriter {
     target: PathBuf,
+    /// The collection whose parts come before those of the added games.
+    earlier: Option<Database>,
     parts: [BufWriter<File>; PARTS],
     staging: Arc<StagingDirectory>,
     encoder: Option<codec::Encoder>,
@@ -471,10 +563,27 @@ impl DatabaseWriter {
             ];
             Ok(Self {
                 target: target.to_owned(),
+                earlier: None,
                 parts,
                 staging,
                 encoder: Some(codec::Encoder::default()),
             })
+        })
+    }
+
+    /// Starts a database with the unchanged games of another one. The writer looks up only the
+    /// tag names and values that the added games `need`.
+    fn stage_after(
+        earlier: Database,
+        target: &Path,
+        task: &PendingWrite,
+        need: impl Fn(&str) -> bool,
+    ) -> io::Result<Self> {
+        let encoder = codec::Encoder::after(&earlier, need)?;
+        Ok(Self {
+            earlier: Some(earlier),
+            encoder: Some(encoder),
+            ..Self::stage(target, task)?
         })
     }
 
@@ -496,21 +605,33 @@ impl DatabaseWriter {
     fn prepare_segment(&mut self, task: &PendingWrite) -> io::Result<PathBuf> {
         self.encoder.take().ok_or_else(failed_push)?;
         let path = self.staging.0.join("database");
-        let mut file = BufWriter::new(task.prepare(|_| File::create_new(&path))?);
+        let file = task.prepare(|_| File::create_new(&path))?;
+        let mut file = BufWriter::with_capacity(COPY_BUFFER, file);
         file.write_all(MAGIC)?;
         file.write_all(&VERSION.to_le_bytes())?;
         file.write_all(&0_u64.to_le_bytes())?;
         let mut table = Vec::with_capacity(TABLE_BYTES);
         let mut next = FIRST_PART;
-        for (kind, part) in (1_u32..).zip(&mut self.parts) {
+        for ((kind, number), part) in (1_u32..).zip(0..).zip(&mut self.parts) {
+            let mut length = 0;
+            let mut checksum = Hasher::new();
+            if let Some(earlier) = &self.earlier {
+                task.check()?;
+                // Opening the new file measures these bytes again, which proves the copy.
+                length = io::copy(&mut earlier.part_reader(number, 0)?, &mut file)?;
+                let stored = earlier.parts[number];
+                checksum = Hasher::new_with_initial_len(stored.checksum, stored.length);
+            }
             part.flush()?;
             let source = part.get_mut();
             source.rewind()?;
-            let (length, checksum) = copy_with_checksum(source, &mut file)?;
+            let (added, added_checksum) = copy_with_checksum(source, &mut file)?;
+            checksum.combine(&Hasher::new_with_initial_len(added_checksum, added));
+            length += added;
             table.extend_from_slice(&kind.to_le_bytes());
             table.extend_from_slice(&next.to_le_bytes());
             table.extend_from_slice(&length.to_le_bytes());
-            table.extend_from_slice(&checksum.to_le_bytes());
+            table.extend_from_slice(&checksum.finalize().to_le_bytes());
             next += length;
         }
         file.write_all(&table)?;

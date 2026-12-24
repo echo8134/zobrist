@@ -66,8 +66,8 @@ fn read(path: &Path) -> Result<Vec<Game>, OpenError> {
 }
 
 #[test]
-fn prepared_pages_survive_repetition_sparse_hits_and_replacement() {
-    let directory = Directory::new("prepared-pages").unwrap();
+fn pages_survive_repetition_sparse_hits_and_replacement() {
+    let directory = Directory::new("position-pages").unwrap();
     let path = directory.0.join("games");
     let mut repeated = GameBuilder::new(
         vec![tag("White", "Ada"), tag("Date", "2020.01.01")],
@@ -94,8 +94,8 @@ fn prepared_pages_survive_repetition_sparse_hits_and_replacement() {
     }
     writer.finish().unwrap();
     let original = fs::read(&path).unwrap();
-    let prepared = Database::open_for_position_search(&path).unwrap();
-    let sources = std::slice::from_ref(&prepared);
+    let database = Database::open(&path).unwrap();
+    let sources = std::slice::from_ref(&database);
     let start_position = Chess::new();
     let first = NonZeroUsize::MIN;
     let filtered = Database::compare_position_filtered(
@@ -147,24 +147,24 @@ fn prepared_pages_survive_repetition_sparse_hits_and_replacement() {
     };
     let mut missing = GameBuilder::new(Vec::new(), Chess::new());
     play(&mut missing, &["a3"]).unwrap();
-    assert_eq!(total(&prepared, missing.position()), 0);
+    assert_eq!(total(&database, missing.position()), 0);
     assert_eq!(
-        prepared.clone().game(NonZeroU64::MIN).unwrap().unwrap(),
+        database.clone().game(NonZeroU64::MIN).unwrap().unwrap(),
         repeated
     );
     assert_eq!(fs::read(&path).unwrap(), original);
     append_database_game(&path, &repeated).unwrap();
-    let reopened = Database::open_for_position_search(&path).unwrap();
+    let reopened = Database::open(&path).unwrap();
     assert_eq!(total(&reopened, target.position()), 103);
-    assert_eq!(total(&prepared, target.position()), 102);
+    assert_eq!(total(&database, target.position()), 102);
     assert_eq!(directory.0.read_dir().unwrap().count(), 1);
 }
 
 #[test]
-fn a_large_collection_counts_every_game_across_its_separately_prepared_runs() {
-    // One thread prepares at most 8192 games of this collection at a time.
+fn a_large_collection_counts_every_game_across_its_separately_replayed_runs() {
+    // One thread replays at most 8192 games of this collection at a time.
     const GAMES: u64 = 2 * 8192 + 300;
-    let directory = Directory::new("prepared-runs").unwrap();
+    let directory = Directory::new("replayed-runs").unwrap();
     let path = directory.0.join("games");
     let game = |moves: &[&str], result| {
         let mut builder = GameBuilder::new(Vec::new(), Chess::new());
@@ -190,8 +190,14 @@ fn a_large_collection_counts_every_game_across_its_separately_prepared_runs() {
         play(&mut builder, moves).unwrap();
         builder.position().clone()
     };
-    for open in [Database::open, Database::open_for_position_search] {
-        let mut database = open(&path).unwrap();
+    let index = directory.0.join("games.positions");
+    let task = PendingWrite::default();
+    let scanned = Database::open(&path).unwrap();
+    scanned.write_position_index(&index, &task).unwrap();
+    task.finish();
+    let mut indexed = Database::open(&path).unwrap();
+    assert!(indexed.use_position_index(&index).unwrap());
+    for mut database in [scanned, indexed] {
         let mut numbers = |moves: &[&str], page: usize| {
             let found = database
                 .search_position(&position(moves), None, NonZeroUsize::new(page).unwrap())
@@ -234,8 +240,8 @@ fn a_large_collection_counts_every_game_across_its_separately_prepared_runs() {
 }
 
 #[test]
-fn prepared_dictionary_refuses_oversized_values_without_changing_normal_opens() {
-    let directory = Directory::new("prepared-dictionary").unwrap();
+fn a_tag_of_more_than_a_megabyte_reads_back_with_and_without_an_index() {
+    let directory = Directory::new("long-tag").unwrap();
     let path = directory.0.join("games");
     let game = GameBuilder::new(
         vec![tag("Site", &"x".repeat(1024 * 1024 + 1))],
@@ -243,10 +249,44 @@ fn prepared_dictionary_refuses_oversized_values_without_changing_normal_opens() 
     )
     .finish(Outcome::Unknown);
     store(&path, std::slice::from_ref(&game)).unwrap();
-    assert!(
-        matches!(Database::open_for_position_search(&path), Err(OpenError::Read(error)) if error.kind() == io::ErrorKind::Unsupported)
-    );
-    assert_eq!(read(&path).unwrap(), [game]);
+    assert_eq!(read(&path).unwrap(), std::slice::from_ref(&game));
+    let index = directory.0.join("games.positions");
+    let task = PendingWrite::default();
+    let mut database = Database::open(&path).unwrap();
+    database.write_position_index(&index, &task).unwrap();
+    task.finish();
+    assert!(database.use_position_index(&index).unwrap());
+    assert_eq!(database.game(NonZeroU64::MIN).unwrap(), Some(game));
+}
+
+#[test]
+fn a_write_removes_what_a_killed_program_left_behind() {
+    let directory = Directory::new("left-behind").unwrap();
+    let unfinished = |name: &str| {
+        let path = directory.0.join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("lock"), "").unwrap();
+        fs::write(path.join("database"), "half a database").unwrap();
+        path
+    };
+    let killed = unfinished(".zobrist-1-0");
+    let running = unfinished(".zobrist-1-1");
+    let personal = unfinished(".zobrist-games-1");
+    let lock = fs::File::open(running.join("lock")).unwrap();
+    lock.lock().unwrap();
+
+    let slow = DatabaseWriter::create(&directory.0.join("slow.zobrist")).unwrap();
+    store(&directory.0.join("first.zobrist"), &[]).unwrap();
+    assert!(!killed.exists());
+    assert!(running.join("database").exists());
+    slow.finish().unwrap();
+
+    drop(lock);
+    store(&directory.0.join("second.zobrist"), &[]).unwrap();
+    assert!(!running.exists());
+    assert!(personal.join("database").exists());
+    // The three databases and the personal folder.
+    assert_eq!(directory.0.read_dir().unwrap().count(), 4);
 }
 
 #[test]
@@ -877,10 +917,6 @@ fn indexed_position_pages_match_exhaustive_comparisons_across_sources() {
             Database::open(&second).unwrap(),
         ]
     };
-    let prepared = [
-        Database::open_for_position_search(&first).unwrap(),
-        Database::open_for_position_search(&second).unwrap(),
-    ];
     let sources = open();
     let page = NonZeroUsize::MIN;
     std::thread::scope(|scope| {
@@ -894,17 +930,15 @@ fn indexed_position_pages_match_exhaustive_comparisons_across_sources() {
     for target in &targets {
         // A newly opened source collects candidates while exhaustively replaying every game.
         let exhaustive = Database::compare_position(&open(), target, None, None, page).unwrap();
-        for handles in [&sources, &prepared] {
-            let indexed = Database::compare_position(handles, target, None, None, page).unwrap();
-            assert_eq!(indexed.moves, exhaustive.moves);
-            assert_eq!(indexed.total, exhaustive.total);
-            assert_eq!(indexed.rows.len(), exhaustive.rows.len());
-            for (found, expected) in indexed.rows.iter().zip(&exhaustive.rows) {
-                assert_eq!(found.row, expected.row);
-                assert_eq!(found.origins, expected.origins);
-                assert_eq!(found.ply, expected.ply);
-                assert_eq!(found.san, expected.san);
-            }
+        let indexed = Database::compare_position(&sources, target, None, None, page).unwrap();
+        assert_eq!(indexed.moves, exhaustive.moves);
+        assert_eq!(indexed.total, exhaustive.total);
+        assert_eq!(indexed.rows.len(), exhaustive.rows.len());
+        for (found, expected) in indexed.rows.iter().zip(&exhaustive.rows) {
+            assert_eq!(found.row, expected.row);
+            assert_eq!(found.origins, expected.origins);
+            assert_eq!(found.ply, expected.ply);
+            assert_eq!(found.san, expected.san);
         }
     }
     let late = Database::compare_position(
@@ -1374,6 +1408,30 @@ fn every_single_byte_change_and_every_truncation_is_refused_at_open() {
 }
 
 #[test]
+fn a_changed_byte_far_inside_a_large_part_refuses_the_database() {
+    let directory = Directory::new("large-part").unwrap();
+    let path = directory.0.join("games");
+    let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+    builder.comment("0123456789".repeat(2_000_000));
+    let games = [builder.finish(Outcome::Unknown)];
+    store(&path, &games).unwrap();
+    assert_eq!(read(&path).unwrap(), games);
+
+    let bytes = fs::read(&path).unwrap();
+    let mut file = fs::File::options().write(true).open(&path).unwrap();
+    let mut write = |offset: usize, byte| {
+        file.seek(io::SeekFrom::Start(offset as u64)).unwrap();
+        file.write_all(&[byte]).unwrap();
+    };
+    for offset in [1_000, 10_000_000, 19_999_000] {
+        write(offset, bytes[offset] ^ 1);
+        assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
+        write(offset, bytes[offset]);
+        assert!(Database::open(&path).is_ok());
+    }
+}
+
+#[test]
 fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     let directory = Directory::new("illegal").unwrap();
     let path = directory.0.join("games.zobrist");
@@ -1395,18 +1453,13 @@ fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 
-    let mut prepared = Database::open_for_position_search(&path).unwrap();
+    let mut database = Database::open(&path).unwrap();
     for _ in 0..2 {
         assert!(matches!(
-            prepared.search_position(&Chess::new(), None, NonZeroUsize::MIN),
+            database.search_position(&Chess::new(), None, NonZeroUsize::MIN),
             Err(OpenError::Damaged)
         ));
     }
-    let mut database = Database::open(&path).unwrap();
-    assert!(matches!(
-        database.search_position(&Chess::new(), None, NonZeroUsize::MIN),
-        Err(OpenError::Damaged)
-    ));
     assert!(matches!(
         database.game(NonZeroU64::new(2).unwrap()),
         Err(OpenError::Damaged)

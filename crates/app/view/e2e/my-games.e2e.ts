@@ -19,6 +19,7 @@ import {
   signInAs,
 } from "./game-export";
 import { allCollections, documentTab } from "./library";
+import { removeFolder } from "./remove-folder";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const screenshots = join(root, "target/e2e");
@@ -183,7 +184,7 @@ describe("My games", () => {
         await expect(fileRow(app, club)).not.toExist();
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 
@@ -301,7 +302,7 @@ describe("My games", () => {
         expect(saved("databases.json")).toEqual([openings, online].sort());
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(120_000);
 
@@ -342,7 +343,7 @@ describe("My games", () => {
           await expect(row(app, 2).$("small")).toHaveText(online);
         });
       } finally {
-        rmSync(work, { recursive: true, force: true });
+        removeFolder(work);
       }
     });
 
@@ -483,7 +484,7 @@ describe("My games", () => {
         expect(readFileSync(online)).toEqual(fixture);
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(180_000);
 
@@ -557,7 +558,7 @@ describe("My games", () => {
         expect(await exportPaths()).toEqual([]);
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(120_000);
 
@@ -604,7 +605,7 @@ describe("My games", () => {
           expect(readFileSync(file)).toEqual(published);
         });
       } finally {
-        rmSync(work, { recursive: true, force: true });
+        removeFolder(work);
       }
     });
   }
@@ -832,7 +833,7 @@ describe("My games", () => {
       });
     } finally {
       await signInAs("RookExample");
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(300_000);
 });

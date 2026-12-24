@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
 import {
+  clickAt,
   drawnBoard,
   fromMiddleOfBoard,
   startPositionWithWhiteAtBottom,
@@ -103,9 +104,10 @@ const offsetFromMiddleOfBoard = (square: string, bottomSide: BottomSide) =>
   fromMiddleOfBoard(square, browser, bottomSide);
 
 async function clickSquare(square: string, bottomSide: BottomSide = "white") {
-  await browser
-    .$("main cg-board")
-    .click(await offsetFromMiddleOfBoard(square, bottomSide));
+  await clickAt(
+    browser.$("main cg-board"),
+    await offsetFromMiddleOfBoard(square, bottomSide),
+  );
 }
 
 async function dragPiece(

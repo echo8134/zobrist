@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
+import { reload } from "./board";
 import { visitPage } from "./desktop-session";
 import { openFile } from "./file-picker";
 import {
@@ -13,6 +14,7 @@ import {
   showFiles,
 } from "./library";
 import { nativeClick } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 let app: WebdriverIO.Browser;
@@ -70,7 +72,7 @@ describe("local databases", () => {
           "aria-selected",
           "false",
         );
-        await app.refresh();
+        await reload(app);
         await showFiles(app);
         const overview = main().$('section[aria-label="Collections"]');
         await expect(overview.$("h2")).toHaveText(/^General\s*1$/);
@@ -121,14 +123,14 @@ describe("local databases", () => {
           .click();
         await expect(entry()).not.toExist();
         await expect(documentTab(app, database)).not.toExist();
-        await app.refresh();
+        await reload(app);
         await showFiles(app);
         await expect(main().$("h2=Open a file to get started")).toBeDisplayed();
         await expect(entry()).not.toExist();
       });
       expect(databaseCommand("info", database)).toBe("games: 2\n");
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      removeFolder(directory);
     }
   });
 });

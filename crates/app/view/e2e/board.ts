@@ -60,21 +60,38 @@ export async function fromMiddleOfBoard(
   };
 }
 
+/** The driver answers a refresh while the old page still takes clicks, so wait for the new page. */
+export async function reload(app: WebdriverIO.Browser = browser) {
+  await app.execute(
+    'document.documentElement.setAttribute("data-reloading", "")',
+  );
+  await app.refresh();
+  await app.$("html:not([data-reloading]) nav").waitForDisplayed();
+}
+
+/** `click()` with an offset takes 100 ms to move the pointer. */
+export async function clickAt(
+  element: ReturnType<typeof browser.$>,
+  offset: { x: number; y: number },
+  app: WebdriverIO.Browser = browser,
+) {
+  await app
+    .action("pointer")
+    .move({ origin: element, ...offset, duration: 0 })
+    .down()
+    .up()
+    .perform();
+}
+
 export async function clickSquare(
   square: string,
   app: WebdriverIO.Browser = browser,
 ) {
-  // `click()` with an offset takes 100 ms to move the pointer.
-  await app
-    .action("pointer")
-    .move({
-      origin: app.$("main[data-game] cg-board"),
-      ...(await fromMiddleOfBoard(square, app)),
-      duration: 0,
-    })
-    .down()
-    .up()
-    .perform();
+  await clickAt(
+    app.$("main[data-game] cg-board"),
+    await fromMiddleOfBoard(square, app),
+    app,
+  );
 }
 
 export async function play(

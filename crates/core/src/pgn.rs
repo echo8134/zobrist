@@ -711,6 +711,15 @@ impl Trail {
         self.kept.extend_from_slice(bytes);
     }
 
+    /// Whether the last line ends with an annotation symbol like `$1`. A tag line has none.
+    fn ends_with_symbol(&self) -> bool {
+        let line = self.kept.rsplit(|byte| *byte == b'\n').next();
+        line.is_some_and(|line| {
+            !line.starts_with(b"[")
+                && line.iter().rfind(|byte| !byte.is_ascii_digit()) == Some(&b'$')
+        })
+    }
+
     fn leads_up_to(&self, handed: u64) -> usize {
         self.leads.partition_point(|(from, _)| *from <= handed)
     }
@@ -763,6 +772,9 @@ const MARKED_TAG_LINE: &str = "\u{feff}[";
 /// start of a game, before it skips whitespace, so a mark after an empty line would hide the
 /// tag line behind it. A file joined without a final line break puts the mark at the end of the
 /// last line of move text, and the line break makes the tag line behind it start a line.
+///
+/// Also ends the source with a line break behind an annotation symbol like `$1`, because
+/// pgn-reader drops a symbol that no other byte follows.
 struct WithoutByteOrderMarks<'trail, R> {
     source: R,
     trail: &'trail RefCell<Trail>,
@@ -814,7 +826,13 @@ impl<R: Read> Read for WithoutByteOrderMarks<'_, R> {
                 continue;
             }
             if window.is_empty() {
-                return Ok(0);
+                let mut trail = self.trail.borrow_mut();
+                if !trail.ends_with_symbol() {
+                    return Ok(0);
+                }
+                out[0] = b'\n';
+                trail.hand(b"\n");
+                return Ok(1);
             }
             if window.starts_with(mark) {
                 self.start += 3;

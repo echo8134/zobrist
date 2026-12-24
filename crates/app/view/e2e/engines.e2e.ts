@@ -16,6 +16,7 @@ import { visitPage } from "./desktop-session";
 import { answerNextPicker, pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
 
@@ -174,7 +175,7 @@ done
         await field("Cancel").click();
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(60_000);
 
@@ -227,7 +228,7 @@ done
         await expect(session.$("dialog:modal")).toBeDisplayed();
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 
@@ -306,7 +307,7 @@ done
         expect(existsSync(copy)).toBe(true);
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 
@@ -354,7 +355,7 @@ done
         await expect(more.$("aria/Retry PlentyChess")).toBeDisplayed();
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 
@@ -438,7 +439,7 @@ done
         }
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(60_000);
 
@@ -534,7 +535,7 @@ done
         }
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(120_000);
 
@@ -706,7 +707,7 @@ done
         [first, second].map((path) => existsSync(`${path}.launched`)),
       ).toEqual([false, false]);
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(60_000);
 });
