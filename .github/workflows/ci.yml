@@ -48,12 +48,31 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: crates/app/view/package.json
+      - id: image
+        run: echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      # The package mirror is sometimes too slow for the time limit below. A new runner image brings
+      # other packages along, so it gets a new cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: packages
+        with:
+          path: ~/apt
+          key: apt-${{ steps.image.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Install the libraries that Tauri links on Linux
         timeout-minutes: 6
         run: |
-          apt_options=(-o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1)
-          sudo apt-get "${apt_options[@]}" update
+          apt_options=(
+            -o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1
+            -o "Dir::State::Lists=$HOME/apt/lists" -o "Dir::Cache::Archives=$HOME/apt/archives"
+            -o APT::Keep-Downloaded-Packages=true
+          )
+          mkdir -p ~/apt/lists/partial ~/apt/archives/partial
+          if [ "$CACHED" != true ]; then sudo apt-get "${apt_options[@]}" update; fi
           sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends libwebkit2gtk-4.1-dev libdbus-1-dev
+          # The cache step runs without root and cannot read these.
+          sudo rm -rf ~/apt/{lists,archives}/{lock,partial}
+          sudo chown -R "$USER" ~/apt
+        env:
+          CACHED: ${{ steps.packages.outputs.cache-hit }}
       - run: scripts/check.sh ${{ matrix.args }}
 
   # The rules of main require this job by its name. Without always() it would be skipped after a
