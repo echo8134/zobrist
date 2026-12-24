@@ -78,10 +78,20 @@ const gameActions = [
 ] as const;
 export type GameAction = (typeof gameActions)[number][0];
 
+/** A column after the number, which every list shows because its cell opens the game. */
+export type GameColumn = Exclude<keyof GameRow, "number">;
+export const basicColumns: readonly GameColumn[] = [
+  "white",
+  "black",
+  "result",
+  "date",
+  "event",
+];
+
 type Props = {
   rows: GameRow[];
   renderEvent?: (row: GameRow) => ReactNode;
-  extraColumns?: readonly ("eco" | "whiteElo" | "blackElo")[];
+  columns?: readonly GameColumn[];
   inactive?: boolean;
   selectBeforeOpen?: boolean;
   open: (number: number, background?: boolean) => void;
@@ -223,7 +233,7 @@ export function GameRows({
   rows,
   open,
   renderEvent,
-  extraColumns,
+  columns = basicColumns,
   inactive,
   browse,
   selectBeforeOpen,
@@ -317,13 +327,12 @@ export function GameRows({
               {row.number}
             </button>
           </td>
-          <td>{row.white}</td>
-          <td>{row.black}</td>
-          <td>{row.result}</td>
-          <td>{row.date}</td>
-          <td>{renderEvent ? renderEvent(row) : row.event}</td>
-          {extraColumns?.map((column) => (
-            <td key={column}>{row[column] ?? "–"}</td>
+          {columns.map((column) => (
+            <td key={column}>
+              {column === "event" && renderEvent
+                ? renderEvent(row)
+                : (row[column] ?? "–")}
+            </td>
           ))}
         </GameLine>
       ))}

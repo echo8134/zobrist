@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { GameRows, selectGames } from "../../controls/GameRows";
+import { basicColumns, GameRows, selectGames } from "../../controls/GameRows";
 import type { GameRow } from "../../generated/GameRow";
 import { ask } from "../../ipc";
 import { DatabaseGames, firstPage } from "./DatabaseGames";
@@ -168,6 +168,20 @@ test("copying rows still gives the columns of the table", async () => {
     "5\tW5\tB\t*\t?\tCup\n2\tW2\tB\t*\t?\tCup",
   );
   expect(ask).not.toHaveBeenCalled();
+});
+
+test("shows and copies the chosen columns in the order of the table", async () => {
+  selectTwoAndFive();
+  shown.states[shown.states.indexOf(basicColumns)] = ["eco", "white"];
+  const table = render();
+  expect(
+    [...table.matchAll(/<th [^>]*>(?:<button[^>]*>)?([^<]*)/g)].map(
+      ([, title]) => title,
+    ),
+  ).toEqual(["#", "White", "ECO"]);
+  expect(table).toContain("</button></td><td>W5</td><td>–</td></tr>");
+  await browse().copy(2);
+  expect(writeText).toHaveBeenCalledWith("5\tW5\t–\n2\tW2\t–");
 });
 
 test.each([

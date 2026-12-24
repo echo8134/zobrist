@@ -15,8 +15,8 @@ use zobrist_core::pgn::{self, Entry};
 use zobrist_engine::GameAnalyser;
 use zobrist_store::{
     Database, DatabaseWriter, GameColumn, GameQuery, ImportError, Novelty, OpenError, PendingWrite,
-    PgnGameRow, PgnReport, add_pgn_games, build_reference, import_pgn, position_index_path,
-    problem_line, read_pgn_entries, replace_pgn_game,
+    PgnGameRow, PgnReport, add_pgn_games, build_reference, import_pgn, problem_line,
+    read_pgn_entries, replace_pgn_game, upgrade_database,
 };
 
 /// A personal chess database.
@@ -142,12 +142,12 @@ enum DatabaseCommand {
         #[arg(required = true)]
         sources: Vec<PathBuf>,
     },
-    /// Write a position index, which lets the server find any position without reading every game.
+    /// Write a database of an earlier Zobrist version again in the current file format.
     ///
-    /// The index goes beside the database, as in `games.zobrist.positions`. It holds no games of
-    /// its own, so it can be deleted and written again at any time.
-    Index {
-        /// The database file to index.
+    /// The new file takes the place of the old one once every game has been read back from it. A
+    /// database that already has the current format stays as it is.
+    Upgrade {
+        /// The database file to upgrade.
         database: PathBuf,
     },
     /// Evaluate every position of the games with a local engine and write them to a new database.
@@ -211,6 +211,7 @@ enum Failure {
     Create(PathBuf, io::Error),
     Add(PathBuf, io::Error),
     Replace(PathBuf, io::Error),
+    Upgrade(io::Error),
     Reference(PathBuf, OpenError),
     Source(String),
     Diagnostic(io::Error),
@@ -283,7 +284,6 @@ fn main() -> ExitCode {
                     });
                 exit_code(&database, result)
             }
-            DatabaseCommand::Index { database } => exit_code(&database, index(&database)),
             DatabaseCommand::Analyse {
                 database,
                 destination,
@@ -294,6 +294,7 @@ fn main() -> ExitCode {
                 &database,
                 analyse(&database, &destination, &engine, seconds, games),
             ),
+            DatabaseCommand::Upgrade { database } => exit_code(&database, upgrade(&database)),
             DatabaseCommand::Novelties {
                 database,
                 reference,
@@ -353,6 +354,15 @@ fn exit_code(path: &Path, result: Result<usize, Failure>) -> ExitCode {
                 io::stderr(),
                 "zobrist: cannot replace a game of {}: {error}",
                 target.display()
+            )
+            .ok();
+            ExitCode::from(2)
+        }
+        Err(Failure::Upgrade(error)) => {
+            writeln!(
+                io::stderr(),
+                "zobrist: cannot upgrade {}: {error}",
+                path.display()
             )
             .ok();
             ExitCode::from(2)
@@ -651,22 +661,18 @@ fn cannot_read(error: zobrist_store::OpenError) -> Failure {
 
 fn info(path: &Path) -> Result<usize, Failure> {
     let database = Database::open(path).map_err(cannot_read)?;
+    database.verify().map_err(cannot_read)?;
     writeln!(io::stdout().lock(), "games: {}", database.game_count())?;
     Ok(0)
 }
 
-fn index(path: &Path) -> Result<usize, Failure> {
-    let database = Database::open(path).map_err(cannot_read)?;
-    let target = position_index_path(path);
+fn upgrade(path: &Path) -> Result<usize, Failure> {
     let task = PendingWrite::default();
-    let written = database.write_position_index(&target, &task);
+    let upgraded = upgrade_database(path, &task);
     task.finish();
-    written.map_err(|error| Failure::Create(target, error))?;
-    writeln!(
-        io::stdout().lock(),
-        "games indexed: {}",
-        database.game_count()
-    )?;
+    upgraded.map_err(Failure::Upgrade)?;
+    let database = Database::open(path).map_err(cannot_read)?;
+    writeln!(io::stdout().lock(), "games: {}", database.game_count())?;
     Ok(0)
 }
 
@@ -727,6 +733,8 @@ fn novelties(path: &Path, reference: &Path, numbers: &[NonZeroU64]) -> Result<us
 
 fn export(path: &Path) -> Result<usize, Failure> {
     let mut database = Database::open(path).map_err(cannot_read)?;
+    // A damaged database prints no games rather than some of them.
+    database.verify().map_err(cannot_read)?;
     let mut output = PgnOutput::new(io::stdout().lock());
     for game in database.games().map_err(cannot_read)? {
         let game = game.map_err(cannot_read)?;

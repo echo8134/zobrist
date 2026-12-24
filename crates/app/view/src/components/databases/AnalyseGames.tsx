@@ -203,19 +203,23 @@ export function AnalyseGames({
     return answer.analysis ?? undefined;
   }, []);
 
-  // An analysis that ended before this page opened is old news.
+  // Another open database can start an analysis at any time. One that has ended is old news.
   useEffect(() => {
+    if (running) return;
     let current = true;
-    void read().then(
-      (latest) => {
-        if (current && latest && !latest.end) setAnalysis(latest);
-      },
-      () => {},
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    async function look() {
+      const latest = await read().catch(() => undefined);
+      if (!current) return;
+      if (latest && !latest.end) setAnalysis(latest);
+      else timer = setTimeout(look, 2000);
+    }
+    void look();
     return () => {
       current = false;
+      clearTimeout(timer);
     };
-  }, [read]);
+  }, [running, read]);
 
   useEffect(() => {
     if (!running) return;

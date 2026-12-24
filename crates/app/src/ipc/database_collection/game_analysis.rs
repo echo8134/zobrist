@@ -236,6 +236,10 @@ impl GamesToAnalyse {
         write: &RunningWrite,
         task: &GameAnalysisTask,
     ) -> io::Result<AnalysisEnd> {
+        // The app may have closed while this worker waited for its turn.
+        if task.stop.load(Ordering::Acquire) {
+            return Ok(AnalysisEnd::Stopped);
+        }
         // The engine may work for hours. A name that cannot be used must show before that.
         selection::check_new_collection(&self.destination)?;
         let games = selection::selected(&self.path, &self.numbers)?;
@@ -417,6 +421,16 @@ done
         }
 
         fn analyse(&self, numbers: &[u64], destination: &str) -> io::Result<Value> {
+            self.analyse_after(numbers, destination, || ())
+        }
+
+        /// Does `work` between the request and the start of its worker.
+        fn analyse_after(
+            &self,
+            numbers: &[u64],
+            destination: &str,
+            work: impl FnOnce(),
+        ) -> io::Result<Value> {
             let request = json!({
                 "type":"AnalyseDatabaseGames","path":self.file("Club.zobrist"),"numbers":numbers,
                 "destination":self.file(destination),"thinking_time":20,"reference":null
@@ -430,6 +444,7 @@ done
                     .start_write(&DesktopRequest::Databases(serde_json::from_value(
                         request.clone(),
                     )?))?;
+            work();
             let request: DatabaseRequest = serde_json::from_value(request)?;
             let answer = json!(request.apply(self.directory.path(), write.as_ref())?);
             Ok(answer["analysis"].clone())
@@ -622,6 +637,18 @@ done
         })?;
         assert_eq!(analysis["end"], json!({"type":"Stopped"}));
         assert!(!saved.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_stop_before_the_worker_starts_never_looks_for_an_engine() -> io::Result<()> {
+        // Without a registered engine the analysis would fail instead.
+        let club = Club::new()?;
+        let analysis = club.analyse_after(&[1], "Analysed.zobrist", || {
+            club.games.game_analysis().unwrap().stop();
+        })?;
+        assert_eq!(analysis["end"], json!({"type":"Stopped"}));
+        assert!(!club.file("Analysed.zobrist").exists());
         Ok(())
     }
 
