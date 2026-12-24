@@ -892,6 +892,8 @@ describe("games in a collection", () => {
       await expect(bar.$("aria/Clear filters")).not.toExist();
 
       await nativeClick(app, app.$(table).$("aria/Preview game 1"));
+      // The key must not overtake the click.
+      await expect(bar.$('span[role="status"]')).toHaveText("1 selected");
       await app.keys(["Shift", "ArrowDown"]);
       await expect(bar.$('span[role="status"]')).toHaveText("2 selected");
       await nativeClick(app, actions);
