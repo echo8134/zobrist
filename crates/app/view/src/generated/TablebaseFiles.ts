@@ -15,4 +15,8 @@ maxPieces: number,
 /**
  * Why some or all of the files are of no use.
  */
-warning: string | null, };
+warning: string | null, 
+/**
+ * The size of the tables that `Download` fetches.
+ */
+downloadBytes: number, };

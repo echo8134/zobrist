@@ -28,6 +28,7 @@ import {
 } from "react";
 import type { AnalysisTarget } from "../../component";
 import collection from "../../controls/CollectionPage.module.css";
+import { DownloadProgress } from "../../controls/DownloadProgress";
 import { Menu, type MenuEntries, type MenuPoint } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { CloudEngine } from "../../generated/CloudEngine";
@@ -81,7 +82,6 @@ const {
   services,
   mark,
   monogram,
-  progress,
   engines,
   engine,
   toolbar,
@@ -523,61 +523,6 @@ function ProjectMark({ engine, name }: Pick<EngineOffer, "engine" | "name">) {
   );
 }
 
-function DownloadProgress({ bytes }: { bytes: number }) {
-  const [received, setReceived] = useState(0);
-  const [stopping, setStopping] = useState(false);
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        const answer = await ask({ type: "PollEngineDownload" });
-        if (active) setReceived(answer.received);
-      } catch {
-        // The installation request reports failures.
-      }
-      if (active) timer = setTimeout(poll, 300);
-    }
-    void poll();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, []);
-  const cancel = async () => {
-    setStopping(true);
-    try {
-      const result = await ask({ type: "CancelEngineDownload" });
-      if (!result.abandoned) setStopping(false);
-    } catch {
-      setStopping(false);
-    }
-  };
-  return (
-    <div role="status" className={progress}>
-      <span>
-        {received >= bytes
-          ? "Checking files and UCI…"
-          : stopping
-            ? "Cancelling…"
-            : `Downloading ${Math.floor((received / bytes) * 100)}%`}
-      </span>
-      <progress aria-label="Download" value={received} max={bytes} />
-      {received < bytes && (
-        <button
-          type="button"
-          disabled={stopping}
-          onClick={cancel}
-          aria-label="Cancel download"
-          title="Cancel download"
-        >
-          <X aria-hidden="true" />
-        </button>
-      )}
-    </div>
-  );
-}
-
 function CatalogEntry({
   project,
   state,
@@ -615,7 +560,16 @@ function CatalogEntry({
           {project.platform}. Use Add engine…
         </span>
       ) : download ? (
-        <DownloadProgress bytes={build.bytes} />
+        <DownloadProgress
+          bytes={build.bytes}
+          finishing="Checking files and UCI…"
+          poll={async () =>
+            (await ask({ type: "PollEngineDownload" })).received
+          }
+          cancel={async () =>
+            (await ask({ type: "CancelEngineDownload" })).abandoned
+          }
+        />
       ) : (
         <>
           <div className={buildLabel}>
