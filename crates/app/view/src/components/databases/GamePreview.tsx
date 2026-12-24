@@ -42,7 +42,7 @@ const {
 
 type Preview = {
   game: DatabaseGame;
-  /** The position after each move, by its place in the notation. */
+  /** The position at the start and after each move, by its place in the notation. */
   positions: ReadonlyMap<string, PreviewPosition>;
 };
 const start: number[] = [];
@@ -336,12 +336,14 @@ export function GamePreview({
               </header>
               {answer === undefined && <p role="status">Loading game…</p>}
               {typeof answer === "string" && <p role="alert">{answer}</p>}
-              {preview && Board && (
+              {preview && position && Board && (
                 <>
                   <div className={content}>
                     <div className={diagram} tabIndex={-1}>
                       <Board
-                        fen={position?.fen ?? preview.game.fen}
+                        fen={position.fen}
+                        lastMove={position.lastMove}
+                        framed={position}
                         bottomSide={flipped ? "black" : "white"}
                       />
                     </div>
@@ -399,9 +401,7 @@ export function GamePreview({
                         type="button"
                         className={insert}
                         disabled={!insertable || inserting}
-                        onClick={() =>
-                          position && void insertMoves(preview, position)
-                        }
+                        onClick={() => void insertMoves(preview, position)}
                       >
                         Insert
                       </button>
