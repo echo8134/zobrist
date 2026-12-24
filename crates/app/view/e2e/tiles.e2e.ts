@@ -6,6 +6,7 @@ import {
   chooseBoardTool,
   clickSquare,
   expectBoard,
+  expectMove,
   fromMiddleOfBoard,
   play,
   reload,
@@ -1152,6 +1153,8 @@ describe("the board in its tile", () => {
     await expect(browser.$("dialog:modal")).not.toExist();
     await select("a5", ["a4"]);
     await clickSquare("a4");
+    // The tests after this one step back from this move.
+    await expectMove(browser, "a4");
 
     await expect(browser.$('main [role="alert"]')).not.toExist();
     await expectTiles(withEngine);
