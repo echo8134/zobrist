@@ -896,8 +896,10 @@ pub(super) fn offers(directory: &Path, entries: &[EngineEntry]) -> Vec<EngineOff
 static INSTALL: Mutex<()> = Mutex::new(());
 static RECEIVED: AtomicU32 = AtomicU32::new(0);
 
-pub(super) fn received() -> u32 {
-    RECEIVED.load(Ordering::Relaxed)
+pub(super) fn poll_download() -> super::Response {
+    super::Response::PollEngineDownload {
+        received: RECEIVED.load(Ordering::Relaxed),
+    }
 }
 
 fn asset_url(location: &str) -> io::Result<Url> {
@@ -1400,7 +1402,7 @@ mod tests {
             scope.spawn(|| {
                 start.wait();
                 for _ in 0..50_000 {
-                    std::hint::black_box(received());
+                    std::hint::black_box(poll_download());
                 }
             });
             start.wait();

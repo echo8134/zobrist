@@ -307,13 +307,20 @@ impl SharedGames {
             .find_map(|(_, write)| write.upgrade())
     }
 
-    pub(super) fn tablebase_download_running(&self) -> bool {
-        self.tablebase_download().is_some()
+    pub(super) fn poll_tablebase_download(&self) -> Response {
+        Response::PollTablebaseDownload {
+            received: self
+                .tablebase_download()
+                .map(|_| super::tablebase_download::received()),
+        }
     }
 
-    pub(super) fn cancel_tablebase_download(&self) -> bool {
-        self.tablebase_download()
-            .is_some_and(|write| write.try_abandon())
+    pub(super) fn cancel_tablebase_download(&self) -> Response {
+        Response::CancelTablebaseDownload {
+            abandoned: self
+                .tablebase_download()
+                .is_some_and(|write| write.try_abandon()),
+        }
     }
 
     fn database_import(&self, destination: &Path) -> Option<Arc<PendingWrite>> {

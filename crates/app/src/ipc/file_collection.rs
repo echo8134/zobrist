@@ -341,14 +341,8 @@ impl CollectionRequest {
         match self {
             Self::LocalLibrary { action } => action.answer(window, &data_directory()?),
             Self::TablebaseFiles { action } => action.answer(window, &data_directory()?, write),
-            Self::CancelTablebaseDownload => Ok(Response::CancelTablebaseDownload {
-                abandoned: games().cancel_tablebase_download(),
-            }),
-            Self::PollTablebaseDownload => Ok(Response::PollTablebaseDownload {
-                received: games()
-                    .tablebase_download_running()
-                    .then(super::tablebase_download::received),
-            }),
+            Self::CancelTablebaseDownload => Ok(games().cancel_tablebase_download()),
+            Self::PollTablebaseDownload => Ok(games().poll_tablebase_download()),
             Self::PickEnginePath => Ok(Response::PickEnginePath {
                 path: picker_path(file_dialog().blocking_pick_file())?,
             }),
@@ -357,9 +351,7 @@ impl CollectionRequest {
             Self::CancelEngineDownload => Ok(Response::CancelEngineDownload {
                 abandoned: games().cancel_engine_download(),
             }),
-            Self::PollEngineDownload => Ok(Response::PollEngineDownload {
-                received: super::engine_catalog::received(),
-            }),
+            Self::PollEngineDownload => Ok(super::engine_catalog::poll_download()),
             Self::PickPgnPath { choice, folder } => Ok(Response::PickPgnPath {
                 path: choice.pick(window, folder)?,
             }),
