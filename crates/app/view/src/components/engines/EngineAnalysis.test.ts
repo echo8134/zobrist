@@ -94,7 +94,7 @@ test("a download leaves analysis available on the board and toolbar", () => {
       draw: vi.fn(),
     }),
   );
-  expect(tile).toContain('aria-label="Start engine">');
+  expect(tile).toContain('aria-label="Start engine" title="Start engine">');
   const toolbar = renderToStaticMarkup(
     createElement(EngineTools, { running: false, toggle: vi.fn() }),
   );

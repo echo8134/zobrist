@@ -36,6 +36,13 @@ const toggle = (app: WebdriverIO.Browser) =>
   local(app).$('button[aria-label="Show Lichess line"]');
 const extra = (app: WebdriverIO.Browser) =>
   local(app).$('li[aria-label="Lichess line"]');
+async function copyLine(
+  app: WebdriverIO.Browser,
+  line: ReturnType<WebdriverIO.Browser["$"]>,
+) {
+  await line.click();
+  await app.$('[role="menu"]').$("aria/Copy to notation").click();
+}
 const toolbar = (app: WebdriverIO.Browser, action: "Start" | "Stop") =>
   app.$(`main:not([hidden]) button[aria-label="${action} engine analysis"]`);
 
@@ -195,7 +202,7 @@ describe("stored Lichess analysis", () => {
         await expect(cloud(app).$$("li")).toBeElementsArrayOfSize(lines);
       }
       await expect(cloud(app).$("aria/More lines")).toBeDisabled();
-      await cloud(app).$("li:nth-child(2) button").click();
+      await copyLine(app, cloud(app).$("li:nth-child(2) button"));
       await expect(
         app.$('section[aria-label="Notation"]').$("button=c5"),
       ).toBeDisplayed();
@@ -303,21 +310,24 @@ describe("stored Lichess analysis", () => {
       await expect(local(app).$("output")).toHaveText("2");
       await expect(toggle(app)).toHaveAttribute("aria-pressed", "true");
       await expect(extra(app).$("svg.lucide-cloud")).toBeDisplayed();
-      await expect(extra(app).$("small")).toHaveText(
-        expect.stringContaining("Lichess · depth 48"),
+      await expect(local(app).$("li:first-child")).toHaveAttribute(
+        "aria-label",
+        "Lichess line",
+      );
+      await expect(extra(app).$("small")).toHaveText("48");
+      await expect(extra(app).$("small")).toHaveAttribute(
+        "title",
+        "Lichess · depth 48",
       );
       await expect(extra(app).$("strong")).toHaveText("+0.18");
-      await expect(extra(app)).toHaveText(expect.stringContaining("1. Nf3 d5"));
-      expect(await extra(app).$("span").getProperty("textContent")).toContain(
-        "depth 48 1. Nf3 d5",
-      );
-      await expect(local(app).$("li strong")).toHaveText("+0.34");
-      await expect(local(app).$("li:nth-child(2) strong")).toHaveText("+0.12");
+      await expect(extra(app).$("span")).toHaveText("1. Nf3 d5");
+      await expect(local(app).$("li:nth-child(2) strong")).toHaveText("+0.34");
+      await expect(local(app).$("li:nth-child(3) strong")).toHaveText("+0.12");
       await local(app).$("aria/Fewer lines").click();
       await expect(local(app).$("output")).toHaveText("1");
       await expect(lines()).toBeElementsArrayOfSize(2);
       await expect(extra(app).$("svg.lucide-cloud")).toBeDisplayed();
-      await expect(local(app).$("li strong")).toHaveText("+0.34");
+      await expect(local(app).$("li:nth-child(2) strong")).toHaveText("+0.34");
       expect(await local(app).$("ol").getSize("height")).toBeGreaterThanOrEqual(
         24,
       );
@@ -326,7 +336,7 @@ describe("stored Lichess analysis", () => {
       );
       mkdirSync(screenshots, { recursive: true });
       await app.saveScreenshot(join(screenshots, "lichess-cloud.png"));
-      await extra(app).$("button").click();
+      await copyLine(app, extra(app).$("button"));
       await expect(
         app.$('section[aria-label="Notation"]').$("button=Nf3"),
       ).toBeDisplayed();
@@ -565,7 +575,7 @@ describe("stored ChessDB analysis", () => {
       await expect(chessdb(app).$("output")).toHaveText("1");
       await expect(chessdb(app).$("aria/More lines")).toBeDisabled();
       await expect(chessdb(app).$("aria/Fewer lines")).toBeDisabled();
-      await chessdb(app).$("li button").click();
+      await copyLine(app, chessdb(app).$("li button"));
       await expect(notation(app).$("button=Nc6")).toBeDisplayed();
       await app.$("main:not([hidden])").$("aria/Undo").click();
       await expect(notation(app).$("button=Nc6")).not.toExist();
@@ -600,7 +610,7 @@ describe("stored ChessDB analysis", () => {
       await expect(chessdb(app).$("li strong")).toHaveText("Draw");
       await expect(chessdb(app).$("li span")).toHaveText("42... Kxd7");
       await expect(chessdb(app).$('[role="alert"]')).not.toExist();
-      await chessdb(app).$("li button").click();
+      await copyLine(app, chessdb(app).$("li button"));
       await expect(notation(app).$("button=Kxd7")).toBeDisplayed();
       expect(requests).toHaveLength(1);
     });
