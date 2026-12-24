@@ -871,10 +871,11 @@ impl Database {
     /// Reads the complete game with this original number, or `None` past the last game.
     /// The first lookup verifies preceding games. Later lookups reuse their checkpoints.
     pub fn game(&mut self, number: NonZeroU64) -> Result<Option<Game>, OpenError> {
-        let target = (number.get() - 1).min(self.game_count());
-        if target < self.game_count()
-            && let Some((start, mut decoder)) = self.decoder_before(target)?
-        {
+        let target = number.get() - 1;
+        if target >= self.game_count() {
+            return Ok(None);
+        }
+        if let Some((start, mut decoder)) = self.decoder_before(target)? {
             for _ in start..target {
                 decoder.skip_stored_game()?;
             }
@@ -1129,7 +1130,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
+    use std::num::{NonZeroU64, NonZeroUsize};
     use std::path::Path;
     use std::sync::Barrier;
     use std::sync::atomic::Ordering;
@@ -1274,5 +1275,16 @@ mod tests {
         let before = database.indexes.bytes_read.load(Ordering::Relaxed);
         assert_eq!(first_page(&database).total, 2);
         assert!(database.indexes.bytes_read.load(Ordering::Relaxed) > before);
+    }
+
+    #[test]
+    fn a_number_after_the_last_game_is_answered_without_reading_the_others() {
+        let mut database = fixture();
+        let before = database.indexes.bytes_read.load(Ordering::Relaxed);
+        for number in [3, u64::MAX] {
+            let number = NonZeroU64::new(number).unwrap();
+            assert!(database.game(number).unwrap().is_none());
+        }
+        assert_eq!(database.indexes.bytes_read.load(Ordering::Relaxed), before);
     }
 }
