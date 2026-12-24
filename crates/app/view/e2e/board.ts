@@ -60,6 +60,15 @@ export async function fromMiddleOfBoard(
   };
 }
 
+/** The driver answers a refresh while the old page still takes clicks, so wait for the new page. */
+export async function reload(app: WebdriverIO.Browser = browser) {
+  await app.execute(
+    'document.documentElement.setAttribute("data-reloading", "")',
+  );
+  await app.refresh();
+  await app.$("html:not([data-reloading]) nav").waitForDisplayed();
+}
+
 export async function clickSquare(
   square: string,
   app: WebdriverIO.Browser = browser,

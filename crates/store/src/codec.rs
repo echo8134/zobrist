@@ -265,7 +265,11 @@ impl Dictionary {
 
     fn value<'a>(&'a self, database: &'a Database, index: usize) -> io::Result<Cow<'a, str>> {
         match &self.values {
-            Values::Loaded(values) => Ok(Cow::Borrowed(&values[index])),
+            // An index file can claim more values than the collection has.
+            Values::Loaded(values) => {
+                let value = values.get(index).ok_or_else(damaged)?;
+                Ok(Cow::Borrowed(value))
+            }
             Values::Indexed { listed, added } => {
                 if let Some(later) = index.checked_sub(*listed) {
                     return Ok(Cow::Borrowed(&added[later]));
@@ -837,13 +841,9 @@ pub(super) fn find_position(
     } else {
         Chess::new()
     };
-    let bytes = moves
-        .checked_mul(2)
-        .and_then(|bytes| usize::try_from(bytes).ok())
-        .ok_or_else(damaged)?;
-    let mut line = vec![0; bytes];
+    let bytes = moves.checked_mul(2).ok_or_else(damaged)?;
     let first = location.move_index.checked_mul(2).ok_or_else(damaged)?;
-    database.part_reader(1, first)?.read_exact(&mut line)?;
+    let line = database.part_reader(1, first)?.read_vec(bytes)?;
     let mut line = line.as_slice();
     let required = crate::positions::home_pawns(target);
     for ply in 0.. {
@@ -972,5 +972,15 @@ mod tests {
         assert_eq!(second.tags.len(), 7);
         assert_eq!(second.tags[4].name, "White");
         assert_eq!(second.tags[4].value, "Gamma");
+    }
+
+    #[test]
+    fn a_value_that_the_collection_lacks_is_damage() {
+        let database = Database::open(Path::new("tests/fixtures/clean.zobrist")).unwrap();
+        let dictionary = super::Dictionary::loaded(&database).unwrap();
+        let last = dictionary.values() - 1;
+        assert!(dictionary.value(&database, last).is_ok());
+        let missing = dictionary.value(&database, last + 1).unwrap_err();
+        assert_eq!(missing.kind(), std::io::ErrorKind::InvalidData);
     }
 }

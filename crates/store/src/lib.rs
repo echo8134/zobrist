@@ -92,7 +92,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 
 use crc32fast::Hasher;
 use zobrist_core::game::Game;
@@ -379,6 +379,20 @@ struct PartReader<'file> {
     end: u64,
 }
 
+impl PartReader<'_> {
+    /// Reads the next bytes. A stored length can be wrong, so this sets memory aside only for
+    /// bytes that are there.
+    fn read_vec(mut self, length: u64) -> io::Result<Vec<u8>> {
+        if length > self.end - self.next {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let length = usize::try_from(length).map_err(|_| io::ErrorKind::InvalidData)?;
+        let mut bytes = vec![0; length];
+        self.read_exact(&mut bytes)?;
+        Ok(bytes)
+    }
+}
+
 impl Read for PartReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let remaining = usize::try_from(self.end - self.next).unwrap_or(usize::MAX);
@@ -430,7 +444,8 @@ fn copy_with_checksum(mut source: impl Read, mut target: impl Write) -> io::Resu
     }
 }
 
-struct StagingDirectory(PathBuf, Once);
+/// A folder for unfinished files, with the lock that says its program still runs.
+struct StagingDirectory(PathBuf, Once, Mutex<Option<File>>);
 
 impl StagingDirectory {
     fn beside(target: &Path) -> io::Result<Self> {
@@ -452,15 +467,51 @@ impl StagingDirectory {
             }
             let path = parent.join(temporary);
             match directory.create(&path) {
-                Ok(()) => return Ok(Self(path, Once::new())),
+                Ok(()) => return Ok(Self(path, Once::new(), Mutex::default())),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         }
     }
 
+    /// Tells other programs that this folder is in use until it is removed. Without support for
+    /// locks it stays unmarked, and nobody else removes it.
+    fn claim(&self) {
+        let unlocked = self.0.join("new-lock");
+        // Nobody may see the lock file before it is locked.
+        if let Ok(lock) = File::create_new(&unlocked)
+            && lock.try_lock().is_ok()
+            && fs::rename(unlocked, self.0.join("lock")).is_ok()
+        {
+            *self.2.lock().unwrap_or_else(PoisonError::into_inner) = Some(lock);
+        }
+    }
+
+    /// Removes the folders beside the target whose programs were killed before they finished.
+    fn sweep(target: &Path) {
+        let entries = target.parent().and_then(|parent| fs::read_dir(parent).ok());
+        for entry in entries.into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let numbers = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(".zobrist-")?.split_once('-'));
+            if let Some((process, number)) = numbers
+                && process.parse::<u32>().is_ok()
+                && number.parse::<u64>().is_ok()
+                // Network folders lock only files that are open for writing.
+                && let Ok(lock) = File::options().write(true).open(entry.path().join("lock"))
+                && lock.try_lock().is_ok()
+            {
+                drop(lock);
+                fs::remove_dir_all(entry.path()).ok();
+            }
+        }
+    }
+
     fn remove(&self) {
         self.1.call_once(|| {
+            // Windows removes no folder with an open file in it.
+            drop(self.2.lock().unwrap_or_else(PoisonError::into_inner).take());
             fs::remove_dir_all(&self.0).ok();
         });
     }

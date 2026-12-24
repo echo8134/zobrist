@@ -260,6 +260,36 @@ fn a_tag_of_more_than_a_megabyte_reads_back_with_and_without_an_index() {
 }
 
 #[test]
+fn a_write_removes_what_a_killed_program_left_behind() {
+    let directory = Directory::new("left-behind").unwrap();
+    let unfinished = |name: &str| {
+        let path = directory.0.join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("lock"), "").unwrap();
+        fs::write(path.join("database"), "half a database").unwrap();
+        path
+    };
+    let killed = unfinished(".zobrist-1-0");
+    let running = unfinished(".zobrist-1-1");
+    let personal = unfinished(".zobrist-games-1");
+    let lock = fs::File::open(running.join("lock")).unwrap();
+    lock.lock().unwrap();
+
+    let slow = DatabaseWriter::create(&directory.0.join("slow.zobrist")).unwrap();
+    store(&directory.0.join("first.zobrist"), &[]).unwrap();
+    assert!(!killed.exists());
+    assert!(running.join("database").exists());
+    slow.finish().unwrap();
+
+    drop(lock);
+    store(&directory.0.join("second.zobrist"), &[]).unwrap();
+    assert!(!running.exists());
+    assert!(personal.join("database").exists());
+    // The three databases and the personal folder.
+    assert_eq!(directory.0.read_dir().unwrap().count(), 4);
+}
+
+#[test]
 fn append_database_game_keeps_both_versions_and_indexes_the_new_line() {
     let directory = Directory::new("append").unwrap();
     let path = directory.0.join("games.zobrist");

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use zobrist_store::{Database, OpenError, PositionComparison};
 
-use super::database_error;
+use super::{database_error, index_files};
 
 // Compare usually needs a small number of active sources. Never keep a handle per
 // registered collection, and never hold the whole cache locked during file I/O.
@@ -121,13 +121,14 @@ fn verified_source(path: &Path, rank: usize) -> io::Result<(Database, Revision)>
         return Ok((verified.database.clone(), revision));
     }
     *file = None;
-    let database = Database::from_file(reader).map_err(database_error)?;
+    let mut database = Database::from_file(reader).map_err(database_error)?;
     let (current, _) = Revision::read(path)?;
     if current != revision {
         return Err(io::Error::other(
             "The collection changed while it was being opened. Please retry.",
         ));
     }
+    index_files::attach(path, &mut database);
     *file = Some(Verified {
         revision,
         opened: Instant::now(),
@@ -142,13 +143,29 @@ pub(in crate::ipc) fn with_position_source(
 ) -> io::Result<PositionComparison> {
     super::file_name(path)?;
     let (database, revision) = verified_source(path, 0)?;
-    let matches = scan(database).map_err(database_error)?;
+    let matches = scan(database.clone()).map_err(database_error)?;
+    index_files::request(path, &database);
     if Revision::read(path).is_ok_and(|(current, _)| current == revision) {
         Ok(matches)
     } else {
         Err(io::Error::other(
             "The collection changed during the search. Please retry.",
         ))
+    }
+}
+
+/// Lets the next searches of an open collection use the index that was just written.
+pub(super) fn attach_index(path: &Path) {
+    let slot = OPEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(key, _)| key == path)
+        .map(|(_, slot)| Arc::clone(slot));
+    if let Some(slot) = slot
+        && let Some(verified) = &mut *slot.file.lock().unwrap_or_else(PoisonError::into_inner)
+    {
+        index_files::attach(path, &mut verified.database);
     }
 }
 
@@ -161,7 +178,9 @@ pub(super) fn forget(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{env, fs, process};
+    use shakmaty::{Chess, Outcome};
+    use std::{env, fs, process, thread};
+    use zobrist_core::game::GameBuilder;
     use zobrist_store::DatabaseWriter;
 
     #[cfg(windows)]
@@ -240,6 +259,64 @@ mod tests {
             result.unwrap_err().to_string(),
             "The collection changed during the search. Please retry."
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_large_collection_gets_an_index_that_later_searches_and_sessions_use() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let write = |name: &str, games: usize| -> io::Result<PathBuf> {
+            let path = root.path().join(name);
+            let mut writer = DatabaseWriter::create(&path)?;
+            let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+            for _ in 0..games {
+                writer.push(&game)?;
+            }
+            writer.finish()?;
+            Ok(path)
+        };
+        let search = |path: &Path| {
+            with_position_source(path, |database| {
+                let page = std::num::NonZeroUsize::MIN;
+                Database::compare_position(&[database], &Chess::new(), None, None, page)
+            })
+            .map(|found| found.total)
+        };
+        let indexed = |path: &Path| {
+            let slot = slot(path);
+            let file = slot.file.lock().unwrap_or_else(PoisonError::into_inner);
+            file.as_ref()
+                .is_some_and(|verified| verified.database.has_position_index())
+        };
+        let small = write("small.zobrist", 49_999)?;
+        assert_eq!(search(&small)?, 49_999);
+        let large = write("large.zobrist", 50_000)?;
+        assert_eq!(search(&large)?, 50_000);
+        let started = Instant::now();
+        // A search starts no index while another one is being written.
+        while !indexed(&large) && started.elapsed() < Duration::from_mins(1) {
+            thread::sleep(Duration::from_millis(10));
+            assert_eq!(search(&large)?, 50_000);
+        }
+        assert!(indexed(&large));
+        assert_eq!(search(&large)?, 50_000);
+
+        // The next session finds the file.
+        forget(&large);
+        assert_eq!(search(&large)?, 50_000);
+        assert!(indexed(&large));
+
+        assert!(!indexed(&small));
+        let mut names: Vec<_> = fs::read_dir(root.path())?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<_>>()?;
+        names.sort();
+        assert_eq!(
+            names,
+            ["large.zobrist", "large.zobrist.positions", "small.zobrist"]
+        );
+        forget(&small);
+        forget(&large);
         Ok(())
     }
 

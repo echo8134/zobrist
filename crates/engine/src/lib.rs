@@ -137,6 +137,13 @@ struct Program {
     write: Sender<String>,
 }
 
+/// Engines name authors and files in whatever encoding their system uses. Text that is not UTF-8
+/// reads as Latin-1, as in a PGN file, because it must not end the analysis.
+fn engine_text(line: Vec<u8>) -> String {
+    String::from_utf8(line)
+        .unwrap_or_else(|error| error.into_bytes().into_iter().map(char::from).collect())
+}
+
 impl Program {
     fn launch(path: &Path) -> io::Result<Self> {
         let mut command = Command::new(path);
@@ -163,11 +170,11 @@ impl Program {
             let mut output = BufReader::new(output);
             loop {
                 // An executable without a newline must not grow a buffer without a limit.
-                let mut line = String::new();
+                let mut line = Vec::new();
                 let limit = 64 * 1024;
-                match output.by_ref().take(limit).read_line(&mut line) {
-                    Ok(1..) if line.ends_with('\n') => {
-                        if reader.send(Event::Output(line)).is_err() {
+                match output.by_ref().take(limit).read_until(b'\n', &mut line) {
+                    Ok(1..) if line.ends_with(b"\n") => {
+                        if reader.send(Event::Output(engine_text(line))).is_err() {
                             return;
                         }
                     }
@@ -1115,6 +1122,31 @@ mod tests {
             .status()?;
         assert!(!alive.success());
         fs::remove_dir_all(directory)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_may_write_names_in_latin_1() -> io::Result<()> {
+        use std::{env, fs, os::unix::fs::PermissionsExt as _, process};
+
+        let directory = env::temp_dir().join(format!("zobrist-uci-latin-1-{}", process::id()));
+        fs::create_dir_all(&directory)?;
+        let program = directory.join("engine");
+        fs::write(
+            &program,
+            b"#!/bin/sh
+echo 'id name Vog\xc3\xa9l'
+echo 'id author J\xf6rg'
+echo uciok
+while read -r command; do echo readyok; done
+",
+        )?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
+        let identity = test_engine(&program)?;
+        fs::remove_dir_all(directory)?;
+        assert_eq!(identity.name.as_deref(), Some("Vogél"));
+        assert_eq!(identity.author.as_deref(), Some("Jörg"));
+        Ok(())
     }
 
     #[cfg(windows)]
