@@ -70,8 +70,13 @@ describe("an engine line in the notation", () => {
           session.$(
             `section[aria-label="Engine analysis"] li:nth-child(${rank})`,
           );
-        const insert = (rank = 2) =>
-          row(rank).$("button=Add variation").click();
+        async function insert(rank = 2) {
+          await row(rank).$("button").click();
+          await session
+            .$('[role="menu"][aria-label="Engine tools"]')
+            .$("aria/Copy to notation")
+            .click();
+        }
         const exportGame = () =>
           session.execute(`
           return window.__TAURI_INTERNALS__.invoke("answer", {request:{type:"GamePgn", game:1}})

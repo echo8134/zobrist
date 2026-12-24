@@ -296,6 +296,30 @@ describe("the default engine on the board", () => {
           ["+0.12", "1. d4 d5"],
         ];
         await expectLines(opening);
+        // The text of a line that is wider than the tile is cut, never wrapped.
+        expect(
+          await session.execute(`
+            const text = document.querySelector('main:not([hidden]) section[aria-label="Engine analysis"] li button span');
+            const { whiteSpace, overflow, textOverflow } = getComputedStyle(text);
+            return [whiteSpace, overflow, textOverflow];
+          `),
+        ).toEqual(["nowrap", "hidden", "ellipsis"]);
+        const tools = () =>
+          session.$('[role="menu"][aria-label="Engine tools"]');
+        await session.execute(
+          'arguments[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 400, clientY: 700 }));',
+          await panel().$("h2").getElement(),
+        );
+        await expect(tools()).toBeDisplayed();
+        await expect(tools().$("aria/Copy to notation")).not.toExist();
+        await expect(tools().$("aria/Increase number of lines")).toBeDisabled();
+        await tools().$("aria/Decrease number of lines").click();
+        await expect(panel().$("output")).toHaveText("1");
+        await tools().$("aria/Increase number of lines").click();
+        await expect(panel().$("output")).toHaveText("2");
+        await session.keys("Escape");
+        await expect(tools()).not.toExist();
+        await expectLines(opening);
         await expect(named("Save")).not.toBeEnabled();
         await expect(
           session.$$("main section[aria-label=Notation] ol li span > button"),

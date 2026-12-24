@@ -41,14 +41,17 @@ impl TablebaseOutcome {
     }
 
     /// Whether one side makes progress towards a win, so that a distance has a meaning.
-    fn is_decisive(self) -> bool {
+    #[must_use]
+    pub fn is_decisive(self) -> bool {
         matches!(
             self,
             Self::Win | Self::Loss | Self::WinOrDraw | Self::LossOrDraw
         )
     }
 
-    pub(super) fn opposite(self) -> Self {
+    /// The same result as the opponent sees it.
+    #[must_use]
+    pub fn opposite(self) -> Self {
         match self {
             Self::Win => Self::Loss,
             Self::Loss => Self::Win,

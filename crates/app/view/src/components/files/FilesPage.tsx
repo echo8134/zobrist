@@ -16,12 +16,14 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import type { App, FileOptions, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
+import page from "../../controls/DocumentPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
 import { Menu, type MenuPoint } from "../../controls/Menu";
 import { searchText } from "../../controls/searchText";
@@ -35,19 +37,24 @@ import type { RefusalReason } from "../../generated/RefusalReason";
 import { ask, errorText } from "../../ipc";
 import { EarlierStates, FileConfirmation } from "./EarlierStates";
 import view from "./FilesPage.module.css";
-import { firstView, GameList } from "./GameList";
+import {
+  firstView,
+  GameFilters,
+  GameList,
+  GamePages,
+  gamesInView,
+} from "./GameList";
 import { fileWasOpened } from "./RecentFiles";
 
-const { button, recovery, tree, entryButton, count, pathText, line, refusal } =
-  styles;
+const { button, recovery, tree, entryButton, pathText, line, refusal } = styles;
+const { document: documentPage, bar, divider, title, total, trigger } = page;
 const {
-  actions,
   browser,
+  path: fullPath,
   row,
   collapse,
   location,
   collection,
-  heading,
   collectionTools,
   search: searchField,
   contents,
@@ -672,8 +679,14 @@ export function PgnDocument({
   useLayoutEffect(() => {
     if (active) lastDocument = tab;
   }, [active, tab]);
+  const file = selected?.kind === "File" ? selected.file : undefined;
+  const rows = file?.rows;
+  const { search: words, result, sort, descending } = gameView;
+  const matches = useMemo(
+    () => gamesInView(rows ?? [], { search: words, result, sort, descending }),
+    [rows, words, result, sort, descending],
+  );
   if (!tab || !selected) return null;
-  const file = selected.kind === "File" ? selected.file : undefined;
   const folder = selected.kind === "Folder" ? selected.children : undefined;
   const version = file?.version;
   const historyFile =
@@ -725,22 +738,40 @@ export function PgnDocument({
     }
   };
   return (
-    <section className={browser} aria-label="Selection">
-      <div className={actions}>
-        <h1 className={heading}>{tab.entry.name}</h1>
+    <section className={`${documentPage} ${browser}`} aria-label="Selection">
+      <div
+        role="toolbar"
+        aria-label={tab.entry.kind === "Folder" ? "Folder" : "PGN file"}
+        className={bar}
+      >
+        <h1 className={title} title={path}>
+          {tab.entry.name}
+        </h1>
         {file && (
-          <span className={count}>
+          <span className={total}>
             {file.rows.length} {file.rows.length === 1 ? "game" : "games"}
           </span>
         )}
         {folder && (
-          <span className={count}>
+          <span className={total}>
             {folder.length} {folder.length === 1 ? "item" : "items"}
           </span>
         )}
+        <span className={divider} />
+        {file && file.rows.length > 0 && (
+          <>
+            <GameFilters
+              matches={matches}
+              query={gameView}
+              onChange={setGameView}
+              onOpen={(number) => void open(number)}
+            />
+            <span className={divider} />
+          </>
+        )}
         {folder && (
           <button
-            className={button}
+            className={trigger}
             type="button"
             title="Create a PGN in this folder"
             onClick={() => void openPgnPath("New", app, path)}
@@ -752,7 +783,7 @@ export function PgnDocument({
         {selected.kind !== "Opening" && (
           <button
             type="button"
-            className={button}
+            className={trigger}
             title={folder ? "Refresh folder" : "Reload games from disk"}
             onClick={() => {
               setMessage(undefined);
@@ -766,7 +797,7 @@ export function PgnDocument({
         {historyFile && (
           <button
             type="button"
-            className={button}
+            className={trigger}
             aria-expanded={historyOpen}
             onClick={() => setHistoryOpen(!historyOpen)}
           >
@@ -777,15 +808,22 @@ export function PgnDocument({
         {file && (
           <button
             type="button"
-            className={button}
+            className={trigger}
             onClick={() => app.tell("convertPgn", { path })}
           >
             <Database aria-hidden="true" />
             Convert to database…
           </button>
         )}
+        {file && (
+          <GamePages
+            matches={matches}
+            query={gameView}
+            onChange={setGameView}
+          />
+        )}
       </div>
-      <p className={pathText}>{path}</p>
+      <p className={`${pathText} ${fullPath}`}>{path}</p>
       {selected.kind === "Opening" && (
         <p className={line} role="status">
           Opening…
@@ -847,7 +885,8 @@ export function PgnDocument({
           )}
           <GameList
             selectBeforeOpen={selectBeforeOpen}
-            rows={file.rows}
+            empty={file.rows.length === 0}
+            matches={matches}
             query={gameView}
             onChange={setGameView}
             onOpen={(number, background) => void open(number, background)}

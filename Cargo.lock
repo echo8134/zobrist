@@ -3756,6 +3756,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "shakmaty-syzygy"
+version = "0.28.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24b16b1750dfcbbdee863037af8bebdc37e8f66fbb988e48c6e3e1576b2934fb"
+dependencies = [
+ "arrayvec",
+ "bitflags 2.13.2",
+ "byteorder",
+ "libc",
+ "once_cell",
+ "rustc-hash",
+ "shakmaty",
+ "tracing",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5672,6 +5688,7 @@ dependencies = [
  "serde_urlencoded",
  "sha2 0.11.3",
  "shakmaty",
+ "shakmaty-syzygy",
  "tar",
  "tauri",
  "tauri-build",
