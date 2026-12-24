@@ -1,6 +1,7 @@
 //! Native databases that the player has registered on this device.
 
 mod chess_base;
+mod game_analysis;
 pub(super) mod library;
 mod open_files;
 mod selection;
@@ -9,6 +10,8 @@ mod upgrades;
 pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
+pub(super) use game_analysis::GameAnalysisTask;
+pub use game_analysis::{GameAnalysis, GamesToAnalyse};
 pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
 pub use selection::SelectionAction;
 
@@ -105,6 +108,8 @@ pub enum DatabaseRequest {
         #[ts(type = "Array<number>")]
         numbers: Vec<NonZeroU64>,
     },
+    /// Let the default engine evaluate the games selected in one collection.
+    AnalyseDatabaseGames(GamesToAnalyse),
     /// Create an empty, copied or merged collection at a new path.
     ComposeDatabase {
         /// Zero, one or multiple registered inputs in the intended order.
@@ -192,6 +197,7 @@ impl DatabaseRequest {
                 action,
             } => selection::answer(directory, &path, &numbers, action, write),
             Self::ReadDatabaseGames { path, numbers } => selection::read(&path, &numbers),
+            Self::AnalyseDatabaseGames(games) => games.answer(directory, write),
             Self::ComposeDatabase {
                 sources,
                 destination,

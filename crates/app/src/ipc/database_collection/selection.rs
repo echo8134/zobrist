@@ -70,7 +70,7 @@ pub(super) fn read(source: &Path, numbers: &[NonZeroU64]) -> io::Result<Response
 }
 
 /// The games with these numbers, in the order of the request.
-fn selected(source: &Path, numbers: &[NonZeroU64]) -> io::Result<Vec<Game>> {
+pub(super) fn selected(source: &Path, numbers: &[NonZeroU64]) -> io::Result<Vec<Game>> {
     if numbers.is_empty() {
         return Err(invalid("Select at least one game."));
     }
@@ -137,10 +137,30 @@ fn train(
     destination: &Path,
     task: &PendingWrite,
 ) -> io::Result<()> {
+    let card = Some(CollectionCard::training());
+    check_new_collection(destination)?;
+    save_new(directory, games, destination, card, task)
+}
+
+pub(super) fn check_new_collection(destination: &Path) -> io::Result<()> {
     file_name(destination)?;
     if !has_extension(destination, "zobrist") {
         return Err(invalid("Choose a new file ending in .zobrist."));
     }
+    if destination.symlink_metadata().is_ok() {
+        return Err(refusal(&ErrorKind::AlreadyExists.into(), destination));
+    }
+    Ok(())
+}
+
+/// Writes the games to a new collection and lists it in Files, with a card if it needs one.
+pub(super) fn save_new(
+    directory: &Path,
+    games: &[Game],
+    destination: &Path,
+    card: Option<CollectionCard>,
+    task: &PendingWrite,
+) -> io::Result<()> {
     // Read both lists first. A damaged one must not leave a collection that Files cannot show.
     let list = directory.join("databases.json");
     let catalog = CatalogEdit::open(directory, &list)?;
@@ -153,8 +173,11 @@ fn train(
         writer.push(game).map_err(refused)?;
     }
     writer.finish().map_err(refused)?;
-    cards.insert(destination.to_owned(), CollectionCard::training());
-    publish_collection(&directory.join("library.json"), &cards)
+    let labelled = card.map_or(Ok(()), |card| {
+        cards.insert(destination.to_owned(), card);
+        publish_collection(&directory.join("library.json"), &cards)
+    });
+    labelled
         .and_then(|()| catalog.update(|paths| paths.insert(destination.to_owned())))
         .map_err(|error| {
             io::Error::new(

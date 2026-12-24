@@ -1,10 +1,12 @@
 //! The `zobrist` command line.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -672,13 +674,20 @@ fn analyse(
     // Refuses an existing target now and not after hours of analysis.
     let mut writer = DatabaseWriter::create(destination).map_err(cannot_create)?;
     let cannot_analyse = |error| Failure::Analyse(program.to_owned(), error);
-    let mut engine = GameAnalyser::start(program, thinking_time).map_err(cannot_analyse)?;
+    let mut engine =
+        GameAnalyser::start(program, &BTreeMap::new(), thinking_time).map_err(cannot_analyse)?;
+    let never = AtomicBool::new(false);
     for number in numbers {
         let game = database
             .game(number)
             .map_err(cannot_read)?
             .ok_or_else(|| no_game(number))?;
-        let analysed = engine.analyse(game).map_err(cannot_analyse)?;
+        let Some(analysed) = engine
+            .analyse(game, &never, || ())
+            .map_err(cannot_analyse)?
+        else {
+            break;
+        };
         writer.push(&analysed.game).map_err(cannot_create)?;
         let row = PgnGameRow::new(number.get(), &analysed.game);
         let loss = |loss: Option<u32>| loss.map_or("-".to_owned(), |loss| loss.to_string());

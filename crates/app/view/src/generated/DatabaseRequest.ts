@@ -2,6 +2,7 @@
 import type { CollectionCard } from "./CollectionCard";
 import type { DatabaseGameQuery } from "./DatabaseGameQuery";
 import type { DatabaseMember } from "./DatabaseMember";
+import type { GamesToAnalyse } from "./GamesToAnalyse";
 import type { SelectionAction } from "./SelectionAction";
 import type { TagEdit } from "./TagEdit";
 
@@ -48,7 +49,7 @@ path: string,
 /**
  * Distinct original game numbers, in the order the player sees them.
  */
-numbers: Array<number>, } | { "type": "ComposeDatabase", 
+numbers: Array<number>, } | { "type": "AnalyseDatabaseGames" } & GamesToAnalyse | { "type": "ComposeDatabase", 
 /**
  * Zero, one or multiple registered inputs in the intended order.
  */

@@ -1,7 +1,10 @@
 //! The evaluation of every position in a game, and what each side lost with its moves.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use shakmaty::{Chess, Color, KnownOutcome, Outcome, Position as _};
@@ -31,20 +34,36 @@ pub struct AnalysedGame {
 }
 
 impl GameAnalyser {
-    /// Starts an engine that thinks for this long about each position.
-    pub fn start(path: &Path, thinking_time: Duration) -> io::Result<Self> {
+    /// Starts an engine that thinks for this long about each position. Overrides that no longer
+    /// match its options are left out.
+    pub fn start(
+        path: &Path,
+        values: &BTreeMap<String, String>,
+        thinking_time: Duration,
+    ) -> io::Result<Self> {
         let mut options = Options::default();
         let (program, _) = handshake(path, |line| options.observe(line))?;
         let (_, supports_chess960) = options.board_controls();
-        Ok(Self {
+        let analyser = Self {
             program,
             thinking_time,
             chess960: supports_chess960.then_some(false),
-        })
+        };
+        for command in options.commands(values) {
+            analyser.send(&command)?;
+        }
+        Ok(analyser)
     }
 
-    /// Evaluates the main line. The final position of a finished game needs no engine.
-    pub fn analyse(&mut self, game: Game) -> io::Result<AnalysedGame> {
+    /// Evaluates the main line and tells `on_position` after each of its positions. The final
+    /// position of a finished game needs no engine. Answers nothing once `stop` is set, even
+    /// during a search, and the program is then of no more use.
+    pub fn analyse(
+        &mut self,
+        game: Game,
+        stop: &AtomicBool,
+        mut on_position: impl FnMut(),
+    ) -> io::Result<Option<AnalysedGame>> {
         // An evaluation must not depend on the games before this one.
         self.send("ucinewgame")?;
         let mut position = game.start_position().clone();
@@ -53,15 +72,23 @@ impl GameAnalyser {
         let mut losses = [Vec::new(), Vec::new()];
         let mut before = None;
         for step in game.steps() {
-            let earlier = match before {
-                Some(earlier) => earlier,
-                None => self.evaluate(&game, &moves, &position)?,
+            let earlier = if let Some(earlier) = before {
+                earlier
+            } else {
+                let Some(start) = self.evaluate(&game, &moves, &position, stop)? else {
+                    return Ok(None);
+                };
+                on_position();
+                start
             };
             let played = step.node().played();
             let side = position.turn();
             moves.push(played);
             position = step.position_after();
-            let later = self.evaluate(&game, &moves, &position)?;
+            let Some(later) = self.evaluate(&game, &moves, &position, stop)? else {
+                return Ok(None);
+            };
+            on_position();
             if let Move::Legal(_) = played {
                 let change = earlier.worth() - later.worth();
                 let loss = side.fold_wb(change, -change).max(0).unsigned_abs();
@@ -73,19 +100,28 @@ impl GameAnalyser {
         let [white_loss, black_loss] = losses.map(|losses| average(&losses));
         let mut editor = GameEditor::new(game);
         editor.record_evaluations(&evaluations);
-        Ok(AnalysedGame {
+        Ok(Some(AnalysedGame {
             game: editor.into_game(),
             white_loss,
             black_loss,
-        })
+        }))
     }
 
-    fn evaluate(&mut self, game: &Game, moves: &[Move], position: &Chess) -> io::Result<Verdict> {
+    fn evaluate(
+        &mut self,
+        game: &Game,
+        moves: &[Move],
+        position: &Chess,
+        stop: &AtomicBool,
+    ) -> io::Result<Option<Verdict>> {
+        if stop.load(Ordering::Acquire) {
+            return Ok(None);
+        }
         if let Outcome::Known(outcome) = position.outcome() {
-            return Ok(match outcome {
+            return Ok(Some(match outcome {
                 KnownOutcome::Decisive { winner } => Verdict::Mated { winner },
                 KnownOutcome::Draw => Verdict::Open(Evaluation::Centipawns(0)),
-            });
+            }));
         }
         let search = Position::after(game.start_position(), moves, position);
         if self.chess960.unwrap_or(false) != search.chess960 {
@@ -102,16 +138,21 @@ impl GameAnalyser {
             self.chess960 = Some(search.chess960);
         }
         self.send("isready")?;
-        self.wait_for("readyok", Duration::ZERO, |_| ())?;
+        if !self.wait_for("readyok", Duration::ZERO, stop, |_| ())? {
+            return Ok(None);
+        }
         self.send(&search.command)?;
         self.send(&format!("go movetime {}", self.thinking_time.as_millis()))?;
         let mut report = Report::default();
-        self.wait_for("bestmove", self.thinking_time, |line| {
+        let answered = self.wait_for("bestmove", self.thinking_time, stop, |line| {
             let mut words = line.split_ascii_whitespace().peekable();
             if words.next() == Some("info") {
                 report.update(words, 1);
             }
         })?;
+        if !answered {
+            return Ok(None);
+        }
         let line = report.lines.first_key_value().ok_or_else(|| {
             io::Error::other(format!(
                 "The engine gave no evaluation for “{}”.",
@@ -119,10 +160,10 @@ impl GameAnalyser {
             ))
         })?;
         let white = |value: i32| position.turn().fold_wb(value, value.saturating_neg());
-        Ok(Verdict::Open(match line.1.score {
+        Ok(Some(Verdict::Open(match line.1.score {
             Score::Centipawns(value) => Evaluation::Centipawns(white(value)),
             Score::Mate(moves) => Evaluation::Mate(white(moves)),
-        }))
+        })))
     }
 
     fn send(&self, command: &str) -> io::Result<()> {
@@ -133,33 +174,37 @@ impl GameAnalyser {
     }
 
     /// Reads until an answer that starts with this word. An engine may take longer than
-    /// `expected`, but not for ever.
+    /// `expected`, but not for ever. Returns false if `stop` was set before the answer.
     fn wait_for(
         &self,
         answer: &str,
         expected: Duration,
+        stop: &AtomicBool,
         mut read: impl FnMut(&str),
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
+        const STOP_CHECK: Duration = Duration::from_millis(50);
         let deadline = Instant::now() + expected + Duration::from_secs(5);
-        loop {
-            let event = deadline
+        while !stop.load(Ordering::Acquire) {
+            let remaining = deadline
                 .checked_duration_since(Instant::now())
-                .and_then(|remaining| self.program.receive.recv_timeout(remaining).ok())
                 .ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::TimedOut,
                         "The engine did not answer in time.",
                     )
                 })?;
-            match event {
-                Event::Output(line) if line.split_ascii_whitespace().next() == Some(answer) => {
-                    return Ok(());
+            match self.program.receive.recv_timeout(remaining.min(STOP_CHECK)) {
+                Ok(Event::Output(line)) if line.split_ascii_whitespace().next() == Some(answer) => {
+                    return Ok(true);
                 }
-                Event::Output(line) => read(&line),
-                Event::SearchChanged => {}
-                Event::Disconnected => return Err(disconnected()),
+                Ok(Event::Output(line)) => read(&line),
+                Ok(Event::SearchChanged) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Event::Disconnected) | Err(RecvTimeoutError::Disconnected) => {
+                    return Err(disconnected());
+                }
             }
         }
+        Ok(false)
     }
 }
 

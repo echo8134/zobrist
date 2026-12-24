@@ -34,7 +34,7 @@ pub use broadcasts::{
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
-    PreviewFrame,
+    GameAnalysis, GamesToAnalyse, PreviewFrame,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -754,6 +754,11 @@ pub enum Response {
     },
     /// The print dialog of the system was asked to open.
     PrintPages,
+    /// The analysis of the selected games after its end.
+    AnalyseDatabaseGames {
+        /// The finished games and what became of them.
+        analysis: GameAnalysis,
+    },
     /// Whether the player needs to wait for a background task before quitting.
     PrepareToClose {
         /// The sentence to show while waiting.
@@ -1119,6 +1124,13 @@ pub enum Response {
         #[serde(rename = "firstProblem")]
         first_problem: Option<String>,
     },
+    /// The latest analysis of selected games in this session.
+    PollGameAnalysis {
+        /// Absent before the first one.
+        analysis: Option<GameAnalysis>,
+    },
+    /// The analysis ends after what the engine does now.
+    StopGameAnalysis,
     /// Whether the PGN import stopped before publication.
     CancelDatabaseImport {
         /// When true, the import can no longer create the destination.
