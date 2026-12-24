@@ -11,6 +11,8 @@ import {
   Search,
 } from "lucide-react";
 import {
+  type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -21,6 +23,7 @@ import {
 import type { App, FileOptions, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
+import { Menu, type MenuPoint } from "../../controls/Menu";
 import type { CollectionEntry } from "../../generated/CollectionEntry";
 import type { CollectionRequest } from "../../generated/CollectionRequest";
 import type { FileCollection } from "../../generated/FileCollection";
@@ -364,7 +367,7 @@ type CollectionProps = {
   onExpand?: (path: string, open: boolean) => void;
 };
 
-function Collection({
+export function Collection({
   app,
   items,
   search,
@@ -373,6 +376,37 @@ function Collection({
   expanded = new Map<string, CollectionEntry[]>(),
   onExpand,
 }: CollectionProps) {
+  const [menu, setMenu] = useState<{
+    entry: CollectionEntry;
+    point: MenuPoint;
+    trigger: HTMLElement;
+  }>();
+  function fileMenu(entry: CollectionEntry) {
+    if (entry.kind !== "File") return;
+    function show(trigger: HTMLElement, pointer?: MenuPoint) {
+      const { left, bottom } = trigger.getBoundingClientRect();
+      setMenu({ entry, trigger, point: pointer ?? { x: left, y: bottom } });
+    }
+    return {
+      onKeyDown(event: KeyboardEvent<HTMLElement>) {
+        if (
+          event.key !== "ContextMenu" &&
+          !(event.shiftKey && event.key === "F10")
+        )
+          return;
+        // WebKitGTK can send the keyboard contextmenu to the element under the pointer.
+        event.preventDefault();
+        if (!event.repeat) show(event.currentTarget);
+      },
+      onContextMenu(event: MouseEvent<HTMLElement>) {
+        event.preventDefault();
+        show(
+          event.currentTarget,
+          event.clientX ? { x: event.clientX, y: event.clientY } : undefined,
+        );
+      },
+    };
+  }
   function open(entry: CollectionEntry, background = false) {
     if (entry.kind === "Folder") onExpand?.(entry.path, true);
     void openListed(entry, app, background);
@@ -421,6 +455,7 @@ function Collection({
                   onAuxClick={(event) => {
                     if (event.button === 1) open(entry, true);
                   }}
+                  {...fileMenu(entry)}
                 >
                   <Icon aria-hidden="true" />
                   <span>{entry.name}</span>
@@ -437,7 +472,30 @@ function Collection({
       </ul>
     );
   };
-  return entries(items);
+  return (
+    <>
+      {entries(items)}
+      {menu && (
+        <Menu
+          name="File actions"
+          placement={{ point: menu.point }}
+          entries={[
+            { name: "Open", disabled: false, run: () => open(menu.entry) },
+            {
+              name: "Convert to database…",
+              disabled: false,
+              run: () => app.tell("convertPgn", { path: menu.entry.path }),
+            },
+          ]}
+          onClose={(reason) => {
+            setMenu(undefined);
+            if (reason === "dismiss")
+              menu.trigger.focus({ preventScroll: true });
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 function SortCollection({

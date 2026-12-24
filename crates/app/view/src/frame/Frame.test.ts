@@ -3,13 +3,15 @@ import {
   createElement,
   type EffectCallback,
   isValidElement,
+  type ReactNode,
   useState,
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test, vi } from "vitest";
-import type { Tab } from "../board/tabs";
+import { afterEach, expect, test, vi } from "vitest";
+import type { Boards } from "../board/BoardPage";
+import { apply, type Change, type Shown, type Tab } from "../board/tabs";
 import { Frame } from "./Frame";
-import { hasUnappliedInput } from "./PaneChanges";
+import { hasUnappliedInput, usePaneChanges } from "./PaneChanges";
 import { ApplicationMenus, TopBar } from "./TopBar";
 
 test("unapplied changes belong to their board even if the last saved picture is clean", () => {
@@ -374,4 +376,229 @@ test("native drops leave an active import dialog in place", async () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+const club = { path: "club.pgn", number: 1 };
+const refusal = { type: "Refusal", reason: "cannotWrite", system: null };
+
+function boardTab(game: number, picture: object, tab?: Partial<Tab>) {
+  return {
+    game,
+    picture: { fen: "start", file: null, tags: [], unsaved: true, ...picture },
+    bottomSide: "white",
+    gameData: "closed",
+    ...tab,
+  } as Tab;
+}
+
+/** The panes of a window with these boards. Each look at them draws the newest state. */
+function paneWindow(tabs: Tab[], drafts: number[] = []) {
+  vi.stubGlobal("document", { body: { inert: false } });
+  ask.mockReset();
+  answersOnTheirWay.mockReset();
+  const newest: { current: Shown } = {
+    current: { tabs, page: "Home", shownTab: tabs[0]?.game },
+  };
+  const change = (next: Change) => {
+    newest.current = apply(newest.current, next);
+  };
+  const tell = vi.fn();
+  const editor = { focus: vi.fn() };
+  const boards = {
+    change,
+    now: (game: number) => newest.current.tabs.find((tab) => tab.game === game),
+    app: { tell },
+  } as unknown as Boards;
+  const panes = () => {
+    let drawn: ReturnType<typeof usePaneChanges> | undefined;
+    function Panes() {
+      const restoreFocus = { current: editor as unknown as HTMLElement };
+      drawn = usePaneChanges(
+        newest,
+        boards,
+        (game) => drafts.includes(game),
+        restoreFocus,
+      );
+      return null;
+    }
+    renderToStaticMarkup(createElement(Panes));
+    effects.length = 0;
+    if (!drawn) throw new Error("Missing panes");
+    return drawn;
+  };
+  type Button = { children?: ReactNode; onClick?: () => unknown };
+  const buttons = (node: ReactNode): Button[] =>
+    Children.toArray(node).flatMap((item) => {
+      if (!isValidElement<Button>(item)) return [];
+      return item.type === "button"
+        ? [item.props]
+        : buttons(item.props.children);
+    });
+  return {
+    change,
+    tell,
+    editor,
+    panes,
+    shown: () => newest.current,
+    open: () => newest.current.tabs.map((tab) => tab.game),
+    question: () => renderToStaticMarkup(panes().prompt),
+    answers: () => buttons(panes().prompt).map(({ children }) => children),
+    async close(game: number) {
+      panes().close(game);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    async answer(name: string) {
+      const button = buttons(panes().prompt).find(
+        ({ children }) => children === name,
+      );
+      if (!button) throw new Error(`Missing ${name}`);
+      await button.onClick?.();
+    },
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+test("closing an edited game asks in one dialog that names it, and Cancel keeps it and its focus", async () => {
+  const players = [
+    { name: "White", value: "Ada" },
+    { name: "Black", value: "Bo" },
+  ];
+  const view = paneWindow([
+    boardTab(4, {}),
+    boardTab(7, { tags: players }),
+    boardTab(9, { unsaved: false }),
+  ]);
+  await view.close(7);
+  expect(view.question().match(/<dialog/g)).toHaveLength(1);
+  expect(view.question()).toContain("Save changes to Ada - Bo?");
+  expect(view.question()).toContain("Board 2 has unsaved changes.");
+  expect(view.answers()).toEqual(["Cancel", "Discard", "Save"]);
+  await view.answer("Cancel");
+  expect(view.question()).toBe("");
+  expect(view.editor.focus).not.toHaveBeenCalled();
+
+  await view.close(4);
+  expect(view.question()).toContain("Save changes to New game?");
+  await view.answer("Cancel");
+  expect(view.editor.focus).toHaveBeenCalledExactlyOnceWith({
+    preventScroll: true,
+  });
+  expect(view.open()).toEqual([4, 7, 9]);
+
+  await view.close(9);
+  expect(view.question()).toBe("");
+  expect(view.open()).toEqual([4, 7]);
+  expect(ask.mock.calls).toEqual([[{ type: "CloseGame", game: 9 }]]);
+});
+
+test("Discard closes only the game in the question", async () => {
+  const view = paneWindow([boardTab(4, {}), boardTab(7, {})]);
+  await view.close(7);
+  await view.answer("Discard");
+  expect(view.open()).toEqual([4]);
+  expect(view.shown().shownTab).toBe(4);
+  expect(ask.mock.calls).toEqual([[{ type: "CloseGame", game: 7 }]]);
+});
+
+test("Save writes a background game to its own file and then closes only that game", async () => {
+  const view = paneWindow([boardTab(4, {}), boardTab(7, { file: club })]);
+  const { picture } = boardTab(7, { file: club, unsaved: false });
+  ask.mockResolvedValueOnce({ answer: { type: "Saved", picture } });
+  await view.close(7);
+  await view.answer("Save");
+  expect(ask.mock.calls).toEqual([
+    [{ type: "SaveGame", game: 7 }],
+    [{ type: "CloseGame", game: 7 }],
+  ]);
+  expect(view.tell).toHaveBeenCalledExactlyOnceWith("gamesWritten", {
+    path: "club.pgn",
+  });
+  expect(view.open()).toEqual([4]);
+  expect(view.shown().shownTab).toBe(4);
+});
+
+test("a failed save shows the game with its refusal, and a later save does not close it", async () => {
+  const view = paneWindow([boardTab(4, {}), boardTab(7, { file: club })]);
+  ask.mockResolvedValueOnce({ answer: refusal });
+  await view.close(7);
+  await view.answer("Save");
+  expect(view.open()).toEqual([4, 7]);
+  expect(view.question()).toBe("");
+  expect(view.shown().shownTab).toBe(7);
+  expect(view.shown().tabs[1]?.refusedSave).toEqual(refusal);
+  expect(view.shown().tabs[1]?.picture.unsaved).toBe(true);
+  expect(view.panes().afterSave(7)).toBeUndefined();
+  expect(ask.mock.calls).toEqual([[{ type: "SaveGame", game: 7 }]]);
+});
+
+test("a background save that ends with a warning shows its game and leaves it open", async () => {
+  const view = paneWindow([boardTab(4, {}), boardTab(7, { file: club })]);
+  const { picture } = boardTab(7, { file: club, unsaved: false });
+  ask.mockResolvedValueOnce({
+    answer: { type: "SavedWithWarning", picture, warning: "Check it." },
+  });
+  await view.close(7);
+  expect(view.shown().shownTab).toBe(4);
+  await view.answer("Save");
+  expect(view.shown().shownTab).toBe(7);
+  expect(view.open()).toEqual([4, 7]);
+  expect(view.shown().tabs[1]?.saveWarning).toBe("Check it.");
+  expect(view.question()).toBe("");
+  expect(ask.mock.calls).toEqual([[{ type: "SaveGame", game: 7 }]]);
+});
+
+test.each([true, false])(
+  "Save asks a game without a file for its destination, and only that save closes it (cancelled first: %s)",
+  async (cancelled) => {
+    const view = paneWindow([boardTab(4, {}), boardTab(7, {})]);
+    await view.close(7);
+    await view.answer("Save");
+    expect(view.question()).toBe("");
+    expect(view.shown().shownTab).toBe(7);
+    expect(view.shown().tabs[1]?.gameData).toBe("openToSave");
+    expect(view.panes().afterSave(4)).toBeUndefined();
+    const afterSave = view.panes().afterSave(7);
+    expect(afterSave).toEqual(expect.any(Function));
+    if (cancelled) {
+      view.change({ type: "setGameData", game: 7, gameData: "closed" });
+      expect(view.panes().afterSave(7)).toBeUndefined();
+      view.change({ type: "setGameData", game: 7, gameData: "openToSave" });
+    }
+
+    const { picture } = boardTab(7, { file: club, unsaved: false });
+    view.change({ type: "drawPicture", game: 7, picture });
+    view.change({ type: "setGameData", game: 7, gameData: "closed" });
+    afterSave?.();
+
+    expect(view.open()).toEqual(cancelled ? [4, 7] : [4]);
+    expect(ask.mock.calls).toEqual(
+      cancelled ? [] : [[{ type: "CloseGame", game: 7 }]],
+    );
+  },
+);
+
+test("closing asks before it drops an unfinished comment or paste, and can go back to it", async () => {
+  const panel = { type: "paste", text: "1. e4" } as const;
+  const clean = { unsaved: false };
+  const view = paneWindow(
+    [boardTab(4, clean), boardTab(7, clean), boardTab(9, clean, { panel })],
+    [7],
+  );
+  for (const game of [7, 9]) {
+    view.change({ type: "showTab", game: 4 });
+    await view.close(game);
+    expect(view.question()).toContain(
+      "Discard unfinished changes to New game?",
+    );
+    expect(view.answers()).toEqual(["Cancel", "Discard", "Keep editing"]);
+    await view.answer("Keep editing");
+    expect(view.question()).toBe("");
+    expect(view.shown().shownTab).toBe(game);
+  }
+  expect(view.open()).toEqual([4, 7, 9]);
+  expect(view.shown().tabs[2]?.panel).toEqual({ type: "paste", text: "1. e4" });
+  expect(ask).not.toHaveBeenCalled();
 });

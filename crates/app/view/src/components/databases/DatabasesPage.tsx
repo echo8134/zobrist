@@ -1,6 +1,7 @@
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type {
+  App,
   BoardPlace,
   FileOptions,
   Game,
@@ -163,7 +164,9 @@ export function openDatabase(
 export function convertPgn(path: string, app: PageApp) {
   app.showPage();
   if (kept.activity !== "Ready") return;
-  run(() => save({ type: "ImportDatabase", source: path }, app));
+  run(() =>
+    save({ type: "ImportDatabase", source: path }, app, undefined, path),
+  );
 }
 
 export async function saveCard(path: string, card: CollectionCard) {
@@ -197,6 +200,12 @@ async function editTags(edit: TagEdit) {
 
 export function loadDatabases() {
   run(readLists, true);
+}
+
+/** Rust registered a new collection without the player leaving the current games. */
+export function databaseCreated(app: App) {
+  loadDatabases();
+  app.tell("libraryChanged", undefined);
 }
 
 export function useDatabases(load = true, aliases = true) {
@@ -664,8 +673,16 @@ type ImportSource =
       "destination"
     >;
 
-async function save(request: ImportSource, app: PageApp, onStart?: () => void) {
-  const { path: destination } = await ask({ type: "PickNewDatabasePath" });
+async function save(
+  request: ImportSource,
+  app: PageApp,
+  onStart?: () => void,
+  namesake?: string,
+) {
+  const { path: destination } = await ask({
+    type: "PickNewDatabasePath",
+    ...(namesake !== undefined && { source: namesake }),
+  });
   if (!destination) return;
   onStart?.();
   const origin =
@@ -812,6 +829,7 @@ export function DatabaseDocument({
           refresh={refresh}
           card={cards[entry.path] ?? blankCard}
           saveCard={(card) => saveCard(entry.path, card)}
+          created={() => databaseCreated(app)}
           busy={busy}
           open={async (
             number,

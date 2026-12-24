@@ -10,7 +10,6 @@ export const user = {
       <UserPage
         active={active ?? true}
         onAccountChange={() => app.tell("accountsChanged", undefined)}
-        onGamesWritten={(path) => app.tell("gamesWritten", { path })}
       />
     ),
   },

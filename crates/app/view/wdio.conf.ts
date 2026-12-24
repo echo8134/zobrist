@@ -32,6 +32,10 @@ export const config: WebdriverIO.Config = {
   maxInstances: 1,
   // Mocha fails the spec on setup errors. WebdriverIO only logs a failed before hook.
   mochaOpts: {
+    // Every check has a limit of its own, so this one only ends a test that hangs. A test that
+    // needs longer takes `.timeout()` after `it()`: WebdriverIO reads the limit before it calls
+    // the test, so `this.timeout()` inside the test comes too late.
+    timeout: 30_000,
     rootHooks: {
       async beforeAll() {
         await browser.switchToWindow("main");
@@ -47,7 +51,10 @@ export const config: WebdriverIO.Config = {
           )
           .waitForDisplayed();
         const boards = () => browser.$$("header [data-board-tab]");
-        const discard = () => browser.$("header").$("button=Close");
+        const discard = () =>
+          browser.$(
+            '//dialog[@aria-labelledby="close-message"]//button[normalize-space(.)="Discard"]',
+          );
         for (let count = await boards().length; count > 0; count--) {
           await browser
             .$('header [data-board-tab] + button[aria-label^="Close "]')

@@ -109,10 +109,7 @@ export async function withDesktopApp(
       );
     },
   };
-  try {
-    await session.switchToWindow("main");
-    await visit(session, window);
-  } finally {
+  const stop = async () => {
     try {
       if (stopSocket) {
         const socket = createConnection(`\0${stopSocket}`);
@@ -128,7 +125,19 @@ export async function withDesktopApp(
     } finally {
       await cleanupWdioSession(session);
     }
+  };
+  try {
+    await session.switchToWindow("main");
+    // The driver answers before the view listens to the window. An event sent now would get lost.
+    await session.$("nav").waitForDisplayed();
+    await visit(session, window);
+  } catch (error) {
+    // A test that stops halfway can leave an answer pending that the app waits for before it
+    // exits. Report the reason why the test stopped, not that exit.
+    await stop().catch(() => {});
+    throw error;
   }
+  await stop();
 }
 
 export function visitPage(

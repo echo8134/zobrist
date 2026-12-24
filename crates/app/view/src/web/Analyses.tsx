@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   Settings,
   User,
   X,
@@ -23,8 +24,13 @@ import {
 import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
 import menuStyles from "../board/BoardMenus.module.css";
 import type { GameEdit } from "../component";
-import { CloudButton } from "../controls/CloudCatalog";
+import {
+  CloudButton,
+  creditedArchive,
+  isPlanned,
+} from "../controls/CloudCatalog";
 import { IconButton } from "../controls/IconButton";
+import iconButtonStyles from "../controls/IconButton.module.css";
 import { Menu } from "../controls/Menu";
 import { ToolbarButton } from "../controls/ToolbarButton";
 import iconBarStyles from "../frame/IconBar.module.css";
@@ -34,11 +40,13 @@ import {
   type Analysis,
   type AnalysisPicture,
   ApiError,
+  type User as ApiUser,
   type Client,
   type Draft,
   type Library,
   message,
 } from "./api";
+import type { CloudPanel } from "./References";
 
 const {
   topBar,
@@ -54,6 +62,7 @@ const {
 } = tabs;
 
 const { group: menuGroup, title: menuTitle } = menuStyles;
+const { iconButton } = iconButtonStyles;
 
 const {
   iconBar,
@@ -81,6 +90,10 @@ function isNarrow() {
 /** The control that opened a page can be gone, so the focus goes to the page. */
 function focusPage(section: HTMLElement | null) {
   section?.focus();
+}
+
+function focusSearch(field: HTMLInputElement | null) {
+  field?.focus();
 }
 
 export type Editor = Draft & {
@@ -141,6 +154,12 @@ function gamePicture(
   };
 }
 
+/**
+ * The collection that the player searched last on the board with this key. Each search is a new
+ * object. An inactive one is only remembered for the next click on Cloud.
+ */
+type CloudChoice = { board: number; collection: string; active: boolean };
+
 type Props = {
   api: Client;
   editor: Editor | undefined;
@@ -149,7 +168,8 @@ type Props = {
   shown: boolean;
   onPending: (pending: boolean) => void;
   onClose?: () => void;
-  cloud?: (fen: string, shown: boolean) => ReactNode;
+  collections: ApiUser["collections"];
+  cloud?: (panel: CloudPanel) => ReactNode;
   account: ReactNode;
   theme: string;
   setTheme: (name: string) => void;
@@ -162,12 +182,14 @@ export function Analyses({
   shown,
   onPending,
   onClose,
+  collections,
   cloud,
   account,
   theme,
   setTheme,
 }: Props) {
   const [catalog, setCatalog] = useState(false);
+  const [chosen, setChosen] = useState<CloudChoice>();
   const [page, setPage] = useState<Page>("Analysis");
   const onBoard = shown && page === "Analysis";
   const [open, setOpen] = useState(
@@ -207,20 +229,22 @@ export function Analyses({
     setPage(next);
     if (covered) dismiss();
   }
-  function toggleCloud() {
-    setCatalog(!catalog);
-    if (!catalog && window.innerWidth < 760)
-      requestAnimationFrame(() =>
-        document
-          .querySelector(".cloudPane")
-          ?.scrollIntoView({ block: "nearest" }),
-      );
-  }
 
   const [library, setLibrary] = useState<Library>();
   const [reload, setReload] = useState(0);
   const [listError, setListError] = useState("");
   const listNotice = listError || library?.warning;
+  const [search, setSearch] = useState<string>();
+  const searchBox = useRef<HTMLElement>(null);
+  const term =
+    page === "My analyses" ? search?.trim().toLowerCase() : undefined;
+  const matches = term
+    ? library?.items.filter(({ title }) => title.toLowerCase().includes(term))
+    : library?.items;
+  function closeSearch() {
+    setSearch(undefined);
+    searchBox.current?.querySelector("button")?.focus();
+  }
   const [reading, setReading] = useState<{
     id: string;
     version: number | undefined;
@@ -249,6 +273,40 @@ export function Analyses({
   const text = !!preview || raw;
   const drawn = board?.pgn === pgn ? board : undefined;
   const drawing = pgn !== undefined && !text && !drawn;
+  const choice = chosen && chosen.board === drawn?.key ? chosen : undefined;
+  const searched = choice?.active ? choice : undefined;
+  const playable = collections.filter((entry) => !isPlanned(entry));
+  // A revoked choice must not send the position to a collection the player did not choose.
+  const destination = choice
+    ? playable.find(({ id }) => id === choice.collection)
+    : (playable.find(({ id }) => id === creditedArchive) ??
+      (playable.length === 1 ? playable[0] : undefined));
+  // Leaving the PGN text or regaining the grant would otherwise send the position again.
+  if (searched && (text || !destination))
+    setChosen({ ...searched, active: false });
+
+  function chooseCloud(collection?: string) {
+    if (collection && drawn)
+      setChosen({ board: drawn.key, collection, active: true });
+    else if (choice) setChosen({ ...choice, active: false });
+  }
+
+  function openCloud(collection?: string) {
+    chooseCloud(collection);
+    setCatalog(true);
+    if (window.innerWidth < 760)
+      requestAnimationFrame(() =>
+        document
+          .querySelector(".cloudPane")
+          ?.scrollIntoView({ block: "nearest" }),
+      );
+  }
+
+  function toggleCloud() {
+    if (catalog) setCatalog(false);
+    else openCloud(destination?.id);
+  }
+
   useEffect(() => {
     onPending(pending > 0 || queued);
   }, [pending, queued, onPending]);
@@ -577,6 +635,23 @@ export function Analyses({
     }).finally(() => setQueued(false));
   }
 
+  const showsCloud = catalog && !text;
+  const mustChoose = !showsCloud && !destination && playable.length > 0;
+  const cloudEntries = collections.length
+    ? collections.map((entry) => ({
+        name: entry.name,
+        checked:
+          entry.id === (showsCloud ? searched?.collection : destination?.id),
+        disabled: isPlanned(entry) || text || !picture,
+        run: () => openCloud(entry.id),
+      }))
+    : [
+        {
+          name: "No Zobrist Cloud collections are available",
+          disabled: true,
+          run: () => {},
+        },
+      ];
   const extra = [
     { name: "My analyses", disabled: false, run: () => goTo("My analyses") },
     {
@@ -706,12 +781,54 @@ export function Analyses({
           <div className="bar">
             <h2>{page}</h2>
             {page === "My analyses" && (
-              <IconButton
-                name="Refresh analyses"
-                icon={RefreshCw}
-                disabled={busy}
-                onClick={() => setReload(reload + 1)}
-              />
+              <>
+                <search
+                  ref={searchBox}
+                  onBlur={(event) => {
+                    if (
+                      !search &&
+                      !event.currentTarget.contains(event.relatedTarget)
+                    )
+                      setSearch(undefined);
+                  }}
+                >
+                  <button
+                    type="button"
+                    className={iconButton}
+                    aria-label="Search analyses"
+                    title="Search analyses"
+                    aria-expanded={search !== undefined}
+                    onClick={() =>
+                      search === undefined ? setSearch("") : closeSearch()
+                    }
+                  >
+                    <Search />
+                  </button>
+                  {search !== undefined && (
+                    <input
+                      type="search"
+                      aria-label="Search analyses"
+                      placeholder="Search analyses"
+                      autoComplete="off"
+                      ref={focusSearch}
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          closeSearch();
+                        }
+                      }}
+                    />
+                  )}
+                </search>
+                <IconButton
+                  name="Refresh analyses"
+                  icon={RefreshCw}
+                  disabled={busy}
+                  onClick={() => setReload(reload + 1)}
+                />
+              </>
             )}
           </div>
           {page === "My analyses" && (
@@ -739,8 +856,13 @@ export function Analyses({
               {!listNotice && library?.items.length === 0 && (
                 <p className="notice">No saved analyses.</p>
               )}
+              {library?.items.length !== 0 && matches?.length === 0 && (
+                <p className="notice" role="status">
+                  No matching analyses.
+                </p>
+              )}
               <div className="rows">
-                {library?.items.map(({ id, title, version }) => (
+                {matches?.map(({ id, title, version }) => (
                   <button
                     type="button"
                     className="analysisRow"
@@ -823,9 +945,21 @@ export function Analyses({
               entries={extra}
             />
             <CloudButton
-              active={catalog && !text}
+              active={showsCloud}
               disabled={text || !picture}
               onClick={toggleCloud}
+              split={{
+                title: showsCloud
+                  ? "Close Zobrist Cloud"
+                  : destination
+                    ? `Search this position in ${destination.name}`
+                    : mustChoose
+                      ? "Choose a Zobrist Cloud collection to search"
+                      : "Zobrist Cloud",
+                entries: cloudEntries,
+                onOpen: () => {},
+                opensMenu: mustChoose,
+              }}
             />
             {current && !editor.conflict && (
               <label className="history">
@@ -926,7 +1060,13 @@ export function Analyses({
                 <AnalysisWorkspace
                   panel={{
                     shown: catalog,
-                    content: cloud?.(picture.fen, catalog && onBoard),
+                    content: cloud?.({
+                      boardFen: picture.fen,
+                      shown: catalog && onBoard,
+                      search: searched,
+                      revoked: !!choice && !destination,
+                      choose: chooseCloud,
+                    }),
                   }}
                   key={drawn.key}
                   picture={picture}

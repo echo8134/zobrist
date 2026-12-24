@@ -49,6 +49,7 @@
 mod codec;
 mod compose;
 mod import;
+mod index_file;
 mod pending_write;
 mod pgn_file;
 mod pgn_history;
@@ -60,6 +61,7 @@ pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
     import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
 };
+pub use index_file::position_index_path;
 pub use pending_write::PendingWrite;
 pub use pgn_file::{
     PgnBatch, PgnGameRow, PgnWriteConflict, add_pgn_game, add_pgn_games, list_pgn_games,
@@ -89,7 +91,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crc32fast::Hasher;
 use zobrist_core::game::Game;
@@ -160,33 +162,31 @@ impl From<io::Error> for OpenError {
 struct Part {
     offset: u64,
     length: u64,
+    checksum: u32,
 }
 
 #[derive(Debug, Default)]
 struct Indexes {
+    #[cfg(not(unix))]
+    cursor: Mutex<()>,
     position_pages: query::PositionPages,
     #[cfg(test)]
     bytes_read: AtomicU64,
     dictionary: OnceLock<codec::Dictionary>,
     pages: OnceLock<Vec<codec::Location>>,
     games: Mutex<Vec<codec::Location>>,
-    main_lines: OnceLock<MainLines>,
-}
-
-#[derive(Debug)]
-struct MainLines {
-    blocks: Vec<codec::Location>,
-    saw_annotations: bool,
+    main_lines: OnceLock<Vec<codec::Location>>,
 }
 
 /// An open database whose header, part table and part checksums have been verified.
 /// Clones share the open file and its in-memory indexes, with independent read cursors.
 #[derive(Clone, Debug)]
 pub struct Database {
-    file: Arc<Mutex<File>>,
+    file: Arc<File>,
     parts: [Part; PARTS],
     indexes: Arc<Indexes>,
     positions: Arc<positions::PositionIndex>,
+    index: Option<Arc<index_file::IndexFile>>,
 }
 
 impl Database {
@@ -245,17 +245,22 @@ impl Database {
             if measured != (length, checksum) {
                 return Err(OpenError::Damaged);
             }
-            *part = Part { offset, length };
+            *part = Part {
+                offset,
+                length,
+                checksum,
+            };
             next += length;
         }
         if next != table_offset || !parts[0].length.is_multiple_of(codec::GAME_WIDTH) {
             return Err(OpenError::Damaged);
         }
         Ok(Self {
-            file: Arc::new(Mutex::new(file)),
+            file: Arc::new(file),
             parts,
             indexes: Arc::default(),
             positions: Arc::default(),
+            index: None,
         })
     }
 
@@ -286,45 +291,50 @@ impl Database {
         Ok(codec::Decoder::new(self, 0, codec::Location::default())?)
     }
 
-    fn finish_move_validation(&self, blocks: Vec<codec::Location>, saw_annotations: bool) {
-        self.indexes.main_lines.get_or_init(|| MainLines {
-            blocks,
-            saw_annotations,
-        });
-    }
-
-    fn decoder_at(&self, index: u64) -> Result<codec::Decoder<'_>, OpenError> {
-        debug_assert!(index.is_multiple_of(POSITION_STRIDE));
-        let block = usize::try_from(index / POSITION_STRIDE).map_err(|_| OpenError::Damaged)?;
-        let location = self
-            .indexes
-            .main_lines
-            .get()
-            .and_then(|lines| lines.blocks.get(block))
-            .ok_or(OpenError::Damaged)?;
-        Ok(codec::Decoder::new(self, index, *location)?)
+    /// A decoder at a game shortly before this one, and the number of the game it reads next.
+    /// None until the start of that game is known.
+    fn decoder_before(&self, number: u64) -> Result<Option<(u64, codec::Decoder<'_>)>, OpenError> {
+        let (start, location) = if let Some(blocks) = self.indexes.main_lines.get() {
+            let block =
+                usize::try_from(number / POSITION_STRIDE).map_err(|_| OpenError::Damaged)?;
+            let location = *blocks.get(block).ok_or(OpenError::Damaged)?;
+            (number - number % POSITION_STRIDE, location)
+        } else if let Some(Ok(near)) = self.index.as_ref().map(|index| index.near(number)) {
+            near
+        } else {
+            return Ok(None);
+        };
+        Ok(Some((start, codec::Decoder::new(self, start, location)?)))
     }
 
     fn reader(&self, part: usize, skip: u64) -> io::Result<BufReader<PartReader<'_>>> {
+        self.part_reader(part, skip).map(BufReader::new)
+    }
+
+    fn part_reader(&self, part: usize, skip: u64) -> io::Result<PartReader<'_>> {
         let part = self.parts[part];
         if skip > part.length {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(BufReader::new(PartReader {
+        Ok(PartReader {
             #[cfg(test)]
             bytes_read: &self.indexes.bytes_read,
+            #[cfg(not(unix))]
+            cursor: &self.indexes.cursor,
             file: &self.file,
             start: part.offset,
             next: part.offset + skip,
             end: part.offset + part.length,
-        }))
+        })
     }
 }
 
 struct PartReader<'file> {
     #[cfg(test)]
     bytes_read: &'file AtomicU64,
-    file: &'file Mutex<File>,
+    #[cfg(not(unix))]
+    cursor: &'file Mutex<()>,
+    file: &'file File,
     start: u64,
     next: u64,
     end: u64,
@@ -337,10 +347,19 @@ impl Read for PartReader<'_> {
         if limit == 0 {
             return Ok(0);
         }
-        // Buffered readers share a file handle, so each refill sets its own position.
-        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        file.seek(SeekFrom::Start(self.next))?;
-        let count = file.read(&mut buffer[..limit])?;
+        #[cfg(not(unix))]
+        let count = {
+            let _guard = self
+                .cursor
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut file = self.file;
+            file.seek(SeekFrom::Start(self.next))?;
+            file.read(&mut buffer[..limit])?
+        };
+        #[cfg(unix)]
+        let count =
+            std::os::unix::fs::FileExt::read_at(self.file, &mut buffer[..limit], self.next)?;
         #[cfg(test)]
         self.bytes_read.fetch_add(count as u64, Ordering::Relaxed);
         self.next += count as u64;

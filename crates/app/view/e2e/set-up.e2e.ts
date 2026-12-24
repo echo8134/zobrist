@@ -610,8 +610,9 @@ describe("setting up a position and exchanging game text", () => {
     await header.$("aria/New board").click();
     await expect(copy()).toHaveAttribute("aria-selected", "false");
     await close().click();
-    await expect(header.$("button=Close without saving?")).toExist();
-    await header.$("button=Keep").click();
+    const question = browser.$('dialog[aria-labelledby="close-message"]');
+    await expect(question.$("h2")).toHaveText("Save changes to Ada - Bo?");
+    await question.$("button=Cancel").click();
     await copy().click();
     await expectMoves(["1.e4", "e5"]);
     await browser.keys(["Control", "z"]);

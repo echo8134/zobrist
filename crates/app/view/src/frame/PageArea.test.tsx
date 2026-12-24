@@ -297,24 +297,33 @@ test("the Assistant entry opens its page from a click or a key at either width, 
   }
 });
 
-test("the Assistant page says Coming soon under its own heading, and its tab and its entry name it", () => {
+test("the Assistant page opens on an empty feedback form under its own heading, its tab and its entry name it, and Tactics is still to come", () => {
   expect(pageEntry("Assistant")).toEqual({
     page: "Assistant",
     icon: Bot,
     name: "Assistant",
   });
-  expect(
+  const render = (page: "Assistant" | "Tactics") =>
     renderToStaticMarkup(
       <PageArea
-        page="Assistant"
+        page={page}
         active
         tabs={[]}
         change={vi.fn()}
         pages={libraryPages()}
       />,
-    ),
-  ).toMatch(
-    /^<main[^>]*data-section="Assistant"[^>]*><h1[^>]*>Assistant<\/h1><p[^>]*>Coming soon<\/p><\/main>$/,
+    );
+  const assistant = render("Assistant");
+  expect(assistant).toMatch(
+    /^<main[^>]*data-section="Assistant"[^>]*><h1[^>]*>Assistant<\/h1><section[^>]*><h2[^>]*>Beta feedback<\/h2>.*<\/section><\/main>$/,
+  );
+  expect(assistant.match(/<textarea[^>]*><\/textarea>/g)).toHaveLength(2);
+  expect(assistant).toMatch(
+    /<button type="button" class="actionButton" disabled="">.*Copy feedback<\/button>/,
+  );
+  expect(assistant).not.toContain("Coming soon");
+  expect(render("Tactics")).toMatch(
+    /^<main[^>]*data-section="Tactics"[^>]*><h1[^>]*>Tactics<\/h1><p[^>]*>Coming soon<\/p><\/main>$/,
   );
 });
 

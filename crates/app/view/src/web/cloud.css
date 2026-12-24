@@ -38,6 +38,16 @@
   font-size: var(--analysis-subtitle-size);
 }
 
+/* The name of the collection gives way to the controls beside it. */
+.cloudPane > .board > .bar > nav {
+  flex: none;
+}
+
+/* The source and the license line up with the name above them. */
+.cloudPane > .board > p {
+  padding: 0 var(--inset) var(--tab-strip-gap);
+}
+
 /* While following the game, its board already shows this position. */
 .cloudPane .diagram[data-current],
 .cloudPane .line[data-current] {
@@ -108,6 +118,13 @@
 
 /* On a phone the panel stands in the page and scrolls with it. */
 @media (max-width: 760px) {
+  /* The button stands right of the middle, so its menu grows to the left to stay on the screen. */
+  .editor > .bar [role="menu"][aria-label="Cloud options"] {
+    right: 0;
+    left: auto;
+    max-width: min(230px, 85vw);
+  }
+
   .cloudPane {
     height: auto;
     overflow: auto;

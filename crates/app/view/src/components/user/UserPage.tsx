@@ -1,18 +1,30 @@
 import {
   ChessKnight,
   ChevronDown,
-  Construction,
+  Globe,
+  Mail,
   Monitor,
   User,
 } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AccountRevision } from "../../component";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
 import type { ZobristAction } from "../../generated/ZobristAction";
 import type { ZobristRow } from "../../generated/ZobristRow";
-import { ask, errorText } from "../../ipc";
-import { LichessDownload } from "./LichessDownload";
+import {
+  ask,
+  errorText,
+  lichessTransferPending,
+  subscribeLichessTransfer,
+} from "../../ipc";
 import styles from "./UserPage.module.css";
 
 const {
@@ -32,6 +44,9 @@ const {
   chevron,
   description,
   connection,
+  methods,
+  google: googleArtwork,
+  actions,
   refusal,
 } = styles;
 
@@ -121,13 +136,26 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(
   return { account, busy, error, change };
 }
 
+/** The Apple logo, which lucide does not have. */
+function AppleLogo() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" />
+    </svg>
+  );
+}
+
 function ZobristProfile({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
     zobristAccount,
     active,
     onAccountChange,
   );
-  if (!error && (!account || account.state === "Disabled")) return null;
+  const google = useId();
+  const others = useId();
+  const signedOut = account
+    ? account.state === "SignedOut" || account.state === "Disabled"
+    : error !== "";
   const message = error || (account?.state === "SignedOut" && account.message);
   return (
     <section aria-labelledby="zobrist-account" className={accounts}>
@@ -152,7 +180,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
               ) : account?.state === "SigningOut" ? (
                 "Signed out here. Waiting for WorkOS…"
               ) : (
-                "Signed out"
+                account && "Signed out"
               )}
             </span>
             <div className={connection}>
@@ -173,19 +201,46 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                 >
                   Sign out
                 </button>
-              ) : account?.state === "SignedOut" ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void change("SignIn")}
-                >
-                  Sign in with Google
-                </button>
               ) : null}
             </div>
           </div>
+          {signedOut && (
+            <fieldset
+              className={methods}
+              aria-label="Sign in or create an account"
+            >
+              {/* The artwork in the stylesheet shows these same words. */}
+              <button
+                type="button"
+                className={googleArtwork}
+                disabled={busy || account?.state !== "SignedOut"}
+                aria-describedby={google}
+                onClick={() => void change("SignIn")}
+              >
+                Sign in with Google
+              </button>
+              <button type="button" disabled aria-describedby={others}>
+                <AppleLogo />
+                Sign in with Apple
+              </button>
+              <button type="button" disabled aria-describedby={others}>
+                <Mail aria-hidden="true" />
+                Sign in with email
+              </button>
+            </fieldset>
+          )}
           <p className={description}>
-            Your files stay on this device. Sign-in is optional.
+            {signedOut && (
+              <>
+                <span id={google}>
+                  {account?.state === "Disabled"
+                    ? "Google is unavailable because sign-in is not set up in this copy of Zobrist."
+                    : "Use Google to sign in or create an account."}
+                </span>{" "}
+                <span id={others}>Apple and email are unavailable.</span>{" "}
+              </>
+            )}
+            Closed beta access is granted separately.
           </p>
           {message && (
             <p role="alert" className={refusal}>
@@ -200,17 +255,16 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
 
 type AccountProps = { active: boolean; onAccountChange: () => void };
 
-export function UserPage({
-  active,
-  onAccountChange,
-  onGamesWritten,
-}: AccountProps & {
-  onGamesWritten: (path: string) => void;
-}) {
+export function UserPage({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
     lichessAccount,
     active,
     onAccountChange,
+  );
+  const transferring = useSyncExternalStore(
+    subscribeLichessTransfer,
+    lichessTransferPending,
+    lichessTransferPending,
   );
   const lichess = (
     <>
@@ -247,16 +301,18 @@ export function UserPage({
                   <ChevronDown aria-hidden="true" className={chevron} />
                 </summary>
                 <p className={description}>
-                  Download public games. Dates are in UTC. Overlapping downloads
-                  can add the same game twice. In Files, open My Lichess Studies
-                  to import a study.
+                  In My games, import your public games or download them as a
+                  PGN. In Files, open My Lichess Studies to import a study.
                 </p>
-                <LichessDownload
-                  name={account.name}
-                  writing={busy}
-                  onGamesWritten={onGamesWritten}
-                  onDisconnect={() => void change("Disconnect")}
-                />
+                <div className={actions}>
+                  <button
+                    type="button"
+                    disabled={busy || transferring}
+                    onClick={() => void change("Disconnect")}
+                  >
+                    Disconnect
+                  </button>
+                </div>
               </details>
             ) : (
               <div className={row}>
@@ -287,8 +343,8 @@ export function UserPage({
             )}
             {account && account.state !== "Connected" && (
               <p className={description}>
-                Connecting lets Zobrist read your public and private studies for
-                import in Files.
+                Connecting lets Zobrist read your public and private studies.
+                Import them in Files and your public games in My games.
               </p>
             )}
             {message && (
@@ -300,11 +356,15 @@ export function UserPage({
           <div className={provider}>
             <div className={row}>
               <span className={piece}>
-                <Construction aria-hidden="true" />
+                <Globe aria-hidden="true" />
               </span>
               <span className={name}>Chess.com</span>
-              <span className={status}>Planned</span>
+              <span className={status}>Under construction</span>
             </div>
+            <p className={description}>
+              You cannot connect a Chess.com account yet. Import public games in
+              My games. Zobrist is not affiliated with Chess.com.
+            </p>
           </div>
         </div>
       </section>

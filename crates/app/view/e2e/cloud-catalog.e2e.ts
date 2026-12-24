@@ -8,9 +8,10 @@ import { expect } from "@wdio/globals";
 import { cleanupWdioSession, startWdioSession } from "@wdio/tauri-service";
 import { expectMove, play, showBoardTile } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
-import { listed, tile } from "./tiles";
+import { listed, tile, title } from "./tiles";
 
 const code = "synthetic-preview-code-0123456789abcdef";
 const start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -32,6 +33,8 @@ const cloudOptions = (app: WebdriverIO.Browser) =>
   app.$('main[data-game]:not([hidden]) button[aria-label="Cloud options"]');
 const cloudMenu = (app: WebdriverIO.Browser) =>
   app.$('[role="menu"][aria-label="Cloud options"]');
+const engineMenu = (app: WebdriverIO.Browser) =>
+  app.$('main:not([hidden]) [role="menu"][aria-label="Engine options"]');
 
 const accountCollections = [
   { id: "alpha", name: "Alpha Games", description: "Synthetic" },
@@ -204,8 +207,7 @@ describe("the Cloud panel of a board", () => {
   });
   afterEach(() => rmSync(work, { recursive: true, force: true }));
 
-  it("searches the board position only in a chosen collection and keeps the analysis open", async function () {
-    this.timeout(120000);
+  it("searches the board position only in a chosen collection and keeps the analysis open", async () => {
     const cloud = syntheticCloud();
     await withSyntheticCloud(work, cloud, async (app) => {
       const kept = await keepAnalysis(app);
@@ -225,8 +227,11 @@ describe("the Cloud panel of a board", () => {
         )
         .click();
       const options = app.$('[role="menu"][aria-label="Database options"]');
-      await expect(options.$("button=Lichess Masters")).toBeDisplayed();
-      await expect(options.$("button=Lichess Online")).toBeDisplayed();
+      await expect(
+        options.$("button=Choose comparison sources…"),
+      ).toBeDisplayed();
+      await expect(options.$("button=Lichess Masters")).not.toExist();
+      await expect(options.$("button=Lichess Online")).not.toExist();
       await expect(options.$("button=Zobrist Cloud")).not.toExist();
       await app.keys("Escape");
 
@@ -238,6 +243,9 @@ describe("the Cloud panel of a board", () => {
         "Beta Games",
         "Zobrist Complete",
         "Gamma Games (Planned)",
+        "---",
+        "Lichess Masters",
+        "Lichess Online",
       ]);
       await expect(
         cloudMenu(app).$("button=Gamma Games (Planned)"),
@@ -321,7 +329,7 @@ describe("the Cloud panel of a board", () => {
       for (const element of kept)
         await expect(element).toHaveAttribute("data-kept", "yes");
     });
-  });
+  }).timeout(120000);
 
   it("reuses the board's choice, compares it and opens the game at its matching move", async () => {
     const cloud = syntheticCloud();
@@ -391,12 +399,14 @@ describe("the Cloud panel of a board", () => {
       await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
         2,
       );
-      await expect(
-        app.$('header [data-board-tab][aria-selected="true"]'),
-      ).toHaveText("Ada - Ben");
-      await expect(
-        app.$('main:not([hidden]) ol button[aria-current="true"]'),
-      ).toHaveText("Nf3");
+      await expectText(
+        () => app.$('header [data-board-tab][aria-selected="true"]'),
+        "Ada - Ben",
+      );
+      await expectText(
+        () => app.$('main:not([hidden]) ol button[aria-current="true"]'),
+        "Nf3",
+      );
       expect(fetched).toEqual(["/api/collections/alpha/games/7"]);
       await expectPositions(searched);
 
@@ -416,8 +426,7 @@ describe("the Cloud panel of a board", () => {
     });
   });
 
-  it("searches Zobrist Complete in one click and asks again after a revoked choice", async function () {
-    this.timeout(120000);
+  it("searches Zobrist Complete in one click and asks again after a revoked choice", async () => {
     const cloud = syntheticCloud();
     await withSyntheticCloud(work, cloud, async (app) => {
       await openAtNf3(app);
@@ -500,10 +509,100 @@ describe("the Cloud panel of a board", () => {
       ).toBeDisplayed();
       await cloud.expectPositions(app, [...revoked, `archive ${afterE5}`]);
     });
-  });
+  }).timeout(120000);
 
-  it("asks for a collection on the first click when none is preferred", async function () {
-    this.timeout(60000);
+  it("opens engine options directly after inspecting Cloud with the pointer", async () => {
+    const cloud = syntheticCloud();
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await app.setWindowSize(1280, 800);
+      await app.$("header").$("aria/New board").click();
+      await nativeClick(app, cloudOptions(app));
+      await expect(cloudMenu(app).$("button=Engine options…")).not.toExist();
+      await nativeClick(app, title("Engine options", app));
+      await expect(engineMenu(app).$("button=Lichess Engine")).toBeEnabled();
+      await expect(engineMenu(app).$("button=Add engine…")).toBeEnabled();
+      await expect(cloudMenu(app)).not.toExist();
+      nativeKey("escape");
+      await expect(engineMenu(app)).not.toExist();
+      await expect(title("Engine options", app)).toBeFocused();
+      await expect(tile("Engine", app)).not.toExist();
+      await expect(panel(app)).not.toExist();
+
+      await nativeClick(app, title("Engine options", app));
+      await expect(engineMenu(app)).toBeDisplayed();
+      await cloud.expectPositions(app, []);
+    });
+  }).timeout(60000);
+
+  it("opens the engine options with the keyboard and leaves the analysis alone", async () => {
+    const cloud = syntheticCloud();
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await app.setWindowSize(1280, 800);
+      await app.$("header").$("aria/New board").click();
+      await showBoardTile("Engine", app);
+      const analysis = tile("Engine", app).$(
+        'section[aria-label="Engine analysis"]',
+      );
+      await app.execute(
+        'arguments[0].dataset.kept = "yes"',
+        await analysis.getElement(),
+      );
+      await cloudOptions(app).click();
+      await expect(cloudMenu(app).$("button=Alpha Games")).toBeEnabled();
+      await app.keys("ArrowUp");
+      await expect(cloudMenu(app).$("button=Lichess Online")).toBeFocused();
+      nativeKey("escape");
+      await expect(cloudOptions(app)).toBeFocused();
+      await app.execute(
+        "arguments[0].focus()",
+        await title("Engine options", app).getElement(),
+      );
+      nativeKey("enter");
+      await expect(engineMenu(app)).toBeDisplayed();
+      await expect(cloudMenu(app)).not.toExist();
+      nativeKey("down");
+      await expect(engineMenu(app).$("button=Lichess Engine")).toBeFocused();
+      nativeKey("escape");
+      await expect(engineMenu(app)).not.toExist();
+      await expect(title("Engine options", app)).toBeFocused();
+      await expect(analysis).toHaveAttribute("data-kept", "yes");
+      await expect(
+        app.$(
+          'main:not([hidden]) button[aria-label="Start engine analysis"][aria-pressed="false"]',
+        ),
+      ).toExist();
+      await cloud.expectPositions(app, []);
+    });
+  }).timeout(60000);
+
+  it("keeps the Cloud destination after a Lichess choice and searches it once", async () => {
+    const cloud = syntheticCloud();
+    await withSyntheticCloud(work, cloud, async (app) => {
+      await app.setWindowSize(1280, 800);
+      await app.$("header").$("aria/New board").click();
+      await cloudOptions(app).click();
+      await expect(cloudMenu(app).$("button=Alpha Games")).toBeEnabled();
+      await nativeClick(app, cloudMenu(app).$("button=Lichess Masters"));
+      // This profile has no Lichess account, so the pane asks for one and sends nothing.
+      const lichess = app.$(
+        'main:not([hidden]) section[aria-label="Lichess Masters"]',
+      );
+      await expect(lichess).toHaveText(/Connect Lichess in User/);
+      await expect(cloudButton(app)).toHaveAttribute(
+        "title",
+        "Search this position in Zobrist Complete",
+      );
+      await cloud.expectPositions(app, []);
+      await nativeClick(app, cloudButton(app));
+      await expect(
+        panel(app).$('button[aria-label="Play Nf3"]'),
+      ).toBeDisplayed();
+      await expect(lichess).toBeDisplayed();
+      await cloud.expectPositions(app, [`archive ${start}`]);
+    });
+  }).timeout(60000);
+
+  it("asks for a collection on the first click when none is preferred", async () => {
     const cloud = syntheticCloud(accountCollections.slice(0, 2));
     await withSyntheticCloud(work, cloud, async (app) => {
       await app.setWindowSize(1280, 800);
@@ -518,10 +617,9 @@ describe("the Cloud panel of a board", () => {
       ).toBeDisplayed();
       await cloud.expectPositions(app, [`beta ${start}`]);
     });
-  });
+  }).timeout(60000);
 
-  it("sends nothing for a panel that was closed or left before the grants arrived", async function () {
-    this.timeout(60000);
+  it("sends nothing for a panel that was closed or left before the grants arrived", async () => {
     let grant = () => {};
     const cloud = syntheticCloud(
       accountCollections,
@@ -558,10 +656,9 @@ describe("the Cloud panel of a board", () => {
       await expect(panel(app)).not.toExist();
       await cloud.expectPositions(app, []);
     });
-  });
+  }).timeout(60000);
 
-  it("explains missing access and leaves the comparison usable", async function () {
-    this.timeout(60000);
+  it("explains missing access and leaves the comparison usable", async () => {
     await withDesktopApp(join(work, "data"), async (app) => {
       await app.setWindowSize(1280, 800);
       await app.$("header").$("aria/New board").click();
@@ -586,5 +683,5 @@ describe("the Cloud panel of a board", () => {
       await cloudButton(app).click();
       await expect(panel(app)).not.toExist();
     });
-  });
+  }).timeout(60000);
 });

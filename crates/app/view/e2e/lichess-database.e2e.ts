@@ -7,11 +7,13 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { play, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { importPgn } from "./file-picker";
 import { exportOrigin, exportPaths, replyWith } from "./game-export";
 import { expectFilePickerReady, expectSelectedCollection } from "./library";
+import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
-import { choose } from "./tiles";
+import { choose, menu, title } from "./tiles";
 
 const opening = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const afterE4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
@@ -61,8 +63,7 @@ describe("Lichess in a database tile", () => {
   afterEach(() => rmSync(work, { recursive: true, force: true }));
 
   for (const source of ["Masters", "Online"]) {
-    it(`opens a game from the ${source} sample at e4 and keeps the original board`, async function () {
-      this.timeout(60000);
+    it(`opens a game from the ${source} sample at e4 and keeps the original board`, async () => {
       const master = source === "Masters";
       await visitPage(
         work,
@@ -71,10 +72,10 @@ describe("Lichess in a database tile", () => {
           await app.setWindowSize(1280, 800);
           await app.$("header").$("aria/New board").click();
           await app
-            .$('main:not([hidden]) button[aria-label="Database options"]')
+            .$('main:not([hidden]) button[aria-label="Cloud options"]')
             .click();
           await app
-            .$('[role="menu"][aria-label="Database options"]')
+            .$('[role="menu"][aria-label="Cloud options"]')
             .$(`button=Lichess ${source}`)
             .click();
           const pane = app.$(
@@ -129,18 +130,20 @@ describe("Lichess in a database tile", () => {
           } else {
             await first.click();
             await app.keys("ArrowDown");
-            await expect(table.$('tr[aria-selected="true"]')).toHaveText(/Eve/);
+            await expectText(() => table.$('tr[aria-selected="true"]'), /Eve/);
             await app.keys("Enter");
           }
           await expect(
             app.$$("header [data-board-tab]"),
           ).toBeElementsArrayOfSize(2);
-          await expect(
-            app.$('header [data-board-tab][aria-selected="true"]'),
-          ).toHaveText(master ? "Ada - Ben" : "Eve - Ben");
-          await expect(
-            app.$('main:not([hidden]) button[aria-current="true"]'),
-          ).toHaveText("e4");
+          await expectText(
+            () => app.$('header [data-board-tab][aria-selected="true"]'),
+            master ? "Ada - Ben" : "Eve - Ben",
+          );
+          await expectText(
+            () => app.$('main:not([hidden]) button[aria-current="true"]'),
+            "e4",
+          );
           expect((await exportPaths()).at(-1)).toBe(
             master ? "/masters/pgn/Master01" : "/game/export/OnLine02",
           );
@@ -148,29 +151,80 @@ describe("Lichess in a database tile", () => {
             await app
               .$('main:not([hidden]) button[aria-label="Previous game"]')
               .click();
-            await expect(
-              app.$('header [data-board-tab][aria-selected="true"]'),
-            ).toHaveText("Ada - Ben");
-            await expect(
-              app.$('main:not([hidden]) button[aria-current="true"]'),
-            ).toHaveText("e4");
+            await expectText(
+              () => app.$('header [data-board-tab][aria-selected="true"]'),
+              "Ada - Ben",
+            );
+            await expectText(
+              () => app.$('main:not([hidden]) button[aria-current="true"]'),
+              "e4",
+            );
             expect((await exportPaths()).at(-1)).toBe("/game/export/OnLine01");
           }
         },
         { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
       );
-    });
+    }).timeout(60000);
   }
 
-  it("opens a sample game from below the moves without another lookup", async function () {
-    this.timeout(60000);
+  it("keeps one pane for each Lichess source without Cloud access", async () => {
     await visitPage(
       work,
       "Files",
       async (app) => {
         await app.setWindowSize(1280, 800);
         await app.$("header").$("aria/New board").click();
-        await choose("Database options", "Lichess Masters", app);
+        const board = app.$("main[data-game]:not([hidden]) cg-board");
+        await expect(board).toBeDisplayed();
+        await app.execute(
+          'arguments[0].dataset.kept = "yes"',
+          await board.getElement(),
+        );
+        const arrow = title("Cloud options", app);
+        const entry = (name: string) => menu(app).$(`button=${name}`);
+        const pane = (source: string) =>
+          `main:not([hidden]) section[aria-label="Lichess ${source}"]`;
+
+        await arrow.click();
+        await expect(
+          entry("Zobrist Cloud is not set up on this device."),
+        ).toBeDisabled();
+        nativeKey("escape");
+        await expect(menu(app)).not.toExist();
+        await expect(arrow).toBeFocused();
+        // A lookup leaves after 350 ms, so one sent too early would have arrived by then.
+        await app.pause(550);
+        expect(await exportPaths()).toEqual([]);
+
+        for (const source of ["Masters", "Online", "Masters"]) {
+          await nativeClick(app, arrow);
+          await nativeClick(app, entry(`Lichess ${source}`));
+          await expect(
+            app.$(pane(source)).$('button[aria-label="Play e4"]'),
+          ).toBeDisplayed();
+        }
+        await app.pause(550);
+        for (const source of ["Masters", "Online"])
+          await expect(app.$$(pane(source))).toBeElementsArrayOfSize(1);
+        const paths = await exportPaths();
+        expect(paths.map((path) => path.split("?")[0])).toEqual([
+          "/masters",
+          "/lichess",
+        ]);
+        await expect(board).toHaveAttribute("data-kept", "yes");
+      },
+      { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
+    );
+  }).timeout(60000);
+
+  it("opens a sample game from below the moves without another lookup", async () => {
+    await visitPage(
+      work,
+      "Files",
+      async (app) => {
+        await app.setWindowSize(1280, 800);
+        await app.$("header").$("aria/New board").click();
+        await choose("Cloud options", "Lichess Masters", app);
         const pane = app.$(
           'main:not([hidden]) section[aria-label="Lichess Masters"]',
         );
@@ -189,12 +243,14 @@ describe("Lichess in a database tile", () => {
         await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
           2,
         );
-        await expect(
-          app.$('header [data-board-tab][aria-selected="true"]'),
-        ).toHaveText("Ada - Ben");
-        await expect(
-          app.$('main:not([hidden]) button[aria-current="true"]'),
-        ).toHaveText("e4");
+        await expectText(
+          () => app.$('header [data-board-tab][aria-selected="true"]'),
+          "Ada - Ben",
+        );
+        await expectText(
+          () => app.$('main:not([hidden]) button[aria-current="true"]'),
+          "e4",
+        );
         expect(await exportPaths()).toEqual([
           ...looked,
           "/masters/pgn/Master01",
@@ -202,10 +258,9 @@ describe("Lichess in a database tile", () => {
       },
       { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
     );
-  });
+  }).timeout(60000);
 
-  it("applies online groups and months together and resets to all games", async function () {
-    this.timeout(60000);
+  it("applies online groups and months together and resets to all games", async () => {
     await visitPage(
       work,
       "Files",
@@ -213,10 +268,10 @@ describe("Lichess in a database tile", () => {
         await app.setWindowSize(1280, 800);
         await app.$("header").$("aria/New board").click();
         await app
-          .$('main:not([hidden]) button[aria-label="Database options"]')
+          .$('main:not([hidden]) button[aria-label="Cloud options"]')
           .click();
         await app
-          .$('[role="menu"][aria-label="Database options"]')
+          .$('[role="menu"][aria-label="Cloud options"]')
           .$("button=Lichess Online")
           .click();
         const pane = app.$(
@@ -285,10 +340,9 @@ describe("Lichess in a database tile", () => {
       },
       { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
     );
-  });
+  }).timeout(60000);
 
-  it("compares the position with a local collection only after choosing Lichess", async function () {
-    this.timeout(60000);
+  it("compares the position with a local collection only after choosing Lichess", async () => {
     await visitPage(
       work,
       "Files",
@@ -344,11 +398,10 @@ describe("Lichess in a database tile", () => {
       },
       { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
     );
-  });
+  }).timeout(60000);
 
   for (const held of ["Explorer", "Cloud"] as const) {
-    it(`shows both Lichess answers for the current position after a slow ${held} reply`, async function () {
-      this.timeout(60000);
+    it(`shows both Lichess answers for the current position after a slow ${held} reply`, async () => {
       const lookups: Lookup[] = [];
       const server = createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -388,7 +441,7 @@ describe("Lichess in a database tile", () => {
             await app.$("header").$("aria/New board").click();
             await showBoardTile("Engine", app);
             await choose("Engine options", "Lichess Engine", app);
-            await choose("Database options", "Lichess Masters", app);
+            await choose("Cloud options", "Lichess Masters", app);
             let slow = await received(1);
             if (held === "Cloud") {
               answer(slow);
@@ -441,6 +494,6 @@ describe("Lichess in a database tile", () => {
         server.close();
         server.closeAllConnections();
       }
-    });
+    }).timeout(60000);
   }
 });

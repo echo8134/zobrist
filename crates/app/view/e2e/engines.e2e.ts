@@ -15,6 +15,7 @@ import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { answerNextPicker, pick } from "./file-picker";
 import { nativeKey } from "./native-key";
+import { nativeClick, nativePointer } from "./native-pointer";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
 
@@ -40,8 +41,7 @@ async function checkRows(
 }
 
 describe("the page Engines", () => {
-  it("edits only the chosen engine and saves a reset only on Save", async function () {
-    this.timeout(60_000);
+  it("edits only the chosen engine and saves a reset only on Save", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-engine-options-"));
     const first = join(work, "first");
     const second = join(work, "second");
@@ -95,10 +95,37 @@ done
           "max",
           "33554432",
         );
-        await expect(field("Memory (Hash, MB) slider")).toHaveAttribute(
-          "max",
-          "1024",
+        // The slider position is the power of two: 0 is 1 MB and 10 is 1024 MB.
+        const memory = field("Memory (Hash, MB)");
+        const slider = field("Memory (Hash, MB) slider");
+        const expectMemory = async (index: number) => {
+          await expect(slider).toHaveValue(String(index));
+          await expect(memory).toHaveValue(String(2 ** index));
+        };
+        await expect(slider).toHaveAttribute("min", "0");
+        await expect(slider).toHaveAttribute("max", "10");
+        await expect(slider).toHaveAttribute("aria-valuetext", "16 MB");
+        await expectMemory(4);
+        await session.execute(
+          "arguments[0].focus()",
+          await slider.getElement(),
         );
+        await expect(slider).toBeFocused();
+        nativeKey("right");
+        await expectMemory(5);
+        await expect(slider).toHaveAttribute("aria-valuetext", "32 MB");
+        nativeKey("end");
+        await expectMemory(10);
+        nativeKey("home");
+        for (let index = 0; index <= 10; index++) {
+          await expectMemory(index);
+          if (index < 10) nativeKey("right");
+        }
+        await memory.setValue("192");
+        await field("Save").click();
+        await expect(dialog()).not.toExist();
+        await open("second");
+        await expect(field("Memory (Hash, MB)")).toHaveValue("192");
         await expect(dialog().$("b=MultiPV")).toBeDisplayed();
         await expect(dialog().$("label=MultiPV")).not.toExist();
         await field("Threads").setValue("1025");
@@ -149,7 +176,7 @@ done
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 
   it("keeps a test result when the player leaves Engines during the handshake", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-test-return-"));
@@ -331,8 +358,187 @@ done
     }
   });
 
-  it("remembers local engine paths and the player's default after restarting", async function () {
-    this.timeout(60_000);
+  it("gives every engine section the same heading in light and dark, wide and narrow", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-engine-headings-"));
+    try {
+      await visitPage(work, "Engines", async (session) => {
+        const page = session.$("main:not([hidden])");
+        const catalog = page.$('section[aria-label="Public engines"]');
+        const browse = catalog.$("button=Browse more engines…");
+        const more = catalog.$('section[aria-label="More engines"]');
+        const details = catalog.$$("h2 ~ span");
+        const heading = async (name: string) =>
+          session.execute<
+            Record<string, string | number>,
+            [WebdriverIO.Element]
+          >(
+            `
+            const [title] = arguments;
+            const text = getComputedStyle(title);
+            const icon = getComputedStyle(title.querySelector("svg"));
+            const row = getComputedStyle(title.parentElement);
+            const { left, height } = title.getBoundingClientRect();
+            return {
+              left: Math.round(left),
+              height: Math.round(height),
+              font: [text.fontSize, text.fontWeight, text.lineHeight].join(" "),
+              colour: text.color,
+              icon: [icon.width, icon.height, icon.color].join(" "),
+              gapBelow: row.marginBottom,
+              line: row.borderBottomWidth,
+              background: row.backgroundColor,
+            };
+          `,
+            await page.$(`h2=${name}`).getElement(),
+          );
+        await expect(browse).toBeEnabled();
+        for (const [theme, colour] of [
+          ["light", "rgb(27, 34, 38)"],
+          ["dark", "rgb(237, 241, 244)"],
+        ] as const) {
+          await session.execute(
+            "document.documentElement.dataset.theme = arguments[0]",
+            theme,
+          );
+          for (const width of [1280, 640]) {
+            await session.setWindowSize(width, 800);
+            await session.waitUntil(
+              async () =>
+                Number(await session.execute("return innerWidth;")) === width,
+              { timeoutMsg: `Expected a window ${width} pixels wide` },
+            );
+            for (const expanded of ["false", "true"]) {
+              if ((await browse.getAttribute("aria-expanded")) !== expanded)
+                await browse.click();
+              await expect(browse).toHaveAttribute("aria-expanded", expanded);
+              if (expanded === "true") await expect(more).toBeDisplayed();
+              else await expect(more).not.toBeDisplayed();
+              const first = await heading("Public engines");
+              expect(first).toMatchObject({
+                colour,
+                line: "0px",
+                background: "rgba(0, 0, 0, 0)",
+              });
+              expect(await heading("Local engines")).toEqual(first);
+              expect(await heading("Cloud engines")).toEqual(first);
+              expect(await heading("Remote engines")).toEqual(first);
+              await expect(details).toBeElementsArrayOfSize(2);
+              await expect(details[0]).toHaveText("Open source · Runs locally");
+              await expect(details[1]).toHaveText(/^(Linux|Windows|macOS) /);
+              await expect(details[0]).toBeDisplayed();
+              await expect(details[1]).toBeDisplayed();
+              expect(
+                await session.execute(
+                  "return arguments[0].scrollWidth <= arguments[0].clientWidth",
+                  await page.getElement(),
+                ),
+              ).toBe(true);
+            }
+          }
+        }
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }).timeout(60_000);
+
+  it("opens the engine menu of each board in a split with the pointer and the keyboard", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-engine-menus-"));
+    const program = join(work, "analysis");
+    try {
+      copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
+      chmodSync(program, 0o700);
+      await visitPage(work, "Engines", async (session) => {
+        await pick("Engine", program, session);
+        await expect(
+          session.$("main:not([hidden]) li").$("span=Default"),
+        ).toBeDisplayed();
+        await session.setWindowSize(1280, 800);
+        for (const count of [1, 2]) {
+          await session.$("header").$("aria/New board").click();
+          await expect(
+            session.$$("header [data-board-tab]"),
+          ).toBeElementsArrayOfSize(count);
+        }
+        await nativeClick(
+          session,
+          session.$('header [data-board-tab][aria-selected="false"]'),
+          "right",
+        );
+        await session
+          .$('[role="menu"][aria-label="Tab actions"]')
+          .$("aria/New split view with current tab")
+          .click();
+
+        const pane = (side: string) =>
+          session.$(`main[aria-label="${side} pane"]`);
+        const engine = 'section[aria-label="Engine"]';
+        for (const input of ["pointer", "keyboard"]) {
+          for (const [side, otherSide] of [
+            ["Left", "Right"],
+            ["Right", "Left"],
+          ] as const) {
+            const board = pane(side);
+            const arrow = board.$('button[aria-label="Engine options"]');
+            const choices = board.$(
+              '[role="menu"][aria-label="Engine options"]',
+            );
+            const choice = (name: string) =>
+              choices.$(`button[aria-label="${name}"]`);
+            const open = async () => {
+              if (input === "pointer") await nativeClick(session, arrow);
+              else {
+                await session.execute(
+                  "arguments[0].focus()",
+                  await arrow.getElement(),
+                );
+                nativeKey("enter");
+              }
+              await expect(choice("analysis")).toBeEnabled();
+              await expect(choice("Add engine tile")).toBeEnabled();
+              await expect(session.$$('[role="menu"]')).toBeElementsArrayOfSize(
+                1,
+              );
+              await expect(board).toHaveAttribute("data-focused", "true");
+            };
+
+            await open();
+            nativeKey("escape");
+            await expect(choices).not.toExist();
+            await expect(arrow).toBeFocused();
+            await expect(board.$(engine)).not.toExist();
+
+            await open();
+            if (input === "pointer") {
+              // The tooltip of the arrow could cover the entry and take the press.
+              nativePointer("move", "0", "0");
+              await nativeClick(session, choice("Add engine tile"));
+            } else {
+              for (const name of [
+                "Lichess Engine",
+                "ChessDB",
+                "analysis",
+                "Add engine tile",
+              ]) {
+                nativeKey("down");
+                await expect(choice(name)).toBeFocused();
+              }
+              nativeKey("enter");
+            }
+            await expect(choices).not.toExist();
+            await expect(board.$(engine)).toBeDisplayed();
+            await expect(pane(otherSide).$(engine)).not.toExist();
+            await board.$('button[aria-label="Close Engine"]').click();
+            await expect(board.$(engine)).not.toExist();
+          }
+        }
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }).timeout(120_000);
+
+  it("remembers local engine paths and the player's default after restarting", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-engines-"));
     const first = join(work, "sample-a");
     const second = join(work, "sample-b");
@@ -409,6 +615,22 @@ done
         }
         await browse.click();
         await expect(more).toBeDisplayed();
+        const ratings = await more
+          .$$("strong")
+          .map(async (rating) => Number(await rating.getText()));
+        expect(ratings.length).toBeGreaterThan(1);
+        expect(ratings).toEqual(ratings.toSorted((a, b) => b - a));
+        // Escape closes About first and leaves the list open.
+        const about = more.$("aria/About PlentyChess");
+        await about.click();
+        const evidence = session.$("dialog:modal");
+        await expect(evidence).toHaveText(
+          expect.stringContaining("PlentyChess 8.0.0 64-bit, 2,579 games"),
+        );
+        nativeKey("escape");
+        await expect(evidence).not.toExist();
+        await expect(browse).toHaveAttribute("aria-expanded", "true");
+        await expect(about).toBeFocused();
         await session.keys("Escape");
         await expect(browse).toHaveAttribute("aria-expanded", "false");
         await expect(more).not.toBeDisplayed();
@@ -417,6 +639,7 @@ done
           'main:not([hidden]) section[aria-label="Cloud engines"]',
         );
         await expect(cloud.$("small=Free")).toBeDisplayed();
+        await expect(cloud.$$("small=Free")).toBeElementsArrayOfSize(2);
         await expect(
           session.$(
             'main:not([hidden]) section[aria-label="Remote engines"] p',
@@ -485,5 +708,5 @@ done
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 });

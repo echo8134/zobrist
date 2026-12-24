@@ -15,8 +15,6 @@ import {
   apply,
   type Change,
   canGoBack,
-  closeOrAsk,
-  closeTab,
   documentKey,
   focusOf,
   openTab,
@@ -41,6 +39,7 @@ import { components, type PageName } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
 import type { MenuAction } from "../controls/Menu";
 import { answersOnTheirWay, ask } from "../ipc";
+import { addStep, FeedbackSteps, noSteps, visitOf } from "./FeedbackSteps";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
 import { type Listed, PageArea } from "./PageArea";
@@ -157,6 +156,7 @@ export function Frame() {
     discard: () => void;
   }>();
   const [iconBarOpen, setIconBarOpen] = useState(true);
+  const [recording, setRecording] = useState(noSteps);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -216,6 +216,8 @@ export function Frame() {
       for (const { id, page, picker } of open)
         if (!picker) visited.set(id, (visited.get(id) ?? new Set()).add(page));
       setShown(newest.current);
+      const step = visitOf(next, before, newest.current);
+      if (step) setRecording(addStep(step));
       session.changed(before, next);
     },
     [session, workspaces, visited],
@@ -333,7 +335,13 @@ export function Frame() {
     }),
     [change, app, hasDraft],
   );
-  const { edit, prompt, afterSave } = usePaneChanges(newest, boards, hasDraft);
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  const {
+    edit,
+    prompt,
+    close: closeBoard,
+    afterSave,
+  } = usePaneChanges(newest, boards, hasDraft, restoreFocus);
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
     if (restoring.current !== undefined) return;
@@ -432,7 +440,6 @@ export function Frame() {
     };
   }, [change, hasDraft, restore, session, tell]);
 
-  const restoreFocus = useRef<HTMLElement | null>(null);
   const rememberFocus = useCallback(() => {
     if (newest.current.asksToClose !== undefined) return;
     const field = document.activeElement;
@@ -453,9 +460,9 @@ export function Frame() {
       const board = document.querySelector(`main[data-game="${game}"]`);
       if (!board?.contains(restoreFocus.current)) restoreFocus.current = null;
       restoreFocus.current?.blur();
-      void closeOrAsk(game, boards.now, change, () => hasDraft(game));
+      closeBoard(game);
     },
-    [boards, change, hasDraft],
+    [change, closeBoard],
   );
 
   useLayoutEffect(() => {
@@ -530,14 +537,7 @@ export function Frame() {
       </main>
     );
   }
-  const {
-    tabs,
-    page,
-    shownTab,
-    asksToClose,
-    documents = [],
-    pages: pageTabs = [],
-  } = shown;
+  const { tabs, page, shownTab, documents = [], pages: pageTabs = [] } = shown;
   const focus = focusOf(shown);
   const pair = activePair(shown);
   const share = pair?.share ?? 50;
@@ -742,16 +742,10 @@ export function Frame() {
             ?.focus();
         }}
         onBeforeTabPress={rememberFocus}
-        onCloseWithoutSaving={(game) => closeTab(game, change)}
-        onKeepTab={() => {
-          change({ type: "keepTab" });
-          if (asksToClose === shownTab)
-            restoreFocus.current?.focus({ preventScroll: true });
-          restoreFocus.current = null;
-        }}
       />
       <IconBar
         open={iconBarOpen}
+        recording={recording.active}
         currentPage={
           shownTab === undefined &&
           !pageTabs.some((tab) => tab.picker && tab.id === shown.shownPage)
@@ -820,12 +814,16 @@ export function Frame() {
               return [...(visited.get(tab.id) ?? [tab.page])].map(
                 (each) =>
                   (each !== "Home" || tab !== filesTab) && (
-                    <PageArea
+                    <FeedbackSteps
                       key={`${tab.id} ${each}`}
-                      {...listProps}
-                      {...(tab.page === each ? pane : { active: false })}
-                      page={each}
-                    />
+                      value={{ recording, setRecording }}
+                    >
+                      <PageArea
+                        {...listProps}
+                        {...(tab.page === each ? pane : { active: false })}
+                        page={each}
+                      />
+                    </FeedbackSteps>
                   ),
               );
             })}

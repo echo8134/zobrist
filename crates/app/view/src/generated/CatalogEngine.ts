@@ -3,4 +3,4 @@
 /**
  * Projects with reviewed releases.
  */
-export type CatalogEngine = "Stockfish" | "Lc0" | "Reckless" | "PlentyChess" | "Pawnocchio";
+export type CatalogEngine = "Stockfish" | "Lc0" | "Reckless" | "PlentyChess" | "Pawnocchio" | "Coda" | "Hobbes" | "Viridithas" | "Crownd" | "Cinder" | "Stormphrax";

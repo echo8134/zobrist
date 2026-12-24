@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # Runs the end-to-end tests: the real app on virtual displays that live in containers.
-# Usage: scripts/check-e2e.sh, after the view is installed and built. Exit 0 when every spec
-# file passes.
+# Usage: scripts/check-e2e.sh [K/N], after the view is installed and built. Exit 0 when every
+# spec file passes. K/N runs share K of the N shares into which CI splits the files. With --image,
+# it only builds the image of the displays.
 set -u -o pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
-
-cargo build -p zobrist-app -p zobrist-cli --features webdriver --locked || exit 1
 
 # The tag names the content of the Dockerfile, so the image is built again only when that changes.
 image="zobrist-display:$(sha256sum scripts/display.Dockerfile | cut -c 1-12)"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   docker build --quiet --tag "$image" - <scripts/display.Dockerfile >/dev/null || exit 1
 fi
+[ "${1:-}" = "--image" ] && exit 0
+if ! [[ "${1:-1/1}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+  echo "check-e2e: $1 is not a share like 1/3" >&2
+  exit 1
+fi
+machine=$((BASH_REMATCH[1] - 1))
+machines=${BASH_REMATCH[2]}
+
+cargo build -p zobrist-app -p zobrist-cli --features webdriver --locked || exit 1
 
 view=crates/app/view
 shopt -s nullglob
@@ -20,9 +28,48 @@ if [ "${#specs[@]}" -eq 0 ]; then
   echo "check-e2e: no desktop specs found in $view/e2e" >&2
   exit 1
 fi
+# WebdriverIO reads the time limit of a test before it calls the test, so a limit that the test
+# sets itself does nothing. A test that then runs into the default limit keeps using the display.
+if grep --null-data --perl-regexp --files-with-matches \
+  'async function \(\) \{\s+this\.timeout\(' "${specs[@]}" | tr '\0' '\n' | grep .; then
+  echo "check-e2e: use it(…).timeout(…) in these files, not this.timeout(…) inside a test" >&2
+  exit 1
+fi
 # With the full desktop suite in #265, two displays hit the gate timeout.
 runners=3
-[ "${#specs[@]}" -lt "$runners" ] && runners=${#specs[@]}
+if [ "${#specs[@]}" -lt $((runners * machines)) ]; then
+  echo "check-e2e: fewer specs than displays in all shares" >&2
+  exit 1
+fi
+
+# The slowest runner decides how long the suite takes. WebdriverIO's --shard splits the files by
+# name, and the long ones start with the same letters. So the longest file goes first, and each
+# file goes to the runner with the least work. The seconds come from a CI log and only have to be
+# roughly right. A file without an entry counts as 20 seconds.
+declare -A seconds
+while read -r duration name; do
+  seconds[$name]=$duration
+done <"$view/e2e/seconds.txt"
+loads=()
+shares=()
+for ((runner = 0; runner < runners * machines; runner++)); do
+  loads[runner]=0
+done
+while read -r duration name; do
+  least=0
+  for runner in "${!loads[@]}"; do
+    [ "${loads[runner]}" -lt "${loads[least]}" ] && least=$runner
+  done
+  loads[least]=$((loads[least] + duration))
+  shares[least]+=" e2e/$name"
+done < <(
+  for spec in "${specs[@]}"; do
+    name=${spec##*/}
+    echo "${seconds[$name]:-20} $name"
+  done | sort --key=1,1nr --key=2
+)
+# Every machine works out all shares and runs its own.
+shares=("${shares[@]:machine * runners:runners}")
 
 containers=()
 ports=()
@@ -63,13 +110,14 @@ done
 
 for ((runner = 0; runner < runners; runner++)); do
   shard="$((runner + 1))/$runners"
+  read -r -a share <<<"${shares[runner]}"
   # An X display number is its TCP port minus 6000. The WebDriver server in the app needs a port
   # of its own. Docker holds the display port for this runner alone, so the port at a fixed
   # distance below it belongs to no other runner, and it lies below the range that Docker picks
   # from.
   env --unset=WAYLAND_DISPLAY GDK_BACKEND=x11 DISPLAY="127.0.0.1:$((ports[runner] - 6000))" \
     TAURI_WEBDRIVER_PORT="$((ports[runner] - 30000))" \
-    pnpm --dir "$view" run e2e --shard "$shard" > >(sed -u "s|^|[desktop $shard] |") 2>&1 &
+    pnpm --dir "$view" run e2e --spec "${share[@]}" > >(sed -u "s|^|[desktop $shard] |") 2>&1 &
   pids[runner]=$!
 done
 

@@ -44,8 +44,7 @@ async function expectExit(pid: number) {
 }
 
 describe("the default engine on the board", () => {
-  it("starts the selected program after a restart with an existing engine list", async function () {
-    this.timeout(60_000);
+  it("starts the selected program after a restart with an existing engine list", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-engine-default-"));
     const first = join(work, "two-lines");
     const second = join(work, "single-line");
@@ -83,7 +82,7 @@ describe("the default engine on the board", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 
   const linesTest =
     "starts with the tile and follows the chosen number of lines";
@@ -245,8 +244,7 @@ describe("the default engine on the board", () => {
     }
   }).timeout(60_000);
 
-  it("follows the position until stopped and exits when its board closes", async function () {
-    this.timeout(60_000);
+  it("follows the position until stopped and exits when its board closes", async () => {
     mkdirSync(screenshots, { recursive: true });
     const work = mkdtempSync(join(screenshots, "analysis-"));
     const two = join(work, "two-lines");
@@ -372,7 +370,10 @@ describe("the default engine on the board", () => {
         await session
           .$("header [role=tab][data-board-tab][aria-selected=true] + button")
           .click();
-        await session.$("header").$("button=Close").click();
+        await session
+          .$('dialog[aria-labelledby="close-message"]')
+          .$("button=Discard")
+          .click();
         await expectExit(onePid);
         await control("Start engine").click();
         await session.waitUntil(() =>
@@ -385,7 +386,7 @@ describe("the default engine on the board", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 
   const departures: [
     string,

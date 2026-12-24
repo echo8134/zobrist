@@ -92,11 +92,12 @@ describe("training and variation display", () => {
       );
       if (middle) await nativeClick(browser, browser.$(active), "middle");
       else await nativeClick(browser, browser.$(`${active} + button`));
-      const keep = () => browser.$("header").$("button=Keep");
-      await expect(keep()).toBeDisplayed();
+      const cancel = () =>
+        browser.$('dialog[aria-labelledby="close-message"]').$("button=Cancel");
+      await expect(cancel()).toBeDisplayed();
       await expect(editor).not.toBeFocused();
       // The driver's click moves the focus to the button afterwards, and the focus is lost when the button goes.
-      await nativeClick(browser, keep());
+      await nativeClick(browser, cancel());
       await expect(editor).toBeFocused();
       await expect(editor).toHaveValue("A plan");
       expect(

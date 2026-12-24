@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use axum::http::{HeaderMap, header};
 use constant_time_eq::constant_time_eq_32;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use zobrist_store::Database;
+use zobrist_store::{Database, position_index_path};
 
 use crate::origin::Origin;
 use crate::workos::{NONCE, WorkOs};
@@ -94,8 +95,25 @@ impl Accounts {
             if !valid_id(&collection.id) || library.contains_key(&collection.id) {
                 return Err("Invalid or duplicate collection ID.".into());
             }
-            let database = Database::open(&directory.join(collection.path))
+            let path = directory.join(collection.path);
+            let mut database = Database::open(&path)
                 .map_err(|error| format!("Cannot open collection {}: {error}", collection.id))?;
+            let index = position_index_path(&path);
+            if index.exists() {
+                let refused = match database.use_position_index(&index) {
+                    Ok(true) => None,
+                    Ok(false) => Some("it is damaged or belongs to other games".to_owned()),
+                    Err(error) => Some(error.to_string()),
+                };
+                if let Some(reason) = refused {
+                    writeln!(
+                        io::stderr(),
+                        "Searching collection {} without its position index: {reason}",
+                        collection.id
+                    )
+                    .ok();
+                }
+            }
             library.insert(
                 collection.id.clone(),
                 Collection {

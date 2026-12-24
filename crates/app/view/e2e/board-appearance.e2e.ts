@@ -13,6 +13,7 @@ import {
 } from "./board";
 
 import { withDesktopApp } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
 import { tile } from "./tiles";
@@ -672,8 +673,7 @@ describe("board appearance", () => {
     });
   }).timeout(60_000);
 
-  it("shows one Settings category beside the list and keeps a changed choice while another shows", async function () {
-    this.timeout(60000);
+  it("shows one Settings category beside the list and keeps a changed choice while another shows", async () => {
     const data = `${runDirectory}/settings-categories`;
     await withDesktopApp(data, async (app) => {
       await settings(app).click();
@@ -771,10 +771,9 @@ describe("board appearance", () => {
       await expect(control(app, "Studio")).toBeChecked();
       await expect(app.$('main input[type="range"]')).toHaveValue("75");
     });
-  });
+  }).timeout(60000);
 
-  it("recolours the window from Settings → Theme with the pointer and the keyboard and leaves the board as it was", async function () {
-    this.timeout(60000);
+  it("recolours the window from Settings → Theme with the pointer and the keyboard and leaves the board as it was", async () => {
     await withDesktopApp(`${runDirectory}/window-themes`, async (app) => {
       await expectTheme(app, "Dark");
       await openBoard(app, 1);
@@ -800,10 +799,12 @@ describe("board appearance", () => {
         await expectChosenTheme(app, name);
         await expectTheme(app, name);
       }
-      const focused = picker.$("label:focus-within");
-      await expect(focused).toHaveText("Sepia");
-      expect((await focused.getCSSProperty("outline-width")).value).toBe("2px");
-      expect((await focused.getCSSProperty("outline-style")).value).toBe(
+      const focused = () => picker.$("label:focus-within");
+      await expectText(() => focused(), "Sepia");
+      expect((await focused().getCSSProperty("outline-width")).value).toBe(
+        "2px",
+      );
+      expect((await focused().getCSSProperty("outline-style")).value).toBe(
         "solid",
       );
 
@@ -830,10 +831,9 @@ describe("board appearance", () => {
       );
       await expectTheme(app, "Sepia");
     });
-  });
+  }).timeout(60000);
 
-  it("keeps the theme and a separate board choice after quitting the app", async function () {
-    this.timeout(60000);
+  it("keeps the theme and a separate board choice after quitting the app", async () => {
     const data = `${runDirectory}/window-theme-restart`;
     await withDesktopApp(data, async (app) => {
       await settings(app).click();
@@ -859,7 +859,7 @@ describe("board appearance", () => {
       await expect(control(app, "Green")).toBeChecked();
       await expect(control(app, "Chessnut")).toBeChecked();
     });
-  });
+  }).timeout(60000);
 
   it("previews a custom theme from a preset and puts the preset back on Cancel and Escape", async () => {
     const data = `${runDirectory}/custom-theme-preview`;
@@ -969,6 +969,141 @@ describe("board appearance", () => {
       await expect(customise(app)).toBeFocused();
       await expectTheme(app, "Dark");
       expect(await storedCustomTheme(app)).toBe(null);
+    });
+  });
+
+  it("keeps the Settings categories in line with the sidebar and puts them above the controls in a narrow window", async () => {
+    await withDesktopApp(`${runDirectory}/settings-layout`, async (app) => {
+      const resize = async (width: number) => {
+        await app.setWindowSize(width, 720);
+        await app.waitUntil(
+          () =>
+            app.execute<boolean, [number]>(
+              "return innerWidth <= arguments[0]",
+              width,
+            ),
+          { timeoutMsg: `Expected a window at most ${width} pixels wide` },
+        );
+      };
+      const layout = async (name: string): Promise<Record<string, boolean>> => {
+        await settingsCategory(app, name).click();
+        await expect(settingsCategory(app, name)).toHaveAttribute(
+          "aria-current",
+          "true",
+        );
+        return JSON.parse(
+          String(
+            await app.execute<string, []>(`
+              const page = document.querySelector('main[data-section="Settings"]:not([hidden])');
+              const list = page.querySelector('ul[aria-label="Categories"]');
+              const shown = list.parentElement.querySelector(":scope > div:not([hidden])");
+              page.scrollTop = page.scrollHeight;
+              const box = (element) => element.getBoundingClientRect();
+              const entry = box(document.querySelector('nav button[aria-label="Settings"]'));
+              return JSON.stringify({
+                scrolls: page.scrollTop > 0,
+                sameEntries: [...list.querySelectorAll("button")]
+                  .every((button) => Math.abs(box(button).height - entry.height) < 1),
+                beside: box(list).right <= box(shown).left,
+                above: box(list).bottom <= box(shown).top,
+                inSight: box(list).top >= box(page).top && box(list).bottom <= box(page).bottom,
+                reachesBottom: Math.abs(box(shown).bottom - box(page).bottom) < 1,
+                fits: page.scrollWidth <= page.clientWidth,
+              });
+            `),
+          ),
+        );
+      };
+      await settings(app).click();
+      await resize(1000);
+      const wide = {
+        sameEntries: true,
+        beside: true,
+        above: false,
+        inSight: true,
+        reachesBottom: true,
+        fits: true,
+      };
+      expect(await layout("Board appearance")).toEqual({
+        ...wide,
+        scrolls: true,
+      });
+      expect(await layout("About")).toEqual({ ...wide, scrolls: false });
+      await resize(480);
+      for (const name of ["Board appearance", "Theme", "Local library"])
+        expect(await layout(name)).toMatchObject({
+          sameEntries: true,
+          beside: false,
+          above: true,
+          fits: true,
+        });
+    });
+  }).timeout(60000);
+
+  it("groups the board choices alike in View and in Settings", async () => {
+    await withDesktopApp(`${runDirectory}/board-groups`, async (app) => {
+      const expectGroups = async (form: string) => {
+        await expect(app.$(form)).toBeDisplayed();
+        expect(
+          await app
+            .$$(`${form} fieldset`)
+            .map((group) => group.getComputedLabel()),
+        ).toEqual(["Board colours", "Piece set", "Size and coordinates"]);
+        const last = app.$(`${form} fieldset:last-of-type`);
+        await expect(last.$('input[type="range"]')).toBeDisplayed();
+        await expect(last.$('input[type="checkbox"]')).toBeDisplayed();
+      };
+      await openBoard(app, 1);
+      await chooseBoardTool("View", "Board appearance…", app);
+      await expectGroups('dialog[aria-label="Board appearance"]');
+      nativeKey("escape");
+      await expect(app.$("dialog[open]")).not.toExist();
+      await settings(app).click();
+      await expectGroups(
+        'main[data-section="Settings"]:not([hidden]) section[aria-label="Board appearance"]',
+      );
+    });
+  });
+
+  it("previews every theme in its own colours and the last readable draft in the editor", async () => {
+    await withDesktopApp(`${runDirectory}/theme-previews`, async (app) => {
+      await settings(app).click();
+      await settingsCategory(app, "Theme").click();
+      for (const { id, background } of Object.values(themeColours)) {
+        const card = themeSection(app).$(
+          `label:has(input[value="${id}"]) span`,
+        );
+        await expect(card).toBeDisplayed();
+        expect((await card.getCSSProperty("background-color")).parsed.hex).toBe(
+          background,
+        );
+      }
+
+      await customise(app).click();
+      const preview = editor(app).$("span[data-custom-theme]");
+      const selected = preview.$("mark");
+      await expect(selected).toBeDisplayed();
+      await expect(preview).toHaveText(expect.stringContaining("Main text"));
+      await control(app, "Background").setValue("#2b2233");
+      await control(app, "Accent").setValue("#ffc861");
+      const expectPreview = () =>
+        app.waitUntil(
+          async () =>
+            (await preview.getCSSProperty("background-color")).parsed.hex ===
+              "#2b2233" &&
+            (await preview.getCSSProperty("color")).parsed.hex ===
+              themeColours.Dark.text &&
+            (await selected.getCSSProperty("color")).parsed.hex === "#ffc861",
+          { timeoutMsg: "Expected the preview in the last readable colours" },
+        );
+      await expectPreview();
+      await control(app, "Text").setValue("#2a2f33");
+      await expect(editor(app).$("[role=alert]")).toBeDisplayed();
+      await expect(editor(app).$("button=Save")).toBeDisabled();
+      await expectPreview();
+      nativeKey("escape");
+      await expect(editor(app)).not.toExist();
+      await expectTheme(app, "Dark");
     });
   });
 

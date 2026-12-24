@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Manager as _, Window};
-use tauri_plugin_dialog::DialogExt as _;
+use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons};
 use ts_rs::TS;
 
 use super::database_collection::{library, paths};
@@ -137,6 +137,55 @@ fn ensure_folder(directory: PathBuf) -> io::Result<PathBuf> {
 
 pub(super) fn suggested_folder(documents: Option<&Path>) -> Option<PathBuf> {
     ensure_folder(documents?.join("Zobrist")).ok()
+}
+
+/// The library folder itself, before anything is created in it.
+#[derive(Debug, PartialEq, Eq)]
+enum LibraryRoot {
+    /// A folder that a save dialog can show.
+    Ready(PathBuf),
+    /// The default folder before its first use.
+    Missing(PathBuf),
+}
+
+fn library_root(directory: &Path, documents: Option<&Path>) -> Option<LibraryRoot> {
+    // A missing disk must not prevent Save As to a different location.
+    if let Some(custom) = configured(directory).ok()? {
+        return custom.is_dir().then_some(LibraryRoot::Ready(custom));
+    }
+    let default = documents?.join("Zobrist");
+    Some(if default.is_dir() {
+        LibraryRoot::Ready(default)
+    } else {
+        LibraryRoot::Missing(default)
+    })
+}
+
+/// Where the save dialog for a converted PGN opens.
+pub(super) fn conversion_folder(window: &Window, directory: &Path) -> io::Result<Option<PathBuf>> {
+    match library_root(directory, documents(directory).as_deref()) {
+        Some(LibraryRoot::Ready(folder)) => Ok(Some(folder)),
+        // The system dialog cannot open in a missing folder, so the player decides beforehand.
+        Some(LibraryRoot::Missing(folder)) => {
+            let create = window
+                .dialog()
+                .message(format!("Create {} for your databases?", folder.display()))
+                .title("Convert to database")
+                .parent(window)
+                .buttons(MessageDialogButtons::OkCancelCustom(
+                    "Create folder".to_owned(),
+                    "Choose another folder".to_owned(),
+                ))
+                .blocking_show();
+            if create {
+                ensure_folder(folder).map(Some)
+            } else {
+                Ok(folder.parent().map(Path::to_owned))
+            }
+        }
+        // Without a folder the GTK dialog may open in the working directory of the app.
+        None => Ok(dirs::home_dir()),
+    }
 }
 
 fn location(directory: &Path) -> LibraryResult {
@@ -489,6 +538,40 @@ mod tests {
         assert_eq!(configured(&directory)?, Some(visible));
         choose(&directory, None)?;
         assert_eq!(configured(&directory)?, None);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_conversion_starts_in_the_library_itself_and_looking_there_creates_nothing()
+    -> io::Result<()> {
+        let root = fixture("conversion")?;
+        let directory = root.join(NIGHTLY);
+        let documents = root.join("Dokumente");
+        fs::create_dir(&documents)?;
+        let default = documents.join("Zobrist");
+        assert_eq!(library_root(&directory, None), None);
+        assert_eq!(
+            library_root(&directory, Some(&documents)),
+            Some(LibraryRoot::Missing(default.clone()))
+        );
+        assert_eq!(fs::read_dir(&documents)?.count(), 0);
+        fs::create_dir(&default)?;
+        assert_eq!(
+            library_root(&directory, Some(&documents)),
+            Some(LibraryRoot::Ready(default.clone()))
+        );
+        let custom = root.join("My games");
+        fs::create_dir(&custom)?;
+        choose(&directory, Some(&custom))?;
+        assert_eq!(
+            library_root(&directory, Some(&documents)),
+            Some(LibraryRoot::Ready(custom.clone()))
+        );
+        assert_eq!(fs::read_dir(&custom)?.count(), 0);
+        assert_eq!(fs::read_dir(&default)?.count(), 0);
+        fs::remove_dir(&custom)?;
+        assert_eq!(library_root(&directory, Some(&documents)), None);
+        assert!(!custom.try_exists()?);
         fs::remove_dir_all(root)
     }
 

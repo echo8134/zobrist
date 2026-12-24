@@ -63,6 +63,10 @@
   color: var(--refusal-color);
 }
 
+.panel :is(.remove, .confirmRemove):enabled:hover {
+  background: color-mix(in srgb, var(--text-color) 9%, var(--background-color));
+}
+
 .panel button:disabled,
 .toolbar button:disabled {
   opacity: 0.6;
@@ -88,23 +92,65 @@
   color: var(--refusal-color);
 }
 
+/* The featured cards and each group of rows share one quiet surface. */
+.card,
+.moreEngines,
+.engines,
+.services,
+.empty {
+  border: 1px solid var(--list-line-color);
+  border-radius: 8px;
+  background: color-mix(
+    in srgb,
+    var(--text-color) 2.5%,
+    var(--background-color)
+  );
+}
+
 .engines {
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--list-line-color);
   list-style: none;
 }
 
 .cloud,
 .engines li {
-  padding-block: 14px;
-  border-bottom: 1px solid var(--list-line-color);
+  padding: 12px 14px;
+}
+
+.extra {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 250px);
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+}
+
+.extra + .extra,
+.cloud + .cloud,
+.engines li + li {
+  border-top: 1px solid var(--list-line-color);
 }
 
 .mark {
+  box-sizing: border-box;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
   object-fit: contain;
-  margin-inline: 5px;
 }
+
+.monogram {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--button-line-color);
+  background: color-mix(in srgb, var(--text-color) 7%, var(--background-color));
+  color: var(--text-color);
+  font-size: 16px;
+  font-weight: 640;
+}
+
 .engine {
   flex: 1 1 var(--settings-choice-width);
   min-width: 0;
@@ -241,15 +287,14 @@
   color: var(--file-line-color);
   font-size: var(--refused-save-size);
 }
-/* The first heading is the row of the page. It follows the Files toolbar and reaches both
-   edges of the page, past the sides of the panel. */
+/* The first heading looks like the others. Its box is the first row of the page, so it stands
+   where the Files toolbar does and keeps the side padding of the panel inside. */
 .panel > :first-child > .heading,
 .panel > .heading:first-child {
-  width: 100cqi;
   min-height: var(--page-row-height);
-  margin: 0 0 var(--page-content-gap) calc(-1 * var(--page-content-inset));
+  margin-top: 0;
+  margin-inline: calc(-1 * var(--page-content-inset));
   padding: var(--page-row-padding) var(--page-content-inset);
-  border-bottom: 1px solid var(--list-line-color);
 }
 .name h3 span {
   color: var(--file-line-color);
@@ -280,7 +325,6 @@
 }
 .moreEngines {
   margin-top: 10px;
-  border-bottom: 1px solid var(--list-line-color);
 }
 .size {
   padding-left: 10px;
@@ -292,47 +336,23 @@
   gap: 16px;
 }
 .card {
-  --tint: #56c2e8;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: color-mix(
-    in srgb,
-    var(--background-color),
-    var(--text-color) 2.4%
-  );
-  border: 1px solid var(--list-line-color);
-  border-radius: 7px;
-  overflow: hidden;
 }
-.card[data-engine="Lc0"] {
-  --tint: #a48bff;
-}
-.banner {
-  position: relative;
+.identity {
   display: grid;
-  place-items: center;
-  height: 108px;
-  background:
-    linear-gradient(
-      90deg,
-      var(--background-color) -20%,
-      transparent 42% 58%,
-      var(--background-color) 120%
-    ),
-    repeating-conic-gradient(
-      color-mix(in srgb, var(--tint) 6%, transparent) 0% 25%,
-      transparent 25% 50%
-    )
-    center / 48px 48px,
-    color-mix(in srgb, var(--tint) 10%, var(--background-color));
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 12px 0 16px;
 }
-.banner img {
-  filter: drop-shadow(0 4px 5px #0003);
-  width: 122px;
-  height: 90px;
+.identity .mark {
+  width: 52px;
+  height: 52px;
 }
-.panel .banner button,
+.panel .identity > button,
+.panel .extra > button,
 .panel .about button,
 .panel .progress button {
   justify-content: center;
@@ -342,23 +362,19 @@
   background: transparent;
   color: var(--icon-button-color);
 }
-.panel .banner button {
-  position: absolute;
-  right: 6px;
-  top: 6px;
+.panel .identity > button {
+  align-self: start;
 }
 .description {
   flex: 1;
-  padding: 16px 18px 0;
+  max-width: 60ch;
+  margin: 12px 16px 14px;
+  line-height: 1.55;
 }
-.description p,
 .about p {
   margin: 7px 0 0;
   color: var(--text-color);
   line-height: 1.55;
-}
-.description p {
-  max-width: 60ch;
 }
 .name small,
 .cloud small,
@@ -375,8 +391,10 @@
   background: color-mix(in srgb, var(--text-color) 8%, transparent);
 }
 .rating {
-  margin-left: auto;
-  white-space: nowrap;
+  display: block;
+  margin-top: 3px;
+  color: var(--file-line-color);
+  font-size: var(--refused-save-size);
 }
 .rating strong {
   color: var(--text-color);
@@ -401,9 +419,12 @@
 }
 .actions {
   justify-content: space-between;
-  padding: 16px 18px;
+  padding: 12px 16px;
   min-height: 30px;
   gap: 9px;
+}
+.card .actions {
+  border-top: 1px solid var(--list-line-color);
 }
 .build svg,
 .platform svg {
@@ -442,29 +463,18 @@
 .installed {
   height: var(--button-height);
 }
-.extra {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--files-toolbar-gap);
-  border-top: 1px solid var(--list-line-color);
-  padding-block: 12px;
-}
-.extra .name {
-  flex: 1 1 150px;
-}
-.extra .name h3 {
+.extra > div > .name h3 {
   font-size: var(--text-size);
 }
 .extra .actions {
-  flex: 1 1 220px;
   padding: 0;
 }
-.extra [role="alert"] {
-  flex-basis: 100%;
+.panel .extra [role="alert"] {
+  grid-column: 1 / -1;
+  margin-top: 0;
 }
 .requirement {
-  margin: -5px 18px 16px;
+  margin: 0 16px 14px;
 }
 .about {
   max-width: min(420px, 86vw);
@@ -497,19 +507,17 @@
 .status {
   margin: 0 0 12px;
 }
-.cloud {
-  border-top: 1px solid var(--list-line-color);
-}
-.cloud + .cloud {
-  border-top: 0;
-}
-.cloud p {
-  margin: var(--user-caption-gap) 0 0;
+.cloud > p,
+.cloud .engine p {
+  margin: 0;
   font-size: var(--refused-save-size);
+  line-height: 1.5;
   color: var(--file-line-color);
 }
+.cloud .engine p {
+  margin-top: var(--user-caption-gap);
+}
 .panel .empty {
-  border-block: 1px solid var(--list-line-color);
   color: var(--file-line-color);
   display: grid;
   grid-template-columns: 28px 1fr;
@@ -518,7 +526,7 @@
   justify-items: start;
   align-items: center;
   text-align: left;
-  padding: 18px 12px;
+  padding: 16px 14px;
 }
 .panel .empty svg {
   grid-row: 1 / 3;
@@ -554,19 +562,19 @@
   .cards {
     grid-template-columns: 1fr;
   }
-  .banner {
-    height: 84px;
-  }
-  .banner img {
-    height: 74px;
-  }
 }
 @container page (width < 610px) {
+  .extra {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .extra .actions {
+    grid-column: 1 / -1;
+  }
   .engine {
     flex-basis: 100%;
   }
   .mark + .engine {
-    flex-basis: calc(100% - 48px - var(--files-toolbar-gap));
+    flex-basis: calc(100% - 36px - var(--files-toolbar-gap));
   }
 }
 @container page (width < 450px) {
@@ -586,10 +594,11 @@
   .panel .check {
     margin-left: 0;
   }
-  .description {
-    padding: 14px 12px 0;
+  .identity {
+    gap: 12px;
   }
-  .actions {
-    padding: 14px 12px;
+  .identity .mark {
+    width: 40px;
+    height: 40px;
   }
 }

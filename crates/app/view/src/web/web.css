@@ -107,7 +107,6 @@ select {
 .top,
 :where(.top) nav,
 :where(.top) nav button,
-.source,
 .history,
 .pager,
 .bar,
@@ -299,17 +298,6 @@ select {
 }
 .game .primary {
   margin-left: auto;
-}
-.source {
-  flex: 1;
-  min-width: 0;
-  color: var(--accent);
-}
-.source select {
-  flex: 1;
-  max-width: 25rem;
-  color: var(--text-color);
-  font-weight: var(--analysis-main-weight);
 }
 .pager {
   white-space: nowrap;
@@ -579,7 +567,7 @@ pre {
   .game .moves {
     max-height: clamp(6rem, calc(100dvh - min(100vw, 55svh) - 280px), 30dvh);
   }
-  .draft :is(input, textarea) {
+  :is(.draft, .page search) :is(input, textarea) {
     font-size: 16px;
   }
   .pgn textarea {
@@ -600,7 +588,6 @@ pre {
   .top .brand {
     display: none;
   }
-  .source svg,
   .history svg {
     display: none;
   }
@@ -649,6 +636,18 @@ pre {
 }
 .page:focus {
   outline: none;
+}
+.page search {
+  display: grid;
+  align-items: center;
+  gap: var(--gap);
+  min-width: 0;
+  margin-left: auto;
+}
+.page search:has(input) {
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  max-width: 18rem;
 }
 .account,
 .themes label {

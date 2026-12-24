@@ -25,6 +25,7 @@ import {
   waitForSession,
 } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
+import { expectLabel, expectText } from "./expect-text";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
@@ -63,7 +64,7 @@ async function openGameTwo(
   await pick("File", file, app);
   if (openGameOne) {
     await app.$("main:not([hidden]) table").$("td=Alpha").click();
-    await expect(selected(app)).toHaveText("Alpha - Beta");
+    await expectText(() => selected(app), "Alpha - Beta");
     await app.$("header").$("button=clean.pgn").click();
   }
   await app.$("main:not([hidden]) table").$("td=Gamma").click();
@@ -75,10 +76,7 @@ async function openGameTwo(
 async function addComment(app: WebdriverIO.Browser) {
   await comment(app).setValue("Final move");
   await app.$("main section[aria-label=Notation]").$("button=Qh4#").click();
-  await expect(selected(app)).toHaveAttribute(
-    "aria-label",
-    "Gamma - Delta, not saved",
-  );
+  await expectLabel(() => selected(app), "Gamma - Delta, not saved");
 }
 
 async function openBoardWithVariation(app: WebdriverIO.Browser) {
@@ -91,12 +89,14 @@ async function openBoardWithVariation(app: WebdriverIO.Browser) {
 }
 
 async function expectSelectedVariation(app: WebdriverIO.Browser) {
-  await expect(selected(app)).toHaveText("New game");
-  await expect(
-    app.$(
-      'main section[aria-label=Notation] ol ol button[aria-current="true"]',
-    ),
-  ).toHaveText("Nf6");
+  await expectText(() => selected(app), "New game");
+  await expectText(
+    () =>
+      app.$(
+        'main section[aria-label=Notation] ol ol button[aria-current="true"]',
+      ),
+    "Nf6",
+  );
   expect(
     await app
       .$$("main section[aria-label=Notation] div > ol > li > span > button")
@@ -272,7 +272,7 @@ describe("boards after quitting and starting zobrist", function () {
       work,
       async (app) => {
         await expect(tabs(app)).toBeElementsArrayOfSize(1);
-        await expect(selected(app)).toHaveText("New game");
+        await expectText(() => selected(app), "New game");
         await expectMove(app, "e4");
         await expect(
           app.$('main hr[aria-label="Resize tile widths"]'),
@@ -304,7 +304,7 @@ describe("boards after quitting and starting zobrist", function () {
         `Could not read the board session. The original file was kept at ${firstBackup}. Your PGN files are untouched. You can open a board and keep playing.`,
       );
       await newBoard(app);
-      await expect(selected(app)).toHaveText("New game");
+      await expectText(() => selected(app), "New game");
     });
     expect(readFileSync(firstBackup, "utf8")).toBe(truncated);
 
@@ -365,10 +365,7 @@ describe("boards after quitting and starting zobrist", function () {
           .$("main section[aria-label=Notation]")
           .$("button=Qh4#")
           .click();
-        await expect(selected(app)).toHaveAttribute(
-          "aria-label",
-          "Gamma - Delta, not saved",
-        );
+        await expectLabel(() => selected(app), "Gamma - Delta, not saved");
         await openBoardWithVariation(app);
         await waitForSession(app, session, { boards, selected: 1 });
         // A normal quit would apply this draft when the comment field loses focus.
@@ -404,11 +401,14 @@ describe("boards after quitting and starting zobrist", function () {
     await withDesktopApp(
       work,
       async (app) => {
-        await expect(selected(app)).toHaveText("Gamma - Delta");
+        await expectText(() => selected(app), "Gamma - Delta");
         const header = app.$("header");
         for (const name of ["New game", "Gamma - Delta"]) {
           await header.$(`aria/Close ${name}`).click();
-          await header.$("button=Close").click();
+          await app
+            .$('dialog[aria-labelledby="close-message"]')
+            .$("button=Discard")
+            .click();
         }
         await expectLibrary(app);
         await waitForSession(app, session, { boards: [], selected: null });
@@ -472,10 +472,7 @@ describe("boards after quitting and starting zobrist", function () {
           expect(writes).toEqual([]);
 
           await app.execute("document.activeElement.blur()");
-          await expect(selected(app)).toHaveAttribute(
-            "aria-label",
-            "New game, not saved",
-          );
+          await expectLabel(() => selected(app), "New game, not saved");
           for (const move of ["e5", "Nf3"]) {
             await app
               .$("main section[aria-label=Notation] ol")
@@ -588,12 +585,15 @@ describe("boards after quitting and starting zobrist", function () {
       await app.$("nav").$("aria/Files").click();
       await app.$("main:not([hidden])").$("button=clean.pgn").click();
       await app.$("main:not([hidden]) table").$("td=Gamma").click();
-      await expect(selected(app)).toHaveText("Gamma - Delta");
+      await expectText(() => selected(app), "Gamma - Delta");
       await expect(tabs(app)).toBeElementsArrayOfSize(3);
 
       const header = app.$("header");
       await header.$("aria/Close New game").click();
-      await header.$("button=Close").click();
+      await app
+        .$('dialog[aria-labelledby="close-message"]')
+        .$("button=Discard")
+        .click();
       await header.$("aria/Close Gamma - Delta").click();
       await header.$("aria/Close Alpha - Beta").click();
       await expect(tabs(app)).toBeElementsArrayOfSize(0);
@@ -603,11 +603,11 @@ describe("boards after quitting and starting zobrist", function () {
     await withDesktopApp(work, async (app) => {
       await expectLibrary(app);
       await newBoard(app);
-      await expect(selected(app)).toHaveText("New game");
+      await expectText(() => selected(app), "New game");
     });
     await withDesktopApp(work, async (app) => {
       await expect(tabs(app)).toBeElementsArrayOfSize(1);
-      await expect(selected(app)).toHaveText("New game");
+      await expectText(() => selected(app), "New game");
       await expect(selected(app).$("span:empty")).not.toExist();
       expect(await drawnBoard(app)).toEqual(startPositionWithWhiteAtBottom);
     });
@@ -637,7 +637,7 @@ describe("boards after quitting and starting zobrist", function () {
     );
     writeFileSync(file, outside);
     await withDesktopApp(work, async (app) => {
-      await expect(selected(app)).toHaveText("Gamma - Delta");
+      await expectText(() => selected(app), "Gamma - Delta");
       await app.$("main section[aria-label=Notation]").$("aria/Save").click();
       await expect(app.$('main:not([hidden]) > [role="alert"]')).toHaveText(
         "The file changed since this game was opened. Save it as a new game.",

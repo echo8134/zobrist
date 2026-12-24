@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { withDesktopApp } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { answerNextPicker, pick } from "./file-picker";
 import { documentTab, filesAction, showRecent } from "./library";
 import { expectRecent, recent } from "./recent-files";
@@ -56,7 +57,7 @@ describe("recent PGN files in Files", () => {
       await filesAction(app, "Open", "Paste PGN…");
       await app.$("main:not([hidden])").$("aria/PGN text").setValue(game);
       await app.$("main:not([hidden])").$("button=Open as new game").click();
-      await expect(selected()).toHaveText("Ada - Bo");
+      await expectText(() => selected(), "Ada - Bo");
       await expect(tabs()).toBeElementsArrayOfSize(1);
       await showRecentFiles(app);
       await filesAction(app, "New", "Set up position…");
@@ -70,10 +71,10 @@ describe("recent PGN files in Files", () => {
       );
       await expect(boards.$$("button")).toBeElementsArrayOfSize(2);
       await boards.$("li:first-child button").click();
-      await expect(selected()).toHaveText("Ada - Bo");
+      await expectText(() => selected(), "Ada - Bo");
       await showRecentFiles(app);
       await app.$("header").$("aria/New board").click();
-      await expect(selected()).toHaveText("New game");
+      await expectText(() => selected(), "New game");
       await expect(tabs()).toBeElementsArrayOfSize(3);
     });
   });
@@ -145,8 +146,7 @@ describe("recent PGN files in Files", () => {
     });
   });
 
-  it("opens the selected Final.pgn and remembers it first after quitting", async function () {
-    this.timeout(60_000);
+  it("opens the selected Final.pgn and remembers it first after quitting", async () => {
     using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
     const club = join(work.path, "Club", "Final.pgn");
     const league = join(work.path, "League", "Final.pgn");
@@ -210,10 +210,9 @@ describe("recent PGN files in Files", () => {
       await showRecentFiles(app);
       await expectRecent(app, [league, club]);
     });
-  });
+  }).timeout(60_000);
 
-  it("keeps the ten latest opens in order when a recent file is missing", async function () {
-    this.timeout(60_000);
+  it("keeps the ten latest opens in order when a recent file is missing", async () => {
     using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
     const folder = join(work.path, "Games");
     mkdirSync(folder);
@@ -262,7 +261,7 @@ describe("recent PGN files in Files", () => {
       await showRecentFiles(app);
       await expectRecent(app, latest);
     });
-  });
+  }).timeout(60_000);
 
   it("explains how to restore a damaged list and still opens a PGN", async () => {
     using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));

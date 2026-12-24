@@ -146,8 +146,56 @@
   display: grid;
   gap: var(--game-data-name-gap);
 }
+.panel p {
+  overflow-wrap: anywhere;
+}
+.panel .note {
+  color: var(--file-line-color);
+}
+.savedName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--user-row-gap);
+}
+.nameForm {
+  max-width: 260px;
+}
+.nameForm label {
+  display: grid;
+  gap: var(--game-data-name-gap);
+}
+.monthChoice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: var(--user-row-gap);
+}
+.monthChoice label {
+  display: grid;
+  gap: var(--game-data-name-gap);
+}
+.nameForm input,
+.monthChoice select {
+  width: 100%;
+  min-width: 0;
+  height: var(--field-height);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+  font: inherit;
+}
+.nameForm input[aria-invalid="true"] {
+  border-color: var(--refusal-color);
+}
+.monthChoice select:disabled {
+  color: var(--dim-icon-button-color);
+}
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--user-row-gap);
   margin-top: var(--user-caption-gap);
 }

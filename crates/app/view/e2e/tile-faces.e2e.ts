@@ -81,7 +81,8 @@ const arranged = {
   Comments: { x: 1044, y: 262, width: 230, height: 532 },
 };
 
-describe("the faces in their tiles", () => {
+describe("the faces in their tiles", function () {
+  this.timeout(60_000);
   const work = mkdtempSync(join(tmpdir(), "zobrist-tile-faces-"));
   const engine = join(work, "five-lines");
   let app: WebdriverIO.Browser;
@@ -264,8 +265,7 @@ describe("the faces in their tiles", () => {
   }
 
   // One app with a default engine serves every check, so the checks build on each other.
-  before(async function () {
-    this.timeout(60_000);
+  before(async () => {
     mkdirSync(screenshots, { recursive: true });
     copyFileSync(new URL("./analysis-engine.sh", import.meta.url), engine);
     chmodSync(engine, 0o700);
@@ -649,8 +649,7 @@ describe("the faces in their tiles", () => {
     await app.saveScreenshot(`${screenshots}/tile-faces-seven.png`);
   });
 
-  it("cuts nothing off in a tile at its minimum size", async function () {
-    this.timeout(60_000);
+  it("cuts nothing off in a tile at its minimum size", async () => {
     for (const name of ["Database 2", "Database"]) {
       await tile(name, app).moveTo();
       await tile(name, app).$(`aria/Close ${name}`).click();
@@ -716,8 +715,7 @@ describe("the faces in their tiles", () => {
     await expectWhole("Notation", "notation");
   });
 
-  it("scrolls a long notation inside its tile under the row of icons, and the page does not scroll", async function () {
-    this.timeout(60_000);
+  it("scrolls a long notation inside its tile under the row of icons, and the page does not scroll", async () => {
     const save =
       'main section[aria-label="Notation"] button[aria-label="Save"]';
     const icons = await rectangleOf(save, app);

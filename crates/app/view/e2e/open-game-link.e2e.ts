@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
 import { drawnBoard, startPositionWithWhiteAtBottom } from "./board";
 import { withDesktopApp } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { exportOrigin, exportRequests, replyWith } from "./game-export";
 import { filesAction } from "./library";
 import { tile } from "./tiles";
@@ -40,13 +41,13 @@ describe("opening a game link in the Library", () => {
     await browser.setWindowSize(1280, 800);
     await replyWith(200, pgn);
     await browser.$("header").$("aria/New board").click();
-    await expect(currentTab()).toHaveText("New game");
+    await expectText(() => currentTab(), "New game");
     await showLibrary();
     await field().setValue(`${link}/black#4`);
     expect(await exportRequests()).toBe(0);
     await open().click();
 
-    await expect(currentTab()).toHaveText("Aster - Birch");
+    await expectText(() => currentTab(), "Aster - Birch");
     await expect(currentTab().$("span:empty")).not.toExist();
     await expect(tile("Notation").$("aria/Save")).toBeEnabled();
     await expect(tile("Notation").$("aria/Save as new game")).toBeEnabled();
@@ -98,11 +99,11 @@ describe("opening a game link in the Library", () => {
       async (app) => {
         await replyWith(200, pgn);
         await app.$("header").$("aria/New board").click();
-        await expect(currentTab(app)).toHaveText("New game");
+        await expectText(() => currentTab(app), "New game");
         await showLibrary(app);
         await field(app).setValue(link);
         await open(app).click();
-        await expect(currentTab(app)).toHaveText("Aster - Birch");
+        await expectText(() => currentTab(app), "Aster - Birch");
         await showLibrary(app);
         for (const [url, status, body, message, requests] of [
           [

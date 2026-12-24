@@ -17,7 +17,7 @@ use shakmaty::{Chess, Outcome};
 use tempfile::TempDir;
 use tower::ServiceExt;
 use zobrist_core::game::{GameBuilder, Tag};
-use zobrist_store::DatabaseWriter;
+use zobrist_store::{Database, DatabaseWriter, PendingWrite, position_index_path};
 
 use crate::reports::Reports;
 
@@ -137,6 +137,35 @@ impl Preview {
             .body(Body::empty())
             .unwrap();
         self.api(request, status).await
+    }
+}
+
+#[tokio::test]
+async fn a_position_index_changes_no_answer_even_if_it_belongs_to_other_games() {
+    let preview = Preview::new();
+    let (archive, club) = ["archive", "club"]
+        .map(|name| preview.directory.path().join(format!("{name}.zobrist")))
+        .into();
+    let uri = "/api/collections/archive/position?page=2";
+    let expected = preview.get(uri, &preview.bob, StatusCode::OK).await;
+    assert_eq!(expected["total"], 101);
+    let index = position_index_path(&archive);
+    for (source, usable) in [(&archive, true), (&club, false)] {
+        let database = Database::open(source).unwrap();
+        database
+            .write_position_index(&index, &PendingWrite::default())
+            .unwrap();
+        let mut database = Database::open(&archive).unwrap();
+        assert_eq!(database.use_position_index(&index).unwrap(), usable);
+        let config = preview.directory.path().join("config.json");
+        let restarted = Preview {
+            app: router(&config, None).unwrap(),
+            alice: preview.alice.clone(),
+            bob: preview.bob.clone(),
+            directory: tempfile::tempdir().unwrap(),
+        };
+        let found = restarted.get(uri, &preview.bob, StatusCode::OK).await;
+        assert_eq!(found, expected);
     }
 }
 

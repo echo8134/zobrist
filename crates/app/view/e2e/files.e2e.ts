@@ -3,6 +3,7 @@ import {
   closeSync,
   constants,
   copyFileSync,
+  existsSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -15,14 +16,21 @@ import { createZipArchiveSync, ZipEntry } from "node:zlib";
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool } from "./board";
 import { visitPage } from "./desktop-session";
-import { openFile, pick } from "./file-picker";
+import { expectText } from "./expect-text";
+import { answerNextPicker, openFile, pick } from "./file-picker";
 import {
   exportOrigin,
   exportPaths,
   replyWith,
   replyWithPlayerGames,
 } from "./game-export";
-import { documentTab, filesAction, showFiles } from "./library";
+import {
+  documentTab,
+  expectFilePickerReady,
+  expectSelectedCollection,
+  filesAction,
+  showFiles,
+} from "./library";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
 import { tile } from "./tiles";
@@ -526,7 +534,8 @@ describe("the PGN files page", () => {
     await browser.$("dialog:modal").$("button=Cancel").click();
     await searchGames().click();
     await browser.keys("Enter");
-    await expect(browser.$('header [aria-selected="true"]')).toHaveText(
+    await expectText(
+      () => browser.$('header [aria-selected="true"]'),
       "Gamma - Delta",
     );
     await documentTab(browser, path).click();
@@ -586,6 +595,110 @@ describe("the PGN files page", () => {
     await contents.$("button=Round-2.pgn").click();
     await expect(pathLine(`${folder}/Round-2.pgn`)).toBeDisplayed();
     expect(await cellTexts()).toEqual(cleanRows);
+  });
+
+  it("opens and converts a PGN of a folder from the app's own menu", async () => {
+    const profile = `${work}/conversion`;
+    const folder = `${profile}/Lines`;
+    const source = `${folder}/Example-Lines.pgn`;
+    const suggested = `${profile}/Example-Lines.zobrist`;
+    const distinct = `${profile}/Chosen name.zobrist`;
+    mkdirSync(folder, { recursive: true });
+    copyFileSync(clean, source);
+    await visitPage(profile, "Files", async (app) => {
+      const shown = () => app.$("main:not([hidden])");
+      const child = () =>
+        shown().$(`section[aria-label="Collection"] button[title="${source}"]`);
+      // Each opening mounts a new menu, so a kept element would be the closed one.
+      const menu = () => app.$('[role="menu"][aria-label="File actions"]');
+      const names = () =>
+        menu()
+          .$$('[role="menuitem"]')
+          .map((item) => item.getText());
+      await pick("Folder", folder, app);
+      await expect(documentTab(app, folder)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await showFiles(app);
+      await expect(child()).toBeDisplayed();
+
+      await app.execute(
+        `window.addEventListener("contextmenu", event => {
+           window.webviewMenuPrevented = event.defaultPrevented;
+         }, { once: true });`,
+      );
+      await nativeClick(app, child(), "right");
+      await expect(menu()).toBeFocused();
+      expect(await names()).toEqual(["Open", "Convert to database…"]);
+      expect(await app.execute("return window.webviewMenuPrevented")).toBe(
+        true,
+      );
+      nativeKey("escape");
+      await expect(menu()).not.toExist();
+      await expect(child()).toBeFocused();
+
+      nativeKey("context-menu");
+      await expect(menu()).toBeFocused();
+      expect(await names()).toEqual(["Open", "Convert to database…"]);
+      nativeKey("down");
+      await expect(menu().$("aria/Open")).toBeFocused();
+      nativeKey("enter");
+      await expect(documentTab(app, source)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(
+        shown().$$('table[aria-label="PGN games"] tbody tr'),
+      ).toBeElementsArrayOfSize(2);
+
+      const convert = async (destination: string | null) => {
+        await showFiles(app);
+        await nativeClick(app, child(), "right");
+        await answerNextPicker("PickNewDatabasePath", destination, app);
+        await menu().$("aria/Convert to database…").click();
+        await app.waitUntil(() =>
+          app.execute<boolean, []>("return Boolean(window.pickerRequest)"),
+        );
+        expect(await app.execute("return window.pickerRequest")).toEqual({
+          type: "PickNewDatabasePath",
+          source,
+        });
+      };
+      await convert(null);
+      await expectFilePickerReady(app);
+      expect(existsSync(suggested)).toBe(false);
+      await expect(
+        shown().$('section[aria-label="Collections"]'),
+      ).not.toExist();
+
+      await convert(suggested);
+      await expectSelectedCollection(app, suggested);
+      const saved = readFileSync(suggested);
+      await convert(suggested);
+      await expect(
+        shown().$(
+          `p=A file already exists at ${suggested}. Choose a new file.`,
+        ),
+      ).toBeDisplayed();
+      expect(readFileSync(suggested)).toEqual(saved);
+      expect(readFileSync(source)).toEqual(readFileSync(clean));
+
+      await convert(distinct);
+      await expectSelectedCollection(app, distinct);
+      expect(readFileSync(suggested)).toEqual(saved);
+    });
+    await visitPage(profile, "Files", async (app) => {
+      await app
+        .$('section[aria-label="Collections"]')
+        .$("aria/Example-Lines.zobrist")
+        .click();
+      await expectSelectedCollection(app, suggested);
+      await expect(
+        app.$("main:not([hidden])").$("span=2 games"),
+      ).toBeDisplayed();
+    });
+    expect(readFileSync(source)).toEqual(readFileSync(clean));
   });
 
   it("keeps a sorted PGN in front while opening two games in background tabs", async () => {

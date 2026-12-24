@@ -740,6 +740,11 @@ pub enum Response {
         /// The list after registration. Backups have no registration.
         entries: Option<Vec<DatabaseEntry>>,
     },
+    /// The selected collection games after copying, exporting or saving them for training.
+    UseDatabaseGames {
+        /// Full PGN to copy. Absent after an export or a new Training collection.
+        text: Option<String>,
+    },
     /// Whether the player needs to wait for a background task before quitting.
     PrepareToClose {
         /// The sentence to show while waiting.
@@ -863,6 +868,41 @@ pub enum Response {
         left_out: u64,
         /// The collection of the account. It exists once a game was added.
         path: PathBuf,
+    },
+    /// The public Chess.com name saved on this device.
+    ChessComSource {
+        /// Absent when no name is saved. Nobody has verified who owns the name.
+        name: Option<String>,
+    },
+    /// The public Chess.com name after saving it.
+    SaveChessComSource {
+        /// The name in the form Chess.com uses in its addresses.
+        name: Option<String>,
+    },
+    /// The public Chess.com name after removing it.
+    RemoveChessComSource {
+        /// Absent because no name is saved any more.
+        name: Option<String>,
+    },
+    /// New public games of one month added to the collection of the saved Chess.com name.
+    ImportChessComGames {
+        /// Games added after the games the collection already had.
+        #[ts(type = "number")]
+        added: u64,
+        /// Games the collection already had, known by their Chess.com ID.
+        #[ts(type = "number")]
+        skipped: u64,
+        /// Games that zobrist could not read completely, such as a chess variant.
+        #[ts(type = "number")]
+        #[serde(rename = "leftOut")]
+        left_out: u64,
+        /// The collection of the name. It exists once a game was added.
+        path: PathBuf,
+    },
+    /// Whether the running Chess.com import was stopped.
+    CancelChessComImport {
+        /// False when no import was running or it had already begun to publish.
+        cancelled: bool,
     },
     /// The version of zobrist.
     Version {
@@ -1936,6 +1976,23 @@ mod tests {
             }
         })?;
         Ok(imported.unwrap())
+    }
+
+    #[test]
+    fn copied_database_games_carry_their_pgn_and_other_uses_carry_none() -> io::Result<()> {
+        for (text, answer) in [
+            (
+                Some("1. e4 *\n".to_owned()),
+                json!({"type":"UseDatabaseGames","text":"1. e4 *\n"}),
+            ),
+            (None, json!({"type":"UseDatabaseGames","text":null})),
+        ] {
+            assert_eq!(
+                serde_json::to_value(Response::UseDatabaseGames { text })?,
+                answer
+            );
+        }
+        Ok(())
     }
 
     #[test]

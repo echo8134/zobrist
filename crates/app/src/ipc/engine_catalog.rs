@@ -29,6 +29,18 @@ pub enum CatalogEngine {
     PlentyChess,
     /// pawnocchio.
     Pawnocchio,
+    /// Coda.
+    Coda,
+    /// Hobbes.
+    Hobbes,
+    /// Viridithas.
+    Viridithas,
+    /// Crownd.
+    Crownd,
+    /// Cinder.
+    Cinder,
+    /// Stormphrax.
+    Stormphrax,
 }
 
 /// Only a project and a compatible build can be requested by the view.
@@ -96,12 +108,18 @@ struct Member {
     digest: &'static str,
 }
 
-const PROJECTS: [CatalogEngine; 5] = [
+const PROJECTS: [CatalogEngine; 11] = [
     CatalogEngine::Stockfish,
     CatalogEngine::Lc0,
     CatalogEngine::Reckless,
     CatalogEngine::PlentyChess,
     CatalogEngine::Pawnocchio,
+    CatalogEngine::Coda,
+    CatalogEngine::Hobbes,
+    CatalogEngine::Viridithas,
+    CatalogEngine::Crownd,
+    CatalogEngine::Cinder,
+    CatalogEngine::Stormphrax,
 ];
 const INCOMPATIBLE: &str =
     "No reviewed package for this computer. Use Add engine… to link a compatible UCI program.";
@@ -418,7 +436,103 @@ const PACKAGES: &[Package] = &[
             digest: "9dd8180d92b0084edb7ff889d3669deef3e617be6824a739f852bc0a822636b6",
         },
     ),
+    Package::standalone(
+        CatalogEngine::Coda,
+        "0.9.5",
+        "linux",
+        "x86_64-v3",
+        &Member {
+            name: "coda-0.9.5-linux-x86-64-v3",
+            bytes: 98_475_488,
+            digest: "2c5c5b257001fdde1381d6c4c18ebb78c7554eeb0468806c30c3c11c4e2f0230",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Hobbes,
+        "4.0",
+        "linux",
+        "x86_64-v3",
+        &Member {
+            name: "hobbes-linux-avx2",
+            bytes: 91_996_560,
+            digest: "d558de76f1487863d21528d84a1fed8fe4462b44da726bda90415cd46ee8cdde",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Viridithas,
+        "20.0.0",
+        "linux",
+        "x86_64-v3",
+        &Member {
+            name: "viridithas-20-linux-x86-64-v3",
+            bytes: 57_800_608,
+            digest: "eb53de2fde546f3ba294407e3e8986dc3859bb1818f2ef4cf2fd85d077779973",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Crownd,
+        "1.0",
+        "linux",
+        "x86_64-v3",
+        &Member {
+            name: "crownd_1.0_v3_linux",
+            bytes: 59_754_440,
+            digest: "bea29cb969bc115d9f4c10086d273180a8da8892538ee76a387761703fd1e38b",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Cinder,
+        "0.6.1",
+        "linux",
+        "x86_64-v3",
+        &Member {
+            name: "cinder-v0.6.1-linux-avx2",
+            bytes: 92_700_344,
+            digest: "16b7c6ca425a64027d036e3109e9e3d2f93bfe1568e95b523fd3d1fd3e602869",
+        },
+    ),
+    Package::standalone(
+        CatalogEngine::Stormphrax,
+        "8.0.0",
+        "linux",
+        "x86_64-v3",
+        &Member {
+            name: "stormphrax-8.0.0-avx2-bmi2",
+            bytes: 56_785_872,
+            digest: "01aa7cfa6135a5ddd24ad80a85945b0b1c310d7f1f3fb41e3bea4951f38ef8f7",
+        },
+    ),
 ];
+
+/// The x86-64-v3 builds need glibc, every v2 and v3 CPU feature, and an operating system that
+/// saves the AVX registers, which the detection of `xsave`, `avx`, `avx2` and `fma` includes.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+fn gnu_x86_64_v3() -> bool {
+    use std::arch::{is_x86_feature_detected, x86_64::__cpuid};
+
+    is_x86_feature_detected!("cmpxchg16b")
+        && is_x86_feature_detected!("popcnt")
+        && is_x86_feature_detected!("sse3")
+        && is_x86_feature_detected!("ssse3")
+        && is_x86_feature_detected!("sse4.1")
+        && is_x86_feature_detected!("sse4.2")
+        && is_x86_feature_detected!("xsave")
+        && is_x86_feature_detected!("avx")
+        && is_x86_feature_detected!("avx2")
+        && is_x86_feature_detected!("bmi1")
+        && is_x86_feature_detected!("bmi2")
+        && is_x86_feature_detected!("f16c")
+        && is_x86_feature_detected!("fma")
+        && is_x86_feature_detected!("lzcnt")
+        && is_x86_feature_detected!("movbe")
+        // The macro has no name for LAHF and SAHF. Every x86-64 CPU has this CPUID leaf.
+        && __cpuid(0x8000_0001).ecx & 1 == 1
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64")))]
+fn gnu_x86_64_v3() -> bool {
+    false
+}
 
 impl CatalogEngine {
     fn project(self) -> (&'static str, &'static str, &'static str) {
@@ -428,6 +542,12 @@ impl CatalogEngine {
             Self::Reckless => ("Reckless", "codedeliveryservice/Reckless", "v"),
             Self::PlentyChess => ("PlentyChess", "Yoshie2000/PlentyChess", "b-v"),
             Self::Pawnocchio => ("pawnocchio", "JonathanHallstrom/pawnocchio", "v"),
+            Self::Coda => ("Coda", "adamtwiss/coda", "v"),
+            Self::Hobbes => ("Hobbes", "kelseyde/hobbes-chess-engine", ""),
+            Self::Viridithas => ("Viridithas", "cosmobobak/viridithas", "v"),
+            Self::Crownd => ("Crownd", "thomashuijbregts/Crownd", "v"),
+            Self::Cinder => ("Cinder", "brunocodutra/cinder", "v"),
+            Self::Stormphrax => ("Stormphrax", "Ciekce/Stormphrax", "v"),
         }
     }
 
@@ -436,8 +556,13 @@ impl CatalogEngine {
             Self::Stockfish => "19",
             Self::Lc0 => "0.32.1",
             Self::Reckless => "0.9.0",
-            Self::PlentyChess => "8.0.0",
+            Self::PlentyChess | Self::Stormphrax => "8.0.0",
             Self::Pawnocchio => "2.0.1",
+            Self::Coda => "0.9.5",
+            Self::Hobbes => "4.0",
+            Self::Viridithas => "20.0.0",
+            Self::Crownd => "1.0",
+            Self::Cinder => "0.6.1",
         }
     }
 
@@ -711,14 +836,25 @@ impl Package {
         }
     }
 
-    fn supports(&self, os: &str, arch: &str) -> bool {
+    fn supports(&self, os: &str, arch: &str, gnu_x86_64_v3: bool) -> bool {
         self.os == os
-            && (self.arch == arch
-                || self.arch == "universal" && matches!(arch, "x86_64" | "aarch64"))
+            && match self.arch {
+                "universal" => matches!(arch, "x86_64" | "aarch64"),
+                "x86_64-v3" => arch == "x86_64" && gnu_x86_64_v3,
+                required => required == arch,
+            }
     }
 
     fn supported(&self) -> bool {
-        self.supports(std::env::consts::OS, std::env::consts::ARCH)
+        self.supports(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            gnu_x86_64_v3(),
+        )
+    }
+
+    fn address(&self) -> String {
+        format!("{}/{}", self.engine.source("download"), self.file)
     }
 
     fn folder(&self) -> String {
@@ -839,8 +975,7 @@ impl Package {
             task.begin_publication()?;
             RECEIVED.store(self.bytes, Ordering::Relaxed);
         } else {
-            let address = format!("{}/{}", self.engine.source("download"), self.file);
-            self.publish(&folder, request(&address, true)?, task)?;
+            self.publish(&folder, request(&self.address(), true)?, task)?;
             self.verify(&folder)?;
         }
         let identity = zobrist_engine::test_engine(&path)?;
@@ -901,7 +1036,7 @@ mod tests {
     use crate::ipc::EngineAction;
 
     #[test]
-    fn only_the_five_reviewed_projects_are_offered() -> io::Result<()> {
+    fn only_the_reviewed_projects_are_offered() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let listed = json!(offers(directory.path(), &[]));
         assert_eq!(listed[0]["engine"], "Stockfish");
@@ -927,7 +1062,58 @@ mod tests {
             listed[4]["source"],
             "https://github.com/JonathanHallstrom/pawnocchio/releases/tag/v2.0.1"
         );
-        assert_eq!(listed.as_array().unwrap().len(), 5);
+        let optimized = [
+            (
+                "Coda",
+                "0.9.5",
+                98_475_488,
+                "https://github.com/adamtwiss/coda/releases/tag/v0.9.5",
+            ),
+            (
+                "Hobbes",
+                "4.0",
+                91_996_560,
+                "https://github.com/kelseyde/hobbes-chess-engine/releases/tag/4.0",
+            ),
+            (
+                "Viridithas",
+                "20.0.0",
+                57_800_608,
+                "https://github.com/cosmobobak/viridithas/releases/tag/v20.0.0",
+            ),
+            (
+                "Crownd",
+                "1.0",
+                59_754_440,
+                "https://github.com/thomashuijbregts/Crownd/releases/tag/v1.0",
+            ),
+            (
+                "Cinder",
+                "0.6.1",
+                92_700_344,
+                "https://github.com/brunocodutra/cinder/releases/tag/v0.6.1",
+            ),
+            (
+                "Stormphrax",
+                "8.0.0",
+                56_785_872,
+                "https://github.com/Ciekce/Stormphrax/releases/tag/v8.0.0",
+            ),
+        ];
+        assert_eq!(listed.as_array().unwrap().len(), 5 + optimized.len());
+        for (index, (engine, version, bytes, source)) in optimized.into_iter().enumerate() {
+            let offer = &listed[5 + index];
+            assert_eq!(offer["engine"], engine);
+            assert_eq!(offer["name"], engine);
+            assert_eq!(offer["version"], version);
+            assert_eq!(offer["source"], source);
+            let builds = if gnu_x86_64_v3() {
+                json!([{"variant":"Cpu", "bytes":bytes}])
+            } else {
+                json!([])
+            };
+            assert_eq!(offer["builds"], builds);
+        }
         if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             assert_eq!(
                 listed[2]["builds"],
@@ -954,7 +1140,13 @@ mod tests {
                 CatalogEngine::Stockfish
                 | CatalogEngine::Reckless
                 | CatalogEngine::PlentyChess
-                | CatalogEngine::Pawnocchio => None,
+                | CatalogEngine::Pawnocchio
+                | CatalogEngine::Coda
+                | CatalogEngine::Hobbes
+                | CatalogEngine::Viridithas
+                | CatalogEngine::Crownd
+                | CatalogEngine::Cinder
+                | CatalogEngine::Stormphrax => None,
                 CatalogEngine::Lc0 => {
                     Some(folder.join("791556.pb.gz").to_str().unwrap().to_owned())
                 }
@@ -1111,7 +1303,7 @@ mod tests {
         let files = |os, arch| {
             PACKAGES
                 .iter()
-                .filter(|package| package.supports(os, arch))
+                .filter(|package| package.supports(os, arch, false))
                 .map(|package| package.file)
                 .collect::<Vec<_>>()
         };
@@ -1193,6 +1385,98 @@ mod tests {
     }
 
     #[test]
+    fn cpu_features_only_add_the_optimized_linux_builds() {
+        let files = |os, arch, gnu_x86_64_v3| {
+            PACKAGES
+                .iter()
+                .filter(|package| package.supports(os, arch, gnu_x86_64_v3))
+                .map(|package| package.file)
+                .collect::<Vec<_>>()
+        };
+        for (os, arch) in [
+            ("windows", "x86_64"),
+            ("windows", "aarch64"),
+            ("macos", "x86_64"),
+            ("macos", "aarch64"),
+            ("linux", "aarch64"),
+            ("linux", "x86"),
+        ] {
+            assert_eq!(files(os, arch, true), files(os, arch, false));
+        }
+        let mut expected = files("linux", "x86_64", false);
+        expected.extend([
+            "coda-0.9.5-linux-x86-64-v3",
+            "hobbes-linux-avx2",
+            "viridithas-20-linux-x86-64-v3",
+            "crownd_1.0_v3_linux",
+            "cinder-v0.6.1-linux-avx2",
+            "stormphrax-8.0.0-avx2-bmi2",
+        ]);
+        assert_eq!(files("linux", "x86_64", true), expected);
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+    #[test]
+    fn optimized_builds_need_every_cpu_feature_the_kernel_reports() -> io::Result<()> {
+        let report = fs::read_to_string("/proc/cpuinfo")?;
+        let flags: Vec<_> = report
+            .lines()
+            .find(|line| line.starts_with("flags"))
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let required = [
+            "cx16", "lahf_lm", "popcnt", "movbe", "ssse3", "sse4_1", "sse4_2", "xsave", "avx",
+            "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "pni",
+        ];
+        let complete = required.iter().all(|flag| flags.contains(flag));
+        assert_eq!(gnu_x86_64_v3(), complete);
+        Ok(())
+    }
+
+    #[test]
+    fn optimized_builds_use_their_official_download_and_reject_changed_files() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let work = directory.path().canonicalize()?;
+        let releases = work.join("engines/releases");
+        fs::create_dir_all(&releases)?;
+        let packages: Vec<_> = PACKAGES
+            .iter()
+            .filter(|package| package.arch == "x86_64-v3")
+            .collect();
+        let addresses: Vec<_> = packages.iter().map(|package| package.address()).collect();
+        assert_eq!(
+            addresses,
+            [
+                "https://github.com/adamtwiss/coda/releases/download/v0.9.5/coda-0.9.5-linux-x86-64-v3",
+                "https://github.com/kelseyde/hobbes-chess-engine/releases/download/4.0/hobbes-linux-avx2",
+                "https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-x86-64-v3",
+                "https://github.com/thomashuijbregts/Crownd/releases/download/v1.0/crownd_1.0_v3_linux",
+                "https://github.com/brunocodutra/cinder/releases/download/v0.6.1/cinder-v0.6.1-linux-avx2",
+                "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2",
+            ]
+        );
+        for package in packages {
+            let folder = releases.join(package.folder());
+            let result = package.publish(&folder, b"changed".as_slice(), &PendingWrite::default());
+            assert_eq!(result.unwrap_err().to_string(), CORRUPT);
+            assert!(!folder.exists());
+
+            fs::create_dir(&folder)?;
+            let program = folder.join(package.program);
+            fs::write(&program, b"changed")?;
+            let expected = if gnu_x86_64_v3() {
+                CORRUPT
+            } else {
+                INCOMPATIBLE
+            };
+            let launch = check_launch(&work, &program);
+            assert_eq!(launch.unwrap_err().to_string(), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn release_checks_only_accept_stable_project_tags() {
         let version = |engine: CatalogEngine, tag: &str, prerelease, draft| {
             let response = json!({"tag_name": tag, "prerelease":prerelease, "draft":draft,"assets":[{"url":"https://example.net"}]});
@@ -1211,6 +1495,20 @@ mod tests {
             Ok("8.0.0".into())
         );
         assert!(version(CatalogEngine::PlentyChess, "v8.0.0", false, false).is_err());
+        for (engine, tag, expected) in [
+            (CatalogEngine::Coda, "v0.9.5", "0.9.5"),
+            (CatalogEngine::Hobbes, "4.0", "4.0"),
+            (CatalogEngine::Viridithas, "v20.0.0", "20.0.0"),
+            (CatalogEngine::Crownd, "v1.0", "1.0"),
+            (CatalogEngine::Cinder, "v0.6.1", "0.6.1"),
+            (CatalogEngine::Stormphrax, "v8.0.0", "8.0.0"),
+        ] {
+            assert_eq!(version(engine, tag, false, false), Ok(expected.into()));
+        }
+        assert!(version(CatalogEngine::Coda, "0.9.5", false, false).is_err());
+        for tag in ["v4.0", "4.0-rc1", ""] {
+            assert!(version(CatalogEngine::Hobbes, tag, false, false).is_err());
+        }
         for (tag, pre, draft) in [
             ("v0.33.0-rc1", false, false),
             ("v0.33", true, false),

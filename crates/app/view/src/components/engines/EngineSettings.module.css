@@ -56,6 +56,16 @@
   font-weight: var(--top-bar-name-weight);
 }
 
+/* The heading takes the first focus only as a starting point for Tab and screen readers. */
+.heading h2:focus {
+  outline: none;
+}
+
+.dialog :is(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .heading p,
 .hint,
 .dialog small {
@@ -88,12 +98,14 @@
 
 .body p.hint {
   margin-top: var(--files-toolbar-gap);
+  padding-inline: var(--collection-inset);
 }
 
 .section {
   padding-inline: var(--collection-inset);
   border: 1px solid var(--list-line-color);
   border-radius: var(--field-corner-radius);
+  background: var(--button-background-color);
 }
 
 .section h3,
@@ -104,8 +116,15 @@
 }
 
 .section summary {
+  margin-inline: calc(-1 * var(--collection-inset));
+  padding-inline: var(--collection-inset);
+  border-radius: var(--field-corner-radius);
   list-style: none;
   cursor: pointer;
+}
+
+.section summary:focus-visible {
+  outline-offset: -2px;
 }
 
 .section summary::-webkit-details-marker {
@@ -135,7 +154,23 @@
 }
 
 .primary {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 0.9fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  row-gap: var(--files-toolbar-gap);
+}
+
+.slider {
+  grid-column: 1 / -1;
+}
+
+.slider input {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.slider small {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .row label {
@@ -189,12 +224,6 @@
   color: var(--refusal-color);
 }
 
-.slider input {
-  flex: 1;
-  min-width: 0;
-  cursor: pointer;
-}
-
 .dialog footer {
   border-top: 1px solid var(--game-data-line-color);
 }
@@ -220,14 +249,4 @@
 
 .dialog .save:enabled:hover {
   background: color-mix(in srgb, var(--accent) 85%, var(--text-color));
-}
-
-@media (max-width: 480px) {
-  .primary {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-
-  .slider {
-    grid-area: 2 / 1 / 3 / -1;
-  }
 }
