@@ -13,4 +13,8 @@ pieceSize: number,
 /**
  * Whether each board shows the repertoire moves until the player decides otherwise there.
  */
-highlightRepertoire: boolean, };
+highlightRepertoire: boolean, 
+/**
+ * Whether the squares of a held piece show how good its moves are.
+ */
+liveAnalysis: boolean, };

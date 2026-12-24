@@ -22,6 +22,9 @@ pub struct BoardAppearance {
     /// Whether each board shows the repertoire moves until the player decides otherwise there.
     #[serde(default)]
     highlight_repertoire: bool,
+    /// Whether the squares of a held piece show how good its moves are.
+    #[serde(default)]
+    live_analysis: bool,
 }
 
 fn original_piece_size() -> u8 {
@@ -43,6 +46,7 @@ impl Default for BoardAppearance {
             show_coordinates: true,
             piece_size: original_piece_size(),
             highlight_repertoire: false,
+            live_analysis: false,
         }
     }
 }
@@ -155,7 +159,7 @@ mod tests {
         ] {
             let choice = json!({
                 "pieceSet":"studio","boardPalette":palette,"showCoordinates":true,"pieceSize":105,
-                "highlightRepertoire":true
+                "highlightRepertoire":true,"liveAnalysis":true
             });
             assert_eq!(
                 ask(
@@ -178,7 +182,7 @@ mod tests {
         for set in ["merida", "mpchess", "firi"] {
             let choice = json!({
                 "pieceSet":set,"boardPalette":"fjord","showCoordinates":false,"pieceSize":75,
-                "highlightRepertoire":false
+                "highlightRepertoire":false,"liveAnalysis":false
             });
             assert_eq!(
                 ask(
@@ -204,6 +208,7 @@ mod tests {
         saved["pieceSet"] = json!("cburnett");
         saved["pieceSize"] = json!(100);
         saved["highlightRepertoire"] = json!(false);
+        saved["liveAnalysis"] = json!(false);
         assert_eq!(
             ask(json!({"type":"GetBoardAppearance"}), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":saved})
@@ -220,6 +225,7 @@ mod tests {
         fs::write(directory.join("settings.json"), saved.to_string())?;
         saved["pieceSize"] = json!(100);
         saved["highlightRepertoire"] = json!(false);
+        saved["liveAnalysis"] = json!(false);
         assert_eq!(
             ask(json!({"type":"GetBoardAppearance"}), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":saved})
@@ -234,7 +240,7 @@ mod tests {
         for (requested, expected) in [(0, 75), (94, 94), (255, 105)] {
             let mut choice = json!({
                 "pieceSet":"merida","boardPalette":"ocean","showCoordinates":false,
-                "pieceSize":requested,"highlightRepertoire":true
+                "pieceSize":requested,"highlightRepertoire":true,"liveAnalysis":true
             });
             fs::write(directory.join("settings.json"), choice.to_string())?;
             let request = json!({"type":"SetBoardAppearance","appearance":choice});
@@ -261,11 +267,11 @@ mod tests {
         let get = json!({"type":"GetBoardAppearance"});
         let defaults = json!({
             "pieceSet":"cburnett","boardPalette":"azure","showCoordinates":true,"pieceSize":100,
-            "highlightRepertoire":false
+            "highlightRepertoire":false,"liveAnalysis":false
         });
         let chosen = json!({
             "pieceSet":"chessnut","boardPalette":"green","showCoordinates":false,"pieceSize":92,
-            "highlightRepertoire":true
+            "highlightRepertoire":true,"liveAnalysis":true
         });
         assert_eq!(
             ask(get.clone(), &directory)?,

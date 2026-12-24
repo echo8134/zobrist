@@ -3,4 +3,4 @@
 /**
  * What the player does with the tablebase files in Settings.
  */
-export type TablebaseFilesAction = "Inspect" | "Choose" | "Forget";
+export type TablebaseFilesAction = "Inspect" | "Choose" | "Download" | "Forget";
