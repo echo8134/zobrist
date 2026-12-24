@@ -62,8 +62,6 @@ jobs:
           apk=$(NDK_HOME=$ANDROID_NDK_HOME scripts/build-android.sh x86_64)
           mv "$apk" zobrist-android-x86_64.apk
           ls -l zobrist-android-x86_64.apk
-          unzip -l zobrist-android-x86_64.apk 'lib/*'
-          "$ANDROID_HOME"/build-tools/36*/aapt2 dump permissions zobrist-android-x86_64.apk
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.gradle.outputs.cache-hit != 'true'
         with:
@@ -74,6 +72,16 @@ jobs:
           name: zobrist-android-x86_64
           path: zobrist-android-x86_64.apk
           if-no-files-found: error
+      - name: Check what the APK holds
+        run: |
+          unzip -l zobrist-android-x86_64.apk lib/x86_64/libzobrist_app.so
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort --version-sort | tail -1)
+          "$tools/apksigner" verify --verbose zobrist-android-x86_64.apk
+          "$tools/aapt2" dump permissions zobrist-android-x86_64.apk | tee permissions.txt
+          if grep -q android.permission.INTERNET permissions.txt; then
+            echo "The app asks for the network" >&2
+            exit 1
+          fi
       - name: Start an emulator with Android 16
         timeout-minutes: 15
         run: |
@@ -81,6 +89,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          # The two tools below look for the device in different folders by default.
+          export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-36;google_apis;x86_64'
           yes | "$tools/sdkmanager" --install emulator platform-tools "$image" >/dev/null
           "$tools/avdmanager" create avd --name phone --package "$image" --device medium_phone
