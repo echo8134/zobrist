@@ -620,20 +620,7 @@ impl<'file> Decoder<'file> {
             self.check_main_lines_end()?;
             return Ok(None);
         }
-        let (count, result, flags) = self.header()?;
-        let mut record = PositionRecord {
-            start: self.start(flags)?,
-            result,
-            tags: Vec::new(),
-            found: None,
-        };
-        self.remaining -= 1;
-        // Keep the compact main line for identifying copies across sources.
-        let bytes = count.checked_mul(2).ok_or_else(damaged)?;
-        line.clear();
-        if self.moves.by_ref().take(bytes).read_to_end(line)? as u64 != bytes {
-            return Err(damaged());
-        }
+        let mut record = self.read_line(line)?;
         let mut position = record.start.clone();
         let mut moves = line.as_slice();
         let required = crate::positions::home_pawns(target);
@@ -665,6 +652,31 @@ impl<'file> Decoder<'file> {
             self.skip_tags()?;
         }
         Ok(Some(record))
+    }
+
+    /// Reads the main line and the tags of the next game without replaying it.
+    pub(super) fn next_main_line(&mut self, line: &mut Vec<u8>) -> io::Result<PositionRecord> {
+        let mut record = self.read_line(line)?;
+        record.tags = self.read_tags()?;
+        Ok(record)
+    }
+
+    /// Keeps the compact main line, which also identifies copies in other collections.
+    fn read_line(&mut self, line: &mut Vec<u8>) -> io::Result<PositionRecord> {
+        let (count, result, flags) = self.header()?;
+        let record = PositionRecord {
+            start: self.start(flags)?,
+            result,
+            tags: Vec::new(),
+            found: None,
+        };
+        self.remaining = self.remaining.checked_sub(1).ok_or_else(damaged)?;
+        let bytes = count.checked_mul(2).ok_or_else(damaged)?;
+        line.clear();
+        if self.moves.by_ref().take(bytes).read_to_end(line)? as u64 != bytes {
+            return Err(damaged());
+        }
+        Ok(record)
     }
 
     pub(super) fn skip_position(&mut self) -> io::Result<()> {

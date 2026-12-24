@@ -56,6 +56,7 @@ mod pgn_history;
 mod positions;
 mod query;
 mod reference;
+mod shared_games;
 
 pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
@@ -177,6 +178,7 @@ struct Indexes {
     pages: OnceLock<Vec<codec::Location>>,
     games: Mutex<Vec<codec::Location>>,
     main_lines: OnceLock<Vec<codec::Location>>,
+    shared_games: Mutex<Option<Arc<shared_games::SharedGames>>>,
 }
 
 /// An open database whose header, part table and part checksums have been verified.

@@ -504,6 +504,15 @@ impl Database {
         Ok(index.ready.get_or_init(|| signatures))
     }
 
+    /// The zero-based numbers of the games that can have the position, in ascending order. This
+    /// needs no index file.
+    pub(super) fn position_candidates(
+        &self,
+        target: &Chess,
+    ) -> Result<impl Iterator<Item = u64> + '_, OpenError> {
+        Ok(self.signatures()?.candidates(target, self.game_count()))
+    }
+
     /// Visits the matching games from this zero-based number on, which is either zero or the
     /// first game that the index file lacks.
     pub(super) fn visit_positions(
@@ -512,7 +521,7 @@ impl Database {
         first: u64,
         tag_rows: Option<&Range<usize>>,
         years: Option<&RangeInclusive<u16>>,
-        mut visit: impl FnMut(u64, &PositionRecord, &Occurrence, &[u8]),
+        mut visit: impl FnMut(u64, &PositionRecord, &Occurrence),
     ) -> Result<(), OpenError> {
         let mut line = Vec::new();
         let mut matches = 0;
@@ -538,38 +547,58 @@ impl Database {
             probe_moves = !signatures.matrix.is_empty() && *target != Chess::new();
             signatures.candidates(target, count)
         };
-        let mut near: Option<(u64, Decoder<'_>)> = None;
+        let mut games = GameReader::new(self);
         for number in candidates {
             if probe_moves && !crate::codec::possible_match(self, number, target, &mut line)? {
                 continue;
             }
-            near = near.filter(|(next, _)| {
-                number
-                    .checked_sub(*next)
-                    .is_some_and(|gap| gap < POSITION_STRIDE)
-            });
-            if near.is_none() {
-                near = self.decoder_before(number)?;
-            }
-            if near.is_none() {
-                // The index file is damaged here. Find the games without it.
-                self.signatures()?;
-                near = self.decoder_before(number)?;
-            }
-            let (next, decoder) = near.as_mut().ok_or(OpenError::Damaged)?;
-            for _ in *next..number {
-                decoder.skip_position()?;
-            }
-            let record = decoder
+            let record = games
+                .at(number)?
                 .next_position(target, &mut line, keep_tags(matches), years)?
                 .ok_or(OpenError::Damaged)?;
             if let Some(found) = &record.found {
-                visit(number + 1, &record, found, &line);
+                visit(number + 1, &record, found);
                 matches += 1;
             }
-            *next = number + 1;
         }
         Ok(())
+    }
+}
+
+/// Reads single games in ascending order.
+pub(super) struct GameReader<'a> {
+    database: &'a Database,
+    /// The game that this decoder reads next.
+    near: Option<(u64, Decoder<'a>)>,
+}
+
+impl<'a> GameReader<'a> {
+    pub(super) fn new(database: &'a Database) -> Self {
+        Self {
+            database,
+            near: None,
+        }
+    }
+
+    /// The decoder at this zero-based number. The caller reads exactly this game.
+    pub(super) fn at(&mut self, number: u64) -> Result<&mut Decoder<'a>, OpenError> {
+        let skipped = |next: u64| number.checked_sub(next);
+        self.near
+            .take_if(|(next, _)| skipped(*next).is_none_or(|games| games >= POSITION_STRIDE));
+        if self.near.is_none() {
+            self.near = self.database.decoder_before(number)?;
+        }
+        if self.near.is_none() {
+            // Without an index file, or if it is damaged here, find where the games start.
+            self.database.signatures()?;
+            self.near = self.database.decoder_before(number)?;
+        }
+        let (next, decoder) = self.near.as_mut().ok_or(OpenError::Damaged)?;
+        for _ in *next..number {
+            decoder.skip_position()?;
+        }
+        *next = number + 1;
+        Ok(decoder)
     }
 }
 

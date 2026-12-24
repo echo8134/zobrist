@@ -88,7 +88,7 @@ const UNKNOWN_YEAR: u16 = 0x3fff;
 const LIST_COUNTS: usize = 18;
 // Holds the counts of any list and its first group, so that a common position takes one read.
 const LIST_START: usize = 8192;
-const READERS: usize = 8;
+pub(super) const READERS: usize = 8;
 // Replaying this many games takes a few hundredths of a second.
 const ADDED_GAMES: u64 = 10_000;
 
@@ -1212,14 +1212,7 @@ impl IndexFile {
         let mut games = Vec::new();
         match self.find(target)? {
             Games::Candidates(candidates) => games = candidates,
-            Games::Common(list) => {
-                for rank in (0..list.count).step_by(SCAN) {
-                    self.visit_listed(&list, rank, SCAN, |game| {
-                        games.push(game.number);
-                        Ok(())
-                    })?;
-                }
-            }
+            Games::Common(list) => self.visit_all(&list, |game| games.push(game.number))?,
         }
         Ok(games)
     }
@@ -1293,24 +1286,27 @@ impl IndexFile {
     }
 
     /// The games at these ranks among those that match the years and, if any, the next moves.
+    /// The `hidden` numbers, in ascending order, have no rank.
     pub(super) fn page(
         &self,
         list: &List,
         runs: &[Run],
         selected: Option<&[bool]>,
         years: Option<&RangeInclusive<u16>>,
+        hidden: &[u64],
         wanted: Range<usize>,
     ) -> io::Result<Vec<ListedGame>> {
         let mut page = Vec::with_capacity(wanted.len());
-        if selected.is_none() && years.is_none() {
-            if wanted.start < list.count {
-                self.visit_listed(list, wanted.start, wanted.len(), |game| {
-                    if page.len() < wanted.len() {
-                        page.push(game);
-                    }
-                    Ok(())
-                })?;
-            }
+        if wanted.start >= list.count {
+            return Ok(page);
+        }
+        if selected.is_none() && years.is_none() && hidden.is_empty() {
+            self.visit_listed(list, wanted.start, wanted.len(), |game| {
+                if page.len() < wanted.len() {
+                    page.push(game);
+                }
+                Ok(())
+            })?;
             return Ok(page);
         }
         let years = years
@@ -1319,7 +1315,7 @@ impl IndexFile {
         let mut rank = 0;
         for run in runs {
             let end = rank + run.matching(selected);
-            if end <= wanted.start {
+            if hidden.is_empty() && end <= wanted.start {
                 rank = end;
                 continue;
             }
@@ -1336,6 +1332,9 @@ impl IndexFile {
                     {
                         return Ok(());
                     }
+                    if hidden.binary_search(&(game.number + 1)).is_ok() {
+                        return Ok(());
+                    }
                     if wanted.contains(&rank) {
                         page.push(game);
                     }
@@ -1345,6 +1344,21 @@ impl IndexFile {
             }
         }
         Ok(page)
+    }
+
+    /// Visits every game of a list in ascending order.
+    pub(super) fn visit_all(
+        &self,
+        list: &List,
+        mut visit: impl FnMut(ListedGame),
+    ) -> io::Result<()> {
+        for rank in (0..list.count).step_by(SCAN) {
+            self.visit_listed(list, rank, SCAN, |game| {
+                visit(game);
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     /// Visits about as many games of a list as wanted, from this rank to the end of a group.
