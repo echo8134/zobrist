@@ -228,7 +228,8 @@ impl ReviewSlot {
 
 impl GameReview {
     /// The player may have edited the game in the meantime. New comments, variations and moves at
-    /// the end stay. The result does not fit a main line that no longer has the analysed moves.
+    /// the end stay, and the marks of an earlier run make way. The result does not fit a main line
+    /// that no longer has the analysed moves.
     fn add(open: &mut OpenGame, analysed: &AnalysedGame) -> Self {
         let moves =
             |game: &Game| -> Vec<Move> { game.steps().map(|step| step.node().played()).collect() };
@@ -243,6 +244,7 @@ impl GameReview {
         }
         let added = open.edit(|editor| {
             editor.in_one_step(|editor| {
+                editor.take_back_mistakes();
                 editor.record_evaluations(&analysed.evaluations);
                 mark_mistakes(editor, &analysed.mistakes)
             })
@@ -448,6 +450,40 @@ done
                 .replace("2. a3 $4 {", "2. a3 $4 {Slow.} {")
                 .replace("Nc6) *", "Nc6) 2... d5 *")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_analysis_replaces_the_first() -> io::Result<()> {
+        let board = Board::new(PLAYED)?.with_engine()?;
+        board.start()?;
+        board.end()?;
+        // The comment makes the better line for White the player's own.
+        board.ask(json!({"type":"GoTo","game":board.game,"place":[0,0,1]}))?;
+        board.ask(json!({"type":"SetComment","game":board.game,"text":"Natural."}))?;
+        let first = board.pgn()?;
+        // Now 1... e5 costs less, and the engine prefers another reply to it.
+        let engine = ENGINE
+            .replace("score=300; line='g1f3 b8c6'", "score=60; line='f1c4 g8f6'")
+            .replace("line='c7c5 g1f3'", "line='e7e6 d2d4'");
+        fs::write(board.file("engine"), engine)?;
+        board.start()?;
+        let added = board.end()?;
+        assert_eq!(
+            added["evaluated"]["mistakes"],
+            json!({
+                "white":{"blunders":0,"mistakes":0,"dubious":1},
+                "black":{"blunders":0,"mistakes":0,"dubious":1}
+            })
+        );
+        assert_eq!(
+            board.pgn()?,
+            "1. e4 {[%eval 0.00]} 1... e5 $6 {[%eval 0.60]} (1... e6 {[%eval 0.00]} 2. d4) \
+             2. a3 $6 {[%eval 0.00]} (2. Nf3 {Natural.}) \
+             (2. Bc4 {[%eval 0.60]} 2... Nf6) * "
+        );
+        board.ask(json!({"type":"Undo","game":board.game}))?;
+        assert_eq!(board.pgn()?, first);
         Ok(())
     }
 
