@@ -632,25 +632,6 @@ describe("the faces in their tiles", function () {
     await expectTiles({ Board: board, Notation: notation }, app);
   });
 
-  it("leaves a manually added copy of the same program running", async () => {
-    await app.$('main [aria-label="Start engine analysis"]').click();
-    await expect(tile("Engine", app).$("h2")).toHaveText("Engine A");
-    const original = enginePid();
-    await choose("Engine options", "Add engine tile", app);
-    const extra = tile("Engine 2", app);
-    await expect(extra.$("h2")).toHaveText("Engine A");
-    const other = enginePid();
-    expect(other).not.toBe(original);
-    await app.$('main [aria-label="Stop engine analysis"]').click();
-    await expectExit(original);
-    await expect(tile("Engine", app)).not.toExist();
-    await expectAlive(other);
-    await expect(extra.$("aria/Stop engine")).toBeEnabled();
-    await extra.$("aria/Close Engine 2").click();
-    await expectExit(other);
-    await expectTiles({ Board: board, Notation: notation }, app);
-  });
-
   it("puts the comments directly under the notation with 22 percent of the height of both, and a comment shows in the notation", async () => {
     await choose("View", "Comments", app);
 

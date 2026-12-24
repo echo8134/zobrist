@@ -112,8 +112,9 @@ export type Tiles = {
   /** Shows the tile that analyses the game, unless the page has no room for it. */
   showEvaluation: (() => void) | undefined;
   analysis: {
-    targets: { tile: object; reveal: () => void; close: () => void }[];
-    add: ((manual: boolean) => void) | undefined;
+    targets: { tile: object; reveal: () => void }[];
+    close: (tiles: readonly object[]) => void;
+    add: (() => object | undefined) | undefined;
   };
   /** The entries of View that switch a tile on or add one. */
   view: MenuEntries;
@@ -261,19 +262,7 @@ export function BoardPage({
   const showsRepertoire = tab.repertoireHints ?? highlighted;
   const engine = faces.find(({ beside }) => beside.analysisTools);
   const AnalysisTools = engine?.beside.analysisTools;
-  const { targets, add } = tiles.analysis;
-  const current = targets.find(({ tile }) => controls.get(tile)?.current);
-  const idle = targets.find(({ tile }) => !controls.get(tile)?.running);
-  const toggle =
-    current?.close ??
-    (idle
-      ? () => {
-          const start = controls.get(idle.tile)?.start;
-          if (!start) return idle.close();
-          idle.reveal();
-          start();
-        }
-      : add && (() => add(false)));
+  const { targets, add, close } = tiles.analysis;
   const onEditSetup = (edit: SetupEdit) =>
     editSetup(tab.game, edit, now, change);
   const setGameData = (gameData: Tab["gameData"]) =>
@@ -475,9 +464,12 @@ export function BoardPage({
             panel === undefined &&
             AnalysisTools && (
               <AnalysisTools
-                running={Boolean(current)}
-                toggle={toggle}
-                add={add && (() => add(true))}
+                targets={targets.map((target) => ({
+                  ...target,
+                  control: controls.get(target.tile),
+                }))}
+                add={add}
+                close={close}
               />
             )
           }
