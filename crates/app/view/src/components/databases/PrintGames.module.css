@@ -4,19 +4,11 @@
   max-height: none;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--game-data-line-color);
-  border-radius: var(--tile-corner-radius);
-  background: var(--background-color);
-  color: inherit;
 }
 
 .dialog[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-}
-
-.dialog::backdrop {
-  background: color-mix(in srgb, var(--tile-ground-color) 60%, transparent);
 }
 
 .dialog :is(button, input, select):focus-visible {
@@ -354,12 +346,6 @@
   color: var(--refusal-color);
 }
 
-.settings footer .print {
-  border-color: var(--analysis-accent);
-  background: var(--analysis-tint);
-  color: var(--analysis-accent);
-}
-
 .settings footer button:disabled {
   opacity: 0.4;
   cursor: default;
@@ -405,6 +391,7 @@
     padding: 0;
     overflow: visible;
     border: 0;
+    box-shadow: none;
     background: none;
   }
 

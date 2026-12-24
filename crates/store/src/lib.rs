@@ -136,6 +136,7 @@ use std::fmt;
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read};
 use std::iter;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -319,21 +320,29 @@ impl Database {
         self.games_from(0, codec::Location::default())
     }
 
+    /// Reads games in stored order, starting with the one that has this original number.
+    /// The iterator stops after the first read or decoding error.
+    pub fn games_starting_at(
+        &self,
+        number: NonZeroU64,
+    ) -> Result<impl Iterator<Item = Result<Game, OpenError>> + '_, OpenError> {
+        let target = (number.get() - 1).min(self.game_count());
+        let (first, location) = self.near(target);
+        let mut decoder = codec::Decoder::new(self, first, location)?;
+        for _ in first..target {
+            decoder.skip_stored_game()?;
+        }
+        Ok(remaining_games(decoder))
+    }
+
     fn games_from(
         &self,
         number: u64,
         location: codec::Location,
     ) -> Result<impl Iterator<Item = Result<Game, OpenError>> + '_, OpenError> {
-        let mut decoder = codec::Decoder::new(self, number, location)?;
-        let mut finished = false;
-        Ok(iter::from_fn(move || {
-            if finished {
-                return None;
-            }
-            let next = decoder.next_game();
-            finished = !matches!(next, Ok(Some(_)));
-            next.map_err(OpenError::from).transpose()
-        }))
+        Ok(remaining_games(codec::Decoder::new(
+            self, number, location,
+        )?))
     }
 
     /// Reads the games after these.
@@ -355,6 +364,20 @@ impl Database {
     fn reader(&self, part: usize, position: u64) -> io::Result<PartReader<'_>> {
         PartReader::new(&self.source, &self.state.segments, part, position)
     }
+}
+
+fn remaining_games(
+    mut decoder: codec::Decoder<'_>,
+) -> impl Iterator<Item = Result<Game, OpenError>> + '_ {
+    let mut finished = false;
+    iter::from_fn(move || {
+        if finished {
+            return None;
+        }
+        let next = decoder.next_game();
+        finished = !matches!(next, Ok(Some(_)));
+        next.map_err(OpenError::from).transpose()
+    })
 }
 
 fn read_bytes<const N: usize>(source: &mut impl Read) -> io::Result<[u8; N]> {

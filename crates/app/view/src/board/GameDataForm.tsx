@@ -349,15 +349,6 @@ export function GameDataForm({
           </div>
         </div>
         <div className={actions}>
-          {mode === "openToSave" && (
-            <button
-              className="actionButton"
-              type="submit"
-              disabled={busy || !destination || !!problem}
-            >
-              {database ? (busy ? "Adding…" : "Add game") : "Save"}
-            </button>
-          )}
           <button
             className="actionButton"
             type="button"
@@ -366,6 +357,15 @@ export function GameDataForm({
           >
             {mode === "openToSave" ? "Cancel" : "Close"}
           </button>
+          {mode === "openToSave" && (
+            <button
+              className="actionButton mainButton"
+              type="submit"
+              disabled={busy || !destination || !!problem}
+            >
+              {database ? (busy ? "Adding…" : "Add game") : "Save"}
+            </button>
+          )}
         </div>
       </form>
     </dialog>

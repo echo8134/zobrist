@@ -16,12 +16,15 @@ import {
   type MouseEvent as ReactMouseEvent,
   type TouchEvent as ReactTouchEvent,
   use,
+  useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { CloseTile } from "../component";
 import { Menu, type MenuPoint } from "../controls/Menu";
+import type { ExercisePosition } from "../generated/ExercisePosition";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveSquares } from "../generated/MoveSquares";
 import type { PositionFields } from "../generated/PositionFields";
@@ -133,8 +136,15 @@ export function presetFields(preset: "start" | "empty"): PositionFields {
   };
 }
 
+/** The part of a game that the board draws. */
+type BoardPicture = Shapes &
+  Pick<
+    GamePicture,
+    "revision" | "fen" | "turn" | "inCheck" | "legalMoves" | "lastMove"
+  >;
+
 type Props = {
-  picture: GamePicture;
+  picture: BoardPicture;
   repertoire: MoveSquares[] | undefined;
   bottomSide: Side;
   focused: boolean;
@@ -197,7 +207,7 @@ export function Board({
   const offersMenu = menuWithoutTile || closeTile !== undefined;
   const [menu, setMenu] = useState<{
     point: MenuPoint;
-    picture: GamePicture;
+    picture: BoardPicture;
   } | null>(null);
   const drawing = useRef<
     { requested: boolean; selected: Key | undefined } | "drawn" | undefined
@@ -206,7 +216,7 @@ export function Board({
   const groundApi = useChessground();
   const [candidate, setCandidate] = useState<{ from: Key; to: Key }>();
   const [promotionInPicture, setPromotionInPicture] = useState<{
-    picture: GamePicture;
+    picture: BoardPicture;
     squares: MoveSquares;
   } | null>(null);
   const waitingPromotion =
@@ -563,5 +573,34 @@ export function Board({
         />
       )}
     </div>
+  );
+}
+
+/** The board of a position that belongs to no open game, so nothing drawn on it is kept. */
+export function MoveBoard({
+  position,
+  bottomSide,
+  onMove,
+}: {
+  position: ExercisePosition;
+  bottomSide: Side;
+  onMove: (move: Move) => void;
+}) {
+  const picture = useMemo(
+    () => ({ ...position, revision: 0, squares: [], arrows: [] }),
+    [position],
+  );
+  const ignore = useCallback(() => {}, []);
+  return (
+    <Board
+      picture={picture}
+      repertoire={undefined}
+      bottomSide={bottomSide}
+      focused
+      inert={false}
+      onFlip={ignore}
+      onMove={onMove}
+      onShapes={ignore}
+    />
   );
 }

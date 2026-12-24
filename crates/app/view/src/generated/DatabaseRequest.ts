@@ -3,6 +3,8 @@ import type { CollectionCard } from "./CollectionCard";
 import type { DatabaseGameQuery } from "./DatabaseGameQuery";
 import type { DatabaseMember } from "./DatabaseMember";
 import type { DatabaseNameQuery } from "./DatabaseNameQuery";
+import type { ExerciseQuery } from "./ExerciseQuery";
+import type { ExerciseQuestion } from "./ExerciseQuestion";
 import type { GamesToAnalyse } from "./GamesToAnalyse";
 import type { SelectionAction } from "./SelectionAction";
 import type { TagEdit } from "./TagEdit";
@@ -54,7 +56,11 @@ numbers: Array<number>, } | { "type": "AnalyseDatabaseGames" } & GamesToAnalyse 
 /**
  * Another new collection.
  */
-destination: string, } | { "type": "ComposeDatabase", 
+destination: string, } | { "type": "ListExercisePlayers", 
+/**
+ * Collection containing the games.
+ */
+path: string, } | { "type": "ListExercises" } & ExerciseQuery | { "type": "AnswerExercise" } & ExerciseQuestion | { "type": "ComposeDatabase", 
 /**
  * Zero, one or multiple registered inputs in the intended order.
  */

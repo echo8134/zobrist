@@ -62,9 +62,11 @@ fn a_repertoire_variation_matches_by_position_and_opens_at_the_matching_move() -
         )?,
     )?;
     fs::write(directory.join("databases.json"), json!([path]).to_string())?;
-    let set_role = |role: &str| {
+    let set_role = |role: &str, both_colors: bool| {
         let cards = json!({
-            path.to_string_lossy(): {"role":role, "title":"", "favorite":false, "searches":[]}
+            path.to_string_lossy(): {
+                "role":role, "both_colors":both_colors, "title":"", "favorite":false, "searches":[]
+            }
         });
         fs::write(directory.join("library.json"), cards.to_string())
     };
@@ -76,7 +78,7 @@ fn a_repertoire_variation_matches_by_position_and_opens_at_the_matching_move() -
             vec![game(FIRST)?],
         ))?)
     };
-    set_role("BlackRepertoire")?;
+    set_role("BlackRepertoire", false)?;
     assert_eq!(load()?["games"][0]["repertoire"], Value::Null);
     let black = serde_json::to_value(session.broadcast_round(
         directory,
@@ -85,7 +87,15 @@ fn a_repertoire_variation_matches_by_position_and_opens_at_the_matching_move() -
     ))?;
     assert_eq!(black["games"][0]["repertoire"], "6.Bh4");
     assert_eq!(black["games"][1]["repertoire"], Value::Null);
-    set_role("WhiteRepertoire")?;
+    set_role("WhiteRepertoire", true)?;
+    let both = serde_json::to_value(session.broadcast_round(
+        directory,
+        "round003".into(),
+        vec![game(FIRST)?, game(&FIRST.replace("Bxf6", "Bh4"))?],
+    ))?;
+    assert_eq!(both["games"][0]["repertoire"], "5...h6");
+    assert_eq!(both["games"][1]["repertoire"], "6.Bh4");
+    set_role("WhiteRepertoire", false)?;
     let round = load()?;
     assert_eq!(round["snapshot"], load()?["snapshot"]);
     assert_eq!(

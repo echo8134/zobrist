@@ -32,6 +32,7 @@ enum CollectionRole {
     MyGames,
     WhiteRepertoire,
     BlackRepertoire,
+    BothRepertoire,
     Reference,
     Correspondence,
     Training,
@@ -63,20 +64,41 @@ impl CollectionCard {
         }
     }
 
-    pub(in crate::ipc) fn repertoire_side(&self) -> Option<Color> {
+    /// The sides whose moves the player prepares in this collection.
+    pub(in crate::ipc) fn repertoire_sides(&self) -> &'static [Color] {
         match self.role {
-            CollectionRole::WhiteRepertoire => Some(Color::White),
-            CollectionRole::BlackRepertoire => Some(Color::Black),
+            CollectionRole::WhiteRepertoire => &[Color::White],
+            CollectionRole::BlackRepertoire => &[Color::Black],
+            CollectionRole::BothRepertoire => &[Color::White, Color::Black],
             CollectionRole::General
             | CollectionRole::MyGames
             | CollectionRole::Reference
             | CollectionRole::Correspondence
-            | CollectionRole::Training => None,
+            | CollectionRole::Training => &[],
         }
     }
 }
 
 type Cards = BTreeMap<PathBuf, CollectionCard>;
+
+/// A card as `library.json` holds it.
+#[derive(Serialize)]
+struct SavedCard<'card> {
+    title: &'card str,
+    role: &'card CollectionRole,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    both_colors: Option<bool>,
+    favorite: bool,
+    searches: &'card [SavedSearch],
+}
+
+#[derive(Deserialize)]
+struct ReadCard {
+    #[serde(flatten)]
+    card: CollectionCard,
+    #[serde(default)]
+    both_colors: bool,
+}
 
 /// Populate the dedicated demo profile while its startup lock is held.
 pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
@@ -147,7 +169,7 @@ pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
         });
     }
     publish_collection(&catalog, &registered)?;
-    publish_collection(&directory.join("library.json"), &cards)?;
+    publish(directory, &cards)?;
     local_library::choose(directory, Some(&root))
 }
 
@@ -354,7 +376,7 @@ impl OnlineCollection {
                 searches: Vec::new(),
             })
             .role = CollectionRole::MyGames;
-        publish_collection(&directory.join("library.json"), &cards)?;
+        publish(directory, &cards)?;
         if registered.insert(self.path.clone()) {
             publish_collection(&directory.join("databases.json"), registered)?;
         }
@@ -502,8 +524,52 @@ pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Cards> {
         &directory.join("library.json"),
         "collection labels and filters",
         "Keep the original file and restore your collection settings from a backup.",
-        |bytes| Ok(serde_json::from_slice(bytes)?),
+        |bytes| {
+            let cards: BTreeMap<PathBuf, ReadCard> = serde_json::from_slice(bytes)?;
+            Ok(cards
+                .into_iter()
+                .map(
+                    |(
+                        path,
+                        ReadCard {
+                            mut card,
+                            both_colors,
+                        },
+                    )| {
+                        if both_colors && card.role == CollectionRole::WhiteRepertoire {
+                            card.role = CollectionRole::BothRepertoire;
+                        }
+                        (path, card)
+                    },
+                )
+                .collect())
+        },
     )
+}
+
+/// Earlier versions refuse the whole list over a role they do not know. They skip an unknown
+/// field, so a repertoire for both colors is saved as one for White with a mark beside it.
+pub(in crate::ipc) fn publish(directory: &Path, cards: &Cards) -> io::Result<()> {
+    let saved: BTreeMap<&PathBuf, SavedCard<'_>> = cards
+        .iter()
+        .map(|(path, card)| {
+            let both_colors = card.role == CollectionRole::BothRepertoire;
+            let role = if both_colors {
+                &CollectionRole::WhiteRepertoire
+            } else {
+                &card.role
+            };
+            let saved = SavedCard {
+                title: &card.title,
+                role,
+                both_colors: both_colors.then_some(true),
+                favorite: card.favorite,
+                searches: &card.searches,
+            };
+            (path, saved)
+        })
+        .collect();
+    publish_collection(&directory.join("library.json"), &saved)
 }
 
 pub(super) fn list(directory: &Path) -> io::Result<Response> {
@@ -546,7 +612,7 @@ pub(super) fn save(
     tags(directory)?;
     let mut cards = read(directory)?;
     cards.insert(path, card);
-    publish_collection(&directory.join("library.json"), &cards)?;
+    publish(directory, &cards)?;
     Ok(Response::SaveCollectionCard { cards })
 }
 
@@ -735,6 +801,30 @@ mod tests {
             reopened["cards"][path.to_string_lossy().as_ref()]["title"],
             "Club nights"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn earlier_versions_can_read_the_list_with_a_repertoire_for_both_colors() -> io::Result<()> {
+        let profile = tempfile::tempdir()?;
+        let directory = profile.path();
+        let path = directory.join("Lines.zobrist");
+        fs::write(directory.join("databases.json"), json!([path]).to_string())?;
+        let card = json!({"title":"","role":"BothRepertoire","favorite":true,"searches":[]});
+        let save: DatabaseRequest = serde_json::from_value(json!({
+            "type":"SaveCollectionCard", "path":path, "card":card
+        }))?;
+        save.apply(directory, None)?;
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.join("library.json"))?)?;
+        assert_eq!(
+            saved[path.to_string_lossy().as_ref()],
+            json!({
+                "title":"","role":"WhiteRepertoire","both_colors":true,"favorite":true,"searches":[]
+            })
+        );
+        let reopened = json!(DatabaseRequest::LibraryCards.apply(directory, None)?);
+        assert_eq!(reopened["cards"][path.to_string_lossy().as_ref()], card);
         Ok(())
     }
 
