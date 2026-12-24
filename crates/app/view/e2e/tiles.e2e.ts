@@ -305,7 +305,11 @@ describe("the Compare layout", () => {
     };
     await expectTiles(resized);
     await expect(gap).toHaveAttribute("aria-valuenow", "452");
+    // The new board starts with the same tiles, so only its tab tells when it is there.
+    const boards = browser.$$("header [data-board-tab]");
+    const before = await boards.length;
     await browser.$("header").$("aria/New board").click();
+    await expect(boards).toBeElementsArrayOfSize(before + 1);
     await expectTiles(resized);
     await choose("Layout", "Compare below board");
     await expectTiles(original);
