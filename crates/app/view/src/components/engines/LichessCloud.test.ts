@@ -72,7 +72,7 @@ function profile(saved: Record<string, string> = {}) {
   };
 }
 
-test("a fresh profile offers both cloud engines, prefers neither and sends nothing", async () => {
+test("a fresh profile offers both cloud engines, neither as the default, and sends nothing", async () => {
   const fresh = profile();
   const engines = await fresh.start();
   const rows = engines.cloudRows();
@@ -88,24 +88,12 @@ test("a fresh profile offers both cloud engines, prefers neither and sends nothi
   expect(rows).toContain(
     "It never asks ChessDB to analyse or learn a position.",
   );
-  expect(rows.match(/>Make default<\/button>/g)).toHaveLength(2);
+  expect(rows).not.toContain("Make default");
   expect(rows.match(/role="switch"/g)).toHaveLength(2);
   expect(engines.switchedOn("Lichess Engine")).toBe(true);
   expect(engines.switchedOn("ChessDB")).toBe(true);
   expect(rows).not.toContain(">Default</span>");
   expect(engines.picker()).toEqual(["Lichess Engine", "ChessDB"]);
-  expect(fresh.saved()).toEqual({});
-
-  engines.preferCloud("ChessDB");
-  expect(engines.picker()).toEqual(["Lichess Engine", "ChessDB*"]);
-  expect(engines.cloudRows().match(/>Default<\/span>/g)).toHaveLength(1);
-  expect(fresh.saved()).toEqual({ "zobrist.cloudDefault": "ChessDB" });
-  expect((await fresh.start()).picker()).toEqual([
-    "Lichess Engine",
-    "ChessDB*",
-  ]);
-
-  engines.preferCloud(undefined);
   expect(fresh.saved()).toEqual({});
   expect(ask).not.toHaveBeenCalled();
 });
@@ -125,41 +113,26 @@ test("an engine that is off keeps its row and stays out of the menu after a rest
   expect(rows).toContain("<strong>ChessDB</strong>");
   expect(second.switchedOn("Lichess Engine")).toBe(true);
   expect(second.switchedOn("ChessDB")).toBe(false);
-  expect(rows).toMatch(
-    /<button[^>]*aria-describedby="ChessDB-cloud-engine"[^>]*disabled=""[^>]*>Make default/,
-  );
-  expect(rows).not.toMatch(
-    /<button[^>]*aria-describedby="Lichess-cloud-engine"[^>]*disabled=""/,
-  );
 
   second.restoreCloud("ChessDB");
   expect(kept.saved()).toEqual({});
   expect(second.picker()).toEqual(["Lichess Engine", "ChessDB"]);
   expect(second.switchedOn("ChessDB")).toBe(true);
-  second.preferCloud("ChessDB");
-  expect((await kept.start()).picker()).toEqual(["Lichess Engine", "ChessDB*"]);
+  expect((await kept.start()).picker()).toEqual(["Lichess Engine", "ChessDB"]);
   expect(ask).not.toHaveBeenCalled();
 });
 
-test("an earlier Lichess default survives and turning it off selects no other cloud engine", async () => {
-  const earlier = profile({ "zobrist.lichessCloudDefault": "true" });
-  const engines = await earlier.start();
-  expect(engines.picker()).toEqual(["Lichess Engine*", "ChessDB"]);
-  expect(earlier.saved()).toEqual({ "zobrist.lichessCloudDefault": "true" });
-
+test("both cloud engines can be off and come back one by one", async () => {
+  const kept = profile();
+  const engines = await kept.start();
   engines.removeCloud("Lichess");
-  expect(engines.picker()).toEqual(["ChessDB"]);
-  expect(earlier.saved()).toEqual({ "zobrist.removedCloudEngines": "Lichess" });
-  expect(engines.cloudRows()).not.toContain(">Default</span>");
-  expect(engines.switchedOn("Lichess Engine")).toBe(false);
-
   engines.removeCloud("ChessDB");
   expect(engines.picker()).toEqual([]);
-  expect(earlier.saved()).toEqual({
+  expect(kept.saved()).toEqual({
     "zobrist.removedCloudEngines": "Lichess,ChessDB",
   });
 
-  const restored = await earlier.start();
+  const restored = await kept.start();
   expect(restored.switchedOn("Lichess Engine")).toBe(false);
   expect(restored.switchedOn("ChessDB")).toBe(false);
   restored.restoreCloud("Lichess");
@@ -167,18 +140,16 @@ test("an earlier Lichess default survives and turning it off selects no other cl
   expect(ask).not.toHaveBeenCalled();
 });
 
-test("a saved default that is off or unknown counts as no preference", async () => {
+test("a cloud default saved by an earlier version and unknown names count for nothing", async () => {
   for (const saved of [
-    {
-      "zobrist.cloudDefault": "ChessDB",
-      "zobrist.removedCloudEngines": "ChessDB",
-    },
-    { "zobrist.cloudDefault": "Elsewhere" },
+    { "zobrist.lichessCloudDefault": "true" },
+    { "zobrist.cloudDefault": "Lichess" },
+    { "zobrist.cloudDefault": "ChessDB" },
     { "zobrist.removedCloudEngines": "Elsewhere,," },
   ]) {
     const engines = await profile(saved).start();
-    expect(engines.picker().join()).not.toContain("*");
-    expect(engines.picker()).toContain("Lichess Engine");
+    expect(engines.picker()).toEqual(["Lichess Engine", "ChessDB"]);
+    expect(engines.cloudRows()).not.toContain(">Default</span>");
   }
 });
 

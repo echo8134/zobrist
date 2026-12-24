@@ -153,40 +153,22 @@ async function requestFor(
   return response;
 }
 
-async function makeDefault(
-  app: WebdriverIO.Browser,
-  service: "Lichess" | "ChessDB",
-) {
-  await app.$("nav").$("aria/Engines").click();
-  await cloudRow(app, service).$("button=Make default").click();
-  await expect(cloudRow(app, service).$("span=Default")).toBeDisplayed();
-  await app.$("header [role=tab][data-board-tab]").click();
-}
-
 describe("stored Lichess analysis", () => {
-  it("remembers Lichess Engine without a local engine and leaves restored boards idle", async () => {
+  it("runs Lichess Engine from the menu and never as the default, whatever an earlier version saved", async () => {
     await onBoard(async (app, requests) => {
       await title("Engine options", app).click();
       const first = menu(app).$("button");
       await expect(first).toHaveAttribute("aria-label", "Lichess Engine");
       await expect(first.$("svg.lucide-cloud")).toExist();
       await app.keys("Escape");
-      await makeDefault(app, "Lichess");
-      await expect(toolbar(app, "Start").$("svg.lucide-cpu")).toExist();
-      await expect(cloud(app).$("aria/Start engine")).toBeEnabled();
-      await expect(cloud(app)).toHaveText(
-        expect.stringContaining("Automatically sends each position (FEN)"),
-      );
-      await expect(cloud(app).$("button=Allow auto updates")).not.toExist();
-      await expect(cloud(app).$("button=Manual only")).not.toExist();
-      await expect(local(app)).not.toExist();
       await choose("Layout", "Save as default layout", app);
       await play(app, "e2", "e4", "e4");
       await app.pause(550);
       expect(requests).toHaveLength(0);
-      await toolbar(app, "Start").click();
-      await expect(toolbar(app, "Stop").$("svg.lucide-cpu")).toExist();
+      await choose("Engine options", "Lichess Engine", app);
       await expect(cloud(app).$("aria/Stop engine")).toBeEnabled();
+      await expect(local(app)).not.toExist();
+      await expect(toolbar(app, "Start").$("svg.lucide-cpu")).toExist();
       (await requestFor(app, requests, afterE4)).end(
         JSON.stringify({
           fen: afterE4,
@@ -227,11 +209,19 @@ describe("stored Lichess analysis", () => {
       await expect(cloud(app)).toHaveText(
         expect.stringContaining("No stored evaluation for this position."),
       );
+      await cloud(app).$("aria/Stop engine").click();
+      await expect(cloud(app).$("aria/Start engine")).toBeEnabled();
+      await expect(cloud(app)).toHaveText(
+        expect.stringContaining("Automatically sends each position (FEN)"),
+      );
+      await app.execute(
+        'localStorage.setItem("zobrist.cloudDefault", "Lichess")',
+      );
       await reload(app);
       await app.$("header").$("aria/New board").click();
-      await expect(cloud(app).$("aria/Start engine")).toBeEnabled();
+      await expect(local(app).$("aria/Add engine…")).toBeEnabled();
       await play(app, "d2", "d4", "d4");
-      await expect(cloud(app).$("aria/Start engine")).toBeEnabled();
+      await expect(cloud(app)).not.toExist();
       await app.pause(550);
       expect(requests).toHaveLength(2);
     });
@@ -549,19 +539,12 @@ describe("stored Lichess analysis", () => {
 describe("stored ChessDB analysis", () => {
   it("shows the stored line for Black, adds it to the notation and reports a position without a result", async () => {
     await onBoard(async (app, requests) => {
-      await makeDefault(app, "ChessDB");
-      await expect(chessdb(app).$("aria/Start engine")).toBeEnabled();
-      await expect(chessdb(app)).toHaveText(
-        expect.stringContaining(
-          "Automatically sends each position (FEN) on this board to ChessDB",
-        ),
-      );
-      await expect(cloud(app)).not.toExist();
       await play(app, "e2", "e4", "e4");
       await app.pause(550);
       expect(requests).toHaveLength(0);
-      await toolbar(app, "Start").click();
+      await choose("Engine options", "ChessDB", app);
       await expect(chessdb(app).$("aria/Stop engine")).toBeEnabled();
+      await expect(cloud(app)).not.toExist();
       (await requestFor(app, requests, afterE4, 1, "ChessDB")).end(
         "score:-23,depth:44,pv:e7e5|g1f3|b8c6",
       );
@@ -651,8 +634,7 @@ describe("stored ChessDB analysis", () => {
   it("keeps ChessDB out of the menu while it is off, also after a restart", async () => {
     await onBoard(async (app, requests) => {
       await choose("Layout", "Save as default layout", app);
-      await makeDefault(app, "ChessDB");
-      await chessdb(app).$("aria/Start engine").click();
+      await choose("Engine options", "ChessDB", app);
       (await requestFor(app, requests, opening, 1, "ChessDB")).end("unknown");
       await expect(chessdb(app)).toHaveText(
         expect.stringContaining("No stored evaluation for this position."),
@@ -662,17 +644,16 @@ describe("stored ChessDB analysis", () => {
       await expect(cloudRow(app, "Lichess").$("strong")).toHaveText(
         "Lichess Engine",
       );
-      await expect(cloudRow(app, "ChessDB").$("span=Default")).toBeDisplayed();
+      await expect(
+        cloudRow(app, "Lichess").$("button=Make default"),
+      ).not.toExist();
+      await expect(
+        cloudRow(app, "ChessDB").$("button=Make default"),
+      ).not.toExist();
       const chessdbSwitch = () =>
         cloudRow(app, "ChessDB").$("aria/Use ChessDB");
       await chessdbSwitch().click();
       await expect(chessdbSwitch()).not.toBeSelected();
-      await expect(
-        cloudRow(app, "ChessDB").$("button=Make default"),
-      ).toBeDisabled();
-      await expect(
-        cloudRow(app, "Lichess").$("button=Make default"),
-      ).toBeDisplayed();
 
       await reload(app);
       await app.$("header").$("aria/New board").click();
@@ -697,17 +678,11 @@ describe("stored ChessDB analysis", () => {
       await expect(chessdbSwitch()).not.toBeSelected();
       await chessdbSwitch().click();
       await expect(chessdbSwitch()).toBeSelected();
-      await expect(
-        cloudRow(app, "Lichess").$("button=Make default"),
-      ).toBeDisplayed();
-      await cloudRow(app, "ChessDB").$("button=Make default").click();
-      await expect(cloudRow(app, "ChessDB").$("span=Default")).toBeDisplayed();
       await app.$("header").$("aria/New board").click();
-      await expect(chessdb(app).$("aria/Start engine")).toBeEnabled();
       await play(app, "e2", "e4", "e4");
       await app.pause(550);
       expect(requests).toHaveLength(2);
-      await chessdb(app).$("aria/Start engine").click();
+      await choose("Engine options", "ChessDB", app);
       (await requestFor(app, requests, afterE4, 3, "ChessDB")).end(
         "score:-23,depth:44,pv:e7e5",
       );
