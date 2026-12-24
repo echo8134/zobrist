@@ -1358,6 +1358,23 @@ fn keeps_a_damaged_empty_game_but_refuses_moves_a_bad_fen_would_hide() {
 }
 
 #[test]
+fn writes_an_empty_game_stored_before_impossible_castling_rights_were_left_out() {
+    let fen = "rnbq1bnr/ppppkppp/8/4p3/4P3/8/PPPPKPPP/RNBQ1BNR w KQkq - 2 3";
+    let stored = GameBuilder::new(vec![tag("FEN", fen)], Chess::default()).finish(Outcome::Unknown);
+    let mut output = Vec::new();
+    pgn::write_game(&stored, &mut output).unwrap();
+    assert_eq!(output, format!("[FEN \"{fen}\"]\n\n*\n").as_bytes());
+
+    let legal = "4k3/8/8/8/8/8/8/4K3 b - - 0 1";
+    let changed =
+        GameBuilder::new(vec![tag("FEN", legal)], Chess::default()).finish(Outcome::Unknown);
+    assert_eq!(
+        pgn::write_game(&changed, io::sink()).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+}
+
+#[test]
 fn refuses_comment_text_that_cannot_roundtrip() {
     for text in [
         "note} 0-1 {tail",
