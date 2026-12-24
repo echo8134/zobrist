@@ -906,6 +906,12 @@ impl Report {
 mod tests {
     use super::*;
 
+    // On Unix, another test forking as we write its sibling's script can inherit the
+    // writable descriptor until exec and make the script temporarily unexecutable.
+    // Hold this from writing a script until it has started, and to start any other program.
+    #[cfg(unix)]
+    static SCRIPT_START: Mutex<()> = Mutex::new(());
+
     #[test]
     fn searches_for_three_lines_and_collects_them_in_rank_order() {
         let analysis = Mutex::new(Analysis::new(
@@ -1110,6 +1116,7 @@ mod tests {
     fn reports_a_stalled_handshake_and_reaps_the_unresponsive_program() -> io::Result<()> {
         use std::{env, fs, os::unix::fs::PermissionsExt as _, process};
 
+        let starting = SCRIPT_START.lock().unwrap_or_else(PoisonError::into_inner);
         let directory = env::temp_dir().join(format!("zobrist-uci-timeout-{}", process::id()));
         fs::create_dir_all(&directory)?;
         let program = directory.join("unresponsive");
@@ -1123,6 +1130,7 @@ mod tests {
             chess960: false,
         };
         let mut engine = Engine::start(&program, 1, start.clone(), LineCount(2))?;
+        drop(starting);
         engine.set_search(
             2,
             Position {
@@ -1155,6 +1163,7 @@ mod tests {
         }
         let pid = fs::read_to_string(program.with_extension("pid"))?;
         drop(engine);
+        let _starting = SCRIPT_START.lock().unwrap_or_else(PoisonError::into_inner);
         let alive = Command::new("kill")
             .args(["-0", pid.trim()])
             .stderr(Stdio::null())
@@ -1168,6 +1177,7 @@ mod tests {
     fn an_engine_may_write_names_in_latin_1() -> io::Result<()> {
         use std::{env, fs, os::unix::fs::PermissionsExt as _, process};
 
+        let _starting = SCRIPT_START.lock().unwrap_or_else(PoisonError::into_inner);
         let directory = env::temp_dir().join(format!("zobrist-uci-latin-1-{}", process::id()));
         fs::create_dir_all(&directory)?;
         let program = directory.join("engine");
@@ -1231,6 +1241,8 @@ set /p command=
     fn testing_a_program_that_never_answers_ends_with_a_uci_timeout() -> io::Result<()> {
         use std::{env, fs, process};
 
+        #[cfg(unix)]
+        let _starting = SCRIPT_START.lock().unwrap_or_else(PoisonError::into_inner);
         let directory = env::temp_dir().join(format!("zobrist-test-timeout-{}", process::id()));
         fs::create_dir_all(&directory)?;
         #[cfg(unix)]

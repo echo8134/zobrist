@@ -355,7 +355,7 @@ impl GamesToAnalyse {
 mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
-    use std::sync::Arc;
+    use std::sync::{Arc, LockResult, MutexGuard};
     use std::thread;
     use std::time::Instant;
 
@@ -363,7 +363,9 @@ mod tests {
     use zobrist_store::Database;
 
     use super::*;
-    use crate::ipc::{DatabaseRequest, DesktopRequest, EngineAction, SharedGames};
+    use crate::ipc::{
+        DatabaseRequest, DesktopRequest, EngineAction, SharedGames, engines::ENGINE_START,
+    };
 
     /// Each position is level, except that White stands two pawns better after 1. e4. The
     /// engine waits before a game that starts with 1. d4 and fails in one with 1. c4.
@@ -385,6 +387,8 @@ done
     struct Club {
         directory: tempfile::TempDir,
         games: Arc<SharedGames>,
+        // A poisoned lock still holds its guard.
+        _starting: LockResult<MutexGuard<'static, ()>>,
     }
 
     impl Club {
@@ -393,6 +397,7 @@ done
             let club = Self {
                 directory: tempfile::tempdir()?,
                 games: Arc::default(),
+                _starting: ENGINE_START.lock(),
             };
             let pgn = club.file("Club.pgn");
             fs::write(
