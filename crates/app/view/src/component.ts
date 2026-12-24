@@ -40,6 +40,7 @@ export const BoardIdentity = createContext<object>({});
 /** Revisions of shared data that can change while another page stays visible. */
 export const AccountRevision = createContext(0);
 export const LibraryRevision = createContext(0);
+export const TablebaseFilesRevision = createContext(0);
 
 /** Each board keeps its own face identities across remounts and changes of focus. */
 export const FaceIdentity = createContext<object>({});

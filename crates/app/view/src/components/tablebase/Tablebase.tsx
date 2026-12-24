@@ -20,25 +20,30 @@ export function Tablebase({ game }: { game: Game }) {
   const { answer, retry } = useTablebase(
     game.id,
     revision,
-    asking && unavailable === null,
+    unavailable === null,
+    asking,
   );
+  const fromFiles = answer?.type === "Evaluated" && answer.source === "Files";
   const [failed, setFailed] = useState<{ revision: number; reason: string }>();
   const side = picture.turn === "black" ? "Black" : "White";
 
   return (
     <section aria-label="Lichess endgame tablebase" className={panel}>
       <div className={controls}>
-        <button
-          type="button"
-          title={asking ? undefined : disclosure}
-          onClick={() => askLichess(!asking)}
-        >
-          {asking ? "Stop" : "Ask Lichess"}
-        </button>
+        {!fromFiles && (
+          <button
+            type="button"
+            title={asking ? undefined : disclosure}
+            onClick={() => askLichess(!asking)}
+          >
+            {asking ? "Stop" : "Ask Lichess"}
+          </button>
+        )}
         {answer?.type === "Evaluated" ? (
           <strong role="status" className={summary}>
             {side} to move: {answer.outcome}
             {answer.distance && ` · ${answer.distance}`}
+            {fromFiles && <small> · Your tablebase files</small>}
           </strong>
         ) : (
           <span>

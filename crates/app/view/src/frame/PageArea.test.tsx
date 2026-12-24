@@ -380,6 +380,7 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
     ["Theme", ""],
     ["Keyboard shortcuts", ""],
     ["Local library", ""],
+    ["Endgame tablebases", ""],
     ["About", ""],
   ]);
   expect(page).toMatch(/<div><section [^>]*aria-label="Board appearance">/);
@@ -399,7 +400,7 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   expect(page).toMatch(
     /<div hidden=""><section [^>]*aria-label="About"><h2>About<\/h2>.*zobrist <!-- -->1\.2\.3<\/p>/,
   );
-  expect(page.match(/ hidden=""/g)).toHaveLength(4);
+  expect(page.match(/ hidden=""/g)).toHaveLength(5);
 });
 
 function savedProfile(saved: Record<string, string>) {

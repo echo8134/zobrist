@@ -50,6 +50,7 @@ import type { ReleaseCheck } from "./ReleaseCheck";
 import type { RepertoireHints } from "./RepertoireHints";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
 import type { TablebaseAnswer } from "./TablebaseAnswer";
+import type { TablebaseFiles } from "./TablebaseFiles";
 import type { Training } from "./Training";
 import type { TrainingAnswer } from "./TrainingAnswer";
 import type { VariationAnswer } from "./VariationAnswer";
@@ -522,7 +523,11 @@ running: boolean, } | { "type": "LocalLibrary",
 /**
  * Only display information crosses this boundary.
  */
-result: LibraryResult, } | { "type": "PickNewDatabasePath", 
+result: LibraryResult, } | { "type": "TablebaseFiles", 
+/**
+ * The folder and what it holds.
+ */
+files: TablebaseFiles, } | { "type": "PickNewDatabasePath", 
 /**
  * The absolute path returned by the system.
  */

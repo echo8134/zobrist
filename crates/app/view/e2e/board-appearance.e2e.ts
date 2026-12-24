@@ -468,6 +468,9 @@ describe("board appearance", () => {
         Theme: page.$('section[aria-label="Theme"] fieldset'),
         "Keyboard shortcuts": shortcut,
         "Local library": page.$("summary=Import from a previous profile"),
+        "Endgame tablebases": page
+          .$('section[aria-label="Endgame tablebases"]')
+          .$("button=Choose folder…"),
         About: page.$('section[aria-label="About"] p'),
       };
       const expectOnly = async (shown: keyof typeof controls) => {
@@ -484,6 +487,7 @@ describe("board appearance", () => {
         "Theme",
         "Keyboard shortcuts",
         "Local library",
+        "Endgame tablebases",
         "About",
         "Board appearance",
       ] as const) {
@@ -537,6 +541,8 @@ describe("board appearance", () => {
       await expectOnly("Keyboard shortcuts");
       nativeKey("tab");
       await expect(category("Local library")).toBeFocused();
+      nativeKey("tab");
+      await expect(category("Endgame tablebases")).toBeFocused();
       nativeKey("tab");
       await expect(category("About")).toBeFocused();
       nativeKey("tab");
