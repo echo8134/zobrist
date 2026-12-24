@@ -92,6 +92,25 @@ async fn selecting_a_move_requires_an_account_and_keeps_the_pgn_bytes() {
 }
 
 #[tokio::test]
+async fn a_novelty_shows_as_n_behind_the_signs_of_the_move_and_the_position() {
+    let preview = Preview::new();
+    let pgn = "1. e4 $146 $7 $10 $1 $16 $3 $13 $2 $14 $4 $15 $5 $17 $6 $18 $19 $36 e5 $146 *";
+    let answer = preview
+        .edit(pgn, &json!([0]), &json!({"type":"Select"}))
+        .await;
+    assert_eq!(answer["pgn"], pgn);
+    let notation = &answer["picture"]["notation"];
+    assert_eq!(
+        notation[0]["symbols"],
+        json!([
+            "!", "!!", "?", "??", "!?", "?!", "=", "±", "∞", "⩲", "⩱", "∓", "+-", "-+", "N", "$7",
+            "$36"
+        ])
+    );
+    assert_eq!(notation[1]["symbols"], json!(["N"]));
+}
+
+#[tokio::test]
 async fn a_new_variation_keeps_its_comment_and_arrow_after_saving_and_reopening() {
     let mut preview = Preview::new();
     let game = "/api/collections/club/games/2";
