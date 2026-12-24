@@ -61,9 +61,13 @@ numbers: Array<number>,
  */
 action: SelectionAction, } | { "type": "ReadDatabaseGames", 
 /**
- * Collection containing the games.
+ * Collection or PGN file containing the games.
  */
 path: string, 
+/**
+ * Present for a PGN file: the version its list was read from.
+ */
+pgn_version?: string, 
 /**
  * Distinct original game numbers, in the order the player sees them.
  */
