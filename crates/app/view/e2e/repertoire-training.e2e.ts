@@ -50,6 +50,13 @@ async function train(app: WebdriverIO.Browser, role: string) {
   await main(app).$("aria/Train Lines.zobrist").click();
 }
 
+async function trainedAs(app: WebdriverIO.Browser, ...sides: string[]) {
+  for (const [index, side] of sides.entries())
+    await expect(
+      app.$(`${table} tbody tr:nth-child(${index + 1}) td:last-child`),
+    ).toHaveText(side);
+}
+
 describe("the training of an opening repertoire", () => {
   let work: string;
   let source: string;
@@ -121,12 +128,6 @@ describe("the training of an opening repertoire", () => {
   it("trains a game only from the color that the player chose for it", async () => {
     const game = (app: WebdriverIO.Browser, number: number) =>
       main(app).$(`aria/Preview game ${number}`);
-    const trainedAs = async (app: WebdriverIO.Browser, ...sides: string[]) => {
-      for (const [index, side] of sides.entries())
-        await expect(
-          app.$(`${table} tbody tr:nth-child(${index + 1}) td:last-child`),
-        ).toHaveText(side);
-    };
     const heading = (app: WebdriverIO.Browser) => app.$(table).$("th=Train as");
 
     await visitPage(work, "Files", async (app) => {
@@ -167,6 +168,37 @@ describe("the training of an opening repertoire", () => {
       await documentTab(app, database).click();
       await expect(game(app, 1)).toBeDisplayed();
       await expect(heading(app)).not.toExist();
+    });
+  }).timeout(60_000);
+
+  it("shows a chosen color in every open list of the same games", async () => {
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, join(work, "Other.zobrist"));
+      await importPgn(app, source, database);
+      await train(app, "Repertoire for both colors");
+
+      await documentTab(app, database).click();
+      await app.$("header").$("aria/Open in split view").click();
+      const picker = app.$('main[aria-label="Choose a view"]');
+      await picker.$("button=New board").click();
+      const left = app.$('main[aria-label="Left pane"]');
+      const right = app.$('main[aria-label="Right pane"]');
+      await right.$('button[aria-label="Compare"]').click();
+      await right.$('button[aria-label="Show games from Lines"]').click();
+      await right.$("button=All").click();
+      // The column stays hidden in a narrow pane, so read it without asking what is displayed.
+      const second = (pane: ReturnType<typeof app.$>) =>
+        pane.$(
+          'table[aria-label="Collection games"] tbody tr:nth-child(2) td:last-child',
+        );
+      await expect(second(right)).toHaveElementProperty("textContent", "Both");
+
+      await left.$("aria/Preview game 2").click();
+      await left.$("button=Actions").click();
+      await app.$('[role="menu"]').$("button=Black").click();
+      await expect(second(left)).toHaveElementProperty("textContent", "Black");
+      await expect(second(right)).toHaveElementProperty("textContent", "Black");
     });
   }).timeout(60_000);
 });
