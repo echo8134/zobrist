@@ -54,6 +54,11 @@ async function expectLibrary(app: WebdriverIO.Browser) {
   await expect(tabs(app)).toBeElementsArrayOfSize(0);
 }
 
+async function clickGameRow(app: WebdriverIO.Browser, white: string) {
+  await expect(app.$("main:not([hidden]) table")).toBeDisplayed();
+  await app.$("main:not([hidden]) table").$(`td=${white}`).click();
+}
+
 async function openGameTwo(
   app: WebdriverIO.Browser,
   file: string,
@@ -63,11 +68,11 @@ async function openGameTwo(
   await files();
   await pick("File", file, app);
   if (openGameOne) {
-    await app.$("main:not([hidden]) table").$("td=Alpha").click();
+    await clickGameRow(app, "Alpha");
     await expectText(() => selected(app), "Alpha - Beta");
     await app.$("header").$("button=clean.pgn").click();
   }
-  await app.$("main:not([hidden]) table").$("td=Gamma").click();
+  await clickGameRow(app, "Gamma");
   await showBoardTile("Comments", app);
   await app.$("main section[aria-label=Notation]").$("button=Qh4#").click();
   await expectMove(app, "Qh4#");
@@ -584,7 +589,7 @@ describe("boards after quitting and starting zobrist", function () {
       );
       await app.$("nav").$("aria/Files").click();
       await app.$("main:not([hidden])").$("button=clean.pgn").click();
-      await app.$("main:not([hidden]) table").$("td=Gamma").click();
+      await clickGameRow(app, "Gamma");
       await expectText(() => selected(app), "Gamma - Delta");
       await expect(tabs(app)).toBeElementsArrayOfSize(3);
 
