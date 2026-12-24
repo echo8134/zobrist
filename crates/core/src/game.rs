@@ -22,6 +22,17 @@ pub struct Tag {
 /// The most variations that can be open inside each other. No [`Game`] exceeds it.
 pub const MAX_VARIATION_DEPTH: usize = 255;
 
+/// The most memory in bytes that a reader lets one [`Game`] take, as [`GameBuilder::size`]
+/// counts it. It leaves room for more than a million moves.
+pub const MAX_GAME_SIZE: usize = 1 << 28;
+
+impl Tag {
+    /// About how much memory the tag takes, in bytes.
+    pub(super) fn size(&self) -> usize {
+        mem::size_of::<Tag>() + self.name.len() + self.value.len()
+    }
+}
+
 /// A numeric annotation glyph as stored in PGN, such as `$1` for a good move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AnnotationSymbol(pub u8);
@@ -143,6 +154,7 @@ pub struct GameBuilder {
     start: Chess,
     main: OpenLine,
     variations: Vec<OpenLine>,
+    size: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -375,11 +387,19 @@ impl GameBuilder {
     #[must_use]
     pub fn new(tags: Vec<Tag>, start: Chess) -> GameBuilder {
         GameBuilder {
+            size: tags.iter().map(Tag::size).sum(),
             tags,
             main: OpenLine::new(start.clone()),
             start,
             variations: Vec::new(),
         }
+    }
+
+    /// About how much memory the game takes so far, in bytes. A builder has no limit of its own.
+    /// Whoever reads a game from outside compares this with [`MAX_GAME_SIZE`].
+    #[must_use]
+    pub fn size(&self) -> usize {
+        self.size
     }
 
     /// The position where the next move of the innermost open line is played.
@@ -419,6 +439,7 @@ impl GameBuilder {
     pub fn annotate(&mut self, symbol: AnnotationSymbol) -> Result<(), NoMove> {
         let last = self.innermost().last_node().ok_or(NoMove)?;
         last.annotation_symbols.push(symbol);
+        self.size += mem::size_of::<AnnotationSymbol>();
         Ok(())
     }
 
@@ -426,6 +447,12 @@ impl GameBuilder {
     /// line has no move yet or a variation closed since that move. Then it waits for the next
     /// move of the line.
     pub fn comment(&mut self, text: String) {
+        self.size += mem::size_of::<String>() + text.len();
+        self.attach_comment(text);
+    }
+
+    /// Places a comment that the size already counts.
+    fn attach_comment(&mut self, text: String) {
         let line = self.innermost();
         match line.last_node() {
             Some(last) if last.variations.is_empty() => last.comments_after.push(text),
@@ -436,6 +463,7 @@ impl GameBuilder {
     /// Reads a comment encoded by [`crate::comment::movetext`].
     pub fn movetext_comment(&mut self, text: String) {
         if let Some(before) = text.strip_prefix(crate::comment::BEFORE) {
+            self.size += mem::size_of::<String>() + before.len();
             self.innermost().waiting_comments.push(before.to_owned());
         } else if let Some(literal) = text.strip_prefix(crate::comment::LITERAL) {
             self.comment(literal.to_owned());
@@ -480,7 +508,7 @@ impl GameBuilder {
             }
             Err(comments) => {
                 for comment in comments {
-                    self.comment(comment);
+                    self.attach_comment(comment);
                 }
             }
         }
@@ -518,6 +546,10 @@ impl GameBuilder {
         };
         let node = Node::new(played, mem::take(&mut line.waiting_comments));
         line.push(node);
+        self.size += mem::size_of::<Node>();
+        if chess_move == Move::Null {
+            self.size += mem::size_of::<Chess>();
+        }
         Ok(())
     }
 }

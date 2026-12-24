@@ -341,3 +341,16 @@ fn keeps_the_comments_of_a_game_without_moves() {
         }
     );
 }
+
+#[test]
+fn a_comment_that_leaves_an_empty_variation_is_counted_once() {
+    let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+    play(&mut builder, &["e4"]).unwrap();
+    builder.begin_variation().unwrap();
+    builder.comment("a comment".to_owned());
+    let size = builder.size();
+
+    builder.end_variation();
+
+    assert_eq!(builder.size(), size);
+}
