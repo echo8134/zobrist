@@ -399,7 +399,8 @@ dialog::backdrop {
   background: rgb(0 0 0 / 45%);
 }
 
-/* The answer that a dialog expects. It stands last. The element in the selector wins over the class
+/* The answer that a dialog expects, where it stands last, or the first step on an empty page. The
+   element in the selector wins over the class
    that gives the button its shape. */
 button.mainButton {
   border-color: var(--analysis-accent);
@@ -415,4 +416,41 @@ button.mainButton:enabled:hover {
 button.mainButton:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* A list with nothing in it yet says what belongs there and offers the first step. */
+.emptyState {
+  display: grid;
+  justify-items: center;
+  gap: var(--tab-strip-gap);
+  margin-top: var(--collection-inset);
+  padding: var(--collection-gap) var(--collection-inset);
+  border: 1px dashed var(--field-line-color);
+  border-radius: var(--user-icon-radius);
+  color: var(--file-line-color);
+  text-align: center;
+}
+
+.emptyState > svg {
+  margin-bottom: var(--tab-strip-gap);
+  color: var(--analysis-accent);
+  stroke-width: var(--icon-button-icon-stroke);
+}
+
+.emptyState :is(h2, p) {
+  margin: 0;
+}
+
+.emptyState > svg + :is(h2, p) {
+  color: var(--text-color);
+  font: inherit;
+  font-weight: var(--analysis-main-weight);
+}
+
+.emptyState > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--game-data-gap);
+  margin-top: var(--collection-inset);
 }

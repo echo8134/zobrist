@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Link2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, FolderOpen, Link2, X } from "lucide-react";
 import {
   type ReactNode,
   Suspense,
@@ -353,7 +353,6 @@ function FilesOverview({
                   {!database.count &&
                     (!database.online || search.trim()) &&
                     !pgn.count &&
-                    !database.busy &&
                     !pgn.busy &&
                     (database.ready ||
                       kind === "PGN files" ||
@@ -370,7 +369,32 @@ function FilesOverview({
                             : messages[kind]}
                       </p>
                     ) : (
-                      <h2 className={empty}>{messages[kind]}</h2>
+                      <div className="emptyState">
+                        <FolderOpen aria-hidden="true" />
+                        <h2>{messages[kind]}</h2>
+                        <p>
+                          Open a PGN or a database, or drop a PGN anywhere in
+                          this window.
+                        </p>
+                        <div>
+                          <button
+                            type="button"
+                            className="actionButton mainButton"
+                            disabled={database.busy}
+                            onClick={database.open}
+                          >
+                            Open a file…
+                          </button>
+                          <button
+                            type="button"
+                            className="actionButton"
+                            disabled={database.busy}
+                            onClick={database.create}
+                          >
+                            Create a database…
+                          </button>
+                        </div>
+                      </div>
                     ))}
                 </div>
               </div>
@@ -389,8 +413,8 @@ function RecentBoards({
 }: Pick<Props, "change" | "tabs" | "pages">) {
   return (
     <div className={home}>
-      <div>
-        {tabs.length > 0 && (
+      {tabs.length > 0 && (
+        <div>
           <section className={boards} aria-label="Open boards">
             <h2>Open boards</h2>
             <ol>
@@ -420,8 +444,8 @@ function RecentBoards({
               ))}
             </ol>
           </section>
-        )}
-      </div>
+        </div>
+      )}
       {pages.map(
         ({ component: { name, home: Home }, app }) =>
           Home && <Home key={name} app={app} />,
