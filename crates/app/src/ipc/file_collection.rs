@@ -384,23 +384,12 @@ impl CollectionRequest {
                 backup,
                 source,
                 name,
-            } => {
-                let directory = data_directory()?;
-                Ok(Response::PickNewDatabasePath {
-                    path: match source {
-                        Some(source) => pick_conversion(window, &directory, &source)?,
-                        None => {
-                            let folder = if backup == Some(true) {
-                                LibraryFolder::Backups
-                            } else {
-                                LibraryFolder::Databases
-                            };
-                            let name = name.as_deref().unwrap_or("Collection");
-                            pick_new_database(window, folder.destination(&directory), name)?
-                        }
-                    },
-                })
-            }
+            } => Ok(Response::PickNewDatabasePath {
+                path: match source {
+                    Some(source) => pick_conversion(window, &data_directory()?, &source),
+                    None => pick_new_database(window, &data_directory()?, backup, name.as_deref()),
+                }?,
+            }),
             Self::PrintPages { paper } => super::printing::print(window, paper),
             Self::GetFileCollection => Ok(Response::GetFileCollection {
                 collection: FileCollection::load(&data_directory()?, false),
@@ -647,9 +636,17 @@ fn new_database_name(folder: Option<&Path>, name: &str) -> String {
 
 fn pick_new_database(
     window: &Window,
-    folder: Option<PathBuf>,
-    name: &str,
+    directory: &Path,
+    backup: Option<bool>,
+    name: Option<&str>,
 ) -> io::Result<Option<PathBuf>> {
+    let folder = if backup == Some(true) {
+        LibraryFolder::Backups
+    } else {
+        LibraryFolder::Databases
+    }
+    .destination(directory);
+    let name = name.unwrap_or("Collection");
     let mut dialog =
         database_dialog(window).set_file_name(new_database_name(folder.as_deref(), name));
     if let Some(folder) = folder {
