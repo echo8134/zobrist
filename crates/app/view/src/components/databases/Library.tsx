@@ -533,7 +533,7 @@ export function Library({
                 Cancel
               </button>
               <button
-                className={filesButton}
+                className={`${filesButton} mainButton`}
                 type="submit"
                 disabled={edit.kind === "Merge" && !hasSources}
               >

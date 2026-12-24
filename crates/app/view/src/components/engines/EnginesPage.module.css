@@ -485,9 +485,6 @@
   color: var(--text-color);
   overflow-wrap: anywhere;
 }
-.about::backdrop {
-  background: #0007;
-}
 .about .name {
   justify-content: space-between;
 }
