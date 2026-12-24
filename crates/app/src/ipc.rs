@@ -21,6 +21,7 @@ mod pgn_file;
 mod printing;
 mod session;
 mod tablebase;
+mod tablebase_files;
 mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
@@ -60,7 +61,8 @@ pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
 pub use printing::{DatabaseGame, Diagram, Paper};
 pub use session::{BoardPicture, SessionRequest};
-pub use tablebase::{TablebaseAnswer, TablebaseMove};
+pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
+pub use tablebase_files::{TablebaseFiles, TablebaseFilesAction};
 pub use workos::{ZobristAccount, ZobristRow};
 
 use std::collections::BTreeMap;
@@ -166,8 +168,10 @@ pub enum Request {
     LookupTablebase {
         /// The open game on the board.
         game: usize,
-        /// The position revision the board displayed at the click.
+        /// The position revision the board displayed.
         revision: usize,
+        /// Sends the position to Lichess. Otherwise only the player's files answer.
+        online: bool,
     },
     /// Get the current game as PGN text.
     GamePgn {
@@ -1180,6 +1184,11 @@ pub enum Response {
         /// Only display information crosses this boundary.
         result: LibraryResult,
     },
+    /// The folder with the player's tablebase files.
+    TablebaseFiles {
+        /// The folder and what it holds.
+        files: TablebaseFiles,
+    },
     /// The chosen destination for a new database, or nothing after cancellation.
     PickNewDatabasePath {
         /// The absolute path returned by the system.
@@ -1846,7 +1855,11 @@ impl Games {
             Request::AddCloudVariation(row) => Response::AddCloudVariation {
                 answer: self.add_cloud_variation(&row),
             },
-            Request::LookupTablebase { game, revision } => return self.tablebase(game, revision),
+            Request::LookupTablebase {
+                game,
+                revision,
+                online,
+            } => return self.tablebase(game, revision, online, history.profile()),
             Request::GamePgn { game } => Response::GamePgn(self.open_games.get(&game).into()),
             Request::SetTag { game, tag, text } => Response::SetTag {
                 picture: self.edit(game, |editor| editor.set_tag(tag.into(), &text)),

@@ -3,6 +3,7 @@ import type { EngineAction } from "./EngineAction";
 import type { LibraryAction } from "./LibraryAction";
 import type { Paper } from "./Paper";
 import type { PickerChoice } from "./PickerChoice";
+import type { TablebaseFilesAction } from "./TablebaseFilesAction";
 
 /**
  * A request about a desktop collection or its file picker.
@@ -11,7 +12,11 @@ export type CollectionRequest = { "type": "LocalLibrary",
 /**
  * What the player chose in Files or Settings.
  */
-action: LibraryAction, } | { "type": "PickEnginePath" } | { "type": "CheckEngineUpdates" } | { "type": "CancelEngineDownload" } | { "type": "PollEngineDownload" } | { "type": "EngineInventory", 
+action: LibraryAction, } | { "type": "TablebaseFiles", 
+/**
+ * What the player chose in Settings.
+ */
+action: TablebaseFilesAction, } | { "type": "PickEnginePath" } | { "type": "CheckEngineUpdates" } | { "type": "CancelEngineDownload" } | { "type": "PollEngineDownload" } | { "type": "EngineInventory", 
 /**
  * The requested inventory operation.
  */

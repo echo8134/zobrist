@@ -46,9 +46,13 @@ link: string, } | { "type": "OpenDatabaseGame" } & DatabaseGameTarget | { "type"
  */
 game: number, 
 /**
- * The position revision the board displayed at the click.
+ * The position revision the board displayed.
  */
-revision: number, } | { "type": "GamePgn", 
+revision: number, 
+/**
+ * Sends the position to Lichess. Otherwise only the player's files answer.
+ */
+online: boolean, } | { "type": "GamePgn", 
 /**
  * The open game's number.
  */

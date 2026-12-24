@@ -73,6 +73,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.summary small {
+  color: var(--file-line-color);
+  font-size: inherit;
+  font-weight: normal;
+}
+
 .moveList {
   max-height: min(var(--tablebase-list-height), 25cqh);
   overflow-y: auto;

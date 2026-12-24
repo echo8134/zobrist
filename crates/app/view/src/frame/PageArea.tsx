@@ -30,6 +30,7 @@ import { FilesToolbar, type Panel } from "./FilesToolbar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
+import { TablebaseSettings } from "./TablebaseSettings";
 import { ThemeSettings } from "./Theme";
 
 const { overview, groups, empty, panel, dismiss } = styles;
@@ -64,6 +65,7 @@ const categories = [
   "Theme",
   "Keyboard shortcuts",
   "Local library",
+  "Endgame tablebases",
   "About",
 ] as const;
 type Category = (typeof categories)[number];
@@ -75,6 +77,7 @@ function Settings({ onAccountChange }: { onAccountChange: () => void }) {
     Theme: <ThemeSettings />,
     "Keyboard shortcuts": <KeyboardShortcuts />,
     "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
+    "Endgame tablebases": <TablebaseSettings />,
     About: (
       <section className={about} aria-label="About">
         <h2>About</h2>
