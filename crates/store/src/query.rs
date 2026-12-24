@@ -12,11 +12,11 @@ use zobrist_core::game::{Game, Move};
 
 use crate::codec::{self, Decoder, Location};
 use crate::index_file::{
-    self, Card, Covered, Games, IndexPiece, List, Narrowing, PositionIndex, Wanted, findable_part,
-    known_year, packed_year,
+    self, Card, Covered, Games, IndexPiece, List, Narrowing, PositionIndex, Wanted, known_year,
+    packed_year,
 };
 use crate::shared_games::SharedGames;
-use crate::{Database, OpenError, PgnGameRow};
+use crate::{Database, OpenError, PgnGameRow, SearchText};
 
 pub(super) const PAGE_SIZE: usize = 100;
 
@@ -83,9 +83,9 @@ impl FromStr for GameColumn {
 /// All supplied filters must match the same game.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct GameQuery {
-    /// Case-insensitive substrings, each of either player's name.
+    /// Parts of names, matched as a [`SearchText`]. Each is in either player's name.
     pub players: Vec<String>,
-    /// Case-insensitive substrings of the event.
+    /// Parts of the event, matched as a [`SearchText`].
     pub events: Vec<String>,
     /// The four-digit years of the PGN date. An unknown year is in no range.
     pub years: Option<RangeInclusive<u16>>,
@@ -941,23 +941,21 @@ impl Database {
         let offset = page.map_or(0, |page| (page.get() - 1).saturating_mul(PAGE_SIZE));
         let end = page.map_or(usize::MAX, |_| offset.saturating_add(PAGE_SIZE));
         let [players, events] = [&query.players, &query.events].map(|parts| {
-            let parts = parts.iter().map(|part| part.to_lowercase());
+            let parts = parts.iter().map(|part| SearchText::new(part));
             parts.collect::<Vec<_>>()
         });
         let matches = |row: &PgnGameRow| {
-            let has = |text: &str, part: &String| text.to_lowercase().contains(part);
             players
                 .iter()
-                .all(|name| has(&row.white, name) || has(&row.black, name))
-                && events.iter().all(|part| has(&row.event, part))
+                .all(|name| name.is_in(&row.white) || name.is_in(&row.black))
+                && events.iter().all(|part| part.is_in(&row.event))
                 && query.years.as_ref().is_none_or(|years| {
                     pgn_year(&row.date).is_some_and(|year| years.contains(&year))
                 })
                 && (query.results.is_empty() || query.results.contains(&row.result))
                 && predicate.is_none_or(|predicate| predicate(row))
         };
-        let parts = players.iter().chain(&events);
-        let parts: Vec<_> = parts.map(|part| findable_part(part).to_vec()).collect();
+        let parts: Vec<_> = players.iter().chain(&events).cloned().collect();
         if let Some(index) = &self.index {
             let list = if parts.is_empty() && predicate.is_none() {
                 self.list_by_year(index, query, offset..end, matches)

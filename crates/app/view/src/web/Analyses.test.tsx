@@ -427,6 +427,17 @@ test("searching My analyses finds part of a title without asking the service", a
   expect(editAnalysis).not.toHaveBeenCalled();
 });
 
+test("searching My analyses ignores accents", async () => {
+  analyses.mockResolvedValue({
+    items: [berlin, { ...london, title: "Müller – Sørensen" }],
+  });
+  await settle();
+  await press("My analyses");
+  await press("Search analyses");
+  await searchFor("sorensen");
+  expect(rows()).toEqual(["Müller – Sørensen v5"]);
+});
+
 test("Escape clears the analysis search and returns to its button", async () => {
   analyses.mockResolvedValue({ items: [saved, london] });
   await settle();

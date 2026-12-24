@@ -3,6 +3,7 @@ import { useContext, useEffect, useState } from "react";
 import { AccountRevision } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
+import { searchText } from "../../controls/searchText";
 import type { LichessStudy } from "../../generated/LichessStudy";
 import { ask, errorText } from "../../ipc";
 import page from "./Library.module.css";
@@ -90,12 +91,12 @@ function StudyGroup({
       setListing({ kind: "Error", message: errorText(cause) });
     }
   }
-  const term = search.trim().toLocaleLowerCase();
-  const titleTerm = title.trim().toLocaleLowerCase();
+  const term = searchText(search.trim());
+  const titleTerm = searchText(title.trim());
   const visible =
     listing?.kind === "Ready"
       ? listing.studies.filter((study) => {
-          const name = study.name.toLocaleLowerCase();
+          const name = searchText(study.name);
           return name.includes(term) && name.includes(titleTerm);
         })
       : null;

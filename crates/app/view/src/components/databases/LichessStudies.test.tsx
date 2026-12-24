@@ -108,6 +108,13 @@ test("the group search finds the last of 200 studies in any capitalization", () 
   expect(markup).not.toContain("Showing");
 });
 
+test("both searches find a study without its accents", () => {
+  const studies = training(3, { 2: "Grünfeld für Søren" });
+  expect(openGroup(studies, "grunfeld", "soren").imports).toEqual([
+    "Grünfeld für Søren",
+  ]);
+});
+
 test("a title shared by rows 10 and 11 carries an ID before and after the search", () => {
   const studies = training(200, { 10: "Rook endings", 11: "Rook endings" });
   const before = openGroup(studies);

@@ -60,9 +60,10 @@ use crate::codec::{
 };
 use crate::storage::{Source, VALUES};
 use crate::writer::Output;
-use crate::{Database, PendingWrite, PgnGameRow, StagingDirectory, pgn_year};
+use crate::{Database, PendingWrite, PgnGameRow, SearchText, StagingDirectory, pgn_year};
 
 const FOOTER: usize = 11 * 8 + 4 * 4;
+const LOCATION: usize = 3 * 8;
 const CARDS: usize = 32;
 pub(super) const BLOCK_GAMES: u64 = CARDS as u64;
 const SPAN_BLOCKS: usize = 512;
@@ -342,38 +343,8 @@ impl Wanted {
 #[derive(Debug, Default)]
 pub(super) struct Narrowing {
     pub wanted: Option<Wanted>,
-    /// Lowercase bytes that some text of the row holds in either case.
-    pub parts: Vec<Vec<u8>>,
-}
-
-/// The longest run of a lowercase text that keeps its bytes, but for ASCII case, in every text
-/// whose lowercase form has the whole text in it. Only `K` and `İ` outside ASCII have a lowercase
-/// form with ASCII letters in it, `k` and `i`.
-pub(super) fn findable_part(lowercase: &str) -> &[u8] {
-    lowercase
-        .split(|letter: char| !letter.is_ascii() || matches!(letter, 'i' | 'k'))
-        .max_by_key(|part| part.len())
-        .unwrap_or_default()
-        .as_bytes()
-}
-
-/// Whether the bytes hold this part. Whole groups are compared at once, since few hold both its
-/// first and its last byte at the right distance.
-fn holds(bytes: &[u8], part: &[u8]) -> bool {
-    const TOGETHER: usize = 64;
-    let [first, .., last] = part else {
-        return part.first().is_none_or(|only| bytes.contains(only));
-    };
-    let ends = bytes.get(part.len() - 1..).unwrap_or_default();
-    let groups = bytes.chunks(TOGETHER).zip(ends.chunks(TOGETHER));
-    groups.enumerate().any(|(group, (starts, ends))| {
-        let pairs = starts.iter().zip(ends);
-        // Counting all of them takes a few instructions for many bytes.
-        let possible = pairs.filter(|(start, end)| *start == first && *end == last);
-        let start = group * TOGETHER;
-        possible.count() > 0
-            && (start..start + ends.len()).any(|start| bytes[start..].starts_with(part))
-    })
+    /// Each is in some text of the row.
+    pub parts: Vec<SearchText>,
 }
 
 fn write_card(
@@ -1160,9 +1131,15 @@ impl IndexPiece {
                     // A block has every text of its games at least once in full.
                     if !narrowing.parts.is_empty() {
                         lowercase.clear();
-                        lowercase.extend_from_slice(block_bytes);
+                        // Behind the place of its first game.
+                        lowercase
+                            .extend_from_slice(&block_bytes[LOCATION.min(block_bytes.len())..]);
                         lowercase.make_ascii_lowercase();
-                        if !narrowing.parts.iter().all(|part| holds(&lowercase, part)) {
+                        if !narrowing
+                            .parts
+                            .iter()
+                            .all(|part| part.may_be_in(&lowercase))
+                        {
                             continue;
                         }
                     }
@@ -1701,39 +1678,6 @@ mod tests {
         let together = read();
         assert!(together < 200_000, "{together} bytes read");
         Ok(())
-    }
-
-    #[test]
-    fn only_letters_with_two_forms_outside_ascii_end_a_findable_part() {
-        for (text, part) in [
-            ("carlsen", "carlsen"),
-            ("karpov", "arpov"),
-            ("ødegård, m", "rd, m"),
-            ("kiki", ""),
-        ] {
-            assert_eq!(findable_part(text), part.as_bytes());
-        }
-        for letter in '\u{80}'..=char::MAX {
-            let lowercase = letter.to_lowercase().to_string();
-            assert_eq!(findable_part(&lowercase), b"", "{letter:?}");
-        }
-    }
-
-    #[test]
-    fn a_part_is_found_wherever_it_lies() {
-        let text = "The quick brown fox jumps over the lazy dog. "
-            .repeat(4)
-            .into_bytes();
-        for start in 0..text.len() {
-            for end in start..text.len().min(start + 70) {
-                assert!(holds(&text, &text[start..end]), "{start}..{end}");
-            }
-        }
-        for missing in ["z ", "foxy", "dog. T.", "#"] {
-            assert!(!holds(&text, missing.as_bytes()), "{missing}");
-        }
-        assert!(!holds(b"fo", b"fox"));
-        assert!(!holds(b"", b"f"));
     }
 
     #[test]

@@ -9,6 +9,7 @@ import {
 import { useMemo, useRef } from "react";
 import styles from "../../controls/CollectionPage.module.css";
 import { GameRows } from "../../controls/GameRows";
+import { searchText } from "../../controls/searchText";
 import type { GameRow } from "../../generated/GameRow";
 import view from "./FilesPage.module.css";
 
@@ -60,15 +61,16 @@ export function gamesInView(
   rows: GameRow[],
   { search, result, sort, descending }: Omit<GameView, "page">,
 ) {
-  const words = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const words = searchText(search).trim().split(/\s+/).filter(Boolean);
   const matches =
     !words.length && !result
       ? rows
       : rows.filter((row) => {
           if (result && row.result !== result) return false;
           if (!words.length) return true;
-          const text =
-            `${row.white} ${row.black} ${row.date} ${row.event}`.toLowerCase();
+          const text = searchText(
+            `${row.white} ${row.black} ${row.date} ${row.event}`,
+          );
           return words.every((word) => text.includes(word));
         });
   if (sort === "number") return descending ? matches.toReversed() : matches;

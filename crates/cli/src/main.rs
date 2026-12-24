@@ -106,10 +106,10 @@ enum DatabaseCommand {
     List {
         /// The database file to search.
         database: PathBuf,
-        /// Part of either player's name (case-insensitive).
+        /// Part of either player's name. Capitals and accents make no difference.
         #[arg(long)]
         player: Option<String>,
-        /// Part of the event name (case-insensitive).
+        /// Part of the event name. Capitals and accents make no difference.
         #[arg(long)]
         event: Option<String>,
         /// Exact four-digit year.

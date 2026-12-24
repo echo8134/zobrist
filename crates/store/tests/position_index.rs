@@ -845,7 +845,7 @@ fn combined_filters_agree_with_and_without_an_index() {
         &[][..],
         &["karpov"],
         &["KARP", "åsa"],
-        &["i"],
+        &["asa", "i"],
         &["player 3", "bo"],
     ] {
         for events in [&[][..], &["and", "BREAK"]] {
