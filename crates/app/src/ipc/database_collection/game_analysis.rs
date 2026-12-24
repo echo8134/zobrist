@@ -14,7 +14,7 @@ use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, MoveSymbol};
 use zobrist_core::game::Game;
 use zobrist_engine::{GameAnalyser, Mistake};
-use zobrist_store::{Novelty, PgnGameRow};
+use zobrist_store::{DatabaseWriter, Novelty, PendingWrite, PgnGameRow};
 
 use super::{RunningWrite, database_error, open_database, selection};
 use crate::ipc::{Response, engines::default_program};
@@ -195,6 +195,12 @@ enum AnalysisEnd {
         /// Why the engine did not reach the other games.
         failure: Option<String>,
     },
+    /// The finished games could not be written. They wait for another destination.
+    Unsaved {
+        message: String,
+        /// Why the engine did not reach the other games.
+        failure: Option<String>,
+    },
     /// The player stopped before a game was finished. There is no new collection.
     Stopped,
     /// There is no new collection.
@@ -206,6 +212,8 @@ enum AnalysisEnd {
 pub(in crate::ipc) struct GameAnalysisTask {
     stop: AtomicBool,
     state: Mutex<GameAnalysis>,
+    /// The finished games after a failed save.
+    unsaved: Mutex<Vec<Game>>,
     worker: Mutex<()>,
 }
 
@@ -230,6 +238,11 @@ impl GameAnalysisTask {
         self.state().clone()
     }
 
+    /// Whether only this task holds the finished games.
+    pub(in crate::ipc) fn holds_unsaved_games(&self) -> bool {
+        matches!(self.state().end, Some(AnalysisEnd::Unsaved { .. }))
+    }
+
     pub(in crate::ipc) fn stop(&self) {
         self.stop.store(true, Ordering::Release);
     }
@@ -251,16 +264,67 @@ impl GameAnalysisTask {
         });
     }
 
+    /// Writes the games to a new collection, or keeps them if that fails.
+    fn save(
+        &self,
+        directory: &Path,
+        games: Vec<Game>,
+        destination: &Path,
+        failure: Option<String>,
+        write: &PendingWrite,
+    ) -> AnalysisEnd {
+        match selection::save_new(directory, &games, destination, None, write) {
+            Ok(()) => AnalysisEnd::Saved { failure },
+            Err(error) => {
+                *self.unsaved.lock().unwrap_or_else(PoisonError::into_inner) = games;
+                AnalysisEnd::Unsaved {
+                    message: error.to_string(),
+                    failure,
+                }
+            }
+        }
+    }
+
     /// Waits until the worker has ended its engine process.
     pub(in crate::ipc) fn wait(&self) {
         drop(self.worker.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 
+/// The engine may work for hours. A destination that cannot be used must show before that.
+pub(in crate::ipc) fn check_analysis_destination(destination: &Path) -> io::Result<()> {
+    selection::check_new_collection(destination)?;
+    // Starts the same write as the save. Dropping it removes what it has staged.
+    DatabaseWriter::create(destination)
+        .map(drop)
+        .map_err(|error| selection::refusal(&error, destination))
+}
+
+/// Saves the finished games after their own destination failed.
+pub(super) fn save_elsewhere(
+    directory: &Path,
+    destination: PathBuf,
+    write: Option<&RunningWrite>,
+) -> io::Result<Response> {
+    let nothing_left = || io::Error::other("There are no analysed games left to save.");
+    let write = write.ok_or_else(nothing_left)?;
+    let task = write.game_analysis().ok_or_else(nothing_left)?;
+    let Some(AnalysisEnd::Unsaved { failure, .. }) = task.picture().end else {
+        return Err(nothing_left());
+    };
+    let games = std::mem::take(&mut *task.unsaved.lock().unwrap_or_else(PoisonError::into_inner));
+    let end = task.save(directory, games, &destination, failure, write.permission());
+    let mut state = task.state();
+    state.destination = destination;
+    state.end = Some(end);
+    Ok(Response::SaveAnalysedGames {
+        analysis: state.clone(),
+    })
+}
+
 impl GamesToAnalyse {
-    /// The engine may work for hours. A name that cannot be used must show before that.
-    pub(in crate::ipc) fn check_destination(&self) -> io::Result<()> {
-        selection::check_new_collection(&self.destination)
+    pub(in crate::ipc) fn destination(&self) -> &Path {
+        &self.destination
     }
 
     pub(super) fn answer(
@@ -323,11 +387,17 @@ impl GamesToAnalyse {
         if finished.is_empty() {
             return failure.map_or(Ok(AnalysisEnd::Stopped), Err);
         }
-        let task = write.permission();
-        selection::save_new(directory, &finished, &self.destination, None, task)?;
-        Ok(AnalysisEnd::Saved {
-            failure: failure.map(|error| error.to_string()),
-        })
+        // When the app closes, nobody is left to choose another destination.
+        write.permission().check()?;
+        let failure = failure.map(|error| error.to_string());
+        let destination = &self.destination;
+        Ok(task.save(
+            directory,
+            finished,
+            destination,
+            failure,
+            write.permission(),
+        ))
     }
 
     /// Finds and marks the new moves if there is a reference. Answers nothing after a stop.
@@ -818,6 +888,105 @@ done
         );
         // The refused analysis never started, so the earlier result is still there.
         assert_eq!(club.picture(), earlier);
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_a_folder_that_cannot_take_the_new_collection() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        assert_eq!(
+            club.analyse(&[1], "Gone/Analysed.zobrist")
+                .unwrap_err()
+                .to_string(),
+            format!(
+                "Could not create {}: No such file or directory (os error 2)",
+                club.file("Gone/Analysed.zobrist").display()
+            )
+        );
+        assert_eq!(club.picture(), Value::Null);
+
+        let folder = club.file("Drive");
+        fs::create_dir(&folder)?;
+        club.analyse_after(&[1], "Drive/Analysed.zobrist", || {
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn games_that_could_not_be_saved_can_be_saved_elsewhere() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        let folder = club.file("Drive");
+        fs::create_dir(&folder)?;
+        // The engine fails in game 3, after the drive has gone.
+        let analysis = club.analyse_after(&[1, 3], "Drive/Analysed.zobrist", || {
+            fs::remove_dir(&folder).unwrap();
+        })?;
+        let refusal = |name: &str| {
+            format!(
+                "Could not create {}: No such file or directory (os error 2)",
+                club.file(name).display()
+            )
+        };
+        assert_eq!(
+            analysis["end"],
+            json!({
+                "type":"Unsaved","message":refusal("Drive/Analysed.zobrist"),
+                "failure":"The engine disconnected."
+            })
+        );
+        assert_eq!(analysis["finished"].as_array().map(Vec::len), Some(1));
+
+        let save = |name: &str| {
+            club.run_after(
+                &json!({"type":"SaveAnalysedGames","destination":club.file(name)}),
+                || (),
+            )
+        };
+        assert_eq!(
+            save("Gone/Analysed.zobrist").unwrap_err().to_string(),
+            refusal("Gone/Analysed.zobrist")
+        );
+        assert_eq!(club.picture(), analysis);
+
+        let saved = save("Elsewhere.zobrist")?;
+        assert_eq!(
+            saved["end"],
+            json!({"type":"Saved","failure":"The engine disconnected."})
+        );
+        assert_eq!(saved["destination"], json!(club.file("Elsewhere.zobrist")));
+        assert_eq!(saved["finished"], analysis["finished"]);
+        assert_eq!(club.picture(), saved);
+        let database = Database::open(&club.file("Elsewhere.zobrist")).map_err(io::Error::other)?;
+        assert_eq!(database.game_count(), 1);
+        assert_eq!(
+            save("Again.zobrist").unwrap_err().to_string(),
+            "There are no analysed games left to save."
+        );
+        assert!(!club.file("Again.zobrist").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn unsaved_games_stay_until_the_player_discards_them() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        let folder = club.file("Drive");
+        fs::create_dir(&folder)?;
+        let unsaved = club.analyse_after(&[1], "Drive/Analysed.zobrist", || {
+            fs::remove_dir(&folder).unwrap();
+        })?;
+        assert_eq!(unsaved["end"]["type"], "Unsaved");
+        assert_eq!(
+            club.analyse(&[2], "Other.zobrist").unwrap_err().to_string(),
+            "The games of the last analysis are not saved yet. Save or discard them first."
+        );
+        assert_eq!(club.picture(), unsaved);
+
+        club.games.discard_analysed_games();
+        assert_eq!(club.picture(), Value::Null);
+        let analysis = club.analyse(&[2], "Other.zobrist")?;
+        club.games.discard_analysed_games();
+        assert_eq!(club.picture(), analysis);
         Ok(())
     }
 

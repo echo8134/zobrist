@@ -149,6 +149,10 @@ games: Array<DatabaseGame>, } | { "type": "PrintPages" } | { "type": "AnalyseDat
 /**
  * The finished games and what became of them.
  */
+analysis: GameAnalysis, } | { "type": "SaveAnalysedGames", 
+/**
+ * The finished games and what became of them.
+ */
 analysis: GameAnalysis, } | { "type": "PrepareToClose", 
 /**
  * The sentence to show while waiting.
@@ -465,7 +469,7 @@ firstProblem: string | null, } | { "type": "PollGameAnalysis",
 /**
  * Absent before the first one.
  */
-analysis: GameAnalysis | null, } | { "type": "StopGameAnalysis" } | { "type": "CancelDatabaseImport", 
+analysis: GameAnalysis | null, } | { "type": "StopGameAnalysis" } | { "type": "DiscardAnalysedGames" } | { "type": "CancelDatabaseImport", 
 /**
  * When true, the import can no longer create the destination.
  */

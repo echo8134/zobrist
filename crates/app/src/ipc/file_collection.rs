@@ -64,6 +64,8 @@ pub enum CollectionRequest {
     PollGameAnalysis,
     /// End the analysis of selected games and keep the finished ones.
     StopGameAnalysis,
+    /// Drop the finished games that could not be saved.
+    DiscardAnalysedGames,
     /// Choose a CBH or 2CBH header and keep its companion files in place.
     PickChessBaseSource,
     /// Stop a pending CBH or 2CBH import without affecting other tasks.
@@ -356,6 +358,7 @@ impl CollectionRequest {
             }),
             Self::PollGameAnalysis => Ok(games().poll_game_analysis()),
             Self::StopGameAnalysis => Ok(games().stop_game_analysis()),
+            Self::DiscardAnalysedGames => Ok(games().discard_analysed_games()),
             Self::PickChessBaseSource => Ok(Response::PickChessBaseSource {
                 path: picker_path(
                     file_dialog()

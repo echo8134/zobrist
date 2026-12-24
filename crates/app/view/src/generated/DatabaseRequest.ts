@@ -50,7 +50,11 @@ path: string,
 /**
  * Distinct original game numbers, in the order the player sees them.
  */
-numbers: Array<number>, } | { "type": "AnalyseDatabaseGames" } & GamesToAnalyse | { "type": "ComposeDatabase", 
+numbers: Array<number>, } | { "type": "AnalyseDatabaseGames" } & GamesToAnalyse | { "type": "SaveAnalysedGames", 
+/**
+ * Another new collection.
+ */
+destination: string, } | { "type": "ComposeDatabase", 
 /**
  * Zero, one or multiple registered inputs in the intended order.
  */

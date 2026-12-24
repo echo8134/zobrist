@@ -56,6 +56,17 @@ test("the end says what became of the games", () => {
   expect(end({ type: "Failed", message: "Not enough space." }, [])).toBe(
     "|Not enough space.|",
   );
+  const unsaved = end({
+    type: "Unsaved",
+    message: "Not enough space.",
+    failure: "The engine disconnected.",
+  });
+  expect(unsaved).toContain("|Not enough space.|");
+  expect(unsaved).toContain(
+    "|The engine did not reach the other games. The engine disconnected.|",
+  );
+  expect(unsaved).toContain("|Ada|18|Ben|–|");
+  expect(unsaved).not.toContain("Saved in");
 });
 
 test("mistakes are counted beside the loss of each side", () => {

@@ -167,7 +167,7 @@ export function AnalysisReport({ analysis }: { analysis: GameAnalysis }) {
           </p>
         </div>
       )}
-      {end?.type === "Failed" && (
+      {(end?.type === "Failed" || end?.type === "Unsaved") && (
         <p role="alert" className={refusal}>
           {end.message}
         </p>
@@ -175,7 +175,7 @@ export function AnalysisReport({ analysis }: { analysis: GameAnalysis }) {
       {end?.type === "Stopped" && (
         <p>No game was finished, so there is no new database.</p>
       )}
-      {end?.type === "Saved" && end.failure && (
+      {(end?.type === "Saved" || end?.type === "Unsaved") && end.failure && (
         <p role="alert" className={refusal}>
           The engine did not reach the other games. {end.failure}
         </p>
@@ -242,21 +242,25 @@ export function AnalyseGames({
   const [reference, setReference] = useState(path);
   const [stopping, setStopping] = useState(false);
   const running = !!analysis && !analysis.end;
+  const unsaved = analysis?.end?.type === "Unsaved";
+  // Every open database shows these, and each can stop, save or discard them.
+  const shared = running || unsaved;
 
   const read = useCallback(async () => {
     const answer = await ask({ type: "PollGameAnalysis" });
     return answer.analysis ?? undefined;
   }, []);
 
-  // Another open database can start an analysis at any time. One that has ended is old news.
+  // Another open database can start an analysis at any time. One that has ended is old news,
+  // unless its games are not saved yet.
   useEffect(() => {
-    if (running) return;
+    if (shared) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function look() {
       const latest = await read().catch(() => undefined);
       if (!current) return;
-      if (latest && !latest.end) {
+      if (latest && (!latest.end || latest.end.type === "Unsaved")) {
         // The window shows why nothing new can start, so a refusal would say it twice.
         setFailure("");
         setAnalysis(latest);
@@ -267,16 +271,17 @@ export function AnalyseGames({
       current = false;
       clearTimeout(timer);
     };
-  }, [running, read]);
+  }, [shared, read]);
 
   useEffect(() => {
-    if (!running) return;
+    if (!shared) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
         const latest = await read();
-        if (current && latest) setAnalysis(latest);
+        // Another open database may have discarded the unsaved games.
+        if (current && (latest || unsaved)) setAnalysis(latest);
       } catch (cause) {
         if (current) setFailure(errorText(cause));
       }
@@ -287,11 +292,14 @@ export function AnalyseGames({
       current = false;
       clearTimeout(timer);
     };
-  }, [running, read]);
+  }, [shared, unsaved, read]);
 
-  // A new choice puts the result of an earlier analysis away.
+  // A new choice puts the result of an earlier analysis away, unless no file holds its games.
   useEffect(() => {
-    if (numbers) setAnalysis((earlier) => (earlier?.end ? undefined : earlier));
+    if (numbers)
+      setAnalysis((earlier) =>
+        earlier?.end && earlier.end.type !== "Unsaved" ? undefined : earlier,
+      );
   }, [numbers]);
 
   const evaluating = evaluate && !!engine;
@@ -339,8 +347,24 @@ export function AnalyseGames({
 
   function close() {
     setOpen(false);
-    if (analysis?.end) setAnalysis(undefined);
+    if (analysis?.end && !unsaved) setAnalysis(undefined);
     onClose();
+  }
+
+  async function saveElsewhere() {
+    setFailure("");
+    try {
+      const { path: destination } = await ask({ type: "PickNewDatabasePath" });
+      if (!destination) return;
+      const { analysis: ended } = await ask({
+        type: "SaveAnalysedGames",
+        destination,
+      });
+      setAnalysis(ended);
+      if (ended.end?.type === "Saved") created(ended.destination);
+    } catch (cause) {
+      setFailure(errorText(cause));
+    }
   }
 
   async function start(numbers: number[]) {
@@ -382,6 +406,16 @@ export function AnalyseGames({
     }
   }
 
+  async function discard() {
+    try {
+      await ask({ type: "DiscardAnalysedGames" });
+      setAnalysis(undefined);
+      close();
+    } catch (cause) {
+      setFailure(errorText(cause));
+    }
+  }
+
   async function stop() {
     setStopping(true);
     try {
@@ -404,6 +438,7 @@ export function AnalyseGames({
           {running &&
             analysis.positions > 0 &&
             ` · ${timeLeft(analysis.seconds_left)}`}
+          {unsaved && " · not saved yet"}
         </span>
         <button type="button" className={button} onClick={() => setOpen(true)}>
           Show analysis
@@ -539,12 +574,28 @@ export function AnalyseGames({
           className={button}
           onClick={() => {
             setFailure("");
-            close();
+            if (unsaved) void discard();
+            else close();
           }}
         >
-          {running ? "Hide" : analysis ? "Close" : "Cancel"}
+          {running
+            ? "Hide"
+            : unsaved
+              ? "Discard"
+              : analysis
+                ? "Close"
+                : "Cancel"}
         </button>
-        {analysis?.end && waiting && (
+        {unsaved && (
+          <button
+            type="button"
+            className={`${button} ${confirmButton}`}
+            onClick={() => void saveElsewhere()}
+          >
+            Save elsewhere…
+          </button>
+        )}
+        {analysis?.end && !unsaved && waiting && (
           <button
             type="button"
             className={button}

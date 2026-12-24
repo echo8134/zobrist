@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use zobrist_store::PendingWrite;
 
-use super::database_collection::{GameAnalysisTask, SelectionAction};
+use super::database_collection::{GameAnalysisTask, SelectionAction, check_analysis_destination};
 use super::{AccountRequest, DatabaseRequest, DesktopRequest, Response, SharedGames};
 
 enum Task {
@@ -38,9 +38,10 @@ impl Task {
             | DesktopRequest::Broadcast(super::BroadcastRequest::SaveBroadcastGames { .. }) => {
                 Self::Import
             }
-            DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames(_)) => {
-                Self::GameAnalysis
-            }
+            DesktopRequest::Databases(
+                DatabaseRequest::AnalyseDatabaseGames(_)
+                | DatabaseRequest::SaveAnalysedGames { .. },
+            ) => Self::GameAnalysis,
             DesktopRequest::Account(AccountRequest::ImportLichessGames { .. }) => {
                 Self::LichessImport
             }
@@ -219,10 +220,25 @@ impl SharedGames {
             write.chess_base = Some(conversion);
         }
         if let DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames(games)) = request {
-            games.check_destination()?;
+            if tasks
+                .game_analysis
+                .as_ref()
+                .is_some_and(|task| task.holds_unsaved_games())
+            {
+                return Err(io::Error::other(
+                    "The games of the last analysis are not saved yet. Save or discard them first.",
+                ));
+            }
+            check_analysis_destination(games.destination())?;
             let analysis = Arc::new(GameAnalysisTask::new(games));
             tasks.game_analysis = Some(Arc::clone(&analysis));
             write.game_analysis = Some(analysis);
+        }
+        if let DesktopRequest::Databases(DatabaseRequest::SaveAnalysedGames { destination }) =
+            request
+        {
+            check_analysis_destination(destination)?;
+            write.game_analysis.clone_from(&tasks.game_analysis);
         }
         tasks
             .running
@@ -240,6 +256,15 @@ impl SharedGames {
             task.stop();
         }
         Response::StopGameAnalysis
+    }
+
+    pub(super) fn discard_analysed_games(&self) -> Response {
+        self.long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .game_analysis
+            .take_if(|task| task.holds_unsaved_games());
+        Response::DiscardAnalysedGames
     }
 
     pub(super) fn game_analysis(&self) -> Option<Arc<GameAnalysisTask>> {

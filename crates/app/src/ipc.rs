@@ -759,6 +759,11 @@ pub enum Response {
         /// The finished games and what became of them.
         analysis: GameAnalysis,
     },
+    /// The same analysis after another attempt to save its games.
+    SaveAnalysedGames {
+        /// The finished games and what became of them.
+        analysis: GameAnalysis,
+    },
     /// Whether the player needs to wait for a background task before quitting.
     PrepareToClose {
         /// The sentence to show while waiting.
@@ -1131,6 +1136,8 @@ pub enum Response {
     },
     /// The analysis ends after what the engine does now.
     StopGameAnalysis,
+    /// The games that could not be saved are gone.
+    DiscardAnalysedGames,
     /// Whether the PGN import stopped before publication.
     CancelDatabaseImport {
         /// When true, the import can no longer create the destination.
