@@ -110,7 +110,8 @@ export type Tiles = {
   /** Shows the tile that analyses the game, unless the page has no room for it. */
   showEvaluation: (() => void) | undefined;
   analysis: {
-    targets: { tile: object; reveal: () => void; close: () => void }[];
+    targets: { tile: object; reveal: () => void }[];
+    close: (tiles: readonly object[]) => void;
     add: (() => object | undefined) | undefined;
   };
   /** The entries of View that switch a tile on or add one. */
@@ -258,7 +259,7 @@ export function BoardPage({
   const showsRepertoire = tab.repertoireHints ?? highlighted;
   const engine = faces.find(({ beside }) => beside.analysisTools);
   const AnalysisTools = engine?.beside.analysisTools;
-  const { targets, add } = tiles.analysis;
+  const { targets, add, close } = tiles.analysis;
   const onEditSetup = (edit: SetupEdit) =>
     editSetup(tab.game, edit, now, change);
   const setGameData = (gameData: Tab["gameData"]) =>
@@ -464,6 +465,7 @@ export function BoardPage({
                   control: controls.get(target.tile),
                 }))}
                 add={add}
+                close={close}
               />
             )
           }

@@ -49,6 +49,8 @@ function render(identity: object, compare: boolean, ...actions: string[]) {
     const step = useRef(0);
     const action = actions[step.current++];
     if (action === "Extra engine") tiles.analysis.add?.();
+    else if (action === "Close engines")
+      tiles.analysis.close(tiles.analysis.targets.map(({ tile }) => tile));
     else if (action === "Close comparison") tiles.databases.closeComparison?.();
     else if (action) {
       const entry = [...tiles.view, ...tiles.layout].find(
@@ -115,6 +117,18 @@ test("returning to a split or arranging existing tiles does not restart a search
   expect(render(board, true, "Engine")).toContain("Start requested");
   expect(render(board, true, "Arrange automatically")).toContain("Idle engine");
   expect(render(board, true, "Compare below board")).toContain("Idle engine");
+});
+
+test("several engine tiles close together, in an automatic and in a custom layout", () => {
+  const board = {};
+  const opened = render(board, false, "Extra engine", "Extra engine");
+  expect(opened).toContain('aria-label="Engine"');
+  expect(opened).toContain('aria-label="Engine 2"');
+  expect(render(board, false, "Close engines")).not.toContain("Engine");
+  render(board, true, "Compare below board", "Extra engine", "Extra engine");
+  const closed = render(board, true, "Close engines");
+  expect(closed).toContain('aria-label="Database"');
+  expect(closed).not.toContain("Engine");
 });
 
 test("a new board inherits the engine tile without starting another search", () => {

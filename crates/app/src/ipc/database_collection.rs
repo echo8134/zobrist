@@ -6,6 +6,7 @@ mod game_analysis;
 pub(super) mod library;
 mod open_files;
 mod selection;
+mod training;
 mod upgrades;
 
 pub(super) use open_files::with_position_source;
@@ -19,6 +20,7 @@ pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use selection::SelectionAction;
+pub use training::{Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep};
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -129,6 +131,10 @@ pub enum DatabaseRequest {
     ListExercises(ExerciseQuery),
     /// Judge a move in an exercise, or tell the solution without one.
     AnswerExercise(ExerciseQuestion),
+    /// Ask for the next move in a repertoire.
+    TrainRepertoire(TrainingQuery),
+    /// Judge a move in a training, or tell the move without one, and keep the progress.
+    AnswerTraining(TrainingMove),
     /// Create an empty, copied or merged collection at a new path.
     ComposeDatabase {
         /// Zero, one or multiple registered inputs in the intended order.
@@ -230,6 +236,8 @@ impl DatabaseRequest {
             Self::ListExercisePlayers { path } => exercises::players(&path),
             Self::ListExercises(query) => query.list(),
             Self::AnswerExercise(question) => question.answer(),
+            Self::TrainRepertoire(query) => query.start(directory, training::now()?),
+            Self::AnswerTraining(played) => played.answer(directory, training::now()?),
             Self::ComposeDatabase {
                 sources,
                 destination,
@@ -281,26 +289,7 @@ impl DatabaseRequest {
             Self::InspectDatabase { path } => Ok(Response::InspectDatabase {
                 games: game_count(&path)?,
             }),
-            Self::RevealDatabase { path } => {
-                let registered = paths(&catalog)?;
-                let path = registered.get(&path).ok_or_else(|| {
-                    io::Error::other("This collection is no longer listed in Files.")
-                })?;
-                if !path.is_file() {
-                    return Err(io::Error::other(
-                        "File unavailable. Check whether it was moved or deleted.",
-                    ));
-                }
-                #[cfg(windows)]
-                let opened = explorer_selection(path).spawn().map(|_| ());
-                #[cfg(not(windows))]
-                let opened = open::that_detached(
-                    path.parent()
-                        .ok_or_else(|| io::Error::other("The file has no containing folder."))?,
-                );
-                opened.map_err(|_| io::Error::other("Could not open the file manager."))?;
-                Ok(Response::RevealDatabase)
-            }
+            Self::RevealDatabase { path } => reveal(&catalog, &path),
             Self::RemoveDatabase { path } => {
                 file_name(&path)?;
                 open_files::forget(&path);
@@ -311,6 +300,27 @@ impl DatabaseRequest {
             }
         }
     }
+}
+
+fn reveal(catalog: &Path, path: &Path) -> io::Result<Response> {
+    let registered = paths(catalog)?;
+    let path = registered
+        .get(path)
+        .ok_or_else(|| io::Error::other("This collection is no longer listed in Files."))?;
+    if !path.is_file() {
+        return Err(io::Error::other(
+            "File unavailable. Check whether it was moved or deleted.",
+        ));
+    }
+    #[cfg(windows)]
+    let opened = explorer_selection(path).spawn().map(|_| ());
+    #[cfg(not(windows))]
+    let opened = open::that_detached(
+        path.parent()
+            .ok_or_else(|| io::Error::other("The file has no containing folder."))?,
+    );
+    opened.map_err(|_| io::Error::other("Could not open the file manager."))?;
+    Ok(Response::RevealDatabase)
 }
 
 #[cfg(windows)]

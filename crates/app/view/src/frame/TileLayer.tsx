@@ -267,11 +267,9 @@ export function useTiles(
     return () => sizes.disconnect();
   }, [layer]);
 
-  const drawn = arrange(
-    tiling,
-    page ?? { width: 0, height: 0 },
-    page?.gap ?? 0,
-  );
+  const draw = (shown: Tiling) =>
+    arrange(shown, page ?? { width: 0, height: 0 }, page?.gap ?? 0);
+  const drawn = draw(tiling);
   function change(next: Tiling, glide = true) {
     setMaximized(null);
     setGliding(glide && !maximized);
@@ -301,22 +299,29 @@ export function useTiles(
     open(comparison);
     return reference;
   }
-  function close(tile: Tile) {
+  function close(...closing: readonly Tile[]) {
     setTileMenu(null);
-    const rectangle = drawn.rectangles[tile.name];
-    // Engines and databases must stop following the board as soon as the tile closes.
-    // Without motion no animation ends, so nothing would take the leaving tile away.
-    if (
-      tile.kind !== "Engine" &&
-      tile.kind !== "Database" &&
-      rectangle &&
-      !matchMedia("(prefers-reduced-motion: reduce)").matches
-    )
-      setLeaving([
-        ...leaving.filter((each) => each.tile.name !== tile.name),
-        { tile, rectangle },
-      ]);
-    change(closeTile(tiling, tile.name, drawn));
+    let next = tiling;
+    let ghosts = leaving;
+    for (const tile of closing) {
+      const { name, kind } = tile;
+      const rectangle = drawn.rectangles[name];
+      // Engines and databases must stop following the board as soon as the tile closes.
+      // Without motion no animation ends, so nothing would take the leaving tile away.
+      if (
+        kind !== "Engine" &&
+        kind !== "Database" &&
+        rectangle &&
+        !matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        ghosts = [
+          ...ghosts.filter((each) => each.tile.name !== name),
+          { tile, rectangle },
+        ];
+      next = closeTile(next, name, draw(next));
+    }
+    setLeaving(ghosts);
+    change(next);
   }
 
   function focusTile(tile: Tile | null) {
@@ -329,6 +334,9 @@ export function useTiles(
   const minimum = maximized ? kinds[maximized.kind].minimum : drawn.needs;
   const outerGaps = maximized ? 2 * (page?.gap ?? 0) : 0;
   const count = tiling.tiles.length;
+  // Without a move under the pointer the tile stays, so its own place is where it lands.
+  const landing =
+    moving && (moving.active?.preview ?? drawn.rectangles[moving.tile.name]);
   const movable = !maximized && count > 1;
   const menuTile = tileMenu?.tile;
   const placements = useMemo(() => {
@@ -448,9 +456,10 @@ export function useTiles(
           reveal: () => {
             if (maximized && maximized !== tile) focusTile(null);
           },
-          close: () => close(tile),
         })),
       add: mayAdd(tiling, "Engine") ? () => add("Engine") : undefined,
+      close: (closing) =>
+        close(...tiling.tiles.filter((tile) => closing.includes(tile))),
     },
     databases: {
       comparisonTarget: comparisonTile,
@@ -696,8 +705,8 @@ export function useTiles(
             )}
           {moving && (
             <div className={targets} aria-hidden="true">
-              {moving.active && (
-                <div className={preview} style={box(moving.active.preview)}>
+              {landing && (
+                <div className={preview} style={box(landing)}>
                   <span>{moving.tile.name}</span>
                 </div>
               )}

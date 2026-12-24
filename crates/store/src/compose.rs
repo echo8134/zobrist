@@ -667,6 +667,8 @@ mod tests {
         assert_eq!(append_database_game(&path, &other)?.number, 1);
         let saved = fs::read(&path)?;
         assert!(publish_replacement(&path, &prepared, &source, &original).is_err());
+        // The refused replacement holds its lock until then, and on Windows a lock stops readers.
+        drop(source);
         assert_eq!(fs::read(&path)?, saved);
         Ok(())
     }

@@ -96,7 +96,6 @@ export type AnalysisTarget = {
   tile: object;
   control: AnalysisControl | undefined;
   reveal: () => void;
-  close: () => void;
 };
 export const PublishAnalysis = createContext<
   ((tile: object, control: AnalysisControl | undefined) => void) | undefined
@@ -126,6 +125,7 @@ type Beside = {
   analysisTools?: (props: {
     targets: readonly AnalysisTarget[];
     add: (() => object | undefined) | undefined;
+    close: (tiles: readonly object[]) => void;
   }) => ReactNode;
   /**
    * The face beside the board, which is also the content of a tile. It lives while its board

@@ -35,17 +35,18 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+const close = vi.fn();
+
 function target(engine: string, running: boolean) {
   return {
     tile: {},
     control: { engine, running, start: vi.fn() },
     reveal: vi.fn(),
-    close: vi.fn(),
   } satisfies AnalysisTarget;
 }
 
 function board(targets: AnalysisTarget[], add?: () => object) {
-  renderToStaticMarkup(createElement(EngineTools, { targets, add }));
+  renderToStaticMarkup(createElement(EngineTools, { targets, add, close }));
   const [properties] = toolbar.mock.lastCall ?? [];
   const { active, run, entries } = properties as {
     active: boolean;
@@ -74,7 +75,7 @@ test("a click on an engine opens it in a new tile and leaves the default alone",
   entry("Leela Chess Zero").run();
   expect(add).toHaveBeenCalledOnce();
   expect(chosenEngines.get(tile)).toBe(leela);
-  expect(running.close).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
   expect(ask).not.toHaveBeenCalled();
 });
 
@@ -85,9 +86,15 @@ test("a click on a running engine closes only its tile", () => {
   const { entry } = board([local, cloud], add);
   expect(entry("Lichess Engine").checked).toBe(true);
   entry("Lichess Engine").run();
-  expect(cloud.close).toHaveBeenCalledOnce();
-  expect(local.close).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledExactlyOnceWith([cloud.tile]);
   expect(add).not.toHaveBeenCalled();
+});
+
+test("a click closes every tile that runs the engine in one step", () => {
+  const first = target(stockfish, true);
+  const second = target(stockfish, true);
+  board([first, second]).entry("Stockfish").run();
+  expect(close).toHaveBeenCalledExactlyOnceWith([first.tile, second.tile]);
 });
 
 test("a stopped tile takes the chosen engine before another tile opens", () => {
@@ -113,13 +120,12 @@ test("the button turns the default engine on and off, whatever else runs", () =>
   off.run?.();
   expect(add).toHaveBeenCalledOnce();
   expect(chosenEngines.get(tile)).toBe(stockfish);
-  expect(cloud.close).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
   const local = target(stockfish, true);
   const on = board([cloud, local], add);
   expect(on.active).toBe(true);
   on.run?.();
-  expect(local.close).toHaveBeenCalledOnce();
-  expect(cloud.close).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledExactlyOnceWith([local.tile]);
 });
 
 test("a full board can still close engines but opens no other", () => {

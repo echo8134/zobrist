@@ -4,6 +4,7 @@ import {
   Cloud,
   Cpu,
   Download,
+  Ellipsis,
   FolderInput,
   Globe,
   Gpu,
@@ -27,7 +28,7 @@ import {
 } from "react";
 import type { AnalysisTarget } from "../../component";
 import collection from "../../controls/CollectionPage.module.css";
-import type { MenuEntries } from "../../controls/Menu";
+import { Menu, type MenuEntries, type MenuPoint } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
 import type { CloudEngine } from "../../generated/CloudEngine";
 import type { DesktopRequest } from "../../generated/DesktopRequest";
@@ -41,6 +42,7 @@ import styles from "./EnginesPage.module.css";
 import {
   cloudDisclosure,
   cloudEngines,
+  order as cloudServices,
   preferCloud,
   removeCloud,
   restoreCloud,
@@ -89,9 +91,8 @@ const {
   ready,
   defaultEngine,
   gear,
-  remove,
   confirmRemove,
-  notes,
+  cloudSwitch,
 } = styles;
 
 type Action = Extract<DesktopRequest, { type: "EngineInventory" }>["action"];
@@ -279,9 +280,11 @@ export const chosenEngines = new WeakMap<object, string>();
 export function EngineTools({
   targets,
   add,
+  close,
 }: {
   targets: readonly AnalysisTarget[];
   add: (() => object | undefined) | undefined;
+  close: (tiles: readonly object[]) => void;
 }) {
   const {
     state,
@@ -305,14 +308,13 @@ export function EngineTools({
   function switchEngine(engine: string | undefined) {
     const running = runs(engine);
     if (running.length > 0) {
-      for (const target of running) target.close();
-      return;
+      return close(running.map(({ tile }) => tile));
     }
     const target =
       idle.find(({ control }) => control?.engine === engine) ?? idle[0];
     if (target) {
       // Without any engine the tile only offers the setup, so the button closes it again.
-      if (engine === undefined && entries) return target.close();
+      if (engine === undefined && entries) return close([target.tile]);
       target.reveal();
       target.control?.start(engine);
       return;
@@ -457,7 +459,7 @@ const variants = {
 
 const ratingList = {
   name: "CCRL 40/15",
-  computed: "18 December 2026",
+  computed: "24 December 2026",
   conditions:
     "40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.",
   source: "https://computerchess.org.uk/4040/rating_list_all.html",
@@ -468,16 +470,17 @@ type Rating = { elo: number; margin: number; games: number };
 // Elo depends on the list, the tested release and its conditions, so a rating
 // belongs to one project and release and never carries over to another.
 const ratings: Record<`${EngineOffer["engine"]} ${string}`, Rating> = {
-  "Stockfish 19": { elo: 3628, margin: 10, games: 1759 },
-  "Reckless 0.9.0": { elo: 3620, margin: 8, games: 3491 },
-  "PlentyChess 8.0.0": { elo: 3617, margin: 9, games: 2579 },
-  "Coda 0.9.5": { elo: 3612, margin: 14, games: 946 },
-  "Pawnocchio 2.0.1": { elo: 3611, margin: 8, games: 3024 },
-  "Hobbes 4.0": { elo: 3610, margin: 13, games: 1072 },
-  "Viridithas 20.0.0": { elo: 3610, margin: 8, games: 3060 },
-  "Crownd 1.0": { elo: 3608, margin: 17, games: 625 },
-  "Cinder 0.6.1": { elo: 3607, margin: 17, games: 1721 },
-  "Stormphrax 8.0.0": { elo: 3607, margin: 8, games: 3143 },
+  "Stockfish 19": { elo: 3628, margin: 10, games: 1805 },
+  "Reckless 0.9.0": { elo: 3620, margin: 8, games: 3529 },
+  "PlentyChess 8.0.0": { elo: 3616, margin: 9, games: 2616 },
+  "Coda 0.9.5": { elo: 3612, margin: 14, games: 994 },
+  "Pawnocchio 2.0.1": { elo: 3611, margin: 8, games: 3064 },
+  "Hobbes 4.0": { elo: 3610, margin: 13, games: 1159 },
+  "Viridithas 20.0.0": { elo: 3609, margin: 8, games: 3098 },
+  "Crownd 1.0": { elo: 3608, margin: 15, games: 803 },
+  "Cinder 0.6.1": { elo: 3607, margin: 11, games: 1760 },
+  "Stormphrax 8.0.0": { elo: 3607, margin: 8, games: 3181 },
+  "Berserk 14": { elo: 3600, margin: 9, games: 2266 },
 };
 
 function ratingOf({ engine, version }: EngineOffer): Rating | undefined {
@@ -499,6 +502,7 @@ const projects: Record<
   Crownd: { license: "GPL v3" },
   Cinder: { license: "GPL v3", logo: cinderLogo },
   Stormphrax: { license: "GPL v3" },
+  Berserk: { license: "GPL v3" },
 };
 
 function ProjectMark({ engine, name }: Pick<EngineOffer, "engine" | "name">) {
@@ -1042,10 +1046,12 @@ const freeServices: Record<CloudEngine, boolean> = {
 
 function CloudEngineRow({
   service,
+  on,
   preferred,
   busy,
 }: {
   service: CloudEngine;
+  on: boolean;
   preferred: boolean;
   busy: boolean;
 }) {
@@ -1068,7 +1074,7 @@ function CloudEngineRow({
         <button
           type="button"
           aria-describedby={label}
-          disabled={busy}
+          disabled={busy || !on}
           onClick={() => preferCloud(service)}
         >
           Make default
@@ -1084,14 +1090,16 @@ function CloudEngineRow({
       >
         <Info aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        className={remove}
-        aria-describedby={label}
-        onClick={() => removeCloud(service)}
-      >
-        Remove
-      </button>
+      <input
+        type="checkbox"
+        role="switch"
+        className={cloudSwitch}
+        aria-label={`Use ${name}`}
+        title={on ? "Turn off" : "Turn on"}
+        checked={on}
+        aria-checked={on}
+        onChange={() => (on ? removeCloud(service) : restoreCloud(service))}
+      />
       <dialog ref={information} className={about} aria-label={`About ${name}`}>
         <form method="dialog">
           <div className={projectName}>
@@ -1127,7 +1135,12 @@ export function EnginesPage({
   } = useEngineSettings(true);
   const [removing, setRemoving] = useState<string>();
   const cancelRemoval = useRef<HTMLButtonElement>(null);
-  const { preferred, removed, available } = useCloudEngines();
+  const [menu, setMenu] = useState<{
+    path: string;
+    point: MenuPoint;
+    trigger: HTMLButtonElement;
+  }>();
+  const { preferred, removed } = useCloudEngines();
   const testing =
     typeof pending === "object" && pending.type === "Test"
       ? pending.path
@@ -1163,15 +1176,16 @@ export function EnginesPage({
       {entries && entries.length > 0 && (
         <ul className={engines}>
           {entries.map(({ name, path, installed, test, is_default }, index) => {
-            const active = is_default && !preferred;
+            const chosen = is_default && !preferred;
             const confirming = removing === path;
             const project = state.offers?.find(
               (item) => item.installed?.path === path,
             );
+            const label = project?.name ?? name;
             return (
               <li
                 key={path}
-                data-default={active}
+                data-default={chosen}
                 onKeyDown={(event) => {
                   if (confirming && event.key === "Escape") {
                     event.preventDefault();
@@ -1205,6 +1219,9 @@ export function EnginesPage({
                   {reading === path && (
                     <div role="status">Reading settings…</div>
                   )}
+                  {testing === path && (
+                    <div role="status">Testing the UCI connection…</div>
+                  )}
                   {testing !== path && test?.type === "Ready" && (
                     <div className={ready} role="status">
                       <Check aria-hidden="true" />
@@ -1219,7 +1236,9 @@ export function EnginesPage({
                 </div>
                 {confirming ? (
                   <>
-                    <span role="status">Remove from list?</span>
+                    <span role="status">
+                      Remove from list? The program stays on disk.
+                    </span>
                     <button
                       type="button"
                       className={confirmRemove}
@@ -1235,7 +1254,7 @@ export function EnginesPage({
                   </>
                 ) : (
                   <>
-                    {active ? (
+                    {chosen ? (
                       <span className={defaultEngine}>Default</span>
                     ) : (
                       <button
@@ -1249,17 +1268,9 @@ export function EnginesPage({
                     )}
                     <button
                       type="button"
-                      disabled={busy}
-                      aria-describedby={`engine-${index}`}
-                      onClick={() => change({ type: "Test", path })}
-                    >
-                      {testing === path ? "Testing…" : "Test"}
-                    </button>
-                    <button
-                      type="button"
                       className={gear}
-                      aria-label={`Settings for ${project?.name ?? name}`}
-                      title={`Settings for ${project?.name ?? name}`}
+                      aria-label={`Settings for ${label}`}
+                      title={`Settings for ${label}`}
                       aria-haspopup="dialog"
                       aria-describedby={`engine-${index}`}
                       disabled={busy && reading !== path}
@@ -1273,30 +1284,55 @@ export function EnginesPage({
                     </button>
                   </>
                 )}
+                {/* One element for both, so that Cancel returns the focus to the menu button. */}
                 <button
                   type="button"
                   ref={confirming ? cancelRemoval : undefined}
-                  className={confirming ? undefined : remove}
+                  className={confirming ? undefined : gear}
                   disabled={busy && !confirming}
+                  aria-label={confirming ? undefined : `More for ${label}`}
+                  title={confirming ? undefined : `More for ${label}`}
+                  aria-haspopup={confirming ? undefined : "menu"}
                   aria-describedby={`engine-${index}`}
                   onClick={(event) => {
-                    event.currentTarget.focus();
-                    setRemoving(confirming ? undefined : path);
+                    const trigger = event.currentTarget;
+                    trigger.focus();
+                    if (confirming) {
+                      setRemoving(undefined);
+                      return;
+                    }
+                    const { left, bottom } = trigger.getBoundingClientRect();
+                    setMenu({ path, point: { x: left, y: bottom }, trigger });
                   }}
                 >
-                  {confirming ? "Cancel" : "Remove"}
+                  {confirming ? "Cancel" : <Ellipsis aria-hidden="true" />}
                 </button>
+                {menu?.path === path && active && (
+                  <Menu
+                    name={`More for ${label}`}
+                    placement={{ point: menu.point }}
+                    entries={[
+                      {
+                        name: "Test connection",
+                        disabled: busy,
+                        run: () => change({ type: "Test", path }),
+                      },
+                      {
+                        name: "Remove from list…",
+                        disabled: busy,
+                        run: () => setRemoving(path),
+                      },
+                    ]}
+                    onClose={(reason) => {
+                      if (reason === "dismiss") menu.trigger.focus();
+                      setMenu(undefined);
+                    }}
+                  />
+                )}
               </li>
             );
           })}
         </ul>
-      )}
-      {entries && entries.length > 0 && (
-        <div className={notes}>
-          <div>
-            Test checks the UCI connection. Remove leaves the program on disk.
-          </div>
-        </div>
       )}
       <section aria-label="Cloud engines">
         <div className={heading}>
@@ -1304,36 +1340,19 @@ export function EnginesPage({
             <Cloud aria-hidden="true" />
             Cloud engines
           </h2>
-          {removed.map((service) => (
-            <button
-              key={service}
-              type="button"
-              onClick={() => restoreCloud(service)}
-            >
-              <Plus aria-hidden="true" />
-              Add {cloudEngines[service].name}
-            </button>
-          ))}
         </div>
-        {available.length > 0 && (
-          <div className={services}>
-            {available.map((service) => (
-              <CloudEngineRow
-                key={service}
-                service={service}
-                preferred={preferred === service}
-                busy={
-                  typeof pending === "object" && pending.type === "SetDefault"
-                }
-              />
-            ))}
-          </div>
-        )}
-        <div className={notes}>
-          <div>
-            Remove takes a cloud engine out of the engine menu and stops its
-            lookups. Add it back here at any time.
-          </div>
+        <div className={services}>
+          {cloudServices.map((service) => (
+            <CloudEngineRow
+              key={service}
+              service={service}
+              on={!removed.includes(service)}
+              preferred={preferred === service}
+              busy={
+                typeof pending === "object" && pending.type === "SetDefault"
+              }
+            />
+          ))}
         </div>
       </section>
       <section aria-label="Remote engines">

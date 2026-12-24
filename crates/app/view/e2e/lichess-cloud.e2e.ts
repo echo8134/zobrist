@@ -405,19 +405,18 @@ describe("stored Lichess analysis", () => {
     }, true);
   });
 
-  it("forgets the extra line of a closed tile when Lichess is removed and added back", async () => {
+  it("forgets the extra line of a closed tile when Lichess is turned off and on again", async () => {
     await onBoard(async (app, requests) => {
       await toggle(app).click();
       (await requestFor(app, requests, opening)).writeHead(404).end();
       await toolbar(app, "Stop").click();
       await expect(local(app)).not.toExist();
       await app.$("nav").$("aria/Engines").click();
-      await cloudRow(app, "Lichess").$("button=Remove").click();
-      await expect(cloudRow(app, "Lichess")).not.toExist();
-      await app.$("main:not([hidden])").$("button=Add Lichess Engine").click();
-      await expect(cloudRow(app, "Lichess").$("strong")).toHaveText(
-        "Lichess Engine",
-      );
+      const lichess = cloudRow(app, "Lichess").$("aria/Use Lichess Engine");
+      await lichess.click();
+      await expect(lichess).not.toBeSelected();
+      await lichess.click();
+      await expect(lichess).toBeSelected();
       await app.$("header [role=tab][data-board-tab]").click();
       await play(app, "e2", "e4", "e4");
       await app.pause(2300);
@@ -629,7 +628,7 @@ describe("stored ChessDB analysis", () => {
     });
   });
 
-  it("keeps a removed ChessDB out of the menu after a restart until it is added back", async () => {
+  it("keeps ChessDB out of the menu while it is off, also after a restart", async () => {
     await onBoard(async (app, requests) => {
       await choose("Layout", "Save as default layout", app);
       await makeDefault(app, "ChessDB");
@@ -644,11 +643,13 @@ describe("stored ChessDB analysis", () => {
         "Lichess Engine",
       );
       await expect(cloudRow(app, "ChessDB").$("span=Default")).toBeDisplayed();
-      await cloudRow(app, "ChessDB").$("button=Remove").click();
-      await expect(cloudRow(app, "ChessDB")).not.toExist();
+      const chessdbSwitch = () =>
+        cloudRow(app, "ChessDB").$("aria/Use ChessDB");
+      await chessdbSwitch().click();
+      await expect(chessdbSwitch()).not.toBeSelected();
       await expect(
-        app.$("main:not([hidden])").$("button=Add ChessDB"),
-      ).toBeDisplayed();
+        cloudRow(app, "ChessDB").$("button=Make default"),
+      ).toBeDisabled();
       await expect(
         cloudRow(app, "Lichess").$("button=Make default"),
       ).toBeDisplayed();
@@ -673,11 +674,9 @@ describe("stored ChessDB analysis", () => {
       await cloud(app).$("aria/Stop engine").click();
 
       await app.$("nav").$("aria/Engines").click();
-      await app.$("main:not([hidden])").$("button=Add ChessDB").click();
-      await expect(cloudRow(app, "ChessDB").$("strong")).toHaveText("ChessDB");
-      await expect(
-        app.$("main:not([hidden])").$("button=Add ChessDB"),
-      ).not.toExist();
+      await expect(chessdbSwitch()).not.toBeSelected();
+      await chessdbSwitch().click();
+      await expect(chessdbSwitch()).toBeSelected();
       await expect(
         cloudRow(app, "Lichess").$("button=Make default"),
       ).toBeDisplayed();

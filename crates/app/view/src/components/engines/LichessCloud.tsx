@@ -27,7 +27,7 @@ export const cloudEngines = {
   CloudEngine,
   { name: string; service: string; lines: number; about: string[] }
 >;
-const order: readonly CloudEngine[] = ["Lichess", "ChessDB"];
+export const order: readonly CloudEngine[] = ["Lichess", "ChessDB"];
 
 export function isCloudEngine(engine: string): engine is CloudEngine {
   return order.some((service) => service === engine);

@@ -1,103 +1,12 @@
-.page {
-  padding: var(--page-content-gap) var(--page-content-inset);
-}
-.page > p {
-  max-width: var(--user-content-width);
-  color: var(--analysis-muted);
-}
-.page [role="alert"] {
-  color: var(--refusal-color);
-  overflow-wrap: anywhere;
-}
-.page button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--files-toolbar-gap) var(--collection-gap);
-}
-.choices label {
-  display: flex;
-  align-items: center;
-  gap: var(--analysis-label-gap);
-  min-width: 0;
-  color: var(--analysis-muted);
-}
-.choices select {
-  min-width: 0;
-  max-width: min(60cqw, 280px);
-  height: var(--button-height);
-  padding: var(--field-padding);
-  border: 1px solid var(--button-line-color);
-  border-radius: var(--button-corner-radius);
-  background: var(--button-background-color);
-  color: var(--text-color);
-  font: inherit;
-}
-
-.exercise {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: start;
-  gap: var(--collection-gap);
-  margin-top: var(--list-gap-above);
-}
-/* The board leaves room for the bars and the choices above it, and for the text beside it. */
-.board {
-  flex: none;
-  width: round(
-    down,
-    clamp(200px, min(100cqw - 340px, 100dvh - 170px), 720px),
-    8px
-  );
-}
-.panel {
-  flex: 1 1 240px;
-  min-width: 0;
-  max-width: 420px;
-}
-.panel h2 {
-  margin: 0;
-  font-size: var(--collection-heading-size);
-  font-weight: var(--top-bar-name-weight);
-}
-.panel p {
-  margin: var(--files-toolbar-gap) 0 0;
-  overflow-wrap: anywhere;
-}
-.panel strong {
-  font-weight: var(--top-bar-name-weight);
-}
-.panel .game {
+.game {
   color: var(--analysis-muted);
   font-size: var(--analysis-subtitle-size);
-}
-/* The verdict keeps its line, so the buttons stay in place. */
-.panel [role="status"] {
-  min-height: calc(2em * var(--text-line-height));
-  margin-top: var(--list-gap-above);
-  font-weight: var(--analysis-main-weight);
-}
-.panel [data-verdict="right"] {
-  color: var(--analysis-accent);
-}
-.panel [data-verdict="wrong"] {
-  color: var(--refusal-color);
 }
 .lines {
   margin: 0;
   padding: 0;
   list-style: none;
   line-height: var(--analysis-reading-line);
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--files-toolbar-gap);
-  margin-top: var(--list-gap-above);
 }
 .pager {
   display: flex;
@@ -106,9 +15,4 @@
   margin-top: var(--list-gap-above);
   color: var(--analysis-muted);
   font-variant-numeric: tabular-nums;
-}
-@container page (width < 576px) {
-  .board {
-    width: round(down, min(100%, 100dvh - 170px), 8px);
-  }
 }
