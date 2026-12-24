@@ -953,7 +953,7 @@ fn count_move<'a>(
 
 impl List {
     /// The next moves and their notation, or none where games end.
-    fn played(&self, target: &Chess) -> io::Result<Vec<Option<(Move, String)>>> {
+    pub(super) fn played(&self, target: &Chess) -> io::Result<Vec<Option<(Move, String)>>> {
         let played = |code: u16| {
             let played = codec::legal_move(code, target)?.map_or(Move::Null, Move::Legal);
             Ok((played, notation(played, target)))
