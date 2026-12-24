@@ -35,7 +35,8 @@ impl Fixture {
         let program = write_engine(&directory, option)?;
         let analyser = GameAnalyser::start(
             &program,
-            &BTreeMap::from([("Hash".to_owned(), "64".to_owned())]),
+            BTreeMap::from([("Hash".to_owned(), "64".to_owned())]),
+            None,
             Duration::from_millis(50),
         )?;
         Ok(Self {

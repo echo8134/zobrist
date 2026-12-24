@@ -768,8 +768,8 @@ fn analyse(
     // Refuses an existing target now and not after hours of analysis.
     let mut writer = DatabaseWriter::create(destination).map_err(cannot_create)?;
     let cannot_analyse = |error| Failure::Analyse(program.to_owned(), error);
-    let mut engine =
-        GameAnalyser::start(program, &BTreeMap::new(), thinking_time).map_err(cannot_analyse)?;
+    let mut engine = GameAnalyser::start(program, BTreeMap::new(), None, thinking_time)
+        .map_err(cannot_analyse)?;
     let never = AtomicBool::new(false);
     for number in numbers {
         let game = database

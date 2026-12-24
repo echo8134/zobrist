@@ -3,6 +3,7 @@ const speed = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 export function searchMeasurements(
   depth: number | null,
   nodesPerSecond: number | null,
+  threads: number | null,
 ) {
   const measurements = [];
   if (depth !== null) measurements.push(`depth ${depth}`);
@@ -13,5 +14,7 @@ export function searchMeasurements(
         : `${speed.format(nodesPerSecond / 1000)} kN/s`,
     );
   }
+  if (threads !== null)
+    measurements.push(threads === 1 ? "1 thread" : `${threads} threads`);
   return measurements.join(" · ");
 }
