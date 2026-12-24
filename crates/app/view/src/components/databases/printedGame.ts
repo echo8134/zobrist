@@ -126,6 +126,13 @@ function wordsOf(text: string): Word[] {
     });
 }
 
+/** Cuts a word that is too wide for its column at every letter, so that it can break anywhere. */
+export function lettersOf(word: Word): Word[] {
+  return Array.from(word.text, (text, index) =>
+    index ? { ...word, text, glued: true } : { ...word, text },
+  );
+}
+
 function moveText(move: NotationMove, numbered: boolean) {
   const number =
     move.side === "white"
@@ -287,6 +294,7 @@ export function paginate<Item extends Line>(
     const line = lines[index];
     const next = lines[index + 1];
     if (!line || !next) return false;
+    if (next.kind === "players" && next.block !== line.block) return false;
     if (line.kind === "players" || line.kind === "event") return true;
     return (
       line.block === next.block &&

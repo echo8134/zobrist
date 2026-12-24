@@ -1,6 +1,11 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect } from "@wdio/globals";
 import { shareCollections, table } from "./collection-games";
-import { answerNextPicker } from "./file-picker";
+import { visitPage } from "./desktop-session";
+import { answerNextPicker, importPgn } from "./file-picker";
+import { expectFilePickerReady } from "./library";
 
 describe("printing games", () => {
   const onCollection = shareCollections(false);
@@ -85,6 +90,51 @@ describe("printing games", () => {
       await expect(app.$("dialog:modal")).not.toExist();
       await openPrintWindow(app);
       expect(await printed(app)).toHaveLength(2);
+    });
+  });
+
+  it("breaks a word that is wider than its column", async () => {
+    const work = mkdtempSync(join(tmpdir(), "zobrist-print-"));
+    const pgn = join(work, "Wide.pgn");
+    const event = "W".repeat(40);
+    writeFileSync(pgn, `[White "Ada"]\n[Event "${event}"]\n\n1. e4 *\n`);
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, pgn, join(work, "Wide.zobrist"));
+      const row = app.$(`${table} tbody tr`);
+      await row.waitForDisplayed();
+      await app.execute(
+        `arguments[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }))`,
+        await row.getElement(),
+      );
+      await app.$('[role="menuitem"][aria-label="Print game…"]').click();
+      const window = app.$("dialog:modal");
+      await window.$("article").waitForDisplayed();
+      for (const [label, value] of [
+        ["Paper", "A5"],
+        ["Margins", "Wide"],
+      ])
+        await app.execute(
+          `const select = arguments[0];
+           select.value = arguments[1];
+           select.dispatchEvent(new Event("change", { bubbles: true }));`,
+          await window.$(`label*=${label}`).$("select").getElement(),
+          value,
+        );
+      // The next column of this page starts after 52 mm, which is 196 pixels.
+      await app.waitUntil(
+        async () =>
+          String(
+            await app.execute(
+              `return Array.from(document.querySelectorAll('dialog article [data-kind="event"]'), (line) => line.scrollWidth < 196).join()`,
+            ),
+          ) === "true,true,true",
+      );
+      expect(
+        await app.execute(
+          `return Array.from(document.querySelectorAll('dialog article [data-kind="event"]'), (line) => line.textContent).join("")`,
+        ),
+      ).toBe(event);
     });
   });
 });

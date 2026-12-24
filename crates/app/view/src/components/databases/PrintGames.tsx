@@ -26,6 +26,7 @@ import {
   fontSizes,
   gameBlocks,
   type Line,
+  lettersOf,
   margins,
   namesOf,
   type PrintSettings,
@@ -77,28 +78,51 @@ function loadSettings() {
 type Run = { text: string; strong: boolean };
 type Printed = Line & { left: number; runs: Run[]; fen?: string };
 
-/** Fills the hidden column. React would take seconds to compare the words of a hundred games. */
+function blockElement(entry: Block) {
+  const part = document.createElement("div");
+  part.className = block ?? "";
+  part.setAttribute("data-kind", entry.kind);
+  if (entry.kind === "diagram") {
+    part.classList.add(drawing ?? "");
+    return part;
+  }
+  for (const [index, word] of entry.words.entries()) {
+    if (index > 0)
+      part.append(word.glued ? document.createElement("wbr") : " ");
+    const span = document.createElement("span");
+    span.textContent = word.text;
+    if (word.strong) span.setAttribute("data-strong", "");
+    part.append(span);
+  }
+  return part;
+}
+
+/**
+ * Fills the hidden column and answers with the blocks as they stand there, where every word fits
+ * into the column. React would take seconds to compare the words of a hundred games.
+ */
 function writeBlocks(container: HTMLElement, blocks: readonly Block[]) {
-  container.replaceChildren(
-    ...blocks.map((entry) => {
-      const part = document.createElement("div");
-      part.className = block ?? "";
-      part.setAttribute("data-kind", entry.kind);
-      if (entry.kind === "diagram") {
-        part.classList.add(drawing ?? "");
-        return part;
-      }
-      for (const [index, word] of entry.words.entries()) {
-        if (index > 0)
-          part.append(word.glued ? document.createElement("wbr") : " ");
-        const span = document.createElement("span");
-        span.textContent = word.text;
-        if (word.strong) span.setAttribute("data-strong", "");
-        part.append(span);
-      }
-      return part;
-    }),
-  );
+  const parts = blocks.map(blockElement);
+  container.replaceChildren(...parts);
+  const fitting = blocks.map((entry, index) => {
+    const part = parts[index];
+    if (!part || entry.kind === "diagram") return entry;
+    const words = part.getElementsByTagName("span");
+    const tooWide = entry.words.map(
+      (_, at) => (words[at]?.offsetWidth ?? 0) > part.clientWidth,
+    );
+    if (!tooWide.includes(true)) return entry;
+    return {
+      ...entry,
+      words: entry.words.flatMap((word, at) =>
+        tooWide[at] ? lettersOf(word) : word,
+      ),
+    };
+  });
+  // Written after all widths are read, so that the browser lays the column out only once more.
+  for (const [index, entry] of fitting.entries())
+    if (entry !== blocks[index]) parts[index]?.replaceWith(blockElement(entry));
+  return fitting;
 }
 
 /**
@@ -265,8 +289,8 @@ export function PrintGames({
   useLayoutEffect(() => {
     const container = measured.current;
     if (!container) return;
-    writeBlocks(container, blocks);
-    setLines(readLines(container, blocks));
+    const fitting = writeBlocks(container, blocks);
+    setLines(readLines(container, fitting));
     container.replaceChildren();
   }, [blocks, ...measures]);
   const pages = useMemo(

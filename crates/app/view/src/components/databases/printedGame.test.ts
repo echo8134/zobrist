@@ -259,3 +259,17 @@ test("each game can start a page, and a heading higher than the page still print
   ]);
   expect(paginate([], { height: 20, columns: 1, newPage: true })).toEqual([]);
 });
+
+test("each game starts a page even when the game before it has only a heading", () => {
+  const games = column(["players", 1], ["event", 1], ["players", 2]);
+  expect(placed(games, { height: 90, columns: 1, newPage: true })).toEqual([
+    [
+      [0, 0, 0],
+      [1, 0, 10],
+    ],
+    [
+      [2, 0, 0],
+      [3, 0, 10],
+    ],
+  ]);
+});
