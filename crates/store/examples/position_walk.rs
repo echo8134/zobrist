@@ -1,6 +1,5 @@
 //! Run with `cargo run --release --locked -p zobrist-store --example position_walk --`.
-//! Use `--prepared` to measure the large read-only index in memory, or `--indexed` to write the
-//! index file beside the collection and measure searches with it.
+//! Use `--indexed` to write the index file beside the collection and measure searches with it.
 //! Options are `--games N` for the size of the generated collection, `--sessions N`,
 //! `--laps N` and `--file DATABASE` to read an existing collection instead.
 //!
@@ -397,20 +396,16 @@ impl Report {
     }
 
     /// Opens a fresh handle, prepares it and walks through the targets.
-    fn walk(&mut self, path: &Path, targets: &[Target], laps: usize, index: Index) -> Result<()> {
+    fn walk(&mut self, path: &Path, targets: &[Target], laps: usize, indexed: bool) -> Result<()> {
         let count = usize::try_from(self.games)?;
         let start = Instant::now();
-        let opened = match index {
-            Index::Prepared => Database::open_for_position_search(path),
-            Index::None => Database::open(path),
-            Index::File => Database::open(path).and_then(|mut database| {
-                if database.use_position_index(&position_index_path(path))? {
-                    Ok(database)
-                } else {
-                    Err(OpenError::Damaged)
-                }
-            }),
-        };
+        let opened = Database::open(path).and_then(|mut database| {
+            if !indexed || database.use_position_index(&position_index_path(path))? {
+                Ok(database)
+            } else {
+                Err(OpenError::Damaged)
+            }
+        });
         let elapsed = start.elapsed();
         let actual = match &opened {
             Ok(database) => Some(usize::try_from(database.game_count())?),
@@ -533,15 +528,8 @@ impl Drop for Directory {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Index {
-    None,
-    Prepared,
-    File,
-}
-
 struct Options {
-    index: Index,
+    indexed: bool,
     games: u64,
     sessions: usize,
     laps: usize,
@@ -551,7 +539,7 @@ struct Options {
 impl Options {
     fn parse() -> Result<Self> {
         let mut options = Self {
-            index: Index::None,
+            indexed: false,
             games: 100_000,
             sessions: 20,
             laps: 1,
@@ -559,12 +547,8 @@ impl Options {
         };
         let mut arguments = env::args_os().skip(1);
         while let Some(name) = arguments.next() {
-            if name == "--prepared" || name == "--indexed" {
-                options.index = if name == "--indexed" {
-                    Index::File
-                } else {
-                    Index::Prepared
-                };
+            if name == "--indexed" {
+                options.indexed = true;
                 continue;
             }
             let value = arguments.next().ok_or("Every option needs a value")?;
@@ -576,8 +560,7 @@ impl Options {
                 Some("--file") => options.file = Some(value.into()),
                 _ => {
                     return Err(
-                        "Options are --prepared, --indexed, --games, --sessions, --laps and --file"
-                            .into(),
+                        "Options are --indexed, --games, --sessions, --laps and --file".into(),
                     );
                 }
             }
@@ -619,7 +602,7 @@ fn main() -> Result<()> {
     let deep = deep.map_or_else(Chess::new, |step| step.position_before().clone());
     targets.push(Target::new(deep));
     replay(&mut database, &mut targets)?;
-    if matches!(options.index, Index::File) {
+    if options.indexed {
         let task = PendingWrite::default();
         database.write_position_index(&position_index_path(&path), &task)?;
         task.finish();
@@ -640,7 +623,7 @@ fn main() -> Result<()> {
     )?;
     for session in 1..=options.sessions {
         report.session = session;
-        report.walk(&path, &targets, options.laps, options.index)?;
+        report.walk(&path, &targets, options.laps, options.indexed)?;
     }
     report.summarize()
 }
