@@ -1206,51 +1206,47 @@ mod tests {
             (
                 "Coda",
                 "0.9.5",
-                98_475_488,
+                Some(98_475_488),
                 "https://github.com/adamtwiss/coda/releases/tag/v0.9.5",
             ),
             (
                 "Hobbes",
                 "4.0",
-                91_996_560,
+                Some(91_996_560),
                 "https://github.com/kelseyde/hobbes-chess-engine/releases/tag/4.0",
             ),
             (
                 "Viridithas",
                 "20.0.0",
-                57_800_608,
+                Some(57_800_608),
                 "https://github.com/cosmobobak/viridithas/releases/tag/v20.0.0",
             ),
             (
                 "Crownd",
                 "1.0",
-                59_754_440,
+                Some(59_754_440),
                 "https://github.com/thomashuijbregts/Crownd/releases/tag/v1.0",
             ),
             (
                 "Cinder",
                 "0.6.1",
-                92_700_344,
+                Some(92_700_344),
                 "https://github.com/brunocodutra/cinder/releases/tag/v0.6.1",
             ),
             (
                 "Stormphrax",
                 "8.0.0",
-                56_785_872,
+                Some(56_785_872),
                 "https://github.com/Ciekce/Stormphrax/releases/tag/v8.0.0",
             ),
+            (
+                "Berserk",
+                "14",
+                None,
+                "https://github.com/jhonnold/berserk/releases/tag/14",
+            ),
         ];
-        assert_eq!(listed.as_array().unwrap().len(), 6 + optimized.len());
-        assert_eq!(listed[11]["engine"], "Berserk");
-        assert_eq!(listed[11]["name"], "Berserk");
-        assert_eq!(listed[11]["version"], "14");
-        assert_eq!(
-            listed[11]["source"],
-            "https://github.com/jhonnold/berserk/releases/tag/14"
-        );
-        if cfg!(any(target_os = "linux", target_os = "macos")) {
-            assert_eq!(listed[11]["builds"], json!([]));
-        }
+        assert_eq!(listed.as_array().unwrap().len(), 5 + optimized.len());
         for (index, (engine, version, bytes, source)) in optimized.into_iter().enumerate() {
             let offer = &listed[5 + index];
             assert_eq!(offer["engine"], engine);
@@ -1258,10 +1254,9 @@ mod tests {
             assert_eq!(offer["version"], version);
             assert_eq!(offer["source"], source);
             if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-                let builds = if x86_64_v3() {
-                    json!([{"variant":"Cpu", "bytes":bytes}])
-                } else {
-                    json!([])
+                let builds = match bytes {
+                    Some(bytes) if x86_64_v3() => json!([{"variant":"Cpu", "bytes":bytes}]),
+                    _ => json!([]),
                 };
                 assert_eq!(offer["builds"], builds);
             }
