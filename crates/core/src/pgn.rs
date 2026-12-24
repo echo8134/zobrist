@@ -506,7 +506,10 @@ impl<F: FnMut(Entry)> Collector<F> {
             Phase::Tags(tags) => self.start_moves(tags),
         };
         let marker = self.result.take();
-        let game = builder.finish(marker.unwrap_or(Outcome::Unknown));
+        let result = marker
+            .or_else(|| result_tag(&builder.tags))
+            .unwrap_or(Outcome::Unknown);
+        let game = builder.finish(result);
         let problem = self.problem.take();
         self.comment.clear();
         let holds_nothing = marker.is_none()
@@ -659,6 +662,11 @@ fn is_damage(error: &io::Error) -> bool {
             error.to_string().as_str(),
             "unterminated tag" | "unterminated comment"
         )
+}
+
+fn result_tag(tags: &[Tag]) -> Option<Outcome> {
+    let tag = tags.iter().find(|tag| tag.name == "Result")?;
+    tag.value.parse().ok()
 }
 
 fn start_position(tags: &[Tag]) -> Option<Chess> {
