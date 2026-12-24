@@ -20,7 +20,9 @@ pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use selection::SelectionAction;
-pub use training::{Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep};
+pub use training::{
+    ColorChoice, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+};
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -135,6 +137,13 @@ pub enum DatabaseRequest {
     TrainRepertoire(TrainingQuery),
     /// Judge a move in a training, or tell the move without one, and keep the progress.
     AnswerTraining(TrainingMove),
+    /// Tell which games of a repertoire for both colors count for one side only.
+    RepertoireColors {
+        /// Collection containing the games.
+        path: PathBuf,
+        /// A choice to save first.
+        change: Option<ColorChoice>,
+    },
     /// Create an empty, copied or merged collection at a new path.
     ComposeDatabase {
         /// Zero, one or multiple registered inputs in the intended order.
@@ -237,6 +246,7 @@ impl DatabaseRequest {
             Self::ListExercises(query) => query.list(),
             Self::AnswerExercise(question) => question.answer(),
             Self::TrainRepertoire(query) => query.start(directory, training::now()?),
+            Self::RepertoireColors { path, change } => training::colors(directory, path, change),
             Self::AnswerTraining(played) => played.answer(directory, training::now()?),
             Self::ComposeDatabase {
                 sources,

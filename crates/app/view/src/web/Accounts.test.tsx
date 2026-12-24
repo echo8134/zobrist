@@ -1,0 +1,134 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test, vi } from "vitest";
+import { AccountList, StorageBar, size } from "./Accounts";
+import { type Account, client, type Register } from "./api";
+import { NoAccess } from "./Login";
+
+const GB = 1_073_741_824;
+const ada: Account = {
+  id: "ada",
+  name: "Ada",
+  state: "active",
+  storageBytes: GB,
+  usedBytes: 4096,
+  administrator: true,
+};
+const bob: Account = {
+  id: "workos:1",
+  name: "Bob",
+  email: "bob@example.test",
+  state: "waiting",
+  usedBytes: 0,
+  administrator: false,
+};
+const cleo: Account = {
+  id: "cleo",
+  name: "Cleo",
+  state: "blocked",
+  storageBytes: 0.5 * GB,
+  usedBytes: 0,
+  administrator: false,
+};
+const register: Register = {
+  totalBytes: 10 * GB,
+  assignedBytes: 1.5 * GB,
+  accountBytes: 2 * GB,
+  accounts: [ada, cleo, bob],
+};
+
+test("sizes use the largest unit that keeps the number readable", () => {
+  expect(size(0)).toBe("0 KB");
+  expect(size(4096)).toBe("4 KB");
+  expect(size(1_048_576)).toBe("1 MB");
+  expect(size(1_610_612_736)).toBe("1.5 GB");
+  expect(size(2048 * GB)).toBe("2,048 GB");
+});
+
+test("a waiting account stands first and offers the usual limit", () => {
+  const page = renderToStaticMarkup(
+    <AccountList register={register} busy={false} decide={vi.fn()} />,
+  );
+  expect(page).toContain("1.5 GB of 10 GB given to accounts");
+  const [first, second, third] = page.split("<li>").slice(1);
+  expect(first).toContain("bob@example.test");
+  expect(first).toContain(">Waiting<");
+  expect(first).toContain('value="2"');
+  expect(first).toContain(">Approve</button>");
+  expect(first).toContain(">Block</button>");
+  expect(second).toContain(">Administrator<");
+  expect(second).toContain("4 KB of 1 GB used");
+  expect(second).toContain(">Save limit</button>");
+  expect(second).not.toContain(">Block</button>");
+  expect(third).toContain(">Blocked<");
+  expect(third).toContain(">Unblock</button>");
+});
+
+test("an account without a limit still shows its storage", () => {
+  const page = renderToStaticMarkup(
+    <StorageBar account={{ ...cleo, storageBytes: 0 }} />,
+  );
+  expect(page).toContain('max="1"');
+  expect(page).toContain("0 KB of 0 KB used");
+});
+
+test("a decision goes to the account with its colon escaped", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(register));
+  try {
+    const api = client("code", vi.fn());
+    const decision = { state: "active", storageBytes: GB } as const;
+    expect(await api.decide("workos:1", decision)).toEqual(register);
+    const [url, options] = request.mock.calls[0] ?? [];
+    expect(url).toBe("/api/admin/accounts/workos%3A1");
+    expect(options?.method).toBe("PUT");
+    expect(options?.body).toBe('{"state":"active","storageBytes":1073741824}');
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test("a refused request asks to check the account, but the check itself does not", async () => {
+  const refusal = () =>
+    Response.json({ error: "This account is blocked." }, { status: 403 });
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => refusal());
+  try {
+    const api = client("code", vi.fn());
+    const check = vi.fn();
+    const stop = api.watchAccess(check);
+    await expect(api.me()).rejects.toMatchObject({ status: 403 });
+    expect(check).not.toHaveBeenCalled();
+    await expect(api.analyses()).rejects.toMatchObject({
+      message: "This account is blocked.",
+    });
+    expect(check).toHaveBeenCalledTimes(1);
+    stop();
+    await expect(api.analyses()).rejects.toMatchObject({ status: 403 });
+    expect(check).toHaveBeenCalledTimes(1);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test("an account without access sees why and can check again or sign out", () => {
+  const card = (user: Account, nonce: string | null) =>
+    renderToStaticMarkup(
+      <NoAccess
+        user={{ ...user, collections: [] }}
+        nonce={nonce}
+        dirty={false}
+        check={vi.fn()}
+        signOut={vi.fn()}
+      />,
+    );
+  const waiting = card(bob, "secret");
+  expect(waiting).toContain("Your account is waiting for approval.");
+  expect(waiting).toContain("Signed in as bob@example.test");
+  expect(waiting).toContain(">Check again</button>");
+  expect(waiting).toContain('name="nonce" value="secret"');
+  const blocked = card(cleo, null);
+  expect(blocked).toContain("Your account is blocked.");
+  expect(blocked).not.toContain('name="nonce"');
+});

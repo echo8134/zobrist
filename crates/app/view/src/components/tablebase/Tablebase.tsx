@@ -30,13 +30,17 @@ export function Tablebase({ game }: { game: Game }) {
   return (
     <section aria-label="Lichess endgame tablebase" className={panel}>
       <div className={controls}>
-        {!fromFiles && (
+        {(asking || !fromFiles) && (
           <button
             type="button"
             title={asking ? undefined : disclosure}
             onClick={() => askLichess(!asking)}
           >
-            {asking ? "Stop" : "Ask Lichess"}
+            {!asking
+              ? "Ask Lichess"
+              : fromFiles
+                ? "Stop asking Lichess"
+                : "Stop"}
           </button>
         )}
         {answer?.type === "Evaluated" ? (

@@ -9,4 +9,8 @@ threads: number | null,
 /**
  * Megabytes of its hash table, if it has such a setting.
  */
-hash: number | null, line_count: number, maximum_lines: number, lines: Array<AnalysisLine>, } | { "type": "Failed", message: string, };
+hash: number | null, line_count: number, maximum_lines: number, lines: Array<AnalysisLine>, 
+/**
+ * How the game ended, if the position has no legal move. The engine then has no line.
+ */
+ending: string | null, } | { "type": "Failed", message: string, };

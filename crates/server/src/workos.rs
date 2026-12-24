@@ -19,6 +19,7 @@ use url::Url;
 
 use crate::accounts::{Collection, User};
 use crate::origin::{Origin, single};
+use crate::storage::Storage;
 
 const COOKIE: &str = "zobrist_session";
 pub(super) const NONCE: &str = "x-zobrist-session";
@@ -27,6 +28,7 @@ pub(super) struct WorkOs {
     client_id: String,
     collections: Vec<Collection>,
     origin: Origin,
+    storage: Storage,
     browsers: Mutex<Browsers>,
 }
 
@@ -50,11 +52,17 @@ struct Session {
 }
 
 impl WorkOs {
-    pub(super) fn new(client_id: String, collections: Vec<Collection>, origin: Origin) -> Self {
+    pub(super) fn new(
+        client_id: String,
+        collections: Vec<Collection>,
+        origin: Origin,
+        storage: Storage,
+    ) -> Self {
         Self {
             client_id,
             collections,
             origin,
+            storage,
             browsers: Mutex::default(),
         }
     }
@@ -261,10 +269,10 @@ async fn callback(
         "code":code,
         "code_verifier":attempt.verifier,
     });
-    let bytes = spawn_blocking(move || exchange(&request))
+    let service = workos.clone();
+    let session = spawn_blocking(move || service.session_from_exchange(&exchange(&request)?))
         .await
         .map_err(|_| Failure::Failed)??;
-    let session = workos.session_from_exchange(&bytes)?;
     let lifetime = session.expires.saturating_sub(now());
     let id = random()?;
     let mut browsers = workos.browsers()?;
@@ -318,6 +326,7 @@ struct AuthenticationResponse {
 #[derive(Deserialize)]
 struct Profile {
     id: String,
+    email: String,
     first_name: Option<String>,
     last_name: Option<String>,
 }
@@ -357,19 +366,22 @@ impl WorkOs {
         {
             return Err(Failure::Denied);
         }
-        let key = Sha256::digest(format!("{}\0{}", self.client_id, profile.id));
         let name = format!(
             "{} {}",
             profile.first_name.unwrap_or_default(),
             profile.last_name.unwrap_or_default()
         );
         let name = name.trim();
+        let user = User {
+            id: account_id(&self.client_id, &profile.id),
+            name: if name.is_empty() { "Google" } else { name }.to_owned(),
+            collections: self.collections.clone(),
+        };
+        self.storage
+            .sign_in(&user.id, &user.name, &profile.email)
+            .map_err(|_| Failure::Failed)?;
         Ok(Session {
-            user: User {
-                id: format!("workos:{}", hex::encode(key)),
-                name: if name.is_empty() { "Google" } else { name }.to_owned(),
-                collections: self.collections.clone(),
-            },
+            user,
             nonce: random()?,
             sid: claims.sid,
             expires: claims.exp,
@@ -377,7 +389,13 @@ impl WorkOs {
     }
 }
 
-fn provider_id(value: &str, prefix: &str) -> bool {
+/// Depends on nothing that a person can change, such as an email address or a way to sign in.
+pub(super) fn account_id(client_id: &str, user: &str) -> String {
+    let key = Sha256::digest(format!("{client_id}\0{user}"));
+    format!("workos:{}", hex::encode(key))
+}
+
+pub(super) fn provider_id(value: &str, prefix: &str) -> bool {
     value
         .strip_prefix(prefix)
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))

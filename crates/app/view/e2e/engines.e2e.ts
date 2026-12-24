@@ -513,7 +513,6 @@ done
                 nativeKey("enter");
               }
               await expect(choice("analysis")).toBeEnabled();
-              await expect(choice("Add engine tile")).toBeEnabled();
               await expect(session.$$('[role="menu"]')).toBeElementsArrayOfSize(
                 1,
               );
@@ -530,14 +529,9 @@ done
             if (input === "pointer") {
               // The tooltip of the arrow could cover the entry and take the press.
               nativePointer("move", "0", "0");
-              await nativeClick(session, choice("Add engine tile"));
+              await nativeClick(session, choice("analysis"));
             } else {
-              for (const name of [
-                "Lichess Engine",
-                "ChessDB",
-                "analysis",
-                "Add engine tile",
-              ]) {
+              for (const name of ["Lichess Engine", "ChessDB", "analysis"]) {
                 nativeKey("down");
                 await expect(choice(name)).toBeFocused();
               }

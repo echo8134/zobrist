@@ -2,9 +2,24 @@ import type { GameEdit } from "../component";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveAction } from "../generated/MoveAction";
 
-export type User = {
+export type AccountDecision = {
+  state: "active" | "blocked";
+  storageBytes: number;
+};
+export type Account = {
   id: string;
   name: string;
+  email?: string;
+  usedBytes: number;
+  administrator: boolean;
+} & ({ state: "waiting" } | AccountDecision);
+export type Register = {
+  totalBytes: number;
+  assignedBytes: number;
+  accountBytes: number;
+  accounts: Account[];
+};
+export type User = Account & {
   collections: { id: string; name: string; description?: string }[];
 };
 
@@ -96,6 +111,7 @@ export function client(
   let webErrors = false;
   let tabs: BroadcastChannel | undefined;
   let signedOut = false;
+  let refused: (() => void) | undefined;
 
   function watchSignOut() {
     if (typeof auth !== "string" && !tabs) {
@@ -131,6 +147,7 @@ export function client(
       expired(ended);
       throw new ApiError(401, ended);
     }
+    if (response.status === 403 && path !== "me") refused?.();
     const data = await response.json();
     if (!response.ok)
       throw new ApiError(response.status, data.error, data.reference);
@@ -167,6 +184,13 @@ export function client(
         clearTimeout(expiry);
       };
     },
+    /** Reports an account that may have lost its access since the last check. */
+    watchAccess(check: () => void) {
+      refused = check;
+      return () => {
+        refused = undefined;
+      };
+    },
     watchErrors(browser: EventTarget) {
       if (!webErrors) return () => {};
       function report(kind: "script" | "promise") {
@@ -196,6 +220,13 @@ export function client(
     game: (id: string, number: number, signal?: AbortSignal) =>
       request<Game>(`collections/${id}/games/${number}`, {
         signal: signal ?? null,
+      }),
+    accounts: (signal?: AbortSignal) =>
+      request<Register>("admin/accounts", { signal: signal ?? null }),
+    decide: (id: string, decision: AccountDecision) =>
+      request<Register>(`admin/accounts/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(decision),
       }),
     analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>
