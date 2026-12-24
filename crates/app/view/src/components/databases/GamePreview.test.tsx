@@ -10,7 +10,7 @@ test("the collection preview keeps the list beside an adjustable board", () => {
     title: "Ada – Ben",
   };
   const inline = renderToStaticMarkup(
-    <GamePreview game={game} onOpen={vi.fn()} onClose={vi.fn()}>
+    <GamePreview game={game} onClose={vi.fn()}>
       <table aria-label="Collection games" />
     </GamePreview>,
   );
@@ -21,7 +21,7 @@ test("the collection preview keeps the list beside an adjustable board", () => {
   expect(inline).toContain("Ada – Ben");
   expect(inline).toContain('aria-label="Close preview"');
   const closed = renderToStaticMarkup(
-    <GamePreview game={undefined} onOpen={vi.fn()} onClose={vi.fn()}>
+    <GamePreview game={undefined} onClose={vi.fn()}>
       <table aria-label="Collection games" />
     </GamePreview>,
   );

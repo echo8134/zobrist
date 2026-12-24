@@ -494,7 +494,6 @@ function Results({
     number: number,
     ply: number,
     background: boolean,
-    expectedFen = game.picture.fen,
   ) {
     if (opening || answer.type !== "Matches") return;
     setOpening(true);
@@ -504,7 +503,7 @@ function Results({
         path,
         number,
         ply,
-        expectedFen,
+        expectedFen: game.picture.fen,
       });
       onOpened({ ...opened, source: face, background });
     } catch (error) {

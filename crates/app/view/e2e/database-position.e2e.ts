@@ -269,9 +269,9 @@ describe("the board's position in a collection", () => {
 
       const pane = () => tile("Database", app);
       const preview = () => pane().$('aside[aria-label="Game preview"]');
-      const step = () => preview().$('button[aria-current="step"]');
+      const step = () => preview().$('button[aria-current="true"]');
       const shown = (label: string) =>
-        preview().$('nav[aria-label="Main line"]').$(`button=${label}`);
+        preview().$('nav[aria-label="Game notation"]').$(`button=${label}`);
       const insert = () => preview().$("button=Insert");
       const notation = () => tile("Notation", app);
       const tool = (name: string) =>
@@ -290,16 +290,16 @@ describe("the board's position in a collection", () => {
         await pane().$("aria/Games after d4").click();
         await expect(pane()).toHaveText(/d4 · 1 game/);
         await pane().$('button[aria-label="Preview Betty – Ben"]').click();
-        await expectText(() => step(), "2... g6");
+        await expectText(() => step(), "g6");
       }
 
       await previewTransposition();
       await expect(insert()).toBeDisabled();
-      await shown("2. Nf3").click();
-      await expectText(() => step(), "2. Nf3");
+      await shown("Nf3").click();
+      await expectText(() => step(), "Nf3");
       await expect(insert()).toBeDisabled();
-      await shown("4. Bg2").click();
-      await expectText(() => step(), "4. Bg2");
+      await shown("Bg2").click();
+      await expectText(() => step(), "Bg2");
       await expect(insert()).toBeEnabled();
 
       // Deliver the click only after the board has walked away from the searched position.
@@ -340,8 +340,8 @@ describe("the board's position in a collection", () => {
       await expectText(() => current(), "g6");
 
       await previewTransposition();
-      await shown("4. Bg2").click();
-      await expectText(() => step(), "4. Bg2");
+      await shown("Bg2").click();
+      await expectText(() => step(), "Bg2");
       await insert().click();
       await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
       expect(await moves(sideLine)).toEqual(["d4", "d5", "Bg2"]);
@@ -355,14 +355,18 @@ describe("the board's position in a collection", () => {
       expect(readFileSync(browse)).toEqual(original);
 
       await expect(boards()).toBeElementsArrayOfSize(1);
-      await preview().$("button=Open here").click();
+      await nativeClick(
+        app,
+        pane().$('button[aria-label="Select Betty – Ben"]'),
+        "double",
+      );
       await expect(boards()).toBeElementsArrayOfSize(2);
       await expectText(
         () =>
           app.$('header [role="tab"][data-board-tab][aria-selected="true"]'),
         "Betty - Ben",
       );
-      await expectText(() => current(), "Bg2");
+      await expectText(() => current(), "g6");
       await app
         .$('header [role="tab"][data-board-tab][aria-selected="false"]')
         .click();
