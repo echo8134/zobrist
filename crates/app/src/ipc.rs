@@ -27,9 +27,9 @@ mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{
-    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, GameReview,
-    GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest, GuessStep, GuessVerdict,
-    LiveAnalysis, LiveQuery, ReviewAction, VariationAnswer,
+    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, EngineGameAction,
+    EngineGameAnswer, GameReview, GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest,
+    GuessStep, GuessVerdict, LiveAnalysis, LiveQuery, NewEngineGame, ReviewAction, VariationAnswer,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -866,6 +866,21 @@ pub enum Response {
         /// The verdict, the hint or the next question.
         answer: GuessAnswer,
     },
+    /// How strong an engine can play.
+    EngineStrengths {
+        /// Its ratings, weakest first. Empty if it only plays at its full strength.
+        ratings: Vec<i32>,
+    },
+    /// The board of a new game against an engine.
+    PlayEngine {
+        /// Absent when the game with the first position is no longer open.
+        opened: Option<OpenedGame>,
+    },
+    /// The game against an engine after an action.
+    EngineGame {
+        /// What became of it.
+        answer: EngineGameAnswer,
+    },
     /// The grades of the moves at the current position of an open game.
     LiveAnalysis {
         /// What the engine has found so far.
@@ -1562,6 +1577,15 @@ struct RecordedClock {
 enum Side {
     White,
     Black,
+}
+
+impl From<Side> for Color {
+    fn from(side: Side) -> Self {
+        match side {
+            Side::White => Self::White,
+            Side::Black => Self::Black,
+        }
+    }
 }
 
 impl From<Color> for Side {
