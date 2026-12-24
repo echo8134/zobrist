@@ -494,19 +494,22 @@ impl Database {
             if number.is_multiple_of(POSITION_STRIDE) {
                 locations.push(decoder.location());
             }
-            decoder.skip_position()?;
+            decoder.skip_stored_game()?;
         }
-        decoder.check_main_lines_end()?;
+        decoder.check_end()?;
         // Publish only after every main line has been validated.
         let mut signatures = Signatures::new(self)?;
         signatures.fill(self, &locations)?;
-        self.finish_move_validation(locations, decoder.saw_annotations());
+        self.indexes.main_lines.get_or_init(|| locations);
         Ok(index.ready.get_or_init(|| signatures))
     }
 
+    /// Visits the matching games from this zero-based number on, which is either zero or the
+    /// first game that the index file lacks.
     pub(super) fn visit_positions(
         &self,
         target: &Chess,
+        first: u64,
         tag_rows: Option<&Range<usize>>,
         years: Option<&RangeInclusive<u16>>,
         mut visit: impl FnMut(u64, &PositionRecord, &Occurrence, &[u8]),
@@ -514,19 +517,39 @@ impl Database {
         let mut line = Vec::new();
         let mut matches = 0;
         let keep_tags = |row| tag_rows.is_none_or(|page| page.contains(&row));
-        let signatures = self.signatures()?;
-        let mut decoder = self.decoder()?;
-        let mut next = 0;
-        let probe_moves = !signatures.matrix.is_empty() && *target != Chess::new();
-        for number in signatures.candidates(target, self.game_count()) {
+        let count = self.game_count();
+        let named = self.index.as_ref().and_then(|index| {
+            let named = if first < index.games {
+                index.games_with(target).ok()?
+            } else {
+                Vec::new()
+            };
+            Some(named.into_iter().chain(index.games..count))
+        });
+        let mut probe_moves = false;
+        let candidates: Box<dyn Iterator<Item = u64>> = if let Some(named) = named {
+            Box::new(named)
+        } else {
+            let signatures = self.signatures()?;
+            probe_moves = !signatures.matrix.is_empty() && *target != Chess::new();
+            signatures.candidates(target, count)
+        };
+        let mut near: Option<(u64, Decoder<'_>)> = None;
+        for number in candidates {
             if probe_moves && !crate::codec::possible_match(self, number, target, &mut line)? {
                 continue;
             }
-            if number - next >= POSITION_STRIDE {
-                next = number - number % POSITION_STRIDE;
-                decoder = self.decoder_at(next)?;
+            near = near.filter(|(next, _)| number - next < POSITION_STRIDE);
+            if near.is_none() {
+                near = self.decoder_before(number)?;
             }
-            for _ in next..number {
+            if near.is_none() {
+                // The index file is damaged here. Find the games without it.
+                self.signatures()?;
+                near = self.decoder_before(number)?;
+            }
+            let (next, decoder) = near.as_mut().ok_or(OpenError::Damaged)?;
+            for _ in *next..number {
                 decoder.skip_position()?;
             }
             let record = decoder
@@ -536,7 +559,7 @@ impl Database {
                 visit(number + 1, &record, found, &line);
                 matches += 1;
             }
-            next = number + 1;
+            *next = number + 1;
         }
         Ok(())
     }

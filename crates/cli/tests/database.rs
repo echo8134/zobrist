@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 use std::{fs, io};
 
+use zobrist_store::Database;
+
 struct Directory(PathBuf);
 
 impl Directory {
@@ -40,6 +42,47 @@ fn export(database: &Path) -> io::Result<Output> {
         .args(["database", "export"])
         .arg(database)
         .output()
+}
+
+#[test]
+fn index_writes_the_position_index_beside_the_database() {
+    let directory = Directory::new("index").unwrap();
+    let database = directory.0.join("clean.zobrist");
+    create(Path::new("tests/fixtures/clean.pgn"), &database).unwrap();
+    let index = |database: &Path| {
+        let mut command = command();
+        command.args(["database", "index"]).arg(database);
+        command.output().unwrap()
+    };
+    let positions = directory.0.join("clean.zobrist.positions");
+    for _ in 0..2 {
+        let output = index(&database);
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(output.stdout, b"games indexed: 2\n");
+        assert_eq!(output.stderr, b"");
+        assert!(
+            Database::open(&database)
+                .unwrap()
+                .use_position_index(&positions)
+                .unwrap()
+        );
+    }
+    let mut files: Vec<_> = fs::read_dir(&directory.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["clean.zobrist", "clean.zobrist.positions"]);
+
+    fs::remove_file(&positions).unwrap();
+    fs::create_dir(&positions).unwrap();
+    fs::write(positions.join("kept"), "").unwrap();
+    let refused = index(&database);
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(refused.stdout, b"");
+    let message = format!("zobrist: cannot create {}: ", positions.display());
+    assert!(refused.stderr.starts_with(message.as_bytes()));
+    assert!(positions.join("kept").exists());
 }
 
 #[test]
