@@ -665,6 +665,81 @@ pre {
   margin: 0;
   border: 0;
 }
+.account {
+  flex-wrap: wrap;
+}
+.storage {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--analysis-subtitle-size);
+  white-space: nowrap;
+}
+.account .storage {
+  flex-basis: 100%;
+}
+.storage progress {
+  width: 6rem;
+  accent-color: var(--accent);
+}
+.accounts {
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  list-style: none;
+}
+.accounts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem 15rem 25rem;
+  align-items: center;
+  gap: var(--gap);
+  padding: var(--gap) var(--inset);
+  border-bottom: 1px solid var(--list-line-color);
+}
+.accounts .person {
+  display: grid;
+}
+.accounts .contact,
+.accounts .state,
+.accounts label {
+  color: var(--muted);
+  font-size: var(--analysis-subtitle-size);
+}
+.accounts .state[data-state="waiting"] {
+  color: var(--accent);
+}
+.accounts .state[data-state="blocked"] {
+  color: var(--refusal-color);
+}
+.accounts :is(form, label) {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+.accounts .limit {
+  width: 5.5rem;
+}
+.accounts .decision {
+  min-width: 6rem;
+  justify-content: center;
+}
+@media (max-width: 1000px) {
+  .accounts li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .accounts li > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .accounts li > span:empty {
+    display: none;
+  }
+  .accounts form {
+    flex-wrap: wrap;
+  }
+}
 .themes legend {
   padding: 0;
   color: var(--muted);

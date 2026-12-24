@@ -7,7 +7,7 @@ import {
 } from "react";
 import { CloseTile } from "../component";
 import type { GameRow } from "../generated/GameRow";
-import { Menu, type MenuAction, type MenuPoint } from "./Menu";
+import { Menu, type MenuAction, type MenuGroup, type MenuPoint } from "./Menu";
 
 export type GameSelection = {
   anchor: number;
@@ -124,6 +124,8 @@ type Props = {
   rows: GameRow[];
   renderEvent?: (row: GameRow) => ReactNode;
   columns?: readonly GameColumn[];
+  /** A last column that the games themselves do not hold. */
+  lastColumn?: ((number: number) => string) | undefined;
   inactive?: boolean;
   selectBeforeOpen?: boolean;
   open: (number: number, background?: boolean) => void;
@@ -133,6 +135,8 @@ type Props = {
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
         act: (number: number, action: GameAction) => void;
+        /** More entries for the menu of a game. */
+        group?: ((number: number) => MenuGroup) | undefined;
         showPreview?: () => void;
       }
     | undefined;
@@ -152,6 +156,7 @@ export function GameLine({
         select: (event: Modifiers) => void;
         copy?: () => void;
         act?: (action: GameAction) => void;
+        group?: MenuGroup | undefined;
         preview?: () => void;
       }
     | undefined;
@@ -224,6 +229,7 @@ export function GameLine({
               run: () => open(true),
             },
             ...(row ? gameEntries(row) : []),
+            ...(row?.group ? [row.group] : []),
             ...(closeTile
               ? [
                   { separator: "tile" },
@@ -247,6 +253,7 @@ export function GameRows({
   open,
   renderEvent,
   columns = basicColumns,
+  lastColumn,
   inactive,
   browse,
   selectBeforeOpen,
@@ -287,6 +294,7 @@ export function GameRows({
                     ),
                   copy: () => browse.copy(row.number),
                   act: (action) => browse.act(row.number, action),
+                  group: browse.group?.(row.number),
                   preview: () => {
                     browse.select(selectGames(rows, selection, row.number, {}));
                     browse.showPreview?.();
@@ -347,6 +355,7 @@ export function GameRows({
                 : (row[column] ?? "–")}
             </td>
           ))}
+          {lastColumn && <td>{lastColumn(row.number)}</td>}
         </GameLine>
       ))}
     </tbody>

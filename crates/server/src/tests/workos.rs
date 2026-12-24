@@ -91,7 +91,7 @@ fn cookie(response: &Response, secure: bool) -> String {
     value.split_once(';').unwrap().0.to_owned()
 }
 
-struct Attempt {
+pub(super) struct Attempt {
     cookie: String,
     state: String,
     challenge: String,
@@ -118,7 +118,7 @@ impl Attempt {
         }
     }
 
-    fn callback(&self, account: &str) -> Request<Body> {
+    pub(super) fn callback(&self, account: &str) -> Request<Body> {
         get(
             &format!(
                 "/auth/callback?state={}&code={}.{account}",
@@ -129,13 +129,13 @@ impl Attempt {
     }
 }
 
-struct Browser {
+pub(super) struct Browser {
     cookie: String,
     nonce: String,
 }
 
 impl Browser {
-    fn get(&self, path: &str) -> Request<Body> {
+    pub(super) fn get(&self, path: &str) -> Request<Body> {
         let mut request = get(path, &self.cookie);
         request
             .headers_mut()
@@ -143,7 +143,7 @@ impl Browser {
         request
     }
 
-    fn save(&self, title: &str) -> Request<Body> {
+    pub(super) fn save(&self, title: &str) -> Request<Body> {
         let data = json!({"title":title,"pgn":"1. c4 *"});
         Request::post("/api/analyses")
             .header(header::HOST, HOST)
@@ -165,7 +165,9 @@ impl Browser {
 }
 
 impl Preview {
-    fn google(settings: Value) -> Self {
+    /// Both test accounts administer, so that they need no approval.
+    pub(super) fn google(mut settings: Value) -> Self {
+        settings["administrators"] = json!(["user_One", "user_Two"]);
         let mut preview = Self::new();
         let path = preview.directory.path().join("config.json");
         let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -195,7 +197,7 @@ impl Preview {
         serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap()
     }
 
-    async fn start(&self) -> Attempt {
+    pub(super) async fn start(&self) -> Attempt {
         let response = self
             .auth(
                 form("/auth/google", "", ORIGIN, String::new()),
@@ -205,7 +207,7 @@ impl Preview {
         Attempt::from_redirect(&response, "http://127.0.0.1:8134/auth/callback", false)
     }
 
-    async fn login(&self, account: &str) -> Browser {
+    pub(super) async fn login(&self, account: &str) -> Browser {
         let attempt = self.start().await;
         let response = self
             .auth(attempt.callback(account), StatusCode::SEE_OTHER)
@@ -229,7 +231,7 @@ impl Preview {
         Browser { cookie, nonce }
     }
 
-    async fn reject(&self, request: Request<Body>, location: &str) {
+    pub(super) async fn reject(&self, request: Request<Body>, location: &str) {
         let response = self.auth(request, StatusCode::SEE_OTHER).await;
         assert_eq!(response.headers()[header::LOCATION], location);
         assert!(!response.headers().contains_key(header::SET_COOKIE));
@@ -281,7 +283,8 @@ async fn sign_in_never_uses_a_matching_name_or_email_to_select_a_profile() {
     assert_eq!(
         profile,
         json!({"id":"workos:f3e11feade7a88e6c0532ad312001651c6c341d383c09a752761815fd8f79ba2",
-        "name":"Alice", "collections":[{"id":"archive","name":"Archive"}]})
+        "name":"Alice", "email":"same@example.test", "state":"active",
+        "storageBytes":1_073_741_824, "usedBytes":0, "administrator":true, "collections":[{"id":"archive","name":"Archive"}]})
     );
     preview
         .api(

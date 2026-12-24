@@ -32,6 +32,7 @@ import type { EngineEntry } from "../../generated/EngineEntry";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import {
+  chosenEngines,
   EngineSetup,
   engineLabel,
   holdDefaultForStart,
@@ -41,6 +42,7 @@ import {
 import {
   cloudDisclosure,
   cloudEngines,
+  isCloudEngine,
   lichessLineTiles,
   useCloudEngines,
   useCloudLookup,
@@ -63,6 +65,7 @@ export function followAnalysis(
   show: (snapshot: Snapshot) => void,
   name = "Engine analysis",
   tile = 1,
+  engine?: string,
 ) {
   const generation = ++lastGeneration;
   const target = tile === 1 ? {} : { tile };
@@ -101,6 +104,7 @@ export function followAnalysis(
         line_count: Math.min(askedLines, maximumLines),
         maximum_lines: maximumLines,
         lines: [],
+        ending: null,
       },
     });
   }
@@ -116,6 +120,7 @@ export function followAnalysis(
         type: "Analysis",
         game,
         ...target,
+        ...(type === "Start" && engine !== undefined && { engine }),
         action: type,
         line_count: askedCount,
         generation,
@@ -231,7 +236,7 @@ export function EngineAnalysis({
   const {
     state: inventory,
     entries,
-    localDefault: selected,
+    localDefault,
     busy,
     startBlocked,
     reading,
@@ -242,15 +247,21 @@ export function EngineAnalysis({
   const [program, setProgram] =
     useState<Pick<EngineEntry, "name" | "path" | "test">>();
   const { preferred, available } = useCloudEngines();
+  // Without a choice, or when the chosen engine is gone, the tile follows the default.
+  const [chosen, setChosen] = useState(() => chosenEngines.get(identity));
+  const chosenCloud = available.find((engine) => engine === chosen);
+  const chosenLocal = entries?.find(({ path }) => path === chosen);
+  const cloudChoice = chosenCloud ?? (chosenLocal ? undefined : preferred);
+  const selected = chosenLocal ?? localDefault;
   const opening = use(StartFaceTasks);
   const [run, setRun] = useState<Run | undefined>(
-    opening ? (preferred ?? "Starting local") : undefined,
+    opening ? (cloudChoice ?? "Starting local") : undefined,
   );
   const [storedLines, setStoredLines] = useState(2);
   const cloudRun =
     run === "Starting local" || run === "Local" ? undefined : run;
-  // An idle tile previews the preferred engine. A running tile keeps the one it started.
-  const service = run ? cloudRun : preferred;
+  // An idle tile previews the engine it would start. A running tile keeps the one it started.
+  const service = run ? cloudRun : cloudChoice;
   const lichessListed = available.includes("Lichess");
   const [showLine, setShowLine] = useState(() =>
     lichessLineTiles(board).has(number),
@@ -272,9 +283,17 @@ export function EngineAnalysis({
     requestedLines = count;
     setAskedLines(count);
   }
-  const start = useCallback(() => {
-    setRun(preferred ?? "Starting local");
-  }, [preferred]);
+  const start = useCallback(
+    (engine?: string) => {
+      if (engine !== undefined) {
+        chosenEngines.set(identity, engine);
+        setChosen(engine);
+      }
+      if (engine === undefined) setRun(cloudChoice ?? "Starting local");
+      else setRun(isCloudEngine(engine) ? engine : "Starting local");
+    },
+    [identity, cloudChoice],
+  );
   useLayoutEffect(() => {
     if (search.current) {
       search.current.follow(origin, askedLines);
@@ -308,8 +327,18 @@ export function EngineAnalysis({
       },
       name,
       number,
+      chosenLocal?.path,
     );
-  }, [game, origin, askedLines, selected, startBlocked, number, run]);
+  }, [
+    game,
+    origin,
+    askedLines,
+    selected,
+    chosenLocal,
+    startBlocked,
+    number,
+    run,
+  ]);
   useLayoutEffect(
     () => () => {
       search.current?.stop();
@@ -337,24 +366,19 @@ export function EngineAnalysis({
   useLayoutEffect(() => {
     publish?.(identity, {
       running: run !== undefined,
-      current: preferred
-        ? run === preferred
-        : run === "Starting local" ||
-          (running && !service && program?.path === selected?.path),
-      start: preferred || selected || startBlocked ? start : undefined,
+      engine: service ?? (running ? program?.path : selected?.path),
+      start,
     });
     return () => publish?.(identity, undefined);
   }, [
     identity,
-    preferred,
     publish,
     run,
     running,
     service,
     start,
     program?.path,
-    selected,
-    startBlocked,
+    selected?.path,
   ]);
   // A tablebase answer has no search depth to report.
   const storedDepth =
@@ -364,6 +388,7 @@ export function EngineAnalysis({
     service && storedDepth
       ? `Stored · ${storedDepth}`
       : searching &&
+        !searching.ending &&
         searchMeasurements(searching.depth, searching.nodes_per_second);
   const lineLimit = service ? cloudEngines[service].lines : maximumLines;
   const shownLines = service
@@ -601,7 +626,9 @@ export function EngineAnalysis({
               : "Start the engine to analyse this position."}
           </p>
         )}
-        {searching && localLines.length === 0 && <p>Analysing…</p>}
+        {searching && localLines.length === 0 && (
+          <p>{searching.ending ?? "Analysing…"}</p>
+        )}
         {cloudRun && !cloud && <p role="status">Looking up saved analysis…</p>}
         {cloudRun && cloud?.type === "Missing" && (
           <p role="status">No stored evaluation for this position.</p>

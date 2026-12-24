@@ -12,7 +12,7 @@ use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_engine::{Engine, LineCount, MoveGrade, Position as EnginePosition, grade_moves};
 
-use crate::ipc::engines::default_program;
+use crate::ipc::engines::program_to_start;
 use crate::ipc::{MoveSquares, Response, SharedGames};
 
 /// The colors settle within this time, and the engine then rests until the next position.
@@ -208,7 +208,7 @@ impl Run {
             Some(run) if run.revision >= shown.revision => return Ok(run),
             older => older,
         };
-        let program = default_program(directory)?;
+        let program = program_to_start(directory, None)?;
         if let Some(mut run) = previous
             && run.program == program
         {

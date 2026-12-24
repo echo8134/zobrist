@@ -98,6 +98,18 @@ pub fn numbered_moves(moves: &[String], root: &Chess) -> Option<String> {
     Some(texts.join(" "))
 }
 
+/// How the game ended, if this position has no legal move. An engine has no line for it.
+#[must_use]
+pub fn ending(position: &Chess) -> Option<&'static str> {
+    if position.is_checkmate() {
+        Some("Checkmate")
+    } else if position.is_stalemate() {
+        Some("Stalemate")
+    } else {
+        None
+    }
+}
+
 /// A scored principal variation. The app replays the moves on its board.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {

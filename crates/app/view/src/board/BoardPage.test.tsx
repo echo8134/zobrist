@@ -84,7 +84,7 @@ function render(current = tab, layer: Tiles["layer"] = () => null) {
         comparing: false,
         restore: undefined,
         showEvaluation: undefined,
-        analysis: { targets: [], add: undefined },
+        analysis: { targets: [], add: undefined, close: vi.fn() },
         databases: {
           comparisonTarget: undefined,
           showComparison: undefined,

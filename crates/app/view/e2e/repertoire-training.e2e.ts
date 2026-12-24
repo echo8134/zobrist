@@ -3,9 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@wdio/globals";
 import { playExercise } from "./board";
+import { table } from "./collection-games";
 import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
-import { allCollections, expectFilePickerReady } from "./library";
+import { allCollections, documentTab, expectFilePickerReady } from "./library";
 import { removeFolder } from "./remove-folder";
 
 const lines = `[White "Open Game"]
@@ -16,100 +17,188 @@ const lines = `[White "Open Game"]
 
 1. d4 d5 *
 `;
+const start = "The start of your repertoire.";
+
+const main = (app: WebdriverIO.Browser) => app.$("main:not([hidden])");
+const panel = (app: WebdriverIO.Browser) =>
+  main(app).$('section[aria-label="Training"]');
+const says = (app: WebdriverIO.Browser, text: string) =>
+  expect(panel(app).$('[role="status"]')).toHaveText(text);
+const known = (app: WebdriverIO.Browser, start: string) =>
+  expect(main(app).$('[role="status"]')).toHaveText(
+    expect.stringContaining(`${start} for now. The next one comes back on`),
+  );
+
+async function asks(
+  app: WebdriverIO.Browser,
+  side: string,
+  line: string,
+  left: string,
+) {
+  await expect(panel(app).$(`p=${line}`)).toBeDisplayed();
+  await expect(panel(app).$("h2")).toHaveText(`${side} to move`);
+  await expect(panel(app).$(`p=${left} positions left`)).toBeDisplayed();
+}
+
+async function train(app: WebdriverIO.Browser, role: string) {
+  await allCollections(app);
+  await app.$("aria/Manage Lines.zobrist").click();
+  await app.$('[role="menu"]').$("aria/Use as").click();
+  await app.$('[role="menu"][aria-label="Use as"]').$(`aria/${role}`).click();
+  await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
+  await app.$("nav").$("aria/Opening repertoire").click();
+  await main(app).$("aria/Train Lines.zobrist").click();
+}
+
+async function trainedAs(app: WebdriverIO.Browser, ...sides: string[]) {
+  for (const [index, side] of sides.entries())
+    await expect(
+      app.$(`${table} tbody tr:nth-child(${index + 1}) td:last-child`),
+    ).toHaveText(side);
+}
 
 describe("the training of an opening repertoire", () => {
-  it("asks for the moves of each color and brings missed ones back", async () => {
-    const work = mkdtempSync(join(tmpdir(), "zobrist-training-"));
-    const source = join(work, "Lines.pgn");
-    const database = join(work, "Lines.zobrist");
+  let work: string;
+  let source: string;
+  let database: string;
+
+  beforeEach(() => {
+    work = mkdtempSync(join(tmpdir(), "zobrist-training-"));
+    source = join(work, "Lines.pgn");
+    database = join(work, "Lines.zobrist");
     writeFileSync(source, lines);
-    const main = (app: WebdriverIO.Browser) => app.$("main:not([hidden])");
-    const panel = (app: WebdriverIO.Browser) =>
-      main(app).$('section[aria-label="Training"]');
-    const asks = async (
-      app: WebdriverIO.Browser,
-      side: string,
-      line: string,
-      left: string,
-    ) => {
-      await expect(panel(app).$(`p=${line}`)).toBeDisplayed();
-      await expect(panel(app).$("h2")).toHaveText(`${side} to move`);
-      await expect(panel(app).$(`p=${left} positions left`)).toBeDisplayed();
-    };
-    const says = (app: WebdriverIO.Browser, text: string) =>
-      expect(panel(app).$('[role="status"]')).toHaveText(text);
-    const known = (app: WebdriverIO.Browser, start: string) =>
-      expect(main(app).$('[role="status"]')).toHaveText(
-        expect.stringContaining(`${start} for now. The next one comes back on`),
-      );
-    const train = async (app: WebdriverIO.Browser, role: string) => {
-      await allCollections(app);
-      await app.$("aria/Manage Lines.zobrist").click();
-      await app.$('[role="menu"]').$("aria/Use as").click();
-      await app
-        .$('[role="menu"][aria-label="Use as"]')
-        .$(`aria/${role}`)
-        .click();
-      await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
-      await app.$("nav").$("aria/Opening repertoire").click();
-      await main(app).$("aria/Train Lines.zobrist").click();
-    };
-    const start = "The start of your repertoire.";
-    try {
-      await visitPage(work, "Files", async (app) => {
-        await expectFilePickerReady(app);
-        await importPgn(app, source, database);
-        const bytes = readFileSync(database);
-        await train(app, "White repertoire");
-        await expect(main(app).$("select")).not.toExist();
+  });
+  afterEach(() => removeFolder(work));
 
-        await asks(app, "White", start, "2 of 2");
-        await playExercise(app, "white", "d2", "d3");
-        await says(app, "1. d3 is not in your repertoire. Try another move.");
-        await playExercise(app, "white", "e2", "e4");
-        await says(app, "1. e4 is right. It also has 1. d4.");
-        await panel(app).$("button=Continue").click();
+  it("asks for the moves of each color and brings missed ones back", async () => {
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, database);
+      const bytes = readFileSync(database);
+      await train(app, "White repertoire");
+      await expect(main(app).$("select")).not.toExist();
 
-        await asks(app, "White", "1. e4 e5", "2 of 2");
-        await panel(app).$("button=Show move").click();
-        await says(app, "Your repertoire plays 2. Nf3.");
-        await panel(app).$("button=Continue").click();
+      await asks(app, "White", start, "2 of 2");
+      await playExercise(app, "white", "d2", "d3");
+      await says(app, "1. d3 is not in your repertoire. Try another move.");
+      await playExercise(app, "white", "e2", "e4");
+      await says(app, "1. e4 is right. It also has 1. d4.");
+      await panel(app).$("button=Continue").click();
 
-        // Both were missed, so both come back, and now each right move brings the next question.
-        await asks(app, "White", start, "2 of 2");
-        await playExercise(app, "white", "e2", "e4");
-        await asks(app, "White", "1. e4 e5", "1 of 2");
-        await playExercise(app, "white", "g1", "f3");
-        await known(app, "You know all 2 positions");
+      await asks(app, "White", "1. e4 e5", "2 of 2");
+      await panel(app).$("button=Show move").click();
+      await says(app, "Your repertoire plays 2. Nf3.");
+      await panel(app).$("button=Continue").click();
 
-        await main(app).$("aria/Back to the repertoires").click();
-        await expect(main(app).$("aria/Train Lines.zobrist")).toBeDisplayed();
-        expect(readFileSync(database).equals(bytes)).toBe(true);
-      });
-      // The progress outlasts the app, and the other color has its own.
-      await visitPage(work, "Files", async (app) => {
-        await train(app, "Repertoire for both colors");
-        await asks(app, "Black", "1. e4", "2 of 4");
-        const play = (value: string) =>
-          app.execute(
-            `const select = document.querySelector("main:not([hidden]) select");
-            select.value = arguments[0];
-            select.dispatchEvent(new Event("change", { bubbles: true }));`,
-            value,
-          );
-        await play("white");
-        await known(app, "You know all 2 positions");
-        await play("black");
-        await asks(app, "Black", "1. e4", "2 of 2");
-        await playExercise(app, "black", "e7", "e5");
-        await asks(app, "Black", "1. d4", "1 of 2");
-        await playExercise(app, "black", "d7", "d5");
-        await known(app, "You know all 2 positions");
-        await play("");
-        await known(app, "You know all 4 positions");
-      });
-    } finally {
-      removeFolder(work);
-    }
+      // Both were missed, so both come back, and now each right move brings the next question.
+      await asks(app, "White", start, "2 of 2");
+      await playExercise(app, "white", "e2", "e4");
+      await asks(app, "White", "1. e4 e5", "1 of 2");
+      await playExercise(app, "white", "g1", "f3");
+      await known(app, "You know all 2 positions");
+
+      await main(app).$("aria/Back to the repertoires").click();
+      await expect(main(app).$("aria/Train Lines.zobrist")).toBeDisplayed();
+      expect(readFileSync(database).equals(bytes)).toBe(true);
+    });
+    // The progress outlasts the app, and the other color has its own.
+    await visitPage(work, "Files", async (app) => {
+      await train(app, "Repertoire for both colors");
+      await asks(app, "Black", "1. e4", "2 of 4");
+      const play = (value: string) =>
+        app.execute(
+          `const select = document.querySelector("main:not([hidden]) select");
+          select.value = arguments[0];
+          select.dispatchEvent(new Event("change", { bubbles: true }));`,
+          value,
+        );
+      await play("white");
+      await known(app, "You know all 2 positions");
+      await play("black");
+      await asks(app, "Black", "1. e4", "2 of 2");
+      await playExercise(app, "black", "e7", "e5");
+      await asks(app, "Black", "1. d4", "1 of 2");
+      await playExercise(app, "black", "d7", "d5");
+      await known(app, "You know all 2 positions");
+      await play("");
+      await known(app, "You know all 4 positions");
+    });
+  }).timeout(60_000);
+
+  it("trains a game only from the color that the player chose for it", async () => {
+    const game = (app: WebdriverIO.Browser, number: number) =>
+      main(app).$(`aria/Preview game ${number}`);
+    const heading = (app: WebdriverIO.Browser) => app.$(table).$("th=Train as");
+
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, database);
+      const bytes = readFileSync(database);
+      await train(app, "Repertoire for both colors");
+      await asks(app, "White", start, "4 of 4");
+
+      await documentTab(app, database).click();
+      await expect(heading(app)).toBeDisplayed();
+      await trainedAs(app, "Both", "Both");
+      const choose = async (number: number, color: string) => {
+        await game(app, number).click();
+        await main(app).$("button=Actions").click();
+        await app.$('[role="menu"]').$(`button=${color}`).click();
+      };
+      await choose(1, "White");
+      await trainedAs(app, "White", "Both");
+      await choose(1, "Both colors");
+      await trainedAs(app, "Both", "Both");
+      await choose(1, "White");
+      await choose(2, "Black");
+      await trainedAs(app, "White", "Black");
+      expect(readFileSync(database).equals(bytes)).toBe(true);
+    });
+    await visitPage(work, "Files", async (app) => {
+      await train(app, "Repertoire for both colors");
+      await asks(app, "White", start, "3 of 3");
+      await playExercise(app, "white", "d2", "d4");
+      await says(app, "1. d4 is not in your repertoire. Try another move.");
+      await main(app).$("aria/Back to the repertoires").click();
+      await main(app).$("aria/Lines.zobrist").click();
+      await trainedAs(app, "White", "Black");
+
+      await train(app, "White repertoire");
+      await asks(app, "White", "1. e4 e5", "2 of 2");
+      await documentTab(app, database).click();
+      await expect(game(app, 1)).toBeDisplayed();
+      await expect(heading(app)).not.toExist();
+    });
+  }).timeout(60_000);
+
+  it("shows a chosen color in every open list of the same games", async () => {
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, join(work, "Other.zobrist"));
+      await importPgn(app, source, database);
+      await train(app, "Repertoire for both colors");
+
+      await documentTab(app, database).click();
+      await app.$("header").$("aria/Open in split view").click();
+      const picker = app.$('main[aria-label="Choose a view"]');
+      await picker.$("button=New board").click();
+      const left = app.$('main[aria-label="Left pane"]');
+      const right = app.$('main[aria-label="Right pane"]');
+      await right.$('button[aria-label="Compare"]').click();
+      await right.$('button[aria-label="Show games from Lines"]').click();
+      await right.$("button=All").click();
+      // The column stays hidden in a narrow pane, so read it without asking what is displayed.
+      const second = (pane: ReturnType<typeof app.$>) =>
+        pane.$(
+          'table[aria-label="Collection games"] tbody tr:nth-child(2) td:last-child',
+        );
+      await expect(second(right)).toHaveElementProperty("textContent", "Both");
+
+      await left.$("aria/Preview game 2").click();
+      await left.$("button=Actions").click();
+      await app.$('[role="menu"]').$("button=Black").click();
+      await expect(second(left)).toHaveElementProperty("textContent", "Black");
+      await expect(second(right)).toHaveElementProperty("textContent", "Black");
+    });
   }).timeout(60_000);
 });

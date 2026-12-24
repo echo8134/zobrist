@@ -26,6 +26,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { AnalysisTarget } from "../../component";
 import collection from "../../controls/CollectionPage.module.css";
 import { Menu, type MenuEntries, type MenuPoint } from "../../controls/Menu";
 import { ToolbarButton } from "../../controls/ToolbarButton";
@@ -273,14 +274,17 @@ export function engineLabel(
   return name;
 }
 
+/** The engine that the player chose for a tile: a cloud engine or the path of a local one. */
+export const chosenEngines = new WeakMap<object, string>();
+
 export function EngineTools({
-  running,
-  toggle,
+  targets,
   add,
+  close,
 }: {
-  running: boolean;
-  toggle: (() => void) | undefined;
-  add?: (() => void) | undefined;
+  targets: readonly AnalysisTarget[];
+  add: (() => object | undefined) | undefined;
+  close: (tiles: readonly object[]) => void;
 }) {
   const {
     state,
@@ -293,37 +297,69 @@ export function EngineTools({
     inspect,
     dialog,
   } = useEngineSettings();
-  const label = running ? "Stop engine analysis" : "Start engine analysis";
   const { preferred, available } = useCloudEngines();
+  const defaultKey = preferred ?? selected?.path;
+  const runs = (engine: string | undefined) =>
+    targets.filter(
+      ({ control }) => control?.running && control.engine === engine,
+    );
+  const idle = targets.filter(({ control }) => control && !control.running);
+  // Closes every tile that runs the engine, or starts it in an idle tile before opening another.
+  function switchEngine(engine: string | undefined) {
+    const running = runs(engine);
+    if (running.length > 0) {
+      return close(running.map(({ tile }) => tile));
+    }
+    const target =
+      idle.find(({ control }) => control?.engine === engine) ?? idle[0];
+    if (target) {
+      // Without any engine the tile only offers the setup, so the button closes it again.
+      if (engine === undefined && entries) return close([target.tile]);
+      target.reveal();
+      target.control?.start(engine);
+      return;
+    }
+    const tile = add?.();
+    if (tile && engine !== undefined) chosenEngines.set(tile, engine);
+  }
+  const running = runs(defaultKey).length > 0;
+  const possible = running || idle.length > 0 || add !== undefined;
+  const label = running ? "Stop engine analysis" : "Start engine analysis";
   const loading =
     pending === "Start" ||
     (typeof pending === "object" && pending.type === "List");
   const labels = (entries ?? []).map((entry) => ({
     path: entry.path,
     name: engineLabel(entry, state.offers),
-    is_default: entry.is_default,
   }));
+  const choice = (engine: string) => {
+    const checked = runs(engine).length > 0;
+    return {
+      checked,
+      ...(engine === defaultKey && { shortcut: "Default" }),
+      disabled: !checked && idle.length === 0 && !add,
+      run: () => switchEngine(engine),
+    };
+  };
   const options: MenuEntries = [
     ...available.map((engine) => ({
       name: cloudEngines[engine].name,
       trailingIcon: Cloud,
-      checked: preferred === engine,
-      disabled: typeof pending === "object" && pending.type === "SetDefault",
-      run: () => preferCloud(engine),
+      ...choice(engine),
     })),
     ...(available.length > 0 ? [{ separator: "local" }] : []),
-    ...labels.map(({ name, path, is_default }) => ({
-      name:
-        available.some((engine) => cloudEngines[engine].name === name) ||
-        labels.some((entry) => entry.name === name && entry.path !== path)
-          ? `${name} · ${path}`
-          : name,
-      checked: !preferred && is_default,
-      disabled: busy,
-      run: () => {
-        void chooseLocal(path, is_default);
-      },
-    })),
+    ...labels.map(({ name, path }) => {
+      const entry = choice(path);
+      return {
+        ...entry,
+        name:
+          available.some((engine) => cloudEngines[engine].name === name) ||
+          labels.some((entry) => entry.name === name && entry.path !== path)
+            ? `${name} · ${path}`
+            : name,
+        disabled: entry.disabled || (!entry.checked && startBlocked),
+      };
+    }),
     ...(!selected
       ? [
           {
@@ -332,26 +368,14 @@ export function EngineTools({
             run: () => {},
           },
         ]
-      : []),
-    ...(selected || preferred
-      ? [
+      : [
           { separator: "options" },
           {
-            name: "Add engine tile",
-            disabled: !add || (!preferred && startBlocked),
-            run: () => add?.(),
+            name: "Engine settings…",
+            disabled: busy,
+            run: () => inspect(selected.path),
           },
-          ...(selected
-            ? [
-                {
-                  name: "Engine settings…",
-                  disabled: busy,
-                  run: () => inspect(selected.path),
-                },
-              ]
-            : []),
-        ]
-      : []),
+        ]),
     { separator: "engines" },
     { name: "Add engine…", disabled: busy, run: () => change("Register") },
     { name: "Install engine…", disabled: busy, run: () => change("Install") },
@@ -367,13 +391,14 @@ export function EngineTools({
       }
       active={running}
       run={
-        !preferred &&
-        !running &&
-        pending !== undefined &&
-        !loading &&
-        startBlocked
+        !possible ||
+        (!preferred &&
+          !running &&
+          pending !== undefined &&
+          !loading &&
+          startBlocked)
           ? undefined
-          : toggle
+          : () => switchEngine(defaultKey)
       }
       optionsLabel="Engine options"
       entries={options}
