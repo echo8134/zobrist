@@ -201,7 +201,9 @@ function AccountRow({
             min="0"
             step="any"
             required
-            defaultValue={limit / GIGABYTE}
+            // Nine digits bring the entry back: storing whole bytes moved it by
+            // less than half of the ninth.
+            defaultValue={Number((limit / GIGABYTE).toFixed(9))}
             disabled={busy}
           />
         </label>

@@ -63,6 +63,25 @@ test("a waiting account stands first and offers the usual limit", () => {
   expect(third).toContain(">Unblock</button>");
 });
 
+test("a saved limit shows the number that was entered", () => {
+  const page = renderToStaticMarkup(
+    <AccountList
+      register={{
+        ...register,
+        accounts: [
+          { ...ada, storageBytes: 107_374_182 },
+          { ...cleo, storageBytes: 10_737 },
+        ],
+      }}
+      busy={false}
+      decide={vi.fn()}
+    />,
+  );
+  const [first, second] = page.split("<li>").slice(1);
+  expect(first).toContain('value="0.1"');
+  expect(second).toContain('value="0.00001"');
+});
+
 test("an account without a limit still shows its storage", () => {
   const page = renderToStaticMarkup(
     <StorageBar account={{ ...cleo, storageBytes: 0 }} />,
