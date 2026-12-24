@@ -1359,11 +1359,7 @@ fn streams_concatenated_zstandard_frames_across_a_game_and_refuses_a_truncated_l
 }
 
 #[test]
-<<<<<<< Updated upstream
 fn refuses_a_compressed_pgn_that_is_far_larger_than_its_file_and_discards_the_stage() {
-=======
-fn refuses_a_compressed_pgn_that_unpacks_far_beyond_its_file_and_discards_the_stage() {
->>>>>>> Stashed changes
     let directory = Directory::new("unpacked-size").unwrap();
     let destination = directory.0.join("Weekly.zobrist");
     let padded = |length: usize| {
@@ -1376,7 +1372,6 @@ fn refuses_a_compressed_pgn_that_unpacks_far_beyond_its_file_and_discards_the_st
     let zip =
         |games: &str| zip_games(CompressionMethod::Deflated, &[("Weekly.pgn", games)]).unwrap();
     let zstandard = |games: &str| compress_to_vec(games.as_bytes(), CompressionLevel::Fastest);
-<<<<<<< Updated upstream
     // The same PGN is in proportion to a larger file. The decoder skips the frame at its end.
     let mut large_file = zstandard(&larger);
     large_file.extend(0x184D_2A50_u32.to_le_bytes());
@@ -1401,21 +1396,6 @@ fn refuses_a_compressed_pgn_that_unpacks_far_beyond_its_file_and_discards_the_st
                 Err(ImportError::Read(error)) if error.to_string().contains("Unpack it yourself")));
         }
         assert_eq!(directory.0.read_dir().unwrap().count(), 1);
-=======
-    for (name, accepted, refused) in [
-        ("Weekly.zip", zip(&largest), zip(&larger)),
-        ("Weekly.pgn.zst", zstandard(&largest), zstandard(&larger)),
-    ] {
-        let source = directory.0.join(name);
-        fs::write(&source, refused).unwrap();
-        assert!(matches!(import_pgn(&source, &destination, |_| Ok(())),
-            Err(ImportError::Read(error)) if error.to_string().contains("Unpack it yourself")));
-        assert_eq!(directory.0.read_dir().unwrap().count(), 1);
-        fs::write(&source, accepted).unwrap();
-        let report = import_pgn(&source, &destination, |_| Ok(())).unwrap();
-        assert_eq!((report.games, report.problems), (1, 0));
-        fs::remove_file(&destination).unwrap();
->>>>>>> Stashed changes
         fs::remove_file(&source).unwrap();
     }
 }
