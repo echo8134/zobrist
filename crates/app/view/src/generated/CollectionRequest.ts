@@ -48,7 +48,11 @@ backup?: boolean,
 /**
  * The PGN to convert. It names the suggested database and never its folder.
  */
-source?: string, } | { "type": "PrintPages", 
+source?: string, 
+/**
+ * The name to suggest without its ending, unless a source gives one.
+ */
+name?: string, } | { "type": "PrintPages", 
 /**
  * The paper that the pages were laid out for.
  */

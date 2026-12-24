@@ -1,0 +1,406 @@
+//! One folder per account. It holds the record of the account and everything the account stores.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+
+const RECORD: &str = "account.json";
+const MAX_WAITING: usize = 100;
+// A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
+const BLOCK: u64 = 4096;
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Limits {
+    /// The most that all accounts together may be given.
+    total_bytes: u64,
+    /// What an account gets when no administrator chose a limit for it.
+    account_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            total_bytes: 10 * 1024 * 1024 * 1024,
+            account_bytes: 1024 * 1024 * 1024,
+        }
+    }
+}
+
+/// Whether a new account needs the approval of an administrator.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SignUp {
+    #[default]
+    Approval,
+    Open,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+pub(super) enum Standing {
+    Waiting,
+    Active { storage_bytes: u64 },
+    Blocked { storage_bytes: u64 },
+}
+
+impl Standing {
+    fn storage_bytes(self) -> u64 {
+        match self {
+            Self::Waiting => 0,
+            Self::Active { storage_bytes } | Self::Blocked { storage_bytes } => storage_bytes,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Record {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(flatten)]
+    standing: Standing,
+}
+
+struct Account {
+    record: Record,
+    used_bytes: u64,
+}
+
+/// What an account may know about itself, and an administrator about every account.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Overview {
+    #[serde(flatten)]
+    record: Record,
+    used_bytes: u64,
+    administrator: bool,
+}
+
+impl Overview {
+    pub(super) fn standing(&self) -> Standing {
+        self.record.standing
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Register {
+    total_bytes: u64,
+    assigned_bytes: u64,
+    account_bytes: u64,
+    accounts: Vec<Overview>,
+}
+
+pub(super) enum Refusal {
+    Unknown,
+    /// Only the configuration decides about administrators.
+    Administrator,
+    /// An account that was decided on cannot wait again.
+    Decided,
+    /// The limits of all accounts would exceed the total.
+    Total,
+    Failed,
+}
+
+#[derive(Clone)]
+pub(super) struct Storage(Arc<Shared>);
+
+struct Shared {
+    root: PathBuf,
+    limits: Limits,
+    sign_up: SignUp,
+    administrators: HashSet<String>,
+    accounts: Mutex<BTreeMap<String, Account>>,
+}
+
+impl Storage {
+    pub(super) fn open(
+        root: PathBuf,
+        limits: Limits,
+        sign_up: SignUp,
+        administrators: HashSet<String>,
+    ) -> Result<Self, String> {
+        if limits.account_bytes > limits.total_bytes {
+            return Err("One account cannot store more than all accounts together.".into());
+        }
+        let storage = Self(Arc::new(Shared {
+            root,
+            limits,
+            sign_up,
+            administrators,
+            accounts: Mutex::default(),
+        }));
+        storage
+            .read_records()
+            .map_err(|error| format!("Cannot read the accounts: {error}"))?;
+        Ok(storage)
+    }
+
+    fn read_records(&self) -> io::Result<()> {
+        let folders = match fs::read_dir(&self.0.root) {
+            Ok(folders) => folders,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let mut accounts = self.accounts();
+        for folder in folders {
+            let folder = folder?;
+            // The analyses of an account can be older than its record.
+            if !folder.file_type()?.is_dir() || !folder.path().join(RECORD).try_exists()? {
+                continue;
+            }
+            let folder = folder.path();
+            let record: Record = serde_json::from_slice(&fs::read(folder.join(RECORD))?)?;
+            if self.folder(&record.id) != folder {
+                return Err(io::Error::other("A record lies in the wrong folder."));
+            }
+            let used_bytes = used(&folder)?;
+            accounts.insert(record.id.clone(), Account { record, used_bytes });
+        }
+        Ok(())
+    }
+
+    fn accounts(&self) -> MutexGuard<'_, BTreeMap<String, Account>> {
+        // Every change is one assignment, so a panic elsewhere leaves nothing half done.
+        self.0
+            .accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn folder(&self, id: &str) -> PathBuf {
+        self.0.root.join(hex::encode(Sha256::digest(id.as_bytes())))
+    }
+
+    pub(super) fn is_administrator(&self, id: &str) -> bool {
+        self.0.administrators.contains(id)
+    }
+
+    /// Registers an account from the configuration. Its record is written once it changes.
+    pub(super) fn grant(&self, id: &str, name: &str) -> io::Result<()> {
+        let used_bytes = used(&self.folder(id))?;
+        let mut accounts = self.accounts();
+        let free = self.free(&accounts);
+        let standing = match self.known(&accounts, id) {
+            Standing::Waiting => self.first_limit(free),
+            decided @ (Standing::Active { .. } | Standing::Blocked { .. }) => decided,
+        };
+        let record = Record {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            email: None,
+            standing,
+        };
+        accounts.insert(id.to_owned(), Account { record, used_bytes });
+        Ok(())
+    }
+
+    /// Registers whoever a sign-in service has identified, or updates their name and address.
+    pub(super) fn sign_in(&self, id: &str, name: &str, email: &str) -> io::Result<()> {
+        let counted = used(&self.folder(id))?;
+        let mut accounts = self.accounts();
+        let free = self.free(&accounts);
+        let standing = match self.known(&accounts, id) {
+            Standing::Waiting
+                if self.is_administrator(id)
+                    || matches!(self.0.sign_up, SignUp::Open)
+                        && free >= self.0.limits.account_bytes =>
+            {
+                self.first_limit(free)
+            }
+            known @ (Standing::Waiting | Standing::Active { .. } | Standing::Blocked { .. }) => {
+                known
+            }
+        };
+        let waiting = accounts
+            .values()
+            .filter(|account| matches!(account.record.standing, Standing::Waiting))
+            .count();
+        if matches!(standing, Standing::Waiting)
+            && !accounts.contains_key(id)
+            && waiting >= MAX_WAITING
+        {
+            return Err(io::Error::other("Too many accounts wait for approval."));
+        }
+        let record = Record {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            email: Some(email.to_owned()),
+            standing,
+        };
+        self.write(&record)?;
+        // Another session of a known account can save meanwhile, so its own count stays.
+        let used_bytes = accounts
+            .get(id)
+            .map_or(counted, |account| account.used_bytes);
+        accounts.insert(id.to_owned(), Account { record, used_bytes });
+        Ok(())
+    }
+
+    /// The recorded standing. An administrator from the configuration is never blocked.
+    fn known(&self, accounts: &BTreeMap<String, Account>, id: &str) -> Standing {
+        match accounts.get(id).map(|account| account.record.standing) {
+            None => Standing::Waiting,
+            Some(Standing::Blocked { storage_bytes }) if self.is_administrator(id) => {
+                Standing::Active { storage_bytes }
+            }
+            Some(standing) => standing,
+        }
+    }
+
+    fn free(&self, accounts: &BTreeMap<String, Account>) -> u64 {
+        self.0.limits.total_bytes.saturating_sub(assigned(accounts))
+    }
+
+    fn first_limit(&self, free: u64) -> Standing {
+        Standing::Active {
+            storage_bytes: self.0.limits.account_bytes.min(free),
+        }
+    }
+
+    fn write(&self, record: &Record) -> io::Result<()> {
+        let folder = self.folder(&record.id);
+        fs::create_dir_all(&folder)?;
+        let mut staged = NamedTempFile::new_in(&folder)?;
+        serde_json::to_writer(&mut staged, record)?;
+        staged.as_file().sync_all()?;
+        staged.persist(folder.join(RECORD))?;
+        Ok(())
+    }
+
+    fn overview(&self, account: &Account) -> Overview {
+        Overview {
+            record: account.record.clone(),
+            used_bytes: account.used_bytes,
+            administrator: self.is_administrator(&account.record.id),
+        }
+    }
+
+    pub(super) fn account(&self, id: &str) -> Option<Overview> {
+        self.accounts()
+            .get(id)
+            .map(|account| self.overview(account))
+    }
+
+    pub(super) fn register(&self) -> Register {
+        let accounts = self.accounts();
+        Register {
+            total_bytes: self.0.limits.total_bytes,
+            assigned_bytes: assigned(&accounts),
+            account_bytes: self.0.limits.account_bytes,
+            accounts: accounts
+                .values()
+                .map(|account| self.overview(account))
+                .collect(),
+        }
+    }
+
+    pub(super) fn decide(&self, id: &str, standing: Standing) -> Result<(), Refusal> {
+        let mut accounts = self.accounts();
+        let free = self.free(&accounts);
+        let account = accounts.get_mut(id).ok_or(Refusal::Unknown)?;
+        match standing {
+            Standing::Waiting => return Err(Refusal::Decided),
+            Standing::Blocked { .. } if self.is_administrator(id) => {
+                return Err(Refusal::Administrator);
+            }
+            Standing::Active { .. } | Standing::Blocked { .. } => (),
+        }
+        // Lowering a limit is always possible, even after the total itself was lowered.
+        let more = standing
+            .storage_bytes()
+            .saturating_sub(account.record.standing.storage_bytes());
+        if more > free {
+            return Err(Refusal::Total);
+        }
+        let record = Record {
+            standing,
+            ..account.record.clone()
+        };
+        self.write(&record).map_err(|_| Refusal::Failed)?;
+        account.record = record;
+        Ok(())
+    }
+
+    /// Takes the space for a new file, so that two saves never share the last free space.
+    pub(super) fn reserve(&self, id: &str, length: u64) -> Option<Reservation> {
+        let bytes = blocks(length);
+        let mut accounts = self.accounts();
+        let account = accounts.get_mut(id)?;
+        let used_bytes = account.used_bytes.saturating_add(bytes);
+        if used_bytes > account.record.standing.storage_bytes() {
+            return None;
+        }
+        account.used_bytes = used_bytes;
+        Some(Reservation {
+            storage: self.clone(),
+            id: id.to_owned(),
+            bytes,
+        })
+    }
+}
+
+/// Space for a file that is not stored yet. It is free again unless the file is kept.
+pub(super) struct Reservation {
+    storage: Storage,
+    id: String,
+    bytes: u64,
+}
+
+impl Reservation {
+    pub(super) fn keep(mut self) {
+        self.bytes = 0;
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if let Some(account) = self.storage.accounts().get_mut(&self.id) {
+            account.used_bytes = account.used_bytes.saturating_sub(self.bytes);
+        }
+    }
+}
+
+fn assigned(accounts: &BTreeMap<String, Account>) -> u64 {
+    accounts.values().fold(0, |sum, account| {
+        sum.saturating_add(account.record.standing.storage_bytes())
+    })
+}
+
+fn blocks(length: u64) -> u64 {
+    length.div_ceil(BLOCK).saturating_mul(BLOCK)
+}
+
+/// Everything in the folder of an account except its record.
+fn used(folder: &Path) -> io::Result<u64> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = 0_u64;
+    for entry in entries {
+        let entry = entry?;
+        let file = entry.metadata()?;
+        bytes = bytes.saturating_add(if file.is_dir() {
+            used(&entry.path())?
+        } else if entry.file_name() == RECORD {
+            0
+        } else {
+            blocks(file.len())
+        });
+    }
+    Ok(bytes)
+}

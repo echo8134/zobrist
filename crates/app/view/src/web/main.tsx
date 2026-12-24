@@ -5,12 +5,14 @@ import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { IconButton } from "../controls/IconButton";
+import { Accounts, StorageUse } from "./Accounts";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
-import { type Client, message, readSession } from "./api";
+import { type Client, message, readSession, type User } from "./api";
 import {
   type LockedDraft,
   Login,
   loginMessage,
+  NoAccess,
   openSession,
   type Session,
 } from "./Login";
@@ -60,7 +62,23 @@ function App() {
     [api],
   );
 
-  useUnloadWarning(!!draft);
+  const update = useCallback(
+    (user: User) => {
+      setSession((current) =>
+        current && "api" in current && current.api === api
+          ? { ...current, user }
+          : current,
+      );
+    },
+    [api],
+  );
+
+  const locked =
+    !!session &&
+    "api" in session &&
+    session.user.state !== "active" &&
+    hasChanges(session.editor);
+  useUnloadWarning(!!draft || locked);
 
   useEffect(() => {
     async function resume() {
@@ -90,8 +108,22 @@ function App() {
         <h1 className="brand">Zobrist</h1>
       </main>
     );
-  if ("api" in session)
-    return <Workspace {...session} edit={edit} signOut={signOut} />;
+  if ("api" in session) {
+    const { api, user } = session;
+    if (user.state !== "active")
+      return (
+        <NoAccess
+          user={user}
+          nonce={api.nonce}
+          dirty={locked}
+          check={async () => update(await api.me())}
+          signOut={signOut}
+        />
+      );
+    return (
+      <Workspace {...session} edit={edit} update={update} signOut={signOut} />
+    );
+  }
   return (
     <Login
       google={google}
@@ -126,8 +158,13 @@ function Workspace({
   user,
   editor,
   edit,
+  update,
   signOut,
-}: Session & { edit: (editor?: Editor) => void; signOut: () => void }) {
+}: Session & {
+  edit: (editor?: Editor) => void;
+  update: (user: User) => void;
+  signOut: () => void;
+}) {
   const [theme, setTheme] = useState("System");
   const [generation, setGeneration] = useState(0);
   const [closed, setClosed] = useState(false);
@@ -142,6 +179,14 @@ function Workspace({
   const [collections, setCollections] = useState(user.collections);
   const dirty = hasChanges(editor);
   useEffect(() => api.watchErrors(window), [api]);
+  useEffect(
+    () =>
+      api.watchAccess(async () => {
+        const verified = await api.me().catch(() => undefined);
+        if (verified && verified.state !== "active") update(verified);
+      }),
+    [api, update],
+  );
   useEffect(() => api.watchSession(() => setExpiring(true)), [api]);
   useEffect(() => {
     if (!api.nonce) {
@@ -163,6 +208,7 @@ function Workspace({
       try {
         const verified = await api.me(signal);
         if (signal.aborted) return;
+        if (verified.state !== "active") return update(verified);
         setCollections(verified.collections);
         setStatus("ready");
       } catch {
@@ -188,7 +234,7 @@ function Workspace({
       window.removeEventListener("focus", validate);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [api, retry, signOut]);
+  }, [api, retry, signOut, update]);
   useUnloadWarning(dirty || saving);
   useLayoutEffect(() => {
     const light = window.matchMedia("(prefers-color-scheme: light)");
@@ -259,8 +305,10 @@ function Workspace({
                   }}
                 />
               </form>
+              <StorageUse api={api} />
             </>
           }
+          accounts={user.administrator && <Accounts api={api} />}
           collections={collections}
           cloud={(panel) => (
             <References

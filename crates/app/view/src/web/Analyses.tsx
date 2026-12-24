@@ -11,6 +11,7 @@ import {
   Search,
   Settings,
   User,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -74,11 +75,14 @@ const {
   name: pageName,
 } = iconBarStyles;
 
-type Page = "Analysis" | "My analyses" | "User" | "Settings";
+type Page = "Analysis" | "My analyses" | "Accounts" | "User" | "Settings";
 type Destination = { page: Page; icon: LucideIcon };
 
 const destinations: readonly (readonly Destination[])[] = [
-  [{ page: "My analyses", icon: Folder }],
+  [
+    { page: "My analyses", icon: Folder },
+    { page: "Accounts", icon: Users },
+  ],
   [
     { page: "User", icon: User },
     { page: "Settings", icon: Settings },
@@ -173,6 +177,8 @@ type Props = {
   collections: ApiUser["collections"];
   cloud?: (panel: CloudPanel) => ReactNode;
   account: ReactNode;
+  /** The page for administrators. Other players have none. */
+  accounts?: ReactNode;
   theme: string;
   setTheme: (name: string) => void;
 };
@@ -187,6 +193,7 @@ export function Analyses({
   collections,
   cloud,
   account,
+  accounts,
   theme,
   setTheme,
 }: Props) {
@@ -747,7 +754,10 @@ export function Analyses({
       >
         {destinations.map((group) => (
           <div className={pageGroup} key={group[0]?.page}>
-            {group.map(({ page: next, icon: Icon }) => (
+            {(accounts
+              ? group
+              : group.filter(({ page }) => page !== "Accounts")
+            ).map(({ page: next, icon: Icon }) => (
               <button
                 key={next}
                 type="button"
@@ -882,6 +892,7 @@ export function Analyses({
               </div>
             </>
           )}
+          {page === "Accounts" && accounts}
           {page === "User" && <div className="account">{account}</div>}
           {page === "Settings" && (
             <fieldset className="themes">

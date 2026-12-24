@@ -114,6 +114,33 @@ existing library. To add a collection to one, stop the server, create the
 file with `zobrist database create` and add the same entry to its
 `preview.json`. This setup holds no games and no import rules.
 
+## Accounts and storage
+
+Every account has a folder of its own under `preview.json.analyses/`. It holds
+the saved analyses and, once the account signed in with Google or an
+administrator changed it, `account.json` with its ID, name, email address, state
+and storage limit. Email addresses are personal data, so treat the folder and
+its backups accordingly. These optional members of `preview.json` decide how
+accounts start:
+
+| Member | Meaning | Default |
+| --- | --- | --- |
+| `administrator` in an entry of `users` | This account may use `/api/admin/accounts` | `false` |
+| `administrators` in `workos` | List of WorkOS user IDs with the same right | nobody |
+| `signUp` | `approval` lets a new Google account wait for an administrator. `open` starts it at once while the server has room | `approval` |
+| `storage` | `totalBytes` for all accounts together and `accountBytes` for a new one | 10 GiB and 1 GiB |
+
+Accounts in `users` and administrators start active. Every version of an
+analysis counts towards the limit, in blocks of 4,096 bytes. An account over its
+limit can still open everything. The free disk space is not checked, so choose a
+total that the disk and its backups can hold.
+
+An administrator lists all accounts with `GET /api/admin/accounts` and decides
+with `PUT /api/admin/accounts/ID`. The body is
+`{"state":"active","storageBytes":1073741824}`, or the same with `blocked`. The
+answer is the new list. A block takes effect at the next request and deletes
+nothing. Changes need no restart.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
