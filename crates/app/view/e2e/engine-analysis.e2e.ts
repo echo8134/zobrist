@@ -304,6 +304,24 @@ describe("the default engine on the board", () => {
             return [whiteSpace, overflow, textOverflow];
           `),
         ).toEqual(["nowrap", "hidden", "ellipsis"]);
+        const preview = () =>
+          session.$('main:not([hidden]) section[aria-label="Preview board"]');
+        const shownMove = () =>
+          session.execute<string[], []>(`
+            return [...document.querySelectorAll('main:not([hidden]) section[aria-label="Preview board"] square.last-move')]
+              .map(square => square.cgKey).sort();
+          `);
+        await expect(preview()).not.toExist();
+        const secondLine = () => panel().$("ol li:nth-child(2)");
+        await secondLine().$('[data-step="1"]').moveTo();
+        await expect(preview()).toBeDisplayed();
+        expect(await shownMove()).toEqual(["d5", "d7"]);
+        await secondLine().$("strong").moveTo();
+        await session.waitUntil(
+          async () => String(await shownMove()) === "d2,d4",
+        );
+        await panel().$("h2").moveTo();
+        await expect(preview()).not.toExist();
         const tools = () =>
           session.$('[role="menu"][aria-label="Engine tools"]');
         await session.execute(
@@ -332,6 +350,8 @@ describe("the default engine on the board", () => {
         ]);
 
         writeFileSync(`${two}.hold`, "");
+        await secondLine().$("strong").moveTo();
+        await expect(preview()).toBeDisplayed();
         await clickSquare("e2", session);
         await clickSquare("e4", session);
         await expect(named("e4")).toHaveAttribute("aria-current", "true");
@@ -341,6 +361,7 @@ describe("the default engine on the board", () => {
           ),
         );
         await expectLines([]);
+        await expect(preview()).not.toExist();
         await expect(panel().$("header small")).not.toExist();
         rmSync(`${two}.hold`);
         await expectLines([["−0.27", "1... c5 2. Nf3"]]);

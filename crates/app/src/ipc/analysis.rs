@@ -11,13 +11,15 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Position, uci::UciMove};
+use shakmaty::{Chess, EnPassantMode, Position, fen::Fen, uci::UciMove};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_engine::{Engine, Line, LineCount, Position as EnginePosition, ending, numbered_moves};
+use zobrist_engine::{
+    Engine, Line, LineCount, Position as EnginePosition, Step, ending, play_line,
+};
 
-use super::{GamePicture, Response, SharedGames, engines::default_program};
+use super::{GamePicture, MoveSquares, Response, SharedGames, engines::default_program};
 
 /// A request about a board's engine, answered through the desktop command.
 #[derive(Deserialize, TS)]
@@ -134,6 +136,27 @@ pub struct AnalysisLine {
     moves: Vec<String>,
     evaluation: String,
     notation: String,
+    steps: Vec<LineStep>,
+}
+
+/// One move of a line, and what a board shows after it.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LineStep {
+    /// The move as the notation of the line writes it.
+    text: String,
+    fen: String,
+    last_move: Option<MoveSquares>,
+}
+
+impl LineStep {
+    fn new(step: Step) -> Self {
+        Self {
+            text: step.text,
+            fen: Fen::from_position(&step.position, EnPassantMode::Legal).to_string(),
+            last_move: MoveSquares::from_move(step.chess_move, !step.position.turn()),
+        }
+    }
 }
 
 impl AnalysisLine {
@@ -142,11 +165,17 @@ impl AnalysisLine {
     }
 
     fn replay(moves: Vec<String>, evaluation: String, root: &Chess) -> Option<Self> {
-        let notation = numbered_moves(&moves, root)?;
+        let steps: Vec<_> = play_line(&moves, root)?
+            .into_iter()
+            .map(LineStep::new)
+            .collect();
+        let texts: Vec<_> = steps.iter().map(|step| step.text.as_str()).collect();
+        let notation = texts.join(" ");
         Some(Self {
             moves,
             evaluation,
             notation,
+            steps,
         })
     }
 }
