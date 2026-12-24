@@ -129,6 +129,11 @@
   --board-frame-label-size: 9px;
   --board-frame-shadow: 0 2px 8px rgb(0 0 0 / 28%);
   --board-repertoire: #8a1fd0;
+  --board-move-best: #14803c;
+  --board-move-good: #8bd450;
+  --board-move-dubious: #f5cb2e;
+  --board-move-mistake: #f08228;
+  --board-move-blunder: #dc3232;
   --board-hint: #fffce0;
   --board-hint-glow: rgb(255 209 71 / 75%);
   --board-azure-light: #fbfcff;

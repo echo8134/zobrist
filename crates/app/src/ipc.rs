@@ -28,7 +28,7 @@ mod workos;
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{
     AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, GameReview,
-    ReviewAction, VariationAnswer,
+    LiveAnalysis, LiveQuery, ReviewAction, VariationAnswer,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -852,6 +852,11 @@ pub enum Response {
     ReviewGame {
         /// Its progress or its result.
         review: GameReview,
+    },
+    /// The grades of the moves at the current position of an open game.
+    LiveAnalysis {
+        /// What the engine has found so far.
+        analysis: LiveAnalysis,
     },
     /// The state of one search at one position.
     Analysis {
