@@ -2,9 +2,24 @@ import type { GameEdit } from "../component";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveAction } from "../generated/MoveAction";
 
-export type User = {
+export type AccountDecision = {
+  state: "active" | "blocked";
+  storageBytes: number;
+};
+export type Account = {
   id: string;
   name: string;
+  email?: string;
+  usedBytes: number;
+  administrator: boolean;
+} & ({ state: "waiting" } | AccountDecision);
+export type Register = {
+  totalBytes: number;
+  assignedBytes: number;
+  accountBytes: number;
+  accounts: Account[];
+};
+export type User = Account & {
   collections: { id: string; name: string; description?: string }[];
 };
 
@@ -196,6 +211,13 @@ export function client(
     game: (id: string, number: number, signal?: AbortSignal) =>
       request<Game>(`collections/${id}/games/${number}`, {
         signal: signal ?? null,
+      }),
+    accounts: (signal?: AbortSignal) =>
+      request<Register>("admin/accounts", { signal: signal ?? null }),
+    decide: (id: string, decision: AccountDecision) =>
+      request<Register>(`admin/accounts/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(decision),
       }),
     analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>

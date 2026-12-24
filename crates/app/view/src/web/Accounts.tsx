@@ -1,0 +1,233 @@
+import { useEffect, useState } from "react";
+import {
+  type Account,
+  type AccountDecision,
+  type Client,
+  message,
+  type Register,
+} from "./api";
+
+const KILOBYTE = 1024;
+const GIGABYTE = KILOBYTE ** 3;
+const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+
+export function size(bytes: number) {
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / KILOBYTE;
+  while (value >= KILOBYTE && units.length > 1) {
+    value /= KILOBYTE;
+    units.shift();
+  }
+  return `${number.format(value)} ${units[0]}`;
+}
+
+/** Fetches again whenever the page opens, because each save changes the answer. */
+export function StorageUse({ api }: { api: Client }) {
+  const [account, setAccount] = useState<Account>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const request = new AbortController();
+    api
+      .me(request.signal)
+      .then(setAccount)
+      .catch((error) => {
+        if (!request.signal.aborted) setError(message(error));
+      });
+    return () => request.abort();
+  }, [api]);
+  if (error)
+    return (
+      <p className="notice" role="alert">
+        {error}
+      </p>
+    );
+  if (!account || account.state === "waiting") return null;
+  return <StorageBar account={account} />;
+}
+
+export function StorageBar({
+  account,
+}: {
+  account: Exclude<Account, { state: "waiting" }>;
+}) {
+  const text = `${size(account.usedBytes)} of ${size(account.storageBytes)} used`;
+  return (
+    <div className="storage">
+      <progress
+        aria-label="Storage"
+        max={account.storageBytes || 1}
+        value={account.usedBytes}
+      >
+        {text}
+      </progress>
+      <span>{text}</span>
+    </div>
+  );
+}
+
+export function Accounts({ api }: { api: Client }) {
+  const [register, setRegister] = useState<Register>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const request = new AbortController();
+    api
+      .accounts(request.signal)
+      .then(setRegister)
+      .catch((error) => {
+        if (!request.signal.aborted) setError(message(error));
+      });
+    return () => request.abort();
+  }, [api]);
+
+  async function decide(account: Account, decision: AccountDecision) {
+    if (
+      decision.state === "blocked" &&
+      !window.confirm(
+        `Block ${account.name}? They lose access at once. Nothing is deleted.`,
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      setRegister(await api.decide(account.id, decision));
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+      {!register && !error && (
+        <p className="notice" role="status">
+          Loading accounts…
+        </p>
+      )}
+      {register && (
+        <AccountList register={register} busy={busy} decide={decide} />
+      )}
+    </>
+  );
+}
+
+const order = { waiting: 0, active: 1, blocked: 2 };
+
+export function AccountList({
+  register,
+  busy,
+  decide,
+}: {
+  register: Register;
+  busy: boolean;
+  decide: (account: Account, decision: AccountDecision) => void;
+}) {
+  const accounts = register.accounts.toSorted(
+    (a, b) =>
+      order[a.state] - order[b.state] ||
+      a.name.localeCompare(b.name) ||
+      a.id.localeCompare(b.id),
+  );
+  return (
+    <>
+      <p className="notice">
+        {size(register.assignedBytes)} of {size(register.totalBytes)} given to
+        accounts
+      </p>
+      <ul className="accounts">
+        {accounts.map((account) => (
+          <AccountRow
+            // A new answer of the server replaces what was typed.
+            key={`${account.id} ${account.state} ${account.state !== "waiting" && account.storageBytes}`}
+            account={account}
+            suggestion={register.accountBytes}
+            busy={busy}
+            decide={(decision) => decide(account, decision)}
+          />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+const states = { waiting: "Waiting", active: "Active", blocked: "Blocked" };
+
+function AccountRow({
+  account,
+  suggestion,
+  busy,
+  decide,
+}: {
+  account: Account;
+  suggestion: number;
+  busy: boolean;
+  decide: (decision: AccountDecision) => void;
+}) {
+  const waiting = account.state === "waiting";
+  const limit = waiting ? suggestion : account.storageBytes;
+  return (
+    <li>
+      <div className="person">
+        <strong className="truncate">{account.name}</strong>
+        <span className="contact truncate">{account.email ?? account.id}</span>
+      </div>
+      <span className="state" data-state={account.state}>
+        {account.administrator ? "Administrator" : states[account.state]}
+      </span>
+      {waiting ? <span /> : <StorageBar account={account} />}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          const entered = new FormData(event.currentTarget).get("limit");
+          decide({
+            state: account.state === "blocked" ? "blocked" : "active",
+            storageBytes: Math.round(Number(entered) * GIGABYTE),
+          });
+        }}
+      >
+        <label>
+          Limit in GB
+          <input
+            name="limit"
+            className="limit"
+            type="number"
+            min="0"
+            step="any"
+            required
+            defaultValue={limit / GIGABYTE}
+            disabled={busy}
+          />
+        </label>
+        <button
+          type="submit"
+          className={`${waiting ? "primary" : "actionButton"} decision`}
+          disabled={busy}
+        >
+          {waiting ? "Approve" : "Save limit"}
+        </button>
+        {!account.administrator && (
+          <button
+            type="button"
+            className="actionButton decision"
+            disabled={busy}
+            onClick={() =>
+              decide({
+                state: account.state === "blocked" ? "active" : "blocked",
+                storageBytes: waiting ? 0 : account.storageBytes,
+              })
+            }
+          >
+            {account.state === "blocked" ? "Unblock" : "Block"}
+          </button>
+        )}
+      </form>
+    </li>
+  );
+}

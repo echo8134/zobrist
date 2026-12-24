@@ -50,6 +50,68 @@ export function loginMessage(result: string | null) {
   return "Google sign-in failed. Try again.";
 }
 
+/** Replaces the workspace while an account has no access. */
+export function NoAccess({
+  user,
+  nonce,
+  check,
+  signOut,
+}: {
+  user: User;
+  nonce: string | null;
+  check: () => Promise<void>;
+  signOut: () => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState("");
+  return (
+    <main className="login">
+      <div>
+        <h1 className="brand">Zobrist</h1>
+        <p>
+          {user.state === "waiting"
+            ? "Your account is waiting for approval."
+            : "Your account is blocked."}
+        </p>
+        <p>Signed in as {user.email ?? user.name}</p>
+        {notice && <p role="alert">{notice}</p>}
+        <button
+          type="button"
+          className="primary"
+          disabled={pending}
+          onClick={async () => {
+            setNotice("");
+            setPending(true);
+            try {
+              await check();
+            } catch (error) {
+              setNotice(message(error));
+            } finally {
+              setPending(false);
+            }
+          }}
+        >
+          Check again
+        </button>
+        <form
+          action="/auth/logout"
+          method="post"
+          onSubmit={(event) => {
+            if (nonce) return;
+            event.preventDefault();
+            signOut();
+          }}
+        >
+          {nonce && <input type="hidden" name="nonce" value={nonce} />}
+          <button type="submit" className="code">
+            Sign out
+          </button>
+        </form>
+      </div>
+    </main>
+  );
+}
+
 type Props = {
   google: boolean;
   resume?: boolean;
