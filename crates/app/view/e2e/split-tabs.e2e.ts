@@ -868,7 +868,9 @@ describe("split tabs and the sidebar preview", function () {
             shown().$("p*=choose White repertoire or Black repertoire"),
           ).toBeDisplayed();
         if (name === "Tactics")
-          await expect(shown().$("p=Coming soon")).toBeDisplayed();
+          await expect(
+            shown().$("p=Open or create a database in Files first."),
+          ).toBeDisplayed();
       }
 
       const openAndDismissImport = async (page: Target) => {

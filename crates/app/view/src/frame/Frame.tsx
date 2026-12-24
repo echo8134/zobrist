@@ -228,6 +228,7 @@ export function Frame() {
     } = {
       accountsChanged: () => updateAccounts((revision) => revision + 1),
       libraryChanged: () => updateLibrary((revision) => revision + 1),
+      databaseWritten: () => updateLibrary((revision) => revision + 1),
       openPgn: ({ path }) => {
         for (const { component, app } of pages)
           component.page.openPgn?.(path, app);

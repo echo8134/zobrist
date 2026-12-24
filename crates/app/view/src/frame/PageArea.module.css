@@ -120,10 +120,6 @@
   margin: var(--version-line-gap) 0 0;
   color: var(--version-line-color);
 }
-.area[data-section="Tactics"] > .versionLine {
-  margin: 0;
-  padding: var(--page-content-gap) var(--page-content-inset);
-}
 
 .settings {
   display: grid;
