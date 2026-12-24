@@ -69,6 +69,28 @@ section > .bar {
   color: var(--dim-icon-button-color);
   cursor: default;
 }
+.views {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.views + .divider {
+  margin-left: 4px;
+}
+.find {
+  box-sizing: border-box;
+  width: 170px;
+  height: 26px;
+  margin-left: 4px;
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: var(--text-color);
+  font: inherit;
+}
 .badge {
   color: var(--analysis-accent);
   font-size: 11px;
@@ -103,6 +125,12 @@ section > .bar {
 }
 .table th.detail {
   width: 5.5rem;
+}
+.table th.figure {
+  width: 6.5rem;
+}
+.table th.span {
+  width: 6.5rem;
 }
 .table tbody[inert] {
   opacity: 0.55;

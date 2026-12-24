@@ -11,6 +11,7 @@ import {
   type CSSProperties,
   type ReactNode,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -31,6 +32,7 @@ import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
 import { ask, errorText } from "../../ipc";
 import { AnalyseGames } from "./AnalyseGames";
 import styles from "./DatabaseGames.module.css";
+import { DatabaseNames, firstNames } from "./DatabaseNames";
 import {
   activeFilters,
   FilterBar,
@@ -38,13 +40,14 @@ import {
   noFilters,
 } from "./FilterGames";
 import { GamePreview } from "./GamePreview";
-import { type GamePage, useGamePage } from "./gamePage";
+import { type GamePage, useGamePage, useNamePage } from "./gamePage";
 import { PrintGames } from "./PrintGames";
 
 const { table: stylesTable, tableWidth } = styles;
-const { bar, trigger, badge, divider, message, pages } = styles;
+const { bar, trigger, badge, divider, message, pages, views, find } = styles;
 const { sort, detail } = styles;
-const { numberColumn, resultColumn, dateColumn, refusal, list } = files;
+const { numberColumn, resultColumn, dateColumn, refusal } = files;
+const { list: listTable } = files;
 
 const columns: readonly {
   key: GameColumn;
@@ -68,6 +71,8 @@ export const firstPage: DatabaseGameQuery = {
   page: 1,
 };
 export const pageSize = 100;
+
+const viewNames = ["Games", "Players", "Tournaments"] as const;
 
 const numberHeading = {
   key: "number",
@@ -149,7 +154,16 @@ export function DatabaseGames({
   const [failure, setFailure] = useState("");
   const [printed, setPrinted] = useState<number[]>();
   const [query, setQuery] = useState(firstPage);
-  const answer = useGamePage(path, query, refresh);
+  const [view, setView] = useState<(typeof viewNames)[number]>("Games");
+  const gamesButton = useRef<HTMLButtonElement>(null);
+  const [order, setOrder] = useState(firstNames);
+  const nameQuery = useMemo(
+    () => (view === "Games" ? null : { ...order, of: view, games: query }),
+    [view, order, query],
+  );
+  const nameAnswer = useNamePage(path, nameQuery, refresh);
+  // A list out of view waits, because each reads the whole collection.
+  const answer = useGamePage(path, nameQuery ? null : query, refresh);
   const filtered = activeFilters(query).length;
   const result =
     answer?.path === path && answer.refresh === refresh ? answer.page : null;
@@ -245,22 +259,61 @@ export function DatabaseGames({
       setFailure(errorText(error));
     }
   }
-  const hasPages =
-    query.page > 1 ||
-    (answer && typeof answer.page !== "string" && answer.page.total > pageSize);
+  // The rows stay while the next ones load, except those of the other list.
+  const names =
+    nameAnswer?.path === path && nameAnswer.query.of === view
+      ? nameAnswer
+      : null;
+  const list = nameQuery
+    ? {
+        number: order.page,
+        answer: names?.page ?? null,
+        loading: names?.query !== nameQuery || names.refresh !== refresh,
+        turn: (page: number) => setOrder({ ...order, page }),
+      }
+    : {
+        number: query.page,
+        answer: result,
+        loading: updating,
+        turn: (page: number) => setQuery({ ...query, page }),
+      };
+  const listed = typeof list.answer === "string" ? null : list.answer;
+  const hasPages = list.number > 1 || (listed && listed.total > pageSize);
+  const noun = view.toLowerCase();
 
   let status = "";
-  if (updating) {
-    status = "Loading games…";
-  } else if (!page) {
-    status = result === null ? "Loading games…" : "";
-  } else if (page.rows.length === 0) {
-    status = "No matching games";
+  if (list.loading) {
+    status = `Loading ${noun}…`;
+  } else if (!listed) {
+    status = list.answer === null ? `Loading ${noun}…` : "";
+  } else if (listed.rows.length === 0) {
+    status = `No matching ${noun}`;
   } else if (hasPages) {
-    const first = (query.page - 1) * pageSize + 1;
-    status = `${first}–${first + page.rows.length - 1} of ${page.total}`;
+    const first = (list.number - 1) * pageSize + 1;
+    status = `${first}–${first + listed.rows.length - 1} of ${listed.total}`;
+  } else if (nameQuery) {
+    status = `${listed.total} ${listed.total === 1 ? noun.slice(0, -1) : noun}`;
   } else if (filtered) {
-    status = `${page.total} ${page.total === 1 ? "match" : "matches"}`;
+    status = `${listed.total} ${listed.total === 1 ? "match" : "matches"}`;
+  }
+
+  function filter(next: DatabaseGameQuery) {
+    setQuery(next);
+    setOrder({ ...order, page: 1 });
+  }
+  function choose(name: string) {
+    const { extra } = query;
+    filter({
+      ...query,
+      extra:
+        view === "Players"
+          ? { ...extra, players: [...new Set([...extra.players, name])] }
+          : { ...extra, tournament: name },
+      page: 1,
+    });
+    setView("Games");
+    // The chosen row goes away with its list.
+    gamesButton.current?.focus();
   }
 
   const selectedEntries = (current: number) =>
@@ -275,6 +328,25 @@ export function DatabaseGames({
       <DatabaseBar>
         {heading}
         {heading && <span className={divider} />}
+        <fieldset className={views} aria-label="View">
+          {viewNames.map((name) => (
+            <button
+              key={name}
+              type="button"
+              ref={name === "Games" ? gamesButton : undefined}
+              className={trigger}
+              aria-pressed={view === name}
+              onClick={() => {
+                if (name === view) return;
+                setView(name);
+                setOrder(firstNames);
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </fieldset>
+        <span className={divider} />
         <button
           type="button"
           ref={filterButton}
@@ -294,7 +366,7 @@ export function DatabaseGames({
             aria-label="Clear filters"
             title="Clear filters"
             onClick={() => {
-              setQuery({ ...query, ...noFilters, page: 1 });
+              filter({ ...query, ...noFilters, page: 1 });
               // This button goes away with the last filter.
               filterButton.current?.focus();
             }}
@@ -302,19 +374,33 @@ export function DatabaseGames({
             <X aria-hidden="true" />
           </button>
         )}
-        <button
-          type="button"
-          ref={actionButton}
-          className={trigger}
-          aria-haspopup="menu"
-          aria-expanded={!!actionMenu}
-          disabled={updating || !selection?.current}
-          title="Actions for the selected games"
-          onClick={(event) => setActionMenu(below(event.currentTarget))}
-        >
-          Actions
-          <ChevronDown aria-hidden="true" />
-        </button>
+        {nameQuery ? (
+          <input
+            key={view}
+            type="search"
+            className={find}
+            aria-label={`Find ${noun}`}
+            placeholder={`Find ${noun}`}
+            value={order.find}
+            onChange={(event) =>
+              setOrder({ ...order, find: event.target.value, page: 1 })
+            }
+          />
+        ) : (
+          <button
+            type="button"
+            ref={actionButton}
+            className={trigger}
+            aria-haspopup="menu"
+            aria-expanded={!!actionMenu}
+            disabled={updating || !selection?.current}
+            title="Actions for the selected games"
+            onClick={(event) => setActionMenu(below(event.currentTarget))}
+          >
+            Actions
+            <ChevronDown aria-hidden="true" />
+          </button>
+        )}
         {actionMenu && (
           <Menu
             name="Actions"
@@ -329,7 +415,10 @@ export function DatabaseGames({
           />
         )}
         <span role="status">
-          {done || (countSelected > 0 ? `${countSelected} selected` : "")}
+          {done ||
+            (countSelected > 0 && !nameQuery
+              ? `${countSelected} selected`
+              : "")}
         </span>
         <p aria-live="polite" className={pages}>
           {status}
@@ -341,8 +430,8 @@ export function DatabaseGames({
               className={trigger}
               aria-label="Previous page"
               title="Previous page"
-              disabled={updating || !page || query.page === 1}
-              onClick={() => setQuery({ ...query, page: query.page - 1 })}
+              disabled={list.loading || !listed || list.number === 1}
+              onClick={() => list.turn(list.number - 1)}
             >
               <ChevronLeft aria-hidden="true" />
             </button>
@@ -352,77 +441,83 @@ export function DatabaseGames({
               aria-label="Next page"
               title="Next page"
               disabled={
-                updating || !page || query.page * pageSize >= page.total
+                list.loading ||
+                !listed ||
+                list.number * pageSize >= listed.total
               }
-              onClick={() => setQuery({ ...query, page: query.page + 1 })}
+              onClick={() => list.turn(list.number + 1)}
             >
               <ChevronRight aria-hidden="true" />
             </button>
           </>
         )}
-        <button
-          type="button"
-          ref={chooser}
-          className={trigger}
-          aria-label="Choose game columns"
-          title="Choose game columns"
-          aria-haspopup="menu"
-          aria-expanded={!!columnMenu}
-          onClick={(event) => setColumnMenu(below(event.currentTarget))}
-        >
-          <Columns3 aria-hidden="true" />
-        </button>
-        {columnMenu && (
-          <Menu
-            name="Game columns"
-            placement={{ point: columnMenu }}
-            entries={[
-              {
-                name: "#",
-                checked: true,
-                disabled: true,
-                run: () => undefined,
-              },
-              ...columns.map(({ key, title }) => {
-                const checked = shown.includes(key);
-                return {
-                  name: title,
-                  checked,
-                  disabled: false,
-                  staysOpen: true,
-                  run: () =>
-                    setShown(
-                      checked
-                        ? shown.filter((other) => other !== key)
-                        : [...shown, key],
-                    ),
-                };
-              }),
-            ]}
-            onClose={(reason) => {
-              setColumnMenu(undefined);
-              // The heading under the cursor may be hidden by now.
-              if (reason === "dismiss")
-                chooser.current?.focus({ preventScroll: true });
-            }}
-          />
+        {!nameQuery && (
+          <>
+            <button
+              type="button"
+              ref={chooser}
+              className={trigger}
+              aria-label="Choose game columns"
+              title="Choose game columns"
+              aria-haspopup="menu"
+              aria-expanded={!!columnMenu}
+              onClick={(event) => setColumnMenu(below(event.currentTarget))}
+            >
+              <Columns3 aria-hidden="true" />
+            </button>
+            {columnMenu && (
+              <Menu
+                name="Game columns"
+                placement={{ point: columnMenu }}
+                entries={[
+                  {
+                    name: "#",
+                    checked: true,
+                    disabled: true,
+                    run: () => undefined,
+                  },
+                  ...columns.map(({ key, title }) => {
+                    const checked = shown.includes(key);
+                    return {
+                      name: title,
+                      checked,
+                      disabled: false,
+                      staysOpen: true,
+                      run: () =>
+                        setShown(
+                          checked
+                            ? shown.filter((other) => other !== key)
+                            : [...shown, key],
+                        ),
+                    };
+                  }),
+                ]}
+                onClose={(reason) => {
+                  setColumnMenu(undefined);
+                  // The heading under the cursor may be hidden by now.
+                  if (reason === "dismiss")
+                    chooser.current?.focus({ preventScroll: true });
+                }}
+              />
+            )}
+            <button
+              type="button"
+              className={trigger}
+              aria-label="Show preview"
+              title={previewHidden ? "Show preview" : "Hide preview"}
+              aria-pressed={!previewHidden}
+              onClick={() => hidePreview(!previewHidden)}
+            >
+              <PanelRight aria-hidden="true" />
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          className={trigger}
-          aria-label="Show preview"
-          title={previewHidden ? "Show preview" : "Hide preview"}
-          aria-pressed={!previewHidden}
-          onClick={() => hidePreview(!previewHidden)}
-        >
-          <PanelRight aria-hidden="true" />
-        </button>
       </DatabaseBar>
       <FilterBar
         query={query}
         card={card}
         apply={(next) => {
-          setQuery(next);
+          filter(next);
           // The button of a removed filter goes away with it.
           filterButton.current?.focus();
         }}
@@ -440,9 +535,9 @@ export function DatabaseGames({
           {failure}
         </p>
       )}
-      {typeof result === "string" && !updating && (
+      {typeof list.answer === "string" && !list.loading && (
         <p role="status" className={`${message} ${refusal}`}>
-          {result}
+          {list.answer}
         </p>
       )}
       <AnalyseGames
@@ -461,130 +556,151 @@ export function DatabaseGames({
           saveCard={saveCard}
           busy={busy}
           apply={(next) => {
-            setQuery(next);
+            filter(next);
             setFiltering(false);
           }}
           onClose={() => setFiltering(false)}
         />
       )}
-      <GamePreview
-        game={
-          preview
-            ? {
-                path,
-                number: preview.number,
-                title: `${preview.white} – ${preview.black}`,
-              }
-            : undefined
-        }
-        onClose={() => hidePreview(true)}
-      >
-        <div className={tableWidth}>
-          <div className={stylesTable}>
-            <table
-              className={list}
-              aria-label="Collection games"
-              aria-busy={updating}
-              style={
-                {
-                  "--column-change": `${(shown.length - basicColumns.length) * 6}rem`,
-                } as CSSProperties
-              }
-            >
-              <thead
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (event.clientX)
-                    setColumnMenu({ x: event.clientX, y: event.clientY });
-                  else if (event.target instanceof Element)
-                    setColumnMenu(below(event.target));
-                }}
+      {nameQuery ? (
+        <DatabaseNames
+          key={view}
+          order={(listed && names?.query) || nameQuery}
+          rows={names && typeof names.page !== "string" ? names.page.rows : []}
+          updating={list.loading}
+          sortBy={(column) =>
+            setOrder({
+              ...order,
+              sort: column,
+              // Names start with A, everything else with the largest value.
+              descending:
+                order.sort === column ? !order.descending : column !== "Name",
+              page: 1,
+            })
+          }
+          choose={choose}
+        />
+      ) : (
+        <GamePreview
+          game={
+            preview
+              ? {
+                  path,
+                  number: preview.number,
+                  title: `${preview.white} – ${preview.black}`,
+                }
+              : undefined
+          }
+          onClose={() => hidePreview(true)}
+        >
+          <div className={tableWidth}>
+            <div className={stylesTable}>
+              <table
+                className={listTable}
+                aria-label="Collection games"
+                aria-busy={updating}
+                style={
+                  {
+                    "--column-change": `${(shown.length - basicColumns.length) * 6}rem`,
+                  } as CSSProperties
+                }
               >
-                <tr>
-                  {[numberHeading, ...visible].map((shownColumn) => {
-                    const { key, title, width, sort: column } = shownColumn;
-                    if (!column)
+                <thead
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.clientX)
+                      setColumnMenu({ x: event.clientX, y: event.clientY });
+                    else if (event.target instanceof Element)
+                      setColumnMenu(below(event.target));
+                  }}
+                >
+                  <tr>
+                    {[numberHeading, ...visible].map((shownColumn) => {
+                      const { key, title, width, sort: column } = shownColumn;
+                      if (!column)
+                        return (
+                          <th key={key} scope="col" className={width}>
+                            {title}
+                          </th>
+                        );
+                      const sorted = visibleQuery.sort === column;
                       return (
-                        <th key={key} scope="col" className={width}>
-                          {title}
-                        </th>
-                      );
-                    const sorted = visibleQuery.sort === column;
-                    return (
-                      <th
-                        key={key}
-                        className={width}
-                        scope="col"
-                        aria-sort={
-                          sorted
-                            ? visibleQuery.descending
-                              ? "descending"
-                              : "ascending"
-                            : undefined
-                        }
-                      >
-                        <button
-                          type="button"
-                          className={sort}
-                          aria-label={column}
-                          onClick={() =>
-                            setQuery({
-                              ...query,
-                              sort: column,
-                              descending:
-                                query.sort === column && !query.descending,
-                              page: 1,
-                            })
+                        <th
+                          key={key}
+                          className={width}
+                          scope="col"
+                          aria-sort={
+                            sorted
+                              ? visibleQuery.descending
+                                ? "descending"
+                                : "ascending"
+                              : undefined
                           }
                         >
-                          {title}
-                          {sorted && (
-                            <span aria-hidden="true">
-                              {visibleQuery.descending ? "▾" : "▴"}
-                            </span>
-                          )}
-                        </button>
-                      </th>
+                          <button
+                            type="button"
+                            className={sort}
+                            aria-label={column}
+                            onClick={() =>
+                              setQuery({
+                                ...query,
+                                sort: column,
+                                descending:
+                                  query.sort === column && !query.descending,
+                                page: 1,
+                              })
+                            }
+                          >
+                            {title}
+                            {sorted && (
+                              <span aria-hidden="true">
+                                {visibleQuery.descending ? "▾" : "▴"}
+                              </span>
+                            )}
+                          </button>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <GameRows
+                  selectBeforeOpen={selectBeforeOpen}
+                  columns={visible.map(({ key }) => key)}
+                  inactive={updating}
+                  browse={
+                    page
+                      ? {
+                          selection,
+                          select: (next) =>
+                            setPicked({ page, selection: next }),
+                          copy,
+                          act,
+                          showPreview: () => hidePreview(false),
+                        }
+                      : undefined
+                  }
+                  rows={page?.rows ?? []}
+                  open={(number, background) => {
+                    if (!page || updating) return;
+                    const index = page.rows.findIndex(
+                      (row) => row.number === number,
                     );
-                  })}
-                </tr>
-              </thead>
-              <GameRows
-                selectBeforeOpen={selectBeforeOpen}
-                columns={visible.map(({ key }) => key)}
-                inactive={updating}
-                browse={
-                  page
-                    ? {
-                        selection,
-                        select: (next) => setPicked({ page, selection: next }),
-                        copy,
-                        act,
-                        showPreview: () => hidePreview(false),
-                      }
-                    : undefined
-                }
-                rows={page?.rows ?? []}
-                open={(number, background) => {
-                  if (!page || updating) return;
-                  const index = page.rows.findIndex(
-                    (row) => row.number === number,
-                  );
-                  if (index >= 0)
-                    open(
-                      number,
-                      query,
-                      (query.page - 1) * pageSize + index + 1,
-                      page.total,
-                      background,
-                    );
-                }}
-              />
-            </table>
+                    if (index >= 0)
+                      open(
+                        number,
+                        query,
+                        (query.page - 1) * pageSize + index + 1,
+                        page.total,
+                        background,
+                      );
+                  }}
+                />
+              </table>
+            </div>
           </div>
-        </div>
-      </GamePreview>
+        </GamePreview>
+      )}
     </>
   );
 }

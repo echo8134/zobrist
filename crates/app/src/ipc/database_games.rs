@@ -11,7 +11,9 @@ use shakmaty::{CastlingMode, Chess, Color, Position, PositionError, Role, fen::F
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, MainLine, Move};
-use zobrist_store::{Database, GameColumn, GameQuery, pgn_year};
+use zobrist_store::{
+    Database, GameColumn, GameQuery, NameColumn, NameKind, NameQuery, pgn_rating, pgn_year,
+};
 
 use super::database_collection::{
     database_error, open_comparison, open_database, open_source, with_position_source,
@@ -73,6 +75,10 @@ impl From<SavedQuery> for DatabaseGameQuery {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(default)]
 struct HeaderFilters {
+    /// Whole names chosen in the list of players. Each of them plays in the game.
+    players: Vec<String>,
+    /// The whole event name chosen in the list of tournaments.
+    tournament: Option<String>,
     /// Part of the name on the other side of the player.
     opponent: String,
     white: String,
@@ -150,7 +156,11 @@ fn eco_bound(code: &str, digit: char) -> io::Result<Option<u16>> {
 }
 
 impl HeaderFilters {
-    fn predicate(self, player: &str) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool> {
+    fn predicate(
+        self,
+        player: &str,
+        event: &str,
+    ) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
         let years = year_range(self.since, self.until)?;
         let codes = closed_range(
             eco_bound(&self.eco_from, '0')?,
@@ -162,20 +172,25 @@ impl HeaderFilters {
             self.elo_through,
             "The lowest Elo must not be above the highest Elo.",
         )?;
-        let [player, opponent, white, black] = [player, &self.opponent, &self.white, &self.black]
-            .map(|name| name.trim().to_lowercase());
+        let [player, event, opponent, white, black] =
+            [player, event, &self.opponent, &self.white, &self.black]
+                .map(|text| text.trim().to_lowercase());
         let has = |name: &str, part: &str| part.is_empty() || name.to_lowercase().contains(part);
         Ok(move |row: &zobrist_store::PgnGameRow| {
-            let rating = |elo: &Option<String>| {
-                elo.as_ref()
-                    .and_then(|elo| elo.trim().parse().ok())
-                    .filter(|&elo: &u16| elo > 0)
-            };
+            let rating = |elo: &Option<String>| elo.as_deref().and_then(pgn_rating);
             has(&row.white, &white)
                 && has(&row.black, &black)
-                && (opponent.is_empty()
-                    || has(&row.white, &player) && has(&row.black, &opponent)
+                && has(&row.event, &event)
+                && (has(&row.white, &player) && has(&row.black, &opponent)
                     || has(&row.black, &player) && has(&row.white, &opponent))
+                && self
+                    .players
+                    .iter()
+                    .all(|name| row.white == *name || row.black == *name)
+                && self
+                    .tournament
+                    .as_ref()
+                    .is_none_or(|name| row.event == *name)
                 && years.as_ref().is_none_or(|years| {
                     pgn_year(&row.date).is_some_and(|year| years.contains(&year))
                 })
@@ -213,10 +228,7 @@ enum DatabaseGameColumn {
 
 impl DatabaseGameQuery {
     pub(super) fn list(self, path: &Path) -> io::Result<Response> {
-        let trimmed = |text: Option<String>| text.map(|text| text.trim().to_owned());
         let query = GameQuery {
-            player: trimmed(self.player),
-            event: trimmed(self.event),
             sort: match self.sort {
                 DatabaseGameColumn::Number => GameColumn::Number,
                 DatabaseGameColumn::White => GameColumn::White,
@@ -230,12 +242,14 @@ impl DatabaseGameQuery {
         };
         let mut database = open_database(path)?;
         // Without a filter the store reads only the rows of the page.
-        let list = if self.extra == HeaderFilters::default() {
+        let list = if self.player.is_none()
+            && self.event.is_none()
+            && self.extra == HeaderFilters::default()
+        {
             database.query(&query, Some(self.page))
         } else {
-            let player = query.player.as_deref().unwrap_or_default();
-            let predicate = self.extra.predicate(player)?;
-            database.query_filtered(&query, Some(self.page), predicate)
+            let page = self.page;
+            database.query_filtered(&query, Some(page), self.predicate()?)
         }
         .map_err(database_error)?;
         Ok(Response::ListDatabaseGames {
@@ -243,6 +257,100 @@ impl DatabaseGameQuery {
             total: list.total,
         })
     }
+
+    fn predicate(self) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
+        self.extra.predicate(
+            self.player.as_deref().unwrap_or_default(),
+            self.event.as_deref().unwrap_or_default(),
+        )
+    }
+}
+
+/// A sorted page of the players or tournaments of a collection, numbered from one.
+#[derive(Clone, Deserialize, TS)]
+pub struct DatabaseNameQuery {
+    /// Only the games that match these filters count. Their order and page have no effect.
+    games: DatabaseGameQuery,
+    of: DatabaseNames,
+    /// Part of the name.
+    find: String,
+    sort: DatabaseNameColumn,
+    descending: bool,
+    #[ts(type = "number")]
+    page: NonZeroUsize,
+}
+
+#[derive(Clone, Copy, Deserialize, TS)]
+enum DatabaseNames {
+    Players,
+    Tournaments,
+}
+
+#[derive(Clone, Copy, Deserialize, TS)]
+enum DatabaseNameColumn {
+    Name,
+    Games,
+    Score,
+    Elo,
+    Years,
+}
+
+/// One player or tournament.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+pub struct DatabaseNameRow {
+    name: String,
+    games: usize,
+    /// The points in finished games as a percentage. White's points in a tournament.
+    score: Option<String>,
+    /// The highest rating of a player or the average rating in a tournament.
+    elo: Option<u16>,
+    /// The first and last year.
+    years: Option<(u16, u16)>,
+}
+
+impl DatabaseNameQuery {
+    pub(super) fn list(self, path: &Path) -> io::Result<Response> {
+        let query = NameQuery {
+            kind: match self.of {
+                DatabaseNames::Players => NameKind::Player,
+                DatabaseNames::Tournaments => NameKind::Event,
+            },
+            find: self.find.trim().to_owned(),
+            sort: match self.sort {
+                DatabaseNameColumn::Name => NameColumn::Name,
+                DatabaseNameColumn::Games => NameColumn::Games,
+                DatabaseNameColumn::Score => NameColumn::Score,
+                DatabaseNameColumn::Elo => NameColumn::Elo,
+                DatabaseNameColumn::Years => NameColumn::Years,
+            },
+            descending: self.descending,
+        };
+        let list = open_database(path)?
+            .names(&query, self.page, self.games.predicate()?)
+            .map_err(database_error)?;
+        let rows = list.rows.into_iter().map(|row| DatabaseNameRow {
+            score: percent(row.half_points, row.finished),
+            name: row.name,
+            games: row.games,
+            elo: row.elo,
+            years: row.years,
+        });
+        Ok(Response::ListDatabaseNames {
+            rows: rows.collect(),
+            total: list.total,
+        })
+    }
+}
+
+/// The share of points in finished games, rounded to a tenth of a percent.
+fn percent(half_points: usize, finished: usize) -> Option<String> {
+    let finished = finished as u128;
+    let tenths = (half_points as u128 * 500 + finished / 2).checked_div(finished)?;
+    Some(if tenths.is_multiple_of(10) {
+        format!("{}%", tenths / 10)
+    } else {
+        format!("{}.{}%", tenths / 10, tenths % 10)
+    })
 }
 
 /// A board position and the requested page of examples from a local collection.
@@ -284,20 +392,12 @@ struct DatabaseMoveStats {
 
 impl From<zobrist_store::DatabaseMove> for DatabaseMoveStats {
     fn from(row: zobrist_store::DatabaseMove) -> Self {
-        let finished = (row.white_wins + row.draws + row.black_wins) as u128;
-        let percent = |half_points: u128| {
-            let tenths = (half_points * 500 + finished / 2).checked_div(finished)?;
-            Some(if tenths.is_multiple_of(10) {
-                format!("{}%", tenths / 10)
-            } else {
-                format!("{}.{}%", tenths / 10, tenths % 10)
-            })
-        };
+        let finished = row.white_wins + row.draws + row.black_wins;
         Self {
             san: row.san,
             games: row.games,
-            white_score: percent(2 * row.white_wins as u128 + row.draws as u128),
-            draws: percent(2 * row.draws as u128),
+            white_score: percent(2 * row.white_wins + row.draws, finished),
+            draws: percent(2 * row.draws, finished),
         }
     }
 }
@@ -1068,6 +1168,153 @@ mod tests {
         ] {
             assert_eq!(listed(&path, &filters), expected, "{filters}");
         }
+        Ok(())
+    }
+
+    const CLUB: &str = r#"[Event "Harbor Open"]
+[White "Ada"]
+[Black "Ben"]
+[Date "1990.??.??"]
+[Result "1-0"]
+[WhiteElo "2600"]
+[BlackElo "2501"]
+
+1. e4 1-0
+
+[Event "Harbor Open"]
+[White "Cora"]
+[Black "Ada"]
+[Date "2001.05.01"]
+[Result "1/2-1/2"]
+[WhiteElo "2400"]
+[BlackElo "2650"]
+
+1. e4 1/2-1/2
+
+[Event "?"]
+[White "Ben"]
+[Black "Ada"]
+[Date "????.??.??"]
+[Result "1-0"]
+
+1. e4 1-0
+
+[Event "Spring Cup"]
+[White "Dan"]
+[Black "?"]
+[Date "2003.??.??"]
+[Result "*"]
+
+1. e4 *
+"#;
+
+    #[test]
+    fn a_chosen_name_matches_only_as_a_whole() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Club.zobrist");
+        fs::write(&source, CLUB)?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        for (filters, expected) in [
+            (json!({"event": "harbor"}), json!([1, 2])),
+            (json!({"extra": {"players": ["Ben"]}}), json!([1, 3])),
+            (json!({"extra": {"players": ["Ben", "Ada"]}}), json!([1, 3])),
+            (json!({"extra": {"players": ["Ben", "Cora"]}}), json!([])),
+            (json!({"extra": {"players": ["Be"]}}), json!([])),
+            (
+                json!({"player": "c", "extra": {"players": ["Ada"]}}),
+                json!([2]),
+            ),
+            (
+                json!({"extra": {"tournament": "Harbor Open"}}),
+                json!([1, 2]),
+            ),
+            (json!({"extra": {"tournament": "Harbor"}}), json!([])),
+        ] {
+            assert_eq!(listed(&path, &filters), expected, "{filters}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn players_and_tournaments_add_up_the_games_that_match_the_filters() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Club.zobrist");
+        fs::write(&source, CLUB)?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        let list = |of, sort, descending, find, page, filters: serde_json::Value| {
+            let mut games = json!({"sort": "Number", "descending": false, "page": 1});
+            games["extra"] = filters;
+            let query: DatabaseNameQuery = serde_json::from_value(json!({
+                "games": games, "of": of, "find": find,
+                "sort": sort, "descending": descending, "page": page,
+            }))
+            .unwrap();
+            query.list(&path).map(|answer| json!(answer))
+        };
+        let names = |of, sort, descending| -> io::Result<serde_json::Value> {
+            Ok(list(of, sort, descending, "", 1, json!({}))?["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["name"].clone())
+                .collect())
+        };
+        assert_eq!(
+            list("Players", "Games", true, "", 1, json!({}))?,
+            json!({"type": "ListDatabaseNames", "total": 4, "rows": [
+                {"name": "Ada", "games": 3, "score": "50%", "elo": 2650, "years": [1990, 2001]},
+                {"name": "Ben", "games": 2, "score": "50%", "elo": 2501, "years": [1990, 1990]},
+                {"name": "Cora", "games": 1, "score": "50%", "elo": 2400, "years": [2001, 2001]},
+                {"name": "Dan", "games": 1, "score": null, "elo": null, "years": [2003, 2003]},
+            ]})
+        );
+        assert_eq!(
+            list("Tournaments", "Name", false, "", 1, json!({}))?,
+            json!({"type": "ListDatabaseNames", "total": 2, "rows": [
+                {"name": "Harbor Open", "games": 2, "score": "75%", "elo": 2538, "years": [1990, 2001]},
+                {"name": "Spring Cup", "games": 1, "score": null, "elo": null, "years": [2003, 2003]},
+            ]})
+        );
+        assert_eq!(
+            list(
+                "Players",
+                "Score",
+                true,
+                " A",
+                1,
+                json!({"results": ["1-0"], "until": 1995})
+            )?["rows"],
+            json!([
+                {"name": "Ada", "games": 1, "score": "100%", "elo": 2600, "years": [1990, 1990]}
+            ])
+        );
+        assert_eq!(
+            list("Players", "Name", false, "", 2, json!({}))?,
+            json!({"type": "ListDatabaseNames", "total": 4, "rows": []})
+        );
+        assert_eq!(
+            names("Players", "Name", true)?,
+            json!(["Dan", "Cora", "Ben", "Ada"])
+        );
+        // A name without a value stands last in both directions.
+        assert_eq!(
+            names("Players", "Elo", false)?,
+            json!(["Cora", "Ben", "Ada", "Dan"])
+        );
+        assert_eq!(
+            names("Players", "Elo", true)?,
+            json!(["Ada", "Ben", "Cora", "Dan"])
+        );
+        assert_eq!(
+            names("Players", "Years", true)?,
+            json!(["Dan", "Cora", "Ada", "Ben"])
+        );
+        assert!(
+            list("Players", "Name", false, "", 1, json!({"eco_from": "F"})).is_err(),
+            "a filter that the window refuses is refused here too"
+        );
         Ok(())
     }
 

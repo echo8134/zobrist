@@ -30,7 +30,7 @@ use zobrist_store::{
 };
 
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
-use super::{DatabaseGameQuery, Response, RunningWrite};
+use super::{DatabaseGameQuery, DatabaseNameQuery, Response, RunningWrite};
 
 /// One local collection in the Databases list.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -133,6 +133,13 @@ pub enum DatabaseRequest {
         /// The filters, ordering and page chosen by the player.
         query: DatabaseGameQuery,
     },
+    /// Browse the players or tournaments of one native collection.
+    ListDatabaseNames {
+        /// The collection on this device.
+        path: PathBuf,
+        /// The filters, ordering and page chosen by the player.
+        query: DatabaseNameQuery,
+    },
     /// Verify the chosen database and keep its location.
     AddDatabase {
         /// The absolute path chosen by the player.
@@ -215,6 +222,7 @@ impl DatabaseRequest {
                 Ok(Response::ListDatabaseMembers { members })
             }
             Self::ListDatabaseGames { path, query } => query.list(&path),
+            Self::ListDatabaseNames { path, query } => query.list(&path),
             Self::AddDatabase { path } => {
                 let games = game_count(&path)?;
                 let entries =

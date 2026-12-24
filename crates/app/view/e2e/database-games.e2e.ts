@@ -929,6 +929,89 @@ describe("games in a collection", () => {
     });
   });
 
+  it("lists players and tournaments behind the filters and shows the games of a chosen one", async () => {
+    await onSharedCollection(async (app, _browse) => {
+      const main = app.$("main:not([hidden])");
+      const view = (name: string) =>
+        main.$('fieldset[aria-label="View"]').$(`button=${name}`);
+      const expectRows = (list: string, rows: string[][]) =>
+        app.waitUntil(
+          async () =>
+            isDeepStrictEqual(
+              await app.execute<string[][], [string]>(
+                `return Array.from(document.querySelectorAll(arguments[0]), row => Array.from(row.cells, cell => cell.textContent))`,
+                `main:not([hidden]) table[aria-label="${list}"]:not([aria-busy="true"]) tbody tr`,
+              ),
+              rows,
+            ),
+          { timeoutMsg: `Expected ${list} ${JSON.stringify(rows)}` },
+        );
+      const choose = (list: string, name: string) =>
+        nativeClick(
+          app,
+          main.$(`table[aria-label="${list}"]`).$(`button=${name}`),
+        );
+      const ada = ["Ada", "3", "100%", "–", "2024–2025"];
+      const ben = ["Ben", "2", "25%", "–", "2024–2025"];
+      const cora = ["Cora", "2", "25%", "–", "2025"];
+      const dan = ["Dan", "1", "–", "–", "–"];
+
+      await view("Players").click();
+      await expectRows("Players", [ada, ben, cora, dan]);
+      expect(await main.$('[role="toolbar"]').getSize("height")).toBe(34);
+      await expect(main.$("button=Actions")).not.toExist();
+      await main.$('table[aria-label="Players"]').$("button=Player").click();
+      await main.$('table[aria-label="Players"]').$("button=Player").click();
+      await expectRows("Players", [dan, cora, ben, ada]);
+      await main.$("aria/Find players").setValue("AD");
+      await expectRows("Players", [ada]);
+      await main.$("aria/Find players").setValue("nobody");
+      await expect(main.$("p*=No matching players")).toBeDisplayed();
+      await main.$("aria/Find players").setValue("ada");
+      await expectRows("Players", [ada]);
+
+      await choose("Players", "Ada");
+      await expectNumbers(app, [1, 2, 4]);
+      await expect(view("Games")).toBeFocused();
+      await expect(
+        searchesAndFilters(app).$("aria/Remove filter Player is Ada"),
+      ).toBeDisplayed();
+
+      // The lists count only the games that the filters leave.
+      await view("Players").click();
+      await expectRows("Players", [
+        ada,
+        ["Ben", "1", "0%", "–", "2024"],
+        ["Cora", "1", "0%", "–", "2025"],
+        dan,
+      ]);
+      await choose("Players", "Cora");
+      await expectNumbers(app, [2]);
+      await view("Tournaments").click();
+      await expectRows("Tournaments", [
+        ["Harbor Open", "1", "0%", "–", "2025"],
+      ]);
+
+      await showFilters(app);
+      const chosen = app.$('dialog:modal fieldset[aria-label="Chosen names"]');
+      await chosen.$("aria/Remove filter Player is Cora").click();
+      await applyFilters(app, "Show 3 games");
+      await expectRows("Tournaments", [
+        ["Harbor Open", "2", "50%", "–", "2024–2025"],
+        ["Spring Cup", "1", "–", "–", "–"],
+      ]);
+      await main.$("aria/Clear filters").click();
+      await expectRows("Tournaments", [
+        ["Harbor Open", "2", "50%", "–", "2024–2025"],
+        ["Spring Cup", "2", "50%", "–", "2025"],
+      ]);
+      await choose("Tournaments", "Spring Cup");
+      await expectNumbers(app, [3, 4]);
+      await main.$("aria/Clear filters").click();
+      await expectNumbers(app, [1, 2, 3, 4]);
+    });
+  });
+
   it("sorts by White in both directions, keeping equal names in game order", async () => {
     await onSharedCollection(async (app, _browse) => {
       const white = app.$(table).$("button=White");
