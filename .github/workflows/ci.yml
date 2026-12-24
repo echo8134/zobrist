@@ -24,9 +24,10 @@ jobs:
       matrix:
         include:
           - { args: --code, cache: code }
-          - { args: --windows 1/3, cache: windows }
-          - { args: --windows 2/3, cache: windows }
-          - { args: --windows 3/3, cache: windows }
+          - { args: --windows 1/4, cache: windows }
+          - { args: --windows 2/4, cache: windows }
+          - { args: --windows 3/4, cache: windows }
+          - { args: --windows 4/4, cache: windows }
     name: part (${{ matrix.args }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -64,10 +65,12 @@ jobs:
             -o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -o Acquire::Retries=1
             -o "Dir::State::Lists=$HOME/apt/lists" -o "Dir::Cache::Archives=$HOME/apt/archives"
             -o APT::Keep-Downloaded-Packages=true
+            # The runner is thrown away after the job, so no file has to reach the disk.
+            -o Dpkg::Options::=--force-unsafe-io
           )
           mkdir -p ~/apt/lists/partial ~/apt/archives/partial
           if [ "$CACHED" != true ]; then sudo apt-get "${apt_options[@]}" update; fi
-          sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends libwebkit2gtk-4.1-dev libdbus-1-dev
+          sudo NEEDRESTART_SUSPEND=1 apt-get "${apt_options[@]}" install --yes --no-install-recommends libwebkit2gtk-4.1-dev libdbus-1-dev
           # The cache step runs without root and cannot read these.
           sudo rm -rf ~/apt/{lists,archives}/{lock,partial}
           sudo chown -R "$USER" ~/apt

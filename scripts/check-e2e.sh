@@ -6,20 +6,25 @@
 set -u -o pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
+if [ "${1:-}" != "--image" ]; then
+  if ! [[ "${1:-1/1}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    echo "check-e2e: $1 is not a share like 1/3" >&2
+    exit 1
+  fi
+  machine=$((BASH_REMATCH[1] - 1))
+  machines=${BASH_REMATCH[2]}
+
+  # The gate builds the image of the displays in the background. The build of the app comes first,
+  # so that it does not wait for that image.
+  cargo build -p zobrist-app -p zobrist-cli --features webdriver --locked || exit 1
+fi
+
 # The tag names the content of the Dockerfile, so the image is built again only when that changes.
 image="zobrist-display:$(sha256sum scripts/display.Dockerfile | cut -c 1-12)"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   docker build --quiet --tag "$image" - <scripts/display.Dockerfile >/dev/null || exit 1
 fi
 [ "${1:-}" = "--image" ] && exit 0
-if ! [[ "${1:-1/1}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
-  echo "check-e2e: $1 is not a share like 1/3" >&2
-  exit 1
-fi
-machine=$((BASH_REMATCH[1] - 1))
-machines=${BASH_REMATCH[2]}
-
-cargo build -p zobrist-app -p zobrist-cli --features webdriver --locked || exit 1
 
 view=crates/app/view
 shopt -s nullglob
