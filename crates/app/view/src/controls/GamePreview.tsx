@@ -15,14 +15,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { PreviewBoard } from "../../component";
-import { IconButton } from "../../controls/IconButton";
-import { moveLabel, NotationLines } from "../../controls/Notation";
-import { currentMove } from "../../controls/notationView";
-import type { DatabaseGame } from "../../generated/DatabaseGame";
-import type { PreviewPosition } from "../../generated/PreviewPosition";
-import { ask, errorText } from "../../ipc";
+import { PreviewBoard } from "../component";
+import type { DatabaseGame } from "../generated/DatabaseGame";
+import type { PreviewPosition } from "../generated/PreviewPosition";
+import { ask, errorText } from "../ipc";
 import styles from "./GamePreview.module.css";
+import { IconButton } from "./IconButton";
+import { moveLabel, NotationLines } from "./Notation";
+import { currentMove } from "./notationView";
 
 const {
   area,
@@ -60,6 +60,8 @@ export function GamePreview({
         number: number;
         title: string;
         initialPly?: number;
+        /** The version of the PGN file that holds the game. A game of a database has none. */
+        pgnVersion?: string | undefined;
       }
     | undefined;
   /** Copies these SAN moves, played from the initial ply. Resolves to a message when nothing was added. */
@@ -80,7 +82,7 @@ export function GamePreview({
   }>();
   const [flipped, flip] = useState(false);
   const [place, setPlace] = useState(start);
-  const { path, number, initialPly = 0 } = game ?? {};
+  const { path, number, initialPly = 0, pgnVersion } = game ?? {};
   const answer =
     result && result.path === path && result.number === number
       ? result.answer
@@ -103,7 +105,8 @@ export function GamePreview({
       if (!active) return;
       try {
         const { game, positions } = await ask({
-          type: "PreviewDatabaseGame",
+          type:
+            pgnVersion === undefined ? "PreviewDatabaseGame" : "PreviewPgnGame",
           path,
           number,
         });
@@ -122,7 +125,7 @@ export function GamePreview({
     return () => {
       active = false;
     };
-  }, [path, number, initialPly]);
+  }, [path, number, initialPly, pgnVersion]);
 
   useLayoutEffect(() => {
     const line = text.current;

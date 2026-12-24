@@ -516,7 +516,11 @@ describe("the board's position in a collection", () => {
         "aria-selected",
         "true",
       );
-      await app.$("main:not([hidden]) table tbody tr").click();
+      await nativeClick(
+        app,
+        app.$("main:not([hidden]) table tbody tr"),
+        "double",
+      );
       await expect(boards()).toBeElementsArrayOfSize(2);
       await expect(notation().$$(sideLine)).toBeElementsArrayOfSize(3);
       expect(await moves(sideLine)).toEqual(["d4", "d5", "Bg2"]);

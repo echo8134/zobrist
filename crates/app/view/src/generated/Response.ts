@@ -131,6 +131,14 @@ game: DatabaseGame,
 /**
  * The board at the start and after each move, in the order of the notation.
  */
+positions: Array<PreviewPosition>, } | { "type": "PreviewPgnGame", 
+/**
+ * The game with its comments, symbols and variations.
+ */
+game: DatabaseGame, 
+/**
+ * The board at the start and after each move, in the order of the notation.
+ */
 positions: Array<PreviewPosition>, } | { "type": "ComposeDatabase", 
 /**
  * File created.

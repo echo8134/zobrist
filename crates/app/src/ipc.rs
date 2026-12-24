@@ -741,6 +741,13 @@ pub enum Response {
         /// The board at the start and after each move, in the order of the notation.
         positions: Vec<PreviewPosition>,
     },
+    /// A game of a PGN file to look through beside its list.
+    PreviewPgnGame {
+        /// The game with its comments, symbols and variations.
+        game: DatabaseGame,
+        /// The board at the start and after each move, in the order of the notation.
+        positions: Vec<PreviewPosition>,
+    },
     /// A new collection or independent backup.
     ComposeDatabase {
         /// File created.

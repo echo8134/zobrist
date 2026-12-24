@@ -250,7 +250,7 @@ function answerWith(...answers: object[]) {
 test("copies the PGN of the selected games in the order of the list", async () => {
   selectTwoAndFive();
   answerWith({ type: "UseDatabaseGames", text: "game 5\n\ngame 2\n" });
-  await browse().act(2, "Copy");
+  await browse().act?.(2, "Copy");
   expect(vi.mocked(ask).mock.calls).toEqual([
     [
       {
@@ -269,7 +269,7 @@ test("copies the PGN of the selected games in the order of the list", async () =
 test("an action on a row outside the selection takes only that row and keeps the selection", async () => {
   selectTwoAndFive();
   answerWith({ type: "UseDatabaseGames", text: "game 3\n" });
-  await browse().act(3, "Copy");
+  await browse().act?.(3, "Copy");
   expect(vi.mocked(ask).mock.lastCall?.[0]).toMatchObject({ numbers: [3] });
   const page = render();
   expect(page).toContain("Copied 1 game<");
@@ -307,7 +307,7 @@ test.each([
   async (action, dialog) => {
     selectTwoAndFive();
     answerWith({ type: dialog.type, path: null });
-    await browse().act(5, action);
+    await browse().act?.(5, action);
     expect(vi.mocked(ask).mock.calls).toEqual([[dialog]]);
     expect(created).not.toHaveBeenCalled();
     expect(render()).toContain('<span role="status">2 selected</span>');
@@ -320,7 +320,7 @@ test("exports to the chosen PGN and leaves the list of databases alone", async (
     { type: "PickPgnPath", path: "/games/Two.pgn" },
     { type: "UseDatabaseGames", text: null },
   );
-  await browse().act(5, "Export");
+  await browse().act?.(5, "Export");
   expect(vi.mocked(ask).mock.lastCall?.[0]).toEqual({
     type: "UseDatabaseGames",
     path,
@@ -337,7 +337,7 @@ test("a new training collection is announced to the list of databases", async ()
     { type: "PickNewDatabasePath", path: "/games/Drill.zobrist" },
     { type: "UseDatabaseGames", text: null },
   );
-  await browse().act(5, "Train");
+  await browse().act?.(5, "Train");
   expect(vi.mocked(ask).mock.lastCall?.[0]).toEqual({
     type: "UseDatabaseGames",
     path,
@@ -354,7 +354,7 @@ test("a refused destination shows the reason and announces nothing", async () =>
   vi.mocked(ask).mockRejectedValueOnce(
     "A file already exists at /games/Drill.zobrist. Choose a new file.",
   );
-  await browse().act(5, "Train");
+  await browse().act?.(5, "Train");
   expect(created).not.toHaveBeenCalled();
   expect(render()).toMatch(
     /role="alert"[^>]*>A file already exists at \/games\/Drill\.zobrist\. Choose a new file\.</,
@@ -365,7 +365,7 @@ test("a PGN that cannot be read is reported instead of a refused clipboard", asy
   selectTwoAndFive();
   vi.mocked(ask).mockRejectedValueOnce("File unavailable");
   write.mockRejectedValue(new Error("NotAllowedError"));
-  await browse().act(5, "Copy");
+  await browse().act?.(5, "Copy");
   const page = render();
   expect(page).toMatch(/role="alert"[^>]*>File unavailable</);
   expect(page).not.toContain("Copied");

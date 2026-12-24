@@ -97,6 +97,14 @@ pub enum DatabaseRequest {
         #[ts(type = "number")]
         number: NonZeroU64,
     },
+    /// Preview a game of a PGN file without opening it.
+    PreviewPgnGame {
+        /// The path of the file.
+        path: PathBuf,
+        /// The number of the game in the file, counting from 1.
+        #[ts(type = "number")]
+        number: NonZeroU64,
+    },
     /// Copy, export or train from the games selected in one collection.
     UseDatabaseGames {
         /// Collection containing the games. It stays unchanged.
@@ -223,6 +231,7 @@ impl DatabaseRequest {
             Self::SaveCollectionCard { path, card } => library::save(directory, path, card),
             Self::EditCollectionTags { edit } => library::edit_tags(directory, edit),
             Self::PreviewDatabaseGame { path, number } => library::preview(&path, number),
+            Self::PreviewPgnGame { path, number } => library::preview_pgn(&path, number),
             Self::UseDatabaseGames {
                 path,
                 numbers,

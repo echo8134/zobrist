@@ -16,6 +16,7 @@ import { chooseBoardTool, play, waitForSession } from "./board";
 import { shareApp, visitPage, withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
 import { documentTab } from "./library";
+import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { tile } from "./tiles";
 
@@ -278,11 +279,13 @@ describe("deleting one PGN game on PGN files", function () {
     const appended = `${bea}\n[White "Bea"]\n[Black "Bo"]\n\n1. d4 d5 *\n`;
     await openClub(pair, async (session) => {
       const openGame = (number: number) =>
-        session
-          .$(
-            `main:not([hidden]) table button[aria-label="Open game ${number}"]`,
-          )
-          .click();
+        nativeClick(
+          session,
+          session.$(
+            `main:not([hidden]) table button[aria-label="Preview game ${number}"]`,
+          ),
+          "double",
+        );
       const tabs = () => session.$$('header [role="tab"][data-board-tab]');
       const notation = () => tile("Notation", session).$$("ol button");
       const expectCurrentMove = (move: string) =>
@@ -360,7 +363,7 @@ describe("deleting one PGN game on PGN files", function () {
       async (app) => {
         await app.$("nav").$("aria/Files").click();
         await pick("File", path, app);
-        await app.$("aria/Open game 2").click();
+        await nativeClick(app, app.$("aria/Preview game 2"), "double");
         await tile("Notation", app).$("ol").$("button=d4").click();
         await play(app, "d7", "d5", "d5");
         await showFile(app, path);

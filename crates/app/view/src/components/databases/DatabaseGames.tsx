@@ -17,8 +17,10 @@ import {
 } from "react";
 import files from "../../controls/CollectionPage.module.css";
 import styles from "../../controls/DocumentPage.module.css";
+import { GamePreview } from "../../controls/GamePreview";
 import {
   basicColumns,
+  copyRows,
   type GameAction,
   type GameColumn,
   GameRows,
@@ -39,7 +41,6 @@ import {
   FilterGames,
   noFilters,
 } from "./FilterGames";
-import { GamePreview } from "./GamePreview";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
 import { PrintGames } from "./PrintGames";
 
@@ -246,15 +247,13 @@ export function DatabaseGames({
   }
   async function copy(number: number) {
     if (!page || updating) return;
-    const rows = gamesFor(page.rows, selection, number);
-    const text = rows
-      .map((row) =>
-        [row.number, ...visible.map(({ key }) => row[key] ?? "–")].join("\t"),
-      )
-      .join("\n");
     try {
-      await navigator.clipboard.writeText(text);
-      setDone(rows.length === 1 ? "Copied row" : `Copied ${rows.length} rows`);
+      setDone(
+        await copyRows(
+          gamesFor(page.rows, selection, number),
+          visible.map(({ key }) => key),
+        ),
+      );
     } catch (error) {
       setFailure(errorText(error));
     }
