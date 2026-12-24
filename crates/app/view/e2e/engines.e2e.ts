@@ -639,7 +639,7 @@ done
         await about.click();
         const evidence = session.$("dialog:modal");
         await expect(evidence).toHaveText(
-          expect.stringContaining("PlentyChess 8.0.0 64-bit, 2,579 games"),
+          expect.stringContaining("PlentyChess 8.0.0 64-bit, 2,616 games"),
         );
         nativeKey("escape");
         await expect(evidence).not.toExist();

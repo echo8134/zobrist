@@ -279,9 +279,9 @@ test("a card shows an Elo rating only for the exact release that a rating list t
   expect(rated).toContain(
     "<dt>Rating</dt><dd>3628 Elo (+10 −10), comparable only within this list</dd>",
   );
-  expect(rated).toContain("<dt>List</dt><dd>CCRL 40/15, 18 December 2026</dd>");
+  expect(rated).toContain("<dt>List</dt><dd>CCRL 40/15, 24 December 2026</dd>");
   expect(rated).toContain(
-    "<dt>Tested</dt><dd>Stockfish 19 64-bit, 1,759 games</dd>",
+    "<dt>Tested</dt><dd>Stockfish 19 64-bit, 1,805 games</dd>",
   );
   expect(rated).toContain(
     "<dt>Conditions</dt><dd>40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.</dd>",
@@ -311,15 +311,16 @@ test("a card shows an Elo rating only for the exact release that a rating list t
 
 // An engine, its displayed name and version, its Elo, margin and games on the list, and its license.
 const ratedExtras = [
-  ["Reckless", "Reckless", "0.9.0", 3620, 8, "3,491", "AGPL v3"],
-  ["PlentyChess", "PlentyChess", "8.0.0", 3617, 9, "2,579", "GPL v3"],
-  ["Coda", "Coda", "0.9.5", 3612, 14, "946", "GPL v3"],
-  ["Pawnocchio", "pawnocchio", "2.0.1", 3611, 8, "3,024", "GPL v3"],
-  ["Hobbes", "Hobbes", "4.0", 3610, 13, "1,072", "MIT"],
-  ["Viridithas", "Viridithas", "20.0.0", 3610, 8, "3,060", "MIT"],
-  ["Crownd", "Crownd", "1.0", 3608, 17, "625", "GPL v3"],
-  ["Cinder", "Cinder", "0.6.1", 3607, 17, "1,721", "GPL v3"],
-  ["Stormphrax", "Stormphrax", "8.0.0", 3607, 8, "3,143", "GPL v3"],
+  ["Reckless", "Reckless", "0.9.0", 3620, 8, "3,529", "AGPL v3"],
+  ["PlentyChess", "PlentyChess", "8.0.0", 3616, 9, "2,616", "GPL v3"],
+  ["Coda", "Coda", "0.9.5", 3612, 14, "994", "GPL v3"],
+  ["Pawnocchio", "pawnocchio", "2.0.1", 3611, 8, "3,064", "GPL v3"],
+  ["Hobbes", "Hobbes", "4.0", 3610, 13, "1,159", "MIT"],
+  ["Viridithas", "Viridithas", "20.0.0", 3609, 8, "3,098", "MIT"],
+  ["Crownd", "Crownd", "1.0", 3608, 15, "803", "GPL v3"],
+  ["Cinder", "Cinder", "0.6.1", 3607, 11, "1,760", "GPL v3"],
+  ["Stormphrax", "Stormphrax", "8.0.0", 3607, 8, "3,181", "GPL v3"],
+  ["Berserk", "Berserk", "14", 3600, 9, "2,266", "GPL v3"],
 ] as const;
 
 function renderExtras(
@@ -349,7 +350,7 @@ test.each(ratedExtras)(
       `<dt>Rating</dt><dd>${elo} Elo (+${margin} −${margin}), comparable only within this list</dd>`,
     );
     expect(page).toContain(
-      "<dt>List</dt><dd>CCRL 40/15, 18 December 2026</dd>",
+      "<dt>List</dt><dd>CCRL 40/15, 24 December 2026</dd>",
     );
     expect(page).toContain(
       `<dt>Tested</dt><dd>${name} ${version} 64-bit, ${games} games</dd>`,
@@ -386,7 +387,7 @@ test("the extra engines run from the highest rating to the lowest with unrated r
   const reversed = renderExtras(offers.toReversed());
   expect(names(reversed)).toHaveLength(offers.length);
   expect(ratings(reversed)).toEqual([
-    3620, 3617, 3612, 3611, 3610, 3610, 3608, 3607, 3607,
+    3620, 3616, 3612, 3611, 3610, 3609, 3608, 3607, 3607, 3600,
   ]);
   const untested = offers.map((offer) =>
     offer.engine === "Reckless" ? { ...offer, version: "0.10.0" } : offer,
@@ -400,6 +401,7 @@ test("the extra engines run from the highest rating to the lowest with unrated r
     "Crownd",
     "Cinder",
     "Stormphrax",
+    "Berserk",
     "Reckless",
   ]);
 });
@@ -426,7 +428,7 @@ test("every catalog engine has a local logo or the first letter of its name", ()
   const letters = [
     ...page.matchAll(/<span[^>]* aria-hidden="true">(\w)<\/span>/g),
   ].map(([, letter]) => letter);
-  expect(letters).toEqual(["R", "P", "C", "H", "V", "C", "S"]);
+  expect(letters).toEqual(["R", "P", "C", "H", "V", "C", "S", "B"]);
 });
 
 test.each([
