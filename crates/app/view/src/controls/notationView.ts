@@ -9,6 +9,9 @@ export type NotationView = {
 // A tab switch unmounts the face. Keep the display choice with its tile.
 export const notationViews = new WeakMap<object, NotationView>();
 
+/** The keys that open the signs of a move or, with `=`, of its position. */
+export type SymbolKey = "!" | "?" | "=";
+
 export function annotationShortcut(
   event: Pick<
     KeyboardEvent,
@@ -20,18 +23,13 @@ export function annotationShortcut(
     | "isComposing"
     | "repeat"
   >,
-): "before" | "after" | "!" | "?" | undefined {
-  if (
-    event.altKey ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.isComposing ||
-    event.repeat
-  )
-    return;
-  if (event.key.toLowerCase() === "c")
-    return event.shiftKey ? "before" : "after";
-  if (event.key === "!" || event.key === "?") return event.key;
+): "before" | "after" | SymbolKey | undefined {
+  if (event.altKey || event.isComposing || event.repeat) return;
+  const key = event.key.toLowerCase();
+  // Ctrl+A is the key of ChessBase for a comment.
+  const command = event.ctrlKey || event.metaKey;
+  if (key === (command ? "a" : "c")) return event.shiftKey ? "before" : "after";
+  if (!command && (key === "!" || key === "?" || key === "=")) return key;
   return undefined;
 }
 
