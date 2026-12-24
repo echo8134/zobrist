@@ -60,6 +60,8 @@ export const PreviewBoard = createContext<
       fen: string;
       bottomSide: Side;
       lastMove?: MoveSquares | null;
+      /** Puts the board in a frame that carries the coordinates and the drawings on it. */
+      framed?: Pick<GamePicture, "squares" | "arrows">;
     }) => ReactNode)
   | null
 >(null);

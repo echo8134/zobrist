@@ -122,7 +122,7 @@ cards: { [key in string]: CollectionCard }, } | { "type": "PreviewDatabaseGame",
  */
 game: DatabaseGame, 
 /**
- * The board after each move, in the order of the notation.
+ * The board at the start and after each move, in the order of the notation.
  */
 positions: Array<PreviewPosition>, } | { "type": "ComposeDatabase", 
 /**

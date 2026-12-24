@@ -729,7 +729,7 @@ pub enum Response {
     PreviewDatabaseGame {
         /// The game with its comments, symbols and variations.
         game: DatabaseGame,
-        /// The board after each move, in the order of the notation.
+        /// The board at the start and after each move, in the order of the notation.
         positions: Vec<PreviewPosition>,
     },
     /// A new collection or independent backup.

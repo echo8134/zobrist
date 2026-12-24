@@ -1015,7 +1015,9 @@ impl EditorState {
     }
 }
 
-fn split_comments(comments: &[String]) -> (String, Shapes) {
+/// The text and distinct shapes in these comments.
+#[must_use]
+pub fn split_comments(comments: &[String]) -> (String, Shapes) {
     let mut texts = Vec::new();
     let mut shapes = Shapes::default();
     for comment in comments {
