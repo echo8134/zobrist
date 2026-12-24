@@ -10,7 +10,7 @@ use ts_rs::TS;
 use zobrist_engine::Identity;
 
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
-use super::{CatalogEngine, EngineVariant, engine_catalog};
+use super::{CatalogEngine, EngineVariant, engine_catalog, tablebase_files};
 
 /// A change to the ordered inventory, or a request to read it.
 #[derive(Deserialize, TS)]
@@ -141,6 +141,14 @@ pub(super) fn program_to_start(
             .any(|key| key.eq_ignore_ascii_case("WeightsFile"))
     {
         values.insert("WeightsFile".to_owned(), network);
+    }
+    // An engine without this option never hears of it.
+    if !values
+        .keys()
+        .any(|key| key.eq_ignore_ascii_case("SyzygyPath"))
+        && let Some(folders) = tablebase_files::engine_path(directory)
+    {
+        values.insert("SyzygyPath".to_owned(), folders);
     }
     Ok((path, values))
 }
@@ -598,6 +606,34 @@ mod tests {
         assert_eq!(fs::read(&inventory)?, original);
         assert_eq!(fs::read(&catalog)?, b"{");
         fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn engines_get_the_tablebase_folder_unless_the_player_set_their_own() -> io::Result<()> {
+        let work = env::temp_dir().join(format!("zobrist-engine-tables-{}", process::id()));
+        let program = fixture(&work, "stockfish")?;
+        fs::write(work.join("engines.json"), serde_json::to_vec(&[&program])?)?;
+        let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/syzygy");
+        fs::write(
+            work.join("tablebase-folder.json"),
+            serde_json::to_vec(&tables)?,
+        )?;
+        assert_eq!(
+            program_to_start(&work, None)?.1,
+            BTreeMap::from([("SyzygyPath".to_owned(), tables.to_str().unwrap().to_owned())])
+        );
+        // An empty value is the player's choice to go without tables.
+        for own in ["/other/tables", ""] {
+            fs::write(
+                work.join("engine-settings.json"),
+                serde_json::to_vec(&json!({program.to_str().unwrap():{"syzygypath":own}}))?,
+            )?;
+            assert_eq!(
+                program_to_start(&work, None)?.1,
+                BTreeMap::from([("syzygypath".to_owned(), own.to_owned())])
+            );
+        }
+        fs::remove_dir_all(work)
     }
 
     #[test]

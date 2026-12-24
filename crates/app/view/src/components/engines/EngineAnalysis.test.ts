@@ -94,7 +94,7 @@ test("a download leaves analysis available on the board and toolbar", () => {
       draw: vi.fn(),
     }),
   );
-  expect(tile).toContain('aria-label="Start engine">');
+  expect(tile).toContain('aria-label="Start engine" title="Start engine">');
   const toolbar = renderToStaticMarkup(
     createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
   );
@@ -781,7 +781,12 @@ test("a poll from the first visit cannot put its lines on the board after the pl
             line_count: 2,
             maximum_lines: 5,
             lines: [
-              { evaluation, notation: "1. e4 e5", moves: ["e2e4", "e7e5"] },
+              {
+                evaluation,
+                notation: "1. e4 e5",
+                moves: ["e2e4", "e7e5"],
+                steps: [],
+              },
             ],
           },
         },
@@ -1020,7 +1025,20 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
     vi.mocked(useCloudLookup).mockReturnValue({
       type: "Evaluated",
       depth,
-      lines: [{ moves: ["e8d7"], evaluation, notation: "42... Kxd7" }],
+      lines: [
+        {
+          moves: ["e8d7"],
+          evaluation,
+          notation: "42... Kxd7",
+          steps: [
+            {
+              text: "42... Kxd7",
+              fen: "8/3k4/8/8/8/8/8/K7 w - - 0 43",
+              lastMove: { from: "e8", to: "d7" },
+            },
+          ],
+        },
+      ],
     });
     return renderToStaticMarkup(
       createElement(EngineAnalysis, {
@@ -1032,11 +1050,15 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
   };
   const tablebase = stored(null, "Draw");
   expect(tablebase).toContain("<small>Stored · tablebase</small>");
-  expect(tablebase).toContain("<strong>Draw</strong><span>42... Kxd7</span>");
+  expect(tablebase).toContain(
+    '<strong>Draw</strong><span><span data-step="0">42... Kxd7</span></span>',
+  );
   expect(tablebase).not.toContain("depth");
   const searched = stored(44, "0.00");
   expect(searched).toContain("<small>Stored · depth 44</small>");
-  expect(searched).toContain("<strong>0.00</strong><span>42... Kxd7</span>");
+  expect(searched).toContain(
+    '<strong>0.00</strong><span><span data-step="0">42... Kxd7</span></span>',
+  );
   expect(searched).not.toContain("tablebase");
   expect(useCloudLookup).toHaveBeenLastCalledWith("ChessDB", 7, 10);
   expect(ask).not.toHaveBeenCalled();

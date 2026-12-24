@@ -485,7 +485,7 @@ describe("the PGN files page", () => {
 
     await expect(rows()).toBeElementsArrayOfSize(2);
     expect(await headCells().map((cell) => cell.getText())).toEqual([
-      "#",
+      "#▴",
       "White",
       "Black",
       "Result",
@@ -495,21 +495,25 @@ describe("the PGN files page", () => {
     expect(await cellTexts()).toEqual(cleanRows);
     await expect(line()).not.toExist();
 
-    expect(await list().getSize("width")).toBe(1280 - 208 - 32 - 40);
+    expect(await list().getSize("width")).toBe(1280 - 208 - 19 - 19);
     expect(await headCells().map((cell) => cell.getSize("width"))).toEqual([
       48,
-      expect.closeTo(776 / 3, 0),
-      expect.closeTo(776 / 3, 0),
+      expect.closeTo(810 / 3, 0),
+      expect.closeTo(810 / 3, 0),
       72,
       104,
-      expect.closeTo(776 / 3, 0),
+      expect.closeTo(810 / 3, 0),
     ]);
     expect(await rows().map((row) => row.getSize("height"))).toEqual([28, 28]);
     const pathBottom =
       (await pathLine(clean).getLocation("y")) +
       (await pathLine(clean).getSize("height"));
-    expect((await searchGames().getLocation("y")) - pathBottom).toBeCloseTo(16);
-    expect((await list().getLocation("y")) - pathBottom).toBeCloseTo(52);
+    expect((await list().getLocation("y")) - pathBottom).toBeCloseTo(8);
+    const bar = selection().$('[role="toolbar"]');
+    expect(await bar.getSize("height")).toBe(34);
+    const search = await searchGames().getLocation("y");
+    expect(search).toBeGreaterThan(await bar.getLocation("y"));
+    expect(search).toBeLessThan(await pathLine(clean).getLocation("y"));
   });
 
   it("finds and opens the original game after sorting and filtering, then resumes the same list", async () => {
@@ -519,9 +523,9 @@ describe("the PGN files page", () => {
     await expect(pathLine(path)).toBeDisplayed();
     const white = list().$("button=White");
     await white.click();
-    await expect(list().$('th[aria-sort="ascending"]')).toHaveText("White");
+    await expect(list().$('th[aria-sort="ascending"]')).toHaveText("White▴");
     await white.click();
-    await expect(list().$('th[aria-sort="descending"]')).toHaveText("White");
+    await expect(list().$('th[aria-sort="descending"]')).toHaveText("White▾");
     expect(await cellTexts()).toEqual([cleanRows[1], cleanRows[0]]);
     await searchGames().setValue("EXAMPLE 2024");
     await selectOption("Filter by result", "0-1");
@@ -756,6 +760,14 @@ describe("the PGN files page", () => {
     await expect(pathLine(path)).toBeDisplayed();
     await expect(count("1–100 of 101")).toBeDisplayed();
     await expect(rows()).toBeElementsArrayOfSize(100);
+    await rows()[99]?.scrollIntoView();
+    await expect(rows()[99]).toBeDisplayedInViewport();
+    await expect(rows()[0]).not.toBeDisplayedInViewport();
+    await expect(list().$("aria/White")).toBeDisplayedInViewport();
+    await selection().$("aria/Next page").click();
+    await expect(count("101–101 of 101")).toBeDisplayed();
+    await selection().$("aria/Previous page").click();
+    await expect(rows()[0]).toBeDisplayedInViewport();
     await selection().$("aria/Next page").click();
     await expect(count("101–101 of 101")).toBeDisplayed();
     await documentTab(browser, clean).click();
@@ -796,8 +808,7 @@ describe("the PGN files page", () => {
     const lineTop = await line().getLocation("y");
     expect(lineTop - rowBottom).toBeCloseTo(8);
     const lineBottom = lineTop + (await line().getSize("height"));
-    expect((await searchGames().getLocation("y")) - lineBottom).toBeCloseTo(16);
-    expect((await list().getLocation("y")) - lineBottom).toBeCloseTo(52);
+    expect((await list().getLocation("y")) - lineBottom).toBeCloseTo(8);
   });
 
   it("says why a file cannot be opened and shows no list", async () => {

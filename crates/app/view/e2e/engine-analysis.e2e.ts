@@ -289,6 +289,48 @@ describe("the default engine on the board", () => {
           ["+0.12", "1. d4 d5"],
         ];
         await expectLines(opening);
+        // The text of a line that is wider than the tile is cut, never wrapped.
+        expect(
+          await session.execute(`
+            const text = document.querySelector('main:not([hidden]) section[aria-label="Engine analysis"] li button span');
+            const { whiteSpace, overflow, textOverflow } = getComputedStyle(text);
+            return [whiteSpace, overflow, textOverflow];
+          `),
+        ).toEqual(["nowrap", "hidden", "ellipsis"]);
+        const preview = () =>
+          session.$('main:not([hidden]) section[aria-label="Preview board"]');
+        const shownMove = () =>
+          session.execute<string[], []>(`
+            return [...document.querySelectorAll('main:not([hidden]) section[aria-label="Preview board"] square.last-move')]
+              .map(square => square.cgKey).sort();
+          `);
+        await expect(preview()).not.toExist();
+        const secondLine = () => panel().$("ol li:nth-child(2)");
+        await secondLine().$('[data-step="1"]').moveTo();
+        await expect(preview()).toBeDisplayed();
+        expect(await shownMove()).toEqual(["d5", "d7"]);
+        await secondLine().$("strong").moveTo();
+        await session.waitUntil(
+          async () => String(await shownMove()) === "d2,d4",
+        );
+        await panel().$("h2").moveTo();
+        await expect(preview()).not.toExist();
+        const tools = () =>
+          session.$('[role="menu"][aria-label="Engine tools"]');
+        await session.execute(
+          'arguments[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 400, clientY: 700 }));',
+          await panel().$("h2").getElement(),
+        );
+        await expect(tools()).toBeDisplayed();
+        await expect(tools().$("aria/Copy to notation")).not.toExist();
+        await expect(tools().$("aria/Increase number of lines")).toBeDisabled();
+        await tools().$("aria/Decrease number of lines").click();
+        await expect(panel().$("output")).toHaveText("1");
+        await tools().$("aria/Increase number of lines").click();
+        await expect(panel().$("output")).toHaveText("2");
+        await session.keys("Escape");
+        await expect(tools()).not.toExist();
+        await expectLines(opening);
         await expect(named("Save")).not.toBeEnabled();
         await expect(
           session.$$("main section[aria-label=Notation] ol li span > button"),
@@ -301,6 +343,8 @@ describe("the default engine on the board", () => {
         ]);
 
         writeFileSync(`${two}.hold`, "");
+        await secondLine().$("strong").moveTo();
+        await expect(preview()).toBeDisplayed();
         await clickSquare("e2", session);
         await clickSquare("e4", session);
         await expect(named("e4")).toHaveAttribute("aria-current", "true");
@@ -310,6 +354,7 @@ describe("the default engine on the board", () => {
           ),
         );
         await expectLines([]);
+        await expect(preview()).not.toExist();
         await expect(panel().$("header small")).not.toExist();
         rmSync(`${two}.hold`);
         await expectLines([["−0.27", "1... c5 2. Nf3"]]);

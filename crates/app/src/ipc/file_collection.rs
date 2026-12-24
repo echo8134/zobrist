@@ -13,7 +13,9 @@ use ts_rs::TS;
 use zobrist_store::{PgnHistory, pgn_states, prepare_pgn_restore, restore_pgn_state};
 
 use super::local_library::{LibraryAction, LibraryFolder, conversion_folder};
-use super::{EngineAction, PgnFile, PgnFileAnswer, RefusalReason, Response, pgn_file};
+use super::{
+    EngineAction, PgnFile, PgnFileAnswer, RefusalReason, Response, TablebaseFilesAction, pgn_file,
+};
 
 /// A request about a desktop collection or its file picker.
 #[derive(Deserialize, TS)]
@@ -23,6 +25,11 @@ pub enum CollectionRequest {
     LocalLibrary {
         /// What the player chose in Files or Settings.
         action: LibraryAction,
+    },
+    /// Inspect, choose or forget the folder with tablebase files.
+    TablebaseFiles {
+        /// What the player chose in Settings.
+        action: TablebaseFilesAction,
     },
     /// Choose a local engine program.
     PickEnginePath,
@@ -329,6 +336,7 @@ impl CollectionRequest {
         let games = || window.state::<super::SharedGames>();
         match self {
             Self::LocalLibrary { action } => action.answer(window, &data_directory()?),
+            Self::TablebaseFiles { action } => action.answer(window, &data_directory()?),
             Self::PickEnginePath => Ok(Response::PickEnginePath {
                 path: picker_path(file_dialog().blocking_pick_file())?,
             }),

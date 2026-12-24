@@ -1228,6 +1228,7 @@ fn second_game_with_comment(path: &Path, unsaved: bool) -> Value {
     picture["fen"] = json!("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3");
     picture["inCheck"] = json!(true);
     picture["legalMoves"] = json!([]);
+    picture["opening"] = json!({"code": "A00", "name": "Barnes Opening: Fool's Mate"});
     picture["canUndo"] = json!(true);
     picture["hasNextMove"] = json!(false);
     picture["lastMove"] = json!({"from": "d8", "to": "h4"});

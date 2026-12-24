@@ -24,6 +24,14 @@ pub(super) enum SaveHistory {
 }
 
 impl SaveHistory {
+    /// The data directory of the app, which also holds the settings.
+    pub(super) fn profile(&self) -> Option<&Path> {
+        match self {
+            Self::Directory(root) => Some(root),
+            Self::Unavailable(_) | Self::Disabled => None,
+        }
+    }
+
     fn capture(&self) -> Option<PgnHistory<'_>> {
         match self {
             Self::Directory(root) => Some(history_at(root)),

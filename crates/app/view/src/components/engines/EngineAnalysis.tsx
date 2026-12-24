@@ -1,9 +1,13 @@
 import { Cloud, Minus, Play, Plus, Settings, Square } from "lucide-react";
 import {
+  Fragment,
+  type MouseEvent,
+  type PointerEvent,
   use,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -11,13 +15,16 @@ import type { BoardPlace, Game } from "../../component";
 import {
   AnalysisTile,
   BoardIdentity,
+  CloseTile,
   FaceIdentity,
   PublishAnalysis,
+  ShowOnBoard,
   StartFaceTasks,
   sameBoardPlace,
 } from "../../component";
 import styles from "../../controls/EngineAnalysis.module.css";
 import { IconButton } from "../../controls/IconButton";
+import { Menu, type MenuPoint } from "../../controls/Menu";
 import { searchMeasurements } from "../../controls/searchMeasurements";
 import type { AnalysisLine } from "../../generated/AnalysisLine";
 import type { CloudEngine } from "../../generated/CloudEngine";
@@ -46,7 +53,8 @@ type VariationSource =
   | Snapshot
   | (BoardPlace & { game: number; provider: CloudEngine });
 type Run = "Starting local" | "Local" | CloudEngine;
-const { panel, lineControls, live, setup, feedback, stored } = styles;
+type MenuLine = { row: VariationSource; moves: string[]; notation: string };
+const { panel, lineControls, setup, feedback, stored } = styles;
 let lastGeneration = 0;
 let requestedLines = 2;
 
@@ -391,6 +399,43 @@ export function EngineAnalysis({
     message: string;
   }>();
   const lastClick = useRef(0);
+  const closeTile = use(CloseTile);
+  const [menu, setMenu] = useState<{
+    point: MenuPoint;
+    trigger: HTMLElement;
+    line: MenuLine | undefined;
+  }>();
+  const closeMenu = useCallback(
+    (reason: "dismiss" | "outside") => {
+      setMenu(undefined);
+      if (reason === "dismiss") menu?.trigger.focus({ preventScroll: true });
+    },
+    [menu],
+  );
+  const placement = useMemo(() => menu && { point: menu.point }, [menu]);
+  function openMenu(event: MouseEvent<HTMLElement>, line?: MenuLine) {
+    event.preventDefault();
+    event.stopPropagation();
+    const trigger = event.currentTarget;
+    const { left, bottom } = trigger.getBoundingClientRect();
+    setMenu({
+      trigger,
+      // A click from the keyboard has no position.
+      point: event.clientX
+        ? { x: event.clientX, y: event.clientY }
+        : { x: left, y: bottom },
+      line,
+    });
+  }
+  async function copyToNotation({ row, moves, notation }: MenuLine) {
+    const click = ++lastClick.current;
+    setNotice(undefined);
+    const message = await addVariation(row, moves, draw, number).catch(
+      errorText,
+    );
+    if (message && click === lastClick.current)
+      setNotice({ row, notation, message });
+  }
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(undefined), 3000);
@@ -427,40 +472,54 @@ export function EngineAnalysis({
     </span>
   );
 
+  const showOnBoard = use(ShowOnBoard);
+  const shownRows = [...cloudLines, ...localLines];
+  const listed = shownRows.length > 0;
+  // The rows can go away under a pointer that rests on them.
+  useLayoutEffect(
+    () => () => showOnBoard?.(undefined),
+    [showOnBoard, origin, listed],
+  );
+  function showStep({ target }: PointerEvent<HTMLElement>) {
+    if (!(target instanceof Element)) return;
+    const row = target.closest("li");
+    const rows = [...(row?.parentElement?.children ?? [])];
+    const line = row ? shownRows[rows.indexOf(row)] : undefined;
+    const step = target.closest<HTMLElement>("[data-step]");
+    // Beside the moves of a line, its first move shows.
+    showOnBoard?.(line?.steps[Number(step?.dataset["step"] ?? 0)]);
+  }
+
   function variation(line: AnalysisLine, row: VariationSource) {
     const local = "generation" in row;
+    const open = (event: MouseEvent<HTMLElement>) =>
+      openMenu(event, { row, moves: line.moves, notation: line.notation });
     return (
       <li
         key={`${local}/${line.notation}`}
         aria-label={!local && extra ? "Lichess line" : undefined}
       >
-        <strong>{line.evaluation}</strong>
-        <span>
-          {!local && extra && storedDepth && (
-            <>
-              <small className={stored}>
-                <Cloud aria-hidden="true" /> Lichess · {storedDepth}
-              </small>{" "}
-            </>
-          )}
-          {line.notation}
-        </span>
         <button
           type="button"
-          onClick={async () => {
-            const click = ++lastClick.current;
-            setNotice(undefined);
-            const message = await addVariation(
-              row,
-              line.moves,
-              draw,
-              number,
-            ).catch(errorText);
-            if (message && click === lastClick.current)
-              setNotice({ row, notation: line.notation, message });
-          }}
+          aria-haspopup="menu"
+          onClick={open}
+          onContextMenu={open}
         >
-          Add variation
+          <strong>{line.evaluation}</strong>
+          <span>
+            {line.steps.map(({ text }, index) => (
+              // A move belongs to its place in the line.
+              <Fragment key={`${index}/${text}`}>
+                {index > 0 && " "}
+                <span data-step={index}>{text}</span>
+              </Fragment>
+            ))}
+          </span>
+          {!local && extra && storedDepth && (
+            <small className={stored} title={`Lichess · ${storedDepth}`}>
+              <Cloud aria-label="Lichess" /> {cloud.depth}
+            </small>
+          )}
         </button>
         {besideLine &&
           local === localNotice &&
@@ -499,16 +558,23 @@ export function EngineAnalysis({
       <section
         className={panel}
         aria-label={service ? cloudEngines[service].name : "Engine analysis"}
+        onContextMenu={openMenu}
+        onPointerMove={showStep}
+        onPointerLeave={() => showOnBoard?.(undefined)}
       >
         <header>
+          <IconButton
+            name={running ? "Stop engine" : "Start engine"}
+            icon={running ? Square : Play}
+            {...(service && !running && { title: cloudDisclosure(service) })}
+            disabled={!running && !service && startBlocked}
+            onClick={running ? stop : () => start()}
+          />
           <h2
             title={
               service ? cloudDisclosure(service) : `${label} · ${shown?.path}`
             }
           >
-            {running && (
-              <span className={live} aria-label="Analysing" role="img" />
-            )}
             {label}
           </h2>
           {measurements && <small>{measurements}</small>}
@@ -548,20 +614,6 @@ export function EngineAnalysis({
               onClick={() => chooseLines(shownLines + 1)}
             />
           </div>
-          <button
-            type="button"
-            aria-label={running ? "Stop engine" : "Start engine"}
-            title={service && !running ? cloudDisclosure(service) : undefined}
-            disabled={!running && !service && startBlocked}
-            onClick={running ? stop : () => start()}
-          >
-            {running ? (
-              <Square aria-hidden="true" />
-            ) : (
-              <Play aria-hidden="true" />
-            )}
-            {running ? "Stop" : "Start"}
-          </button>
         </header>
         {!besideLine && message}
         {state?.type === "Failed" && <p role="alert">{state.message}</p>}
@@ -578,9 +630,8 @@ export function EngineAnalysis({
           <p role="status">No stored evaluation for this position.</p>
         )}
         {cloud?.type === "Refused" && <p role="alert">{cloud.reason}</p>}
-        {(localLines.length > 0 || cloudLines.length > 0) && (
+        {listed && (
           <ol>
-            {displayed && localLines.map((line) => variation(line, displayed))}
             {provider &&
               cloudLines.map((line) =>
                 variation(line, {
@@ -590,6 +641,7 @@ export function EngineAnalysis({
                   provider,
                 }),
               )}
+            {displayed && localLines.map((line) => variation(line, displayed))}
           </ol>
         )}
       </section>
@@ -597,6 +649,59 @@ export function EngineAnalysis({
   return (
     <>
       {tile}
+      {menu && placement && (
+        <Menu
+          name="Engine tools"
+          placement={placement}
+          onClose={closeMenu}
+          entries={[
+            ...(menu.line
+              ? [
+                  {
+                    name: "Copy to notation",
+                    disabled: false,
+                    run: () => menu.line && void copyToNotation(menu.line),
+                  },
+                  { separator: "lines" },
+                ]
+              : []),
+            {
+              name: "Increase number of lines",
+              disabled: shownLines >= lineLimit,
+              staysOpen: true,
+              run: () => chooseLines(shownLines + 1),
+            },
+            {
+              name: "Decrease number of lines",
+              disabled: shownLines <= 1,
+              staysOpen: true,
+              run: () => chooseLines(shownLines - 1),
+            },
+            { separator: "engine" },
+            {
+              name: running ? "Stop engine" : "Start engine",
+              disabled: !running && !service && startBlocked,
+              run: running ? stop : () => start(),
+            },
+            ...(!service && shown
+              ? [
+                  {
+                    name: "Engine settings…",
+                    disabled: busy && reading !== shown.path,
+                    run: () =>
+                      inspect(shown.path, engineLabel(shown, inventory.offers)),
+                  },
+                ]
+              : []),
+            ...(closeTile
+              ? [
+                  { separator: "tile" },
+                  { name: "Close tile", disabled: false, run: closeTile },
+                ]
+              : []),
+          ]}
+        />
+      )}
       {dialog}
     </>
   );

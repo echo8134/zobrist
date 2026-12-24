@@ -7,6 +7,7 @@ import type { ExerciseMove } from "./generated/ExerciseMove";
 import type { ExercisePosition } from "./generated/ExercisePosition";
 import type { GameFile } from "./generated/GameFile";
 import type { GamePicture } from "./generated/GamePicture";
+import type { LineStep } from "./generated/LineStep";
 import type { MoveSquares } from "./generated/MoveSquares";
 import type { Response } from "./generated/Response";
 import type { Side } from "./generated/Side";
@@ -40,6 +41,7 @@ export const BoardIdentity = createContext<object>({});
 /** Revisions of shared data that can change while another page stays visible. */
 export const AccountRevision = createContext(0);
 export const LibraryRevision = createContext(0);
+export const TablebaseFilesRevision = createContext(0);
 
 /** Each board keeps its own face identities across remounts and changes of focus. */
 export const FaceIdentity = createContext<object>({});
@@ -67,6 +69,11 @@ export const PreviewBoard = createContext<
     }) => ReactNode)
   | null
 >(null);
+
+/** A face can show another position on its board until it passes nothing. */
+export const ShowOnBoard = createContext<
+  ((position: LineStep | undefined) => void) | undefined
+>(undefined);
 
 /** A board that takes a move in a position of no open game. A new position object resets it. */
 export const ExerciseBoard = createContext<

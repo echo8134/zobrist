@@ -5,7 +5,7 @@ import { IconButton } from "../controls/IconButton";
 import { searchMeasurements } from "../controls/searchMeasurements";
 import { type EnginePlace, type EngineState, runEngine } from "./engine";
 
-const { panel, lineControls, live } = styles;
+const { panel, lineControls } = styles;
 
 /** Stockfish on the player's own device, for the position on the board. */
 export function EnginePanel({ pgn, place }: EnginePlace) {
@@ -38,12 +38,20 @@ export function EnginePanel({ pgn, place }: EnginePlace) {
   return (
     <section className={panel} aria-label="Engine analysis">
       <header>
-        <h2>
-          {running && (
-            <span className={live} aria-label="Analysing" role="img" />
-          )}
-          Stockfish 19 lite
-        </h2>
+        <IconButton
+          name={running ? "Stop engine" : "Start engine"}
+          icon={running ? Square : Play}
+          onClick={() => {
+            if (running) {
+              engine.current?.stop();
+              engine.current = undefined;
+              setState(undefined);
+            } else {
+              engine.current = runEngine(board.current, askedLines, setState);
+            }
+          }}
+        />
+        <h2>Stockfish 19 lite</h2>
         {measurements && <small>{measurements}</small>}
         <div className={lineControls}>
           <IconButton
@@ -60,26 +68,6 @@ export function EnginePanel({ pgn, place }: EnginePlace) {
             onClick={() => setAskedLines(lineCount + 1)}
           />
         </div>
-        <button
-          type="button"
-          aria-label={running ? "Stop engine" : "Start engine"}
-          onClick={() => {
-            if (running) {
-              engine.current?.stop();
-              engine.current = undefined;
-              setState(undefined);
-            } else {
-              engine.current = runEngine(board.current, askedLines, setState);
-            }
-          }}
-        >
-          {running ? (
-            <Square aria-hidden="true" />
-          ) : (
-            <Play aria-hidden="true" />
-          )}
-          {running ? "Stop" : "Start"}
-        </button>
       </header>
       {state?.type === "Failed" && <p role="alert">{state.message}</p>}
       {!state && (

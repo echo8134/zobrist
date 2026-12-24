@@ -1,5 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { takeLichessTurn } from "../../component";
+import { use, useEffect, useState, useSyncExternalStore } from "react";
+import { TablebaseFilesRevision, takeLichessTurn } from "../../component";
 import type { TablebaseAnswer } from "../../generated/TablebaseAnswer";
 import { ask } from "../../ipc";
 
@@ -43,55 +43,85 @@ export function useAskingLichess() {
   );
 }
 
-/** Waits until the player rests on a position, so stepping through a game sends few of them. */
+async function look(
+  game: number,
+  revision: number,
+  online: boolean,
+): Promise<TablebaseAnswer> {
+  try {
+    const { answer } = await ask({
+      type: "LookupTablebase",
+      game,
+      revision,
+      online,
+    });
+    return answer;
+  } catch {
+    return {
+      type: "Refused",
+      reason: online
+        ? "Lichess tablebase is unavailable. Try again."
+        : "The tablebase files are unavailable.",
+    };
+  }
+}
+
+/**
+ * Asks the player's files first, then Lichess if the player agreed to that. Lichess waits until
+ * the player rests on a position, so stepping through a game sends few of them.
+ */
 export function lookupTablebase(
   game: number,
   revision: number,
+  online: boolean,
   show: (answer: TablebaseAnswer) => void,
 ) {
   let current = true;
-  const timer = setTimeout(() => {
-    void takeLichessTurn(async () => {
+  const rested = new Promise((resolve) => setTimeout(resolve, 300));
+  void (async () => {
+    const answer = await look(game, revision, false);
+    if (!current) return;
+    if (!online || answer.type === "Evaluated") {
+      show(answer);
+      return;
+    }
+    await rested;
+    await takeLichessTurn(async () => {
       if (!current) return;
-      const answer = await ask({
-        type: "LookupTablebase",
-        game,
-        revision,
-      }).then(
-        (response) => response.answer,
-        (): TablebaseAnswer => ({
-          type: "Refused",
-          reason: "Lichess tablebase is unavailable. Try again.",
-        }),
-      );
+      const answer = await look(game, revision, true);
       if (current) show(answer);
     });
-  }, 300);
+  })();
   return () => {
     current = false;
-    clearTimeout(timer);
   };
 }
 
 /** The answer for the position on the board. An answer to an earlier position is never shown. */
-export function useTablebase(game: number, revision: number, wanted: boolean) {
+export function useTablebase(
+  game: number,
+  revision: number,
+  covered: boolean,
+  online: boolean,
+) {
+  const files = use(TablebaseFilesRevision);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
     game: number;
     revision: number;
     answer: TablebaseAnswer;
   }>();
-  // A new attempt asks again for the same position.
+  // A new attempt and a change of the files ask again for the same position.
   useEffect(() => {
     setResult(undefined);
-    if (!wanted) return;
-    return lookupTablebase(game, revision, (answer) =>
+    if (!covered) return;
+    return lookupTablebase(game, revision, online, (answer) =>
       setResult({ game, revision, answer }),
     );
-  }, [game, revision, wanted, attempt]);
+  }, [game, revision, covered, online, files, attempt]);
   return {
     answer:
-      wanted && result?.game === game && result.revision === revision
+      covered && result?.game === game && result.revision === revision
         ? result.answer
         : undefined,
     retry: () => setAttempt((count) => count + 1),

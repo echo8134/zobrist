@@ -590,7 +590,8 @@ export function closeTile(
 }
 
 export type TileMove = {
-  readonly target: string;
+  /** The tile that the moved one lands beside. Without one it lands at the edge of the page. */
+  readonly target: string | undefined;
   readonly side: Side;
   readonly result: Tiling;
   readonly preview: Rectangle;
@@ -629,6 +630,38 @@ function reordered(
   return undefined;
 }
 
+/**
+ * The tree with `name` along a whole edge of the page. It keeps its size in the other direction
+ * up to a third of the page, so a tile that was as high as the page does not fill it.
+ */
+function placedAtPageEdge(
+  drawn: Arrangement,
+  name: string,
+  side: Side,
+  page: Size,
+): Tree | undefined {
+  const { tree } = drawn;
+  if (tree === undefined || typeof tree === "string") return tree;
+  const direction = alongSide(side);
+  const first = beforeTarget(side);
+  const source =
+    tree.direction === direction &&
+    tree.parts.find((part) => part.tree === name);
+  if (source) {
+    if (tree.parts.at(first ? 0 : -1) === source) return tree;
+    const rest = tree.parts.filter((part) => part !== source);
+    return split(direction, first ? [source, ...rest] : [...rest, source]);
+  }
+  const touched = touchedOn(drawn, name);
+  const along = lengthAlong(direction);
+  const share = Math.min(1 / 3, touched.size[along] / page[along]);
+  const pair = [
+    { share: 1 - share, tree: without(tree, name, touched) },
+    { share, tree: name },
+  ];
+  return split(direction, first ? pair.reverse() : pair);
+}
+
 /** Only offer drops that change the layout and fit on the current page. */
 export function tileMoves(
   tiling: Tiling,
@@ -638,37 +671,55 @@ export function tileMoves(
   const drawn = arrange(tiling, page, page.gap);
   if (!drawn.tree || !drawn.rectangles[name]) return [];
   const moves: TileMove[] = [];
+  const offer = (
+    target: string | undefined,
+    side: Side,
+    next: Tree | undefined,
+  ) => {
+    if (next === drawn.tree) return;
+    const result: Tiling = {
+      tiles: tiling.tiles,
+      tree: next,
+      layout: "Custom",
+    };
+    const { rectangles, needs } = arrange(result, page, page.gap);
+    const preview = rectangles[name];
+    if (preview && needs.width <= page.width && needs.height <= page.height)
+      moves.push({ target, side, result, preview });
+  };
+  // Beside a single other tile every move spans the page anyway.
+  if (tiling.tiles.length > 2)
+    for (const side of sides)
+      offer(undefined, side, placedAtPageEdge(drawn, name, side, page));
   for (const { name: target } of tiling.tiles) {
     if (target === name) continue;
     const tree = without(drawn.tree, name, touchedOn(drawn, name), target);
     if (!tree) continue;
     const rest = arrange({ ...tiling, tree, layout: "Custom" }, page, page.gap);
-    for (const side of sides) {
-      const next: Tree | undefined =
+    for (const side of sides)
+      offer(
+        target,
+        side,
         reordered(drawn.tree, name, target, side) ??
-        placedBeside(tree, name, target, side, 0.5, touchedOn(rest, target));
-      if (next === drawn.tree) continue;
-      const result: Tiling = {
-        tiles: tiling.tiles,
-        tree: next,
-        layout: "Custom",
-      };
-      const { rectangles, needs } = arrange(result, page, page.gap);
-      const preview = rectangles[name];
-      if (preview && needs.width <= page.width && needs.height <= page.height)
-        moves.push({ target, side, result, preview });
-    }
+          placedBeside(tree, name, target, side, 0.5, touchedOn(rest, target)),
+      );
   }
   return moves;
 }
 
+/** How close to the edge of the page, in pixels, a drop goes along the whole edge. */
+const pageEdgeReach = 24;
+
 /**
- * The move to the nearest edge that the tile under the pointer offers. A gap belongs to the
- * nearer tile. Only the moving tile itself offers none, so a drop there leaves it in place.
+ * The move for a drop of the tile `name` at a point. Close to the edge of the page it goes along
+ * that edge. Elsewhere it goes to the nearest edge that the tile under the pointer offers, and a
+ * gap belongs to the nearer tile. Over the moving tile itself there is none, so it stays.
  */
 export function tileMoveAt(
   moves: readonly TileMove[],
   drawn: Arrangement,
+  page: Size,
+  name: string,
   x: number,
   y: number,
 ) {
@@ -685,17 +736,39 @@ export function tileMoveAt(
   );
   if (!nearest) return undefined;
   const [target, rectangle] = nearest;
-  const across = (x - rectangle.x) / rectangle.width;
-  const down = (y - rectangle.y) / rectangle.height;
-  const distances = {
-    left: across,
-    right: 1 - across,
-    above: down,
-    below: 1 - down,
+  const nearestOf = (
+    offered: readonly TileMove[],
+    { x: left, y: top, width, height }: Rectangle,
+    unit: Size,
+  ) => {
+    const distances = {
+      left: (x - left) / unit.width,
+      right: (left + width - x) / unit.width,
+      above: (y - top) / unit.height,
+      below: (top + height - y) / unit.height,
+    };
+    const [move] = offered.toSorted(
+      (one, other) => distances[one.side] - distances[other.side],
+    );
+    return move && { move, distance: distances[move.side] };
   };
-  return moves
-    .filter((move) => move.target === target)
-    .toSorted((one, other) => distances[one.side] - distances[other.side])[0];
+  // The grip is at the upper right of its tile, so at the edges beside it a drag that has
+  // hardly begun would already move the tile.
+  const atPage = nearestOf(
+    moves.filter(
+      (move) =>
+        move.target === undefined &&
+        (target !== name || move.side === "left" || move.side === "below"),
+    ),
+    { x: 0, y: 0, ...page },
+    { width: 1, height: 1 },
+  );
+  if (atPage && atPage.distance <= pageEdgeReach) return atPage.move;
+  return nearestOf(
+    moves.filter((move) => move.target === target),
+    rectangle,
+    rectangle,
+  )?.move;
 }
 
 function withShares(

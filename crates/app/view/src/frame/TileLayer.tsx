@@ -346,7 +346,7 @@ export function useTiles(
       const entries = moves
         .filter((move) => move.side === side)
         .map((move) => ({
-          name: move.target,
+          name: move.target ?? "Whole page",
           disabled: false,
           run: () => change(move.result),
         }));
@@ -370,7 +370,14 @@ export function useTiles(
       if (!layer.contains(document.elementFromPoint(clientX, clientY)))
         return undefined;
       const { left, top } = layer.getBoundingClientRect();
-      return tileMoveAt(moves, drawn, clientX - left, clientY - top);
+      return tileMoveAt(
+        moves,
+        drawn,
+        page,
+        tile.name,
+        clientX - left,
+        clientY - top,
+      );
     };
     let active: TileMove | undefined;
     let dragging = false;
@@ -711,11 +718,14 @@ export function useTiles(
                 </div>
               )}
               {moving.moves.map((move) => {
-                const target = drawn.rectangles[move.target];
+                const target =
+                  move.target === undefined
+                    ? page && { x: 0, y: 0, ...page }
+                    : drawn.rectangles[move.target];
                 return (
                   target && (
                     <div
-                      key={`${move.target}:${move.side}`}
+                      key={`${move.target ?? ""}:${move.side}`}
                       style={box(target)}
                       data-side={move.side}
                       data-active={move === moving.active || undefined}
