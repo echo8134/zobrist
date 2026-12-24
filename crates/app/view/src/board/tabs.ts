@@ -59,6 +59,7 @@ export type Tab = {
   /** Only untouched copies can be replaced while browsing. */
   keepCopy?: boolean;
   bottomSide: Side;
+  /** Without a choice for this board it follows the board settings. */
   repertoireHints?: boolean;
   panel?: PositionPanelState | undefined;
   openingProblem?: string | null | undefined;
@@ -168,7 +169,7 @@ export type Change =
   | { type: "separate"; key: TabKey }
   | { type: "resizePair"; key: TabKey; share: number }
   | { type: "turnBoard"; game: number }
-  | { type: "toggleRepertoireHints"; game: number }
+  | { type: "setRepertoireHints"; game: number; shown: boolean }
   | { type: "setGameData"; game: number; gameData: Tab["gameData"] }
   | {
       type: "drawPicture";
@@ -705,7 +706,9 @@ function withChange(shown: Shown, change: Change): Shown {
               ? {
                   ...opened,
                   bottomSide: tab.bottomSide,
-                  ...(tab.repertoireHints && { repertoireHints: true }),
+                  ...(tab.repertoireHints !== undefined && {
+                    repertoireHints: tab.repertoireHints,
+                  }),
                 }
               : tab,
           ),
@@ -818,10 +821,10 @@ function withChange(shown: Shown, change: Change): Shown {
         ...tab,
         bottomSide: tab.bottomSide === "white" ? "black" : "white",
       }));
-    case "toggleRepertoireHints":
+    case "setRepertoireHints":
       return withChangedTab(shown, change.game, (tab) => ({
         ...tab,
-        repertoireHints: !tab.repertoireHints,
+        repertoireHints: change.shown,
       }));
     case "drawPicture":
       if (change.from !== undefined) {

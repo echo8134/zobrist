@@ -25,6 +25,7 @@ const ask = vi.hoisted(() =>
           boardPalette: "ocean",
           showCoordinates: true,
           pieceSize: 100,
+          highlightRepertoire: false,
         },
       };
     return {};

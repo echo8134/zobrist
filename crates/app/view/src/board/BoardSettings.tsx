@@ -30,7 +30,8 @@ const {
   pieces: pieceRow,
   pair,
   sizeRow,
-  coordinates,
+  checkbox,
+  note,
   drawingGuide,
   refusal,
 } = styles;
@@ -85,6 +86,11 @@ const BoardSettings = createContext<
     })
   | null
 >(null);
+
+/** Whether a board without a choice of its own shows the repertoire moves. */
+export function useHighlightedRepertoire() {
+  return use(BoardSettings)?.selection?.highlightRepertoire ?? false;
+}
 
 export function BoardSettingsProvider({ children }: { children: ReactNode }) {
   const loaded = use(initial);
@@ -187,6 +193,7 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
   const piecesLegend = useId();
   const sizeId = useId();
   const displayLegend = useId();
+  const repertoireLegend = useId();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
 
@@ -324,7 +331,7 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
                   <RotateCcw aria-hidden="true" />
                 </button>
               </div>
-              <label className={coordinates}>
+              <label className={checkbox}>
                 <input
                   type="checkbox"
                   checked={appearance.showCoordinates}
@@ -334,6 +341,22 @@ export function BoardSettingsForm({ onClose }: { onClose?: () => void }) {
                 />
                 Show coordinates
               </label>
+            </fieldset>
+            <fieldset aria-labelledby={repertoireLegend}>
+              <legend id={repertoireLegend}>Opening repertoire</legend>
+              <label className={checkbox}>
+                <input
+                  type="checkbox"
+                  checked={appearance.highlightRepertoire}
+                  onChange={({ currentTarget: { checked } }) =>
+                    save({ ...appearance, highlightRepertoire: checked })
+                  }
+                />
+                Highlight repertoire moves
+              </label>
+              <p className={note}>
+                Each board has a button to show or hide them there.
+              </p>
             </fieldset>
             <details className={drawingGuide}>
               <summary>Arrows and circles</summary>

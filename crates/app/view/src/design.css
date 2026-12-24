@@ -128,6 +128,7 @@
   --board-frame-radius: 4px;
   --board-frame-label-size: 9px;
   --board-frame-shadow: 0 2px 8px rgb(0 0 0 / 28%);
+  --board-repertoire: #8a1fd0;
   --board-hint: #fffce0;
   --board-hint-glow: rgb(255 209 71 / 75%);
   --board-azure-light: #fbfcff;

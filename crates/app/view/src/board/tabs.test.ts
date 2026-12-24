@@ -70,15 +70,16 @@ test("repertoire hints stay on their board when switching tabs and browsing game
     page: "Home",
   });
   change({ type: "openTab", game: 1, picture });
-  expect(shown().tabs[0]?.repertoireHints).toBeFalsy();
-  change({ type: "toggleRepertoireHints", game: 1 });
+  expect(shown().tabs[0]?.repertoireHints).toBeUndefined();
+  change({ type: "setRepertoireHints", game: 1, shown: true });
   change({ type: "openTab", game: 2, picture });
-  expect(shown().tabs[1]?.repertoireHints).toBeFalsy();
+  expect(shown().tabs[1]?.repertoireHints).toBeUndefined();
   change({ type: "showTab", game: 1 });
   change({ type: "turnBoard", game: 1 });
   change({ type: "openTab", game: 3, picture: pictureAfterE4, replace: 1 });
   expect(shown().tabs[0]?.repertoireHints).toBe(true);
-  change({ type: "toggleRepertoireHints", game: 3 });
+  change({ type: "setRepertoireHints", game: 3, shown: false });
+  change({ type: "openTab", game: 4, picture, replace: 3 });
   expect(shown().tabs[0]?.repertoireHints).toBe(false);
 });
 
@@ -581,7 +582,7 @@ test("browsing keeps its half and a new game opens on its own", () => {
   change({ type: "showTab", game: 1 });
   change({ type: "pairWith", key: { board: 2 } });
   change({ type: "resizePair", key: { board: 1 }, share: 40 });
-  change({ type: "toggleRepertoireHints", game: 1 });
+  change({ type: "setRepertoireHints", game: 1, shown: true });
   change({ type: "openTab", game: 4, picture: pictureAfterE4, replace: 1 });
   expect(shown().tabs[0]?.repertoireHints).toBe(true);
   expect(shown().pairs).toEqual([
@@ -594,7 +595,7 @@ test("browsing keeps its half and a new game opens on its own", () => {
   expect(activePair(shown())).toBeUndefined();
   expect(shown().shownTab).toBe(5);
   expect(shown().tabs.map(({ game }) => game)).toEqual([4, 2, 3, 5]);
-  expect(shown().tabs[3]?.repertoireHints).toBeFalsy();
+  expect(shown().tabs[3]?.repertoireHints).toBeUndefined();
   change({ type: "showTab", game: 4 });
   expect(activePair(shown())).toEqual({
     left: { board: 4 },
