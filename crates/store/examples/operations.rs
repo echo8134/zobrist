@@ -47,22 +47,22 @@ const OPERATIONS: [(&str, Operation); 12] = [
     }),
     ("filter by player", |folder, answers| {
         let query = GameQuery {
-            player: Some("korvi".into()),
+            players: vec!["korvi".into()],
             ..GameQuery::default()
         };
         list(folder, answers, &query)
     }),
     ("filter by event", |folder, answers| {
         let query = GameQuery {
-            event: Some("open 77".into()),
+            events: vec!["open 77".into()],
             ..GameQuery::default()
         };
         list(folder, answers, &query)
     }),
     ("filter by year and result", |folder, answers| {
         let query = GameQuery {
-            year: Some("2014".into()),
-            result: Some("1/2-1/2".into()),
+            years: Some(2014..=2014),
+            results: vec!["1/2-1/2".into()],
             ..GameQuery::default()
         };
         list(folder, answers, &query)
