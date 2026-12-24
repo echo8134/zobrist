@@ -145,6 +145,35 @@ test.each([
   }
 });
 
+test("names the active annotation filters and removes them one by one", () => {
+  const annotations = {
+    text: " only move ",
+    kinds: [
+      "Novelty" as const,
+      "Comments" as const,
+      "Shapes" as const,
+      "Variations" as const,
+    ],
+    symbols: ["??" as const, "?" as const],
+  };
+  const active = activeFilters({ ...firstPage, annotations, page: 3 });
+  const names = [
+    "Comment: only move",
+    "With comments",
+    "With variations",
+    "With arrows or colours",
+    "With novelty",
+    "Move with ? or ??",
+  ];
+  expect(active.map(({ text }) => text)).toEqual(names);
+  for (const { text, without } of active) {
+    expect(without.page).toBe(1);
+    expect(activeFilters(without).map((left) => left.text)).toEqual(
+      names.filter((name) => name !== text),
+    );
+  }
+});
+
 const five = [5, 4, 3, 2, 1].map((number) => row(number, `W${number}`, "B"));
 
 /** Five games in descending order. Game 2 was selected before game 5. */

@@ -71,11 +71,60 @@
   width: min(4 / 3 * var(--dialog-width), 90vw);
 }
 
+.tabs {
+  display: flex;
+  gap: var(--list-gap-above);
+  margin-top: var(--files-toolbar-gap);
+  border-bottom: 1px solid var(--game-data-line-color);
+}
+
+.tabs button {
+  height: var(--entry-height);
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--tab-color);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tabs button:hover,
+.tabs [aria-selected="true"] {
+  color: var(--text-color);
+}
+
+.tabs [aria-selected="true"] {
+  border-bottom-color: var(--analysis-accent);
+}
+
+.tabs [data-used]::after {
+  content: "";
+  display: inline-block;
+  width: var(--tab-dot-size);
+  height: var(--tab-dot-size);
+  margin-left: var(--tab-dot-gap);
+  border-radius: 50%;
+  background: var(--tab-dot-color);
+  vertical-align: middle;
+}
+
+/* The pages lie on each other, so the window has the size of the largest one. */
+.pages {
+  display: grid;
+  margin-top: var(--list-gap-above);
+}
+
 .fields {
   display: grid;
+  grid-area: 1 / 1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--collection-inset) var(--list-gap-above);
-  margin-top: var(--list-gap-above);
+  align-content: start;
+}
+
+.fields[inert] {
+  visibility: hidden;
 }
 
 .fields .wide {
@@ -126,15 +175,17 @@
   color: var(--dim-icon-button-color);
 }
 
-.results {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.choices {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--files-toolbar-gap);
 }
 
-.results button {
+.choices button {
+  flex: 1 1 0;
   height: var(--field-height);
-  padding: 0;
+  padding: 0 var(--files-toolbar-gap);
+  white-space: nowrap;
   border: 1px solid var(--field-line-color);
   border-radius: var(--field-corner-radius);
   background: transparent;
@@ -143,7 +194,7 @@
   cursor: pointer;
 }
 
-.results button[aria-pressed="true"] {
+.choices button[aria-pressed="true"] {
   border-color: var(--analysis-accent);
   background: var(--analysis-tint);
   color: var(--analysis-accent);

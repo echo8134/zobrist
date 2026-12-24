@@ -9,19 +9,19 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use shakmaty::{CastlingMode, Chess, Color, Position, PositionError, Role, fen::Fen, uci::UciMove};
 use ts_rs::TS;
-use zobrist_core::editor::{GameEditor, Place};
-use zobrist_core::game::{Game, MainLine, Move};
+use zobrist_core::editor::{self, GameEditor, Place};
+use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
 use zobrist_store::{
-    Database, GameColumn, GameQuery, NameColumn, NameKind, NameQuery, SearchText, pgn_rating,
-    pgn_year,
+    AnnotationQuery, Database, GameColumn, GameQuery, NameColumn, NameKind, NameQuery, SearchText,
+    pgn_rating, pgn_year,
 };
 
 use super::database_collection::{
     database_error, open_comparison, open_database, open_source, with_position_source,
 };
 use super::{
-    FirstStep, GameFileRefusal, GamePicture, GameRow, GameSource, Games, MoveSquares, OpenGame,
-    OpenGameAnswer, Promotion, Response, VariationAnswer,
+    FirstStep, GameFileRefusal, GamePicture, GameRow, GameSource, Games, MoveSquares, MoveSymbol,
+    OpenGame, OpenGameAnswer, Promotion, Response, VariationAnswer,
 };
 
 /// A filtered and sorted page of a collection, numbered from one.
@@ -32,6 +32,7 @@ pub struct DatabaseGameQuery {
     player: Option<String>,
     event: Option<String>,
     extra: HeaderFilters,
+    annotations: AnnotationFilters,
     sort: DatabaseGameColumn,
     descending: bool,
     #[ts(type = "number")]
@@ -46,6 +47,8 @@ struct SavedQuery {
     event: Option<String>,
     #[serde(default)]
     extra: HeaderFilters,
+    #[serde(default)]
+    annotations: AnnotationFilters,
     year: Option<String>,
     result: Option<String>,
     sort: DatabaseGameColumn,
@@ -65,6 +68,7 @@ impl From<SavedQuery> for DatabaseGameQuery {
             player: saved.player,
             event: saved.event,
             extra,
+            annotations: saved.annotations,
             sort: saved.sort,
             descending: saved.descending,
             page: saved.page,
@@ -104,6 +108,47 @@ enum RatedPlayers {
     Both,
     One,
     Average,
+}
+
+/// What an annotator must have added somewhere in the game. Empty filters match every game.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(default)]
+struct AnnotationFilters {
+    /// Part of a comment that the notation shows.
+    text: String,
+    /// All of these.
+    kinds: Vec<AnnotationKind>,
+    /// Any of these judgements of a move.
+    symbols: Vec<MoveSymbol>,
+}
+
+/// Something that an annotator can add to a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+enum AnnotationKind {
+    Comments,
+    Variations,
+    /// Arrows or coloured squares.
+    Shapes,
+    Novelty,
+}
+
+impl From<AnnotationFilters> for AnnotationQuery {
+    fn from(filters: AnnotationFilters) -> Self {
+        let kinds = filters.kinds.into_iter().map(|kind| match kind {
+            AnnotationKind::Comments => zobrist_store::AnnotationKind::Comment,
+            AnnotationKind::Variations => zobrist_store::AnnotationKind::Variation,
+            AnnotationKind::Shapes => zobrist_store::AnnotationKind::Shape,
+            AnnotationKind::Novelty => zobrist_store::AnnotationKind::Novelty,
+        });
+        let symbols = filters.symbols.into_iter();
+        Self {
+            text: filters.text.trim().to_owned(),
+            kinds: kinds.collect(),
+            symbols: symbols
+                .map(|symbol| AnnotationSymbol(editor::MoveSymbol::from(symbol) as u8))
+                .collect(),
+        }
+    }
 }
 
 fn closed_range(
@@ -262,24 +307,43 @@ impl DatabaseGameQuery {
             results: extra.results.clone(),
             ..HeaderFilters::default()
         };
-        let list = if *extra == known_to_store {
-            database.query(&query, Some(self.page))
-        } else {
-            let page = self.page;
-            database.query_filtered(&query, Some(page), self.predicate()?)
-        }
-        .map_err(database_error)?;
+        let list =
+            if *extra == known_to_store && self.annotations == AnnotationFilters::default() {
+                database.query(&query, Some(self.page))
+            } else {
+                let page = self.page;
+                let predicate = self.predicate(&database)?;
+                database.query_filtered(&query, Some(page), predicate)
+            }
+            .map_err(database_error)?;
         Ok(Response::ListDatabaseGames {
             rows: list.rows.into_iter().map(Into::into).collect(),
             total: list.total,
         })
     }
 
-    fn predicate(self) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
-        self.extra.predicate(
+    /// Reads the annotations of the games that the other filters leave.
+    fn predicate(
+        self,
+        database: &Database,
+    ) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
+        let in_header = self.extra.predicate(
             self.player.as_deref().unwrap_or_default(),
             self.event.as_deref().unwrap_or_default(),
-        )
+        )?;
+        let query = AnnotationQuery::from(self.annotations);
+        let annotated = if query == AnnotationQuery::default() {
+            None
+        } else {
+            let games = database.annotated_games(&query, &in_header);
+            Some(games.map_err(database_error)?)
+        };
+        Ok(move |row: &zobrist_store::PgnGameRow| {
+            in_header(row)
+                && annotated
+                    .as_ref()
+                    .is_none_or(|games| games.contains(row.number))
+        })
     }
 }
 
@@ -342,8 +406,9 @@ impl DatabaseNameQuery {
             },
             descending: self.descending,
         };
-        let list = open_database(path)?
-            .names(&query, self.page, self.games.predicate()?)
+        let database = open_database(path)?;
+        let list = database
+            .names(&query, self.page, self.games.predicate(&database)?)
             .map_err(database_error)?;
         let rows = list.rows.into_iter().map(|row| DatabaseNameRow {
             score: percent(row.half_points, row.finished),
@@ -1361,6 +1426,70 @@ mod tests {
             list("Players", "Name", false, "", 1, json!({"eco_from": "F"})).is_err(),
             "a filter that the window refuses is refused here too"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn annotation_filters_combine_with_the_others_in_every_list() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Club.zobrist");
+        let game = |white, moves| format!("[White \"{white}\"]\n[Black \"Ben\"]\n\n{moves} *\n\n");
+        let games = [
+            game("Ada", "1. e4 {The best\nmove, says Åsa.} e5 $4"),
+            game("Ada", "1. e4 (1. d4 d5 {The best move}) 1... e5 $146"),
+            game("Cora", "1. e4 {[%clk 0:10:00]} e5 {[%cal Ge2e4]} 2. Nf3 $2"),
+            game("Cora", "1. e4 e5"),
+        ];
+        fs::write(&source, games.concat())?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        for (filters, expected) in [
+            (json!({}), json!([1, 2, 3, 4])),
+            (json!({"text": " BEST move"}), json!([1, 2])),
+            (json!({"text": "asa"}), json!([1])),
+            (json!({"text": "clk"}), json!([])),
+            (json!({"text": "  "}), json!([1, 2, 3, 4])),
+            (json!({"kinds": ["Comments"]}), json!([1, 2])),
+            (json!({"kinds": ["Comments", "Variations"]}), json!([2])),
+            (json!({"kinds": ["Shapes"]}), json!([3])),
+            (json!({"kinds": ["Novelty"]}), json!([2])),
+            (json!({"symbols": ["?", "??"]}), json!([1, 3])),
+            (json!({"symbols": ["!"]}), json!([])),
+        ] {
+            let query = json!({"annotations": filters});
+            assert_eq!(listed(&path, &query), expected, "{filters}");
+        }
+        let judged = json!({"symbols": ["?", "??"]});
+        let of_ada = json!({"player": "ada", "annotations": judged});
+        assert_eq!(listed(&path, &of_ada), json!([1]));
+        // A saved search keeps them.
+        let query = |filters: &serde_json::Value| -> DatabaseGameQuery {
+            serde_json::from_value(filters.clone()).unwrap()
+        };
+        let mut saved = of_ada;
+        saved["sort"] = json!("Date");
+        saved["descending"] = json!(true);
+        saved["page"] = json!(1);
+        assert_eq!(query(&json!(query(&saved))), query(&saved));
+        assert_eq!(
+            json!(query(&saved))["annotations"]["symbols"],
+            json!(["?", "??"])
+        );
+        let names: DatabaseNameQuery = serde_json::from_value(json!({
+            "games": {
+                "annotations": judged, "sort": "Number", "descending": false, "page": 1
+            },
+            "of": "Players", "find": "", "sort": "Name", "descending": false, "page": 1
+        }))?;
+        let names = json!(names.list(&path)?);
+        let count = |row: &serde_json::Value| json!([row["name"], row["games"]]);
+        let counts: Vec<_> = names["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(count)
+            .collect();
+        assert_eq!(json!(counts), json!([["Ada", 1], ["Ben", 2], ["Cora", 1]]));
         Ok(())
     }
 
