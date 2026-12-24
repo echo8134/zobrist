@@ -281,3 +281,63 @@ impl Exchange {
         Vec::new()
     }
 }
+
+/// Board analysis by a program that someone else runs, such as an engine in a web worker. It
+/// takes the program's output line by line and answers with the commands to send.
+pub struct Conversation {
+    analysis: Analysis,
+    exchange: Exchange,
+}
+
+impl Conversation {
+    /// Begins the exchange with a program that goes by this name until it tells its own.
+    #[must_use]
+    pub fn start(
+        name: &str,
+        revision: usize,
+        position: Position,
+        line_count: LineCount,
+    ) -> (Self, Vec<String>) {
+        let conversation = Self {
+            analysis: Analysis::new(Path::new(name), revision, position, line_count),
+            exchange: Exchange::new(BTreeMap::new()),
+        };
+        (conversation, vec!["uci".to_owned()])
+    }
+
+    /// Follows the newest position and immediately clears lines when its search changes.
+    pub fn set_search(
+        &mut self,
+        revision: usize,
+        position: Position,
+        line_count: LineCount,
+    ) -> Result<Vec<String>, &'static str> {
+        self.analysis.set_search(revision, position, line_count);
+        self.follow()
+    }
+
+    /// Reads one line of the program's output.
+    pub fn receive(&mut self, line: &str) -> Result<Vec<String>, &'static str> {
+        let mut commands = self.exchange.receive(line, &mut self.analysis);
+        commands.extend(self.follow()?);
+        Ok(commands)
+    }
+
+    /// Whether the program has introduced itself, so that it surely runs.
+    #[must_use]
+    pub fn identified(&self) -> bool {
+        !matches!(self.exchange.phase, Phase::Identify)
+    }
+
+    /// The latest scored lines, in rank order, and their position revision.
+    pub fn snapshot(&self) -> Result<Snapshot, String> {
+        self.analysis.snapshot()
+    }
+
+    fn follow(&mut self) -> Result<Vec<String>, &'static str> {
+        match &self.analysis.desired {
+            Some(search) => self.exchange.follow(&self.analysis, search),
+            None => Ok(Vec::new()),
+        }
+    }
+}

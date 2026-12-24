@@ -37,10 +37,13 @@ export function AnalysisWorkspace({
   focused,
   onSave,
   panel,
+  engine,
 }: {
   picture: GamePicture;
   /** Keep the comment and the optional panel mounted when switching between them. */
   panel?: { shown: boolean; content: ReactNode } | undefined;
+  /** Stands under the notation while the player wants an engine. */
+  engine?: ReactNode;
   /** Resolves to the picture of the answer, or to null when the edit was refused. */
   edit: (intent: GameEdit) => Promise<GamePicture | null>;
   focused: boolean;
@@ -130,7 +133,11 @@ export function AnalysisWorkspace({
           data-piece-set="cburnett"
           data-board-palette="fjord"
         >
-          <div className={tiles} data-panel={panel?.shown || undefined}>
+          <div
+            className={tiles}
+            data-panel={panel?.shown || undefined}
+            data-engine={!!engine || undefined}
+          >
             <section className={`${tile} ${boardTile}`} aria-label="Board">
               <GameBoard
                 picture={picture}
@@ -158,6 +165,7 @@ export function AnalysisWorkspace({
               <NotationTools groups={[variations]} />
               <NotationFace game={game} focused={focused} variationMenuOnly />
             </section>
+            {engine && <div className={tile}>{engine}</div>}
             <section
               className={tile}
               aria-label="Comments"
