@@ -39,11 +39,12 @@ describe("the board's position in a collection", () => {
     await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
   }
 
-  /** Takes the piece on the first square, checks each other square under it and drops it on the last. */
+  /** Presses the button on the first square, checks each other square under the pointer and releases it on the last. */
   async function dragThrough(
     app: WebdriverIO.Browser,
     squares: [string, ...string[]],
-    check: (square: string) => Promise<void>,
+    check: (square: string) => Promise<unknown>,
+    button = "1",
   ) {
     const points = String(
       await app.execute(
@@ -58,7 +59,7 @@ describe("the board's position in a collection", () => {
       ),
     ).split(",");
     const pointOf = (index: number) => (points[index] ?? "").split(" ");
-    nativePointer("move", ...pointOf(0), "press", "1");
+    nativePointer("move", ...pointOf(0), "press", button);
     try {
       for (const [index, square] of squares.entries()) {
         if (index === 0) continue;
@@ -66,7 +67,7 @@ describe("the board's position in a collection", () => {
         await check(square);
       }
     } finally {
-      nativePointer("release", "1");
+      nativePointer("release", button);
     }
   }
 
@@ -81,7 +82,7 @@ describe("the board's position in a collection", () => {
         .click();
       await expectSelectedCollection(app, browse);
       await app.$("header").$("aria/New board").click();
-      const toggle = app.$('button[aria-label="Repertoire hints"]');
+      const toggle = app.$('button[aria-label="Repertoire moves"]');
       await expect(toggle).toHaveAttribute("aria-pressed", "false");
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-pressed", "true");
@@ -110,7 +111,7 @@ describe("the board's position in a collection", () => {
       ).toBeDisplayed();
       await expect(page.$("p*=Use as")).not.toExist();
       await app.$("header").$("aria/New board").click();
-      await app.$('button[aria-label="Repertoire hints"]').click();
+      await app.$('button[aria-label="Repertoire moves"]').click();
       const hinted = (square: string) =>
         expect(app.$("[data-repertoire-hint]")).toHaveAttribute(
           "data-repertoire-hint",
@@ -125,6 +126,79 @@ describe("the board's position in a collection", () => {
       await expect(
         app.$(`section[aria-label="${role}"]`).$("aria/Browse.zobrist"),
       ).toBeDisplayed();
+    });
+  });
+
+  it("shows the repertoire as arrows by the settings or by the choice of a board, never in the game", async () => {
+    const shown = (app: WebdriverIO.Browser, ...moves: string[]) =>
+      app.waitUntil(
+        async () => {
+          const arrows = await app.execute(`
+            return Array.from(
+              document.querySelectorAll('main[data-game] .cg-shapes [cgHash*=",repertoire"]'),
+              arrow => arrow.getAttribute("cgHash").match(/([a-h][1-8]),([a-h][1-8]),repertoire/).slice(1).join("")
+            ).sort().join();
+          `);
+          return String(arrows) === moves.join();
+        },
+        { timeoutMsg: `Expected the arrows ${moves.join() || "of no move"}` },
+      );
+    const openings = ["c2c4", "d2d4", "e2e4", "g1f3"];
+    const toggle = (app: WebdriverIO.Browser) =>
+      app.$('button[aria-label="Repertoire moves"]');
+    const newBoard = (app: WebdriverIO.Browser) =>
+      app.$("header").$("aria/New board").click();
+    const setting = async (app: WebdriverIO.Browser) => {
+      await app.$("nav").$("aria/Settings").click();
+      return app.$(
+        '//main//label[normalize-space(text())="Highlight repertoire moves"]/input',
+      );
+    };
+    await onCollection(async (app) => {
+      await useAs(app, "Repertoire for both colors");
+      await newBoard(app);
+      await expect(toggle(app)).toHaveAttribute("aria-pressed", "false");
+      await shown(app);
+      await toggle(app).click();
+      await shown(app, ...openings);
+      await play(app, "d2", "d4", "d4");
+      await shown(app, "d7d5", "g8f6");
+      // The board draws once per frame, so the arrow has to show before the button goes up.
+      const drawn = () => app.$('[cgHash*=",h2,h4,green"]').waitForExist();
+      await dragThrough(app, ["h2", "h4"], drawn, "3");
+      const pgn = async () =>
+        String(
+          await app.execute(`
+            const game = Number(document.querySelector("main[data-game]").dataset.game);
+            return window.__TAURI_INTERNALS__.invoke("answer", {request:{type:"GamePgn", game}})
+              .then(({ text }) => text);
+          `),
+        );
+      await app.waitUntil(async () => (await pgn()).includes("%cal"));
+      expect(await pgn()).toContain("1. d4 {[%cal Gh2h4]} *");
+      await shown(app, "d7d5", "g8f6");
+      await play(app, "a7", "a6", "a6");
+      await shown(app);
+      await app.keys("ArrowLeft");
+      await shown(app, "d7d5", "g8f6");
+      await toggle(app).click();
+      await shown(app);
+
+      const highlight = await setting(app);
+      await expect(highlight).not.toBeChecked();
+      await highlight.click();
+      await expect(highlight).toBeChecked();
+      await newBoard(app);
+      await expect(toggle(app)).toHaveAttribute("aria-pressed", "true");
+      await shown(app, ...openings);
+      await app.$("header [role=tab][data-board-tab]").click();
+      await expect(toggle(app)).toHaveAttribute("aria-pressed", "false");
+      await shown(app);
+    });
+    await visitPage(directory, "Files", async (app) => {
+      await expect(await setting(app)).toBeChecked();
+      await newBoard(app);
+      await shown(app, ...openings);
     });
   });
 
@@ -614,7 +688,7 @@ describe("the board's position in a collection", () => {
         "Database options",
         "Zobrist Cloud",
         "Cloud options",
-        "Repertoire hints",
+        "Repertoire moves",
       ]);
       await tools.click();
       const menu = app.$('[role="menu"][aria-label="Database options"]');

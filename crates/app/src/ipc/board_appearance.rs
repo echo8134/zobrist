@@ -19,6 +19,9 @@ pub struct BoardAppearance {
     /// Scale of the artwork relative to a square, in percent.
     #[serde(default = "original_piece_size")]
     piece_size: u8,
+    /// Whether each board shows the repertoire moves until the player decides otherwise there.
+    #[serde(default)]
+    highlight_repertoire: bool,
 }
 
 fn original_piece_size() -> u8 {
@@ -39,6 +42,7 @@ impl Default for BoardAppearance {
             board_palette: BoardPalette::Azure,
             show_coordinates: true,
             piece_size: original_piece_size(),
+            highlight_repertoire: false,
         }
     }
 }
@@ -150,7 +154,8 @@ mod tests {
             "azure", "ocean", "slate", "jade", "walnut", "rose", "lavender",
         ] {
             let choice = json!({
-                "pieceSet":"studio","boardPalette":palette,"showCoordinates":true,"pieceSize":105
+                "pieceSet":"studio","boardPalette":palette,"showCoordinates":true,"pieceSize":105,
+                "highlightRepertoire":true
             });
             assert_eq!(
                 ask(
@@ -172,7 +177,8 @@ mod tests {
         let directory = env::temp_dir().join(format!("zobrist-piece-sets-{}", process::id()));
         for set in ["merida", "mpchess", "firi"] {
             let choice = json!({
-                "pieceSet":set,"boardPalette":"fjord","showCoordinates":false,"pieceSize":75
+                "pieceSet":set,"boardPalette":"fjord","showCoordinates":false,"pieceSize":75,
+                "highlightRepertoire":false
             });
             assert_eq!(
                 ask(
@@ -197,6 +203,7 @@ mod tests {
         fs::write(directory.join("settings.json"), saved.to_string())?;
         saved["pieceSet"] = json!("cburnett");
         saved["pieceSize"] = json!(100);
+        saved["highlightRepertoire"] = json!(false);
         assert_eq!(
             ask(json!({"type":"GetBoardAppearance"}), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":saved})
@@ -212,6 +219,7 @@ mod tests {
             json!({"pieceSet":"cburnett","boardPalette":"brown","showCoordinates":false});
         fs::write(directory.join("settings.json"), saved.to_string())?;
         saved["pieceSize"] = json!(100);
+        saved["highlightRepertoire"] = json!(false);
         assert_eq!(
             ask(json!({"type":"GetBoardAppearance"}), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":saved})
@@ -226,7 +234,7 @@ mod tests {
         for (requested, expected) in [(0, 75), (94, 94), (255, 105)] {
             let mut choice = json!({
                 "pieceSet":"merida","boardPalette":"ocean","showCoordinates":false,
-                "pieceSize":requested
+                "pieceSize":requested,"highlightRepertoire":true
             });
             fs::write(directory.join("settings.json"), choice.to_string())?;
             let request = json!({"type":"SetBoardAppearance","appearance":choice});
@@ -252,10 +260,12 @@ mod tests {
         let directory = env::temp_dir().join(format!("zobrist-board-appearance-{}", process::id()));
         let get = json!({"type":"GetBoardAppearance"});
         let defaults = json!({
-            "pieceSet":"cburnett","boardPalette":"azure","showCoordinates":true,"pieceSize":100
+            "pieceSet":"cburnett","boardPalette":"azure","showCoordinates":true,"pieceSize":100,
+            "highlightRepertoire":false
         });
         let chosen = json!({
-            "pieceSet":"chessnut","boardPalette":"green","showCoordinates":false,"pieceSize":92
+            "pieceSet":"chessnut","boardPalette":"green","showCoordinates":false,"pieceSize":92,
+            "highlightRepertoire":true
         });
         assert_eq!(
             ask(get.clone(), &directory)?,
