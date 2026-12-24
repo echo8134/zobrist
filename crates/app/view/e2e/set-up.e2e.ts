@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
 import {
@@ -10,6 +10,7 @@ import {
 } from "./board";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
+import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -197,7 +198,7 @@ describe("recorded evaluation and move times in a PGN file", () => {
       browser.$$("main:not([hidden]) table tbody tr"),
     ).toBeElementsArrayOfSize(4);
   });
-  after(() => rmSync(directory, { recursive: true, force: true }));
+  after(() => removeFolder(directory));
 
   const board = () =>
     browser.$('main:not([hidden]) section[aria-label="Board"]');

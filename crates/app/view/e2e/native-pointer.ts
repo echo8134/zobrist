@@ -75,3 +75,29 @@ export async function nativeClick(
   );
   nativePointer("move", ...place.split(" "), "click", ...clicks[kind]);
 }
+
+/**
+ * Resizes the window and brings the pointer into it. The display has no window manager, so a native
+ * key goes to the window under the pointer: beside a window that got smaller, that is the other app.
+ */
+export async function resizeUnderPointer(
+  app: WebdriverIO.Browser,
+  width: number,
+  height: number,
+) {
+  await app.setWindowSize(width, height);
+  let corner = "";
+  await app.waitUntil(
+    async () => {
+      corner = String(
+        await app.execute(
+          `return innerWidth === arguments[0] ? [screenX + innerWidth - 2, screenY + innerHeight - 2].join(" ") : "";`,
+          width,
+        ),
+      );
+      return corner !== "";
+    },
+    { timeoutMsg: `The window does not get ${String(width)}px wide` },
+  );
+  nativePointer("move", ...corner.split(" "));
+}

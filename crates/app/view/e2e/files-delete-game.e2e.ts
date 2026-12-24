@@ -4,7 +4,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -14,9 +13,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { chooseBoardTool, play, waitForSession } from "./board";
-import { visitPage, withDesktopApp } from "./desktop-session";
+import { shareApp, visitPage, withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
 import { documentTab } from "./library";
+import { removeFolder } from "./remove-folder";
 import { tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -100,16 +100,20 @@ describe("deleting one PGN game on PGN files", function () {
     work = mkdtempSync(join(tmpdir(), "zobrist-delete-"));
     path = join(work, "Club.pgn");
   });
-  afterEach(() => rmSync(work, { recursive: true, force: true }));
+  afterEach(() => removeFolder(work));
+
+  type Check = (session: WebdriverIO.Browser) => Promise<void>;
 
   async function openClub(
     pgn: string,
-    run: (session: WebdriverIO.Browser) => Promise<void>,
+    run: Check,
+    inApp: (visit: Check) => Promise<void> = (visit) =>
+      visitPage(work, "Files", visit),
   ) {
     writeFileSync(path, pgn);
     // Whole seconds can be restored exactly when the stale-file checks edit a byte.
     utimesSync(path, 1_700_000_000, 1_700_000_000);
-    await visitPage(work, "Files", async (session) => {
+    await inApp(async (session) => {
       await pick("File", path, session);
       await expect(
         session.$("main:not([hidden])").$("h1=Club.pgn"),
@@ -117,6 +121,17 @@ describe("deleting one PGN game on PGN files", function () {
       await run(session);
     });
   }
+
+  const inSharedApp = shareApp(async (visit) => {
+    const profile = mkdtempSync(join(tmpdir(), "zobrist-delete-"));
+    try {
+      await visitPage(profile, "Files", visit);
+    } finally {
+      removeFolder(profile);
+    }
+  });
+  const openClubInSharedApp = (pgn: string, run: Check) =>
+    openClub(pgn, run, inSharedApp);
 
   it("confirms the named game, restores every byte and requires a recoverable copy before deleting", async () => {
     await openClub(original, async (session) => {
@@ -205,7 +220,7 @@ describe("deleting one PGN game on PGN files", function () {
     ["only", bea, 1, "", []],
   ] as const) {
     it(`deletes the ${place} game and preserves the surrounding PGN bytes`, async () => {
-      await openClub(pgn, async (session) => {
+      await openClubInSharedApp(pgn, async (session) => {
         await remove(session, number);
         await confirm(session);
         await checkRows(session, white);
@@ -232,7 +247,7 @@ describe("deleting one PGN game on PGN files", function () {
 
   for (const change of ["before", "after"] as const) {
     it(`refuses an edit with the same size and timestamp ${change} the confirmation opens`, async () => {
-      await openClub(original, async (session) => {
+      await openClubInSharedApp(original, async (session) => {
         await checkRows(session, ["Ada", "Bea", "Cy"]);
         if (change === "after") {
           await remove(session, 2);
@@ -378,7 +393,7 @@ describe("deleting one PGN game on PGN files", function () {
 
   it("keeps both games when their boundary cannot be located safely", async () => {
     const ambiguous = '[White "A"]\n\n[White "B"]\n\n1. e4 *\n';
-    await openClub(ambiguous, async (session) => {
+    await openClubInSharedApp(ambiguous, async (session) => {
       await checkRows(session, ["A", "B"]);
       await remove(session, 1);
       await expectRefusal(

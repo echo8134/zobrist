@@ -1,10 +1,4 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
@@ -12,6 +6,7 @@ import { visitPage } from "./desktop-session";
 import { answerNextPicker, pick } from "./file-picker";
 import { exportOrigin, exportPaths, replyWithPlayerGames } from "./game-export";
 import { filesAction } from "./library";
+import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -223,7 +218,7 @@ describe("downloading public games from My games", () => {
         { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
       );
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
 
@@ -311,7 +306,7 @@ describe("downloading public games from My games", () => {
         ).toBeDisplayed();
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }
 });

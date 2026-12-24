@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
-import { visitPage } from "./desktop-session";
+import { shareApp, visitPage } from "./desktop-session";
 import { nativeKey } from "./native-key";
-import { nativeClick } from "./native-pointer";
+import { nativeClick, resizeUnderPointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 import { inWindow } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -68,26 +69,30 @@ async function splitFiles(app: WebdriverIO.Browser) {
   await expect(filesPane(app, "Right")).toBeDisplayed();
 }
 
-function onFiles(
-  description: string,
-  check: (app: WebdriverIO.Browser) => Promise<void>,
-) {
-  it(description, async () => {
+describe("the Application menu", () => {
+  const inApp = shareApp(async (visit) => {
     const work = mkdtempSync(
       fileURLToPath(new URL("../../../../target/app-menus-", import.meta.url)),
     );
     try {
-      await visitPage(work, "Files", async (app) => {
-        await expect(heading(app)).toHaveText("Files");
-        await check(app);
-      });
+      await visitPage(work, "Files", visit);
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   });
-}
 
-describe("the Application menu", () => {
+  function onFiles(
+    description: string,
+    check: (app: WebdriverIO.Browser) => Promise<void>,
+  ) {
+    it(description, () =>
+      inApp(async (app) => {
+        await expect(heading(app)).toHaveText("Files");
+        await check(app);
+      }),
+    );
+  }
+
   onFiles(
     "starts a board from File as the plus button does, and File leads to the control that opens files",
     async (app) => {
@@ -195,12 +200,7 @@ describe("the Application menu", () => {
 
       // Exercise both the single-row and wrapped Files toolbar.
       for (const width of [1000, 720]) {
-        await app.setWindowSize(width, 600);
-        await app.waitUntil(
-          async () =>
-            (await inWindow<number>(app, "return innerWidth;")) === width,
-          { timeoutMsg: `The window does not get ${width}px wide` },
-        );
+        await resizeUnderPointer(app, width, 600);
         await search.click();
         await app.$(trigger).click();
         await entry(app, "File", "Open…").click();

@@ -3,19 +3,19 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { expect } from "@wdio/globals";
 import { play } from "./board";
-import { withDesktopApp } from "./desktop-session";
+import { shareApp, withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { answerNextPicker, pick } from "./file-picker";
 import { replyWithPlayerGames } from "./game-export";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 
 type App = WebdriverIO.Browser;
 type Target = ReturnType<App["$"]>;
@@ -171,10 +171,18 @@ describe("split tabs and the sidebar preview", function () {
     mkdirSync(screenshots, { recursive: true });
     work = mkdtempSync(`${target}/e2e/split-tabs-`);
   });
-  afterEach(() => rmSync(work, { recursive: true, force: true }));
+  afterEach(() => removeFolder(work));
+  const inApp = shareApp(async (visit) => {
+    const profile = mkdtempSync(`${target}/e2e/split-tabs-`);
+    try {
+      await withDesktopApp(profile, visit);
+    } finally {
+      removeFolder(profile);
+    }
+  });
 
   it("keeps the initial Files page visible when opening a second one in the background", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       await app.execute(
         'arguments[0].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));',
@@ -261,7 +269,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("keeps one preview for sidebar clicks until the player keeps a page or asks for a tab of its own", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       for (const name of [
         "Events",
@@ -370,7 +378,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("keeps the split icon fixed, pairs the requested tabs and preserves focus on separation", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       const icon = () => app.$("header").$("aria/Open in split view");
       const manage = () => app.$("header").$("aria/Manage split view");
@@ -424,7 +432,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("docks independent copies from the sidebar, replaces one half and opens a fresh standalone tab on plus", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       const width = await app.$("nav").getSize("width");
       await drag(app, entry(app, "Files"), await pointInWindow(app, 0.8), () =>
@@ -463,7 +471,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("opens a PGN game inside its half and returns to the selected row", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       const path = fileURLToPath(
         new URL("../../../cli/tests/fixtures/clean.pgn", import.meta.url),
@@ -497,7 +505,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("keeps two lists of the same PGN independent while opening different games", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       const path = fileURLToPath(
         new URL("../../../cli/tests/fixtures/clean.pgn", import.meta.url),
@@ -549,7 +557,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("cancels replacement even if the last edit was undone in the save dialog", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       await app.$("header").$("aria/Open in split view").click();
       await app
@@ -581,7 +589,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("only replaces a new board after the player completes Save game", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       await app.$("header").$("aria/Open in split view").click();
       await app
@@ -616,7 +624,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("shows two pairs with their own tabs and widths, and moves tabs between the halves", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await app.setWindowSize(1280, 800);
       await drag(
         app,
@@ -826,7 +834,7 @@ describe("split tabs and the sidebar preview", function () {
   });
 
   it("starts every page with a row where the Files toolbar stands, at full width and in a narrow split", async () => {
-    await withDesktopApp(work, async (app) => {
+    await inApp(async (app) => {
       await resize(app, 1280);
       const shown = () => app.$("main:not([hidden])");
       const atFilesToolbar = {

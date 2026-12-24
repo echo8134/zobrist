@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { play } from "./board";
 import { visitPage } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { documentTab } from "./library";
+import { removeFolder } from "./remove-folder";
 
 const archive = "GET /pub/player/rookexample/games/2024/02/pgn";
 
@@ -128,7 +129,7 @@ describe("public Chess.com games", () => {
   });
   afterEach(() => {
     server.close();
-    rmSync(work, { recursive: true, force: true });
+    removeFolder(work);
   });
 
   const visit = (

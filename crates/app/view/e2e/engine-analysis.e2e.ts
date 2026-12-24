@@ -16,6 +16,7 @@ import { chooseBoardTool, clickSquare, play, showBoardTile } from "./board";
 import { withDesktopApp } from "./desktop-session";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
+import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -80,7 +81,7 @@ describe("the default engine on the board", () => {
         );
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(60_000);
 
@@ -240,7 +241,7 @@ describe("the default engine on the board", () => {
         stage = "closing the app";
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(60_000);
 
@@ -384,7 +385,7 @@ describe("the default engine on the board", () => {
       });
       await expectExit(Number(readFileSync(`${one}.pid`, "utf8")));
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeFolder(work);
     }
   }).timeout(60_000);
 
@@ -458,7 +459,7 @@ describe("the default engine on the board", () => {
           }
         });
       } finally {
-        rmSync(work, { recursive: true, force: true });
+        removeFolder(work);
       }
     });
   }

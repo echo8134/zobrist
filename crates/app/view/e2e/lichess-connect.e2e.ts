@@ -6,7 +6,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -19,6 +18,7 @@ import { visitPage } from "./desktop-session";
 import { answerNextPicker } from "./file-picker";
 import { exportOrigin, exportPaths, replyWith, signInAs } from "./game-export";
 import { expectSelectedCollection, showFiles } from "./library";
+import { removeFolder } from "./remove-folder";
 
 const pictures = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -64,7 +64,7 @@ describe("connecting a Lichess account", () => {
       body: "204",
     });
   });
-  afterEach(() => rmSync(work, { recursive: true, force: true }));
+  afterEach(() => removeFolder(work));
 
   it("uses the browser and PKCE, remembers the account and withdraws access", async () => {
     const records = async () =>

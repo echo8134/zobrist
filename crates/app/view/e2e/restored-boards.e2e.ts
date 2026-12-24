@@ -6,7 +6,6 @@ import {
   readdirSync,
   readFileSync,
   rmdirSync,
-  rmSync,
   statSync,
   utimesSync,
   watch,
@@ -29,6 +28,7 @@ import { expectLabel, expectText } from "./expect-text";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
+import { removeFolder } from "./remove-folder";
 import { tile, tiles } from "./tiles";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
@@ -121,7 +121,7 @@ describe("boards after quitting and starting zobrist", function () {
     file = `${work}/clean.pgn`;
     copyFileSync(fixture, file);
   });
-  afterEach(() => rmSync(work, { recursive: true, force: true }));
+  afterEach(() => removeFolder(work));
 
   it("places a page on either side of a restored board without losing a move", async () => {
     await withDesktopApp(work, async (app) => {
