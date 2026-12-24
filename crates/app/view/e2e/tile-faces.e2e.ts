@@ -642,9 +642,9 @@ describe("the faces in their tiles", function () {
       app,
     );
     const tablebase = tile("Endgame tablebase", app);
-    await expect(tablebase.$("button=Ask Lichess")).toBeDisabled();
+    await expect(tablebase.$("button=Ask Lichess")).toBeEnabled();
     await expect(tablebase.$("span")).toHaveText(
-      "This lookup supports at most 7 pieces (32 on the board).",
+      "Sends each position with up to 7 pieces to the Lichess endgame tablebase until you stop it.",
     );
     await app.saveScreenshot(`${screenshots}/tile-faces-seven.png`);
   });

@@ -29,7 +29,8 @@ pub use player::{
 };
 pub use studies::{RECONNECT_STUDIES, Study, download_study, list_studies};
 pub use tablebase::{
-    TablebaseError, TablebaseMove, TablebaseOutcome, TablebaseResult, lookup_tablebase,
+    TablebaseDistance, TablebaseError, TablebaseMove, TablebaseOutcome, TablebaseResult,
+    lookup_tablebase,
 };
 
 use std::fmt;

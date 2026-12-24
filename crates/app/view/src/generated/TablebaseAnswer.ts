@@ -10,6 +10,10 @@ export type TablebaseAnswer = { "type": "Evaluated",
  */
 outcome: string, 
 /**
+ * The mate distance, or the distance to the next capture or pawn move.
+ */
+distance: string | null, 
+/**
  * The result for that same side after each move.
  */
 moves: Array<TablebaseMove>, } | { "type": "Refused", 
