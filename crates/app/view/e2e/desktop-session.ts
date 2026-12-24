@@ -128,6 +128,8 @@ export async function withDesktopApp(
   };
   try {
     await session.switchToWindow("main");
+    // The driver answers before the view listens to the window. An event sent now would get lost.
+    await session.$("nav").waitForDisplayed();
     await visit(session, window);
   } catch (error) {
     // A test that stops halfway can leave an answer pending that the app waits for before it
