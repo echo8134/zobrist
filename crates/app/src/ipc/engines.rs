@@ -163,13 +163,22 @@ fn measure() -> Computer {
 
 type Overrides = BTreeMap<String, String>;
 
-/// Read the default program and its overrides together only when starting an analysis.
-pub(super) fn default_program(directory: &Path) -> io::Result<(PathBuf, Overrides)> {
-    let path = read(directory)?
-        .into_iter()
-        .find(|entry| entry.is_default)
-        .map(|entry| entry.path)
-        .ok_or_else(|| io::Error::other("Open Engines to add or install a local UCI engine."))?;
+/// Read the chosen or default program and its overrides together only when starting an analysis.
+pub(super) fn program_to_start(
+    directory: &Path,
+    chosen: Option<&Path>,
+) -> io::Result<(PathBuf, Overrides)> {
+    let mut entries = read(directory)?;
+    let index = match chosen {
+        Some(path) => registered(&entries, path)?,
+        None => entries
+            .iter()
+            .position(|entry| entry.is_default)
+            .ok_or_else(|| {
+                io::Error::other("Open Engines to add or install a local UCI engine.")
+            })?,
+    };
+    let path = entries.swap_remove(index).path;
     engine_catalog::check_launch(directory, &path)?;
     let mut values = read_settings(directory)?.remove(&path).unwrap_or_default();
     if let Some(network) = engine_catalog::network(&path)
@@ -626,7 +635,7 @@ mod tests {
         let original = serde_json::to_vec_pretty(&[&program])?;
         fs::write(&inventory, &original)?;
         assert_eq!(
-            default_program(&directory)?,
+            program_to_start(&directory, None)?,
             (program.clone(), BTreeMap::new())
         );
 
@@ -636,7 +645,7 @@ mod tests {
             serde_json::to_vec(&json!({program.to_str().unwrap():{"Hash":"64"}}))?,
         )?;
         assert_eq!(
-            default_program(&directory)?,
+            program_to_start(&directory, None)?,
             (
                 program.clone(),
                 BTreeMap::from([("Hash".to_owned(), "64".to_owned())])
@@ -644,7 +653,7 @@ mod tests {
         );
         fs::write(&catalog, b"{")?;
         assert!(
-            default_program(&directory)
+            program_to_start(&directory, None)
                 .unwrap_err()
                 .to_string()
                 .contains("engine-settings.json")
@@ -666,7 +675,7 @@ mod tests {
             serde_json::to_vec(&tables)?,
         )?;
         assert_eq!(
-            default_program(&work)?.1,
+            program_to_start(&work, None)?.1,
             BTreeMap::from([("SyzygyPath".to_owned(), tables.to_str().unwrap().to_owned())])
         );
         // An empty value is the player's choice to go without tables.
@@ -676,7 +685,7 @@ mod tests {
                 serde_json::to_vec(&json!({program.to_str().unwrap():{"syzygypath":own}}))?,
             )?;
             assert_eq!(
-                default_program(&work)?.1,
+                program_to_start(&work, None)?.1,
                 BTreeMap::from([("syzygypath".to_owned(), own.to_owned())])
             );
         }
@@ -692,7 +701,7 @@ mod tests {
         let inventory = work.join("engines.json");
         let original = serde_json::to_vec_pretty(&[&first, &second, &third])?;
         fs::write(&inventory, &original)?;
-        assert_eq!(default_program(&work)?.0, first);
+        assert_eq!(program_to_start(&work, None)?.0, first);
         assert_eq!(fs::read(&inventory)?, original);
 
         for selected in [&second, &third, &first, &second] {
@@ -705,7 +714,7 @@ mod tests {
                 [&first, &second, &third]
             );
             assert_eq!(EngineAction::List.apply(&work)?, entries);
-            assert_eq!(&default_program(&work)?.0, selected);
+            assert_eq!(&program_to_start(&work, None)?.0, selected);
         }
         let saved = fs::read(&inventory)?;
         fs::create_dir(work.join("engines.tmp"))?;
@@ -717,17 +726,17 @@ mod tests {
             .is_err()
         );
         assert_eq!(fs::read(&inventory)?, saved);
-        assert_eq!(default_program(&work)?.0, second);
+        assert_eq!(program_to_start(&work, None)?.0, second);
         fs::remove_dir(work.join("engines.tmp"))?;
         EngineAction::Remove { path: first }.apply(&work)?;
-        assert_eq!(default_program(&work)?.0, second);
+        assert_eq!(program_to_start(&work, None)?.0, second);
         EngineAction::Remove {
             path: second.clone(),
         }
         .apply(&work)?;
-        assert_eq!(default_program(&work)?.0, third);
+        assert_eq!(program_to_start(&work, None)?.0, third);
         EngineAction::Register { path: second }.apply(&work)?;
-        assert_eq!(default_program(&work)?.0, third);
+        assert_eq!(program_to_start(&work, None)?.0, third);
         fs::remove_dir_all(work)
     }
 
@@ -785,7 +794,7 @@ mod tests {
             {"name":name, "path":original[0], "installed":false, "is_default":original[0] == second},
             {"name":name, "path":original[1], "installed":false, "is_default":original[1] == second}
         ]);
-        assert_eq!(default_program(&data)?.0, second);
+        assert_eq!(program_to_start(&data, None)?.0, second);
         assert_eq!(json!(EngineAction::List.apply(&data)?), expected);
         fs::remove_file(&second)?;
         assert_eq!(json!(EngineAction::List.apply(&data)?), expected);

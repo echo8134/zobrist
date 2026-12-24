@@ -72,6 +72,27 @@ fn shows_lines_with_numbered_moves_and_evaluations_for_white() {
 }
 
 #[test]
+fn a_position_without_legal_moves_names_its_ending() {
+    let mate = "1. e4 f6 2. d4 g5 3. Qh5# 1-0";
+    let mut engine = searching(mate, vec![0; 5], 1).unwrap();
+    engine.receive("info depth 0 score mate 0").unwrap();
+    engine.receive("bestmove (none)").unwrap();
+    let picture = engine.picture().unwrap();
+    assert_eq!(picture.ending.as_deref(), Some("Checkmate"));
+    assert_eq!(picture.lines, []);
+
+    engine.follow(mate, vec![0; 4], 1).unwrap();
+    assert_eq!(engine.picture().unwrap().ending, None);
+
+    let stalemate = "[SetUp \"1\"]\n[FEN \"7k/8/8/8/8/8/8/4KQ2 w - - 0 1\"]\n\n1. Qf7 1/2-1/2";
+    engine.follow(stalemate, vec![0], 1).unwrap();
+    assert_eq!(
+        engine.picture().unwrap().ending.as_deref(),
+        Some("Stalemate")
+    );
+}
+
+#[test]
 fn a_move_clears_the_lines_and_drops_what_the_old_search_still_says() {
     let mut engine = searching(GAME, vec![], 1).unwrap();
     engine

@@ -1403,6 +1403,89 @@ fn a_mistake_gets_its_symbol_and_the_better_line_in_one_step() -> io::Result<()>
 }
 
 #[test]
+fn takes_back_the_marks_that_the_player_left_alone() -> io::Result<()> {
+    let played = "1. e4 e5 (1... c5 {Sharp.}) 2. Nf3 Nc6 $6 *\n";
+    let mut editor = open(played)?;
+    let mark = |editor: &mut GameEditor, ply, moves: &str| {
+        let better: Vec<UciMove> = moves.split(' ').map(|text| text.parse().unwrap()).collect();
+        let evaluation = Some(Evaluation::Centipawns(20));
+        editor
+            .mark_mistake(ply, MoveSymbol::Mistake, &better, evaluation)
+            .unwrap();
+    };
+    mark(&mut editor, 0, "d2d4 d7d5");
+    mark(&mut editor, 1, "e7e6 d2d4 d7d5");
+    mark(&mut editor, 2, "f1c4 g8f6");
+    mark(&mut editor, 3, "g8f6 f3e5");
+    assert_state(
+        &editor,
+        &[],
+        "1. e4 $2 (1. d4 {[%eval 0.20]} 1... d5) \
+         1... e5 $2 (1... c5 {Sharp.}) (1... e6 {[%eval 0.20]} 2. d4 d5) \
+         2. Nf3 $2 (2. Bc4 {[%eval 0.20]} 2... Nf6) \
+         2... Nc6 $6 (2... Nf6 {[%eval 0.20]} 3. Nxe5) *\n",
+    )?;
+
+    // The player judges 1... e5, comments on 2. d4 and adds a move to the line with 2. Bc4.
+    editor
+        .set_move_symbol_at(&Place(vec![0, 0]), Some(MoveSymbol::Good))
+        .unwrap();
+    editor
+        .set_move_comment_at(&Place(vec![0, 2, 0]), "Solid.")
+        .unwrap();
+    editor.go_to(Place(vec![0, 0, 1, 0])).unwrap();
+    editor.play(Square::D2, Square::D3, None).unwrap();
+    // The board stands on a move that goes.
+    editor.go_to(Place(vec![0, 0, 0, 1, 0])).unwrap();
+    editor.take_back_mistakes();
+    let kept = "1. e4 e5 $1 (1... c5 {Sharp.}) (1... e6 {[%eval 0.20]} 2. d4 {Solid.}) \
+                2. Nf3 (2. Bc4 {[%eval 0.20]} 2... Nf6 3. d3) 2... Nc6 $6 *\n";
+    assert_state(&editor, &[0, 0, 0], kept)?;
+
+    // What stayed belongs to the player now.
+    editor.take_back_mistakes();
+    assert_state(&editor, &[0, 0, 0], kept)?;
+    assert!(editor.undo());
+    editor.take_back_mistakes();
+    assert_state(&editor, &[0, 0, 0], kept)
+}
+
+#[test]
+fn a_line_that_the_player_already_had_is_not_taken_back() -> io::Result<()> {
+    let mut editor = open("1. e4 e5 (1... c5 2. Nf3) *")?;
+    let better = ["c7c5", "g1f3", "d7d6"].map(|text| text.parse().unwrap());
+    editor
+        .mark_mistake(1, MoveSymbol::Mistake, &better, None)
+        .unwrap();
+    editor.take_back_mistakes();
+    assert_state(&editor, &[], "1. e4 e5 (1... c5 2. Nf3) *\n")?;
+
+    // Another line became the main one, so nothing beside it is the engine's any more.
+    editor
+        .mark_mistake(1, MoveSymbol::Mistake, &better, None)
+        .unwrap();
+    editor.promote_at(&Place(vec![0, 1])).unwrap();
+    editor.take_back_mistakes();
+    assert_state(&editor, &[], "1. e4 c5 (1... e5 $2) 2. Nf3 d6 *\n")
+}
+
+#[test]
+fn the_same_move_after_other_moves_keeps_its_own_judgement() -> io::Result<()> {
+    let mut editor = open("1. e4 (1. d4 d5 2. Nf3 Nc6 $2) 1... e5 2. Nf3 Nc6 *")?;
+    let better = ["g8f6"].map(|text| text.parse().unwrap());
+    editor
+        .mark_mistake(3, MoveSymbol::Mistake, &better, None)
+        .unwrap();
+    editor.promote_at(&Place(vec![1])).unwrap();
+    editor.take_back_mistakes();
+    assert_state(
+        &editor,
+        &[],
+        "1. d4 (1. e4 e5 2. Nf3 Nc6 $2 (2... Nf6)) 1... d5 2. Nf3 Nc6 $2 *\n",
+    )
+}
+
+#[test]
 fn several_changes_are_one_undo_step_or_none() -> io::Result<()> {
     let mut editor = open("1. e4 e5 *")?;
     let judge = |editor: &mut GameEditor, moves: usize| {

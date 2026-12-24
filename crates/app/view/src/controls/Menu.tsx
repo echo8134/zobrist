@@ -3,10 +3,12 @@ import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import styles from "./Menu.module.css";
 
-const { menu: menuList, atPoint, leading } = styles;
+const { menu: menuList, atPoint, leading, described } = styles;
 
 export type MenuAction = {
   name: string;
+  /** A line under the name that says what the entry does. */
+  note?: string;
   icon?: LucideIcon;
   trailingIcon?: LucideIcon;
   shortcut?: string;
@@ -256,6 +258,7 @@ export function Menu({
               type="button"
               {...semantics}
               aria-label={entry.name}
+              aria-description={entry.note}
               tabIndex={-1}
               disabled={entry.disabled}
               onPointerMove={() => {
@@ -271,7 +274,14 @@ export function Menu({
               {entry.icon && (
                 <entry.icon className={leading} aria-hidden="true" />
               )}
-              {entry.name}
+              {entry.note ? (
+                <span className={described}>
+                  {entry.name}
+                  <small>{entry.note}</small>
+                </span>
+              ) : (
+                entry.name
+              )}
               {entry.trailingIcon && <entry.trailingIcon aria-hidden="true" />}
               {entry.shortcut && <span> {entry.shortcut}</span>}
             </button>

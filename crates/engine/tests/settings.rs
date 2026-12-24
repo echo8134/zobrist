@@ -337,8 +337,9 @@ fn a_share_sets_threads_and_memory_that_have_no_override() -> io::Result<()> {
     assert_eq!((snapshot.threads, snapshot.hash), (Some(32), Some(64)));
     drop(engine);
     let commands = fs::read_to_string(directory.join("engine.commands"))?;
-    assert!(commands.contains("setoption name Threads value 32\n"));
-    assert!(commands.contains("setoption name Hash value 64\n"));
+    let commands: Vec<_> = commands.lines().collect();
+    assert!(commands.contains(&"setoption name Threads value 32"));
+    assert!(commands.contains(&"setoption name Hash value 64"));
     fs::remove_dir_all(directory)
 }
 

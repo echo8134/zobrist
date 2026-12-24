@@ -30,8 +30,10 @@ export function EnginePanel({ pgn, place }: EnginePlace) {
   const running = state?.type === "Searching";
   const picture = running && !moved ? state.picture : undefined;
   const lines = picture?.lines ?? [];
+  const ending = picture?.ending;
   const measurements =
     picture &&
+    !ending &&
     searchMeasurements(
       picture.depth ?? null,
       picture.nodesPerSecond ?? null,
@@ -87,7 +89,7 @@ export function EnginePanel({ pgn, place }: EnginePlace) {
           are open.
         </p>
       )}
-      {running && lines.length === 0 && <p>Analysing…</p>}
+      {running && lines.length === 0 && <p>{ending ?? "Analysing…"}</p>}
       {lines.length > 0 && (
         <ol>
           {lines.map(({ evaluation, notation }) => (

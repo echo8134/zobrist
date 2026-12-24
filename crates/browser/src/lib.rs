@@ -5,7 +5,7 @@ use shakmaty::{Chess, Position as _};
 use wasm_bindgen::prelude::wasm_bindgen;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::pgn::{self, Entry};
-use zobrist_engine::{Conversation, LineCount, Position, numbered_moves};
+use zobrist_engine::{Conversation, LineCount, Position, ending, numbered_moves};
 
 /// One engine from its start until the page ends its worker.
 #[wasm_bindgen]
@@ -33,6 +33,8 @@ pub struct EnginePicture {
     pub maximum_lines: u8,
     /// The lines so far, the best one first.
     pub lines: Vec<EngineLine>,
+    /// How the game ended, if the position has no legal move. The engine then has no line.
+    pub ending: Option<String>,
 }
 
 /// One line that the engine expects.
@@ -118,6 +120,7 @@ impl BrowserEngine {
             line_count: snapshot.line_count.into(),
             maximum_lines: snapshot.maximum_lines.into(),
             lines: lines.collect(),
+            ending: ending(&self.root).map(str::to_owned),
         })
     }
 }
