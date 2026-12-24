@@ -6,49 +6,44 @@
 }
 
 .panel header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  display: flex;
   align-items: center;
   column-gap: var(--position-button-gap);
   white-space: nowrap;
 }
 
-.panel h2 {
-  margin: 0;
+.panel h2,
+.panel header small {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.panel h2 {
+  margin: 0;
   font-size: inherit;
   font-weight: var(--top-bar-name-weight);
 }
 
-.live {
-  display: inline-block;
-  width: var(--position-button-gap);
-  height: var(--position-button-gap);
-  border-radius: 50%;
-  margin-right: var(--position-button-gap);
-  vertical-align: middle;
-  background: var(--accent);
-}
-
 .panel header small {
-  grid-row: 2;
-  grid-column: 1 / -1;
-  font-size: inherit;
+  flex: 0 9999 auto;
+  font-size: var(--analysis-subtitle-size);
   color: var(--file-line-color);
   font-variant-numeric: tabular-nums;
 }
 
 .lineControls {
+  margin-left: auto;
   display: flex;
   align-items: center;
-  justify-self: end;
+  flex: none;
   color: var(--file-line-color);
   font-variant-numeric: tabular-nums;
 }
 
-.lineControls button {
+.panel header button {
+  flex: none;
   width: var(--move-line-height);
+  height: var(--move-line-height);
 }
 
 .lineControls button[aria-pressed="true"] {
@@ -56,34 +51,13 @@
   background: var(--analysis-tint);
 }
 
-.panel header > button,
-.panel li button {
-  min-height: var(--move-line-height);
-  padding: var(--move-padding);
-  border: none;
-  border-radius: var(--button-corner-radius);
-  background: none;
-  color: var(--button-color);
-  font: inherit;
-  cursor: pointer;
-}
-
 .panel header button:enabled:hover,
-.panel li button:enabled:hover {
+.panel li button:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: var(--top-bar-background-color);
 }
 
 .panel header > button {
-  display: flex;
-  align-items: center;
-  gap: var(--position-button-gap);
   color: var(--accent);
-  font-weight: var(--top-bar-name-weight);
-}
-
-.stored svg {
-  width: var(--icon-button-icon-size);
-  height: var(--icon-button-icon-size);
 }
 
 .panel header > button svg {
@@ -96,6 +70,10 @@
   fill: currentColor;
 }
 
+.panel ol {
+  list-style: none;
+}
+
 .panel ol,
 .panel p {
   margin: var(--annotation-panel-gap) 0 0;
@@ -103,27 +81,39 @@
 }
 
 .panel li {
-  display: grid;
-  grid-template-columns: var(--list-number-width) minmax(0, 1fr) max-content;
-  align-items: center;
-  column-gap: var(--position-button-gap);
-  min-height: var(--move-line-height);
   line-height: var(--move-line-height);
-  overflow-wrap: anywhere;
 }
 
 .panel li + li {
   border-top: 1px solid var(--list-line-color);
 }
 
+/* The web client has no menu for a line, so there the row itself holds the text. */
+.panel li:not(:has(> button)),
 .panel li button {
-  color: var(--file-line-color);
-  font-size: var(--refused-save-size);
-  line-height: var(--tile-message-line-height);
+  display: flex;
+  align-items: center;
+  gap: var(--position-button-gap);
+  white-space: nowrap;
 }
 
-.panel li button:is(:hover, :focus-visible) {
-  color: var(--accent);
+.panel li button {
+  width: 100%;
+  min-height: var(--move-line-height);
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.panel strong + span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .panel ol {
@@ -132,6 +122,8 @@
 }
 
 .panel strong {
+  flex: none;
+  min-width: var(--list-number-width);
   font-variant-numeric: tabular-nums;
   font-weight: var(--symbol-button-weight);
 }
@@ -155,7 +147,7 @@
 }
 
 .feedback {
-  grid-column: 2 / -1;
+  display: block;
   color: var(--file-line-color);
   font-size: var(--refused-save-size);
   line-height: var(--tile-message-line-height);
@@ -166,13 +158,13 @@
 }
 
 .stored {
-  display: inline-flex;
+  display: flex;
+  flex: none;
   align-items: center;
   gap: var(--position-button-gap);
   color: var(--file-line-color);
   font-size: var(--analysis-subtitle-size);
-  vertical-align: middle;
-  line-height: normal;
+  font-variant-numeric: tabular-nums;
 }
 
 /* In a tile the header is the head of the tile, and the lines take the rest and scroll. */
@@ -188,9 +180,7 @@
 
   .panel header {
     flex: none;
-    min-height: var(--notation-tools-height);
-    padding: var(--tile-head-padding) var(--tile-corner-room)
-      var(--tile-head-padding) var(--tile-text-margin);
+    padding: var(--tile-control-gap) var(--tile-corner-room);
     border-bottom: 1px solid var(--notation-tools-line-color);
   }
 
@@ -209,39 +199,19 @@
   }
 }
 
-@container tile (min-width: 440px) {
-  .panel header {
-    grid-template-columns: minmax(0, max-content) max-content minmax(
-        max-content,
-        1fr
-      ) max-content;
-  }
-
-  .panel header small {
-    grid-row: 1;
-    grid-column: 2;
-    font-size: var(--analysis-subtitle-size);
-  }
-
-  .lineControls {
-    grid-column: 3;
-  }
-}
-
+/* The measurements need a row of their own beside a long name and the controls. */
 @container tile (max-width: 350px) {
   .panel header {
-    grid-template-columns: minmax(0, 1fr) max-content;
+    flex-wrap: wrap;
   }
 
   .panel h2 {
-    grid-column: 1 / -1;
-  }
-
-  .lineControls {
-    justify-self: start;
+    flex: 1;
   }
 
   .panel header small {
-    grid-row: 3;
+    order: 1;
+    flex: 0 0 100%;
+    padding-left: calc(var(--move-line-height) + var(--position-button-gap));
   }
 }
