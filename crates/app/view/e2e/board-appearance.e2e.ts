@@ -838,6 +838,7 @@ describe("board appearance", () => {
           "Piece set",
           "Size and coordinates",
           "Opening repertoire",
+          "Live analysis",
         ]);
         const size = app.$(`${form} fieldset:nth-of-type(3)`);
         await expect(size.$('input[type="range"]')).toBeDisplayed();

@@ -38,6 +38,7 @@ import type { GameRow } from "./GameRow";
 import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
 import type { LichessStudy } from "./LichessStudy";
+import type { LiveAnalysis } from "./LiveAnalysis";
 import type { OpenGameAnswer } from "./OpenGameAnswer";
 import type { OpenGameLinkAnswer } from "./OpenGameLinkAnswer";
 import type { OpenedGame } from "./OpenedGame";
@@ -124,6 +125,14 @@ tags: Array<CollectionTag>, } | { "type": "SaveCollectionCard",
  * Personal collection settings after the edit.
  */
 cards: { [key in string]: CollectionCard }, } | { "type": "PreviewDatabaseGame", 
+/**
+ * The game with its comments, symbols and variations.
+ */
+game: DatabaseGame, 
+/**
+ * The board at the start and after each move, in the order of the notation.
+ */
+positions: Array<PreviewPosition>, } | { "type": "PreviewPgnGame", 
 /**
  * The game with its comments, symbols and variations.
  */
@@ -227,7 +236,11 @@ answer: VariationAnswer, } | { "type": "ReviewGame",
 /**
  * Its progress or its result.
  */
-review: GameReview, } | { "type": "Analysis", 
+review: GameReview, } | { "type": "LiveAnalysis", 
+/**
+ * What the engine has found so far.
+ */
+analysis: LiveAnalysis, } | { "type": "Analysis", 
 /**
  * Tagged with the game, revision and search generation.
  */
@@ -479,7 +492,15 @@ abandoned: boolean, } | { "type": "PollEngineDownload",
 /**
  * Bytes received, up to the pinned file size.
  */
-received: number, } | { "type": "PickPgnPath", 
+received: number, } | { "type": "CancelTablebaseDownload", 
+/**
+ * True while the download could still be abandoned.
+ */
+abandoned: boolean, } | { "type": "PollTablebaseDownload", 
+/**
+ * Bytes received, or nothing while no download runs.
+ */
+received: number | null, } | { "type": "PickPgnPath", 
 /**
  * The absolute path returned by the system.
  */

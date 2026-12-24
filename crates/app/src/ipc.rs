@@ -21,13 +21,14 @@ mod pgn_file;
 mod printing;
 mod session;
 mod tablebase;
+mod tablebase_download;
 mod tablebase_files;
 mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{
     AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, GameReview,
-    ReviewAction, VariationAnswer,
+    LiveAnalysis, LiveQuery, ReviewAction, VariationAnswer,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -741,6 +742,13 @@ pub enum Response {
         /// The board at the start and after each move, in the order of the notation.
         positions: Vec<PreviewPosition>,
     },
+    /// A game of a PGN file to look through beside its list.
+    PreviewPgnGame {
+        /// The game with its comments, symbols and variations.
+        game: DatabaseGame,
+        /// The board at the start and after each move, in the order of the notation.
+        positions: Vec<PreviewPosition>,
+    },
     /// A new collection or independent backup.
     ComposeDatabase {
         /// File created.
@@ -851,6 +859,11 @@ pub enum Response {
     ReviewGame {
         /// Its progress or its result.
         review: GameReview,
+    },
+    /// The grades of the moves at the current position of an open game.
+    LiveAnalysis {
+        /// What the engine has found so far.
+        analysis: LiveAnalysis,
     },
     /// The state of one search at one position.
     Analysis {
@@ -1148,6 +1161,16 @@ pub enum Response {
     PollEngineDownload {
         /// Bytes received, up to the pinned file size.
         received: u32,
+    },
+    /// Whether cancellation came before the last table.
+    CancelTablebaseDownload {
+        /// True while the download could still be abandoned.
+        abandoned: bool,
+    },
+    /// Progress of the tablebase download.
+    PollTablebaseDownload {
+        /// Bytes received, or nothing while no download runs.
+        received: Option<u32>,
     },
     /// The path the player chose, or nothing after cancellation.
     PickPgnPath {

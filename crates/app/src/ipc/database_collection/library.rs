@@ -11,10 +11,10 @@ use sha2::{Digest, Sha256};
 use shakmaty::{Color, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, PlacedStep, split_comments};
-use zobrist_core::game::Move;
+use zobrist_core::game::{Game, Move};
 use zobrist_store::{
     AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, compose_collection,
-    import_pgn_export_for_task,
+    import_pgn_export_for_task, read_pgn_game,
 };
 
 use crate::ipc::drawing::BoardShapes;
@@ -635,6 +635,19 @@ pub(super) fn preview(path: &Path, number: NonZeroU64) -> io::Result<Response> {
         .game(number)
         .map_err(database_error)?
         .ok_or_else(|| io::Error::other("This game is no longer available."))?;
+    let (game, positions) = walked(number, game);
+    Ok(Response::PreviewDatabaseGame { game, positions })
+}
+
+pub(super) fn preview_pgn(path: &Path, number: NonZeroU64) -> io::Result<Response> {
+    let game = read_pgn_game(path, number)?
+        .ok_or_else(|| io::Error::other("This game is no longer available."))?;
+    let (game, positions) = walked(number, game);
+    Ok(Response::PreviewPgnGame { game, positions })
+}
+
+/// A game as the preview shows it, with the board at each place of its notation.
+fn walked(number: NonZeroU64, game: Game) -> (DatabaseGame, Vec<PreviewPosition>) {
     let editor = GameEditor::new(game);
     let (_, shapes) = editor.comment();
     let mut positions = vec![PreviewPosition {
@@ -644,10 +657,7 @@ pub(super) fn preview(path: &Path, number: NonZeroU64) -> io::Result<Response> {
         shapes: BoardShapes::from(&shapes),
     }];
     collect_positions(editor.walk(), &mut positions);
-    Ok(Response::PreviewDatabaseGame {
-        game: DatabaseGame::read(number, editor.game().clone()),
-        positions,
-    })
+    (DatabaseGame::read(number, editor.game().clone()), positions)
 }
 
 fn collect_positions<'game>(
@@ -1038,6 +1048,11 @@ mod tests {
             ])
         );
         assert!(ask(json!({"type":"PreviewDatabaseGame","path":path,"number":3})).is_err());
+        let from_pgn = ask(json!({"type":"PreviewPgnGame","path":pgn,"number":1}))?;
+        assert_eq!(from_pgn["type"], "PreviewPgnGame");
+        assert_eq!(from_pgn["game"], preview["game"]);
+        assert_eq!(from_pgn["positions"], preview["positions"]);
+        assert!(ask(json!({"type":"PreviewPgnGame","path":pgn,"number":3})).is_err());
         let target = directory.join("copy.zobrist");
         let request =
             json!({"type":"ComposeDatabase","sources":[path],"destination":target,"backup":true});

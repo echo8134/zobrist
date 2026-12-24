@@ -7,6 +7,7 @@ import {
   Folder,
   FolderOpen,
   History,
+  PanelRight,
   RefreshCw,
   Search,
 } from "lucide-react";
@@ -647,6 +648,13 @@ export function PgnDocument({
     null,
   );
   const [message, setMessage] = useState<string>();
+  const [previewHidden, hidePreview] = useState(false);
+  const [done, setDone] = useState("");
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => setDone(""), 1800);
+    return () => window.clearTimeout(timer);
+  }, [done]);
   useLayoutEffect(() => {
     if (!tab) return;
     documents.set(path, tab);
@@ -797,11 +805,24 @@ export function PgnDocument({
           </button>
         )}
         {file && (
-          <GamePages
-            matches={matches}
-            query={gameView}
-            onChange={setGameView}
-          />
+          <>
+            <span role="status">{done}</span>
+            <GamePages
+              matches={matches}
+              query={gameView}
+              onChange={setGameView}
+            />
+            <button
+              type="button"
+              className={trigger}
+              aria-label="Show preview"
+              title={previewHidden ? "Show preview" : "Hide preview"}
+              aria-pressed={!previewHidden}
+              onClick={() => hidePreview(!previewHidden)}
+            >
+              <PanelRight aria-hidden="true" />
+            </button>
+          </>
         )}
       </div>
       <p className={`${pathText} ${fullPath}`}>{path}</p>
@@ -865,6 +886,14 @@ export function PgnDocument({
             </p>
           )}
           <GameList
+            path={path}
+            version={version}
+            previewHidden={previewHidden}
+            hidePreview={hidePreview}
+            report={(outcome) => {
+              if ("done" in outcome) setDone(outcome.done);
+              else setMessage(outcome.failure);
+            }}
             selectBeforeOpen={selectBeforeOpen}
             empty={file.rows.length === 0}
             matches={matches}

@@ -489,21 +489,25 @@ describe("split tabs and the sidebar preview", function () {
       await pick("File", path, app);
       const left = () => pane(app, "Left");
       await expect(left().$("table")).toBeDisplayed();
-      const row = left().$("aria/Open game 1");
+      const row = left().$("aria/Preview game 1");
       await expect(row).toBeDisplayed();
       await row.click();
       await expect(left().$('tr[aria-selected="true"]')).toBeDisplayed();
       await expect(app.$("main[data-game]")).not.toExist();
       await expect(row).toBeFocused();
       nativeKey("enter");
-      await expect(app.$('main[data-pane="left"] cg-board')).toBeDisplayed();
+      await expect(
+        app.$('main[data-pane="left"][data-game] cg-board'),
+      ).toBeDisplayed();
       await app.saveScreenshot(`${screenshots}/game-in-files.png`);
       await expect(pane(app, "Right").$("h1")).toHaveText("Events");
       await expect(app.$$('header [role="tab"]')).toBeElementsArrayOfSize(2);
       await left().$("aria/Back to list").click();
       await expect(left().$('tr[aria-selected="true"]')).toBeDisplayed();
       await nativeClick(app, row, "double");
-      await expect(app.$('main[data-pane="left"] cg-board')).toBeDisplayed();
+      await expect(
+        app.$('main[data-pane="left"][data-game] cg-board'),
+      ).toBeDisplayed();
       await left().$("aria/Back to list").click();
       await left().$("aria/Back").click();
       await expectStrip(app, ["Files | Events"]);
@@ -523,33 +527,39 @@ describe("split tabs and the sidebar preview", function () {
       const left = () => pane(app, "Left");
       const right = () => pane(app, "Right");
       await expect(left().$("table")).toBeDisplayed();
-      await expect(left().$("aria/Open game 1")).toBeDisplayed();
+      await expect(left().$("aria/Preview game 1")).toBeDisplayed();
       await draftPgn(right(), "1. e4 c5 *");
       await right().$('button[title$="clean.pgn"]').click();
       await expectStrip(app, ["clean.pgn | clean.pgn"]);
-      await left().$("aria/Open game 1").click();
-      await right().$("aria/Open game 2").click();
+      await left().$("aria/Preview game 1").click();
+      await right().$("aria/Preview game 2").click();
       await expectText(() => left().$('tr[aria-selected="true"]'), /Alpha/);
       await expectText(() => right().$('tr[aria-selected="true"]'), /Gamma/);
       await app.execute(
         'arguments[0].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));',
-        await left().$("aria/Open game 1").getElement(),
+        await left().$("aria/Preview game 1").getElement(),
       );
       await expect(app.$$('header [role="tab"]')).toBeElementsArrayOfSize(3);
       await expect(right()).toHaveAttribute("data-focused", "true");
       await app.$('header [aria-label^="Close "][aria-label*="Alpha"]').click();
       await expectStrip(app, ["clean.pgn | clean.pgn"]);
-      await nativeClick(app, right().$("aria/Open game 2"), "middle");
+      await nativeClick(app, right().$("aria/Preview game 2"), "middle");
       await expect(app.$$('header [role="tab"]')).toBeElementsArrayOfSize(3);
       await expect(right().$('tr[aria-selected="true"]')).toBeDisplayed();
       await boardTab(app, 1).click();
       await app.$('header [aria-label^="Close "][aria-label*="Gamma"]').click();
       await expect(right()).toHaveAttribute("data-focused", "true");
-      await nativeClick(app, left().$("aria/Open game 1"), "double");
-      await expect(app.$('main[data-pane="left"] cg-board')).toBeDisplayed();
-      await nativeClick(app, right().$("aria/Open game 2"), "double");
-      await expect(app.$('main[data-pane="right"] cg-board')).toBeDisplayed();
-      await expect(app.$$("main cg-board")).toBeElementsArrayOfSize(2);
+      await nativeClick(app, left().$("aria/Preview game 1"), "double");
+      await expect(
+        app.$('main[data-pane="left"][data-game] cg-board'),
+      ).toBeDisplayed();
+      await nativeClick(app, right().$("aria/Preview game 2"), "double");
+      await expect(
+        app.$('main[data-pane="right"][data-game] cg-board'),
+      ).toBeDisplayed();
+      await expect(app.$$("main[data-game] cg-board")).toBeElementsArrayOfSize(
+        2,
+      );
       await expect(app.$$('header [role="tab"]')).toBeElementsArrayOfSize(2);
       await app.saveScreenshot(`${screenshots}/two-games.png`);
       await right().$("aria/Back to list").click();

@@ -1,5 +1,6 @@
-import { FolderOpen } from "lucide-react";
+import { Download, FolderOpen } from "lucide-react";
 import { useEffect, useState } from "react";
+import { DownloadProgress } from "../controls/DownloadProgress";
 import type { TablebaseFiles } from "../generated/TablebaseFiles";
 import type { TablebaseFilesAction } from "../generated/TablebaseFilesAction";
 import { ask, errorText } from "../ipc";
@@ -7,10 +8,15 @@ import styles from "./PageArea.module.css";
 
 const { library, folderPath, folderRow } = styles;
 
+function megabytes(bytes: number) {
+  return `${Number((bytes / 1e6).toFixed(bytes < 1e6 ? 2 : 0))} MB`;
+}
+
 export function TablebaseSettings({ onChange }: { onChange: () => void }) {
   const [files, setFiles] = useState<TablebaseFiles>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -22,6 +28,13 @@ export function TablebaseSettings({ onChange }: { onChange: () => void }) {
         if (current) setError(errorText(reason));
       },
     );
+    // A download goes on after its page has closed, so a new page takes it up.
+    void ask({ type: "PollTablebaseDownload" }).then(
+      ({ received }) => {
+        if (current && received !== null) setDownloading(true);
+      },
+      () => {},
+    );
     return () => {
       current = false;
     };
@@ -29,6 +42,7 @@ export function TablebaseSettings({ onChange }: { onChange: () => void }) {
 
   async function run(action: TablebaseFilesAction) {
     setBusy(true);
+    setDownloading(action === "Download");
     setError("");
     try {
       setFiles((await ask({ type: "TablebaseFiles", action })).files);
@@ -37,7 +51,15 @@ export function TablebaseSettings({ onChange }: { onChange: () => void }) {
       setError(errorText(reason));
     } finally {
       setBusy(false);
+      setDownloading(false);
     }
+  }
+
+  async function poll() {
+    const { received } = await ask({ type: "PollTablebaseDownload" });
+    // The page that started this download has closed, so nobody else reads its result.
+    if (received === null && !busy) await run("Inspect");
+    return received ?? 0;
   }
 
   return (
@@ -48,7 +70,7 @@ export function TablebaseSettings({ onChange }: { onChange: () => void }) {
         connection. The tablebase tile and your local engines use them. An
         engine with a SyzygyPath of its own keeps it.
       </p>
-      <fieldset disabled={busy || (!files && !error)}>
+      <fieldset disabled={busy || downloading || (!files && !error)}>
         <div className={folderPath}>
           {files?.folder ?? "Choose the folder with your .rtbw and .rtbz files"}
         </div>
@@ -68,6 +90,16 @@ export function TablebaseSettings({ onChange }: { onChange: () => void }) {
             <FolderOpen aria-hidden="true" />
             Choose folder…
           </button>
+          {files && !files.folder && (
+            <button
+              type="button"
+              className="actionButton"
+              onClick={() => run("Download")}
+            >
+              <Download aria-hidden="true" />
+              Download up to 5 pieces · {megabytes(files.downloadBytes)}
+            </button>
+          )}
           {files?.folder && (
             <button
               type="button"
@@ -79,12 +111,22 @@ export function TablebaseSettings({ onChange }: { onChange: () => void }) {
           )}
         </div>
       </fieldset>
+      {files && downloading && (
+        <DownloadProgress
+          bytes={files.downloadBytes}
+          finishing="Checking the files…"
+          poll={poll}
+          cancel={async () =>
+            (await ask({ type: "CancelTablebaseDownload" })).abandoned
+          }
+        />
+      )}
       {files?.warning && <p role="alert">{files.warning}</p>}
       {error && <p role="alert">{error}</p>}
       <p>
-        All endgames with up to 5 pieces take about 1 GB, and those with 6
-        pieces another 160 GB. For positions without a file, the tile can ask
-        Lichess.
+        The download comes from Lichess and covers all endgames with up to 5
+        pieces. Those with 6 pieces take another 160 GB, which you can fetch
+        yourself. For positions without a file, the tile can ask Lichess.
       </p>
     </section>
   );

@@ -195,7 +195,7 @@ describe("keyboard focus in a split", () => {
     await pick("File", path);
     const list = browser.$("main[data-document]");
     const filter = list.$("aria/Search games");
-    await list.$("aria/Open game 1").click();
+    await nativeClick(browser, list.$("aria/Preview game 1"), "double");
     await choose("Layout", "Save as default layout");
     await choose("View", "Comments");
     await tile("Notation").$("button=e4").click();
@@ -230,7 +230,7 @@ describe("keyboard focus in a split", () => {
 
     const comment = tile("Comments").$("aria/Comment");
     await comment.click();
-    await nativeClick(browser, list.$("aria/Open game 2"), "middle");
+    await nativeClick(browser, list.$("aria/Preview game 2"), "middle");
     await expect(header.$$("[data-board-tab]")).toBeElementsArrayOfSize(2);
     await expect(tabFromRight(2)).toHaveAttribute("aria-selected", "true");
     await expect(comment).toBeFocused();
@@ -243,7 +243,7 @@ describe("keyboard focus in a split", () => {
        }
        row.dispatchEvent(new PointerEvent("pointerup", options));
        row.dispatchEvent(new MouseEvent("click", options));`,
-      await list.$("aria/Open game 2").getElement(),
+      await list.$("aria/Preview game 2").getElement(),
     );
     await expect(comment).toBeFocused();
     await expect(tabFromRight(2)).toHaveAttribute("aria-selected", "true");

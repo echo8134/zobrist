@@ -56,7 +56,11 @@ async function expectLibrary(app: WebdriverIO.Browser) {
 
 async function clickGameRow(app: WebdriverIO.Browser, white: string) {
   await expect(app.$("main:not([hidden]) table")).toBeDisplayed();
-  await app.$("main:not([hidden]) table").$(`td=${white}`).click();
+  await nativeClick(
+    app,
+    app.$("main:not([hidden]) table").$(`td=${white}`),
+    "double",
+  );
 }
 
 async function openGameTwo(
