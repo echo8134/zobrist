@@ -1593,8 +1593,11 @@ mod tests {
         let _serial = INSTALL_TEST.lock().unwrap();
         let directory = tempfile::tempdir()?;
         let root = directory.path().canonicalize()?;
-        let mut installed = Vec::new();
-        for engine in PROJECTS {
+        let offered: Vec<_> = PROJECTS
+            .into_iter()
+            .filter(|engine| engine.compatible().next().is_some())
+            .collect();
+        for engine in &offered {
             // The CUDA build needs an NVIDIA graphics card.
             for package in engine
                 .compatible()
@@ -1603,14 +1606,17 @@ mod tests {
                 engine
                     .install(package.variant, &root, &PendingWrite::default())
                     .map_err(|error| io::Error::other(format!("{}: {error}", package.file)))?;
-                println!("installed {}", package.file);
-                installed.push(engine);
             }
         }
-        for entry in EngineAction::List.apply(&root)? {
+        let entries = EngineAction::List.apply(&root)?;
+        let installed: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| managed(&root, &entry.path))
+            .collect();
+        assert_eq!(installed, offered);
+        for entry in entries {
             check_launch(&root, &entry.path)?;
         }
-        assert!(!installed.is_empty());
         Ok(())
     }
 
