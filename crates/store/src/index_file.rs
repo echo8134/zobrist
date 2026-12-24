@@ -217,7 +217,7 @@ fn unseal(bytes: &[u8]) -> io::Result<&[u8]> {
 
 /// Runs jobs on several cores and hands over their results in order. Only as many results as
 /// there are threads are in memory at any time.
-fn in_order<T: Send>(
+pub(super) fn in_order<T: Send>(
     jobs: usize,
     work: impl Fn(usize) -> io::Result<T> + Sync,
     mut take: impl FnMut(T) -> io::Result<()>,

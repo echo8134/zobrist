@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io, process, slice, thread};
 
 use shakmaty::fen::Fen;
+use shakmaty::san::San;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
@@ -476,6 +477,48 @@ fn searches_across_collections_agree_with_and_without_an_index() {
             assert!(answer(&mixed) == expected, "{target:?} {source:?}");
         }
     }
+}
+
+#[test]
+fn a_line_gets_the_same_evidence_with_and_without_an_index() {
+    let directory = Directory::new("line").unwrap();
+    let path = directory.0.join("games");
+    let mut games = varied_games(400).unwrap();
+    // The move after a repetition, which the first occurrence does not show.
+    let repeated = "Nf3 Nf6 Ng1 Ng8 a4 a5 Nf3 Nf6 Ng1 Ng8 h4";
+    games.push(play(&[], repeated, WHITE.into()).unwrap());
+    store(&path, &games).unwrap();
+    write_index(&path, &position_index_path(&path)).unwrap();
+    // The index does not list this game.
+    append_database_game(&path, &play(&[], "a4 a5 h4 h5", BLACK.into()).unwrap()).unwrap();
+    let plain = Database::open(&path).unwrap();
+    let database = indexed(&path, &position_index_path(&path)).unwrap();
+    for game in games.iter().rev().step_by(9) {
+        let mut line = Vec::new();
+        for step in game.steps() {
+            if let zobrist_core::game::Move::Legal(played) = step.node().played() {
+                line.push((step.position_before().clone(), played));
+            }
+        }
+        let expected = plain.reference_counts(&line).unwrap();
+        assert_eq!(database.reference_counts(&line).unwrap(), expected);
+    }
+
+    let start = Chess::new();
+    let played = |san: &str| san.parse::<San>().unwrap().to_move(&start).unwrap();
+    let line = ["a4", "Nf3", "Na3"].map(|san| (start.clone(), played(san)));
+    let counts = database.reference_counts(&line).unwrap();
+    let first = |san: &str| {
+        let games = games.iter().filter(|game| game.start_position() == &start);
+        let chosen = |game: &&Game| {
+            let step = game.steps().next();
+            step.is_some_and(|step| step.notation().to_string() == san)
+        };
+        games.filter(chosen).count()
+    };
+    assert_eq!(counts[1].played, first("Nf3"));
+    // One game in the index plays 1. a4 only after its repetition, one was added later.
+    assert!(counts[0].played >= first("a4") + 2);
 }
 
 /// Copies have the same number. Games without both players are never copies.

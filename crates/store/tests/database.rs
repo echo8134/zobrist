@@ -250,6 +250,36 @@ fn prepared_dictionary_refuses_oversized_values_without_changing_normal_opens() 
 }
 
 #[test]
+fn a_write_removes_what_a_killed_program_left_behind() {
+    let directory = Directory::new("left-behind").unwrap();
+    let unfinished = |name: &str| {
+        let path = directory.0.join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("lock"), "").unwrap();
+        fs::write(path.join("database"), "half a database").unwrap();
+        path
+    };
+    let killed = unfinished(".zobrist-1-0");
+    let running = unfinished(".zobrist-1-1");
+    let personal = unfinished(".zobrist-games-1");
+    let lock = fs::File::open(running.join("lock")).unwrap();
+    lock.lock().unwrap();
+
+    let slow = DatabaseWriter::create(&directory.0.join("slow.zobrist")).unwrap();
+    store(&directory.0.join("first.zobrist"), &[]).unwrap();
+    assert!(!killed.exists());
+    assert!(running.join("database").exists());
+    slow.finish().unwrap();
+
+    drop(lock);
+    store(&directory.0.join("second.zobrist"), &[]).unwrap();
+    assert!(!running.exists());
+    assert!(personal.join("database").exists());
+    // The three databases and the personal folder.
+    assert_eq!(directory.0.read_dir().unwrap().count(), 4);
+}
+
+#[test]
 fn append_database_game_keeps_both_versions_and_indexes_the_new_line() {
     let directory = Directory::new("append").unwrap();
     let path = directory.0.join("games.zobrist");
@@ -1370,6 +1400,30 @@ fn every_single_byte_change_and_every_truncation_is_refused_at_open() {
         bytes[offset] ^= 1;
         fs::write(&path, &bytes[..offset]).unwrap();
         assert!(Database::open(&path).is_err(), "cut at byte {offset}");
+    }
+}
+
+#[test]
+fn a_changed_byte_far_inside_a_large_part_refuses_the_database() {
+    let directory = Directory::new("large-part").unwrap();
+    let path = directory.0.join("games");
+    let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+    builder.comment("0123456789".repeat(2_000_000));
+    let games = [builder.finish(Outcome::Unknown)];
+    store(&path, &games).unwrap();
+    assert_eq!(read(&path).unwrap(), games);
+
+    let bytes = fs::read(&path).unwrap();
+    let mut file = fs::File::options().write(true).open(&path).unwrap();
+    let mut write = |offset: usize, byte| {
+        file.seek(io::SeekFrom::Start(offset as u64)).unwrap();
+        file.write_all(&[byte]).unwrap();
+    };
+    for offset in [1_000, 10_000_000, 19_999_000] {
+        write(offset, bytes[offset] ^ 1);
+        assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
+        write(offset, bytes[offset]);
+        assert!(Database::open(&path).is_ok());
     }
 }
 

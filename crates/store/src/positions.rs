@@ -9,7 +9,8 @@ use std::thread;
 use shakmaty::{Chess, EnPassantMode, Outcome, Position, zobrist::Zobrist64};
 use zobrist_core::game::Move;
 
-use crate::codec::{Decoder, Dictionary, Location, Occurrence, PositionRecord};
+use crate::codec::{Decoder, Dictionary, Location, Occurrence, PositionRecord, damaged};
+use crate::index_file::{READERS, read_together};
 use crate::query::{Book, Summary};
 use crate::{Database, OpenError, POSITION_STRIDE};
 
@@ -562,6 +563,31 @@ impl Database {
             }
         }
         Ok(())
+    }
+
+    /// Reads these games in ascending order with several readers.
+    pub(super) fn read_shares<T: Send>(
+        &self,
+        numbers: &[u64],
+        read: impl Fn(&mut GameReader<'_>, u64) -> Result<Option<T>, OpenError> + Sync,
+    ) -> Result<Vec<T>, OpenError> {
+        let shares: Vec<_> = numbers
+            .chunks(numbers.len().div_ceil(2 * READERS).max(16))
+            .collect();
+        let found = read_together(&shares, |share| {
+            let mut games = GameReader::new(self);
+            let read = share
+                .iter()
+                .filter_map(|number| read(&mut games, *number).transpose());
+            read.collect::<Result<Vec<_>, _>>()
+                .map_err(|error| match error {
+                    OpenError::Read(error) => error,
+                    OpenError::NotDatabase | OpenError::Version { .. } | OpenError::Damaged => {
+                        damaged()
+                    }
+                })
+        })?;
+        Ok(found.into_iter().flatten().collect())
     }
 }
 
