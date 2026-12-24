@@ -3,9 +3,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
-use std::{fs, io};
-
-use zobrist_store::Database;
+use std::{array, fs, io};
 
 struct Directory(PathBuf);
 
@@ -44,45 +42,53 @@ fn export(database: &Path) -> io::Result<Output> {
         .output()
 }
 
+/// The bytes of a new database without the time it was saved and the checksums that cover it.
+fn without_time(database: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = fs::read(database)?;
+    let state = usize::from_le_bytes(array::from_fn(|index| bytes[12 + index]));
+    for covered in [24..28, state + 8..state + 16, state + 24..state + 28] {
+        bytes[covered].fill(0);
+    }
+    Ok(bytes)
+}
+
 #[test]
-fn index_writes_the_position_index_beside_the_database() {
-    let directory = Directory::new("index").unwrap();
+fn upgrade_replaces_an_earlier_format_once_and_keeps_every_game() {
+    let directory = Directory::new("upgrade").unwrap();
     let database = directory.0.join("clean.zobrist");
-    create(Path::new("tests/fixtures/clean.pgn"), &database).unwrap();
-    let index = |database: &Path| {
+    fs::copy("../store/tests/fixtures/version-1.zobrist", &database).unwrap();
+    let earlier = export(&database).unwrap();
+    assert_eq!(earlier.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(earlier.stderr).unwrap(),
+        format!(
+            "zobrist: cannot read {}: database version 1, which `zobrist database upgrade` converts to 2\n",
+            database.display()
+        )
+    );
+    let run = |database: &Path| {
         let mut command = command();
-        command.args(["database", "index"]).arg(database);
+        command.args(["database", "upgrade"]).arg(database);
         command.output().unwrap()
     };
-    let positions = directory.0.join("clean.zobrist.positions");
+    let mut upgraded = Vec::new();
     for _ in 0..2 {
-        let output = index(&database);
+        let output = run(&database);
         assert_eq!(output.status.code(), Some(0));
-        assert_eq!(output.stdout, b"games indexed: 2\n");
+        assert_eq!(output.stdout, b"games: 2\n");
         assert_eq!(output.stderr, b"");
-        assert!(
-            Database::open(&database)
-                .unwrap()
-                .use_position_index(&positions)
-                .unwrap()
-        );
+        upgraded.push(fs::read(&database).unwrap());
     }
-    let mut files: Vec<_> = fs::read_dir(&directory.0)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    files.sort();
-    assert_eq!(files, ["clean.zobrist", "clean.zobrist.positions"]);
+    assert_eq!(upgraded[0], upgraded[1]);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 
-    fs::remove_file(&positions).unwrap();
-    fs::create_dir(&positions).unwrap();
-    fs::write(positions.join("kept"), "").unwrap();
-    let refused = index(&database);
+    let refused = run(Path::new("tests/fixtures/clean.pgn"));
     assert_eq!(refused.status.code(), Some(2));
     assert_eq!(refused.stdout, b"");
-    let message = format!("zobrist: cannot create {}: ", positions.display());
-    assert!(refused.stderr.starts_with(message.as_bytes()));
-    assert!(positions.join("kept").exists());
+    assert_eq!(
+        refused.stderr,
+        b"zobrist: cannot upgrade tests/fixtures/clean.pgn: not a zobrist database\n"
+    );
 }
 
 #[test]
@@ -164,8 +170,11 @@ fn creates_identical_bytes_and_leaves_an_existing_target_intact() {
     let second = directory.0.join("second.zobrist");
     assert_eq!(create(input, &first).unwrap().status.code(), Some(0));
     assert_eq!(create(input, &second).unwrap().status.code(), Some(0));
-    let expected = fs::read(first).unwrap();
-    assert_eq!(fs::read(&second).unwrap(), expected);
+    let expected = fs::read(&second).unwrap();
+    assert_eq!(
+        without_time(&second).unwrap(),
+        without_time(&first).unwrap()
+    );
 
     let refused = create(Path::new("tests/fixtures/damaged.pgn"), &second).unwrap();
     assert_eq!(refused.status.code(), Some(2));
@@ -447,8 +456,8 @@ fn reference_keeps_distinct_games_and_skips_replays_in_source_order() {
     assert!(build("again.zobrist", &[&first, &second]).status.success());
     assert_eq!(build("cup.zobrist", &[&second]).status.code(), Some(2));
     assert_eq!(
-        fs::read(database).unwrap(),
-        fs::read(directory.0.join("again.zobrist")).unwrap()
+        without_time(&database).unwrap(),
+        without_time(&directory.0.join("again.zobrist")).unwrap()
     );
 }
 

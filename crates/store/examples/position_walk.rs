@@ -1,5 +1,4 @@
 //! Run with `cargo run --release --locked -p zobrist-store --example position_walk --`.
-//! Use `--indexed` to write the index file beside the collection and measure searches with it.
 //! Options are `--games N` for the size of the generated collection, `--sessions N`,
 //! `--laps N` and `--file DATABASE` to read an existing collection instead.
 //!
@@ -20,8 +19,8 @@ use std::{env, fs, process, slice, thread};
 use shakmaty::{Chess, Color, KnownOutcome, Outcome, Position, san::San, uci::UciMove};
 use zobrist_core::game::{Game, GameBuilder, Step, Tag};
 use zobrist_store::{
-    ComparisonMove, Database, DatabaseMove, DatabaseWriter, GameQuery, OpenError, PendingWrite,
-    PgnGameRow, PositionComparison, position_index_path,
+    ComparisonMove, Database, DatabaseMove, DatabaseWriter, GameQuery, OpenError, PgnGameRow,
+    PositionComparison,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -396,16 +395,10 @@ impl Report {
     }
 
     /// Opens a fresh handle, prepares it and walks through the targets.
-    fn walk(&mut self, path: &Path, targets: &[Target], laps: usize, indexed: bool) -> Result<()> {
+    fn walk(&mut self, path: &Path, targets: &[Target], laps: usize) -> Result<()> {
         let count = usize::try_from(self.games)?;
         let start = Instant::now();
-        let opened = Database::open(path).and_then(|mut database| {
-            if !indexed || database.use_position_index(&position_index_path(path))? {
-                Ok(database)
-            } else {
-                Err(OpenError::Damaged)
-            }
-        });
+        let opened = Database::open(path);
         let elapsed = start.elapsed();
         let actual = match &opened {
             Ok(database) => Some(usize::try_from(database.game_count())?),
@@ -522,14 +515,12 @@ struct Directory(PathBuf);
 impl Drop for Directory {
     fn drop(&mut self) {
         let path = self.0.join("generated.zobrist");
-        fs::remove_file(position_index_path(&path)).ok();
         fs::remove_file(path).ok();
         fs::remove_dir(&self.0).ok();
     }
 }
 
 struct Options {
-    indexed: bool,
     games: u64,
     sessions: usize,
     laps: usize,
@@ -539,7 +530,6 @@ struct Options {
 impl Options {
     fn parse() -> Result<Self> {
         let mut options = Self {
-            indexed: false,
             games: 100_000,
             sessions: 20,
             laps: 1,
@@ -547,10 +537,6 @@ impl Options {
         };
         let mut arguments = env::args_os().skip(1);
         while let Some(name) = arguments.next() {
-            if name == "--indexed" {
-                options.indexed = true;
-                continue;
-            }
             let value = arguments.next().ok_or("Every option needs a value")?;
             let number = || value.to_str().unwrap_or_default().parse::<NonZeroUsize>();
             match name.to_str() {
@@ -559,9 +545,7 @@ impl Options {
                 Some("--laps") => options.laps = number()?.get(),
                 Some("--file") => options.file = Some(value.into()),
                 _ => {
-                    return Err(
-                        "Options are --indexed, --games, --sessions, --laps and --file".into(),
-                    );
+                    return Err("Options are --games, --sessions, --laps and --file".into());
                 }
             }
         }
@@ -602,11 +586,6 @@ fn main() -> Result<()> {
     let deep = deep.map_or_else(Chess::new, |step| step.position_before().clone());
     targets.push(Target::new(deep));
     replay(&mut database, &mut targets)?;
-    if options.indexed {
-        let task = PendingWrite::default();
-        database.write_position_index(&position_index_path(&path), &task)?;
-        task.finish();
-    }
     drop(database);
     if targets.iter().any(|target| target.total < target.planted) {
         return Err("The generated collection lacks planted positions".into());
@@ -623,7 +602,7 @@ fn main() -> Result<()> {
     )?;
     for session in 1..=options.sessions {
         report.session = session;
-        report.walk(&path, &targets, options.laps, options.indexed)?;
+        report.walk(&path, &targets, options.laps)?;
     }
     report.summarize()
 }

@@ -4,23 +4,22 @@
 #![no_main]
 
 use std::cell::LazyCell;
-use std::fs;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
 use shakmaty::{Chess, Move, Position as _};
 use zobrist_core::pgn::{self, Entry};
-use zobrist_fuzz::{random, scratch, seal_index, within_memory, write};
-use zobrist_store::{
-    Database, DatabaseWriter, GameColumn, GameQuery, OpenError, PendingWrite, position_index_path,
-};
+use zobrist_fuzz::{Collection, random, scratch, seal_index, within_memory, write};
+use zobrist_store::{Database, DatabaseWriter, GameColumn, GameQuery, OpenError};
 
-/// Enough games for lists of common positions, and a few of their own.
 const GAMES: &[u8] = include_bytes!("../../demo/reference.pgn");
+/// The store writes an index for this many games.
+const INDEXED: usize = 128;
 
-struct Collection {
+struct Sound {
     path: PathBuf,
+    collection: Collection,
     twin: Database,
     /// Sound indexes of the whole collection and of its first games.
     indexes: [Vec<u8>; 2],
@@ -30,10 +29,10 @@ struct Collection {
 }
 
 thread_local! {
-    static COLLECTION: LazyCell<Collection> = LazyCell::new(collection);
+    static SOUND: LazyCell<Sound> = LazyCell::new(sound);
 }
 
-fn collection() -> Collection {
+fn sound() -> Sound {
     let mut games = Vec::new();
     pgn::read_games(GAMES, |entry| {
         if let Entry::Game { game, .. } = entry {
@@ -41,21 +40,21 @@ fn collection() -> Collection {
         }
     })
     .expect("sound games");
-    let path = scratch().join("indexed.zobrist");
-    let index = position_index_path(&path);
-    let indexes = [&games[..games.len() - 4], &games].map(|games| {
-        fs::remove_file(&path).ok();
+    let games: Vec<_> = games.iter().cycle().take(INDEXED + 4).collect();
+    let scratch = scratch();
+    let [mut collection, first] = [games.len(), INDEXED].map(|count| {
+        let path = scratch.join(format!("{count}.zobrist"));
         let mut writer = DatabaseWriter::create(&path).expect("a new database");
-        for game in games {
+        for game in &games[..count] {
             writer.push(game).expect("a sound game");
         }
         writer.finish().expect("a finished database");
-        Database::open(&path)
-            .expect("a sound database")
-            .write_position_index(&index, &PendingWrite::default())
-            .expect("a sound index");
-        fs::read(&index).expect("the new index")
+        let bytes = std::fs::read(&path).expect("the new database");
+        Collection::read(&bytes).expect("a sound database")
     });
+    let indexes = [collection.indexes.remove(0), first.indexes[0].clone()];
+    let twin = scratch.join("twin.zobrist");
+    write(&twin, &collection.file());
     let mut targets = vec![Chess::new()];
     for number in [0, 17, games.len() - 1] {
         targets.extend(
@@ -67,9 +66,10 @@ fn collection() -> Collection {
                 .map(|step| step.position_after()),
         );
     }
-    Collection {
-        twin: Database::open(&path).expect("a sound database"),
-        path,
+    Sound {
+        path: scratch.join("indexed.zobrist"),
+        collection,
+        twin: Database::open(&twin).expect("a sound database"),
         indexes,
         moves: targets
             .iter()
@@ -79,16 +79,11 @@ fn collection() -> Collection {
     }
 }
 
-fn check(bytes: &[u8], collection: &Collection) {
-    let index = position_index_path(&collection.path);
-    write(&index, bytes);
-    let mut database = Database::open(&collection.path).expect("a sound database");
-    if !database
-        .use_position_index(&index)
-        .expect("a readable file")
-    {
-        return;
-    }
+fn check(bytes: &[u8], sound: &Sound) {
+    let mut collection = sound.collection.clone();
+    collection.indexes.push(bytes.to_vec());
+    write(&sound.path, &collection.file());
+    let mut database = Database::open(&sound.path).expect("a sound database");
     let page = NonZeroUsize::MIN;
     let sorted = GameQuery {
         player: Some("a".to_owned()),
@@ -99,32 +94,37 @@ fn check(bytes: &[u8], collection: &Collection) {
         let rows = database.query(&query, Some(page));
         assert!(matches!(rows, Ok(_) | Err(OpenError::Damaged)));
     }
-    for number in [1, 30, 41] {
+    for number in [1, 30, 128, 132] {
         let number = NonZeroU64::new(number).expect("games count from one");
         let game = database.game(number);
         assert!(matches!(game, Ok(_) | Err(OpenError::Damaged)));
     }
-    let counts = database.reference_counts(&collection.moves);
+    let counts = database.reference_counts(&sound.moves);
     assert!(matches!(counts, Ok(_) | Err(OpenError::Damaged)));
-    // The second collection has the same games and no index.
-    let pair = [database, collection.twin.clone()];
-    for target in &collection.targets {
+    let compare = |sources: &[Database], target, san, years| {
+        let answer = Database::compare_position_filtered(sources, target, None, san, page, years);
+        assert!(matches!(answer, Ok(_) | Err(OpenError::Damaged)));
+    };
+    for target in &sound.targets {
         for years in [None, Some(&(1990..=2024))] {
             for san in [None, Some("e4")] {
-                for sources in [&pair[..1], &pair] {
-                    let answer = Database::compare_position_filtered(
-                        sources, target, None, san, page, years,
-                    );
-                    assert!(matches!(answer, Ok(_) | Err(OpenError::Damaged)));
-                }
+                compare(std::slice::from_ref(&database), target, san, years);
             }
         }
     }
+    // The second collection has the same games and no index. Reading them all takes long, so one
+    // position has to do.
+    compare(
+        &[database, sound.twin.clone()],
+        &sound.targets[1],
+        None,
+        None,
+    );
 }
 
 fuzz_target!(|bytes: &[u8]| {
-    COLLECTION.with(|collection| {
-        within_memory(bytes.len(), 64 << 20, 256, || check(bytes, collection));
+    SOUND.with(|sound| {
+        within_memory(bytes.len(), 64 << 20, 256, || check(bytes, sound));
     });
 });
 
@@ -134,8 +134,8 @@ fuzz_mutator!(|data: &mut [u8], size: usize, max_size: usize, seed: u32| {
     if random(&mut seed).is_multiple_of(64) {
         return fuzzer_mutate(data, size, max_size);
     }
-    let size = COLLECTION.with(|collection| {
-        let index = &collection.indexes[random(&mut seed) % 2];
+    let size = SOUND.with(|sound| {
+        let index = &sound.indexes[random(&mut seed) % 2];
         if size < index.len() / 2 && index.len() <= max_size {
             data[..index.len()].copy_from_slice(index);
             return index.len();

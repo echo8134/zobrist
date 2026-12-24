@@ -52,6 +52,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "upgrade"
+path = "fuzz_targets/upgrade.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "uci"
 path = "fuzz_targets/uci.rs"
 test = false
