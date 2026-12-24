@@ -4,7 +4,7 @@ mod exchange;
 mod game_analysis;
 
 pub use exchange::Conversation;
-pub use game_analysis::{AnalysedGame, GameAnalyser, Mistake};
+pub use game_analysis::{AnalysedGame, Comparison, GameAnalyser, Mistake, Standing};
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

@@ -530,6 +530,7 @@ describe("the board menus", () => {
         "---",
         "Edit game data… F2",
         "Analyse this game…",
+        "Guess the moves…",
       ]);
       await expect(menu(app).$("aria/Save")).toBeDisabled();
       await expect(menu(app).$("aria/Save as new game")).toBeDisabled();

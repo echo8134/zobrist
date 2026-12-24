@@ -23,7 +23,7 @@ type BoardMenu = {
 };
 
 export function useBoardMenus(
-  { game, panel, picture }: Tab,
+  { game, panel, picture, bottomSide }: Tab,
   change: (change: Change) => void,
   useTool: (tool: NotationTool) => void,
   save: (tool: SaveTool) => void,
@@ -143,6 +143,23 @@ export function useBoardMenus(
           name: "Analyse this game…",
           disabled: inMode || !tiles.showEvaluation || !picture.notation.length,
           run: () => tiles.showEvaluation?.(),
+        },
+        {
+          name: "Guess the moves…",
+          disabled: inMode || !picture.notation.length,
+          run: () =>
+            change({
+              type: "setPanel",
+              game,
+              panel: {
+                type: "guess",
+                training: {
+                  from: picture.place,
+                  side: bottomSide,
+                  guesses: [],
+                },
+              },
+            }),
         },
       ],
     },

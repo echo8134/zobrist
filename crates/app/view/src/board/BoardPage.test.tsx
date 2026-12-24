@@ -36,6 +36,7 @@ const tab: Tab = {
   game: 7,
   picture: {
     place: [0],
+    notation: [] as Tab["picture"]["notation"],
     tags: [{ name: "White", value: "Ada" }],
     fen: "8/8/8/8/8/8/4k3/7K w - - 0 1",
   } as Tab["picture"],

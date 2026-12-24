@@ -35,6 +35,7 @@ import type { GameAnalysis } from "./GameAnalysis";
 import type { GamePicture } from "./GamePicture";
 import type { GameReview } from "./GameReview";
 import type { GameRow } from "./GameRow";
+import type { GuessAnswer } from "./GuessAnswer";
 import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
 import type { LichessStudy } from "./LichessStudy";
@@ -219,7 +220,11 @@ answer: VariationAnswer, } | { "type": "ReviewGame",
 /**
  * Its progress or its result.
  */
-review: GameReview, } | { "type": "Analysis", 
+review: GameReview, } | { "type": "GuessMove", 
+/**
+ * The verdict, the hint or the next question.
+ */
+answer: GuessAnswer, } | { "type": "Analysis", 
 /**
  * Tagged with the game, revision and search generation.
  */

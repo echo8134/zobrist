@@ -34,6 +34,7 @@ import {
 import { takesKeys, useLeaveField } from "./fields";
 import { GameBoard } from "./GameBoard";
 import { GameDataForm } from "./GameDataForm";
+import { GuessMoves } from "./GuessMoves";
 import { MiniSelection } from "./MiniSelection";
 import { placeToAskFor } from "./moveNavigation";
 import { NotationTools } from "./NotationTools";
@@ -143,6 +144,7 @@ export function BoardPage({
 }) {
   const { change, now, app } = boards;
   const { panel, picture } = tab;
+  const guessing = panel?.type === "guess" ? panel.training : undefined;
   const { game, onMove, onShapes } = useMemo(() => {
     const game = gameOf({ game: tab.game, picture }, change);
     return {
@@ -440,7 +442,7 @@ export function BoardPage({
   return (
     <PublishAnalysis value={publish}>
       <main
-        className={panel ? area : tiled}
+        className={panel && !guessing ? area : tiled}
         data-game={tab.game}
         tabIndex={-1}
         aria-label={side && `${side[0]?.toUpperCase()}${side.slice(1)} pane`}
@@ -509,7 +511,25 @@ export function BoardPage({
           </>
         )}
         {tiles.layer(tileContents, panel !== undefined)}
-        {panel && (
+        {guessing && (
+          <GuessMoves
+            game={tab.game}
+            bottomSide={tab.bottomSide}
+            training={guessing}
+            change={(training) =>
+              change({
+                type: "setPanel",
+                game: tab.game,
+                panel: { type: "guess", training },
+              })
+            }
+            close={(place) => {
+              if (place) game.edit({ type: "GoTo", place });
+              change({ type: "setPanel", game: tab.game, panel: undefined });
+            }}
+          />
+        )}
+        {panel && !guessing && (
           <>
             <div className={boardPart}>
               <div className={boardColumn}>
