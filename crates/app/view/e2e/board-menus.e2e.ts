@@ -607,7 +607,7 @@ describe("the board menus", () => {
           app.$("main:not([hidden])").$(`aria/${field}`),
         ).toBeDisplayed();
         for (const [name, count] of [
-          ["Game", 5],
+          ["Game", 6],
           ["Edit", 9],
         ] as const) {
           await app.$("main:not([hidden])").$(`button=${name}`).click();
