@@ -117,17 +117,17 @@ impl Replacement {
     pub(super) fn publish(
         self,
         path: &Path,
-        written: Database,
+        mut written: Database,
         task: &PendingWrite,
-        remember: impl FnOnce(&Path) -> io::Result<()>,
+        remember: impl FnOnce(&mut Database) -> io::Result<()>,
     ) -> io::Result<Option<io::Error>> {
         written.publish()?;
         let prepared = self.staging.0.join(STAGED);
         fs::set_permissions(&prepared, self.original.permissions())?;
         written.source.file.sync_all()?;
-        drop(written);
         task.begin_publication()?;
-        remember(&prepared)?;
+        remember(&mut written)?;
+        drop(written);
         publish_replacement(path, &prepared, &self.source, &self.original)?;
         Ok(self.parent.sync_all().err())
     }
@@ -177,16 +177,16 @@ impl Addition {
     }
 
     /// Publishes the added games once they and the earlier ones have been read back. The owner
-    /// can remember the complete file before it shows them. Returns the identity of the file and
+    /// can remember the complete collection before its file shows them. Returns the identity of the file and
     /// whether flushing it failed.
     fn finish(
         mut self,
         task: &PendingWrite,
         added: u64,
         expected: impl FnMut(&Game) -> bool,
-        remember: impl FnOnce(&Path) -> io::Result<()>,
+        remember: impl FnOnce(&mut Database) -> io::Result<()>,
     ) -> io::Result<([u64; 2], Option<io::Error>)> {
-        let written = self.growth.finish(&self.path, task)?;
+        let mut written = self.growth.finish(&self.path, task)?;
         verify_growth(&self.earlier, &written, added, expected)?;
         let identity = written.file_identity()?;
         if let Some(replacement) = self.replacement {
@@ -195,7 +195,7 @@ impl Addition {
         }
         written.source.file.sync_data()?;
         task.begin_publication()?;
-        remember(&self.path)?;
+        remember(&mut written)?;
         self.unpublished.0 = None;
         written.publish()?;
         Ok((identity, written.source.file.sync_data().err()))
@@ -333,14 +333,14 @@ impl PgnBatch {
     /// `key` names a game. A game of the batch is skipped when the collection or an earlier
     /// game of the batch has its key, and left out when it cannot be read completely.
     /// The target must have the expected file identity, or be absent for a new collection.
-    /// The owner records the prepared file's identity before it becomes visible. Without
-    /// a new game nothing is published and the identity stays unchanged.
+    /// The owner records the complete collection before its file shows the new games. Without
+    /// a new game nothing is published and the file stays unchanged.
     pub fn add_new_to_database(
         mut self,
         target: &Path,
         expected: Option<[u64; 2]>,
         key: impl Fn(&Game) -> Option<String> + Sync,
-        remember: impl FnOnce(&Path) -> io::Result<()>,
+        remember: impl FnOnce(&mut Database) -> io::Result<()>,
     ) -> io::Result<AddedGames> {
         let games = self.games.ok_or_else(crate::pgn_file::failed_write)?;
         let mut report = AddedGames::default();
@@ -418,7 +418,7 @@ impl PgnBatch {
                 let parent = crate::open_directory(parent)?;
                 let prepared = writer.complete(&task)?;
                 task.begin_publication()?;
-                remember(&prepared)?;
+                remember(&mut Database::open(&prepared).map_err(io::Error::other)?)?;
                 fs::hard_link(prepared, path)?;
                 drop(writer);
                 parent.sync_all()?;
@@ -796,6 +796,38 @@ mod tests {
     }
 
     #[test]
+    fn batches_extend_an_indexed_collection_and_show_it_to_the_owner_first() -> io::Result<()> {
+        let root = StagingDirectory::beside(&env::temp_dir().join("rounds.zobrist"))?;
+        let path = root.0.join("Rounds.zobrist");
+        let key = |game: &Game| game.tag("GameId").map(str::to_owned);
+        for round in 1..=3 {
+            let mut batch = PgnBatch::new()?;
+            for game in 0..200 {
+                batch.push(&format!(
+                    "[Event \"Round {round}\"]\n[GameId \"{round}-{game}\"]\n[Tag{round} \"{game}\"]\n\
+                     [Result \"1-0\"]\n\n1. e4 e5 1-0\n"
+                ))?;
+            }
+            let identity = match File::open(&path) {
+                Ok(file) => Some(file_identity(&file)?),
+                Err(_) => None,
+            };
+            let mut shown = 0;
+            batch.add_new_to_database(&path, identity, key, |prepared| {
+                shown = prepared.game_count();
+                Ok(())
+            })?;
+            assert_eq!(shown, round * 200);
+        }
+        let mut database = Database::open(&path).map_err(io::Error::other)?;
+        let last = database.game(600.try_into().unwrap());
+        let last = last.map_err(io::Error::other)?.unwrap();
+        assert_eq!(last.tag("Event"), Some("Round 3"));
+        assert_eq!(last.tag("Tag3"), Some("199"));
+        Ok(())
+    }
+
+    #[test]
     fn a_batch_does_not_publish_when_the_game_or_collection_cannot_be_identified() -> io::Result<()>
     {
         let root = StagingDirectory::beside(&env::temp_dir().join("batch.zobrist"))?;
@@ -806,7 +838,8 @@ mod tests {
             games.push("[GameId \"Qq11ww22\"]\n[Result \"1-0\"]\n\n1. c4 1-0\n")?;
             Ok(games)
         };
-        let refuse = |_: &Path| Err(io::Error::other("Could not save the collection identity."));
+        let refuse =
+            |_: &mut Database| Err(io::Error::other("Could not save the collection identity."));
         assert_eq!(
             batch()?
                 .add_new_to_database(&path, None, key, refuse)

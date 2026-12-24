@@ -57,8 +57,8 @@ use shakmaty::{Chess, Color, EnPassantMode, Outcome, Position};
 use zobrist_core::game::Game;
 
 use crate::codec::{
-    Decoder, Dictionary, IndexedGame, Location, damaged, read_number, result_code,
-    result_from_code, write_number,
+    Decoder, IndexedGame, Location, damaged, read_number, result_code, result_from_code,
+    write_number,
 };
 use crate::storage::{Source, VALUES};
 use crate::writer::Output;
@@ -768,7 +768,6 @@ pub(super) struct Covered {
 pub(super) struct PositionIndex {
     pub pieces: Vec<IndexPiece>,
     pub covered: Covered,
-    pub dictionary: OnceLock<Dictionary>,
 }
 
 /// An open index whose directories have been verified. Everything else is verified on each read.
@@ -852,11 +851,7 @@ impl PositionIndex {
             covered = piece.covered;
             pieces.push(piece);
         }
-        Ok((!pieces.is_empty()).then(|| Self {
-            pieces,
-            covered,
-            dictionary: OnceLock::new(),
-        }))
+        Ok((!pieces.is_empty()).then(|| Self { pieces, covered }))
     }
 
     /// The indexed game at or shortly before this number, and where it lies.

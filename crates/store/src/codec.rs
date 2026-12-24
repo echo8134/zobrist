@@ -292,7 +292,12 @@ impl Dictionary {
         let Some(index) = &database.index else {
             return Self::loaded(database);
         };
-        if let Some(loaded) = database.indexes.dictionary.get().or(index.dictionary.get()) {
+        if let Some(loaded) = database
+            .indexes
+            .dictionary
+            .get()
+            .or(database.indexes.on_demand.get())
+        {
             return Ok(loaded);
         }
         let dictionary = Self {
@@ -302,7 +307,7 @@ impl Dictionary {
                 added: read_dictionary(database.reader(VALUES, index.covered.values_length)?)?,
             },
         };
-        Ok(index.dictionary.get_or_init(|| dictionary))
+        Ok(database.indexes.on_demand.get_or_init(|| dictionary))
     }
 
     /// Knows only the values that follow the first `listed` ones, for games that use no others.

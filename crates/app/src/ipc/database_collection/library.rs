@@ -305,14 +305,13 @@ fn game_prefix(database: &mut Database, games: u64) -> io::Result<[u8; 32]> {
 }
 
 impl OnlineCollection {
-    fn prepared(path: &Path, staged: &Path, registering: bool) -> io::Result<Self> {
-        let mut database = Database::open(staged).map_err(database_error)?;
+    fn prepared(path: &Path, database: &mut Database, registering: bool) -> io::Result<Self> {
         let games = database.game_count();
         Ok(Self {
             path: path.to_owned(),
             identity: database.file_identity()?,
             games,
-            digest: game_prefix(&mut database, games)?,
+            digest: game_prefix(database, games)?,
             registering,
         })
     }
