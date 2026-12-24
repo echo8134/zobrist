@@ -1,6 +1,6 @@
 //! Recorded evaluations and move times in PGN comments.
 
-use std::{borrow::Cow, ops::Range};
+use std::{borrow::Cow, fmt, ops::Range};
 
 use crate::shapes::Shapes;
 
@@ -17,6 +17,29 @@ pub fn movetext(text: &str, needs_before_marker: bool) -> Cow<'_, str> {
         Cow::Owned(format!("{LITERAL}{text}"))
     } else {
         Cow::Borrowed(text)
+    }
+}
+
+/// The evaluation of a position, always from White's point of view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evaluation {
+    /// Hundredths of a pawn. A positive value is better for White.
+    Centipawns(i32),
+    /// Moves to mate. White mates with a positive value and Black with a negative one.
+    Mate(i32),
+}
+
+impl fmt::Display for Evaluation {
+    /// Writes the value of an `[%eval …]` command.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Centipawns(value) => {
+                let sign = if value < 0 { "-" } else { "" };
+                let value = value.unsigned_abs();
+                write!(formatter, "{sign}{}.{:02}", value / 100, value % 100)
+            }
+            Self::Mate(moves) => write!(formatter, "#{moves}"),
+        }
     }
 }
 
@@ -158,19 +181,37 @@ pub(crate) fn set_time(comments: &mut Vec<String>, name: &str, time: &str) -> Op
         return Some(());
     }
     let time = read_clock(time)?;
-    let replacement = format!("[%{name} {time}]");
+    set_command(comments, format!("[%{name} {time}]"), |body| {
+        command_time(body, name).map(|old| old == time)
+    });
+    Some(())
+}
+
+pub(crate) fn set_evaluation(comments: &mut Vec<String>, evaluation: Evaluation) {
+    let value = evaluation.to_string();
+    set_command(comments, format!("[%eval {value}]"), |body| {
+        let old = body.strip_prefix("eval ")?.trim();
+        read_evaluation(old).map(|_| old == value)
+    });
+}
+
+/// Replaces the first command of the same kind, which is the one that readers show, or adds one.
+/// `is_current` answers for a command of that kind whether it already holds the value.
+fn set_command(
+    comments: &mut Vec<String>,
+    replacement: String,
+    is_current: impl Fn(&str) -> Option<bool>,
+) {
     for comment in &mut *comments {
-        let first =
-            commands(comment).find_map(|(range, body)| Some((range, command_time(body, name)?)));
-        if let Some((range, old)) = first {
-            if old != time {
+        let first = commands(comment).find_map(|(range, body)| Some((range, is_current(body)?)));
+        if let Some((range, current)) = first {
+            if !current {
                 comment.replace_range(range, &replacement);
             }
-            return Some(());
+            return;
         }
     }
     comments.push(replacement);
-    Some(())
 }
 
 pub(crate) fn without_commands(
