@@ -147,7 +147,9 @@ export function ask<Asked extends Request>(
         request.type === "AcceptCloudGame" ||
         request.type === "DeletePgnGame" ||
         request.type === "CheckpointBoards"
-      : request.type !== "GamePgn" && request.type !== "Analysis";
+      : request.type !== "GamePgn" &&
+        request.type !== "Analysis" &&
+        request.type !== "LiveAnalysis";
   const handled: Promise<void> = Promise.allSettled([answer])
     // A sender handles its answer in the same turn of the event loop in which it came.
     .then(() => new Promise<void>((nextTurn) => setTimeout(nextTurn)))

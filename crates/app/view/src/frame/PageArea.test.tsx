@@ -26,6 +26,7 @@ const ask = vi.hoisted(() =>
           showCoordinates: true,
           pieceSize: 100,
           highlightRepertoire: false,
+          liveAnalysis: false,
         },
       };
     return {};
