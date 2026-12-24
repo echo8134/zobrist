@@ -1,0 +1,52 @@
+# Temporary: runs the new engine builds once on Windows and macOS. Removed before review.
+name: engine trial
+on:
+  push:
+    branches: [claude/project-thread-8sfwqb]
+permissions:
+  contents: read
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Search with each new build
+        shell: bash
+        run: |
+          mkdir trial && cd trial
+          if [ "$RUNNER_OS" = Windows ]; then
+            files="adamtwiss/coda/releases/download/v0.9.5/coda-0.9.5-windows-x86-64-v3.exe kelseyde/hobbes-chess-engine/releases/download/4.0/hobbes-windows-avx2.exe cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-win-x86-64-v3.exe thomashuijbregts/Crownd/releases/download/v1.0/crownd_1.0_v3.exe brunocodutra/cinder/releases/download/v0.6.1/cinder-v0.6.1-windows-avx2.exe Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2.exe"
+          else
+            files="adamtwiss/coda/releases/download/v0.9.5/coda-0.9.5-macos-aarch64 kelseyde/hobbes-chess-engine/releases/download/4.0/hobbes-macos cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-macos-aarch64 brunocodutra/cinder/releases/download/v0.6.1/cinder-v0.6.1-mac-neon Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-apple-m1"
+          fi
+          failed=0
+          for file in $files; do
+            name=${file##*/}
+            curl -fsSLO "https://github.com/$file"; chmod +x "$name"
+            { printf 'uci\nisready\nposition startpos moves e2e4\ngo depth 10\n'; sleep 8; echo quit; } | "./$name" > out.txt 2> err.txt || true
+            grep -E '^id name|^bestmove' out.txt | tr -d '\r' | sed "s/^/$name: /"
+            grep -q '^bestmove' out.txt || { echo "$name: no best move"; tail -5 out.txt err.txt; failed=1; }
+          done
+          exit $failed
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        if: always()
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: always()
+        with:
+          package_json_file: crates/app/view/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: always()
+        with:
+          node-version-file: crates/app/view/package.json
+      - if: always()
+        run: pnpm --dir crates/app/view install --frozen-lockfile
+      - if: always()
+        run: pnpm --dir crates/app/view build
+      - name: Catalog tests and the install of every offered engine
+        if: always()
+        run: cargo test -p zobrist-app --locked engine_catalog -- --include-ignored --nocapture --test-threads=1
