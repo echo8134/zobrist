@@ -1,20 +1,29 @@
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Boards } from "../board/BoardPage";
 import {
   apply,
   type Change,
+  closeOrAsk,
+  closeTab,
   focusOf,
   type Shown,
   sameTab,
   save,
   settleBoard,
   type Tab,
+  tabName,
 } from "../board/tabs";
 import { isSaveKey } from "../component";
 import { ask } from "../ipc";
 import styles from "./Frame.module.css";
 
-const { waiting } = styles;
+const { waiting, closeQuestion, closeAnswers } = styles;
 
 export function hasUnappliedInput(tab: Tab) {
   const { panel, picture, pasteDraft } = tab;
@@ -36,21 +45,32 @@ type PendingReplacement = {
   finish: (afterSaveAs?: boolean) => void;
 };
 
-/** Navigation or a drop can retire a board without activating its tab first. */
+/**
+ * Asks before a board goes away with changes. A close names its tab, and navigation or a drop
+ * can retire a board without activating its tab first.
+ */
 export function usePaneChanges(
   newest: RefObject<Shown>,
   boards: Boards,
   hasTileDraft: (game: number) => boolean,
+  restoreFocus: RefObject<HTMLElement | null>,
 ) {
   const [question, setQuestion] = useState<PendingReplacement>();
   const [saveAs, setSaveAs] = useState<PendingReplacement>();
   const [saving, setSaving] = useState(false);
   const pending = useRef(0);
   const { change, now } = boards;
-  function hasDraft(game: number) {
-    const tab = now(game);
-    return (tab && hasUnappliedInput(tab)) || hasTileDraft(game);
-  }
+  const hasDraft = useCallback(
+    (game: number) => {
+      const tab = now(game);
+      return (tab && hasUnappliedInput(tab)) || hasTileDraft(game);
+    },
+    [now, hasTileDraft],
+  );
+  const close = useCallback(
+    (game: number) => void closeOrAsk(game, now, change, () => hasDraft(game)),
+    [now, change, hasDraft],
+  );
   const destinationOpen = saveAs && now(saveAs.game)?.gameData === "openToSave";
   useLayoutEffect(() => {
     if (saveAs && !destinationOpen) setSaveAs(undefined);
@@ -98,6 +118,12 @@ export function usePaneChanges(
     }
     void check();
   }
+  async function saveInItsFile(game: number) {
+    const saved = await save(game, "Save", undefined, now, change);
+    const path = saved ? now(game)?.picture.file?.path : undefined;
+    if (path) boards.app.tell("gamesWritten", { path });
+    return saved;
+  }
   const cancel = () => setQuestion(undefined);
   const saveFirst = async () => {
     if (!question || saving) return;
@@ -113,9 +139,7 @@ export function usePaneChanges(
     }
     setSaving(true);
     try {
-      if (await save(game, "Save", undefined, now, change)) {
-        const path = now(game)?.picture.file?.path;
-        if (path) boards.app.tell("gamesWritten", { path });
+      if (await saveInItsFile(game)) {
         if (!now(game)?.picture.unsaved && !hasDraft(game)) finish();
       } else {
         cancel();
@@ -125,7 +149,128 @@ export function usePaneChanges(
       setSaving(false);
     }
   };
-  const prompt = question && (
+  const closeDialog = useRef<HTMLDialogElement | null>(null);
+  const keepTab = () => {
+    // The page takes no focus while the dialog makes it inert.
+    closeDialog.current?.close();
+    const { asksToClose, shownTab } = newest.current;
+    change({ type: "keepTab" });
+    if (asksToClose === shownTab)
+      restoreFocus.current?.focus({ preventScroll: true });
+    restoreFocus.current = null;
+  };
+  const closeSaved = (game: number) => {
+    const tab = now(game);
+    if (
+      tab &&
+      !tab.picture.unsaved &&
+      !tab.saveWarning &&
+      !hasDraft(game) &&
+      !document.body.inert
+    )
+      closeTab(game, change);
+    else {
+      change({ type: "keepTab" });
+      if (tab?.saveWarning) change({ type: "showTab", game });
+    }
+  };
+  const saveAndClose = async (game: number) => {
+    if (saving) return;
+    if (hasDraft(game) || !now(game)?.picture.file) {
+      keepTab();
+      change({ type: "showTab", game });
+      if (!hasDraft(game)) {
+        change({ type: "setGameData", game, gameData: "openToSave" });
+        change({ type: "closeAfterSave", game });
+      }
+      return;
+    }
+    setSaving(true);
+    try {
+      if (await saveInItsFile(game)) closeSaved(game);
+      else {
+        keepTab();
+        change({ type: "showTab", game });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  const closing = newest.current.tabs.find(
+    ({ game }) => game === newest.current.asksToClose,
+  );
+  const closePrompt = closing && (
+    <dialog
+      key={closing.game}
+      className={closeQuestion}
+      aria-labelledby="close-message"
+      aria-describedby="close-reason"
+      data-block-file-drop=""
+      ref={(dialog) => {
+        closeDialog.current = dialog;
+        if (dialog && !dialog.open) dialog.showModal();
+      }}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (isSaveKey(event.nativeEvent)) event.preventDefault();
+        if (event.key !== "Tab") return;
+        // Past its last button, Tab would leave the page for the window.
+        const buttons = [
+          ...event.currentTarget.querySelectorAll<HTMLElement>(
+            "button:enabled",
+          ),
+        ];
+        const edge = event.shiftKey ? buttons[0] : buttons.at(-1);
+        if (edge && document.activeElement !== edge) return;
+        event.preventDefault();
+        (event.shiftKey ? buttons.at(-1) : buttons[0])?.focus();
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) keepTab();
+      }}
+    >
+      <h2 id="close-message">
+        {hasDraft(closing.game)
+          ? "Discard unfinished changes to "
+          : "Save changes to "}
+        {tabName(closing.picture)}?
+      </h2>
+      <p id="close-reason">
+        Board {newest.current.tabs.indexOf(closing) + 1}{" "}
+        {hasDraft(closing.game)
+          ? "has an unfinished entry. Finish it before you save the game."
+          : "has unsaved changes."}
+      </p>
+      <div className={closeAnswers}>
+        <button
+          type="button"
+          className="actionButton"
+          disabled={saving}
+          onClick={keepTab}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="actionButton"
+          disabled={saving}
+          onClick={() => closeTab(closing.game, change)}
+        >
+          Discard
+        </button>
+        <button
+          type="button"
+          className="actionButton"
+          disabled={saving}
+          onClick={() => saveAndClose(closing.game)}
+        >
+          {hasDraft(closing.game) ? "Keep editing" : "Save"}
+        </button>
+      </div>
+    </dialog>
+  );
+  const replacePrompt = question && (
     <dialog
       className={waiting}
       aria-labelledby="replace-message"
@@ -178,8 +323,13 @@ export function usePaneChanges(
     </dialog>
   );
   return {
-    prompt,
+    prompt: closePrompt ?? replacePrompt,
+    close,
     afterSave: (game: number) => {
+      if (newest.current.closesAfterSave === game)
+        return () => {
+          if (newest.current.closesAfterSave === game) closeSaved(game);
+        };
       if (saveAs?.game !== game) return;
       return () => {
         if (!now(game)?.picture.unsaved && !hasDraft(game)) saveAs.finish(true);
