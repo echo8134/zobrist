@@ -392,6 +392,7 @@ test("the extra engines run from the highest rating to the lowest with unrated r
     "Crownd",
     "Cinder",
     "Stormphrax",
+    "Berserk",
     "Reckless",
   ]);
 });
