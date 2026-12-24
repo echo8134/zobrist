@@ -16,7 +16,7 @@ use zobrist_core::game::{Game, Move};
 use zobrist_engine::{Comparison, GameAnalyser, Score, Standing, numbered_moves};
 
 use crate::ipc::database_collection::{ExerciseMove, ExercisePosition, numbered_move};
-use crate::ipc::engines::default_program;
+use crate::ipc::engines::program_to_start;
 use crate::ipc::{MoveSquares, Response, SharedGames, Side};
 
 /// The engine looks this long at the guess and as long at the move from the game.
@@ -274,7 +274,7 @@ impl GuessEngine {
         let mut analyser = if let Some(running) = slot.take() {
             running
         } else {
-            let (program, options) = default_program(directory)?;
+            let (program, options) = program_to_start(directory, None)?;
             GameAnalyser::start(&program, &options, THINKING_TIME)?
         };
         let comparison = analyser.compare(editor, guess, expected, &self.closed)?;
