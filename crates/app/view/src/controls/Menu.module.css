@@ -78,6 +78,20 @@
   stroke-width: var(--icon-button-icon-stroke);
 }
 
+.described {
+  display: grid;
+  padding-block: var(--tab-strip-gap);
+}
+
+.described small {
+  color: var(--analysis-muted);
+  font-size: var(--analysis-subtitle-size);
+}
+
+.menu button:disabled small {
+  color: inherit;
+}
+
 .menu hr {
   margin: var(--tab-strip-gap) 0;
   border: 0;
