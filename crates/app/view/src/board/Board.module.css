@@ -28,6 +28,15 @@
     inset 0 0 10px 2px var(--board-hint-glow);
 }
 
+/* The ring tells the position of a line from the position of the game. */
+.linePreview {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  outline: 2px solid var(--analysis-accent);
+}
+
 [data-board-palette="azure"] {
   --light-square: var(--board-azure-light);
   --dark-square: var(--board-azure-dark);

@@ -27,6 +27,7 @@ import { Menu, type MenuPoint } from "../controls/Menu";
 import type { ExercisePosition } from "../generated/ExercisePosition";
 import type { GamePicture } from "../generated/GamePicture";
 import type { GradedMove } from "../generated/GradedMove";
+import type { LineStep } from "../generated/LineStep";
 import type { MoveSquares } from "../generated/MoveSquares";
 import type { PositionFields } from "../generated/PositionFields";
 import type { ShapeColor } from "../generated/ShapeColor";
@@ -36,7 +37,7 @@ import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
 import type { Move, Shapes } from "./tabs";
 
-const { board, framedBoard, ground, repertoireHint } = styles;
+const { board, framedBoard, ground, linePreview, repertoireHint } = styles;
 const repertoireBrush = "repertoire";
 
 function useChessground() {
@@ -147,6 +148,8 @@ type BoardPicture = Shapes &
 
 type Props = {
   picture: BoardPicture;
+  /** Covers the board with another position while the player looks at it. */
+  preview?: LineStep | undefined;
   /** The moves to highlight, or nothing where the board does not show the repertoire. */
   repertoire: MoveSquares[] | undefined;
   /** Colors the squares of a held piece by these moves. */
@@ -199,6 +202,7 @@ function shapesOfBoard(drawn: readonly DrawShape[]): Shapes {
 
 export function Board({
   picture,
+  preview,
   repertoire,
   live,
   onReach,
@@ -603,6 +607,15 @@ export function Board({
         }}
       />
       {hint}
+      {preview && (
+        <div className={linePreview}>
+          <ReadOnlyBoard
+            fen={preview.fen}
+            lastMove={preview.lastMove}
+            bottomSide={bottomSide}
+          />
+        </div>
+      )}
       {menu && offersMenu && !setup && menu.picture === picture && (
         <Menu
           name="Board tools"
