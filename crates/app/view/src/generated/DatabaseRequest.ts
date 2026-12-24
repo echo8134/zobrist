@@ -8,6 +8,8 @@ import type { ExerciseQuestion } from "./ExerciseQuestion";
 import type { GamesToAnalyse } from "./GamesToAnalyse";
 import type { SelectionAction } from "./SelectionAction";
 import type { TagEdit } from "./TagEdit";
+import type { TrainingMove } from "./TrainingMove";
+import type { TrainingQuery } from "./TrainingQuery";
 
 /**
  * An operation on the local database catalog.
@@ -60,7 +62,7 @@ destination: string, } | { "type": "ListExercisePlayers",
 /**
  * Collection containing the games.
  */
-path: string, } | { "type": "ListExercises" } & ExerciseQuery | { "type": "AnswerExercise" } & ExerciseQuestion | { "type": "ComposeDatabase", 
+path: string, } | { "type": "ListExercises" } & ExerciseQuery | { "type": "AnswerExercise" } & ExerciseQuestion | { "type": "TrainRepertoire" } & TrainingQuery | { "type": "AnswerTraining" } & TrainingMove | { "type": "ComposeDatabase", 
 /**
  * Zero, one or multiple registered inputs in the intended order.
  */

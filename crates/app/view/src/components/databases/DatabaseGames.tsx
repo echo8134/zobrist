@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import files from "../../controls/CollectionPage.module.css";
+import styles from "../../controls/DocumentPage.module.css";
 import {
   basicColumns,
   type GameAction,
@@ -31,7 +32,6 @@ import type { DatabaseGameColumn } from "../../generated/DatabaseGameColumn";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
 import { ask, errorText } from "../../ipc";
 import { AnalyseGames } from "./AnalyseGames";
-import styles from "./DatabaseGames.module.css";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
 import {
   activeFilters,

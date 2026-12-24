@@ -27,7 +27,7 @@ export const cloudEngines = {
   CloudEngine,
   { name: string; service: string; lines: number; about: string[] }
 >;
-const order: readonly CloudEngine[] = ["Lichess", "ChessDB"];
+export const order: readonly CloudEngine[] = ["Lichess", "ChessDB"];
 
 export function cloudDisclosure(engine: CloudEngine) {
   return `Automatically sends each position (FEN) on this board to ${engine} until stopped or closed.`;

@@ -1,3 +1,30 @@
+/* An open database and an open PGN file or folder share these styles. */
+.document {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-bottom: var(--page-content-gap);
+}
+.document > :not([role="toolbar"], dialog) {
+  margin-inline: var(--page-content-inset);
+}
+
+.title {
+  min-width: 0;
+  max-width: min(100%, 280px);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+.total {
+  color: var(--file-line-color);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The bar follows the Files toolbar. In a tile it has no row of its own to fill. */
 .bar {
   display: flex;
@@ -14,10 +41,10 @@
 section > .bar {
   padding: var(--page-row-padding) var(--page-row-inset);
 }
-.bar > :is(h2, span, p) {
+.bar > :is(h1, h2, span, p) {
   margin: 0 var(--files-toolbar-gap) 0 0;
 }
-.bar > h2 {
+.bar > :is(h1, h2) {
   margin-left: calc(var(--page-content-inset) - var(--page-row-inset));
 }
 .bar > span[role="status"] {
@@ -93,6 +120,9 @@ section > .bar {
   color: var(--text-color);
   font: inherit;
 }
+select.find {
+  width: auto;
+}
 .badge {
   color: var(--analysis-accent);
   font-size: 11px;
@@ -116,7 +146,7 @@ section > .bar {
 }
 .table table {
   margin-top: 0;
-  min-width: calc(31rem + var(--column-change));
+  min-width: calc(31rem + var(--column-change, 0rem));
   user-select: none;
 }
 .table th {
@@ -152,7 +182,7 @@ section > .bar {
     min-width: 100%;
     width: calc(
       23rem +
-      var(--column-change) +
+      var(--column-change, 0rem) +
       var(--list-date-width) +
       var(--list-result-width)
     );

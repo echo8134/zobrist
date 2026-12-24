@@ -9,6 +9,7 @@ import type {
   PageApp,
 } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
+import documentStyles from "../../controls/DocumentPage.module.css";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionTag } from "../../generated/CollectionTag";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
@@ -32,11 +33,20 @@ import {
 } from "./DatabaseGames";
 import page from "./DatabasesPage.module.css";
 import { activeFilters } from "./FilterGames";
-import { blankCard, type Cards, groupCollections, Library } from "./Library";
+import {
+  blankCard,
+  type Cards,
+  displayName,
+  groupCollections,
+  isRepertoireFor,
+  Library,
+} from "./Library";
 import { useLichessStudies } from "./LichessStudies";
 import { PgnProgress } from "./PgnProgress";
+import { RepertoireTraining } from "./RepertoireTraining";
 
-const { refresh: pageRefresh, document: documentPage } = page;
+const { refresh: pageRefresh } = page;
+const { document: documentPage, title, total } = documentStyles;
 const { button, line, refusal } = styles;
 
 const {
@@ -45,8 +55,6 @@ const {
   actions,
   primary,
   progress,
-  title,
-  total,
   report,
 } = page;
 
@@ -412,6 +420,7 @@ export function DatabasesPage({
   });
   const [chessBase, setChessBase] = useState<Choice>();
   const [archive, setArchive] = useState<Archive | null>(null);
+  const [training, train] = useState<string>();
 
   function compose(sources: string[], backup = false) {
     run(async () => {
@@ -647,8 +656,25 @@ export function DatabasesPage({
         }}
         remove={remove}
         compose={compose}
+        train={train}
       />
     ) : null;
+  const trained =
+    listing.repertoire && entries?.find(({ path }) => path === training);
+  if (trained) {
+    const card = cards[trained.path] ?? blankCard;
+    return (
+      <RepertoireTraining
+        path={trained.path}
+        name={displayName(trained, card)}
+        bothColors={
+          isRepertoireFor("white", card.role) &&
+          isRepertoireFor("black", card.role)
+        }
+        close={() => train(undefined)}
+      />
+    );
+  }
   return renderFiles
     ? renderFiles({
         open: add,

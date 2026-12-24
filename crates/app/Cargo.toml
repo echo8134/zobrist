@@ -28,6 +28,7 @@ serde_json = "1.0.154"
 serde_urlencoded = "0.7.1"
 sha2 = "0.11.1"
 shakmaty = "0.30.2"
+shakmaty-syzygy = "0.28.1"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 tar = { version = "0.4", default-features = false }
 tauri = "2.12.7"
@@ -38,10 +39,10 @@ ts-rs = "12.0.1"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
 url = "2.5.9"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-zobrist-core = { path = "../core", version = "0.4.0" }
-zobrist-engine = { path = "../engine", version = "0.4.0" }
-zobrist-online = { path = "../online", version = "0.4.0" }
-zobrist-store = { path = "../store", version = "0.4.0" }
+zobrist-core = { path = "../core", version = "0.5.0" }
+zobrist-engine = { path = "../engine", version = "0.5.0" }
+zobrist-online = { path = "../online", version = "0.5.0" }
+zobrist-store = { path = "../store", version = "0.5.0" }
 
 # WebKitGTK takes the paper size from its print operation and ignores the one in the stylesheet.
 # Tauri already builds both crates.

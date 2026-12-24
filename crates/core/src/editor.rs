@@ -11,6 +11,7 @@ use crate::game::{
     AnnotationSymbol, Game, GameBuilder, Line, MAX_VARIATION_DEPTH, MainLine, Move, Node, Step,
     Steps, Tag,
 };
+use crate::openings::{Opening, opening_at};
 use crate::pgn::{escaped_tag_value, validate_comment};
 use crate::shapes::{self, Shapes};
 
@@ -389,6 +390,21 @@ impl GameEditor {
                 Continuation::at(line, &self.place().0, |node| moves.push(node.played()));
         }
         moves
+    }
+
+    /// The opening of the current position, or else of the last named position on the way to it.
+    #[must_use]
+    pub fn opening(&self) -> Option<Opening> {
+        let mut position = self.game().start_position().clone();
+        let mut opening = opening_at(&position);
+        if let MainLine::Moves(line) = self.game().main_line() {
+            // The editor only stores a place after it has successfully walked that path.
+            let _continuation = Continuation::at(line, &self.place().0, |node| {
+                node.replay(&mut position);
+                opening = opening_at(&position).or(opening);
+            });
+        }
+        opening
     }
 
     /// Walks the main line from the start. Each move gives its place and nested variations.

@@ -21,6 +21,7 @@ mod pgn_file;
 mod printing;
 mod session;
 mod tablebase;
+mod tablebase_files;
 mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
@@ -36,7 +37,8 @@ pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     BetterLine, CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember,
     DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition,
-    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, PreviewPosition,
+    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, PreviewPosition, Training,
+    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -61,7 +63,8 @@ pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
 pub use printing::{DatabaseGame, Diagram, Paper};
 pub use session::{BoardPicture, SessionRequest};
-pub use tablebase::{TablebaseAnswer, TablebaseMove};
+pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
+pub use tablebase_files::{TablebaseFiles, TablebaseFilesAction};
 pub use workos::{ZobristAccount, ZobristRow};
 
 use std::collections::BTreeMap;
@@ -79,6 +82,7 @@ use ts_rs::TS;
 use zobrist_core::comment::{Evaluation, MoveReadings};
 use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, MainLine, Move};
+use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
 
 mod drawing;
@@ -167,8 +171,10 @@ pub enum Request {
     LookupTablebase {
         /// The open game on the board.
         game: usize,
-        /// The position revision the board displayed at the click.
+        /// The position revision the board displayed.
         revision: usize,
+        /// Sends the position to Lichess. Otherwise only the player's files answer.
+        online: bool,
     },
     /// Get the current game as PGN text.
     GamePgn {
@@ -775,6 +781,16 @@ pub enum Response {
         /// Holds the better lines only once the exercise is over.
         answer: ExerciseAnswer,
     },
+    /// Where the training of a repertoire stands.
+    TrainRepertoire {
+        /// With the next question, if one is left.
+        training: Training,
+    },
+    /// What a move in a training is worth.
+    AnswerTraining {
+        /// Holds the moves of the repertoire only once the question is over.
+        answer: TrainingAnswer,
+    },
     /// The print dialog of the system was asked to open.
     PrintPages,
     /// The analysis of the selected games after its end.
@@ -1186,6 +1202,11 @@ pub enum Response {
         /// Only display information crosses this boundary.
         result: LibraryResult,
     },
+    /// The folder with the player's tablebase files.
+    TablebaseFiles {
+        /// The folder and what it holds.
+        files: TablebaseFiles,
+    },
     /// The chosen destination for a new database, or nothing after cancellation.
     PickNewDatabasePath {
         /// The absolute path returned by the system.
@@ -1423,6 +1444,10 @@ pub struct GamePicture {
     turn: Side,
     in_check: bool,
     legal_moves: Vec<LegalMove>,
+    /// The opening on the board, or the last one before the moves left the known names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    opening: Option<OpeningName>,
     #[serde(flatten)]
     current: CurrentPlace,
     #[serde(flatten)]
@@ -1449,6 +1474,18 @@ pub struct GamePicture {
 struct Tag {
     name: String,
     value: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+struct OpeningName {
+    code: &'static str,
+    name: &'static str,
+}
+
+impl From<Opening> for OpeningName {
+    fn from(Opening { code, name }: Opening) -> Self {
+        Self { code, name }
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, TS)]
@@ -1736,6 +1773,7 @@ impl GamePicture {
             in_check: position.is_check(),
             tablebase_unavailable_reason: tablebase::unavailable_reason(position),
             legal_moves: LegalMove::all(position),
+            opening: editor.opening().map(OpeningName::from),
             current,
             shapes: BoardShapes::from(&shapes),
             comment,
@@ -1897,7 +1935,11 @@ impl Games {
             Request::AddCloudVariation(row) => Response::AddCloudVariation {
                 answer: self.add_cloud_variation(&row),
             },
-            Request::LookupTablebase { game, revision } => return self.tablebase(game, revision),
+            Request::LookupTablebase {
+                game,
+                revision,
+                online,
+            } => return self.tablebase(game, revision, online, history.profile()),
             Request::GamePgn { game } => Response::GamePgn(self.open_games.get(&game).into()),
             Request::SetTag { game, tag, text } => Response::SetTag {
                 picture: self.edit(game, |editor| editor.set_tag(tag.into(), &text)),

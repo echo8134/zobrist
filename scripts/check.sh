@@ -60,7 +60,7 @@ need() {
 }
 workflow=.github/workflows/ci.yml
 for tool in ${code:+cargo-nextest cargo-deny wasm-bindgen}; do
-  pinned_version=$(sed -nE "/^[[:space:]]*tool:/s/.*[ ,]${tool}@([^,[:space:]]+).*/\1/p" "$workflow")
+  pinned_version=$(sed -nE "/^[[:space:]]*tool:/s/.*[ ,]${tool}@([^,[:space:]]+).*/\1/p" "$workflow" | sort -u)
   if [ -z "$pinned_version" ]; then
     echo "check.sh: Pin $tool as $tool@VERSION on the tool line in $workflow." >&2
     exit 2

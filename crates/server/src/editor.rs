@@ -19,6 +19,7 @@ use zobrist_core::editor::{
     GameEditor, MoveSymbol, NoSuchPlace, Place, PlacedStep, PositionSymbol, board_target,
 };
 use zobrist_core::game::{Game, MainLine, Move};
+use zobrist_core::openings;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_core::shapes::{self, Shapes};
 
@@ -123,6 +124,8 @@ struct GamePicture {
     turn: &'static str,
     in_check: bool,
     legal_moves: Vec<LegalMove>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opening: Option<Opening>,
     comment: String,
     start_comments: Vec<String>,
     place: Vec<usize>,
@@ -139,6 +142,12 @@ struct GamePicture {
 struct Tag {
     name: String,
     value: String,
+}
+
+#[derive(Serialize)]
+struct Opening {
+    code: &'static str,
+    name: &'static str,
 }
 
 #[derive(Default, Serialize)]
@@ -498,6 +507,9 @@ impl GamePicture {
             turn: side(position.turn()),
             in_check: position.is_check(),
             legal_moves,
+            opening: editor
+                .opening()
+                .map(|openings::Opening { code, name }| Opening { code, name }),
             comment,
             start_comments: match game.main_line() {
                 MainLine::Empty { comments } => comment_texts(comments),

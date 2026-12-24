@@ -694,23 +694,26 @@ impl<'file> Decoder<'file> {
         Ok(Some(record))
     }
 
-    /// Reads the next game and shows the positions of its main line until one is enough.
+    /// Reads the next game and shows the positions of its main line until one decides the answer,
+    /// which is no if none does.
     pub(super) fn any_position(
         &mut self,
         line: &mut Vec<u8>,
-        mut enough: impl FnMut(&Chess) -> bool,
+        mut decide: impl FnMut(&Chess) -> Option<bool>,
     ) -> io::Result<bool> {
         let mut position = self.read_line(line)?.start;
         self.skip_tags()?;
         let mut moves = line.as_slice();
-        while !enough(&position) {
+        loop {
+            if let Some(answer) = decide(&position) {
+                return Ok(answer);
+            }
             if moves.is_empty() {
                 return Ok(false);
             }
             let played = read_main_move(&mut moves, &position)?;
             advance(&mut position, played)?;
         }
-        Ok(true)
     }
 
     /// Reads the main line and the tags of the next game without replaying it.

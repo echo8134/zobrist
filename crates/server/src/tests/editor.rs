@@ -73,6 +73,10 @@ async fn selecting_a_move_requires_an_account_and_keeps_the_pgn_bytes() {
     assert_eq!(picture["fen"], NF3);
     assert_eq!(picture["turn"], "black");
     assert_eq!(picture["lastMove"], json!({"from":"g1", "to":"f3"}));
+    assert_eq!(
+        picture["opening"],
+        json!({"code":"C40", "name":"King's Knight Opening"})
+    );
     assert_eq!(picture["hasNextMove"], true);
     assert_eq!(picture["inVariation"], false);
     let notation = picture["notation"].as_array().unwrap();

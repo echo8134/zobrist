@@ -3775,6 +3775,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "shakmaty-syzygy"
+version = "0.28.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24b16b1750dfcbbdee863037af8bebdc37e8f66fbb988e48c6e3e1576b2934fb"
+dependencies = [
+ "arrayvec",
+ "bitflags 2.13.2",
+ "byteorder",
+ "libc",
+ "once_cell",
+ "rustc-hash",
+ "shakmaty",
+ "tracing",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5689,7 +5705,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zobrist-app"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -5705,6 +5721,7 @@ dependencies = [
  "serde_urlencoded",
  "sha2 0.11.3",
  "shakmaty",
+ "shakmaty-syzygy",
  "sysinfo",
  "tar",
  "tauri",
@@ -5725,7 +5742,7 @@ dependencies = [
 
 [[package]]
 name = "zobrist-browser"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "shakmaty",
  "wasm-bindgen",
@@ -5735,7 +5752,7 @@ dependencies = [
 
 [[package]]
 name = "zobrist-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "zobrist-core",
@@ -5746,7 +5763,7 @@ dependencies = [
 
 [[package]]
 name = "zobrist-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "pgn-reader",
  "shakmaty",
@@ -5754,7 +5771,7 @@ dependencies = [
 
 [[package]]
 name = "zobrist-engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "shakmaty",
  "zobrist-core",
@@ -5762,7 +5779,7 @@ dependencies = [
 
 [[package]]
 name = "zobrist-online"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -5776,7 +5793,7 @@ dependencies = [
 
 [[package]]
 name = "zobrist-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -5800,7 +5817,7 @@ dependencies = [
 
 [[package]]
 name = "zobrist-store"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "crc32fast",
  "ruzstd",

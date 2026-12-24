@@ -15,6 +15,7 @@ use zobrist_core::editor::{
     PlayError, PositionSymbol, TagError,
 };
 use zobrist_core::game::{Game, MAX_VARIATION_DEPTH};
+use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_core::shapes::Color::{self as ShapeColor, Green, Red};
 use zobrist_core::shapes::{Arrow, ColoredSquare, Shapes};
@@ -1419,4 +1420,53 @@ fn several_changes_are_one_undo_step_or_none() -> io::Result<()> {
     assert!(editor.undo());
     assert!(!editor.can_undo());
     assert_state(&editor, &[], "1. e4 e5 *\n")
+}
+
+fn opening_after(text: &str, place: &[usize]) -> io::Result<Option<(&'static str, &'static str)>> {
+    let mut editor = open(text)?;
+    editor
+        .go_to(Place(place.to_vec()))
+        .map_err(|NoSuchPlace| io::Error::other("no such place"))?;
+    Ok(editor.opening().map(|Opening { code, name }| (code, name)))
+}
+
+#[test]
+fn the_opening_follows_the_place_on_the_board() -> io::Result<()> {
+    let game = "1. e4 c6 (1... c5 2. Nf3) 2. d4 d5 3. e5 *";
+    let kings_pawn = Some(("B00", "King's Pawn Game"));
+    let caro_kann = Some(("B10", "Caro-Kann Defense"));
+    let advance = Some(("B12", "Caro-Kann Defense: Advance Variation"));
+    let sicilian = Some(("B20", "Sicilian Defense"));
+
+    assert_eq!(opening_after(game, &[])?, None);
+    assert_eq!(opening_after(game, &[0])?, kings_pawn);
+    assert_eq!(opening_after(game, &[0, 0])?, caro_kann);
+    assert_eq!(opening_after(game, &[0; 5])?, advance);
+    assert_eq!(opening_after(game, &[0, 1])?, sicilian);
+    Ok(())
+}
+
+#[test]
+fn an_opening_reached_by_other_moves_has_the_same_name() -> io::Result<()> {
+    assert_eq!(
+        opening_after("1. d4 c6 2. e4 d5 3. e5 *", &[0; 5])?,
+        Some(("B12", "Caro-Kann Defense: Advance Variation"))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_leaves_the_known_openings_keeps_its_last_name() -> io::Result<()> {
+    assert_eq!(
+        opening_after("1. e4 c6 2. d4 d5 3. e5 a6 4. a3 h6 *", &[0; 8])?,
+        Some(("B12", "Caro-Kann Defense: Advance Variation"))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_game_from_a_position_of_its_own_has_no_opening() -> io::Result<()> {
+    let endgame = "[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n\n1. e4 Kd7 *";
+    assert_eq!(opening_after(endgame, &[0, 0])?, None);
+    Ok(())
 }

@@ -26,12 +26,14 @@
 
 .area:is(
   [data-files],
-  [data-database],
+  [data-document],
   [data-section="My games"],
   [data-section="Opening repertoire"],
   [data-section="Tactics"],
   [data-section="Events"],
   [data-section="Engines"],
+  [data-section="Assistant"],
+  [data-section="User"],
   [data-section="Settings"]
 ) {
   padding: 0;
@@ -53,6 +55,8 @@
 .area:is(
     [data-section="Opening repertoire"],
     [data-section="Tactics"],
+    [data-section="Assistant"],
+    [data-section="User"],
     [data-section="Settings"]
   )
   > .heading {
@@ -190,10 +194,10 @@
 }
 
 /* The sign-in buttons of User keep the size of Google's artwork. In a narrow window with the
-   sidebar they need most of the area's padding, of which 4px stays for a focus ring. */
+   sidebar they need most of the page's inset, of which 4px stays for a focus ring. */
 @container page (width < 214px) {
   .area[data-section="User"] > * {
-    margin-inline: -28px -36px;
+    --page-content-inset: 4px;
   }
 }
 
