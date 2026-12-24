@@ -1,0 +1,59 @@
+[package]
+name = "zobrist-fuzz"
+description = "Feeds damaged input to the readers of PGN, game databases and UCI."
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own keeps the fuzzer and its C++ runtime out of the product's gate.
+[workspace]
+
+[dependencies]
+crc32fast = "1.5"
+libfuzzer-sys = "0.4"
+shakmaty = "0.30.2"
+zobrist-core = { path = "../crates/core" }
+zobrist-engine = { path = "../crates/engine" }
+zobrist-store = { path = "../crates/store" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "pgn"
+path = "fuzz_targets/pgn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "database"
+path = "fuzz_targets/database.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "position_index"
+path = "fuzz_targets/position_index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "uci"
+path = "fuzz_targets/uci.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive"
+path = "fuzz_targets/archive.rs"
+test = false
+doc = false
+bench = false
