@@ -272,18 +272,27 @@
   cursor: default;
 }
 
-.coordinates {
+.checkbox {
   display: flex;
   align-items: center;
   gap: var(--files-toolbar-gap);
   width: fit-content;
-  margin-top: var(--files-toolbar-gap);
   cursor: pointer;
 }
 
-.coordinates input {
+.checkbox input {
   margin: 0;
   accent-color: var(--analysis-accent);
+}
+
+.sizeRow + .checkbox {
+  margin-top: var(--files-toolbar-gap);
+}
+
+.note {
+  margin: var(--files-toolbar-gap) 0 0;
+  color: var(--analysis-muted);
+  font-size: var(--analysis-subtitle-size);
 }
 
 .drawingGuide {
