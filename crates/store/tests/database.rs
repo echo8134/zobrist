@@ -2041,3 +2041,38 @@ fn reads_the_selected_complete_game_by_its_original_number() {
             .is_none()
     );
 }
+
+#[test]
+fn a_list_shows_the_first_kibibyte_of_a_long_tag_value() {
+    let directory = Directory::new("long-field").unwrap();
+    let path = directory.0.join("games.zobrist");
+    let event = "\u{e9}".repeat(1000);
+    let game = GameBuilder::new(vec![tag("Event", &event)], Chess::new()).finish(Outcome::Unknown);
+    store(&path, &[game]).unwrap();
+
+    let mut database = Database::open(&path).unwrap();
+    let list = database.query(&GameQuery::default(), None).unwrap();
+    assert_eq!(list.rows[0].event, "\u{e9}".repeat(512));
+    let stored = database.games().unwrap().next().unwrap().unwrap();
+    assert_eq!(stored.tag("Event"), Some(event.as_str()));
+}
+
+#[test]
+fn a_game_that_the_pgn_reader_stopped_at_its_limit_can_be_stored() {
+    let directory = Directory::new("longest-game").unwrap();
+    let path = directory.0.join("games.zobrist");
+    let source = format!("1. e4 e5 {}*\n", "Nf3 Nf6 Ng1 Ng8 ".repeat(750_000));
+    let mut games = Vec::new();
+    pgn::read_games(source.as_bytes(), |entry| {
+        if let Entry::Game { game, problem, .. } = entry {
+            assert_eq!(problem.unwrap().reason, pgn::Reason::GameTooLong);
+            games.push(*game);
+        }
+    })
+    .unwrap();
+    store(&path, &games).unwrap();
+
+    let mut database = Database::open(&path).unwrap();
+    let stored = database.games().unwrap().next().unwrap().unwrap();
+    assert_eq!(stored.counts(), games[0].counts());
+}
