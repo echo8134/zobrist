@@ -17,6 +17,7 @@ import { documentTab } from "./library";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
 import {
+  boardAction,
   boardMenus,
   boardMenuTitles,
   choose,
@@ -39,7 +40,9 @@ const screenshots = fileURLToPath(
 
 const additions = () =>
   menu()
-    .$$('button[aria-checked="false"], button[aria-label="Add database"]')
+    .$$(
+      'button[aria-checked="false"]:not([aria-label="Fold variations"]), button[aria-label="Add database"]',
+    )
     .map((button) => button.getText());
 
 const entry = (name: string) => browser.$("nav").$(`aria/${name}`);
@@ -338,7 +341,7 @@ describe("a board tab as tiles", () => {
   it("starts with the board at the left using 46 percent of the width and notation at the right", async () => {
     await expectTiles(boardAndNotation);
     await expect(tile("Board").$("cg-board")).toExist();
-    await expect(tile("Notation").$("aria/Save")).toBeDisplayed();
+    await expect(boardAction("Save")).toBeDisplayed();
     await expect(
       browser.$('main [aria-label="Engine analysis"]'),
     ).not.toExist();
@@ -438,7 +441,7 @@ describe("a board tab as tiles", () => {
       "Comments",
       "Add database",
     ]);
-    await expect(menu().$$("button:disabled")).toBeElementsArrayOfSize(3);
+    await expect(menu().$$("button:disabled")).toBeElementsArrayOfSize(4);
     await expect(menu().$("aria/Comments")).toBeDisabled();
     await expect(menu().$("aria/Add database")).toBeDisabled();
     await title("View").click();
@@ -929,7 +932,7 @@ describe("the board in its tile", () => {
       height: 496,
     });
     await expect(tile("Board").$("cg-board")).toExist();
-    await expect(tile("Notation").$("aria/Save")).toBeDisplayed();
+    await expect(boardAction("Save")).toBeDisplayed();
     await expect(browser.$("main aside")).not.toExist();
   });
 

@@ -161,8 +161,10 @@ export async function waitForSession(
   );
 }
 
+type BoardMenu = "Game" | "Edit" | "View" | "Analysis" | "Training";
+
 export async function boardMenuEntry(
-  menu: "Game" | "Edit" | "View",
+  menu: BoardMenu,
   name: string,
   app: WebdriverIO.Browser = browser,
 ) {
@@ -176,7 +178,7 @@ export async function boardMenuEntry(
 }
 
 export async function chooseBoardTool(
-  menu: "Game" | "Edit" | "View",
+  menu: BoardMenu,
   name: string,
   app: WebdriverIO.Browser = browser,
 ) {

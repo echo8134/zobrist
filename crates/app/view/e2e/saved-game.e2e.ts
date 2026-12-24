@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
 import {
+  boardMenuEntry,
   chooseBoardTool,
   clickAt,
   fromMiddleOfBoard,
@@ -11,6 +12,7 @@ import { answerNextPicker, pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
+import { boardAction } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -34,8 +36,13 @@ const closeButton = (positionFromLeft: number) =>
   browser.$(
     `header [role="tablist"] > :nth-child(${positionFromLeft} of :has(> [data-board-tab])) > [aria-label^="Close "]`,
   );
-const tool = (name: string) =>
-  browser.$("main section[aria-label=Notation]").$(`aria/${name}`);
+const canSaveAsNewGame = async () => {
+  const enabled = await (
+    await boardMenuEntry("Game", "Save as new game")
+  ).isEnabled();
+  await browser.keys("Escape");
+  return enabled;
+};
 const refusedSave = () => browser.$('main:not([hidden]) > [role="alert"]');
 const form = () => browser.$("dialog:modal form");
 const confirmSave = () => form().$("aria/Save").click();
@@ -162,39 +169,18 @@ describe("the games of a file in tabs", () => {
   it("asks for a PGN destination on the board before it saves a new game", async () => {
     await browser.$("header").$("aria/New board").click();
     await expect(board()).toExist();
-    expect(
-      await browser
-        .$$("main section[aria-label=Notation] > div:first-child button")
-        .map((button) => button.getComputedLabel()),
-    ).toEqual([
-      "Save",
-      "Save as new game",
-      "Undo",
-      "Redo",
-      "Promote variation",
-      "Delete variation",
-      "Delete the rest",
-    ]);
-    expect(await tool("Save").isEnabled()).toBe(false);
-    expect(await tool("Save as new game").isEnabled()).toBe(false);
+    expect(await boardAction("Save").isEnabled()).toBe(false);
+    expect(await canSaveAsNewGame()).toBe(false);
     await expect(dot(1)).not.toExist();
-
-    // The two buttons stand at the left end of the row, with 8 px behind them.
-    const saveLeft = await tool("Save").getLocation("x");
-    expect(saveLeft).toBe(705 + 8);
-    expect(await tool("Save as new game").getLocation("x")).toBe(
-      saveLeft + 28 + 2,
-    );
-    expect(await tool("Undo").getLocation("x")).toBe(saveLeft + 2 * 28 + 2 + 8);
 
     await playMove("e2", "e4");
 
     await expect(tab(1)).toHaveAttribute("aria-label", "New game, not saved");
     await expect(tab(1)).toHaveText("New game");
-    expect(await tool("Save").isEnabled()).toBe(true);
-    expect(await tool("Save as new game").isEnabled()).toBe(true);
+    expect(await boardAction("Save").isEnabled()).toBe(true);
+    expect(await canSaveAsNewGame()).toBe(true);
 
-    await tool("Save").click();
+    await boardAction("Save").click();
 
     await expect(form().$("aria/Save")).toBeDisabled();
     await expect(form().$("button=Existing PGN…")).toBeEnabled();
@@ -236,8 +222,8 @@ describe("the games of a file in tabs", () => {
       Result: "0-1",
     });
     await form().$("button=Close").click();
-    expect(await tool("Save").isEnabled()).toBe(false);
-    expect(await tool("Save as new game").isEnabled()).toBe(true);
+    expect(await boardAction("Save").isEnabled()).toBe(false);
+    expect(await canSaveAsNewGame()).toBe(true);
   });
 
   it("shows the tab of a game that is open already", async () => {
@@ -263,7 +249,7 @@ describe("the games of a file in tabs", () => {
       "Gamma - Delta, not saved",
     );
     await expect(tab(2)).toHaveText("Gamma - Delta");
-    expect(await tool("Save").isEnabled()).toBe(true);
+    expect(await boardAction("Save").isEnabled()).toBe(true);
     expect(await dot(2).getSize()).toEqual({ width: 6, height: 6 });
     expect((await dot(2).getCSSProperty("background-color")).parsed.hex).toBe(
       "#79d7c1",
@@ -289,11 +275,11 @@ describe("the games of a file in tabs", () => {
       height: picture.readUInt32BE(20),
     }).toEqual({ width: 1280, height: 800 });
 
-    await tool("Save").click();
+    await boardAction("Save").click();
 
     await expect(dot(2)).not.toExist();
     expect(await tab(2).getAttribute("aria-label")).toBeNull();
-    expect(await tool("Save").isEnabled()).toBe(false);
+    expect(await boardAction("Save").isEnabled()).toBe(false);
     expect(fileText()).toBe(`${firstGame}\n${secondGame("Gamma")}`);
     expect(fileText().split("\n").slice(0, 9)).toEqual(
       readFileSync(fixture, "utf8").split("\n").slice(0, 9),
@@ -324,7 +310,7 @@ describe("the games of a file in tabs", () => {
     await tab(1).click();
     await expect(dot(1)).toExist();
 
-    await tool("Save").click();
+    await boardAction("Save").click();
     await confirmSave();
 
     await expect(dot(1)).not.toExist();
@@ -379,7 +365,7 @@ describe("the games of a file in tabs", () => {
     await playMove("d2", "d4");
     await expect(dot(3)).toExist();
 
-    await tool("Save").click();
+    await boardAction("Save").click();
 
     await expect(refusedSave()).toHaveText(
       "The file changed since this game was opened. Save it as a new game.",
@@ -387,7 +373,7 @@ describe("the games of a file in tabs", () => {
     await expect(dot(3)).toExist();
     expect(fileText()).toBe(changedOutside);
 
-    await tool("Save as new game").click();
+    await chooseBoardTool("Game", "Save as new game");
     await confirmSave();
 
     await expect(refusedSave()).not.toExist();
@@ -560,7 +546,7 @@ describe("the games of a file in tabs", () => {
     await pick("File", path);
     await expect(rows()).toBeElementsArrayOfSize(1);
     await openRow(1);
-    const saveAsNew = tool("Save as new game");
+    const saveAsNew = await boardMenuEntry("Game", "Save as new game");
     await expect(saveAsNew).toBeEnabled();
 
     // The window driver reports a click count of one even on the second click.
@@ -614,7 +600,7 @@ describe("the games of a file in tabs", () => {
     expect(await notation()).toBe("1. e4 [e5]");
     expect(readFileSync(path, "utf8")).toBe(changedOutside);
 
-    await tool("Save as new game").click();
+    await chooseBoardTool("Game", "Save as new game");
     await confirmSave();
     await expect(dot(edited)).not.toExist();
     await expect(tabs()).toBeElementsArrayOfSize(edited);

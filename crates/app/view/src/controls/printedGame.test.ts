@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { DatabaseGame } from "../../generated/DatabaseGame";
-import type { NotationMove } from "../../generated/NotationMove";
+import type { DatabaseGame } from "../generated/DatabaseGame";
+import type { NotationMove } from "../generated/NotationMove";
 import {
   type Block,
   defaultSettings,

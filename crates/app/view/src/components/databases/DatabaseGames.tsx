@@ -29,6 +29,7 @@ import {
   gamesFor,
 } from "../../controls/GameRows";
 import { Menu, type MenuGroup, type MenuPoint } from "../../controls/Menu";
+import { PrintGames } from "../../controls/PrintGames";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { DatabaseGameColumn } from "../../generated/DatabaseGameColumn";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
@@ -43,7 +44,6 @@ import {
 } from "./FilterGames";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
 import { isRepertoireFor } from "./Library";
-import { PrintGames } from "./PrintGames";
 import { useRepertoireColors } from "./repertoireColors";
 
 const { table: stylesTable, tableWidth } = styles;
