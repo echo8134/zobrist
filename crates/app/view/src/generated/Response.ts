@@ -40,7 +40,7 @@ import type { PgnExport } from "./PgnExport";
 import type { PgnFileAnswer } from "./PgnFileAnswer";
 import type { PositionChange } from "./PositionChange";
 import type { PositionDraft } from "./PositionDraft";
-import type { PreviewFrame } from "./PreviewFrame";
+import type { PreviewPosition } from "./PreviewPosition";
 import type { ReleaseCheck } from "./ReleaseCheck";
 import type { RepertoireHints } from "./RepertoireHints";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
@@ -117,13 +117,13 @@ tags: Array<CollectionTag>, } | { "type": "SaveCollectionCard",
  */
 cards: { [key in string]: CollectionCard }, } | { "type": "PreviewDatabaseGame", 
 /**
- * Start position followed by up to 1024 half-moves.
+ * The game with its comments, symbols and variations.
  */
-frames: Array<PreviewFrame>, 
+game: DatabaseGame, 
 /**
- * Open the full board to see further moves.
+ * The board after each move, in the order of the notation.
  */
-truncated: boolean, } | { "type": "ComposeDatabase", 
+positions: Array<PreviewPosition>, } | { "type": "ComposeDatabase", 
 /**
  * File created.
  */

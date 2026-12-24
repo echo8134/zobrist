@@ -66,7 +66,7 @@
   cursor: pointer;
 }
 
-.panel button:enabled:hover {
+.panel :is(.heading, .actions) button:enabled:hover {
   background-color: var(--current-entry-background-color);
 }
 
@@ -119,48 +119,18 @@
 
 .diagram {
   container-type: inline-size;
-  width: min(100%, calc(100cqh - 11rem));
+  /* The annotations need as much room as the board. */
+  width: min(100%, calc(100cqh - 11rem), 50cqh);
   aspect-ratio: 1;
   justify-self: center;
   align-self: center;
 }
 
 .moves {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  gap: var(--move-gap);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-color: var(--tile-scrollbar-color) transparent;
-}
-
-.moves button {
-  min-height: var(--move-line-height);
-  border: 0;
-  border-radius: var(--move-corner-radius);
-  padding: var(--field-padding);
-  background: none;
-  color: var(--text-color);
-  font: inherit;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.moves button:first-child {
-  grid-column: 1 / -1;
-  color: var(--analysis-muted);
-}
-
-.moves button[data-second="true"] {
-  grid-column: 2;
-}
-
-.moves button[aria-current="step"],
-.moves button[aria-current="step"]:enabled:hover {
-  background-color: var(--current-move-background-color);
-  color: var(--current-move-color);
-  font-weight: var(--analysis-heading-weight);
+  scrollbar-width: thin;
 }
 
 .actions {
@@ -174,26 +144,18 @@
   font-weight: var(--analysis-main-weight);
 }
 
-.open {
-  composes: actionButton from global;
-  margin-left: auto;
-  border-color: var(--analysis-accent);
-  background: var(--analysis-accent);
-  color: var(--current-move-color);
-  font-weight: var(--analysis-heading-weight);
-}
-
-.panel .open:enabled:hover {
-  background: color-mix(in srgb, var(--analysis-accent) 80%, var(--text-color));
-}
-
 .insert {
   composes: actionButton from global;
+  margin-left: auto;
 }
 
 .insert:disabled {
   color: var(--dim-icon-button-color);
   cursor: default;
+}
+
+.actions:not(:has(.insert)) {
+  justify-content: center;
 }
 
 /* The breakpoints below fit the row without Insert, so a narrow row wraps before it overflows. */
@@ -232,7 +194,6 @@
     --icon-button-height: 24px;
     gap: var(--move-gap);
   }
-  .panel .open,
   .panel .insert {
     height: var(--icon-button-height);
     padding: 0 var(--tab-strip-gap);
@@ -247,25 +208,9 @@
     width: min(100%, calc(100cqh - 54px));
   }
 }
-@container preview (width < 375px) and (height < 340px) {
-  .moves {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .moves button {
-    padding: 0;
-    min-width: 0;
-    font-size: var(--game-data-name-size);
-  }
-  .moves button[data-second="true"] {
-    grid-column: auto;
-  }
-}
 @container preview (width < 187px) or (height < 130px) {
   .actions > button:first-child,
   .actions > button:nth-child(5) {
-    display: none;
-  }
-  .open svg {
     display: none;
   }
 }
@@ -287,12 +232,6 @@
   .actions {
     bottom: 0;
     flex-wrap: wrap;
-  }
-  .panel .open {
-    margin-left: 0;
-    padding: 0;
-    width: 100%;
-    justify-content: center;
   }
   .content {
     margin: 0 64px 0 0;

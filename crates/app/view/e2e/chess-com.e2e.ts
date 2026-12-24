@@ -177,7 +177,8 @@ describe("public Chess.com games", () => {
         await main(app).$(`aria/Preview game ${number}`).click();
         const preview = main(app).$('aside[aria-label="Game preview"]');
         await expect(preview.$("h2")).toHaveText(title);
-        await preview.$("button=Open here").click();
+        await main(app).$(`aria/Preview game ${number}`).click();
+        await app.keys("Enter");
         await expectText(
           () => app.$('header [data-board-tab][aria-selected="true"]'),
           title.replace("–", "-"),

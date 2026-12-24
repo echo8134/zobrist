@@ -34,7 +34,7 @@ pub use broadcasts::{
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
-    PreviewFrame,
+    PreviewPosition,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -725,12 +725,12 @@ pub enum Response {
         /// Personal collection settings after the edit.
         cards: BTreeMap<PathBuf, CollectionCard>,
     },
-    /// A read-only main-line preview.
+    /// A stored game to look through beside its list.
     PreviewDatabaseGame {
-        /// Start position followed by up to 1024 half-moves.
-        frames: Vec<PreviewFrame>,
-        /// Open the full board to see further moves.
-        truncated: bool,
+        /// The game with its comments, symbols and variations.
+        game: DatabaseGame,
+        /// The board after each move, in the order of the notation.
+        positions: Vec<PreviewPosition>,
     },
     /// A new collection or independent backup.
     ComposeDatabase {

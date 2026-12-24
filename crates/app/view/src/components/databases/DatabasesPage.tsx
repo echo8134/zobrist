@@ -831,14 +831,7 @@ export function DatabaseDocument({
           saveCard={(card) => saveCard(entry.path, card)}
           created={() => databaseCreated(app)}
           busy={busy}
-          open={async (
-            number,
-            query,
-            position,
-            total,
-            match,
-            background = false,
-          ) => {
+          open={async (number, query, position, total, background = false) => {
             if (opening) return;
             setOpening(true);
             setFailure("");
@@ -849,7 +842,6 @@ export function DatabaseDocument({
                 query,
                 position,
                 total,
-                match,
               );
               app.openOnBoard({ ...opened, background });
             } catch (cause) {

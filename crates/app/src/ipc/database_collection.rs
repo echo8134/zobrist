@@ -9,7 +9,7 @@ mod upgrades;
 pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
-pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
+pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use selection::SelectionAction;
 
 use std::collections::BTreeSet;

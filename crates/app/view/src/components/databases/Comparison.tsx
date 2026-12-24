@@ -344,7 +344,6 @@ export function Comparison({
     order = firstPage,
     position = number,
     total?: number,
-    expectedFen = game.picture.fen,
     inBackground = false,
   ) {
     if (opening.current) return;
@@ -358,7 +357,7 @@ export function Comparison({
               path,
               number,
               ply,
-              expectedFen,
+              expectedFen: game.picture.fen,
             })
           : await openDatabaseGame(
               path,
@@ -366,7 +365,9 @@ export function Comparison({
               order,
               position,
               total,
-              ply === undefined ? undefined : { ply, expectedFen },
+              ply === undefined
+                ? undefined
+                : { ply, expectedFen: game.picture.fen },
             );
       const background =
         document.activeElement?.matches(
@@ -750,15 +751,14 @@ export function Comparison({
                 saveCard={(card) => saveCard(collection, card)}
                 created={() => databaseCreated(app)}
                 busy={busy || activity !== "Ready"}
-                open={(number, order, position, total, match, background) =>
+                open={(number, order, position, total, background) =>
                   void open(
                     collection,
                     number,
-                    match?.ply,
+                    undefined,
                     order,
                     position,
                     total,
-                    match?.expectedFen,
                     background,
                   )
                 }
@@ -777,7 +777,7 @@ export function Comparison({
                 names={names}
                 drill={choose}
                 busy={busy}
-                open={(path, number, ply, background, expectedFen) =>
+                open={(path, number, ply, background) =>
                   void open(
                     path,
                     number,
@@ -785,7 +785,6 @@ export function Comparison({
                     firstPage,
                     number,
                     undefined,
-                    expectedFen,
                     background,
                   )
                 }
@@ -841,7 +840,6 @@ export function MatchingGames({
     number: number,
     ply: number,
     background: boolean,
-    expectedFen?: string,
   ) => void;
   insert?:
     | ((
@@ -889,10 +887,6 @@ export function MatchingGames({
           : undefined
       }
       onClose={() => hide(true)}
-      onOpen={(ply, expectedFen) => {
-        if (origin && !busy)
-          open(origin.path, origin.number, ply, false, expectedFen);
-      }}
       onInsert={
         insert && selected && origin
           ? (moves) => insert(origin.path, origin.number, selected.ply, moves)
