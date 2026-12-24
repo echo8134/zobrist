@@ -24,14 +24,19 @@ import type { GameOrigin } from "../../generated/GameOrigin";
 import type { TagEdit } from "../../generated/TagEdit";
 import { ask, errorText } from "../../ipc";
 import { ChessBaseImport, type Choice } from "./ChessBaseImport";
-import { DatabaseGames, firstPage, pageSize } from "./DatabaseGames";
+import {
+  DatabaseBar,
+  DatabaseGames,
+  firstPage,
+  pageSize,
+} from "./DatabaseGames";
 import page from "./DatabasesPage.module.css";
 import { blankCard, type Cards, groupCollections, Library } from "./Library";
 import { useLichessStudies } from "./LichessStudies";
 import { PgnProgress } from "./PgnProgress";
 
 const { refresh: pageRefresh, document: documentPage } = page;
-const { button, line, details, titleRow, title, count, refusal } = styles;
+const { button, line, refusal } = styles;
 
 const {
   archive: archiveForm,
@@ -39,6 +44,7 @@ const {
   actions,
   primary,
   progress,
+  title,
   total,
   report,
 } = page;
@@ -777,34 +783,35 @@ export function DatabaseDocument({
       : selection;
   if (!entry)
     return (
-      <p role="status" className={refusal}>
-        This collection is no longer in Files.
-      </p>
-    );
-  return (
-    <section
-      className={`${details} ${documentPage}`}
-      aria-label="Selected collection"
-    >
-      <div className={titleRow}>
-        <h2 className={title}>
-          <button
-            type="button"
-            className={pageRefresh}
-            title={entry.path}
-            disabled={busy}
-            onClick={() => checkAgain((value) => value + 1)}
-          >
-            {cards[entry.path]?.title || entry.name}
-          </button>
-        </h2>
-        {"games" in selected && (
-          <span className={`${count} ${total}`}>
-            {selected.games.toLocaleString("en")}{" "}
-            {selected.games === 1 ? "game" : "games"}
-          </span>
-        )}
+      <div className={documentPage}>
+        <p role="status" className={refusal}>
+          This collection is no longer in Files.
+        </p>
       </div>
+    );
+  const heading = (
+    <>
+      <h2 className={title}>
+        <button
+          type="button"
+          className={pageRefresh}
+          title={entry.path}
+          disabled={busy}
+          onClick={() => checkAgain((value) => value + 1)}
+        >
+          {cards[entry.path]?.title || entry.name}
+        </button>
+      </h2>
+      {"games" in selected && (
+        <span className={total}>
+          {selected.games.toLocaleString("en")}{" "}
+          {selected.games === 1 ? "game" : "games"}
+        </span>
+      )}
+    </>
+  );
+  const notices = (
+    <>
       {failure && (
         <p role="alert" className={refusal}>
           {failure}
@@ -836,8 +843,13 @@ export function DatabaseDocument({
           {selected.message}
         </p>
       )}
-      {"games" in selected && (
+    </>
+  );
+  return (
+    <section className={documentPage} aria-label="Selected collection">
+      {"games" in selected ? (
         <DatabaseGames
+          heading={heading}
           selectBeforeOpen={selectBeforeOpen}
           key={entry.path}
           path={entry.path}
@@ -868,7 +880,14 @@ export function DatabaseDocument({
               setOpening(false);
             }
           }}
-        />
+        >
+          {notices}
+        </DatabaseGames>
+      ) : (
+        <>
+          <DatabaseBar>{heading}</DatabaseBar>
+          {notices}
+        </>
       )}
     </section>
   );

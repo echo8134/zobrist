@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { basicColumns, GameRows, selectGames } from "../../controls/GameRows";
 import type { GameRow } from "../../generated/GameRow";
 import { ask } from "../../ipc";
-import { DatabaseGames, firstPage } from "./DatabaseGames";
+import { activeFilters, DatabaseGames, firstPage } from "./DatabaseGames";
 
 const path = "Club.zobrist";
 
@@ -101,6 +101,15 @@ test("the sort marker stays with the visible rows while another order loads", ()
     /aria-sort="descending"><button[^>]*aria-label="White">White<span aria-hidden="true">▾<\/span>/,
   );
   expect(table).toContain('aria-label="Black">Black</button>');
+});
+
+test.each([
+  [0, {}],
+  [2, { player: "Ada", result: "1-0" }],
+  [1, { extra: { white: "", black: "", since: 1990, until: 2000 } }],
+  [2, { extra: { white: "Ada", black: "", since: null, until: 0 } }],
+])("counts %i active filters in %j", (expected, filters) => {
+  expect(activeFilters({ ...firstPage, ...filters })).toBe(expected);
 });
 
 const five = [5, 4, 3, 2, 1].map((number) => row(number, `W${number}`, "B"));

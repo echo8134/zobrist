@@ -41,6 +41,15 @@ function field(app: WebdriverIO.Browser, label: string) {
   );
 }
 
+const filterButton = (app: WebdriverIO.Browser) =>
+  app.$("main:not([hidden])").$("button*=Filter");
+
+async function showFilters(app: WebdriverIO.Browser) {
+  if ((await filterButton(app).getAttribute("aria-expanded")) === "false")
+    await filterButton(app).click();
+  await expect(field(app, "Player")).toBeDisplayed();
+}
+
 async function chooseResult(app: WebdriverIO.Browser, result: string) {
   // The native select menu is outside the web view.
   await app.execute(
@@ -254,6 +263,7 @@ describe("games in a collection", () => {
       await expect(group.$("aria/Browse.zobrist")).toBeEnabled();
       await group.$("aria/Browse.zobrist").click();
       await expectSelectedCollection(app, browse);
+      await showFilters(app);
       await app.$("main:not([hidden])").$("button=More filters").click();
       await field(app, "White player").setValue("Ada");
       await expectNumbers(app, [1, 4]);
@@ -274,7 +284,7 @@ describe("games in a collection", () => {
       await expect(
         app.$("main:not([hidden])").$("button=Ada as White"),
       ).toBeDisplayed();
-      await app.$("main:not([hidden])").$("button=Clear filters").click();
+      await app.$("main:not([hidden])").$("aria/Clear filters").click();
       await expect(field(app, "White player")).toHaveValue("");
     });
     await visitPage(directory, "Files", async (app) => {
@@ -282,6 +292,7 @@ describe("games in a collection", () => {
       await expect(group.$("aria/Browse.zobrist")).toBeEnabled();
       await group.$("aria/Browse.zobrist").click();
       await expectNumbers(app, [1, 2, 3, 4]);
+      await showFilters(app);
       await app.$("main:not([hidden])").$("button=Ada as White").click();
       await expect(field(app, "White player")).toHaveValue("Ada");
       await expect(field(app, "Black player")).toHaveValue("");
@@ -305,6 +316,7 @@ describe("games in a collection", () => {
       await play(app, "e2", "e4", "e4");
       await documentTab(app, browse).click();
       await expectSelectedCollection(app, browse);
+      await showFilters(app);
       await field(app, "Event").setValue("Harbor");
       await expectNumbers(app, [1, 2]);
       await app.$(table).$("aria/Preview game 2").click();
@@ -411,13 +423,21 @@ describe("games in a collection", () => {
         `${table} tbody tr:nth-child(3)`,
       );
       await expect(rows()).toBeElementsArrayOfSize(2);
-      await expect(app.$("button=Copy rows")).toBeEnabled();
+      const actions = app.$("main:not([hidden])").$("button=Actions");
+      await actions.click();
+      const actionMenu = app.$('[role="menu"][aria-label="Actions"]');
+      await expect(actionMenu.$("aria/Copy selected rows")).toBeEnabled();
+      await app.keys("Escape");
+      await expect(actionMenu).not.toExist();
+      await expect(actions).toBeFocused();
       await expect(app.$("dialog[open]")).not.toExist();
       await expect(app.$("header [data-board-tab]")).not.toExist();
       await app.$("aria/Close preview").click();
       await expect(title).not.toExist();
       await expect(rows()).toBeElementsArrayOfSize(2);
-      await app.$("button=Show preview").click();
+      const toggle = app.$("aria/Show preview");
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await toggle.click();
       await expect(title).toExist();
       const end = () => app.$("aria/End of line (End)");
       await expect(end()).toBeEnabled();
@@ -496,7 +516,7 @@ describe("games in a collection", () => {
       await expect(menu()).not.toExist();
       await expect(app.$("aria/Choose game columns")).toBeFocused();
 
-      await app.setWindowSize(1280, 400);
+      await app.setWindowSize(1280, 300);
       await rightClick("Date");
       const [, cursor = 0, ...edges] = await corners();
       expect(Math.min(...edges)).toBeGreaterThanOrEqual(0);
@@ -592,7 +612,7 @@ describe("games in a collection", () => {
       async function openMenu(number: number, action: string) {
         await nativeClick(app, game(number), "right");
         await expect(menu()).toBeFocused();
-        const entry = menu().$(`button=${action}`);
+        const entry = menu().$(`[role="menuitem"][aria-label="${action}"]`);
         await expect(entry).toBeEnabled();
         return entry;
       }
@@ -740,6 +760,7 @@ describe("games in a collection", () => {
 
   it("opens separate games in the background without losing the filtered list", async () => {
     await onSharedCollection(async (app, browse) => {
+      await showFilters(app);
       await field(app, "Event").setValue("Harbor");
       await expectNumbers(app, [1, 2]);
       const boards = () => app.$$("header [data-board-tab]");
@@ -765,6 +786,69 @@ describe("games in a collection", () => {
     });
   });
 
+  it("keeps the bar in one row, counts the active filters behind it and acts on the selected games", async () => {
+    await onSharedCollection(async (app, _browse) => {
+      const bar = app.$('main:not([hidden]) [role="toolbar"]');
+      const actions = bar.$("button=Actions");
+      await showFilters(app);
+      await filterButton(app).click();
+      await expect(field(app, "Player")).not.toExist();
+      await expect(actions).toBeDisabled();
+      expect(await bar.getSize("height")).toBe(34);
+
+      await filterButton(app).click();
+      await expect(field(app, "Player")).toBeFocused();
+      await app.keys("Ada");
+      await chooseResult(app, "0-1");
+      await expectNumbers(app, [2]);
+      await filterButton(app).click();
+      await expect(field(app, "Player")).not.toExist();
+      await expect(filterButton(app).$("span")).toHaveText("2");
+      // Only real input leaves the focus where the click handler put it.
+      await nativeClick(app, bar.$("aria/Clear filters"));
+      await expectNumbers(app, [1, 2, 3, 4]);
+      await expect(filterButton(app).$("span")).not.toExist();
+      await expect(filterButton(app)).toBeFocused();
+      await expect(bar.$("aria/Clear filters")).not.toExist();
+
+      await nativeClick(app, app.$(table).$("aria/Preview game 1"));
+      await app.keys(["Shift", "ArrowDown"]);
+      await expect(bar.$('span[role="status"]')).toHaveText("2 selected");
+      await nativeClick(app, actions);
+      const menu = app.$('[role="menu"][aria-label="Actions"]');
+      await expect(menu).toBeFocused();
+      expect(
+        await menu
+          .$$("button")
+          .map((entry) => entry.getAttribute("aria-label")),
+      ).toEqual([
+        "Copy selected games",
+        "Export selected games…",
+        "Print selected games…",
+        "Train with selected games…",
+        "Analyse selected games…",
+        "Copy selected rows",
+      ]);
+      await menu.$("aria/Print selected games…").click();
+      const print = app.$("dialog:modal");
+      await expect(print.$("h2")).toHaveText("Print 2 games");
+      await app.keys("Escape");
+      await expect(print).not.toExist();
+
+      await app.setWindowSize(420, 720);
+      for (const control of await bar.$$("button")) {
+        const inside = await app.execute<boolean, [WebdriverIO.Element]>(
+          `const { left, right } = arguments[0].getBoundingClientRect();
+           const page = arguments[0].closest("main").getBoundingClientRect();
+           return left >= page.left && right <= page.right;`,
+          control,
+        );
+        expect(inside).toBe(true);
+      }
+      await app.setWindowSize(1280, 800);
+    });
+  });
+
   it("sorts by White in both directions, keeping equal names in game order", async () => {
     await onSharedCollection(async (app, _browse) => {
       const white = app.$(table).$("button=White");
@@ -777,6 +861,7 @@ describe("games in a collection", () => {
 
   it("combines filters, clears an empty result and finds an unfinished game", async () => {
     await onSharedCollection(async (app, _browse) => {
+      await showFilters(app);
       await field(app, "Player").setValue("ADa");
       await expectNumbers(app, [1, 2, 4]);
       await field(app, "Event").setValue("arbor");
@@ -804,7 +889,7 @@ describe("games in a collection", () => {
       await expect(
         app.$('//main[not(@hidden)]//*[text()="No matching games"]'),
       ).toBeDisplayed();
-      await app.$("main:not([hidden])").$("button=Clear filters").click();
+      await app.$("main:not([hidden])").$("aria/Clear filters").click();
       await expectNumbers(app, [1, 2, 3, 4]);
       await chooseResult(app, "*");
       await expectNumbers(app, [4]);
@@ -815,6 +900,7 @@ describe("games in a collection", () => {
   it("opens the filtered game's main line, comment and variation and preserves its collection", async () => {
     await onSharedCollection(async (app, browse) => {
       const original = readFileSync(browse);
+      await showFilters(app);
       await chooseResult(app, "0-1");
       await expectNumbers(app, [2]);
       await nativeClick(app, app.$(`${table} tbody td:nth-child(2)`), "double");
@@ -906,7 +992,7 @@ describe("games in a collection", () => {
       await documentTab(app, league).click();
       await expectNumbers(app, firstPage);
       expect(await scroll()).toBe(offset);
-      await app.$("main:not([hidden])").$("button=Next").click();
+      await app.$("main:not([hidden])").$("aria/Next page").click();
       await expectNumbers(app, [101]);
       await documentTab(app, browse).click();
       await expectNumbers(app, [1, 2, 3, 4]);
@@ -914,8 +1000,9 @@ describe("games in a collection", () => {
       await expectNumbers(app, [1, 4, 3, 2]);
       await documentTab(app, league).click();
       await expectNumbers(app, [101]);
-      await app.$("main:not([hidden])").$("button=Previous").click();
+      await app.$("main:not([hidden])").$("aria/Previous page").click();
       await expectNumbers(app, firstPage);
+      await showFilters(app);
       await field(app, "Player").setValue("Vega");
       await expectNumbers(app, [101]);
       await allCollections(app);

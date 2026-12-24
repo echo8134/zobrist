@@ -26,6 +26,7 @@
 
 .area:is(
   [data-files],
+  [data-database],
   [data-section="My games"],
   [data-section="Opening repertoire"],
   [data-section="Tactics"],
