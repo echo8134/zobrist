@@ -370,9 +370,6 @@ export function MyGamesPage({
     };
   }, [active, importing, accounts]);
 
-  // User ignores the service of this notice and shows every source.
-  const openUser = () => app.tell("connectAccount", { service: "Lichess" });
-
   return (
     <>
       <div role="toolbar" aria-label="My games" className={bar}>
@@ -425,7 +422,7 @@ export function MyGamesPage({
             startDownload={(name, from, to) =>
               void downloadLichessGames(name, from, to, app)
             }
-            connect={openUser}
+            connect={() => app.tell("connectAccount", { service: "Lichess" })}
             close={() => setImporting(null)}
           />
         )}
@@ -435,7 +432,7 @@ export function MyGamesPage({
             job={chessCom}
             start={(name, month) => void importChessComGames(name, month, app)}
             cancel={() => void cancelChessComImport()}
-            connect={openUser}
+            onAccountChange={() => app.tell("accountsChanged", undefined)}
             close={() => setImporting(null)}
           />
         )}

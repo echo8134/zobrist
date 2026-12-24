@@ -4,7 +4,7 @@ import type { LichessRow } from "../../generated/LichessRow";
 import type { ZobristRow } from "../../generated/ZobristRow";
 import { UserPage } from "./UserPage";
 
-// Static rendering runs no effects, so the three accounts arrive as initial state,
+// Static rendering runs no effects, so the two accounts arrive as initial state,
 // in the order in which the page reads them.
 const shown = vi.hoisted(() => ({ rows: [] as unknown[] }));
 vi.mock("react", async (original) => {
@@ -26,27 +26,26 @@ beforeEach(() => {
   transfer.pending = false;
 });
 
-type ChessComRow = { state: "Empty" } | { state: "Saved"; name: string };
-
 function page({
   lichess = { state: "NotConnected" },
   zobrist = { state: "Disabled" },
-  chessCom = { state: "Empty" },
 }: {
   lichess?: LichessRow;
   zobrist?: ZobristRow;
-  chessCom?: ChessComRow;
 }) {
-  shown.rows = [lichess, zobrist, chessCom];
+  shown.rows = [lichess, zobrist];
   return renderToStaticMarkup(<UserPage active onAccountChange={vi.fn()} />);
 }
+/** The button with this label, which can follow an icon. */
 const button = (markup: string, label: string) =>
-  markup.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0];
+  markup.match(
+    new RegExp(`<button[^>]*>(<svg((?!</svg>).)*</svg>)?${label}</button>`),
+  )?.[0];
 
 test("without a Google client every sign-in method is visible and disabled", () => {
   const markup = page({});
   for (const method of ["Google", "Apple", "email"])
-    expect(button(markup, `Continue with ${method}`)).toContain('disabled=""');
+    expect(button(markup, `Sign in with ${method}`)).toContain('disabled=""');
   expect(markup).toContain(
     "Google is unavailable because sign-in is not set up in this copy of Zobrist.",
   );
@@ -55,13 +54,24 @@ test("without a Google client every sign-in method is visible and disabled", () 
 
 test("a configured Google client offers one way to sign in or register, without promising access", () => {
   const markup = page({ zobrist: { state: "SignedOut", message: null } });
-  expect(button(markup, "Continue with Google")).not.toContain("disabled");
-  expect(button(markup, "Continue with Apple")).toContain('disabled=""');
-  expect(button(markup, "Continue with email")).toContain('disabled=""');
-  expect(markup).toContain(
-    "Continue with Google to sign in or create an account.",
-  );
+  expect(button(markup, "Sign in with Google")).not.toContain("disabled");
+  expect(button(markup, "Sign in with Apple")).toContain('disabled=""');
+  expect(button(markup, "Sign in with email")).toContain('disabled=""');
+  expect(markup).toContain("Use Google to sign in or create an account.");
   expect(markup).toContain("Closed beta access is granted separately.");
+});
+
+test("Google, Apple and email stand in that order, each with its own mark", () => {
+  const markup = page({ zobrist: { state: "SignedOut", message: null } });
+  const labels = markup.matchAll(/Sign in with (\w+)<\/button>/g);
+  expect([...labels].map(([, method]) => method)).toEqual([
+    "Google",
+    "Apple",
+    "email",
+  ]);
+  expect(button(markup, "Sign in with Google")).toMatch(/class="[^"]*google/);
+  expect(button(markup, "Sign in with Apple")).toContain("<svg");
+  expect(button(markup, "Sign in with email")).toContain("lucide-mail");
 });
 
 test("a failed sign-in shows its reason and can be started again", () => {
@@ -71,20 +81,20 @@ test("a failed sign-in shows its reason and can be started again", () => {
   expect(markup).toMatch(
     /<p role="alert"[^>]*>Sign-in timed out\. Try again\.<\/p>/,
   );
-  expect(button(markup, "Continue with Google")).not.toContain("disabled");
+  expect(button(markup, "Sign in with Google")).not.toContain("disabled");
 });
 
 test("a waiting sign-in can be cancelled and a session can be ended", () => {
   const waiting = page({ zobrist: { state: "Waiting" } });
   expect(waiting).toContain("Waiting for Google in your browser");
   expect(button(waiting, "Cancel")).toBeDefined();
-  expect(waiting).not.toContain("Continue with");
+  expect(waiting).not.toContain("Sign in with");
   const signedIn = page({
     zobrist: { state: "SignedIn", name: "Alice", checkAfter: 60 },
   });
   expect(signedIn).toContain("Signed in as <bdi>Alice</bdi>");
   expect(button(signedIn, "Sign out")).toBeDefined();
-  expect(signedIn).not.toContain("Continue with");
+  expect(signedIn).not.toContain("Sign in with");
 });
 
 test("a connected Lichess account can be disconnected and leaves its games to My games", () => {
@@ -105,23 +115,14 @@ test("Lichess cannot be disconnected while a download or import is running", () 
   expect(button(page({ lichess }), "Disconnect")).not.toContain("disabled");
 });
 
-test("a Chess.com username is a public source that verifies nobody", () => {
-  const empty = page({});
-  expect(empty).toContain(
-    "Saving does not verify the username or fetch games.",
-  );
-  expect(empty).toContain("<form class=");
-  expect(empty).toContain("No username saved");
-  expect(button(empty, "Save username")).toContain('disabled=""');
-  expect(empty).toContain("Zobrist is not affiliated with Chess.com.");
-  const saved = page({ chessCom: { state: "Saved", name: "rookexample" } });
-  expect(saved).toContain(
-    "Public username <bdi>rookexample</bdi>, not verified",
-  );
-  expect(button(saved, "Remove")).toContain(
-    'aria-label="Remove Chess.com username"',
-  );
-  expect(saved).toContain("keeps the games you already imported");
-  expect(saved).not.toContain("<form");
-  expect(saved).toContain("Zobrist is not affiliated with Chess.com.");
+test("Chess.com account linking is under construction and takes no username", () => {
+  const markup = page({});
+  const chessCom = markup.slice(markup.indexOf("Chess.com"));
+  expect(chessCom).toContain("Under construction");
+  expect(chessCom).toContain("Import public games in My games.");
+  expect(chessCom).toContain("Zobrist is not affiliated with Chess.com.");
+  expect(chessCom).not.toContain("<button");
+  expect(markup).not.toContain("<form");
+  expect(markup).not.toContain("<input");
+  expect(markup).not.toContain("username");
 });

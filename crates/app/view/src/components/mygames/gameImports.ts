@@ -84,6 +84,25 @@ export async function downloadLichessGames(
   }
 }
 
+export type ChessComChange =
+  | { type: "SaveChessComSource"; name: string }
+  | { type: "RemoveChessComSource"; name: string };
+// On returning to the import, the first read must follow the player's last change.
+let lastChange = Promise.resolve<unknown>(undefined);
+
+/** The one public Chess.com name on this device. It proves no identity. */
+export const chessComSource = {
+  async read() {
+    await lastChange.catch(() => {});
+    return (await ask({ type: "ChessComSource" })).name;
+  },
+  change(change: ChessComChange) {
+    const saved = ask(change).then(({ name }) => name);
+    lastChange = saved;
+    return saved;
+  },
+};
+
 export type ChessComJob = ImportJob & {
   name: string;
   /** YYYY-MM */

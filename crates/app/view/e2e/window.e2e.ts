@@ -523,7 +523,7 @@ describe("the window", () => {
     await expect(copyFeedback()).toBeDisabled();
   });
 
-  it("offers a Lichess connection and a Chess.com username while Zobrist sign-in is unavailable", async () => {
+  it("offers a Lichess connection while Chess.com is under construction and Zobrist sign-in is unavailable", async () => {
     await entry("User").click();
     await expectSoon(
       () => browser.$$("main:not([hidden]) h2").map((title) => title.getText()),
@@ -542,9 +542,9 @@ describe("the window", () => {
           enabled: await button.isEnabled(),
         })),
       [
-        { name: "Continue with Google", enabled: false },
-        { name: "Continue with Apple", enabled: false },
-        { name: "Continue with email", enabled: false },
+        { name: "Sign in with Google", enabled: false },
+        { name: "Sign in with Apple", enabled: false },
+        { name: "Sign in with email", enabled: false },
       ],
     );
     const accounts = browser.$('section[aria-labelledby="chess-accounts"]');
@@ -553,20 +553,11 @@ describe("the window", () => {
     await expect(accounts.$("button=Connect")).toBeEnabled();
     await expect(accounts.$("span=Chess.com")).toBeDisplayed();
     await expect(accounts.$("svg.lucide-globe")).toBeDisplayed();
-    const username = accounts.$('form[aria-label="Chess.com username"]');
-    const save = username.$("button=Save username");
-    const saved = accounts.$('[role="status"]');
-    await expect(saved).toHaveText("No username saved");
-    await expect(username.$("input")).toHaveValue("");
-    await expect(save).toBeDisabled();
-    await username.$("input").setValue("RookExample");
-    await expect(save).toBeEnabled();
-    await expect(saved).toHaveText("No username saved");
-    await username.$("input").clearValue();
-    await expect(save).toBeDisabled();
+    await expect(accounts.$("span=Under construction")).toBeDisplayed();
+    await expect(accounts.$$("form, input")).toBeElementsArrayOfSize(0);
     expect(
       await accounts.$$("button").map((button) => button.getText()),
-    ).toEqual(["Connect", "Save username"]);
+    ).toEqual(["Connect"]);
     await expect(accounts.$$("details")).toBeElementsArrayOfSize(0);
     expect(await screenshot("user")).toEqual({ width: 1280, height: 800 });
     await expect(heading()).toHaveText("User");

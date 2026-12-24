@@ -39,20 +39,18 @@ const collections = (app: WebdriverIO.Browser) =>
 const panel = (app: WebdriverIO.Browser) =>
   main(app).$('section[aria-label="Import from Chess.com"]');
 
-const accounts = (app: WebdriverIO.Browser) =>
-  main(app).$('section[aria-labelledby="chess-accounts"]');
-const nameField = (app: WebdriverIO.Browser) => accounts(app).$("input");
+const nameField = (app: WebdriverIO.Browser) => panel(app).$("input");
 const saveButton = (app: WebdriverIO.Browser) =>
-  accounts(app).$("button=Save username");
+  panel(app).$("button=Save username");
 const removeButton = (app: WebdriverIO.Browser) =>
-  accounts(app).$("button=Remove");
+  panel(app).$("button=Remove");
 
 async function saveName(app: WebdriverIO.Browser) {
   await nameField(app).setValue("RookExample");
   await saveButton(app).click();
   await expect(removeButton(app)).toBeEnabled();
-  await expect(accounts(app)).toHaveText(
-    expect.stringContaining("rookexample"),
+  await expect(panel(app)).toHaveText(
+    expect.stringContaining("Public username rookexample, not verified"),
   );
 }
 
@@ -139,14 +137,15 @@ describe("public Chess.com games", () => {
   ) => visitPage(work, page, check, { ZOBRIST_TEST_EXPORT_PORT: port });
 
   it("imports a chosen month once and keeps the games after a restart and after the name is removed", async () => {
-    await visit("User", async (app) => {
+    await visit("My games", async (app) => {
+      await openImport(app);
       await nameField(app).setValue("rook/example");
       await saveButton(app).click();
-      await expect(accounts(app).$('[role="alert"]')).toBeDisplayed();
+      await expect(panel(app).$('[role="alert"]')).toBeDisplayed();
       await expect(removeButton(app)).not.toExist();
 
       await saveName(app);
-      await openImport(app);
+      await expect(panel(app).$("select")).toBeFocused();
       await chooseFebruary(app);
       expect(requests).toEqual([]);
 
@@ -195,11 +194,10 @@ describe("public Chess.com games", () => {
       expect(requests).toEqual([archive, archive]);
       expect(readFileSync(collection)).toEqual(imported);
 
-      await app.$("nav").$("aria/User").click();
       await removeButton(app).click();
       await expect(removeButton(app)).not.toExist();
-      await openImport(app);
-      await expect(panel(app).$("button=Open User")).toBeDisplayed();
+      await expect(nameField(app)).toHaveValue("");
+      await expect(nameField(app)).toBeFocused();
       await expect(panel(app).$("button=Import games")).not.toExist();
       await expect(collections(app)).toBeElementsArrayOfSize(1);
       expect(readFileSync(collection)).toEqual(imported);
@@ -208,9 +206,9 @@ describe("public Chess.com games", () => {
   }).timeout(180_000);
 
   it("adds nothing when the import is cancelled or refused, then allows a retry", async () => {
-    await visit("User", async (app) => {
-      await saveName(app);
+    await visit("My games", async (app) => {
       await openImport(app);
+      await saveName(app);
       await chooseFebruary(app);
       const output = () => panel(app).$("output");
 

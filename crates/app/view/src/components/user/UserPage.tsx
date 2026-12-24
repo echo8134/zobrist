@@ -1,4 +1,11 @@
-import { ChessKnight, ChevronDown, Globe, Monitor, User } from "lucide-react";
+import {
+  ChessKnight,
+  ChevronDown,
+  Globe,
+  Mail,
+  Monitor,
+  User,
+} from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -38,7 +45,7 @@ const {
   description,
   connection,
   methods,
-  nameForm,
+  google: googleArtwork,
   actions,
   refusal,
 } = styles;
@@ -54,22 +61,8 @@ const zobristAccount = {
   change: (action: ZobristAction) => ask({ type: "ZobristAccount", action }),
   lastAction: Promise.resolve<unknown>(undefined),
 };
-type ChessComRow = { state: "Empty" } | { state: "Saved"; name: string };
-type ChessComAction =
-  | { type: "SaveChessComSource"; name: string }
-  | { type: "RemoveChessComSource"; name: string };
-const chessComRow = ({ name }: { name: string | null }) => {
-  const row: ChessComRow =
-    name === null ? { state: "Empty" } : { state: "Saved", name };
-  return { row };
-};
-const chessComSource = {
-  read: () => ask({ type: "ChessComSource" }).then(chessComRow),
-  change: (action: ChessComAction) => ask(action).then(chessComRow),
-  lastAction: Promise.resolve<unknown>(undefined),
-};
 
-function useAccount<Action, Row extends LichessRow | ZobristRow | ChessComRow>(
+function useAccount<Action, Row extends LichessRow | ZobristRow>(
   source: {
     read: () => Promise<{ row: Row }>;
     change: (action: Action) => Promise<{ row: Row }>;
@@ -143,6 +136,15 @@ function useAccount<Action, Row extends LichessRow | ZobristRow | ChessComRow>(
   return { account, busy, error, change };
 }
 
+/** The Apple logo, which lucide does not have. */
+function AppleLogo() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" />
+    </svg>
+  );
+}
+
 function ZobristProfile({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
     zobristAccount,
@@ -207,19 +209,23 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
               className={methods}
               aria-label="Sign in or create an account"
             >
+              {/* The artwork in the stylesheet shows these same words. */}
               <button
                 type="button"
+                className={googleArtwork}
                 disabled={busy || account?.state !== "SignedOut"}
                 aria-describedby={google}
                 onClick={() => void change("SignIn")}
               >
-                Continue with Google
+                Sign in with Google
               </button>
               <button type="button" disabled aria-describedby={others}>
-                Continue with Apple
+                <AppleLogo />
+                Sign in with Apple
               </button>
               <button type="button" disabled aria-describedby={others}>
-                Continue with email
+                <Mail aria-hidden="true" />
+                Sign in with email
               </button>
             </fieldset>
           )}
@@ -229,7 +235,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                 <span id={google}>
                   {account?.state === "Disabled"
                     ? "Google is unavailable because sign-in is not set up in this copy of Zobrist."
-                    : "Continue with Google to sign in or create an account."}
+                    : "Use Google to sign in or create an account."}
                 </span>{" "}
                 <span id={others}>Apple and email are unavailable.</span>{" "}
               </>
@@ -248,110 +254,6 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
 }
 
 type AccountProps = { active: boolean; onAccountChange: () => void };
-
-function UsernameForm({
-  disabled,
-  problem,
-  save,
-}: {
-  disabled: boolean;
-  problem: string | undefined;
-  save: (name: string) => void;
-}) {
-  const [username, setUsername] = useState("");
-  const name = username.trim();
-  return (
-    <form
-      className={nameForm}
-      aria-label="Chess.com username"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (name && !disabled) save(name);
-      }}
-    >
-      <label>
-        Public username
-        <input
-          type="text"
-          required
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          value={username}
-          readOnly={disabled}
-          aria-invalid={!!problem}
-          aria-describedby={problem}
-          onChange={(event) => setUsername(event.target.value)}
-        />
-      </label>
-      <button type="submit" disabled={disabled || !name}>
-        Save username
-      </button>
-    </form>
-  );
-}
-
-function ChessComSource({ active, onAccountChange }: AccountProps) {
-  const { account, busy, error, change } = useAccount(
-    chessComSource,
-    active,
-    onAccountChange,
-  );
-  const problem = useId();
-  const saved = account?.state === "Saved" ? account.name : undefined;
-  return (
-    <div className={provider}>
-      <div className={row}>
-        <span className={piece}>
-          <Globe aria-hidden="true" />
-        </span>
-        <span className={name}>Chess.com</span>
-        <div className={connection}>
-          <span className={status} role="status">
-            {saved ? (
-              <>
-                Public username <bdi>{saved}</bdi>, not verified
-              </>
-            ) : (
-              account && "No username saved"
-            )}
-          </span>
-          {saved && (
-            <button
-              type="button"
-              disabled={busy}
-              aria-label="Remove Chess.com username"
-              onClick={() =>
-                void change({ type: "RemoveChessComSource", name: saved })
-              }
-            >
-              Remove
-            </button>
-          )}
-        </div>
-      </div>
-      {/* A refused name stays in the field while the saved name is read again. */}
-      {!saved && (account || error) && (
-        <UsernameForm
-          disabled={busy || !account}
-          problem={error ? problem : undefined}
-          save={(name) => void change({ type: "SaveChessComSource", name })}
-        />
-      )}
-      {error && (
-        <p role="alert" className={refusal} id={problem}>
-          {error}
-        </p>
-      )}
-      <p className={description}>
-        {saved
-          ? "Import games in My games. Removing the username keeps the games you already imported."
-          : "Saving does not verify the username or fetch games. Import games in My games."}{" "}
-        Zobrist is not affiliated with Chess.com.
-      </p>
-    </div>
-  );
-}
 
 export function UserPage({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
@@ -451,7 +353,19 @@ export function UserPage({ active, onAccountChange }: AccountProps) {
               </p>
             )}
           </div>
-          <ChessComSource active={active} onAccountChange={onAccountChange} />
+          <div className={provider}>
+            <div className={row}>
+              <span className={piece}>
+                <Globe aria-hidden="true" />
+              </span>
+              <span className={name}>Chess.com</span>
+              <span className={status}>Under construction</span>
+            </div>
+            <p className={description}>
+              You cannot connect a Chess.com account yet. Import public games in
+              My games. Zobrist is not affiliated with Chess.com.
+            </p>
+          </div>
         </div>
       </section>
     </div>
