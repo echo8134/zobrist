@@ -553,6 +553,10 @@ pre {
     --player-control-width: 40px;
     --player-control-compact-width: 40px;
   }
+  /* Safari on the iPhone zooms into a field with smaller text. */
+  .gameFrame :is(input, select, textarea) {
+    font-size: 16px;
+  }
   .top {
     --close-button-size: 40px;
   }
@@ -606,17 +610,11 @@ pre {
   .game .moves {
     max-height: clamp(6rem, calc(100dvh - min(100vw, 55svh) - 280px), 30dvh);
   }
-  :is(.draft, .page search) :is(input, textarea) {
-    font-size: 16px;
-  }
   .pgn textarea {
     min-height: 38dvh;
   }
   .history {
     min-width: 0;
-  }
-  .history select {
-    max-width: 45vw;
   }
   .empty {
     min-height: var(--collection-min-height);
@@ -880,7 +878,7 @@ pre {
   background: var(--tile-ground-color);
 }
 .history select {
-  max-width: 120px;
+  max-width: 9.25em;
 }
 @media (max-width: 960px) {
   .gameFrame {
