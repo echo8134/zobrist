@@ -534,15 +534,18 @@ test("a failed save shows the game with its refusal, and a later save does not c
   expect(ask.mock.calls).toEqual([[{ type: "SaveGame", game: 7 }]]);
 });
 
-test("a save that ends with a warning leaves the game open to show it", async () => {
-  const view = paneWindow([boardTab(7, { file: club })]);
+test("a background save that ends with a warning shows its game and leaves it open", async () => {
+  const view = paneWindow([boardTab(4, {}), boardTab(7, { file: club })]);
   const { picture } = boardTab(7, { file: club, unsaved: false });
   ask.mockResolvedValueOnce({
     answer: { type: "SavedWithWarning", picture, warning: "Check it." },
   });
   await view.close(7);
+  expect(view.shown().shownTab).toBe(4);
   await view.answer("Save");
-  expect(view.shown().tabs[0]?.saveWarning).toBe("Check it.");
+  expect(view.shown().shownTab).toBe(7);
+  expect(view.open()).toEqual([4, 7]);
+  expect(view.shown().tabs[1]?.saveWarning).toBe("Check it.");
   expect(view.question()).toBe("");
   expect(ask.mock.calls).toEqual([[{ type: "SaveGame", game: 7 }]]);
 });

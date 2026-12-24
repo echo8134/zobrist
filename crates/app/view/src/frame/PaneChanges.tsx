@@ -169,7 +169,10 @@ export function usePaneChanges(
       !document.body.inert
     )
       closeTab(game, change);
-    else change({ type: "keepTab" });
+    else {
+      change({ type: "keepTab" });
+      if (tab?.saveWarning) change({ type: "showTab", game });
+    }
   };
   const saveAndClose = async (game: number) => {
     if (saving) return;
