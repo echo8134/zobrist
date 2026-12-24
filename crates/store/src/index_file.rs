@@ -59,6 +59,7 @@ use std::thread;
 
 use crc32fast::Hasher;
 use shakmaty::{Chess, Color, EnPassantMode, Outcome, Position};
+use zobrist_core::game::Game;
 
 use crate::codec::{
     Decoder, Dictionary, GAME_WIDTH, IndexedGame, Location, damaged, result_code, result_from_code,
@@ -70,7 +71,8 @@ const VERSION: u32 = 2;
 const HEADER: u64 = 12;
 const FOOTER: usize = PARTS * 12 + 5 * 8 + 4 * 4;
 const BLOCK_GAMES: u64 = 32;
-const SPAN_GAMES: u64 = 512 * BLOCK_GAMES;
+const SPAN_BLOCKS: usize = 512;
+const SPAN_GAMES: u64 = SPAN_BLOCKS as u64 * BLOCK_GAMES;
 const COMMON_GAMES: usize = 32;
 const BUCKET_GAMES: u64 = 512;
 const GROUP: usize = 512;
@@ -794,8 +796,41 @@ impl Database {
         Ok(locations)
     }
 
+    /// Replays every game with its variations and returns what `visit` found, in stored order.
+    pub(super) fn replay<T: Send>(
+        &self,
+        task: &PendingWrite,
+        visit: impl Fn(&Game) -> Option<T> + Sync,
+    ) -> io::Result<Vec<T>> {
+        let games = self.game_count();
+        let locations = self.block_locations()?;
+        let spans: Vec<_> = locations
+            .chunks(SPAN_BLOCKS)
+            .map(|blocks| blocks[0])
+            .collect();
+        let mut results = Vec::new();
+        in_order(
+            spans.len(),
+            |span| {
+                task.check()?;
+                let first = span as u64 * SPAN_GAMES;
+                let mut decoder = Decoder::new(self, first, spans[span])?;
+                let mut found = Vec::new();
+                for _ in first..games.min(first + SPAN_GAMES) {
+                    found.extend(decoder.next_game()?.as_ref().and_then(&visit));
+                }
+                Ok(found)
+            },
+            |found| {
+                results.extend(found);
+                Ok(())
+            },
+        )?;
+        Ok(results)
+    }
+
     /// Whether this part starts with the bytes of an earlier state with this checksum.
-    fn starts_with(&self, part: usize, earlier: Part) -> io::Result<bool> {
+    pub(super) fn starts_with(&self, part: usize, earlier: Part) -> io::Result<bool> {
         let Some(added) = self.parts[part].length.checked_sub(earlier.length) else {
             return Ok(false);
         };
