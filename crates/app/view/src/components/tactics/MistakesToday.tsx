@@ -16,12 +16,12 @@ export function forgetMistakes(path: string) {
 async function mistakesOfOwner(path: string): Promise<Mistakes | undefined> {
   const { owner } = await ask({ type: "ListExercisePlayers", path });
   if (owner === null) return undefined;
-  const { exercises, next } = await ask({
-    type: "ListExercises",
-    path,
-    player: owner,
-    from: 1,
-  });
+  const look = (from: number) =>
+    ask({ type: "ListExercises", path, player: owner, from });
+  let { exercises, next } = await look(1);
+  // One answer covers only so many games and can come back empty before the first mistake.
+  while (!exercises.length && next !== null)
+    ({ exercises, next } = await look(next));
   return {
     positions: exercises.length,
     games: new Set(exercises.map(({ number }) => number)).size,

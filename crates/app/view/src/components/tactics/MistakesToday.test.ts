@@ -29,3 +29,21 @@ test("only the player's own games offer mistakes, and written games are read aga
   forgetMistakes("/mine");
   expect(await ownMistakes()).toBeUndefined();
 });
+
+test("a first mistake far into the database is still found", async () => {
+  ask.mockImplementation(async ({ type, from }) => {
+    if (type === "ListDatabases") return { entries: [{ path: "/long" }] };
+    if (type === "LibraryCards")
+      return { cards: { "/long": { role: "MyGames" } } };
+    if (type === "ListExercisePlayers") return { players: [], owner: "Ada" };
+    return from === 1
+      ? { exercises: [], next: 10_001 }
+      : { exercises: [{ number: 10_400 }], next: null };
+  });
+  expect(await ownMistakes()).toEqual({
+    path: "/long",
+    positions: 1,
+    games: 1,
+    more: false,
+  });
+});

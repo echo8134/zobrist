@@ -2272,6 +2272,7 @@ test("a game opens in a tab, and a game that is open already gets no second tab"
     ],
     page: "Files",
     shownTab: 3,
+    usedBoards: [7],
   });
 });
 
@@ -3221,9 +3222,12 @@ test("Files continues the board used last and passes over one without a move", (
     page: "Home",
     shownTab: undefined,
   } as const;
-  expect(lastBoard({ ...shown, awayFrom: [{ board: 3 }, { board: 1 }] })).toBe(
-    shown.tabs[0],
-  );
+  const view = tabState(shown);
+  view.change({ type: "showTab", game: 1 });
+  view.change({ type: "showTab", game: 3 });
+  view.change({ type: "openDocument", document: lesson });
+  view.change({ type: "showPage", page: "Home" });
+  expect(lastBoard(view.shown())?.game).toBe(1);
   expect(lastBoard({ ...shown, shownTab: 2 })).toBe(shown.tabs[1]);
   // After a restart no board has been left yet.
   expect(lastBoard(shown)).toBe(shown.tabs[1]);
