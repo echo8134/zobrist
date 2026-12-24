@@ -9,6 +9,7 @@ import type {
   PageApp,
 } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
+import documentStyles from "../../controls/DocumentPage.module.css";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionTag } from "../../generated/CollectionTag";
 import type { ComparisonGame } from "../../generated/ComparisonGame";
@@ -44,7 +45,8 @@ import { useLichessStudies } from "./LichessStudies";
 import { PgnProgress } from "./PgnProgress";
 import { RepertoireTraining } from "./RepertoireTraining";
 
-const { refresh: pageRefresh, document: documentPage } = page;
+const { refresh: pageRefresh } = page;
+const { document: documentPage, title, total } = documentStyles;
 const { button, line, refusal } = styles;
 
 const {
@@ -53,8 +55,6 @@ const {
   actions,
   primary,
   progress,
-  title,
-  total,
   report,
 } = page;
 
