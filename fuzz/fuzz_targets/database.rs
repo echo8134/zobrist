@@ -6,15 +6,15 @@
 use std::cell::LazyCell;
 use std::fmt::Debug;
 use std::fs;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
 use shakmaty::{Chess, Outcome};
-use zobrist_core::game::{Game, GameBuilder, Tag};
+use zobrist_core::game::{Game, GameBuilder, Move, Tag};
 use zobrist_fuzz::{database_file, database_parts, random, scratch, within_memory, write};
 use zobrist_store::{
-    Database, DatabaseWriter, GameColumn, GameQuery, PendingWrite, append_database_game,
+    Database, DatabaseWriter, GameColumn, GameQuery, PendingWrite, PgnBatch, append_database_game,
     position_index_path,
 };
 
@@ -73,6 +73,50 @@ fn pending() -> Game {
     game.finish(Outcome::Unknown)
 }
 
+/// Finds games by number, which skips those before them, and checks them against a full reading.
+fn check_numbers(database: &mut Database, games: &[Game], whole: bool) {
+    for (number, game) in (1..).zip(games) {
+        let number = NonZeroU64::new(number).expect("games count from one");
+        let found = database.game(number).expect("a game that was read before");
+        assert_eq!(found.as_ref(), Some(game));
+    }
+    let next = NonZeroU64::new(games.len() as u64 + 1).expect("games count from one");
+    let beyond = database.game(next);
+    assert!(if whole {
+        matches!(beyond, Ok(None))
+    } else {
+        !matches!(beyond, Ok(Some(_)))
+    });
+}
+
+fn read_all(path: &Path) -> Vec<Game> {
+    let mut database = Database::open(path).expect("a database");
+    let games: Result<Vec<_>, _> = database.games().expect("its games").collect();
+    games.expect("every game can be read")
+}
+
+/// Adds one game to the collection in both ways that the product has.
+fn check_additions(path: &Path, bytes: &[u8], games: &[Game]) {
+    let mut longer = games.to_vec();
+    longer.push(pending());
+    append_database_game(path, &pending()).expect("a whole collection takes a game");
+    assert_eq!(read_all(path), longer);
+
+    write(path, bytes);
+    let collection = Database::open(path).expect("a whole collection");
+    let identity = collection.file_identity().expect("the identity of a file");
+    let mut batch = PgnBatch::new().expect("a batch");
+    batch.push_game(&pending()).expect("a sound game");
+    let key = |game: &Game| game.tag("Note").map(str::to_owned);
+    if games.iter().any(|game| key(game) == key(&pending())) {
+        longer.pop();
+    }
+    batch
+        .add_new_to_database(path, Some(identity), key, |_| Ok(()))
+        .expect("a whole collection takes a batch");
+    assert_eq!(read_all(path), longer);
+}
+
 fn check(bytes: &[u8], directory: &Path) {
     let path = directory.join("games.zobrist");
     let index = position_index_path(&path);
@@ -98,22 +142,30 @@ fn check(bytes: &[u8], directory: &Path) {
         .is_ok_and(|mut stored| stored.all(|game| game.map(|game| games.push(game)).is_ok()));
     let targets = targets(&games);
     let scanned = answers(&database, &targets);
-    std::hint::black_box(database.repertoire_lines(&targets).is_ok());
+    check_numbers(&mut database, &games, whole);
+    let line: Vec<_> = games
+        .iter()
+        .take(2)
+        .flat_map(|game| game.steps().take(8))
+        .filter_map(|step| match step.node().played() {
+            Move::Legal(played) => Some((step.position_before().clone(), played)),
+            Move::Null => None,
+        })
+        .collect();
+    let counts = database.reference_counts(&line);
+    assert!(counts.is_ok() || !whole);
     if let Ok(prepared) = Database::open_for_position_search(&path)
         && whole
     {
         assert_eq!(answers(&prepared, &targets), scanned);
     }
-    let pending = pending();
-    let appended = append_database_game(&path, &pending);
-    assert_eq!(appended.is_ok(), whole);
     if !whole {
+        assert!(append_database_game(&path, &pending()).is_err());
         assert!(fs::read(&path).expect("the collection") == bytes);
         return;
     }
     assert!(listed);
-    let longer = Database::open(&path).expect("the longer collection");
-    assert_eq!(longer.game_count(), games.len() as u64 + 1);
+    check_additions(&path, bytes, &games);
 
     database
         .write_position_index(&index, &PendingWrite::default())
@@ -124,6 +176,7 @@ fn check(bytes: &[u8], directory: &Path) {
             .expect("the index can be read")
     );
     assert_eq!(answers(&database, &targets), scanned);
+    check_numbers(&mut database, &games, whole);
     let again = database
         .query(&sorted, None)
         .expect("rows of a whole collection");
@@ -141,9 +194,7 @@ fn check(bytes: &[u8], directory: &Path) {
             .expect("a game that was read can be written");
     }
     writer.finish().expect("the copy can be finished");
-    let mut copy = Database::open(&copy).expect("the copy can be opened");
-    let copied: Result<Vec<_>, _> = copy.games().expect("the copy can be read").collect();
-    assert_eq!(copied.expect("every copied game can be read"), games);
+    assert_eq!(read_all(&copy), games);
 }
 
 fuzz_target!(|bytes: &[u8]| {
