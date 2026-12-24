@@ -142,7 +142,7 @@ fn write_engine(directory: &Path, option: &str) -> io::Result<PathBuf> {
     fs::write(
         &program,
         format!(
-            r#"@powershell.exe -NoProfile -NonInteractive -Command "$scores = @(Get-Content '%~dp0scores'); while ($line = [Console]::ReadLine()) {{ [IO.File]::AppendAllText('%~dp0commands', $line + [Environment]::NewLine); switch -wildcard ($line) {{ 'uci' {{ '{option}'; 'uciok' }} 'isready' {{ 'readyok' }} 'position*' {{ $index = 0 }} 'position*moves*' {{ $index = ($line -replace '.*moves ', '').Split(' ').Count }} 'go*' {{ while (Test-Path '%~dp0hold') {{ Start-Sleep -Milliseconds 20 }}; if ($scores[$index]) {{ 'info depth 9 score ' + $scores[$index] + ' pv a1a1' }}; 'info depth 10 score cp 900 lowerbound pv a1a1'; 'bestmove a1a1' }} 'quit' {{ exit }} }} }}"
+            r#"@powershell.exe -NoProfile -NonInteractive -Command "while ($line = [Console]::ReadLine()) {{ [IO.File]::AppendAllText('%~dp0commands', $line + [Environment]::NewLine); switch -wildcard ($line) {{ 'uci' {{ '{option}'; 'uciok' }} 'isready' {{ 'readyok' }} 'position*' {{ $index = 0 }} 'position*moves*' {{ $index = ($line -replace '.*moves ', '').Split(' ').Count }} 'go*' {{ while (Test-Path '%~dp0hold') {{ Start-Sleep -Milliseconds 20 }}; $scores = @(Get-Content '%~dp0scores'); if ($scores[$index]) {{ 'info depth 9 score ' + $scores[$index] + ' pv a1a1' }}; 'info depth 10 score cp 900 lowerbound pv a1a1'; 'bestmove a1a1' }} 'quit' {{ exit }} }} }}"
 "#
         ),
     )?;
