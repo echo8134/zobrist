@@ -385,8 +385,13 @@ pub(super) fn check_destination(directory: &Path, path: &Path) -> io::Result<()>
     Ok(())
 }
 
-fn game_count(path: &Path) -> io::Result<u64> {
-    Ok(open_database(path)?.game_count())
+/// The number of games, or none while the collection is being converted.
+fn game_count(path: &Path) -> io::Result<Option<u64>> {
+    match open_database(path) {
+        Ok(database) => Ok(Some(database.game_count())),
+        Err(error) if upgrades::goes_on(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn open_comparison(paths: &[PathBuf]) -> io::Result<Vec<Database>> {

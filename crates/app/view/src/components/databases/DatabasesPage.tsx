@@ -46,6 +46,7 @@ const {
 
 type Selection = { path: string } & (
   | { kind: "Checking" }
+  | { kind: "Converting" }
   | { kind: "Count"; games: number }
   | {
       kind: "Imported";
@@ -349,6 +350,8 @@ export async function openDatabaseGame(
   match?: PositionMatch,
 ) {
   const total = count ?? (await ask({ type: "InspectDatabase", path })).games;
+  if (total === null)
+    throw new Error("The collection is being converted. Try again later.");
   const opened = await openCopy(path, number, match);
   return {
     ...opened,
@@ -714,6 +717,35 @@ async function save(
   }
 }
 
+/** Counts the games, and asks again while Rust converts the file of the collection. */
+export function followCollection(
+  path: string,
+  receive: (selection: Selection) => void,
+) {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout>;
+  async function read() {
+    let selection: Selection;
+    try {
+      const { games } = await ask({ type: "InspectDatabase", path });
+      selection =
+        games === null
+          ? { kind: "Converting", path }
+          : { kind: "Count", path, games };
+    } catch (cause) {
+      selection = { kind: "Failed", path, message: errorText(cause) };
+    }
+    if (!active) return;
+    receive(selection);
+    if (selection.kind === "Converting") timer = setTimeout(read, 500);
+  }
+  void read();
+  return () => {
+    active = false;
+    clearTimeout(timer);
+  };
+}
+
 export function DatabaseDocument({
   path,
   app,
@@ -741,19 +773,7 @@ export function DatabaseDocument({
   const entry = entries?.find((e) => e.path === path);
   const busy = activity !== "Ready" || opening;
   useEffect(() => {
-    let active = true;
-    ask({ type: "InspectDatabase", path }).then(
-      ({ games }) => {
-        if (active) setSelection({ kind: "Count", path, games });
-      },
-      (cause) => {
-        if (active)
-          setSelection({ kind: "Failed", path, message: errorText(cause) });
-      },
-    );
-    return () => {
-      active = false;
-    };
+    return followCollection(path, setSelection);
   }, [path, refresh]);
   const selected =
     latest?.path === path &&
@@ -814,6 +834,13 @@ export function DatabaseDocument({
       {selected.kind === "Checking" && (
         <p className={line} role="status">
           Checking collection…
+        </p>
+      )}
+      {selected.kind === "Converting" && (
+        <p className={line} role="status">
+          zobrist is converting this collection to its new file format. That
+          happens once and takes a few minutes for a large one. The games appear
+          here when it is done.
         </p>
       )}
       {selected.kind === "Failed" && (
