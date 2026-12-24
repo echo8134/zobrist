@@ -75,6 +75,11 @@ if ! docker info >/dev/null 2>&1; then
   exit 2
 fi
 
+# The image of the displays comes from the network, so build it beside the steps that need the
+# processor. The end-to-end step builds it again, which finds the finished image or reports why
+# there is none.
+scripts/check-e2e.sh --image >/dev/null 2>&1 &
+
 # Record a failure and keep going, so that one run reports every red step.
 failed=0
 run() {

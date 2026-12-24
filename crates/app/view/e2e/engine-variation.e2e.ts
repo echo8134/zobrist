@@ -48,8 +48,7 @@ async function holdAddition(session: WebdriverIO.Browser) {
 }
 
 describe("an engine line in the notation", () => {
-  it("keeps the clicked moves as one edit and refuses an obsolete search", async function () {
-    this.timeout(60_000);
+  it("keeps the clicked moves as one edit and refuses an obsolete search", async () => {
     mkdirSync(screenshots, { recursive: true });
     const work = mkdtempSync(join(screenshots, "variation-"));
     const program = join(work, "variation");
@@ -178,5 +177,5 @@ describe("an engine line in the notation", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 });

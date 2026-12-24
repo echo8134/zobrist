@@ -13,6 +13,7 @@ import {
 } from "./board";
 
 import { withDesktopApp } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
 import { tile } from "./tiles";
@@ -672,8 +673,7 @@ describe("board appearance", () => {
     });
   }).timeout(60_000);
 
-  it("shows one Settings category beside the list and keeps a changed choice while another shows", async function () {
-    this.timeout(60000);
+  it("shows one Settings category beside the list and keeps a changed choice while another shows", async () => {
     const data = `${runDirectory}/settings-categories`;
     await withDesktopApp(data, async (app) => {
       await settings(app).click();
@@ -771,10 +771,9 @@ describe("board appearance", () => {
       await expect(control(app, "Studio")).toBeChecked();
       await expect(app.$('main input[type="range"]')).toHaveValue("75");
     });
-  });
+  }).timeout(60000);
 
-  it("recolours the window from Settings → Theme with the pointer and the keyboard and leaves the board as it was", async function () {
-    this.timeout(60000);
+  it("recolours the window from Settings → Theme with the pointer and the keyboard and leaves the board as it was", async () => {
     await withDesktopApp(`${runDirectory}/window-themes`, async (app) => {
       await expectTheme(app, "Dark");
       await openBoard(app, 1);
@@ -800,10 +799,12 @@ describe("board appearance", () => {
         await expectChosenTheme(app, name);
         await expectTheme(app, name);
       }
-      const focused = picker.$("label:focus-within");
-      await expect(focused).toHaveText("Sepia");
-      expect((await focused.getCSSProperty("outline-width")).value).toBe("2px");
-      expect((await focused.getCSSProperty("outline-style")).value).toBe(
+      const focused = () => picker.$("label:focus-within");
+      await expectText(() => focused(), "Sepia");
+      expect((await focused().getCSSProperty("outline-width")).value).toBe(
+        "2px",
+      );
+      expect((await focused().getCSSProperty("outline-style")).value).toBe(
         "solid",
       );
 
@@ -830,10 +831,9 @@ describe("board appearance", () => {
       );
       await expectTheme(app, "Sepia");
     });
-  });
+  }).timeout(60000);
 
-  it("keeps the theme and a separate board choice after quitting the app", async function () {
-    this.timeout(60000);
+  it("keeps the theme and a separate board choice after quitting the app", async () => {
     const data = `${runDirectory}/window-theme-restart`;
     await withDesktopApp(data, async (app) => {
       await settings(app).click();
@@ -859,7 +859,7 @@ describe("board appearance", () => {
       await expect(control(app, "Green")).toBeChecked();
       await expect(control(app, "Chessnut")).toBeChecked();
     });
-  });
+  }).timeout(60000);
 
   it("previews a custom theme from a preset and puts the preset back on Cancel and Escape", async () => {
     const data = `${runDirectory}/custom-theme-preview`;
@@ -972,8 +972,7 @@ describe("board appearance", () => {
     });
   });
 
-  it("keeps the Settings categories in line with the sidebar and puts them above the controls in a narrow window", async function () {
-    this.timeout(60000);
+  it("keeps the Settings categories in line with the sidebar and puts them above the controls in a narrow window", async () => {
     await withDesktopApp(`${runDirectory}/settings-layout`, async (app) => {
       const resize = async (width: number) => {
         await app.setWindowSize(width, 720);
@@ -1039,7 +1038,7 @@ describe("board appearance", () => {
           fits: true,
         });
     });
-  });
+  }).timeout(60000);
 
   it("groups the board choices alike in View and in Settings", async () => {
     await withDesktopApp(`${runDirectory}/board-groups`, async (app) => {

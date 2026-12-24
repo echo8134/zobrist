@@ -11,6 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import { expect } from "@wdio/globals";
 import { play } from "./board";
 import { withDesktopApp } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { answerNextPicker, pick } from "./file-picker";
 import { replyWithPlayerGames } from "./game-export";
 import { nativeKey } from "./native-key";
@@ -514,12 +515,8 @@ describe("split tabs and the sidebar preview", function () {
       await expectStrip(app, ["clean.pgn | clean.pgn"]);
       await left().$("aria/Open game 1").click();
       await right().$("aria/Open game 2").click();
-      await expect(left().$('tr[aria-selected="true"]')).toHaveText(
-        expect.stringContaining("Alpha"),
-      );
-      await expect(right().$('tr[aria-selected="true"]')).toHaveText(
-        expect.stringContaining("Gamma"),
-      );
+      await expectText(() => left().$('tr[aria-selected="true"]'), /Alpha/);
+      await expectText(() => right().$('tr[aria-selected="true"]'), /Gamma/);
       await app.execute(
         'arguments[0].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));',
         await left().$("aria/Open game 1").getElement(),
@@ -542,9 +539,7 @@ describe("split tabs and the sidebar preview", function () {
       await expect(app.$$('header [role="tab"]')).toBeElementsArrayOfSize(2);
       await app.saveScreenshot(`${screenshots}/two-games.png`);
       await right().$("aria/Back to list").click();
-      await expect(right().$('tr[aria-selected="true"]')).toHaveText(
-        expect.stringContaining("Gamma"),
-      );
+      await expectText(() => right().$('tr[aria-selected="true"]'), /Gamma/);
       await right().$("aria/Back").click();
       await expect(right().$('input[aria-label="Search files"]')).toHaveValue(
         "clean",

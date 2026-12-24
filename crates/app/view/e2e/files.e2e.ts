@@ -16,6 +16,7 @@ import { createZipArchiveSync, ZipEntry } from "node:zlib";
 import { browser, expect } from "@wdio/globals";
 import { chooseBoardTool } from "./board";
 import { visitPage } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { answerNextPicker, openFile, pick } from "./file-picker";
 import {
   exportOrigin,
@@ -533,7 +534,8 @@ describe("the PGN files page", () => {
     await browser.$("dialog:modal").$("button=Cancel").click();
     await searchGames().click();
     await browser.keys("Enter");
-    await expect(browser.$('header [aria-selected="true"]')).toHaveText(
+    await expectText(
+      () => browser.$('header [aria-selected="true"]'),
       "Gamma - Delta",
     );
     await documentTab(browser, path).click();

@@ -187,8 +187,7 @@ describe("My games", () => {
     }
   });
 
-  it("shows the collections that Files uses as My games and follows every change in Files", async function () {
-    this.timeout(120_000);
+  it("shows the collections that Files uses as My games and follows every change in Files", async () => {
     const { work, profile, place, saved } = workFolder("my-games-");
     const club = place("club", "MyOTBGames.zobrist");
     const online = place("online", "MyOTBGames.zobrist");
@@ -304,7 +303,7 @@ describe("My games", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(120_000);
 
   for (const [request, menu, choice] of [
     ["SaveCollectionCard", "Use as", "My games"],
@@ -347,8 +346,7 @@ describe("My games", () => {
       }
     });
 
-  it("lists the collections of a tag that is shown in My games and follows every tag change in Files", async function () {
-    this.timeout(180_000);
+  it("lists the collections of a tag that is shown in My games and follows every tag change in Files", async () => {
     const { work, profile, place, saved } = workFolder("my-games-tags-");
     const club = place("club", "MyOTBGames.zobrist");
     const online = place("online", "MyOTBGames.zobrist");
@@ -487,10 +485,9 @@ describe("My games", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(180_000);
 
-  it("offers the Lichess import with the linked account and requests no game before the player asks", async function () {
-    this.timeout(120_000);
+  it("offers the Lichess import with the linked account and requests no game before the player asks", async () => {
     mkdirSync(screenshots, { recursive: true });
     const work = mkdtempSync(join(screenshots, "my-games-import-"));
     try {
@@ -562,7 +559,7 @@ describe("My games", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(120_000);
 
   for (const blocked of ["library.tmp", "databases.tmp"]) {
     it(`recovers from a blocked ${blocked} without importing a second collection`, async () => {
@@ -612,8 +609,7 @@ describe("My games", () => {
     });
   }
 
-  it("imports only new Lichess games into one collection for each account", async function () {
-    this.timeout(300_000);
+  it("imports only new Lichess games into one collection for each account", async () => {
     const { work, profile, saved } = workFolder("my-games-lichess-");
     const collection = (name: string) =>
       join(profile, "Databases", `Lichess ${name}.zobrist`);
@@ -838,5 +834,5 @@ describe("My games", () => {
       await signInAs("RookExample");
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(300_000);
 });
