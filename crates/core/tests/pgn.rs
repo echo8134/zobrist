@@ -578,6 +578,40 @@ fn reports_a_fen_tag_that_is_not_a_legal_position_and_keeps_the_tags() {
 }
 
 #[test]
+fn leaves_impossible_castling_rights_and_en_passant_squares_of_a_fen_tag_out() {
+    for (written, start) in [
+        (
+            "rnbq1bnr/ppppkppp/8/4p3/4P3/8/PPPPKPPP/RNBQ1BNR w KQkq - 2 3",
+            "rnbq1bnr/ppppkppp/8/4p3/4P3/8/PPPPKPPP/RNBQ1BNR w - - 2 3",
+        ),
+        (
+            "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e3 0 2",
+            "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+        ),
+        (
+            "rnbqkbn1/ppppppp1/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq e3 0 1",
+            "rnbqkbn1/ppppppp1/8/8/8/8/PPPPPPPP/RNBQKBNR w KQq - 0 1",
+        ),
+    ] {
+        let text = format!(
+            "[FEN \"{written}\"]\n\n{}. Nf3 1-0\n",
+            &start[start.len() - 1..]
+        );
+        let entries = read(text.as_bytes()).unwrap();
+        let (game, problem) = split(&entries[0]).unwrap();
+
+        assert_eq!(problem, None, "{written}");
+        assert_eq!(notation(game), ["Nf3"], "{written}");
+        assert_eq!(game.tag("FEN"), Some(written));
+        assert_eq!(
+            Fen::from_position(game.start_position(), EnPassantMode::Always).to_string(),
+            start
+        );
+        assert_written(text.as_bytes(), &text).unwrap();
+    }
+}
+
+#[test]
 fn reports_a_fen_tag_that_cannot_be_read() {
     let entries = read(b"[FEN \"not a position\"]\n\n1. e4 *\n").unwrap();
     let (game, problem) = split(&entries[0]).unwrap();
@@ -807,6 +841,60 @@ fn reports_an_ambiguous_move_by_black() {
     assert_eq!(
         problem.unwrap().reason.to_string(),
         "ambiguous move \"Nd7\" at Black's move 3"
+    );
+}
+
+#[test]
+fn reads_moves_with_a_missing_or_extra_capture_mark() {
+    for (text, moves) in [
+        ("1. e4 d5 2. ed5 Qd5 *", vec!["e4", "d5", "exd5", "Qxd5"]),
+        ("1. e4 e5 2. Nxf3 Nc6 *", vec!["e4", "e5", "Nf3", "Nc6"]),
+        (
+            "1. e4 a6 2. e5 d5 3. ed6 *",
+            vec!["e4", "a6", "e5", "d5", "exd6"],
+        ),
+    ] {
+        let entries = read(text.as_bytes()).unwrap();
+        let (game, problem) = split(&entries[0]).unwrap();
+        assert_eq!(problem, None, "{text}");
+        assert_eq!(notation(game), moves, "{text}");
+    }
+}
+
+#[test]
+fn reports_moves_without_a_capture_mark_that_do_not_name_one_piece() {
+    for (text, report) in [
+        ("1. e4 d5 2. d5 *", "illegal move \"d5\" at White's move 2"),
+        (
+            "1. Nc3 d5 2. Nf3 h6 3. Nd4 h5 4. Nf5 h4 5. Ne3 a6 6. Nd5 *",
+            "ambiguous move \"Nd5\" at White's move 6",
+        ),
+    ] {
+        let entries = read(text.as_bytes()).unwrap();
+        let (_, problem) = split(&entries[0]).unwrap();
+        assert_eq!(problem.unwrap().reason.to_string(), report, "{text}");
+    }
+}
+
+#[test]
+fn reads_piece_moves_and_castling_written_by_their_squares() {
+    let entries =
+        read(b"1. e2e4 e7e5 2. g1f3 b8c6 3. f1b5 g8f6 4. e1g1 f6e4 5. b5xc6+ d7c6 *\n").unwrap();
+    let (game, problem) = split(&entries[0]).unwrap();
+
+    assert_eq!(problem, None);
+    assert_eq!(
+        notation(game),
+        [
+            "e4", "e5", "Nf3", "Nc6", "Bb5", "Nf6", "O-O", "Nxe4", "Bxc6", "dxc6"
+        ]
+    );
+
+    let entries = read(b"1. e4 e5 2. g1g3 *\n").unwrap();
+    let (_, problem) = split(&entries[0]).unwrap();
+    assert_eq!(
+        problem.unwrap().reason.to_string(),
+        "illegal move \"g1g3\" at White's move 2"
     );
 }
 
@@ -1484,6 +1572,23 @@ fn keeps_a_damaged_empty_game_but_refuses_moves_a_bad_fen_would_hide() {
     let game = builder.finish(Outcome::Unknown);
     assert_eq!(
         pgn::write_game(&game, io::sink()).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+}
+
+#[test]
+fn writes_an_empty_game_stored_before_impossible_castling_rights_were_left_out() {
+    let fen = "rnbq1bnr/ppppkppp/8/4p3/4P3/8/PPPPKPPP/RNBQ1BNR w KQkq - 2 3";
+    let stored = GameBuilder::new(vec![tag("FEN", fen)], Chess::default()).finish(Outcome::Unknown);
+    let mut output = Vec::new();
+    pgn::write_game(&stored, &mut output).unwrap();
+    assert_eq!(output, format!("[FEN \"{fen}\"]\n\n*\n").as_bytes());
+
+    let legal = "4k3/8/8/8/8/8/8/4K3 b - - 0 1";
+    let changed =
+        GameBuilder::new(vec![tag("FEN", legal)], Chess::default()).finish(Outcome::Unknown);
+    assert_eq!(
+        pgn::write_game(&changed, io::sink()).unwrap_err().kind(),
         io::ErrorKind::InvalidData
     );
 }
