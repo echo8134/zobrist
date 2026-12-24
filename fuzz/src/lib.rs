@@ -109,13 +109,137 @@ fn seal(bytes: &mut [u8], content: Range<usize>) -> Option<()> {
         .map(|place: &mut [u8; 4]| *place = checksum.to_le_bytes())
 }
 
-const DATABASE_HEADER: usize = 20;
-const PART_TABLE: usize = 7 * 24;
+const MAGIC: &[u8] = b"ZOBRIST\0";
+const DATABASE_HEADER: usize = 28;
+const STATE_START: usize = 44;
+const SEGMENT_ENTRY: usize = 60;
+const BLOCK: usize = 16 * 1024;
 
-/// The seven parts of a game database.
-pub fn database_parts(file: &[u8]) -> Option<[Vec<u8>; 7]> {
-    let table = file.len().checked_sub(PART_TABLE + 4)?;
-    let mut parts: [Vec<u8>; 7] = Default::default();
+/// What the newest state of a game database names.
+#[derive(Clone, Default)]
+pub struct Collection {
+    /// The number of games and the five parts of each segment.
+    pub segments: Vec<(u64, [Vec<u8>; 5])>,
+    /// The number of tag values.
+    pub values: u64,
+    pub indexes: Vec<Vec<u8>>,
+}
+
+impl Collection {
+    pub fn read(file: &[u8]) -> Option<Self> {
+        if !file.starts_with(MAGIC) || *file.get(MAGIC.len())? != 2 {
+            return None;
+        }
+        let state = u64_at(file, 12)?;
+        let count = |offset: usize| {
+            let count = u32::from_le_bytes(number(file, state.checked_add(offset)?)?);
+            usize::try_from(count).ok()
+        };
+        let part = |offset: usize, length: usize| {
+            let bytes = file.get(offset..offset.checked_add(length)?)?;
+            Some(bytes.to_vec())
+        };
+        let mut collection = Self {
+            values: u64_at(file, state.checked_add(28)?)? as u64,
+            ..Self::default()
+        };
+        let mut entry = state + STATE_START;
+        for _ in 0..count(36)? {
+            let mut offset = u64_at(file, entry)?;
+            let mut parts = <[Vec<u8>; 5]>::default();
+            for (index, bytes) in parts.iter_mut().enumerate() {
+                *bytes = part(offset, u64_at(file, entry + 16 + index * 8)?)?;
+                offset += bytes.len();
+            }
+            let games = u64_at(file, entry + 8)? as u64;
+            collection.segments.push((games, parts));
+            entry += SEGMENT_ENTRY;
+        }
+        for _ in 0..count(40)? {
+            let index = part(u64_at(file, entry)?, u64_at(file, entry + 8)?)?;
+            collection.indexes.push(index);
+            entry += 16;
+        }
+        Some(collection)
+    }
+
+    /// The tag values that the segments really hold.
+    pub fn stored_values(&self) -> u64 {
+        let parts = self.segments.iter().flat_map(|(_, parts)| &parts[4]);
+        let mut bytes = parts.copied();
+        let mut count = 0;
+        while let Some(first) = bytes.next() {
+            let mut length = u64::from(first & 0x7f);
+            let mut last = first;
+            for shift in (7..64).step_by(7) {
+                if last < 0x80 {
+                    break;
+                }
+                last = bytes.next().unwrap_or_default();
+                length |= u64::from(last & 0x7f) << shift;
+            }
+            bytes.by_ref().take(length as usize).for_each(drop);
+            count += 1;
+        }
+        count
+    }
+
+    /// A game database of these segments and indexes with matching checksums.
+    pub fn file(&self) -> Vec<u8> {
+        let mut file = MAGIC.to_vec();
+        file.resize(DATABASE_HEADER, 0);
+        file[MAGIC.len()] = 2;
+        let mut entries = Vec::new();
+        for (games, parts) in &self.segments {
+            let start = file.len();
+            entries.extend((start as u64).to_le_bytes());
+            entries.extend(games.to_le_bytes());
+            for part in parts {
+                entries.extend((part.len() as u64).to_le_bytes());
+                file.extend_from_slice(part);
+            }
+            let blocks = file[start..].chunks(BLOCK);
+            let checksums: Vec<_> = blocks
+                .flat_map(|block| crc32fast::hash(block).to_le_bytes())
+                .collect();
+            entries.extend(crc32fast::hash(&checksums).to_le_bytes());
+            file.extend(checksums);
+        }
+        for index in &self.indexes {
+            entries.extend((file.len() as u64).to_le_bytes());
+            entries.extend((index.len() as u64).to_le_bytes());
+            file.extend_from_slice(index);
+        }
+
+        let games = self
+            .segments
+            .iter()
+            .fold(0_u64, |sum, (games, _)| sum.wrapping_add(*games));
+        let mut state = [0, 0, games].map(u64::to_le_bytes).concat();
+        state.extend(crc32fast::hash(&state).to_le_bytes());
+        state.extend(self.values.to_le_bytes());
+        state.extend((self.segments.len() as u32).to_le_bytes());
+        state.extend((self.indexes.len() as u32).to_le_bytes());
+        state.extend(entries);
+        let offset = file.len() as u64;
+        file[12..20].copy_from_slice(&offset.to_le_bytes());
+        file[20..24].copy_from_slice(&(state.len() as u32).to_le_bytes());
+        file[24..28].copy_from_slice(&crc32fast::hash(&state).to_le_bytes());
+        file.extend(state);
+        file
+    }
+}
+
+const VERSION_1_HEADER: usize = 20;
+const VERSION_1_TABLE: usize = 7 * 24;
+
+/// The seven parts of a game database of format version 1.
+pub fn version_1_parts(file: &[u8]) -> Option<[Vec<u8>; 7]> {
+    if !file.starts_with(MAGIC) || *file.get(MAGIC.len())? != 1 {
+        return None;
+    }
+    let table = file.len().checked_sub(VERSION_1_TABLE + 4)?;
+    let mut parts = <[Vec<u8>; 7]>::default();
     for (index, part) in parts.iter_mut().enumerate() {
         let offset = u64_at(file, table + index * 24 + 4)?;
         let length = u64_at(file, table + index * 24 + 12)?;
@@ -124,37 +248,39 @@ pub fn database_parts(file: &[u8]) -> Option<[Vec<u8>; 7]> {
     Some(parts)
 }
 
-/// A game database file of these parts with a matching table and checksums.
-pub fn database_file(parts: &[Vec<u8>; 7]) -> Vec<u8> {
-    let mut file = b"ZOBRIST\0\x01\0\0\0".to_vec();
-    file.extend_from_slice(&[0; 8]);
-    let mut table = Vec::with_capacity(PART_TABLE);
+/// A game database of format version 1 with a matching table and checksums.
+pub fn version_1_file(parts: &[Vec<u8>; 7]) -> Vec<u8> {
+    let mut file = MAGIC.to_vec();
+    file.resize(VERSION_1_HEADER, 0);
+    file[MAGIC.len()] = 1;
+    let mut table = Vec::new();
     for (kind, part) in (1_u32..).zip(parts) {
-        table.extend_from_slice(&kind.to_le_bytes());
-        table.extend_from_slice(&(file.len() as u64).to_le_bytes());
-        table.extend_from_slice(&(part.len() as u64).to_le_bytes());
-        table.extend_from_slice(&crc32fast::hash(part).to_le_bytes());
+        table.extend(kind.to_le_bytes());
+        table.extend((file.len() as u64).to_le_bytes());
+        table.extend((part.len() as u64).to_le_bytes());
+        table.extend(crc32fast::hash(part).to_le_bytes());
         file.extend_from_slice(part);
     }
     file.extend_from_slice(&table);
-    file.extend_from_slice(&crc32fast::hash(&table).to_le_bytes());
-    let segment = (file.len() - 12) as u64;
-    file[12..DATABASE_HEADER].copy_from_slice(&segment.to_le_bytes());
+    file.extend(crc32fast::hash(&table).to_le_bytes());
+    let end = (file.len() - 12) as u64;
+    file[12..VERSION_1_HEADER].copy_from_slice(&end.to_le_bytes());
     file
 }
 
-const INDEX_FOOTER: usize = 7 * 12 + 5 * 8 + 4 * 4;
+const INDEX_FOOTER: usize = 11 * 8 + 4 * 4;
 
 /// Makes the checksums of a position index match its bytes again, wherever its directories still
-/// lead to a place in the file. The reader refuses anything else before it reads the content.
+/// lead to a place in it. The reader refuses anything else before it reads the content. The index
+/// has to be the first of its collection.
 pub fn seal_index(file: &mut [u8]) -> Option<()> {
     let footer = file.len().checked_sub(INDEX_FOOTER)?;
-    let games = u64_at(file, footer)? / 18;
-    let years = u64_at(file, footer + 84)?;
-    let values = u64_at(file, footer + 92)?;
-    let directory = u64_at(file, footer + 100)?;
-    let value_blocks = u64_at(file, footer + 108)?.div_ceil(32);
-    let buckets = u64_at(file, footer + 116)?;
+    let games = u64_at(file, footer + 8)?;
+    let value_blocks = u64_at(file, footer + 40)?.div_ceil(32);
+    let years = u64_at(file, footer + 56)?;
+    let values = u64_at(file, footer + 64)?;
+    let directory = u64_at(file, footer + 72)?;
+    let buckets = u64_at(file, footer + 80)?;
     let blocks = games.div_ceil(32) + 1;
     let bucket_directory = directory.checked_add(blocks.checked_mul(8)?)?;
     let width = if games <= 1 << 24 { 5 } else { 6 };
@@ -195,9 +321,9 @@ pub fn seal_index(file: &mut [u8]) -> Option<()> {
         group = end + 4;
     }
     for (content, checksum) in [
-        (years..years.checked_add(games * 2)?, footer + 124),
-        (directory..bucket_directory, footer + 128),
-        (bucket_directory..footer, footer + 132),
+        (years..years.checked_add(games * 2)?, footer + 88),
+        (directory..bucket_directory, footer + 92),
+        (bucket_directory..footer, footer + 96),
     ] {
         let sum = crc32fast::hash(file.get(content)?);
         file[checksum..checksum + 4].copy_from_slice(&sum.to_le_bytes());

@@ -4,8 +4,10 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crc32fast::Hasher;
+
 use crate::pgn_file::{Staged, content_version, list_changed, open, stage_without_game};
-use crate::{PendingWrite, PgnWriteConflict, StagingDirectory, copy_with_checksum, read_bytes};
+use crate::{PendingWrite, PgnWriteConflict, StagingDirectory, read_bytes};
 
 const MAGIC: &[u8; 8] = b"ZPGNHST\x01";
 const HEADER_BYTES: u64 = 28;
@@ -457,6 +459,24 @@ pub fn pgn_states(target: &Path, root: &Path) -> io::Result<Vec<PgnState>> {
             PgnState { number, details }
         })
         .collect())
+}
+
+fn copy_with_checksum(mut source: impl Read, mut target: impl Write) -> io::Result<(u64, u32)> {
+    let mut checksum = Hasher::new();
+    let mut length = 0;
+    let mut buffer = [0; 8192];
+    loop {
+        let count = match source.read(&mut buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            return Ok((length, checksum.finalize()));
+        }
+        target.write_all(&buffer[..count])?;
+        checksum.update(&buffer[..count]);
+        length += count as u64;
+    }
 }
 
 fn stamp(path: &Path, file: &mut File) -> io::Result<String> {
