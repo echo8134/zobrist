@@ -32,7 +32,7 @@ import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
 import type { Move, Shapes } from "./tabs";
 
-const { board, ground, repertoireHint } = styles;
+const { board, framedBoard, ground, repertoireHint } = styles;
 
 function useChessground() {
   const api = useRef<Api>(null);
@@ -62,14 +62,31 @@ function useChessground() {
   return api;
 }
 
+function drawShapes({ squares, arrows }: Shapes): DrawShape[] {
+  return [
+    ...squares.map(({ color, square }) => ({
+      orig: square as Key,
+      brush: color,
+    })),
+    ...arrows.map(({ color, from, to }) => ({
+      orig: from as Key,
+      dest: to as Key,
+      brush: color,
+    })),
+  ];
+}
+
 export function ReadOnlyBoard({
   fen,
   bottomSide,
   lastMove,
+  framed,
 }: {
   fen: string;
   bottomSide: Side;
   lastMove?: MoveSquares | null;
+  /** Puts the board in a frame that carries the coordinates, with these drawings on it. */
+  framed?: Shapes;
 }) {
   const element = useRef<HTMLElement>(null);
   const view = useChessground();
@@ -79,19 +96,25 @@ export function ReadOnlyBoard({
       fen,
       orientation: bottomSide,
       lastMove: lastMove ? [lastMove.from as Key, lastMove.to as Key] : [],
+      drawable: { shapes: framed ? drawShapes(framed) : [] },
     };
     if (view.current) view.current.set(position);
     else {
       view.current = Chessground(element.current, {
         ...position,
         viewOnly: true,
-        drawable: { enabled: false, visible: false },
+        ranksPosition: framed ? "left" : "right",
+        drawable: {
+          enabled: false,
+          visible: framed !== undefined,
+          shapes: position.drawable.shapes,
+        },
         animation: { enabled: false },
       });
     }
-  }, [fen, bottomSide, lastMove, view]);
+  }, [fen, bottomSide, lastMove, framed, view]);
   return (
-    <div className={board}>
+    <div className={framed ? framedBoard : board}>
       <section ref={element} className={ground} aria-label="Preview board" />
     </div>
   );
@@ -310,17 +333,7 @@ export function Board({
           enabled: true,
           // The board keeps what the player drew only until the next picture, so it never shows
           // a shape that Rust does not have at this place.
-          shapes: [
-            ...picture.squares.map(({ color, square }) => ({
-              orig: square as Key,
-              brush: color,
-            })),
-            ...picture.arrows.map(({ color, from, to }) => ({
-              orig: from as Key,
-              dest: to as Key,
-              brush: color,
-            })),
-          ],
+          shapes: drawShapes(picture),
           onChange: (drawnShapes) => onShapes(shapesOfBoard(drawnShapes)),
         },
       };

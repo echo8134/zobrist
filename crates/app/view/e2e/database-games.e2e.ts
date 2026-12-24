@@ -387,6 +387,58 @@ describe("games in a collection", () => {
     });
   });
 
+  it("marks the last move and shows the drawings of the annotations on the framed preview board", async () => {
+    const pgn = join(directory, "Drawings.pgn");
+    writeFileSync(
+      pgn,
+      '[White "Ada"]\n[Black "Ben"]\n\n{[%csl Gd5]} 1. e4 {[%cal Gd2d4][%csl Re5]} e5 *\n',
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, pgn, browse);
+      await app.$("main:not([hidden])").$("button=Browse.zobrist").click();
+      await expectNumbers(app, [1]);
+      await app.$(table).$("aria/Preview game 1").click();
+      const preview = app.$(
+        'main:not([hidden]) aside[aria-label="Game preview"]',
+      );
+      await expect(preview.$("cg-board")).toBeDisplayed();
+      const board = preview.$('section[aria-label="Preview board"]');
+      const expectMarked = (lastMove: string[], drawings: string[]) =>
+        app.waitUntil(
+          async () =>
+            isDeepStrictEqual(
+              await app.execute<string[][], [WebdriverIO.Element]>(
+                `const board = arguments[0];
+                 return [
+                   [...board.querySelectorAll("square.last-move")].map((square) => square.cgKey).sort(),
+                   [...board.querySelectorAll(".cg-shapes g > g")].map((shape) => shape.firstElementChild.tagName).sort(),
+                 ];`,
+                await board.getElement(),
+              ),
+              [lastMove, drawings],
+            ),
+          { timeoutMsg: `Expected ${lastMove} and ${drawings} on the board` },
+        );
+      await expectMarked([], ["circle"]);
+      const move = (san: string) =>
+        preview.$('nav[aria-label="Game notation"]').$(`button=${san}`);
+      await move("e4").click();
+      await expectMarked(["e2", "e4"], ["circle", "line"]);
+      await move("e5").click();
+      await expectMarked(["e5", "e7"], []);
+      const squares = await preview.$("cg-board").getLocation();
+      const { width, height } = await preview.$("cg-board").getSize();
+      expect(height).toBe(width);
+      expect(await board.$("coords.ranks").getLocation("x")).toBeLessThan(
+        squares.x,
+      );
+      expect(
+        await board.$("coords.files").getLocation("y"),
+      ).toBeGreaterThanOrEqual(squares.y + height);
+    });
+  });
+
   it("browses and selects rows without opening a board or moving the preview to the front", async () => {
     await onSharedCollection(async (app, _browse) => {
       const title = app.$(
