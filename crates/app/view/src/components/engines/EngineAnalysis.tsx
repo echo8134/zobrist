@@ -40,6 +40,11 @@ import {
   useEngineSettings,
 } from "./EnginesPage";
 import {
+  type EngineDisplay,
+  toggleDisplay,
+  useEngineDisplay,
+} from "./engineDisplay";
+import {
   cloudDisclosure,
   cloudEngines,
   isCloudEngine,
@@ -47,6 +52,21 @@ import {
   useCloudEngines,
   useCloudLookup,
 } from "./LichessCloud";
+
+function shownParts(display: EngineDisplay) {
+  const parts = [
+    ["Show win probability", "chances"],
+    ["Show node count", "nodes"],
+    ["Show node speed", "speed"],
+  ] as const;
+  return parts.map(([name, part]) => ({
+    name,
+    checked: display[part],
+    disabled: false,
+    staysOpen: true,
+    run: () => toggleDisplay(part),
+  }));
+}
 
 type Snapshot = Extract<Response, { type: "Analysis" }>["snapshot"];
 type VariationSource =
@@ -101,6 +121,7 @@ export function followAnalysis(
         type: "Searching",
         name,
         depth: null,
+        nodes: null,
         nodes_per_second: null,
         threads: null,
         hash: null,
@@ -256,6 +277,7 @@ export function EngineAnalysis({
   const [program, setProgram] =
     useState<Pick<EngineEntry, "name" | "path" | "test">>();
   const { preferred, available } = useCloudEngines();
+  const display = useEngineDisplay();
   // Without a choice, or when the chosen engine is gone, the tile follows the default.
   const [chosen, setChosen] = useState(() => chosenEngines.get(identity));
   const chosenCloud = available.find((engine) => engine === chosen);
@@ -433,11 +455,12 @@ export function EngineAnalysis({
       ? `Stored · ${storedDepth}`
       : searching &&
         !searching.ending &&
-        searchMeasurements(
-          searching.depth,
-          searching.nodes_per_second,
-          searching.threads,
-        );
+        searchMeasurements({
+          depth: searching.depth,
+          nodes: display.nodes ? searching.nodes : null,
+          nodesPerSecond: display.speed ? searching.nodes_per_second : null,
+          threads: searching.threads,
+        });
   const memory = searching?.hash && `${searching.hash} MB of memory`;
   const lineLimit = service ? cloudEngines[service].lines : maximumLines;
   const shownLines = service
@@ -557,6 +580,14 @@ export function EngineAnalysis({
           onContextMenu={open}
         >
           <strong>{line.evaluation}</strong>
+          {display.chances && line.chances && (
+            <small
+              className={stored}
+              title="White's expected score, then White's wins, draws and losses in percent"
+            >
+              {line.chances}
+            </small>
+          )}
           <span>
             {line.steps.map(({ text }, index) => (
               // A move belongs to its place in the line.
@@ -735,6 +766,9 @@ export function EngineAnalysis({
               staysOpen: true,
               run: () => chooseLines(shownLines - 1),
             },
+            ...(service
+              ? []
+              : [{ separator: "display" }, ...shownParts(display)]),
             { separator: "engine" },
             ...(service
               ? []
