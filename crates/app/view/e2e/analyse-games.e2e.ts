@@ -43,6 +43,7 @@ describe("the analysis of selected games", () => {
     const compared = join(work, "Compared.zobrist");
     const analysed = join(work, "Analysed.zobrist");
     const stopped = join(work, "Stopped.zobrist");
+    const second = join(work, "Second.zobrist");
     const program = join(work, "Tester");
     const gate = (state: "open" | "shut") =>
       writeFileSync(`${program}.gate`, state);
@@ -58,10 +59,10 @@ describe("the analysis of selected games", () => {
         const report = () => dialog().$('table[aria-label="Analysed games"]');
         const screenshot = (name: string) =>
           app.saveScreenshot(join(screenshots, `analyse-games-${name}.png`));
-        async function chooseAnalysis() {
+        async function selectForAnalysis(last: number) {
           for (const [number, shiftKey] of [
             [1, false],
-            [3, true],
+            [last, true],
           ] as const)
             await app.execute(
               `arguments[0].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: arguments[1] }))`,
@@ -78,6 +79,9 @@ describe("the analysis of selected games", () => {
             .$("button=Analyse selected games…");
           await expect(entry).toBeDisplayed();
           await entry.click();
+        }
+        async function chooseAnalysis() {
+          await selectForAnalysis(3);
           await expect(dialog().$("h2")).toHaveText("Analyse 3 games");
         }
 
@@ -137,6 +141,25 @@ describe("the analysis of selected games", () => {
         ).toHaveValue(compared);
         await dialog().$("span=0.2 seconds per position").click();
         await screenshot("start");
+
+        // A name that is taken leaves the window and its choices for another try.
+        const reference = () =>
+          dialog().$('select[aria-label="Reference database"]');
+        await app.execute(
+          `arguments[0].value = arguments[1];
+          arguments[0].dispatchEvent(new Event("change", { bubbles: true }));`,
+          await reference().getElement(),
+          browse,
+        );
+        await expect(reference()).toHaveValue(browse);
+        await answerNextPicker("PickNewDatabasePath", compared, app);
+        await dialog().$("button=Analyse…").click();
+        await expect(dialog().$('[role="alert"]')).toHaveText(
+          `A file already exists at ${compared}. Choose a new file.`,
+        );
+        await expect(dialog().$("h2")).toHaveText("Analyse 3 games");
+        await expect(reference()).toHaveValue(browse);
+        await screenshot("name-taken");
         await answerNextPicker("PickNewDatabasePath", analysed, app);
         await dialog().$("button=Analyse…").click();
         await expect(dialog().$('p[role="status"]')).toHaveText(
@@ -158,6 +181,19 @@ describe("the analysis of selected games", () => {
         await expect(dialog()).not.toExist();
         await expect(main().$("span*=Analysing 3 games")).toBeDisplayed();
         await screenshot("hidden");
+
+        // A second choice waits, because only one analysis runs at a time.
+        await selectForAnalysis(2);
+        await expect(dialog().$("h2")).toHaveText("Analysing 3 games");
+        await expect(dialog().$("p*=have not started")).toHaveText(
+          "The 2 games you chose have not started, because only one analysis runs at a time. Wait here until this one ends, or stop it.",
+        );
+        await screenshot("second-choice");
+        await dialog().$("button=Hide").click();
+        await main().$("button=Show analysis").click();
+        await expect(dialog().$("h2")).toHaveText("Analysing 3 games");
+        await expect(dialog().$("p*=have not started")).not.toExist();
+        await dialog().$("button=Hide").click();
 
         // Leaving the page loses nothing, because Rust keeps the analysis.
         await app.$("nav").$("button=Engines").click();
@@ -200,14 +236,26 @@ describe("the analysis of selected games", () => {
         await dialog().$("button=Analyse…").click();
         await expect(report().$$("tbody tr")).toBeElementsArrayOfSize(1);
         await dialog().$("button=Hide").click();
+        await selectForAnalysis(2);
+        await dialog().$("button=Stop").click();
+        await expect(dialog().$("h2")).toHaveText("1 of 3 games analysed");
+        expect(existsSync(stopped)).toBe(true);
+        await screenshot("second-choice-next");
+        await dialog().$("button=Analyse 2 games…").click();
+        await expect(dialog().$("h2")).toHaveText("Analyse 2 games");
+        await answerNextPicker("PickNewDatabasePath", second, app);
+        await dialog().$("button=Analyse…").click();
+        await expect(report().$$("tbody tr")).toBeElementsArrayOfSize(1);
+        await expect(dialog().$("h2")).toHaveText("Analysing 2 games");
+        await expect(dialog().$("p*=have not started")).not.toExist();
+        await dialog().$("button=Hide").click();
         // This tab was open before the analysis began.
         await documentTab(app, analysed).click();
         await main().$("button=Show analysis").click();
         await dialog().$("button=Stop").click();
-        await expect(dialog().$("h2")).toHaveText("1 of 3 games analysed");
-        expect(existsSync(stopped)).toBe(true);
+        await expect(dialog().$("h2")).toHaveText("1 of 2 games analysed");
         await dialog().$("button=Open database").click();
-        await expectSelectedCollection(app, stopped);
+        await expectSelectedCollection(app, second);
         await expectNumbers(app, [1]);
       });
     } finally {

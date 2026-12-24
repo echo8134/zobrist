@@ -258,6 +258,11 @@ impl GameAnalysisTask {
 }
 
 impl GamesToAnalyse {
+    /// The engine may work for hours. A name that cannot be used must show before that.
+    pub(in crate::ipc) fn check_destination(&self) -> io::Result<()> {
+        selection::check_new_collection(&self.destination)
+    }
+
     pub(super) fn answer(
         &self,
         directory: &Path,
@@ -290,8 +295,6 @@ impl GamesToAnalyse {
         if task.stop.load(Ordering::Acquire) {
             return Ok(AnalysisEnd::Stopped);
         }
-        // The engine may work for hours. A name that cannot be used must show before that.
-        selection::check_new_collection(&self.destination)?;
         let games = selection::selected(&self.path, &self.numbers)?;
         let engine = match self.engine {
             Some(work) => Some((default_program(directory)?, work)),
@@ -804,18 +807,17 @@ done
             })
         );
         let club = club.with_engine()?;
+        let earlier = club.analyse(&[1], "Analysed.zobrist")?;
         let used = club.file("Club.zobrist");
         assert_eq!(
-            club.analyse(&[1], "Club.zobrist")?["end"],
-            json!({
-                "type":"Failed",
-                "message":format!(
-                    "A file already exists at {}. Choose a new file.",
-                    used.display()
-                )
-            })
+            club.analyse(&[1], "Club.zobrist").unwrap_err().to_string(),
+            format!(
+                "A file already exists at {}. Choose a new file.",
+                used.display()
+            )
         );
-        assert_eq!(club.picture()["done"], 0);
+        // The refused analysis never started, so the earlier result is still there.
+        assert_eq!(club.picture(), earlier);
         Ok(())
     }
 
