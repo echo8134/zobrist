@@ -4,16 +4,15 @@ mod cloud;
 use cloud::CloudEngine;
 pub use cloud::{CloudAnswer, CloudLookup, CloudVariation};
 
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Color, Position, san::SanPlus, uci::UciMove};
+use shakmaty::{Chess, Position, uci::UciMove};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_engine::{Engine, Line, LineCount, Position as EnginePosition, Score};
+use zobrist_engine::{Engine, Line, LineCount, Position as EnginePosition, numbered_moves};
 
 use super::{GamePicture, Response, SharedGames, engines::default_program};
 
@@ -127,49 +126,11 @@ pub struct AnalysisLine {
 
 impl AnalysisLine {
     fn at(line: Line, root: &Chess) -> Option<Self> {
-        Self::replay(line.moves, Self::evaluation(line.score, root.turn()), root)
-    }
-
-    fn evaluation(score: Score, perspective: Color) -> String {
-        match score {
-            Score::Centipawns(value) => {
-                let white = perspective.fold_wb(i64::from(value), -i64::from(value));
-                let sign = if white < 0 { "−" } else { "+" };
-                let magnitude = white.unsigned_abs();
-                format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100)
-            }
-            Score::Mate(value) => {
-                let winner = if value > 0 { perspective } else { !perspective };
-                let side = winner.fold_wb("White", "Black");
-                format!("{side} mates in {}", value.unsigned_abs())
-            }
-        }
+        Self::replay(line.moves, line.score.for_white(root.turn()), root)
     }
 
     fn replay(moves: Vec<String>, evaluation: String, root: &Chess) -> Option<Self> {
-        let mut position = root.clone();
-        let mut notation = String::new();
-        for coordinates in &moves {
-            let chess_move = coordinates
-                .parse::<UciMove>()
-                .ok()?
-                .to_move(&position)
-                .ok()?;
-            if !notation.is_empty() {
-                notation.push(' ');
-            }
-            if position.turn() == Color::White {
-                write!(notation, "{}. ", position.fullmoves()).ok()?;
-            } else if notation.is_empty() {
-                write!(notation, "{}... ", position.fullmoves()).ok()?;
-            }
-            write!(
-                notation,
-                "{}",
-                SanPlus::from_move_and_play_unchecked(&mut position, chess_move)
-            )
-            .ok()?;
-        }
+        let notation = numbered_moves(&moves, root)?;
         Some(Self {
             moves,
             evaluation,
