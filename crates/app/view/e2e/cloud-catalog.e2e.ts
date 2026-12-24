@@ -246,8 +246,6 @@ describe("the Cloud panel of a board", () => {
         "---",
         "Lichess Masters",
         "Lichess Online",
-        "---",
-        "Engine options…",
       ]);
       await expect(
         cloudMenu(app).$("button=Gamma Games (Planned)"),
@@ -513,13 +511,14 @@ describe("the Cloud panel of a board", () => {
     });
   }).timeout(120000);
 
-  it("opens the engine options of the board from the Cloud menu with the pointer", async () => {
+  it("opens engine options directly after inspecting Cloud with the pointer", async () => {
     const cloud = syntheticCloud();
     await withSyntheticCloud(work, cloud, async (app) => {
       await app.setWindowSize(1280, 800);
       await app.$("header").$("aria/New board").click();
       await nativeClick(app, cloudOptions(app));
-      await nativeClick(app, cloudMenu(app).$("button=Engine options…"));
+      await expect(cloudMenu(app).$("button=Engine options…")).not.toExist();
+      await nativeClick(app, title("Engine options", app));
       await expect(engineMenu(app).$("button=Lichess Engine")).toBeEnabled();
       await expect(engineMenu(app).$("button=Add engine…")).toBeEnabled();
       await expect(cloudMenu(app)).not.toExist();
@@ -551,7 +550,13 @@ describe("the Cloud panel of a board", () => {
       await cloudOptions(app).click();
       await expect(cloudMenu(app).$("button=Alpha Games")).toBeEnabled();
       await app.keys("ArrowUp");
-      await expect(cloudMenu(app).$("button=Engine options…")).toBeFocused();
+      await expect(cloudMenu(app).$("button=Lichess Online")).toBeFocused();
+      nativeKey("escape");
+      await expect(cloudOptions(app)).toBeFocused();
+      await app.execute(
+        "arguments[0].focus()",
+        await title("Engine options", app).getElement(),
+      );
       nativeKey("enter");
       await expect(engineMenu(app)).toBeDisplayed();
       await expect(cloudMenu(app)).not.toExist();

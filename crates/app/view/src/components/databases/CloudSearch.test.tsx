@@ -224,10 +224,7 @@ test("refusals have fixed messages and cloud keys stay apart from other sources"
 
 /** Draws the database tools of one board and returns its Cloud button. */
 async function drawTools(
-  controls: Pick<
-    DatabaseControls,
-    "addReference" | "references" | "openEngineOptions"
-  >,
+  controls: Pick<DatabaseControls, "addReference" | "references">,
   board: object = {},
 ) {
   const { BoardIdentity } = await import("../../component");
@@ -516,7 +513,7 @@ function rows({ split }: CloudTools) {
   );
 }
 
-test("the Cloud menu groups Lichess and the engine options below the grants and never retargets Cloud", async () => {
+test("the Cloud menu lists only the grants and Lichess and never retargets Cloud", async () => {
   const search = await connectedSearch(granted);
   const board = {};
   const [lichess, cloud] = [{}, {}];
@@ -524,8 +521,7 @@ test("the Cloud menu groups Lichess and the engine options below the grants and 
     .fn()
     .mockReturnValueOnce(lichess)
     .mockReturnValueOnce(cloud);
-  const openEngineOptions = vi.fn();
-  const tools = await drawTools({ addReference, openEngineOptions }, board);
+  const tools = await drawTools({ addReference }, board);
   expect(rows(tools)).toEqual([
     "Beta Games",
     "Zobrist Complete",
@@ -533,11 +529,7 @@ test("the Cloud menu groups Lichess and the engine options below the grants and 
     "---",
     "Lichess Masters",
     "Lichess Online",
-    "---",
-    "Engine options…",
   ]);
-  pick(tools, "Engine options…");
-  expect(openEngineOptions).toHaveBeenCalledOnce();
   expect(addReference).not.toHaveBeenCalled();
 
   pick(tools, "Lichess Online");
@@ -562,30 +554,17 @@ test("the Cloud menu groups Lichess and the engine options below the grants and 
 
 test("refused Cloud access and a full page leave the other choices of the Cloud menu", async () => {
   await connectedSearch({ type: "Refused", refusal: "Unavailable" });
-  const openEngineOptions = vi.fn();
-  expect(
-    rows(await drawTools({ addReference: vi.fn(), openEngineOptions })),
-  ).toEqual([
+  expect(rows(await drawTools({ addReference: vi.fn() }))).toEqual([
     "[Zobrist Cloud is not set up on this device.]",
     "---",
     "Lichess Masters",
     "Lichess Online",
-    "---",
-    "Engine options…",
   ]);
-  const full = await drawTools({ addReference: undefined, openEngineOptions });
+  const full = await drawTools({ addReference: undefined });
   expect(full.disabled).toBe(true);
   expect(rows(full).slice(2)).toEqual([
     "[Lichess Masters]",
     "[Lichess Online]",
-    "---",
-    "Engine options…",
-  ]);
-  // A board without engine controls has no options to open.
-  expect(rows(await drawTools({ addReference: vi.fn() })).slice(1)).toEqual([
-    "---",
-    "Lichess Masters",
-    "Lichess Online",
   ]);
   expect(ask.mock.calls).toEqual([[{ type: "ConnectCloud" }]]);
 });

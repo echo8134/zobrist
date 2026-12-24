@@ -18,7 +18,6 @@ import {
   type Component,
   type DatabaseControls,
   isSaveKey,
-  OptionsArrow,
   PublishAnalysis,
 } from "../component";
 import { IconButton } from "../controls/IconButton";
@@ -252,11 +251,6 @@ export function BoardPage({
   const [repertoireMoves, setRepertoireMoves] = useState<MoveSquares[]>([]);
   const engine = faces.find(({ beside }) => beside.analysisTools);
   const AnalysisTools = engine?.beside.analysisTools;
-  const engineArrow = useRef<HTMLButtonElement>(null);
-  // The click that chose this still has to reach the document, where it would close a menu opened now.
-  const openEngineOptions = () => {
-    window.setTimeout(() => engineArrow.current?.click());
-  };
   const { targets, add } = tiles.analysis;
   const current = targets.find(({ tile }) => controls.get(tile)?.current);
   const idle = targets.find(({ tile }) => !controls.get(tile)?.running);
@@ -469,23 +463,18 @@ export function BoardPage({
           engine={
             panel === undefined &&
             AnalysisTools && (
-              <OptionsArrow value={engineArrow}>
-                <AnalysisTools
-                  running={Boolean(current)}
-                  toggle={toggle}
-                  add={add && (() => add(true))}
-                />
-              </OptionsArrow>
+              <AnalysisTools
+                running={Boolean(current)}
+                toggle={toggle}
+                add={add && (() => add(true))}
+              />
             )
           }
           databases={
             panel === undefined &&
             DatabaseTools && (
               <>
-                <DatabaseTools
-                  {...tiles.databases}
-                  openEngineOptions={AnalysisTools && openEngineOptions}
-                />
+                <DatabaseTools {...tiles.databases} />
                 <IconButton
                   name="Repertoire hints"
                   icon={BookOpen}
