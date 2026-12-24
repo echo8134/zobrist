@@ -27,13 +27,15 @@ from pathlib import Path
 GAMES = 200_000
 WRITING = {"save games one by one", "add a batch of games", "import a PGN"}
 # A cost has to grow by more than this share, and by more than this amount, to count as slower.
+# Two builds of the same code differed by up to 0.4% in instructions, unrelated changes by up to
+# 1.6%. Bytes differed by a few, and flushes never.
 LIMITS = {
     "instructions": (0.05, 1_000_000),
     "bytes": (0.05, 65_536),
     "flushes": (0, 0),
 }
 FLUSHES = "fsync,fdatasync,sync_file_range,syncfs,msync"
-ACCEPTANCE = re.compile(r"^Slower on purpose: (.+?), because \S", re.MULTILINE)
+ACCEPTANCE = re.compile(r"^Slower on purpose: (.+?), because (?!REASON\b)\S", re.MULTILINE)
 
 
 def run(*command, **options):
@@ -215,8 +217,11 @@ def report(results, description):
     print("\n".join(rows))
     for note in notes:
         print(f"\n{note}")
-    for operation in refused:
-        print(f"check-speed: {operation} got slower", file=sys.stderr)
+    # GitHub shows such a line on the page of the pull request.
+    prefix = "::error::" if "GITHUB_ACTIONS" in os.environ else "check-speed: "
+    for operation, cost, before, after in slower:
+        if operation in refused:
+            print(f"{prefix}{operation} needs {change(before, after)} {cost}", file=sys.stderr)
     return bool(refused)
 
 
