@@ -1,18 +1,22 @@
 //! The `zobrist` command line.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use zobrist_core::game::Game;
 use zobrist_core::pgn::{self, Entry};
+use zobrist_engine::GameAnalyser;
 use zobrist_store::{
-    Database, GameColumn, GameQuery, ImportError, PendingWrite, PgnGameRow, PgnReport,
-    add_pgn_games, build_reference, import_pgn, problem_line, read_pgn_entries, replace_pgn_game,
-    upgrade_database,
+    Database, DatabaseWriter, GameColumn, GameQuery, ImportError, Novelty, OpenError, PendingWrite,
+    PgnGameRow, PgnReport, add_pgn_games, build_reference, import_pgn, problem_line,
+    read_pgn_entries, replace_pgn_game, upgrade_database,
 };
 
 /// A personal chess database.
@@ -146,6 +150,44 @@ enum DatabaseCommand {
         /// The database file to upgrade.
         database: PathBuf,
     },
+    /// Evaluate every position of the games with a local engine and write them to a new database.
+    ///
+    /// Prints one tab-separated line per finished game with its number, White, Black, the number
+    /// of moves, and how many centipawns White and Black lost per move on average. The games of
+    /// the source database do not change.
+    Analyse {
+        /// The database file to read.
+        database: PathBuf,
+        /// The database file to create.
+        destination: PathBuf,
+        /// The UCI engine program.
+        #[arg(long)]
+        engine: PathBuf,
+        /// Thinking time for each position in seconds.
+        #[arg(long, default_value = "1", value_parser = thinking_time)]
+        seconds: Duration,
+        /// The number of a game to analyse, as `list` prints it. Repeat it for several games.
+        /// Without it all games are analysed.
+        #[arg(long = "game")]
+        games: Vec<NonZeroU64>,
+    },
+    /// Find the first move of each game that no earlier game had played.
+    ///
+    /// Prints tab-separated number, White, Black, the new move, how many earlier games had the
+    /// position before it, and White, Black and date of the latest of them. A game without a new
+    /// move has the reason instead: `undated`, `known` or `no earlier game`.
+    Novelties {
+        /// The database with the games to check.
+        database: PathBuf,
+        /// The database with the earlier games. Without it, the games are compared with the
+        /// others of their own database.
+        #[arg(long)]
+        reference: Option<PathBuf>,
+        /// The number of a game to check, as `list` prints it. Repeat it for more games.
+        /// Without it, every game is checked.
+        #[arg(long = "game", value_name = "NUMBER")]
+        numbers: Vec<NonZeroU64>,
+    },
     /// Write the games in a database as PGN.
     Export {
         /// The database file to read.
@@ -155,12 +197,22 @@ enum DatabaseCommand {
 
 const MAX_KEPT_PROBLEM_LINES: usize = 10_000;
 
+fn thinking_time(text: &str) -> Result<Duration, String> {
+    text.parse()
+        .ok()
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .filter(|time| time.as_millis() > 0)
+        .ok_or_else(|| "give a number of seconds, such as 0.5".to_owned())
+}
+
 enum Failure {
+    Analyse(PathBuf, io::Error),
     Read(io::Error),
     Create(PathBuf, io::Error),
     Add(PathBuf, io::Error),
     Replace(PathBuf, io::Error),
     Upgrade(io::Error),
+    Reference(PathBuf, OpenError),
     Source(String),
     Diagnostic(io::Error),
     Write(io::Error),
@@ -232,7 +284,25 @@ fn main() -> ExitCode {
                     });
                 exit_code(&database, result)
             }
+            DatabaseCommand::Analyse {
+                database,
+                destination,
+                engine,
+                seconds,
+                games,
+            } => exit_code(
+                &database,
+                analyse(&database, &destination, &engine, seconds, games),
+            ),
             DatabaseCommand::Upgrade { database } => exit_code(&database, upgrade(&database)),
+            DatabaseCommand::Novelties {
+                database,
+                reference,
+                numbers,
+            } => {
+                let reference = reference.as_deref().unwrap_or(&database);
+                exit_code(&database, novelties(&database, reference, &numbers))
+            }
             DatabaseCommand::Export { database } => exit_code(&database, export(&database)),
         },
     }
@@ -256,6 +326,15 @@ fn exit_code(path: &Path, result: Result<usize, Failure>) -> ExitCode {
                 io::stderr(),
                 "zobrist: cannot create {}: {error}",
                 database.display()
+            )
+            .ok();
+            ExitCode::from(2)
+        }
+        Err(Failure::Analyse(engine, error)) => {
+            writeln!(
+                io::stderr(),
+                "zobrist: cannot analyse with {}: {error}",
+                engine.display()
             )
             .ok();
             ExitCode::from(2)
@@ -284,6 +363,15 @@ fn exit_code(path: &Path, result: Result<usize, Failure>) -> ExitCode {
                 io::stderr(),
                 "zobrist: cannot upgrade {}: {error}",
                 path.display()
+            )
+            .ok();
+            ExitCode::from(2)
+        }
+        Err(Failure::Reference(reference, error)) => {
+            writeln!(
+                io::stderr(),
+                "zobrist: cannot read {}: {error}",
+                reference.display()
             )
             .ok();
             ExitCode::from(2)
@@ -588,6 +676,56 @@ fn upgrade(path: &Path) -> Result<usize, Failure> {
     Ok(0)
 }
 
+fn novelties(path: &Path, reference: &Path, numbers: &[NonZeroU64]) -> Result<usize, Failure> {
+    let mut database = Database::open(path).map_err(cannot_read)?;
+    let games: Vec<(u64, Game)> = if numbers.is_empty() {
+        let games = database.games().map_err(cannot_read)?;
+        (1..)
+            .zip(games)
+            .map(|(number, game)| Ok((number, game.map_err(cannot_read)?)))
+            .collect::<Result<_, Failure>>()?
+    } else {
+        let mut selected = Vec::with_capacity(numbers.len());
+        for &number in numbers {
+            let game = database.game(number).map_err(cannot_read)?;
+            let game = game.ok_or_else(|| {
+                let reason = format!("there is no game {number}");
+                Failure::Read(io::Error::new(io::ErrorKind::NotFound, reason))
+            })?;
+            selected.push((number.get(), game));
+        }
+        selected
+    };
+    let (numbers, games): (Vec<_>, Vec<_>) = games.into_iter().unzip();
+    let unreadable = |error| Failure::Reference(reference.to_owned(), error);
+    let found = Database::open(reference)
+        .and_then(|mut reference| reference.novelties(&games))
+        .map_err(unreadable)?;
+    let mut output = io::stdout().lock();
+    for ((number, game), novelty) in numbers.into_iter().zip(&games).zip(found) {
+        let PgnGameRow { white, black, .. } = PgnGameRow::new(number, game);
+        write!(output, "{number}\t{white}\t{black}\t")?;
+        match novelty {
+            Novelty::Move {
+                notation,
+                earlier,
+                latest,
+                ..
+            } => {
+                let PgnGameRow {
+                    white, black, date, ..
+                } = *latest;
+                writeln!(output, "{notation}\t{earlier}\t{white}\t{black}\t{date}")?;
+            }
+            Novelty::Known => writeln!(output, "known")?,
+            Novelty::NoEarlierGame => writeln!(output, "no earlier game")?,
+            Novelty::Undated => writeln!(output, "undated")?,
+        }
+    }
+    output.flush()?;
+    Ok(0)
+}
+
 fn export(path: &Path) -> Result<usize, Failure> {
     let mut database = Database::open(path).map_err(cannot_read)?;
     // A damaged database prints no games rather than some of them.
@@ -598,6 +736,57 @@ fn export(path: &Path) -> Result<usize, Failure> {
         output.write(&game).map_err(Failure::Write)?;
     }
     output.output.flush().map_err(Failure::Write)?;
+    Ok(0)
+}
+
+fn analyse(
+    source: &Path,
+    destination: &Path,
+    program: &Path,
+    thinking_time: Duration,
+    mut numbers: Vec<NonZeroU64>,
+) -> Result<usize, Failure> {
+    let mut database = Database::open(source).map_err(cannot_read)?;
+    let last = database.game_count();
+    if numbers.is_empty() {
+        numbers = (1..=last).filter_map(NonZeroU64::new).collect();
+    }
+    let no_game = |number| Failure::Read(io::Error::other(format!("it has no game {number}")));
+    if let Some(number) = numbers.iter().find(|number| number.get() > last) {
+        return Err(no_game(*number));
+    }
+    let cannot_create = |error| Failure::Create(destination.to_owned(), error);
+    // Refuses an existing target now and not after hours of analysis.
+    let mut writer = DatabaseWriter::create(destination).map_err(cannot_create)?;
+    let cannot_analyse = |error| Failure::Analyse(program.to_owned(), error);
+    let mut engine =
+        GameAnalyser::start(program, &BTreeMap::new(), thinking_time).map_err(cannot_analyse)?;
+    let never = AtomicBool::new(false);
+    for number in numbers {
+        let game = database
+            .game(number)
+            .map_err(cannot_read)?
+            .ok_or_else(|| no_game(number))?;
+        let Some(analysed) = engine
+            .analyse(game, &never, || ())
+            .map_err(cannot_analyse)?
+        else {
+            break;
+        };
+        writer.push(&analysed.game).map_err(cannot_create)?;
+        let row = PgnGameRow::new(number.get(), &analysed.game);
+        let loss = |loss: Option<u32>| loss.map_or("-".to_owned(), |loss| loss.to_string());
+        writeln!(
+            io::stdout().lock(),
+            "{number}\t{}\t{}\t{}\t{}\t{}",
+            row.white,
+            row.black,
+            analysed.game.counts().main_line_moves,
+            loss(analysed.white_loss),
+            loss(analysed.black_loss),
+        )?;
+    }
+    writer.finish().map_err(cannot_create)?;
     Ok(0)
 }
 

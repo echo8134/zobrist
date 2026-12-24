@@ -506,3 +506,182 @@ fn reference_refuses_conflicts_or_incomplete_sources_before_publication() {
         assert!(!database.exists());
     }
 }
+
+#[cfg(unix)]
+mod analyse {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use zobrist_store::Database;
+
+    use super::*;
+
+    /// White stands half a pawn better in every position, except after 1. e4.
+    const ENGINE: &str = r#"#!/bin/sh
+while read -r command; do
+    case "$command" in
+      uci) echo uciok ;;
+      isready) echo readyok ;;
+      'position startpos') score=50 ;;
+      'position startpos moves e2e4') score=30 ;;
+      position*) set -- ${command#*moves}; score=$((50 - $# % 2 * 100)) ;;
+      'go movetime 20') echo "info depth 5 score cp $score pv e2e4"; echo 'bestmove e2e4' ;;
+      quit) exit ;;
+    esac
+done
+"#;
+
+    fn start(name: &str) -> io::Result<(Directory, PathBuf, PathBuf)> {
+        let directory = Directory::new(name)?;
+        let pgn = directory.0.join("games.pgn");
+        fs::write(
+            &pgn,
+            "[White \"Ada\"]\n[Black \"Ben\"]\n\n1. e4 {Centre.} e5 *\n\n\
+             [White \"Cora\"]\n[Black \"Dan\"]\n\n1. d4 *\n",
+        )?;
+        let database = directory.0.join("games.zobrist");
+        assert!(create(&pgn, &database)?.status.success());
+        let engine = directory.0.join("engine");
+        fs::write(&engine, ENGINE)?;
+        fs::set_permissions(&engine, fs::Permissions::from_mode(0o700))?;
+        Ok((directory, database, engine))
+    }
+
+    fn analyse(database: &Path, engine: &Path, target: &Path, more: &[&str]) -> io::Result<Output> {
+        command()
+            .args(["database", "analyse", "--engine"])
+            .args([engine, database, target])
+            .args(if more.contains(&"--seconds") {
+                &[][..]
+            } else {
+                &["--seconds", "0.02"]
+            })
+            .args(more)
+            .output()
+    }
+
+    #[test]
+    fn writes_the_evaluated_games_to_a_new_database() {
+        let (directory, database, engine) = start("analyse").unwrap();
+        let source = fs::read(&database).unwrap();
+        let target = directory.0.join("analysed.zobrist");
+        let output = analyse(&database, &engine, &target, &[]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "1\tAda\tBen\t2\t80\t80\n2\tCora\tDan\t1\t0\t-\n"
+        );
+        assert_eq!(output.status.code(), Some(0));
+        let text = String::from_utf8(export(&target).unwrap().stdout).unwrap();
+        assert!(text.contains("1. e4 {Centre.} {[%eval -0.30]} 1... e5 {[%eval 0.50]} *"));
+        assert!(text.contains("1. d4 {[%eval 0.50]} *"));
+        assert_eq!(fs::read(&database).unwrap(), source);
+
+        let chosen = directory.0.join("chosen.zobrist");
+        let output = analyse(&database, &engine, &chosen, &["--game", "2"]).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "2\tCora\tDan\t1\t0\t-\n"
+        );
+        assert_eq!(Database::open(&chosen).unwrap().game_count(), 1);
+    }
+
+    #[test]
+    fn refuses_before_it_creates_or_replaces_a_file() {
+        let (directory, database, engine) = start("analyse-refusals").unwrap();
+        let refused = |output: io::Result<Output>, reason: &str| {
+            let output = output.unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+            let message = String::from_utf8(output.stderr).unwrap();
+            assert!(message.contains(reason), "{message}");
+        };
+        let target = directory.0.join("analysed.zobrist");
+        refused(
+            analyse(&database, &engine, &target, &["--game", "3"]),
+            "games.zobrist: it has no game 3",
+        );
+        refused(
+            analyse(&database, Path::new("/bin/true"), &target, &[]),
+            "zobrist: cannot analyse with /bin/true: ",
+        );
+        refused(
+            analyse(&database, &engine, &target, &["--seconds", "0"]),
+            "give a number of seconds, such as 0.5",
+        );
+        assert!(!target.exists());
+        fs::write(&target, "mine").unwrap();
+        refused(
+            analyse(&database, &engine, &target, &[]),
+            "zobrist: cannot create ",
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+    }
+}
+
+#[test]
+fn novelties_name_the_new_move_and_the_latest_earlier_game() {
+    let directory = Directory::new("novelties").unwrap();
+    let file = |name: &str| directory.0.join(name);
+    fs::write(
+        file("games.pgn"),
+        "[White \"Ada\"]\n[Black \"Ben\"]\n[Date \"1990.01.01\"]\n\n1. e4 e5 *\n\n\
+         [White \"Cora\"]\n[Black \"Dan\"]\n[Date \"1995.01.01\"]\n\n1. e4 c5 2. Nf3 *\n\n\
+         [White \"Eve\"]\n[Black \"Finn\"]\n\n1. d4 *\n",
+    )
+    .unwrap();
+    fs::write(
+        file("reference.pgn"),
+        "[White \"Gus\"]\n[Black \"Hal\"]\n[Date \"1980.??.??\"]\n\n1. e4 c5 2. Nf3 d6 *\n",
+    )
+    .unwrap();
+    for name in ["games", "reference"] {
+        let (pgn, database) = (format!("{name}.pgn"), format!("{name}.zobrist"));
+        create(&file(&pgn), &file(&database)).unwrap();
+    }
+    let novelties = |options: &[&str]| {
+        let mut command = command();
+        command.current_dir(&directory.0);
+        command.args(["database", "novelties", "games.zobrist"]);
+        let output = command.args(options).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    assert_eq!(
+        novelties(&[]),
+        (
+            Some(0),
+            "1\tAda\tBen\tno earlier game\n\
+             2\tCora\tDan\t1... c5\t1\tAda\tBen\t1990.01.01\n\
+             3\tEve\tFinn\tundated\n"
+                .to_owned(),
+            String::new()
+        )
+    );
+    let reference = ["--reference", "reference.zobrist"];
+    assert_eq!(
+        novelties(&[&reference[..], &["--game", "2", "--game", "1"]].concat()),
+        (
+            Some(0),
+            "2\tCora\tDan\tknown\n1\tAda\tBen\t1... e5\t1\tGus\tHal\t1980.??.??\n".to_owned(),
+            String::new()
+        )
+    );
+    let refused = |options: &[&str], reason: &str| {
+        assert_eq!(
+            novelties(options),
+            (Some(2), String::new(), format!("zobrist: {reason}\n"))
+        );
+    };
+    refused(
+        &["--game", "4"],
+        "cannot read games.zobrist: there is no game 4",
+    );
+    refused(
+        &["--reference", "games.pgn"],
+        "cannot read games.pgn: not a zobrist database",
+    );
+}

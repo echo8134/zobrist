@@ -1,5 +1,9 @@
 //! A local UCI engine and the lines it reports for the current board position.
 
+mod game_analysis;
+
+pub use game_analysis::{AnalysedGame, GameAnalyser};
+
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
@@ -8,6 +12,9 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Fen, uci::UciMove};
+use zobrist_core::game::Move;
 
 /// The evaluation in the root side-to-move's perspective.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +41,38 @@ pub struct Position {
     pub command: String,
     /// Nonstandard castling rights require the program's `UCI_Chess960` option.
     pub chess960: bool,
+}
+
+impl Position {
+    /// The search for `position`, which these moves reached from the start of the game. The
+    /// engine needs the moves too, to see repetitions.
+    #[must_use]
+    pub fn after(start: &Chess, moves: &[Move], position: &Chess) -> Self {
+        let mode = start.castles().mode();
+        let from = |position| Fen::from_position(position, EnPassantMode::Always);
+        let fen = from(start);
+        let mut command = if fen == Fen::default() {
+            "position startpos".to_owned()
+        } else {
+            format!("position fen {fen}")
+        };
+        if !moves.is_empty() {
+            command.push_str(" moves");
+        }
+        for played in moves {
+            let Move::Legal(chess_move) = *played else {
+                // PGN threat annotations can pass a turn. UCI game histories contain legal moves.
+                command = format!("position fen {}", from(position));
+                break;
+            };
+            command.push(' ');
+            command.push_str(&UciMove::from_move(chess_move, mode).to_string());
+        }
+        Self {
+            command,
+            chess960: mode == CastlingMode::Chess960,
+        }
+    }
 }
 
 /// Number of principal variations requested for a position, from one to five.
@@ -254,7 +293,7 @@ pub struct EngineOption {
 
 /// Check a local program's UCI handshake and readiness, then exit without a search.
 pub fn test_engine(path: &Path) -> io::Result<Identity> {
-    handshake(path, |_| {})
+    handshake(path, |_| {}).map(|(_, identity)| identity)
 }
 
 /// Read a program's advertised controls without setting any options or starting a search.
@@ -264,7 +303,7 @@ pub fn engine_options(path: &Path) -> io::Result<Vec<EngineOption>> {
     Ok(options.into_list())
 }
 
-fn handshake(path: &Path, mut observe: impl FnMut(&str)) -> io::Result<Identity> {
+fn handshake(path: &Path, mut observe: impl FnMut(&str)) -> io::Result<(Program, Identity)> {
     let program = Program::launch(path).map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -306,7 +345,7 @@ fn handshake(path: &Path, mut observe: impl FnMut(&str)) -> io::Result<Identity>
                 identified = true;
                 send("isready")?;
             }
-            (true, "readyok") => return Ok(identity),
+            (true, "readyok") => return Ok((program, identity)),
             (false, _) => match identification(&line) {
                 Some(("name", value)) => identity.name = Some(value),
                 Some(("author", value)) => identity.author = Some(value),

@@ -2,6 +2,7 @@
 import type { CollectionCard } from "./CollectionCard";
 import type { DatabaseGameQuery } from "./DatabaseGameQuery";
 import type { DatabaseMember } from "./DatabaseMember";
+import type { GamesToAnalyse } from "./GamesToAnalyse";
 import type { SelectionAction } from "./SelectionAction";
 import type { TagEdit } from "./TagEdit";
 
@@ -40,7 +41,7 @@ numbers: Array<number>,
 /**
  * What to do with the games.
  */
-action: SelectionAction, } | { "type": "ComposeDatabase", 
+action: SelectionAction, } | { "type": "AnalyseDatabaseGames" } & GamesToAnalyse | { "type": "ComposeDatabase", 
 /**
  * Zero, one or multiple registered inputs in the intended order.
  */

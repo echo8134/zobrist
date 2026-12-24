@@ -27,6 +27,7 @@ import type { EngineEntry } from "./EngineEntry";
 import type { EngineOffer } from "./EngineOffer";
 import type { ExplorerAnswer } from "./ExplorerAnswer";
 import type { FileCollection } from "./FileCollection";
+import type { GameAnalysis } from "./GameAnalysis";
 import type { GamePicture } from "./GamePicture";
 import type { GameRow } from "./GameRow";
 import type { LibraryResult } from "./LibraryResult";
@@ -138,7 +139,11 @@ entries: Array<DatabaseEntry> | null, } | { "type": "UseDatabaseGames",
 /**
  * Full PGN to copy. Absent after an export or a new Training collection.
  */
-text: string | null, } | { "type": "PrepareToClose", 
+text: string | null, } | { "type": "AnalyseDatabaseGames", 
+/**
+ * The finished games and what became of them.
+ */
+analysis: GameAnalysis, } | { "type": "PrepareToClose", 
 /**
  * The sentence to show while waiting.
  */
@@ -450,7 +455,11 @@ problems: number,
 /**
  * First diagnostic, in source order.
  */
-firstProblem: string | null, } | { "type": "CancelDatabaseImport", 
+firstProblem: string | null, } | { "type": "PollGameAnalysis", 
+/**
+ * Absent before the first one.
+ */
+analysis: GameAnalysis | null, } | { "type": "StopGameAnalysis" } | { "type": "CancelDatabaseImport", 
 /**
  * When true, the import can no longer create the destination.
  */
@@ -492,9 +501,9 @@ total: number, } | { "type": "AddDatabase",
  */
 entries: Array<DatabaseEntry>, 
 /**
- * The verified number of games in the database.
+ * The verified number of games, or none while an earlier format is being converted.
  */
-games: number, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
+games: number | null, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
 /**
  * The registered collections after the import.
  */
@@ -524,9 +533,9 @@ warnings: number,
  */
 cleanup: string | null, } | { "type": "InspectDatabase", 
 /**
- * The verified number of games in the database.
+ * The verified number of games, or none while an earlier format is being converted.
  */
-games: number, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
+games: number | null, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
 /**
  * Names and locations after removal.
  */

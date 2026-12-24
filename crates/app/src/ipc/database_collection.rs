@@ -1,6 +1,7 @@
 //! Native databases that the player has registered on this device.
 
 mod chess_base;
+mod game_analysis;
 pub(super) mod library;
 mod open_files;
 mod selection;
@@ -9,6 +10,8 @@ mod upgrades;
 pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
+pub(super) use game_analysis::GameAnalysisTask;
+pub use game_analysis::{GameAnalysis, GamesToAnalyse};
 pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
 pub use selection::SelectionAction;
 
@@ -97,6 +100,8 @@ pub enum DatabaseRequest {
         /// What to do with the games.
         action: SelectionAction,
     },
+    /// Let the default engine evaluate the games selected in one collection.
+    AnalyseDatabaseGames(GamesToAnalyse),
     /// Create an empty, copied or merged collection at a new path.
     ComposeDatabase {
         /// Zero, one or multiple registered inputs in the intended order.
@@ -183,6 +188,7 @@ impl DatabaseRequest {
                 numbers,
                 action,
             } => selection::answer(directory, &path, &numbers, action, write),
+            Self::AnalyseDatabaseGames(games) => games.answer(directory, write),
             Self::ComposeDatabase {
                 sources,
                 destination,
@@ -385,8 +391,13 @@ pub(super) fn check_destination(directory: &Path, path: &Path) -> io::Result<()>
     Ok(())
 }
 
-fn game_count(path: &Path) -> io::Result<u64> {
-    Ok(open_database(path)?.game_count())
+/// The number of games, or none while the collection is being converted.
+fn game_count(path: &Path) -> io::Result<Option<u64>> {
+    match open_database(path) {
+        Ok(database) => Ok(Some(database.game_count())),
+        Err(error) if upgrades::goes_on(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn open_comparison(paths: &[PathBuf]) -> io::Result<Vec<Database>> {

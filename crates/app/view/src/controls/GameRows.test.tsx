@@ -94,6 +94,7 @@ test("the menu names the games it acts on and leaves the selection alone", () =>
     "Copy game",
     "Export game…",
     "Train with game…",
+    "Analyse game…",
     "Copy row",
   ]);
   const selected = menus[1]?.slice(3);
@@ -101,13 +102,15 @@ test("the menu names the games it acts on and leaves the selection alone", () =>
     "Copy selected games",
     "Export selected games…",
     "Train with selected games…",
+    "Analyse selected games…",
     "Copy selected rows",
   ]);
-  for (const entry of selected?.slice(0, 3) ?? []) entry.run();
+  for (const entry of selected?.slice(0, 4) ?? []) entry.run();
   expect(act.mock.calls).toEqual([
     [17, "Copy"],
     [17, "Export"],
     [17, "Train"],
+    [17, "Analyse"],
   ]);
   expect(select).not.toHaveBeenCalled();
 });

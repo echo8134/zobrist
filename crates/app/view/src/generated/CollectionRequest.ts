@@ -30,7 +30,7 @@ destination: string, } | { "type": "CancelDatabaseImport",
 /**
  * The pending collection's path.
  */
-destination: string, } | { "type": "PickChessBaseSource" } | { "type": "CancelChessBaseImport", 
+destination: string, } | { "type": "PollGameAnalysis" } | { "type": "StopGameAnalysis" } | { "type": "PickChessBaseSource" } | { "type": "CancelChessBaseImport", 
 /**
  * Destination of the conversion shown in this dialog.
  */

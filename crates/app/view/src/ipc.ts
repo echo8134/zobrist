@@ -100,6 +100,7 @@ export function ask<Asked extends Request>(
   )
     return answer;
   if (
+    request.type === "AnalyseDatabaseGames" ||
     request.type === "ComposeDatabase" ||
     request.type === "ImportDatabase" ||
     request.type === "ImportLichessStudy" ||
