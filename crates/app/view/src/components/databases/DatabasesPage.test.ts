@@ -1,7 +1,7 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { PageApp } from "../../component";
 import { ask } from "../../ipc";
-import { convertPgn } from "./DatabasesPage";
+import { convertPgn, followCollection } from "./DatabasesPage";
 
 vi.mock("../../ipc", () => ({ ask: vi.fn(), errorText: String }));
 
@@ -21,6 +21,10 @@ const requests = () => vi.mocked(ask).mock.calls.map(([request]) => request);
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(ask).mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 test("converting a PGN names its source to the picker, and a cancelled picker imports nothing", async () => {
@@ -56,4 +60,43 @@ test("converting a PGN names its source to the picker, and a cancelled picker im
     "Another name",
     undefined,
   );
+});
+
+test("a collection in conversion shows its games once it is done, or why it failed", async () => {
+  vi.useFakeTimers();
+  const path = "/Games/Archive.zobrist";
+  const answer = (games: number | null) =>
+    ({ type: "InspectDatabase", games }) as const;
+  const received = vi.fn();
+
+  vi.mocked(ask)
+    .mockResolvedValueOnce(answer(null))
+    .mockResolvedValueOnce(answer(null))
+    .mockResolvedValueOnce(answer(40_000));
+  followCollection(path, received);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(received.mock.calls).toEqual([
+    [{ kind: "Converting", path }],
+    [{ kind: "Converting", path }],
+    [{ kind: "Count", path, games: 40_000 }],
+  ]);
+
+  received.mockClear();
+  vi.mocked(ask)
+    .mockResolvedValueOnce(answer(null))
+    .mockRejectedValueOnce("damaged zobrist database");
+  followCollection(path, received);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(received.mock.calls).toEqual([
+    [{ kind: "Converting", path }],
+    [{ kind: "Failed", path, message: "damaged zobrist database" }],
+  ]);
+
+  vi.mocked(ask).mockClear();
+  vi.mocked(ask).mockResolvedValue(answer(null));
+  const leave = followCollection(path, received);
+  await vi.advanceTimersByTimeAsync(0);
+  leave();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(requests()).toEqual([{ type: "InspectDatabase", path }]);
 });
