@@ -8,7 +8,8 @@ use std::sync::Arc;
 use zobrist_core::game::Game;
 use zobrist_core::pgn::Entry;
 
-use crate::{Database, DatabaseWriter, PendingWrite, PgnBatch};
+use crate::codec::Location;
+use crate::{Database, DatabaseWriter, PendingWrite, PgnBatch, position_index_path};
 
 impl Database {
     /// Volume and file number of the snapshot, even after its path has been reused.
@@ -62,23 +63,28 @@ pub fn append_database_game_excluding(
             "Choose a different database to keep the source unchanged.",
         ));
     }
-    let mut input = Database::from_file(source.try_clone()?).map_err(io::Error::other)?;
-    let number = input.game_count() + 1;
+    let mut earlier = Database::from_file(source.try_clone()?).map_err(io::Error::other)?;
     let task = PendingWrite::default();
-    let mut writer = DatabaseWriter::stage(&path, &task)?;
-    for previous in input.games().map_err(io::Error::other)? {
-        writer.push(&previous.map_err(io::Error::other)?)?;
+    // An index that fits these games was written from a replay of them all.
+    if !matches!(
+        earlier.use_position_index(&position_index_path(&path)),
+        Ok(true)
+    ) {
+        earlier.replay(&task, |_| None::<()>)?;
     }
-    drop(input);
+    let mut writer = DatabaseWriter::stage_after(earlier.clone(), &path, &task, |text| {
+        let mut tags = game.tags().iter();
+        tags.any(|tag| tag.name == text || tag.value == text)
+    })?;
     writer.push(game)?;
     let prepared = writer.prepare_segment(&task)?;
     fs::set_permissions(&prepared, original.permissions())?;
 
-    let file_identity = verify_append(&path, &prepared, number - 1, 1, |added| added == game)?;
+    let file_identity = verify_append(&earlier, &prepared, 1, |added| added == game)?;
     publish_append(&path, &prepared, &source, &original)?;
     drop(writer);
     Ok(AppendedGame {
-        number,
+        number: earlier.game_count() + 1,
         file_identity,
         sync_error: parent.sync_all().err(),
     })
@@ -109,35 +115,37 @@ fn open_for_append(path: &Path) -> io::Result<(File, File, fs::Metadata)> {
     Ok((parent, source, original))
 }
 
-/// Checks that the prepared file holds the `previous` games of the collection unchanged and in
+/// Checks that the prepared file holds the games of the `earlier` collection unchanged and in
 /// place, followed by `added` games that `expected` accepts in order.
 fn verify_append(
-    path: &Path,
+    earlier: &Database,
     prepared: &Path,
-    previous: u64,
     added: u64,
     mut expected: impl FnMut(&Game) -> bool,
 ) -> io::Result<[u64; 2]> {
-    let mut result = Database::open(prepared).map_err(io::Error::other)?;
+    let unexpected = |problem: &str| io::Error::new(io::ErrorKind::InvalidData, problem);
+    let result = Database::open(prepared).map_err(io::Error::other)?;
     let identity = result.file_identity()?;
-    let mut current = Database::open(path).map_err(io::Error::other)?;
-    if result.game_count() != previous + added || current.game_count() != previous {
-        return Err(changed_collection());
-    }
-    let mut written = result.games().map_err(io::Error::other)?;
-    let mut next = || written.next().transpose().map_err(io::Error::other);
-    for game in current.games().map_err(io::Error::other)? {
-        if next()? != Some(game.map_err(io::Error::other)?) {
-            return Err(changed_collection());
-        }
-    }
-    for _ in 0..added {
-        if !next()?.is_some_and(|game| expected(&game)) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "The new game did not read back unchanged.",
+    for (number, part) in earlier.parts.into_iter().enumerate() {
+        if !result.starts_with(number, part)? {
+            return Err(unexpected(
+                "The existing games did not read back unchanged.",
             ));
         }
+    }
+    let first = earlier.game_count();
+    let mut written = 0;
+    for game in result
+        .games_from(first, Location::after(earlier))
+        .map_err(io::Error::other)?
+    {
+        written += 1;
+        if !expected(&game.map_err(io::Error::other)?) {
+            return Err(unexpected("The new game did not read back unchanged."));
+        }
+    }
+    if written != added {
+        return Err(unexpected("The new game did not read back unchanged."));
     }
     Ok(identity)
 }
@@ -164,7 +172,7 @@ impl PgnBatch {
         mut self,
         target: &Path,
         expected: Option<[u64; 2]>,
-        key: impl Fn(&Game) -> Option<String>,
+        key: impl Fn(&Game) -> Option<String> + Sync,
         remember: impl FnOnce(&Path) -> io::Result<()>,
     ) -> io::Result<AddedGames> {
         let games = self.games.ok_or_else(crate::pgn_file::failed_write)?;
@@ -175,30 +183,20 @@ impl PgnBatch {
         let task = Arc::clone(&self.write);
         task.check()?;
         let path = std::path::absolute(target)?;
-        let original = if let Some(identity) = expected {
-            let opened = open_for_append(&path)?;
-            if file_identity(&opened.1)? != identity {
+        let mut seen = HashSet::new();
+        let (mut writer, original) = if let Some(identity) = expected {
+            let (parent, source, metadata) = open_for_append(&path)?;
+            if file_identity(&source)? != identity {
                 return Err(changed_collection());
             }
-            Some(opened)
+            let mut earlier = Database::from_file(source.try_clone()?).map_err(io::Error::other)?;
+            seen.extend(earlier.replay(&task, &key)?);
+            // The writer keeps its own dictionary, so forget the one that the games needed.
+            earlier.indexes = Arc::default();
+            let writer = DatabaseWriter::stage_after(earlier.clone(), &path, &task, |_| true)?;
+            (writer, Some((parent, source, metadata, earlier)))
         } else {
-            None
-        };
-        let mut seen = HashSet::new();
-        let mut previous = 0;
-        let mut writer = if let Some((_, source, _)) = &original {
-            let mut input = Database::from_file(source.try_clone()?).map_err(io::Error::other)?;
-            previous = input.game_count();
-            let mut writer = DatabaseWriter::stage(&path, &task)?;
-            for game in input.games().map_err(io::Error::other)? {
-                task.check()?;
-                let game = game.map_err(io::Error::other)?;
-                seen.extend(key(&game));
-                writer.push(&game)?;
-            }
-            writer
-        } else {
-            DatabaseWriter::create_for_task(&path, &task)?
+            (DatabaseWriter::create_for_task(&path, &task)?, None)
         };
 
         let mut added = Vec::new();
@@ -243,7 +241,7 @@ impl PgnBatch {
             return Ok(report);
         }
         let prepared = writer.prepare_segment(&task)?;
-        let Some((parent, source, metadata)) = original else {
+        let Some((parent, source, metadata, earlier)) = original else {
             let parent = crate::open_directory(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
             task.begin_publication()?;
             remember(&prepared)?;
@@ -254,7 +252,7 @@ impl PgnBatch {
         };
         fs::set_permissions(&prepared, metadata.permissions())?;
         let mut names = added.iter();
-        verify_append(&path, &prepared, previous, report.added, |game| {
+        verify_append(&earlier, &prepared, report.added, |game| {
             key(game).as_ref() == names.next()
         })?;
         task.begin_publication()?;
@@ -406,7 +404,9 @@ mod tests {
         let mut writer = DatabaseWriter::create(&prepared)?;
         writer.push(&pending)?;
         writer.finish()?;
-        verify_append(&path, &prepared, 0, 1, |game| game == &pending)?;
+        verify_append(&Database::open(&path).unwrap(), &prepared, 1, |game| {
+            game == &pending
+        })?;
 
         let other = GameBuilder::new(Vec::new(), Chess::new()).finish("1-0".parse().unwrap());
         assert_eq!(append_database_game(&path, &other)?.number, 1);
@@ -551,6 +551,40 @@ mod tests {
             .unwrap();
         assert_eq!(kept.counts().comments, 1);
         assert_eq!(kept.counts().variations, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_batch_gives_the_same_file_as_writing_all_games_at_once() -> io::Result<()> {
+        const GAMES: [&str; 5] = [
+            "[White \"Ada\"]\n[Black \"Bo\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n",
+            "[White \"Bo\"]\n[Black \"Ada\"]\n[Result \"0-1\"]\n\n{Start} 1. d4 $1 (1. c4 c5) d5 0-1\n",
+            "[White \"Cy\"]\n[Round \"Ada\"]\n[Result \"0-1\"]\n\n0-1\n",
+            "[FEN \"4k3/8/8/8/8/8/8/4K2R w K - 0 1\"]\n[White \"New\"]\n[Result \"1-0\"]\n\n1. O-O 1-0\n",
+            "[Round \"New\"]\n[Black \"Cy\"]\n[Result \"1/2-1/2\"]\n\n1. e4 {Last} 1/2-1/2\n",
+        ];
+        let root = StagingDirectory::beside(&env::temp_dir().join("batch.zobrist"))?;
+        let add = |path: &Path, games: &[&str], identity| {
+            let mut batch = PgnBatch::new()?;
+            for game in games {
+                batch.push(game)?;
+            }
+            let key = |game: &Game| Some(format!("{:?}", game.tags()));
+            batch.add_new_to_database(path, identity, key, |_| Ok(()))
+        };
+        let whole = root.0.join("whole.zobrist");
+        assert_eq!(add(&whole, &GAMES, None)?.added, 5);
+        for first in 1..5 {
+            let path = root.0.join(format!("{first}.zobrist"));
+            add(&path, &GAMES[..first], None)?;
+            let identity = file_identity(&File::open(&path)?)?;
+            let added = add(&path, &GAMES, Some(identity))?;
+            assert_eq!(
+                (added.added, added.skipped),
+                (5 - first as u64, first as u64)
+            );
+            assert!(fs::read(&path)? == fs::read(&whole)?);
+        }
         Ok(())
     }
 

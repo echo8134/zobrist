@@ -103,6 +103,7 @@ const FIRST_PART: u64 = FILE_HEADER + 8;
 const PARTS: usize = 7;
 const TABLE_BYTES: usize = PARTS * 24;
 const POSITION_STRIDE: u64 = 8;
+const COPY_BUFFER: usize = 128 * 1024;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 /// Why a database could not be opened or a stored game could not be read.
@@ -275,7 +276,15 @@ impl Database {
     pub fn games(
         &mut self,
     ) -> Result<impl Iterator<Item = Result<Game, OpenError>> + '_, OpenError> {
-        let mut decoder = self.decoder()?;
+        self.games_from(0, codec::Location::default())
+    }
+
+    fn games_from(
+        &self,
+        number: u64,
+        location: codec::Location,
+    ) -> Result<impl Iterator<Item = Result<Game, OpenError>> + '_, OpenError> {
+        let mut decoder = codec::Decoder::new(self, number, location)?;
         let mut finished = false;
         Ok(iter::from_fn(move || {
             if finished {
@@ -437,6 +446,8 @@ impl Drop for StagingDirectory {
 /// Accepts one game at a time. Finishing the writer publishes the complete database.
 pub struct DatabaseWriter {
     target: PathBuf,
+    /// The collection whose parts come before those of the added games.
+    earlier: Option<Database>,
     parts: [BufWriter<File>; PARTS],
     staging: Arc<StagingDirectory>,
     encoder: Option<codec::Encoder>,
@@ -472,10 +483,27 @@ impl DatabaseWriter {
             ];
             Ok(Self {
                 target: target.to_owned(),
+                earlier: None,
                 parts,
                 staging,
                 encoder: Some(codec::Encoder::default()),
             })
+        })
+    }
+
+    /// Starts a database with the unchanged games of another one. The writer looks up only the
+    /// tag names and values that the added games `need`.
+    fn stage_after(
+        earlier: Database,
+        target: &Path,
+        task: &PendingWrite,
+        need: impl Fn(&str) -> bool,
+    ) -> io::Result<Self> {
+        let encoder = codec::Encoder::after(&earlier, need)?;
+        Ok(Self {
+            earlier: Some(earlier),
+            encoder: Some(encoder),
+            ..Self::stage(target, task)?
         })
     }
 
@@ -497,21 +525,33 @@ impl DatabaseWriter {
     fn prepare_segment(&mut self, task: &PendingWrite) -> io::Result<PathBuf> {
         self.encoder.take().ok_or_else(failed_push)?;
         let path = self.staging.0.join("database");
-        let mut file = BufWriter::new(task.prepare(|_| File::create_new(&path))?);
+        let file = task.prepare(|_| File::create_new(&path))?;
+        let mut file = BufWriter::with_capacity(COPY_BUFFER, file);
         file.write_all(MAGIC)?;
         file.write_all(&VERSION.to_le_bytes())?;
         file.write_all(&0_u64.to_le_bytes())?;
         let mut table = Vec::with_capacity(TABLE_BYTES);
         let mut next = FIRST_PART;
-        for (kind, part) in (1_u32..).zip(&mut self.parts) {
+        for ((kind, number), part) in (1_u32..).zip(0..).zip(&mut self.parts) {
+            let mut length = 0;
+            let mut checksum = Hasher::new();
+            if let Some(earlier) = &self.earlier {
+                task.check()?;
+                // Opening the new file measures these bytes again, which proves the copy.
+                length = io::copy(&mut earlier.part_reader(number, 0)?, &mut file)?;
+                let stored = earlier.parts[number];
+                checksum = Hasher::new_with_initial_len(stored.checksum, stored.length);
+            }
             part.flush()?;
             let source = part.get_mut();
             source.rewind()?;
-            let (length, checksum) = copy_with_checksum(source, &mut file)?;
+            let (added, added_checksum) = copy_with_checksum(source, &mut file)?;
+            checksum.combine(&Hasher::new_with_initial_len(added_checksum, added));
+            length += added;
             table.extend_from_slice(&kind.to_le_bytes());
             table.extend_from_slice(&next.to_le_bytes());
             table.extend_from_slice(&length.to_le_bytes());
-            table.extend_from_slice(&checksum.to_le_bytes());
+            table.extend_from_slice(&checksum.finalize().to_le_bytes());
             next += length;
         }
         file.write_all(&table)?;

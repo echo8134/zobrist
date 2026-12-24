@@ -15,7 +15,7 @@ use shakmaty::{CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_store::{
     ComparisonMove, Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, PendingWrite,
-    PgnGameRow, PositionComparison, append_database_game, pgn_year,
+    PgnGameRow, PositionComparison, append_database_game, pgn_year, position_index_path,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -599,6 +599,28 @@ fn games_added_later_are_found_until_there_are_too_many() {
         let found = search(&database, &after("e4").unwrap(), None, 101, None).unwrap();
         assert_eq!(found.total, count);
         assert_eq!(found.rows[0].row.number, 10_001);
+    }
+}
+
+#[test]
+fn an_added_game_gives_the_same_file_as_writing_all_games_at_once() {
+    let directory = Directory::new("append").unwrap();
+    let games = varied_games(90).unwrap();
+    let whole = directory.0.join("whole");
+    for first in [0, 1, 40] {
+        for with_index in [false, true] {
+            let path = directory.0.join(format!("{first}-{with_index}"));
+            store(&path, &games[..first]).unwrap();
+            if with_index {
+                write_index(&path, &position_index_path(&path)).unwrap();
+            }
+            for (number, game) in (1..).zip(&games).skip(first) {
+                assert_eq!(append_database_game(&path, game).unwrap().number, number);
+            }
+            fs::remove_file(&whole).ok();
+            store(&whole, &games).unwrap();
+            assert!(fs::read(&path).unwrap() == fs::read(&whole).unwrap());
+        }
     }
 }
 

@@ -25,18 +25,61 @@ const SYMBOL: u8 = 6;
 
 #[derive(Default)]
 pub(super) struct Encoder {
-    names: HashMap<Box<str>, u64>,
-    values: HashMap<Box<str>, u64>,
+    names: Texts,
+    values: Texts,
     move_index: u64,
 }
 
+/// The texts that a part already holds, by their index in it.
+#[derive(Default)]
+struct Texts {
+    known: HashMap<Box<str>, u64>,
+    count: u64,
+}
+
+impl Texts {
+    /// Remembers only the texts that later games `need`, because a large collection has millions.
+    fn stored(mut part: impl BufRead, need: &impl Fn(&str) -> bool) -> io::Result<Self> {
+        let mut texts = Self::default();
+        while !part.fill_buf()?.is_empty() {
+            let text = read_string(&mut part)?;
+            if need(&text) {
+                texts.known.insert(text.into_boxed_str(), texts.count);
+            }
+            texts.count += 1;
+        }
+        Ok(texts)
+    }
+
+    fn index(&mut self, part: &mut impl Write, text: &str) -> io::Result<u64> {
+        if let Some(&index) = self.known.get(text) {
+            return Ok(index);
+        }
+        let index = self.count;
+        write_string(part, text)?;
+        self.known.insert(text.into(), index);
+        self.count += 1;
+        Ok(index)
+    }
+}
+
 impl Encoder {
+    /// Continues after the games of a collection, with the tag names and values that the added
+    /// games `need`.
+    pub(super) fn after(earlier: &Database, need: impl Fn(&str) -> bool) -> io::Result<Self> {
+        Ok(Self {
+            names: Texts::stored(earlier.reader(3, 0)?, &need)?,
+            values: Texts::stored(earlier.reader(4, 0)?, &need)?,
+            move_index: Location::after(earlier).move_index,
+        })
+    }
+
     pub(super) fn push(&mut self, game: &Game, parts: &mut [impl Write; 7]) -> io::Result<()> {
         let [games, moves, starts, names, values, tags, annotations] = parts;
         tags.write_all(&(game.tags().len() as u64).to_le_bytes())?;
         for tag in game.tags() {
-            let name = intern(&mut self.names, names, &tag.name)?;
-            let value = intern(&mut self.values, values, &tag.value)?;
+            let name = self.names.index(names, &tag.name)?;
+            let value = self.values.index(values, &tag.value)?;
             tags.write_all(&name.to_le_bytes())?;
             tags.write_all(&value.to_le_bytes())?;
         }
@@ -111,20 +154,6 @@ pub(super) fn result_from_code(code: u8) -> io::Result<Outcome> {
         3 => KnownOutcome::Draw.into(),
         _ => return Err(damaged()),
     })
-}
-
-fn intern(
-    dictionary: &mut HashMap<Box<str>, u64>,
-    part: &mut impl Write,
-    text: &str,
-) -> io::Result<u64> {
-    if let Some(&index) = dictionary.get(text) {
-        return Ok(index);
-    }
-    let index = dictionary.len() as u64;
-    write_string(part, text)?;
-    dictionary.insert(text.into(), index);
-    Ok(index)
 }
 
 fn write_line(output: &mut impl Write, line: &Line, main: bool) -> io::Result<()> {
@@ -304,6 +333,19 @@ pub(super) struct Location {
     pub starts: u64,
     pub tags: u64,
     pub annotations: u64,
+}
+
+impl Location {
+    /// Where the first game added to this collection starts.
+    pub(super) fn after(earlier: &Database) -> Self {
+        let [_, moves, starts, _, _, tags, annotations] = earlier.parts.map(|part| part.length);
+        Self {
+            move_index: moves / 2,
+            starts,
+            tags,
+            annotations,
+        }
+    }
 }
 
 type Reader<'file> = BufReader<PartReader<'file>>;
