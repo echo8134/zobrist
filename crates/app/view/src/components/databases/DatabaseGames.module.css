@@ -71,6 +71,8 @@ section > .bar {
 }
 .views {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 2px;
   margin: 0;
   padding: 0;
