@@ -235,17 +235,12 @@ impl Database {
         let mut parts = [Part::default(); PARTS];
         let mut entries = table.as_slice();
         let mut next = FIRST_PART;
-        file.seek(SeekFrom::Start(next))?;
         for (kind, part) in (1_u32..).zip(&mut parts) {
             let stored_kind = u32::from_le_bytes(read_bytes(&mut entries)?);
             let offset = u64::from_le_bytes(read_bytes(&mut entries)?);
             let length = u64::from_le_bytes(read_bytes(&mut entries)?);
             let checksum = u32::from_le_bytes(read_bytes(&mut entries)?);
             if stored_kind != kind || offset != next || length > table_offset - next {
-                return Err(OpenError::Damaged);
-            }
-            let measured = copy_with_checksum((&mut file).take(length), io::sink())?;
-            if measured != (length, checksum) {
                 return Err(OpenError::Damaged);
             }
             *part = Part {
@@ -258,13 +253,45 @@ impl Database {
         if next != table_offset || !parts[0].length.is_multiple_of(codec::GAME_WIDTH) {
             return Err(OpenError::Damaged);
         }
-        Ok(Self {
+        let database = Self {
             file: Arc::new(file),
             parts,
             indexes: Arc::default(),
             positions: Arc::default(),
             index: None,
-        })
+        };
+        database.verify_parts()?;
+        Ok(database)
+    }
+
+    /// Reads every part on several cores and compares its checksum with the stored one.
+    fn verify_parts(&self) -> Result<(), OpenError> {
+        const PIECE: u64 = 8 * 1024 * 1024;
+        let mut pieces = Vec::new();
+        for (part, stored) in self.parts.iter().enumerate() {
+            pieces.extend((0..stored.length.div_ceil(PIECE)).map(|piece| (part, piece * PIECE)));
+        }
+        let mut measured = [const { None }; PARTS];
+        index_file::in_order(
+            pieces.len(),
+            |job| {
+                let (part, skip) = pieces[job];
+                let source = self.part_reader(part, skip)?.take(PIECE);
+                let (length, checksum) = copy_with_checksum(source, io::sink())?;
+                Ok((part, Hasher::new_with_initial_len(checksum, length), length))
+            },
+            |(part, checksum, length)| {
+                let (joined, total) = measured[part].get_or_insert_with(|| (Hasher::new(), 0));
+                joined.combine(&checksum);
+                *total += length;
+                Ok(())
+            },
+        )?;
+        let intact = self.parts.iter().zip(measured).all(|(stored, measured)| {
+            let (checksum, length) = measured.unwrap_or_default();
+            (length, checksum.finalize()) == (stored.length, stored.checksum)
+        });
+        intact.then_some(()).ok_or(OpenError::Damaged)
     }
 
     /// The number of games in the segment.

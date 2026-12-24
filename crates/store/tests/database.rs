@@ -1374,6 +1374,30 @@ fn every_single_byte_change_and_every_truncation_is_refused_at_open() {
 }
 
 #[test]
+fn a_changed_byte_far_inside_a_large_part_refuses_the_database() {
+    let directory = Directory::new("large-part").unwrap();
+    let path = directory.0.join("games");
+    let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+    builder.comment("0123456789".repeat(2_000_000));
+    let games = [builder.finish(Outcome::Unknown)];
+    store(&path, &games).unwrap();
+    assert_eq!(read(&path).unwrap(), games);
+
+    let bytes = fs::read(&path).unwrap();
+    let mut file = fs::File::options().write(true).open(&path).unwrap();
+    let mut write = |offset: usize, byte| {
+        file.seek(io::SeekFrom::Start(offset as u64)).unwrap();
+        file.write_all(&[byte]).unwrap();
+    };
+    for offset in [1_000, 10_000_000, 19_999_000] {
+        write(offset, bytes[offset] ^ 1);
+        assert!(matches!(Database::open(&path), Err(OpenError::Damaged)));
+        write(offset, bytes[offset]);
+        assert!(Database::open(&path).is_ok());
+    }
+}
+
+#[test]
 fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     let directory = Directory::new("illegal").unwrap();
     let path = directory.0.join("games.zobrist");
