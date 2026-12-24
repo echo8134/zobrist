@@ -295,11 +295,17 @@ describe("recorded evaluation and move times in a PGN file", () => {
     await editTimes("c5");
     await expect(clock()).toHaveValue("");
     await expect(elapsed()).toHaveValue("");
-    await clock().setValue("0:04:55");
+    await dialog().$("button=5 min").click();
+    await expect(elapsed()).toHaveValue("0:05:00");
+    await expect(dialog().$("button=5 min")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await clock().setValue("4:55");
     await elapsed().setValue("0:60:00");
     await dialog().$("button=Save").click();
     await expect(dialog().$("[role=alert]")).toBeDisplayed();
-    await expect(clock()).toHaveValue("0:04:55");
+    await expect(clock()).toHaveValue("4:55");
     await elapsed().setValue("0:00:05.50");
     await expect(elapsed()).toBeFocused();
     nativeKey("enter");
