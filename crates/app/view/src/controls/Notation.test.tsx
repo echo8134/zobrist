@@ -569,7 +569,8 @@ test("a stored game shows its comments, variations and result without editing to
   expect(page.match(/<button[^>]*aria-current="true"[^>]*>Nf6/g)).toHaveLength(
     1,
   );
-  // The preview is one tab stop and moves with the arrow keys.
-  expect(page.match(/<button[^>]*tabindex="-1"/gi)).toHaveLength(3);
+  // The arrow keys stay in a line, so Tab has to reach the start of each variation.
+  expect(page.match(/<button[^>]*tabindex="-1"[^>]*>[^<]+/gi)).toHaveLength(2);
+  expect(page).not.toMatch(/<button[^>]*tabindex="-1"[^>]*>Nf6/i);
   expect(page).not.toContain("data-editable");
 });

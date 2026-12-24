@@ -355,6 +355,11 @@ describe("games in a collection", () => {
       await expectText(() => current(), "c4");
       await app.keys("Home");
       await expect(current()).not.toExist();
+      nativeKey("tab");
+      await app.waitUntil(() => move("Nf6").isFocused());
+      nativeKey("enter");
+      await expectText(() => current(), "Nf6");
+      await expectBlackPiece("knight", "f6");
       await expect(
         app.$$('header [role="tab"][data-board-tab]'),
       ).toBeElementsArrayOfSize(1);

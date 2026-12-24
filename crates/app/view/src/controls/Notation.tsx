@@ -1036,7 +1036,7 @@ type MovesProps = {
   currentPlace: string;
   comments: CommentEditor;
   onGoTo: (place: number[]) => void;
-  /** Without a menu the text is one tab stop, which its host gives it. */
+  /** Without a menu only the start of each variation is a tab stop. The host steps through a line. */
   onMenu?:
     | ((
         move: NotationMove,
@@ -1067,6 +1067,7 @@ function Moves({
     const branches = expanded ? move.variations : selected;
     const moveBefore = moves[index - 1];
     const editingHere = editing === key;
+    const startsVariation = move.inVariation && index === 0;
     const numbered =
       move.side === "white" ||
       moveBefore === undefined ||
@@ -1092,7 +1093,7 @@ function Moves({
             className={moveText}
             data-editing={editingHere || undefined}
             aria-current={key === currentPlace ? "true" : undefined}
-            tabIndex={onMenu ? undefined : -1}
+            tabIndex={onMenu || startsVariation ? undefined : -1}
             onClick={() => onGoTo(move.place)}
             onContextMenu={
               onMenu &&
