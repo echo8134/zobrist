@@ -744,6 +744,7 @@ describe("the PGN files page", () => {
     ).toEqual([
       "Copy selected games",
       "Export selected games…",
+      "Print selected games…",
       "Train with selected games…",
       "Copy selected rows",
     ]);
@@ -759,6 +760,16 @@ describe("the PGN files page", () => {
     await expect(status()).toHaveText("Exported 2 games");
     expect(readFileSync(exported, "utf8")).toBe(`${third}\n${second}`);
     expect(readFileSync(path, "utf8")).toBe(contents);
+
+    await act("Print selected games…");
+    const printing = browser.$("dialog:modal");
+    await expect(printing.$("h2")).toHaveText("Print 2 games");
+    const titles = printing.$$('article [data-kind="players"]');
+    await expect(titles).toBeElementsArrayOfSize(2);
+    await expect(titles[0]).toHaveText("Eve – Finn");
+    await expect(titles[1]).toHaveText("Cora – Dan");
+    await printing.$("aria/Close print window").click();
+    await expect(printing).not.toExist();
 
     const drill = `${work}/chosen-drill.zobrist`;
     await answerNextPicker("PickNewDatabasePath", drill);
