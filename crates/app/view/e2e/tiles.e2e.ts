@@ -6,6 +6,7 @@ import {
   chooseBoardTool,
   clickSquare,
   expectBoard,
+  expectMove,
   fromMiddleOfBoard,
   play,
   reload,
@@ -306,7 +307,11 @@ describe("the Compare layout", () => {
     };
     await expectTiles(resized);
     await expect(gap).toHaveAttribute("aria-valuenow", "452");
+    // The new board starts with the same tiles, so only its tab tells when it is there.
+    const boards = browser.$$("header [data-board-tab]");
+    const before = await boards.length;
     await browser.$("header").$("aria/New board").click();
+    await expect(boards).toBeElementsArrayOfSize(before + 1);
     await expectTiles(resized);
     await choose("Layout", "Compare below board");
     await expectTiles(original);
@@ -724,13 +729,18 @@ const marked = (mark: "last-move" | "selected" | "move-dest") =>
  * click is tried until the board shows where the piece may go.
  */
 async function select(square: string, targets: string[]) {
+  const chosen = async () =>
+    isDeepStrictEqual(await marked("move-dest"), targets);
   await browser.waitUntil(
     async () => {
-      if ((await marked("selected")).length === 0) await clickSquare(square);
-      return isDeepStrictEqual(await marked("move-dest"), targets);
+      if (await chosen()) return true;
+      await clickSquare(square);
+      // A second click gives the square back, so the marks of this one get time to show.
+      return browser
+        .waitUntil(chosen, { timeout: 1000, interval: 20 })
+        .catch(() => false);
     },
     {
-      interval: 100,
       timeoutMsg: `The board does not show ${targets.join()} for ${square}`,
     },
   );
@@ -1156,6 +1166,8 @@ describe("the board in its tile", () => {
     await expect(browser.$("dialog:modal")).not.toExist();
     await select("a5", ["a4"]);
     await clickSquare("a4");
+    // The tests after this one step back from this move.
+    await expectMove(browser, "a4");
 
     await expect(browser.$('main [role="alert"]')).not.toExist();
     await expectTiles(withEngine);

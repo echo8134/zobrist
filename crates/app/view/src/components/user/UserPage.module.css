@@ -1,6 +1,6 @@
 .content {
-  max-width: var(--user-content-width);
-  margin-top: var(--user-section-gap);
+  max-width: calc(var(--user-content-width) + 2 * var(--page-content-inset));
+  padding: var(--page-content-gap) var(--page-content-inset);
 }
 
 .profile,

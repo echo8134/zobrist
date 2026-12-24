@@ -105,7 +105,7 @@ impl Database {
                         } else {
                             0
                         };
-                        in_a_row == query.positions.get()
+                        (in_a_row == query.positions.get()).then_some(true)
                     });
                 Ok(reached?)
             },

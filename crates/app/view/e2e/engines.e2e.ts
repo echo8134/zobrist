@@ -41,6 +41,16 @@ async function checkRows(
   }
 }
 
+async function moreAction(
+  session: WebdriverIO.Browser,
+  row: ReturnType<WebdriverIO.Browser["$"]>,
+  action: "Test connection" | "Remove from list…",
+) {
+  await row.$('button[aria-label^="More for "]').click();
+  // The driver's click focuses the closed menu's entry, so Cancel would lose the focus.
+  await nativeClick(session, session.$('[role="menu"]').$(`aria/${action}`));
+}
+
 describe("the page Engines", () => {
   it("edits only the chosen engine and saves a reset only on Save", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-engine-options-"));
@@ -203,10 +213,14 @@ done
       );
       await visitPage(work, "Engines", async (session) => {
         await pick("Engine", program, session);
-        await session.$("main:not([hidden]) li").$("button=Test").click();
+        await moreAction(
+          session,
+          session.$("main:not([hidden]) li"),
+          "Test connection",
+        );
         await expect(
-          session.$("main:not([hidden]) li").$("button=Testing…"),
-        ).toBeDisplayed();
+          session.$('main:not([hidden]) li [role="status"]'),
+        ).toHaveText("Testing the UCI connection…");
         await session.$("nav").$("aria/Files").click();
         await session.$("nav").$("aria/Engines").click();
         rmSync(hold);
@@ -260,7 +274,7 @@ done
         expect(readFileSync(copy, "utf8")).toBe(readFileSync(source, "utf8"));
         expect(existsSync(`${copy}.commands`)).toBe(false);
         rmSync(source);
-        await row.$("button=Test").click();
+        await moreAction(session, row, "Test connection");
         await expect(row.$('[role="status"]')).toHaveText(
           "UCI ready · Engine A · A Team",
         );
@@ -279,26 +293,25 @@ done
             return original.call(window, input, options);
           };
         `);
-        const trigger = await row.$("button=Remove").getLocation("x");
+        const trigger = await row.$("aria/More for example").getLocation("x");
         for (const action of ["Cancel", "Escape", "Remove"]) {
-          await row.$("button=Remove").click();
+          await moreAction(session, row, "Remove from list…");
           await expect(session.$("dialog:modal")).not.toExist();
           await expect(row.$("strong")).toHaveText("example");
           await expect(row.$("div[title]")).toHaveAttribute("title", copy);
-          await expect(row.$("span=Remove from list?")).toBeDisplayed();
+          await expect(
+            row.$("span=Remove from list? The program stays on disk."),
+          ).toBeDisplayed();
           await expect(row.$("button=Cancel")).toBeFocused();
           const confirm = row.$("button=Remove");
           expect(
             (await confirm.getLocation("x")) + (await confirm.getSize("width")),
           ).toBeLessThan(trigger);
-          await expect(session.$("main:not([hidden])")).toHaveText(
-            expect.stringContaining("Remove leaves the program on disk."),
-          );
           if (action === "Escape") await session.keys("Escape");
           else await row.$(`button=${action}`).click();
           if (action !== "Remove") {
             await expect(row.$("button=Cancel")).not.toExist();
-            await expect(row.$("button=Remove")).toBeFocused();
+            await expect(row.$("aria/More for example")).toBeFocused();
             expect(await session.execute("return window.removals")).toEqual([]);
           }
         }
@@ -626,7 +639,7 @@ done
         await about.click();
         const evidence = session.$("dialog:modal");
         await expect(evidence).toHaveText(
-          expect.stringContaining("PlentyChess 8.0.0 64-bit, 2,579 games"),
+          expect.stringContaining("PlentyChess 8.0.0 64-bit, 2,616 games"),
         );
         nativeKey("escape");
         await expect(evidence).not.toExist();
@@ -659,7 +672,7 @@ done
           session.execute<string, [number]>(
             `
             const row = document.querySelectorAll("main:not([hidden]) li")[arguments[0]];
-            return JSON.stringify([...row.children].slice(-4).map(control => {
+            return JSON.stringify([...row.children].slice(-3).map(control => {
               const { x, width, height } = control.getBoundingClientRect();
               return [x, width, height];
             }));
@@ -688,16 +701,16 @@ done
         );
         await checkRows(session, work, ["sample-a", "sample-b"], "sample-b");
         const secondRow = session.$("main:not([hidden]) li:nth-child(2)");
-        await secondRow.$("button=Remove").click();
+        await moreAction(session, secondRow, "Remove from list…");
         await expect(secondRow.$("button=Cancel")).toBeFocused();
         await expect(
-          session.$("main:not([hidden]) li").$("button=Test"),
+          session.$("main:not([hidden]) li").$("aria/More for sample-a"),
         ).toBeEnabled();
         await secondRow.$("button=Remove").click();
         await checkRows(session, work, ["sample-a"]);
         expect(existsSync(second)).toBe(true);
         const firstRow = session.$("main:not([hidden]) li");
-        await firstRow.$("button=Remove").click();
+        await moreAction(session, firstRow, "Remove from list…");
         await expect(firstRow.$("button=Cancel")).toBeFocused();
         await firstRow.$("button=Remove").click();
         await expect(session.$(emptyMessage)).toHaveText(empty);

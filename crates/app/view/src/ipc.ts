@@ -94,6 +94,7 @@ export function ask<Asked extends Request>(
     request.type === "ListExercisePlayers" ||
     request.type === "ListExercises" ||
     request.type === "AnswerExercise" ||
+    request.type === "TrainRepertoire" ||
     request.type === "CheckDatabaseLine" ||
     request.type === "RepertoireMoves" ||
     request.type === "SearchDatabasePosition" ||

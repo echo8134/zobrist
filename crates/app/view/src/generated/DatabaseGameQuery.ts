@@ -3,6 +3,7 @@ import type { AnnotationFilters } from "./AnnotationFilters";
 import type { DatabaseGameColumn } from "./DatabaseGameColumn";
 import type { HeaderFilters } from "./HeaderFilters";
 import type { MaterialFilters } from "./MaterialFilters";
+import type { PositionFilters } from "./PositionFilters";
 
 /**
  * A filtered and sorted page of a collection, numbered from one.
@@ -11,4 +12,4 @@ export type DatabaseGameQuery = {
 /**
  * Part of the name on either side.
  */
-player: string | null, event: string | null, extra: HeaderFilters, annotations: AnnotationFilters, material: MaterialFilters, sort: DatabaseGameColumn, descending: boolean, page: number, };
+player: string | null, event: string | null, extra: HeaderFilters, annotations: AnnotationFilters, material: MaterialFilters, position: PositionFilters, sort: DatabaseGameColumn, descending: boolean, page: number, };

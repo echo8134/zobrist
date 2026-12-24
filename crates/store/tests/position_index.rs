@@ -10,12 +10,12 @@ use std::{array, env, fs, io, process, slice, thread};
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
 use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
+use shakmaty::{Board, CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_store::{
     AnnotationKind, AnnotationQuery, ComparisonGame, ComparisonMove, Database, DatabaseMove,
     DatabaseWriter, GameColumn, GameQuery, MaterialQuery, NameColumn, NameKind, NameQuery,
-    PgnGameRow, PositionComparison, SideMaterial, append_database_game, pgn_year,
+    PgnGameRow, PlacementQuery, PositionComparison, SideMaterial, append_database_game, pgn_year,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -1305,4 +1305,70 @@ fn games_with_a_material_are_found_with_and_without_an_index() {
         }
     }
     assert!((50..1350).contains(&matches), "{matches}");
+}
+
+#[test]
+fn games_with_pieces_on_their_squares_are_found_with_and_without_an_index() {
+    let directory = Directory::new("placement").unwrap();
+    let path = directory.0.join("games");
+    let games = varied_games(700).unwrap();
+    grow(&path, &games, 650).unwrap();
+    let boards: Vec<Vec<Board>> = games
+        .iter()
+        .map(|game| {
+            let after = game.steps().map(|step| step.position_after());
+            std::iter::once(game.start_position().clone())
+                .chain(after)
+                .map(|position| position.board().clone())
+                .collect()
+        })
+        .collect();
+    let late = boards[99].last().unwrap().clone();
+    let few = {
+        let mut pieces = Board::empty();
+        for (square, piece) in late.iter().step_by(5) {
+            pieces.set_piece_at(square, piece);
+        }
+        pieces
+    };
+    for (pieces, exact) in [(few, false), (late, true)] {
+        for reversed in [false, true] {
+            let mut wanted = vec![pieces.clone()];
+            if reversed {
+                wanted.push(pieces.clone().into_mirrored());
+            }
+            let expected: Vec<bool> = boards
+                .iter()
+                .map(|boards| {
+                    boards.iter().any(|board| {
+                        wanted.iter().any(|wanted| {
+                            let stands = |(square, piece)| board.piece_at(square) == Some(piece);
+                            wanted.iter().all(stands) && (!exact || wanted == board)
+                        })
+                    })
+                })
+                .collect();
+            assert!(expected[99]);
+            assert!(expected.contains(&false));
+            let query = PlacementQuery {
+                pieces: pieces.clone(),
+                exact,
+                reversed,
+            };
+            for database in [
+                Database::open(&path).unwrap(),
+                without_index(&path).unwrap(),
+            ] {
+                for first in [500, 1] {
+                    let among = |row: &PgnGameRow| row.number >= first;
+                    let found = database.games_with_placement(&query, among).unwrap();
+                    for (number, expected) in (1..).zip(&expected) {
+                        if number >= first {
+                            assert_eq!(found.contains(number), *expected, "game {number}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

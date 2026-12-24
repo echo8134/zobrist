@@ -120,6 +120,21 @@ describe("the tools above the notation", () => {
     });
   });
 
+  it("names the opening on the board and follows the moves", async () => {
+    const opening = () =>
+      browser.execute(`
+        const heading = document.querySelector("main section[aria-label=Notation] p:has(strong)");
+        return heading && heading.textContent;
+      `);
+    await expectSoon(opening, "C20 King's Pawn Game");
+    await browser.keys("ArrowLeft");
+    await expectSoon(opening, "B00 King's Pawn Game");
+    await browser.keys("Home");
+    await expectSoon(opening, null);
+    await browser.keys("End");
+    await expectSoon(opening, "C20 King's Pawn Game");
+  });
+
   it("takes back with Ctrl+Z and brings back with Ctrl+Y and with Ctrl+Shift+Z", async () => {
     await browser.keys(["Control", "z"]);
     await browser.keys(["Control", "z"]);

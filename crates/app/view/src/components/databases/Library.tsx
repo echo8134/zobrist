@@ -83,6 +83,7 @@ type Props = {
   editTags: (edit: TagEdit) => void;
   remove: (path: string) => void;
   compose: (paths: string[], backup?: boolean) => void;
+  train: (path: string) => void;
 };
 type Active = {
   entry: DatabaseEntry;
@@ -102,7 +103,7 @@ const editActions = {
   Tag: "Create tag",
 };
 
-function displayName(entry: DatabaseEntry, card: CollectionCard) {
+export function displayName(entry: DatabaseEntry, card: CollectionCard) {
   return card.title || entry.name.replace(/\.zobrist$/i, "") || entry.name;
 }
 function tagNames(tags: readonly CollectionTag[], path: string) {
@@ -167,6 +168,7 @@ export function Library({
   editTags,
   remove,
   compose,
+  train,
 }: Props) {
   const [menu, setMenu] = useState<Active>();
   const [revealError, setRevealError] = useState<{
@@ -257,7 +259,22 @@ export function Library({
                       </span>
                     </button>
                   );
-                  if (repertoire) return <li key={path}>{openButton}</li>;
+                  if (repertoire)
+                    return (
+                      <li key={path}>
+                        {openButton}
+                        <button
+                          type="button"
+                          aria-label={`Train ${name}`}
+                          aria-description={subtitle || undefined}
+                          disabled={busy}
+                          onClick={() => train(path)}
+                        >
+                          <GraduationCap aria-hidden="true" />
+                          Train
+                        </button>
+                      </li>
+                    );
                   const favorite = () =>
                     save(path, { ...card, favorite: !card.favorite });
                   return (

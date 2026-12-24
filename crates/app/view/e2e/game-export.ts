@@ -319,13 +319,27 @@ export async function startGameExports() {
         return;
       }
       response.writeHead(status, { "Content-Type": "application/json" }).end(
-        JSON.stringify({
-          category: "draw",
-          moves: [
-            { uci: "e8d7", san: "Kxd7", category: "draw" },
-            { uci: "e8f8", san: "Kf8", category: "win" },
-          ],
-        }),
+        JSON.stringify(
+          url.searchParams.get("fen")?.includes(" b ")
+            ? {
+                category: "draw",
+                dtm: 0,
+                dtz: 0,
+                moves: [
+                  { uci: "e8d7", san: "Kxd7", category: "draw", dtm: 0 },
+                  { uci: "e8f8", san: "Kf8", category: "win", dtm: 17 },
+                ],
+              }
+            : {
+                category: "win",
+                dtm: 17,
+                dtz: 17,
+                moves: [
+                  { uci: "a1b2", san: "Kb2", category: "loss", dtm: -16 },
+                  { uci: "d7d8", san: "Qd8+", category: "loss", dtz: -22 },
+                ],
+              },
+        ),
       );
     } else if (
       request.method === "GET" &&

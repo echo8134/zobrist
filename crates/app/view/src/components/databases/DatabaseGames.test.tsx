@@ -199,6 +199,25 @@ test.each([
   for (const { without } of active) expect(without).toEqual(firstPage);
 });
 
+test.each([
+  [{ pieces: " ", exact: true, reversed: true }, []],
+  [{ pieces: "8/8/8/8/8/8/8/8 w - - 0 1" }, []],
+  [{ pieces: "8/8/8/3N4/8/8/8/8" }, ["Position White Nd5"]],
+  [
+    { pieces: "6k1/8/4p3/3N4/4P3/8/8/6K1 b - - 0 1", exact: true },
+    ["Position White Kg1 Nd5 e4, Black Kg8 e6, no others"],
+  ],
+  [
+    { pieces: "rnbqkbnr/8/8/8/8/8/8/7K", reversed: true },
+    ["Position with 9 pieces, or reversed"],
+  ],
+])("names the pieces on their squares in %j", (change, names) => {
+  const position = { ...firstPage.position, ...change };
+  const active = activeFilters({ ...firstPage, position, page: 3 });
+  expect(active.map(({ text }) => text)).toEqual(names);
+  for (const { without } of active) expect(without).toEqual(firstPage);
+});
+
 const five = [5, 4, 3, 2, 1].map((number) => row(number, `W${number}`, "B"));
 
 /** Five games in descending order. Game 2 was selected before game 5. */

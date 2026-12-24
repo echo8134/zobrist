@@ -7,13 +7,15 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, Color, Position, PositionError, Role, fen::Fen, uci::UciMove};
+use shakmaty::{
+    Board, CastlingMode, Chess, Color, Position, PositionError, Role, fen::Fen, uci::UciMove,
+};
 use ts_rs::TS;
 use zobrist_core::editor::{self, GameEditor, Place};
 use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
 use zobrist_store::{
     AnnotationQuery, Database, GameColumn, GameQuery, MaterialQuery, NameColumn, NameKind,
-    NameQuery, SearchText, SideMaterial, pgn_rating, pgn_year,
+    NameQuery, PlacementQuery, SearchText, SideMaterial, pgn_rating, pgn_year,
 };
 
 use super::database_collection::{
@@ -34,6 +36,7 @@ pub struct DatabaseGameQuery {
     extra: HeaderFilters,
     annotations: AnnotationFilters,
     material: MaterialFilters,
+    position: PositionFilters,
     sort: DatabaseGameColumn,
     descending: bool,
     #[ts(type = "number")]
@@ -52,6 +55,8 @@ struct SavedQuery {
     annotations: AnnotationFilters,
     #[serde(default)]
     material: MaterialFilters,
+    #[serde(default)]
+    position: PositionFilters,
     year: Option<String>,
     result: Option<String>,
     sort: DatabaseGameColumn,
@@ -73,6 +78,7 @@ impl From<SavedQuery> for DatabaseGameQuery {
             extra,
             annotations: saved.annotations,
             material: saved.material,
+            position: saved.position,
             sort: saved.sort,
             descending: saved.descending,
             page: saved.page,
@@ -242,6 +248,34 @@ impl MaterialFilters {
     }
 }
 
+/// Pieces that must stand on their squares. Without pieces every game matches.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(default)]
+struct PositionFilters {
+    /// The board of a FEN. Its other fields may follow and have no effect.
+    pieces: String,
+    /// Whether every other square is empty.
+    exact: bool,
+    /// Also find the position with colours reversed, on the mirrored ranks.
+    reversed: bool,
+}
+
+impl PositionFilters {
+    fn query(&self) -> io::Result<Option<PlacementQuery>> {
+        let Some(pieces) = self.pieces.split_whitespace().next() else {
+            return Ok(None);
+        };
+        let pieces = Board::from_ascii_board_fen(pieces.as_bytes()).map_err(|_| {
+            io::Error::other("Enter the pieces as in a FEN, or put them on the board.")
+        })?;
+        Ok((!pieces.is_empty()).then_some(PlacementQuery {
+            pieces,
+            exact: self.exact,
+            reversed: self.reversed,
+        }))
+    }
+}
+
 fn closed_range(
     from: Option<u16>,
     through: Option<u16>,
@@ -401,6 +435,7 @@ impl DatabaseGameQuery {
         let list = if *extra == known_to_store
             && self.annotations == AnnotationFilters::default()
             && self.material == MaterialFilters::default()
+            && self.position == PositionFilters::default()
         {
             database.query(&query, Some(self.page))
         } else {
@@ -425,6 +460,7 @@ impl DatabaseGameQuery {
             self.event.as_deref().unwrap_or_default(),
         )?;
         let material = self.material.query()?;
+        let position = self.position.query()?;
         let query = AnnotationQuery::from(self.annotations);
         let annotated = if query == AnnotationQuery::default() {
             None
@@ -442,9 +478,19 @@ impl DatabaseGameQuery {
             .map(|query| database.games_with_material(&query, &is_annotated))
             .transpose()
             .map_err(database_error)?;
-        Ok(move |row: &zobrist_store::PgnGameRow| {
+        let has_material = move |row: &zobrist_store::PgnGameRow| {
             is_annotated(row)
                 && with_material
+                    .as_ref()
+                    .is_none_or(|games| games.contains(row.number))
+        };
+        let with_placement = position
+            .map(|query| database.games_with_placement(&query, &has_material))
+            .transpose()
+            .map_err(database_error)?;
+        Ok(move |row: &zobrist_store::PgnGameRow| {
+            has_material(row)
+                && with_placement
                     .as_ref()
                     .is_none_or(|games| games.contains(row.number))
         })
@@ -1662,6 +1708,59 @@ mod tests {
             "player": "Ben", "material": {"white": rook("3"), "black": rook("2"), "reversed": true}
         });
         assert_eq!(listed(&path, &of_ben), json!([2]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_position_filter_finds_the_games_that_had_the_pieces_on_their_squares() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Outposts.zobrist");
+        let games = [
+            ("Ada", "1. Nc3 e6 2. Nd5"),
+            // The knight reaches d5 only in a variation.
+            ("Ada", "1. Nc3 e6 2. a3 (2. Nd5) 2... a6"),
+            ("Ben", "1. a3 Nc6 2. a4 Nd4"),
+            ("Ben", "1. Nc3 e6 2. Nd5 exd5"),
+        ]
+        .map(|(white, moves)| format!("[White \"{white}\"]\n\n{moves} *\n\n"));
+        fs::write(&source, games.concat())?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        let knight = "8/8/8/3N4/8/8/8/8";
+        let after_both = "rnbqkbnr/pppp1ppp/4p3/3N4/8/8/PPPPPPPP/R1BQKBNR";
+        let refusal = "Enter the pieces as in a FEN, or put them on the board.";
+        for (position, expected) in [
+            // An empty board limits nothing.
+            (json!({"pieces": " ", "exact": true}), json!([1, 2, 3, 4])),
+            (
+                json!({"pieces": "8/8/8/8/8/8/8/8", "exact": true}),
+                json!([1, 2, 3, 4]),
+            ),
+            (json!({"pieces": knight}), json!([1, 4])),
+            (
+                json!({"pieces": knight, "reversed": true}),
+                json!([1, 3, 4]),
+            ),
+            (json!({"pieces": knight, "exact": true}), json!([])),
+            (
+                json!({"pieces": format!(" {after_both} b KQkq - 1 2"), "exact": true}),
+                json!([1, 4]),
+            ),
+            // The knight on d5 and a black pawn that has left e7 without reaching e6.
+            (json!({"pieces": "8/4p3/8/3N4/8/8/8/8"}), json!([])),
+            (json!({"pieces": "8/8/8/3p4/8/8/8/8"}), json!([4])),
+            (json!({"pieces": "8/8/8/3N4/8/8/8"}), json!(refusal)),
+            (json!({"pieces": "Nd5"}), json!(refusal)),
+        ] {
+            let query = json!({"position": position});
+            assert_eq!(listed(&path, &query), expected, "{position}");
+        }
+        let of_ben = json!({
+            "player": "Ben",
+            "position": {"pieces": knight, "reversed": true},
+            "material": {"white": {"knights": "1"}}
+        });
+        assert_eq!(listed(&path, &of_ben), json!([4]));
         Ok(())
     }
 

@@ -41,6 +41,8 @@ pub enum CatalogEngine {
     Cinder,
     /// Stormphrax.
     Stormphrax,
+    /// Berserk.
+    Berserk,
 }
 
 /// Only a project and a compatible build can be requested by the view.
@@ -119,7 +121,7 @@ struct Member {
     digest: &'static str,
 }
 
-const PROJECTS: [CatalogEngine; 11] = [
+const PROJECTS: [CatalogEngine; 12] = [
     CatalogEngine::Stockfish,
     CatalogEngine::Lc0,
     CatalogEngine::Reckless,
@@ -131,6 +133,7 @@ const PROJECTS: [CatalogEngine; 11] = [
     CatalogEngine::Crownd,
     CatalogEngine::Cinder,
     CatalogEngine::Stormphrax,
+    CatalogEngine::Berserk,
 ];
 const INCOMPATIBLE: &str =
     "No reviewed package for this computer. Use Add engine… to link a compatible UCI program.";
@@ -670,6 +673,17 @@ const PACKAGES: &[Package] = &[
             digest: "baf96b2a32c338f0bd3daa89f2fb6e7f6d0584e11843e52101d4b83128f8523c",
         },
     ),
+    Package::standalone(
+        CatalogEngine::Berserk,
+        "14",
+        "windows",
+        "x86_64-v3",
+        &Member {
+            name: "berserk-14-avx2.exe",
+            bytes: 26_567_470,
+            digest: "129df854a536d72143d431d1b764ddbd7e50e2f54c28e6ac9ffb50d7a85d6462",
+        },
+    ),
 ];
 
 /// The x86-64-v3 builds need every v2 and v3 CPU feature and an operating system that saves the
@@ -723,6 +737,7 @@ impl CatalogEngine {
             Self::Crownd => ("Crownd", "thomashuijbregts/Crownd", "v"),
             Self::Cinder => ("Cinder", "brunocodutra/cinder", "v"),
             Self::Stormphrax => ("Stormphrax", "Ciekce/Stormphrax", "v"),
+            Self::Berserk => ("Berserk", "jhonnold/berserk", ""),
         }
     }
 
@@ -743,6 +758,7 @@ impl CatalogEngine {
             Self::Viridithas => "20.0.0",
             Self::Crownd => "1.0",
             Self::Cinder => "0.6.1",
+            Self::Berserk => "14",
         }
     }
 
@@ -1262,38 +1278,44 @@ mod tests {
             (
                 "Coda",
                 "0.9.5",
-                98_475_488,
+                Some(98_475_488),
                 "https://github.com/adamtwiss/coda/releases/tag/v0.9.5",
             ),
             (
                 "Hobbes",
                 "4.0",
-                91_996_560,
+                Some(91_996_560),
                 "https://github.com/kelseyde/hobbes-chess-engine/releases/tag/4.0",
             ),
             (
                 "Viridithas",
                 "20.0.0",
-                57_800_608,
+                Some(57_800_608),
                 "https://github.com/cosmobobak/viridithas/releases/tag/v20.0.0",
             ),
             (
                 "Crownd",
                 "1.0",
-                59_754_440,
+                Some(59_754_440),
                 "https://github.com/thomashuijbregts/Crownd/releases/tag/v1.0",
             ),
             (
                 "Cinder",
                 "0.6.1",
-                92_700_344,
+                Some(92_700_344),
                 "https://github.com/brunocodutra/cinder/releases/tag/v0.6.1",
             ),
             (
                 "Stormphrax",
                 "8.0.0",
-                56_785_872,
+                Some(56_785_872),
                 "https://github.com/Ciekce/Stormphrax/releases/tag/v8.0.0",
+            ),
+            (
+                "Berserk",
+                "14",
+                None,
+                "https://github.com/jhonnold/berserk/releases/tag/14",
             ),
         ];
         assert_eq!(listed.as_array().unwrap().len(), 5 + optimized.len());
@@ -1304,10 +1326,9 @@ mod tests {
             assert_eq!(offer["version"], version);
             assert_eq!(offer["source"], source);
             if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-                let builds = if x86_64_v3() {
-                    json!([{"variant":"Cpu", "bytes":bytes}])
-                } else {
-                    json!([])
+                let builds = match bytes {
+                    Some(bytes) if x86_64_v3() => json!([{"variant":"Cpu", "bytes":bytes}]),
+                    _ => json!([]),
                 };
                 assert_eq!(offer["builds"], builds);
             }
@@ -1344,7 +1365,8 @@ mod tests {
                 | CatalogEngine::Viridithas
                 | CatalogEngine::Crownd
                 | CatalogEngine::Cinder
-                | CatalogEngine::Stormphrax => None,
+                | CatalogEngine::Stormphrax
+                | CatalogEngine::Berserk => None,
                 CatalogEngine::Lc0 => {
                     Some(folder.join("791556.pb.gz").to_str().unwrap().to_owned())
                 }
@@ -1625,6 +1647,7 @@ mod tests {
             "crownd_1.0_v3.exe",
             "cinder-v0.6.1-windows-avx2.exe",
             "stormphrax-8.0.0-avx2-bmi2.exe",
+            "berserk-14-avx2.exe",
         ]);
         assert_eq!(files("windows", "x86_64", true), expected);
     }
@@ -1655,6 +1678,9 @@ mod tests {
                 ("Leela Chess Zero", "linux"),
                 // The code only supports x86 processors with AVX2.
                 ("Crownd", "macos"),
+                // The project only publishes builds for Windows.
+                ("Berserk", "macos"),
+                ("Berserk", "linux"),
             ]
         );
     }
@@ -1750,6 +1776,7 @@ mod tests {
                 "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2",
                 "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-apple-m1",
                 "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2.exe",
+                "https://github.com/jhonnold/berserk/releases/download/14/berserk-14-avx2.exe",
             ]
         );
         for package in packages {
@@ -1798,6 +1825,7 @@ mod tests {
             (CatalogEngine::Crownd, "v1.0", "1.0"),
             (CatalogEngine::Cinder, "v0.6.1", "0.6.1"),
             (CatalogEngine::Stormphrax, "v8.0.0", "8.0.0"),
+            (CatalogEngine::Berserk, "14", "14"),
         ] {
             assert_eq!(version(engine, tag, false, false), Ok(expected.into()));
         }

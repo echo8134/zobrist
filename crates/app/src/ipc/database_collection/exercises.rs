@@ -74,7 +74,7 @@ pub struct ExercisePosition {
 }
 
 impl ExercisePosition {
-    fn new(position: &Chess, last_move: Option<MoveSquares>) -> Self {
+    pub(super) fn new(position: &Chess, last_move: Option<MoveSquares>) -> Self {
         Self {
             fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
             turn: position.turn().into(),
@@ -96,6 +96,17 @@ pub struct ExerciseMove {
     to: Square,
     /// The new piece when a pawn promotes.
     promotion: Option<Promotion>,
+}
+
+impl ExerciseMove {
+    /// The legal move that the player made on the board.
+    pub(super) fn find(self, position: &Chess) -> Option<shakmaty::Move> {
+        position.legal_moves().into_iter().find(|candidate| {
+            candidate.from() == Some(self.from)
+                && candidate.promotion() == self.promotion.map(Into::into)
+                && board_target(*candidate, position.turn()) == self.to
+        })
+    }
 }
 
 /// What became of a move in an exercise.
@@ -141,7 +152,7 @@ struct MarkedMistake<'game> {
 }
 
 /// The symbol of a move that its annotator holds for a mistake.
-fn judged_wrong(step: &Step<'_>) -> Option<&'static str> {
+pub(super) fn judged_wrong(step: &Step<'_>) -> Option<&'static str> {
     let glyphs = step.node().annotation_symbols();
     match glyphs
         .iter()
@@ -191,6 +202,13 @@ fn numbered(step: &Step<'_>) -> String {
     let before = step.position_before();
     let dots = before.turn().fold_wb(".", "...");
     format!("{}{dots} {}", before.fullmoves(), step.notation())
+}
+
+/// A move with its number, like `9... Nc6`.
+pub(super) fn numbered_move(before: &Chess, played: shakmaty::Move) -> String {
+    let dots = before.turn().fold_wb(".", "...");
+    let san = shakmaty::san::SanPlus::from_move(before.clone(), played);
+    format!("{}{dots} {san}", before.fullmoves())
 }
 
 impl BetterLine {
@@ -307,24 +325,10 @@ impl ExerciseQuestion {
         let before = mistake.step.position_before();
         let turn = before.turn();
         let choice = match played {
-            Some(ExerciseMove {
-                from,
-                to,
-                promotion,
-            }) => before
-                .legal_moves()
-                .into_iter()
-                .find(|candidate| {
-                    candidate.from() == Some(from)
-                        && candidate.promotion() == promotion.map(Into::into)
-                        && board_target(*candidate, turn) == to
-                })
-                .ok_or_else(gone)?,
+            Some(played) => played.find(before).ok_or_else(gone)?,
             None => mistake.better.first().ok_or_else(gone)?.0,
         };
-        let dots = turn.fold_wb(".", "...");
-        let san = shakmaty::san::SanPlus::from_move(before.clone(), choice);
-        let notation = format!("{}{dots} {san}", before.fullmoves());
+        let notation = numbered_move(before, choice);
         let answer = if mistake.better.iter().any(|(better, _)| *better == choice) {
             let mut after = before.clone();
             after.play_unchecked(choice);
