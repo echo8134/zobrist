@@ -128,6 +128,42 @@
   background-size: 25% 25%;
 }
 
+/* The squares of a held piece. They come after the palettes, whose marks of a target they replace. */
+.ground:global(.cg-wrap) :global(.live-move) {
+  --fill: var(--grade);
+  background: color-mix(in srgb, var(--fill) 45%, transparent);
+  box-shadow: inset 0 0 0 0.6cqw var(--grade, var(--fill));
+
+  &:global(.live-best) {
+    --grade: var(--board-move-best);
+  }
+
+  &:global(.live-good) {
+    --grade: var(--board-move-good);
+  }
+
+  &:global(.live-dubious) {
+    --grade: var(--board-move-dubious);
+  }
+
+  &:global(.live-mistake) {
+    --grade: var(--board-move-mistake);
+  }
+
+  &:global(.live-blunder) {
+    --grade: var(--board-move-blunder);
+  }
+
+  &:global(.live-repertoire) {
+    --fill: var(--board-repertoire);
+    background: color-mix(in srgb, var(--fill) 65%, transparent);
+  }
+
+  &:global(.live-over) {
+    background: color-mix(in srgb, var(--fill) 85%, transparent);
+  }
+}
+
 [data-show-coordinates="false"] .ground :global(.ranks),
 [data-show-coordinates="false"] .ground :global(.files) {
   display: none;

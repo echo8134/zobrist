@@ -3,6 +3,9 @@
 mod cloud;
 use cloud::CloudEngine;
 pub use cloud::{CloudAnswer, CloudLookup, CloudVariation};
+mod live;
+use live::LiveSlot;
+pub use live::{LiveAnalysis, LiveQuery};
 mod review;
 use review::ReviewSlot;
 pub use review::{GameReview, ReviewAction};
@@ -48,6 +51,8 @@ pub enum AnalysisRequest {
         /// The operation for its run.
         action: ReviewAction,
     },
+    /// Grade the moves of the current position for a piece in the player's hand.
+    LiveAnalysis(LiveQuery),
 }
 
 mod line_count {
@@ -190,6 +195,7 @@ pub(super) struct BoardAnalysis {
     // Match the page's ten-tile limit. A slow handshake must not block a neighbouring search.
     tiles: [Mutex<TileAnalysis>; 10],
     review: ReviewSlot,
+    live: LiveSlot,
 }
 
 impl BoardAnalysis {
@@ -226,6 +232,7 @@ pub(super) fn close(board: &BoardAnalysis) {
         analysis.stop(usize::MAX);
     }
     board.review.close();
+    board.live.close();
 }
 
 impl AnalysisRequest {
@@ -243,6 +250,7 @@ impl AnalysisRequest {
             Self::ReviewGame { game, action } => {
                 return review::answer(action, game, games, directory).await;
             }
+            Self::LiveAnalysis(query) => return query.answer(games, directory).await,
         };
         let target = games.games.lock().await.open_games.get(&game).map(|open| {
             (

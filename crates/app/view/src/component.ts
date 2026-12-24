@@ -7,6 +7,7 @@ import type { ExerciseMove } from "./generated/ExerciseMove";
 import type { ExercisePosition } from "./generated/ExercisePosition";
 import type { GameFile } from "./generated/GameFile";
 import type { GamePicture } from "./generated/GamePicture";
+import type { GradedMove } from "./generated/GradedMove";
 import type { MoveSquares } from "./generated/MoveSquares";
 import type { Response } from "./generated/Response";
 import type { Side } from "./generated/Side";
@@ -114,6 +115,13 @@ type Beside = {
   repertoireHints?: (props: {
     game: Game;
     onMoves: (moves: MoveSquares[]) => void;
+  }) => ReactNode;
+  /** Grades the moves of the board while it is active there, for a piece in the player's hand. */
+  liveAnalysis?: (props: {
+    game: Game;
+    active: boolean;
+    onMoves: (moves: GradedMove[]) => void;
+    onProblem: (problem: string | undefined) => void;
   }) => ReactNode;
   /** Board-level controls for the analysis running in this face. */
   analysisTools?: (props: {

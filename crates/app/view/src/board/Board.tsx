@@ -26,6 +26,7 @@ import { CloseTile } from "../component";
 import { Menu, type MenuPoint } from "../controls/Menu";
 import type { ExercisePosition } from "../generated/ExercisePosition";
 import type { GamePicture } from "../generated/GamePicture";
+import type { GradedMove } from "../generated/GradedMove";
 import type { MoveSquares } from "../generated/MoveSquares";
 import type { PositionFields } from "../generated/PositionFields";
 import type { ShapeColor } from "../generated/ShapeColor";
@@ -148,6 +149,10 @@ type Props = {
   picture: BoardPicture;
   /** The moves to highlight, or nothing where the board does not show the repertoire. */
   repertoire: MoveSquares[] | undefined;
+  /** Colors the squares of a held piece by these moves. */
+  live?: { moves: GradedMove[]; repertoire: MoveSquares[] } | undefined;
+  /** Hears each movement of the pointer over the squares. */
+  onReach?: () => void;
   bottomSide: Side;
   focused: boolean;
   inert: boolean;
@@ -195,6 +200,8 @@ function shapesOfBoard(drawn: readonly DrawShape[]): Shapes {
 export function Board({
   picture,
   repertoire,
+  live,
+  onReach,
   bottomSide,
   focused,
   inert,
@@ -226,7 +233,27 @@ export function Board({
       ? promotionInPicture.squares
       : null;
 
-  const watching = !!repertoire && !waitingPromotion;
+  const lit = !!live && !setup && !waitingPromotion;
+  const [held, setHeld] = useState<Key>();
+  useLayoutEffect(() => {
+    const element = groundElement.current;
+    if (!lit || !element) return;
+    const events = new AbortController();
+    const { signal } = events;
+    const read = () => setHeld(groundApi.current?.state.selected);
+    read();
+    // Chessground listens on its board and on the document, so these listeners come after it.
+    element.addEventListener("mousedown", read, { signal });
+    element.addEventListener("touchstart", read, { signal });
+    window.addEventListener("mouseup", read, { signal });
+    window.addEventListener("touchend", read, { signal });
+    return () => {
+      events.abort();
+      setHeld(undefined);
+    };
+  }, [lit, picture.revision, groundApi]);
+
+  const watching = (!!repertoire || lit) && !waitingPromotion;
   useLayoutEffect(() => {
     const element = groundElement.current;
     if (!watching || !element) return;
@@ -462,6 +489,34 @@ export function Board({
     );
   }, [repertoire, groundApi]);
 
+  useLayoutEffect(() => {
+    const state = groundApi.current?.state;
+    if (!state) return;
+    const colored = new Map<Key, string>();
+    for (const { from, to } of held && live && lit ? picture.legalMoves : []) {
+      if (from !== held) continue;
+      const same = (move: MoveSquares) => move.from === from && move.to === to;
+      const grade = live?.moves.find(same)?.grade;
+      const known = live?.repertoire.some(same);
+      if (!grade && !known) continue;
+      const over = candidate?.from === from && candidate.to === to;
+      colored.set(
+        to as Key,
+        [
+          "live-move",
+          grade && `live-${grade.toLowerCase()}`,
+          known && "live-repertoire",
+          over && "live-over",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+    }
+    if (!colored.size && !state.highlight.custom?.size) return;
+    state.highlight.custom = colored;
+    state.dom.redraw();
+  }, [held, live, lit, candidate, picture.legalMoves, groundApi]);
+
   let hint = null;
   if (
     candidate &&
@@ -490,6 +545,8 @@ export function Board({
         ref={groundElement}
         className={ground}
         aria-label="Chessboard"
+        onPointerDown={onReach}
+        onPointerMove={onReach}
         onTouchStartCapture={preparePress}
         onMouseDownCapture={(event) => {
           preparePress(event);

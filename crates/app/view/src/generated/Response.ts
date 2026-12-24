@@ -38,6 +38,7 @@ import type { GameRow } from "./GameRow";
 import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
 import type { LichessStudy } from "./LichessStudy";
+import type { LiveAnalysis } from "./LiveAnalysis";
 import type { OpenGameAnswer } from "./OpenGameAnswer";
 import type { OpenGameLinkAnswer } from "./OpenGameLinkAnswer";
 import type { OpenedGame } from "./OpenedGame";
@@ -219,7 +220,11 @@ answer: VariationAnswer, } | { "type": "ReviewGame",
 /**
  * Its progress or its result.
  */
-review: GameReview, } | { "type": "Analysis", 
+review: GameReview, } | { "type": "LiveAnalysis", 
+/**
+ * What the engine has found so far.
+ */
+analysis: LiveAnalysis, } | { "type": "Analysis", 
 /**
  * Tagged with the game, revision and search generation.
  */
