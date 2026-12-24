@@ -834,7 +834,7 @@ fn every_page_agrees_with_and_without_an_index() {
     let path = directory.0.join("games");
     let mut random = Random(77);
     let mut games = Vec::new();
-    for _ in 0..1450 {
+    for _ in 0..2050 {
         let mut text = |texts: [&'static str; 12]| texts[random.below(12)];
         let tags = vec![
             tag("White", text(TEXTS)),
@@ -844,7 +844,7 @@ fn every_page_agrees_with_and_without_an_index() {
         ];
         games.push(GameBuilder::new(tags, Chess::new()).finish(Outcome::Unknown));
     }
-    grow(&path, &games, 1400).unwrap();
+    grow(&path, &games, 2000).unwrap();
     let mut plain = without_index(&path).unwrap();
     let mut database = Database::open(&path).unwrap();
     for sort in [
@@ -867,7 +867,7 @@ fn every_page_agrees_with_and_without_an_index() {
             };
             let every_row = plain.query(&query, None).unwrap().rows;
             assert!(every_row.len() > 600, "{}", every_row.len());
-            for page in 1..=16 {
+            for page in 1..=22 {
                 let list = database.query(&query, NonZeroUsize::new(page)).unwrap();
                 let start = every_row.len().min((page - 1) * 100);
                 let end = every_row.len().min(page * 100);
