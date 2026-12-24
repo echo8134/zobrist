@@ -723,13 +723,18 @@ const marked = (mark: "last-move" | "selected" | "move-dest") =>
  * click is tried until the board shows where the piece may go.
  */
 async function select(square: string, targets: string[]) {
+  const chosen = async () =>
+    isDeepStrictEqual(await marked("move-dest"), targets);
   await browser.waitUntil(
     async () => {
-      if ((await marked("selected")).length === 0) await clickSquare(square);
-      return isDeepStrictEqual(await marked("move-dest"), targets);
+      if (await chosen()) return true;
+      await clickSquare(square);
+      // A second click gives the square back, so the marks of this one get time to show.
+      return browser
+        .waitUntil(chosen, { timeout: 1000, interval: 20 })
+        .catch(() => false);
     },
     {
-      interval: 100,
       timeoutMsg: `The board does not show ${targets.join()} for ${square}`,
     },
   );
