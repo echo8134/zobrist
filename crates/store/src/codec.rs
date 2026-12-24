@@ -999,6 +999,9 @@ mod tests {
     use std::io;
     use std::mem;
     use std::path::Path;
+    use std::sync::Barrier;
+    use std::sync::atomic::Ordering;
+    use std::thread;
 
     use shakmaty::Chess;
     use zobrist_core::game::GameBuilder;
@@ -1028,6 +1031,30 @@ mod tests {
         assert_eq!(second.tags.len(), 7);
         assert_eq!(second.tags[4].name, "White");
         assert_eq!(second.tags[4].value, "Gamma");
+    }
+
+    #[test]
+    fn threads_that_start_together_load_the_tag_values_once() {
+        const THREADS: usize = 8;
+        let open = || Database::open(Path::new("tests/fixtures/clean.zobrist")).unwrap();
+        let bytes_read = |database: &Database| database.source.bytes_read.load(Ordering::Relaxed);
+        let alone = open();
+        super::Dictionary::loaded(&alone).unwrap();
+
+        // Threads overlap by chance, so one round could miss a second load.
+        for _ in 0..200 {
+            let shared = open();
+            let start = Barrier::new(THREADS);
+            thread::scope(|scope| {
+                for _ in 0..THREADS {
+                    scope.spawn(|| {
+                        start.wait();
+                        super::Dictionary::loaded(&shared).unwrap();
+                    });
+                }
+            });
+            assert_eq!(bytes_read(&shared), bytes_read(&alone));
+        }
     }
 
     #[test]
