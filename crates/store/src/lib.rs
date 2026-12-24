@@ -50,6 +50,7 @@ mod codec;
 mod compose;
 mod import;
 mod index_file;
+mod novelty;
 mod pending_write;
 mod pgn_file;
 mod pgn_history;
@@ -63,6 +64,7 @@ pub use import::{
     import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
 };
 pub use index_file::position_index_path;
+pub use novelty::Novelty;
 pub use pending_write::PendingWrite;
 pub use pgn_file::{
     PgnBatch, PgnGameRow, PgnWriteConflict, add_pgn_game, add_pgn_games, list_pgn_games,
