@@ -38,9 +38,17 @@
   display: flex;
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--tile-scrollbar-color) transparent;
+  /* A scrollbar would take the clicks at the lower edge of the tabs. */
+  scrollbar-width: none;
   gap: var(--tab-strip-gap);
+}
+
+/* The gap to the tabs is inside this box, so its width is all the room that the buttons take. */
+.scrollButtons {
+  display: flex;
+  flex: none;
+  margin-left: calc(-1 * var(--tab-strip-gap));
+  padding-left: var(--tab-strip-gap);
 }
 
 .closableTab {

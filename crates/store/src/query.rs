@@ -1,4 +1,5 @@
 use std::cmp::{Ordering, Reverse};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -10,12 +11,11 @@ use shakmaty::{Chess, Color, KnownOutcome, Outcome, san::SanPlus};
 use zobrist_core::game::{Game, Move};
 
 use crate::codec::{self, Decoder, Location};
-use crate::index_file::{self, Card, Games, IndexFile, List};
+use crate::index_file::{self, Card, Covered, Games, IndexPiece, List, PositionIndex};
 use crate::shared_games::SharedGames;
 use crate::{Database, OpenError, PgnGameRow};
 
 const PAGE_SIZE: usize = 100;
-const GAME_STRIDE: u64 = 32;
 
 /// The four-digit year of a PGN date, even if its month or day is unknown.
 #[must_use]
@@ -340,6 +340,16 @@ impl ComparisonMove {
         }
     }
 
+    /// Adds the count of other games of the only source.
+    fn include(&mut self, other: &Self) {
+        if let (Some(count), Some(other)) = (&mut self.cells[0], &other.cells[0]) {
+            count.games += other.games;
+            count.white_wins += other.white_wins;
+            count.draws += other.draws;
+            count.black_wins += other.black_wins;
+        }
+    }
+
     fn order(&self) -> (Reverse<usize>, &str) {
         (
             Reverse(self.cells.iter().flatten().map(|cell| cell.games).sum()),
@@ -563,21 +573,29 @@ impl Database {
 
     fn compare_alone(&self, request: Request<'_>) -> Result<PositionComparison, OpenError> {
         let Request { target, offset, .. } = request;
-        let (first, found) = self.compare_indexed(request).unwrap_or_default();
+        let (covered, found) = self.compare_indexed(request).unwrap_or_default();
         let every_game = request.san.is_none() && request.hidden.is_empty();
         let PositionComparison {
-            moves,
+            moves: counted,
             mut rows,
             mut total,
         } = found;
-        let mut moves: HashMap<_, _> = moves.into_iter().map(|row| (row.played, row)).collect();
+        let mut moves: HashMap<_, ComparisonMove> = HashMap::new();
+        for row in counted {
+            match moves.entry(row.played) {
+                Entry::Occupied(mut known) => known.get_mut().include(&row),
+                Entry::Vacant(place) => {
+                    place.insert(row);
+                }
+            }
+        }
         // If every match has a rank, only the tags of the page are read.
         let tag_rows = every_game.then(|| {
             offset.saturating_sub(total)..offset.saturating_add(PAGE_SIZE).saturating_sub(total)
         });
         self.visit_positions(
             target,
-            first,
+            covered,
             tag_rows.as_ref(),
             request.years,
             |number, record, found| {
@@ -605,20 +623,38 @@ impl Database {
         })
     }
 
-    /// The answer for the first games and their number, if there is an index without damage.
-    fn compare_indexed(&self, request: Request<'_>) -> Option<(u64, PositionComparison)> {
+    /// The answer for the games that indexes cover, if these have no damage. A move has its own
+    /// count from each index.
+    fn compare_indexed(&self, request: Request<'_>) -> Option<(Covered, PositionComparison)> {
         let index = self.index.as_ref()?;
-        let found = match index.find(request.target).ok()? {
-            Games::Common(list) => self.compare_listed(index, &list, request),
-            Games::Candidates(games) => self.compare_candidates(index, &games, request),
-        };
-        Some((index.games, found.ok()?))
+        let mut all = PositionComparison::default();
+        for piece in &index.pieces {
+            let free = PAGE_SIZE - all.rows.len();
+            let request = Request {
+                offset: if free > 0 {
+                    request.offset.saturating_sub(all.total)
+                } else {
+                    usize::MAX
+                },
+                hidden: piece.covers(request.hidden),
+                ..request
+            };
+            let found = match piece.find(request.target).ok()? {
+                Games::Common(list) => self.compare_listed(piece, &list, request),
+                Games::Candidates(games) => self.compare_candidates(piece, &games, request),
+            };
+            let found = found.ok()?;
+            all.moves.extend(found.moves);
+            all.rows.extend(found.rows.into_iter().take(free));
+            all.total += found.total;
+        }
+        Some((index.covered, all))
     }
 
     /// Replays the few games that the index names for a position.
     fn compare_candidates(
         &self,
-        index: &IndexFile,
+        index: &IndexPiece,
         games: &[u64],
         request: Request<'_>,
     ) -> io::Result<PositionComparison> {
@@ -663,18 +699,21 @@ impl Database {
     /// Reads the counts of a common position and one page of its games.
     fn compare_listed(
         &self,
-        index: &IndexFile,
+        index: &IndexPiece,
         list: &List,
         request: Request<'_>,
     ) -> io::Result<PositionComparison> {
-        let Request { target, years, .. } = request;
+        let Request {
+            target,
+            years,
+            hidden,
+            ..
+        } = request;
         let moves = list.played(target)?;
         let name = |next: usize| moves[next].as_ref().map(|(_, san)| san.as_str());
         let selected = list.selected(target, request.san)?;
         let selected = selected.as_deref();
         let runs = index.runs(list, years)?;
-        let listed = |number: &u64| *number <= index.games;
-        let hidden = &request.hidden[..request.hidden.partition_point(listed)];
         let total: usize = runs.iter().map(|run| run.matching(selected)).sum();
         let total = total.checked_sub(hidden.len()).ok_or_else(codec::damaged)?;
         let wanted = request.offset..request.offset.saturating_add(PAGE_SIZE);
@@ -721,7 +760,7 @@ impl Database {
     }
 
     fn replay_card(&self, card: &Card, target: &Chess) -> io::Result<Option<codec::Occurrence>> {
-        codec::find_position(self, card.location, card.moves, card.set_up, target)
+        codec::find_position(self, card, target)
     }
 
     /// Searches headers across the collection. Pages contain up to 100 matches and count from 1.
@@ -759,52 +798,35 @@ impl Database {
             }
             return Ok(GameList { rows, total });
         }
-        let pages = &self.indexes.pages;
-        let pages = if let Some(pages) = pages.get() {
-            pages
-        } else {
-            // Validate every tag reference, including those outside the requested page.
-            let mut decoder = self.decoder()?;
-            let mut locations = Vec::new();
-            for index in 0..total {
-                if index.is_multiple_of(PAGE_SIZE) {
-                    locations.push(decoder.location());
-                }
-                decoder.skip_row()?;
-            }
-            decoder.check_row_end()?;
-            pages.get_or_init(|| locations)
-        };
+        let mut decoder = Decoder::new(self, 0, Location::default())?;
         let mut rows = Vec::with_capacity(stop - start);
-        if start < stop {
-            let block = start / PAGE_SIZE;
-            let first = block * PAGE_SIZE;
-            let mut decoder = Decoder::new(self, first as u64, pages[block])?;
-            for _ in first..start {
+        for number in 0..stop {
+            if number < start {
                 decoder.skip_row()?;
+            } else {
+                let row = decoder.next_row(number as u64 + 1)?;
+                rows.push(row.ok_or(OpenError::Damaged)?);
             }
-            for index in start..stop {
-                rows.push(
-                    decoder
-                        .next_row(index as u64 + 1)?
-                        .ok_or(OpenError::Damaged)?,
-                );
-            }
-            if descending {
-                rows.reverse();
-            }
+        }
+        if descending {
+            rows.reverse();
         }
         Ok(GameList { rows, total })
     }
 
     /// Reads adjacent rows from the index and those of games that it lacks from the collection.
-    fn indexed_rows(&self, index: &IndexFile, games: Range<u64>) -> io::Result<Vec<PgnGameRow>> {
-        let numbers: Vec<_> = (games.start..games.end.min(index.games)).collect();
+    fn indexed_rows(
+        &self,
+        index: &PositionIndex,
+        games: Range<u64>,
+    ) -> io::Result<Vec<PgnGameRow>> {
+        let covered = index.covered;
+        let numbers: Vec<_> = (games.start..games.end.min(covered.games)).collect();
         let cards = index.cards(&numbers)?;
         let mut rows: Vec<_> = cards.into_iter().map(|card| card.row).collect();
-        if games.end > index.games {
-            let mut decoder = Decoder::for_few_games(self, index.games, index.end)?;
-            for number in index.games..games.end {
+        if games.end > covered.games {
+            let mut decoder = self.decoder_after(covered)?;
+            for number in covered.games..games.end {
                 if number < games.start {
                     decoder.skip_row()?;
                 } else {
@@ -843,8 +865,7 @@ impl Database {
                     .is_none_or(|result| row.result == *result)
         };
         let mut found = MatchingRows::default();
-        let mut listed = 0;
-        let mut start = Location::default();
+        let mut covered = Covered::default();
         if let Some(index) = &self.index {
             let select = |rows: &mut MatchingRows, row: &PgnGameRow| {
                 if matches(row) && predicate(row) {
@@ -855,62 +876,32 @@ impl Database {
             let take = |rows| indexed.append(rows, query, offset..end);
             if index.select_rows(select, take).is_ok() {
                 found = indexed;
-                listed = index.games;
-                start = index.end;
+                covered = index.covered;
             }
         }
-        if listed == 0 || listed < self.game_count() {
-            let mut decoder = if listed == 0 {
-                self.decoder()?
-            } else {
-                Decoder::for_few_games(self, listed, start)?
+        let mut decoder = self.decoder_after(covered)?;
+        for number in covered.games + 1.. {
+            let Some(row) = decoder.next_row(number)? else {
+                break;
             };
-            for number in listed + 1.. {
-                let Some(row) = decoder.next_row(number)? else {
-                    break;
-                };
-                if matches(&row) && predicate(&row) {
-                    found.add(&row, query, offset..end);
-                }
+            if matches(&row) && predicate(&row) {
+                found.add(&row, query, offset..end);
             }
         }
         Ok(found.finish(query, offset..end))
     }
 
     /// Reads the complete game with this original number, or `None` past the last game.
-    /// The first lookup verifies preceding games. Later lookups reuse their checkpoints.
     pub fn game(&mut self, number: NonZeroU64) -> Result<Option<Game>, OpenError> {
         let target = number.get() - 1;
         if target >= self.game_count() {
             return Ok(None);
         }
-        if let Some((start, mut decoder)) = self.decoder_before(target)? {
-            for _ in start..target {
-                decoder.skip_stored_game()?;
-            }
-            return Ok(decoder.next_game()?);
+        let (first, location) = self.near(target);
+        let mut decoder = Decoder::for_few_games(self, first, location)?;
+        for _ in first..target {
+            decoder.skip_stored_game()?;
         }
-        let mut checkpoints = self
-            .indexes
-            .games
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // Checkpoint zero is implicit. Record a new one only after verifying its prefix.
-        let verified = checkpoints.len() as u64 * GAME_STRIDE;
-        let block =
-            usize::try_from(target.min(verified) / GAME_STRIDE).map_err(|_| OpenError::Damaged)?;
-        let start = block as u64 * GAME_STRIDE;
-        let location = block
-            .checked_sub(1)
-            .map_or(Location::default(), |previous| checkpoints[previous]);
-        let mut decoder = Decoder::new(self, start, location)?;
-        for index in start..target {
-            decoder.skip_game(index < verified)?;
-            if (index + 1).is_multiple_of(GAME_STRIDE) && index >= verified {
-                checkpoints.push(decoder.location());
-            }
-        }
-        drop(checkpoints);
         Ok(decoder.next_game()?)
     }
 }
@@ -997,7 +988,7 @@ mod tests {
     fn concurrent_position_requests_read_at_most_one_page_search() {
         let control = fixture();
         let expected = first_page(&control);
-        let budget = control.indexes.bytes_read.load(Ordering::Relaxed);
+        let budget = control.source.bytes_read.load(Ordering::Relaxed);
         assert!(budget > 0);
         let database = fixture();
         let start = Barrier::new(8);
@@ -1019,13 +1010,13 @@ mod tests {
                 });
             }
         });
-        let bytes = database.indexes.bytes_read.load(Ordering::Relaxed);
+        let bytes = database.source.bytes_read.load(Ordering::Relaxed);
         assert!(
             bytes <= budget,
             "read {bytes} bytes for a single-search budget of {budget}"
         );
         assert_eq!(first_page(&database).total, 2);
-        assert_eq!(database.indexes.bytes_read.load(Ordering::Relaxed), bytes);
+        assert_eq!(database.source.bytes_read.load(Ordering::Relaxed), bytes);
     }
 
     #[test]
@@ -1076,9 +1067,9 @@ mod tests {
         assert_eq!(grouped.rows[0].origins, [(0, 1), (1, 1)]);
         assert_eq!(first_page(&database).rows.len(), 2);
         let reopened = fixture();
-        let before = reopened.indexes.bytes_read.load(Ordering::Relaxed);
+        let before = reopened.source.bytes_read.load(Ordering::Relaxed);
         assert_eq!(first_page(&reopened).rows.len(), 2);
-        assert!(reopened.indexes.bytes_read.load(Ordering::Relaxed) > before);
+        assert!(reopened.source.bytes_read.load(Ordering::Relaxed) > before);
     }
 
     #[test]
@@ -1110,19 +1101,19 @@ mod tests {
             .unwrap();
             assert!(result.rows.is_empty());
         }
-        let before = database.indexes.bytes_read.load(Ordering::Relaxed);
+        let before = database.source.bytes_read.load(Ordering::Relaxed);
         assert_eq!(first_page(&database).total, 2);
-        assert!(database.indexes.bytes_read.load(Ordering::Relaxed) > before);
+        assert!(database.source.bytes_read.load(Ordering::Relaxed) > before);
     }
 
     #[test]
     fn a_number_after_the_last_game_is_answered_without_reading_the_others() {
         let mut database = fixture();
-        let before = database.indexes.bytes_read.load(Ordering::Relaxed);
+        let before = database.source.bytes_read.load(Ordering::Relaxed);
         for number in [3, u64::MAX] {
             let number = NonZeroU64::new(number).unwrap();
             assert!(database.game(number).unwrap().is_none());
         }
-        assert_eq!(database.indexes.bytes_read.load(Ordering::Relaxed), before);
+        assert_eq!(database.source.bytes_read.load(Ordering::Relaxed), before);
     }
 }

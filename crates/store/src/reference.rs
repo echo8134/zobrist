@@ -5,8 +5,7 @@ use std::collections::HashMap;
 use shakmaty::{Chess, Move, Position};
 use zobrist_core::game;
 
-use crate::codec::{Decoder, Location};
-use crate::index_file::{Games, IndexFile};
+use crate::index_file::{Covered, Games, IndexPiece};
 use crate::{Database, OpenError};
 
 /// Evidence for one move from its exact parent position in a single reference.
@@ -61,14 +60,15 @@ impl Database {
         let listed = self.index.as_ref().and_then(|index| {
             let mut parents = parents(line);
             for (position, parent) in &mut parents {
-                self.count_listed(index, position, parent).ok()?;
+                for piece in &index.pieces {
+                    self.count_listed(piece, position, parent).ok()?;
+                }
             }
-            Some((parents, index.games, index.end))
+            Some((parents, index.covered))
         });
-        let (mut parents, listed, start) =
-            listed.unwrap_or_else(|| (parents(line), 0, Location::default()));
-        let mut decoder = Decoder::for_few_games(self, listed, start)?;
-        for number in listed + 1..=self.game_count() {
+        let (mut parents, covered) = listed.unwrap_or_else(|| (parents(line), Covered::default()));
+        let mut decoder = self.decoder_after(covered)?;
+        for number in covered.games + 1..=self.game_count() {
             decoder.inspect_main_line(|position, next| {
                 if let Some(parent) = parents.get_mut(position) {
                     parent.reached.include(number);
@@ -95,10 +95,10 @@ impl Database {
             .collect())
     }
 
-    /// Counts the games of the index for one position.
+    /// Counts the games of one index for a position.
     fn count_listed(
         &self,
-        index: &IndexFile,
+        index: &IndexPiece,
         position: &Chess,
         parent: &mut Parent,
     ) -> Result<(), OpenError> {
@@ -113,7 +113,7 @@ impl Database {
                 // one of these moves after a later one has the position after that move too.
                 let next = list.played(position)?;
                 let next: Vec<_> = next.into_iter().map(|next| Some(next?.0)).collect();
-                parent.reached.total = list.count;
+                parent.reached.total += list.count;
                 for (next, [games, ..]) in next.iter().zip(&list.counts) {
                     if let Some(game::Move::Legal(played)) = next {
                         parent.continued.total += games;
