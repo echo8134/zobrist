@@ -20,6 +20,14 @@ pub fn movetext(text: &str, needs_before_marker: bool) -> Cow<'_, str> {
     }
 }
 
+/// The text of a comment without the marker that [`movetext`] can put before it.
+#[must_use]
+pub fn without_marker(movetext: &str) -> &str {
+    let text = movetext.strip_prefix(BEFORE);
+    text.or_else(|| movetext.strip_prefix(LITERAL))
+        .unwrap_or(movetext)
+}
+
 /// The evaluation of a position, always from White's point of view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Evaluation {

@@ -27,6 +27,8 @@ import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
 import type { EngineEntry } from "./EngineEntry";
 import type { EngineOffer } from "./EngineOffer";
+import type { Exercise } from "./Exercise";
+import type { ExerciseAnswer } from "./ExerciseAnswer";
 import type { ExplorerAnswer } from "./ExplorerAnswer";
 import type { FileCollection } from "./FileCollection";
 import type { GameAnalysis } from "./GameAnalysis";
@@ -146,7 +148,27 @@ text: string | null, } | { "type": "ReadDatabaseGames",
 /**
  * In the order of the request.
  */
-games: Array<DatabaseGame>, } | { "type": "PrintPages" } | { "type": "AnalyseDatabaseGames", 
+games: Array<DatabaseGame>, } | { "type": "ListExercisePlayers", 
+/**
+ * Those with the most games, in this order.
+ */
+players: Array<string>, 
+/**
+ * The one with more games than anybody else, whose own collection this probably is.
+ */
+owner: string | null, } | { "type": "ListExercises", 
+/**
+ * In the order of the games. They do not tell the better moves.
+ */
+exercises: Array<Exercise>, 
+/**
+ * The game to continue from, unless this was the last one.
+ */
+next: number | null, } | { "type": "AnswerExercise", 
+/**
+ * Holds the better lines only once the exercise is over.
+ */
+answer: ExerciseAnswer, } | { "type": "PrintPages" } | { "type": "AnalyseDatabaseGames", 
 /**
  * The finished games and what became of them.
  */

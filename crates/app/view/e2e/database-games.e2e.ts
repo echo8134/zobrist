@@ -1077,6 +1077,43 @@ describe("games in a collection", () => {
     });
   });
 
+  it("finds games by their annotations together with the other filters", async () => {
+    await onSharedCollection(async (app) => {
+      const dialog = app.$("dialog:modal");
+      const page = (name: string) => dialog.$(`[role="tab"]*=${name}`);
+      await showFilters(app);
+      await page("Game").click();
+      await app.keys("ArrowRight");
+      await expect(page("Annotations")).toBeFocused();
+      await expect(field(app, "Player")).not.toBeDisplayed();
+      await dialog.$("button=Variations").click();
+      await dialog.$("button=Comments").click();
+      await expect(showGames(app)).toHaveText("Show 1 game");
+      await expect(page("Annotations")).toHaveAttribute(
+        "title",
+        "Has active filters",
+      );
+      await expect(page("Game")).not.toHaveAttribute("title");
+      await dialog.$('button[aria-label="?? Blunder"]').click();
+      await expect(showGames(app)).toHaveText("Show 0 games");
+      await dialog.$('button[aria-label="?? Blunder"]').click();
+      await field(app, "Text in a comment").setValue("main REPLY");
+      await applyFilters(app, "Show 1 game");
+      await expectNumbers(app, [2]);
+      const active = searchesAndFilters(app);
+      await expect(
+        active.$("aria/Remove filter Comment: main REPLY"),
+      ).toBeDisplayed();
+      await active.$("aria/Remove filter With comments").click();
+      await expect(active.$("aria/Remove filter With comments")).not.toExist();
+      await expect(
+        active.$("aria/Remove filter With variations"),
+      ).toBeDisplayed();
+      await app.$("main:not([hidden])").$("aria/Clear filters").click();
+      await expectNumbers(app, [1, 2, 3, 4]);
+    });
+  });
+
   it("opens the filtered game's main line, comment and variation and preserves its collection", async () => {
     await onSharedCollection(async (app, browse) => {
       const original = readFileSync(browse);

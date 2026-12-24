@@ -31,9 +31,15 @@ vi.mock("./DatabasesPage", () => ({
       "Mega.zobrist": { role: "Reference" },
       "Corr.zobrist": { role: "BlackRepertoire" },
       "Club.zobrist": { role: "WhiteRepertoire" },
+      "Lines.zobrist": { role: "BothRepertoire" },
       "Removed.zobrist": { role: "WhiteRepertoire" },
     },
-    entries: ["Mega.zobrist", "Corr.zobrist", "Club.zobrist"].map((path) => ({
+    entries: [
+      "Mega.zobrist",
+      "Corr.zobrist",
+      "Club.zobrist",
+      "Lines.zobrist",
+    ].map((path) => ({
       name: path,
       path,
     })),
@@ -96,7 +102,7 @@ test("hints query registered sources for the moving side and ignore old answers"
     type: "RepertoireMoves",
     game: 7,
     revision: 3,
-    paths: ["Club.zobrist"],
+    paths: ["Club.zobrist", "Lines.zobrist"],
   });
   leave?.();
   const skip = show("black", 4);
@@ -117,7 +123,7 @@ test("hints query registered sources for the moving side and ignore old answers"
     type: "RepertoireMoves",
     game: 7,
     revision: 6,
-    paths: ["Corr.zobrist"],
+    paths: ["Corr.zobrist", "Lines.zobrist"],
   });
   disable?.();
   expect(onMoves).toHaveBeenLastCalledWith([]);

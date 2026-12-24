@@ -369,7 +369,8 @@ fn known_positions(directory: &Path, games: &[Game]) -> io::Result<HashSet<Chess
     let sources = cards
         .iter()
         .filter(|(path, _)| registered.contains(*path))
-        .filter_map(|(path, card)| Some((path, card.repertoire_side()?)));
+        .map(|(path, card)| (path, card.repertoire_sides()))
+        .filter(|(_, sides)| !sides.is_empty());
     let targets = std::cell::LazyCell::new(|| {
         games
             .iter()
@@ -380,11 +381,13 @@ fn known_positions(directory: &Path, games: &[Game]) -> io::Result<HashSet<Chess
             })
             .collect::<HashSet<_>>()
     });
-    for (rank, (path, side)) in sources.enumerate() {
+    for (rank, (path, sides)) in sources.enumerate() {
         let Ok(source) = open_source(path, rank) else {
             continue;
         };
-        let positions = targets.iter().filter(|position| position.turn() == side);
+        let positions = targets
+            .iter()
+            .filter(|position| sides.contains(&position.turn()));
         if let Ok(matches) = source.repertoire_positions(positions) {
             known.extend(matches.cloned());
         }

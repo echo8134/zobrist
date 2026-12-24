@@ -8,6 +8,7 @@ import { files } from "./files";
 import { myGames } from "./mygames";
 import { notation } from "./notation";
 import { tablebase } from "./tablebase";
+import { tactics } from "./tactics";
 import { user } from "./user";
 
 /** The one list of components. Its order is the order of the icon bar and of Home. */
@@ -22,6 +23,7 @@ export const components = [
   tablebase,
   user,
   myGames,
+  tactics,
 ] as const satisfies readonly Component[];
 
 type Listed = (typeof components)[number];
@@ -29,7 +31,6 @@ type Listed = (typeof components)[number];
 export type PageName =
   | "Home"
   | "Opening repertoire"
-  | "Tactics"
   | "Assistant"
   | "Settings"
   | Extract<Listed, { page: object }>["name"];

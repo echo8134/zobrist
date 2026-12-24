@@ -59,6 +59,8 @@ const {
   frame,
   startup,
   waiting: waitingLine,
+  closeQuestion,
+  closeAnswers,
   problem: problemLine,
   workspaceArea,
   closePane,
@@ -228,6 +230,7 @@ export function Frame() {
     } = {
       accountsChanged: () => updateAccounts((revision) => revision + 1),
       libraryChanged: () => updateLibrary((revision) => revision + 1),
+      databaseWritten: () => updateLibrary((revision) => revision + 1),
       openPgn: ({ path }) => {
         for (const { component, app } of pages)
           component.page.openPgn?.(path, app);
@@ -664,7 +667,7 @@ export function Frame() {
       {prompt}
       {draftQuestion && (
         <dialog
-          className={waitingLine}
+          className={closeQuestion}
           aria-labelledby="draft-message"
           data-block-file-drop=""
           ref={(dialog) => {
@@ -681,23 +684,25 @@ export function Frame() {
             Quit and discard unfinished comments on all boards? If Notation is
             closed, reopen it from View.
           </p>
-          <button
-            type="button"
-            className="actionButton"
-            onClick={() => {
-              setDraftQuestion(undefined);
-              change({ type: "showTab", game: draftQuestion.game });
-            }}
-          >
-            Keep editing
-          </button>
-          <button
-            type="button"
-            className="actionButton"
-            onClick={draftQuestion.discard}
-          >
-            Discard and quit
-          </button>
+          <div className={closeAnswers}>
+            <button
+              type="button"
+              className="actionButton"
+              onClick={() => {
+                setDraftQuestion(undefined);
+                change({ type: "showTab", game: draftQuestion.game });
+              }}
+            >
+              Keep editing
+            </button>
+            <button
+              type="button"
+              className="actionButton"
+              onClick={draftQuestion.discard}
+            >
+              Discard and quit
+            </button>
+          </div>
         </dialog>
       )}
       {waiting && (

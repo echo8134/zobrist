@@ -34,8 +34,9 @@ pub use broadcasts::{
 };
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
-    CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember, DatabaseRequest,
-    Evaluated, GameAnalysis, GamesToAnalyse, PreviewPosition,
+    BetterLine, CollectionCard, CollectionTag, DatabaseEntry, DatabaseImport, DatabaseMember,
+    DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition,
+    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, PreviewPosition,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -65,6 +66,7 @@ pub use workos::{ZobristAccount, ZobristRow};
 
 use std::collections::BTreeMap;
 use std::io;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -752,6 +754,26 @@ pub enum Response {
     ReadDatabaseGames {
         /// In the order of the request.
         games: Vec<DatabaseGame>,
+    },
+    /// Whose mistakes a collection can show.
+    ListExercisePlayers {
+        /// Those with the most games, in this order.
+        players: Vec<String>,
+        /// The one with more games than anybody else, whose own collection this probably is.
+        owner: Option<String>,
+    },
+    /// Marked mistakes for the page Tactics.
+    ListExercises {
+        /// In the order of the games. They do not tell the better moves.
+        exercises: Vec<Exercise>,
+        /// The game to continue from, unless this was the last one.
+        #[ts(type = "number | null")]
+        next: Option<NonZeroU64>,
+    },
+    /// What a move in an exercise is worth, or its solution.
+    AnswerExercise {
+        /// Holds the better lines only once the exercise is over.
+        answer: ExerciseAnswer,
     },
     /// The print dialog of the system was asked to open.
     PrintPages,
@@ -1498,6 +1520,27 @@ struct LegalMove {
     promotion: bool,
 }
 
+impl LegalMove {
+    fn all(position: &Chess) -> Vec<Self> {
+        position
+            .legal_moves()
+            .into_iter()
+            // All four promotions have the same squares. Offer that pair once on the board.
+            .filter(|chess_move| {
+                chess_move
+                    .promotion()
+                    .is_none_or(|role| role == Role::Queen)
+            })
+            .filter_map(|chess_move| {
+                Some(Self {
+                    squares: MoveSquares::from_move(chess_move, position.turn())?,
+                    promotion: chess_move.is_promotion(),
+                })
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 struct NotationMove {
@@ -1675,22 +1718,6 @@ impl GamePicture {
             ..CurrentPlace::default()
         };
         let notation = NotationMove::line(editor.walk(), false, editor.place(), &mut current);
-        let legal_moves = position
-            .legal_moves()
-            .into_iter()
-            // All four promotions have the same squares. Offer that pair once on the board.
-            .filter(|chess_move| {
-                chess_move
-                    .promotion()
-                    .is_none_or(|role| role == Role::Queen)
-            })
-            .filter_map(|chess_move| {
-                Some(LegalMove {
-                    squares: MoveSquares::from_move(chess_move, position.turn())?,
-                    promotion: chess_move.is_promotion(),
-                })
-            })
-            .collect();
         Self {
             revision,
             edit_revision: editor.edit_revision(),
@@ -1708,7 +1735,7 @@ impl GamePicture {
             turn: position.turn().into(),
             in_check: position.is_check(),
             tablebase_unavailable_reason: tablebase::unavailable_reason(position),
-            legal_moves,
+            legal_moves: LegalMove::all(position),
             current,
             shapes: BoardShapes::from(&shapes),
             comment,

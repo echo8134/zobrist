@@ -41,7 +41,7 @@ import {
   useDatabases,
 } from "./DatabasesPage";
 import { ExplorerPane, exampleCount } from "./ExplorerPane";
-import { repertoireRoles } from "./Library";
+import { isRepertoireFor } from "./Library";
 import { LineCheck } from "./LineCheck";
 import {
   cloudAt,
@@ -250,7 +250,7 @@ export function RepertoireHints({
   const search = positionSearch(use(BoardIdentity));
   const { revision, turn } = game.picture;
   const paths = (entries ?? [])
-    .filter(({ path }) => cards[path]?.role === repertoireRoles[turn])
+    .filter(({ path }) => isRepertoireFor(turn, cards[path]?.role))
     .map(({ path }) => path);
   const query = { game: game.id, revision, paths };
   const key = JSON.stringify([query, paths.map((path) => versions.get(path))]);

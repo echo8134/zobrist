@@ -13,9 +13,9 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_store::{
-    ComparisonGame, ComparisonMove, Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery,
-    NameColumn, NameKind, NameQuery, PgnGameRow, PositionComparison, append_database_game,
-    pgn_year,
+    AnnotationKind, AnnotationQuery, ComparisonGame, ComparisonMove, Database, DatabaseMove,
+    DatabaseWriter, GameColumn, GameQuery, NameColumn, NameKind, NameQuery, PgnGameRow,
+    PositionComparison, append_database_game, pgn_year,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -956,6 +956,16 @@ fn an_append_leaves_the_bytes_of_the_other_games_alone() {
         .map(|game| game.unwrap())
         .collect();
     assert_eq!(kept, games[..600]);
+    for number in [1, 2, 128, 130, 599, 600, 601, 900] {
+        let first = NonZeroU64::new(number).unwrap();
+        let read: Vec<_> = snapshot
+            .games_starting_at(first)
+            .unwrap()
+            .map(|game| game.unwrap())
+            .collect();
+        let start = usize::try_from(number - 1).unwrap().min(600);
+        assert_eq!(read, games[start..600]);
+    }
     let current = Database::open(&path).unwrap();
     assert_eq!(current.game_count(), 700);
     assert_eq!(
@@ -1142,4 +1152,91 @@ fn a_collection_has_the_documented_layout() {
         (bytes.len(), crc32fast::hash(&bytes)),
         (30386, 1_619_797_027)
     );
+}
+
+#[test]
+fn annotated_games_are_found_with_and_without_an_index() {
+    let directory = Directory::new("annotated").unwrap();
+    let path = directory.0.join("games");
+    let mut games = varied_games(700).unwrap();
+    for (index, game) in games.iter_mut().enumerate() {
+        if index % 7 == 3 {
+            let mut annotated = GameBuilder::new(vec![tag("White", "Bo")], Chess::new());
+            annotated.play("e4".parse().unwrap()).unwrap();
+            annotated.annotate(AnnotationSymbol(4)).unwrap();
+            annotated.comment("[%cal Ge2e4] A rare\nblunder".to_owned());
+            annotated.play("e5".parse().unwrap()).unwrap();
+            annotated.begin_variation().unwrap();
+            annotated.play("c5".parse().unwrap()).unwrap();
+            annotated.annotate(AnnotationSymbol::NOVELTY).unwrap();
+            annotated.end_variation();
+            // The file marks this comment, because it stands before its move.
+            annotated.comment("[%zobrist literal] quoted".to_owned());
+            *game = annotated.finish(WHITE.into());
+        }
+    }
+    grow(&path, &games, 650).unwrap();
+    let every = |number: u64| number % 7 == 4;
+    let none = |_| false;
+    for (query, expected) in [
+        (
+            AnnotationQuery {
+                text: "a RARE blunder".to_owned(),
+                ..AnnotationQuery::default()
+            },
+            &every as &dyn Fn(u64) -> bool,
+        ),
+        (
+            AnnotationQuery {
+                text: "cal".to_owned(),
+                ..AnnotationQuery::default()
+            },
+            &none,
+        ),
+        (
+            AnnotationQuery {
+                text: "zobrist literal".to_owned(),
+                ..AnnotationQuery::default()
+            },
+            &every,
+        ),
+        (
+            AnnotationQuery {
+                kinds: vec![
+                    AnnotationKind::Comment,
+                    AnnotationKind::Variation,
+                    AnnotationKind::Shape,
+                    AnnotationKind::Novelty,
+                ],
+                symbols: vec![AnnotationSymbol(2), AnnotationSymbol(4)],
+                ..AnnotationQuery::default()
+            },
+            &every,
+        ),
+        (
+            AnnotationQuery {
+                symbols: vec![AnnotationSymbol(2)],
+                ..AnnotationQuery::default()
+            },
+            &none,
+        ),
+    ] {
+        for database in [
+            Database::open(&path).unwrap(),
+            without_index(&path).unwrap(),
+        ] {
+            // The second and third question add games to what the first one read.
+            for rows in [&[1, 5][..], &[0, 1, 2, 3], &[0, 1, 2, 3, 4, 5, 6]] {
+                let among = |row: &PgnGameRow| rows.contains(&(row.number % 7));
+                let found = database.annotated_games(&query, among).unwrap();
+                for number in 1..=700 {
+                    if rows.contains(&(number % 7)) {
+                        let found = found.contains(number);
+                        assert_eq!(found, expected(number), "{query:?} {number}");
+                    }
+                }
+                assert!(!found.contains(701));
+            }
+        }
+    }
 }

@@ -74,6 +74,7 @@
 //! An append that finds small segments at the end writes their games again in its own segment,
 //! which keeps their number small.
 
+mod annotations;
 mod codec;
 mod compose;
 mod import;
@@ -92,6 +93,7 @@ mod storage;
 mod upgrade;
 mod writer;
 
+pub use annotations::{AnnotationKind, AnnotationQuery, GameSet};
 pub use import::{
     ImportError, PgnReport, build_reference, import_pgn, import_pgn_export_for_task,
     import_pgn_for_task, problem_line, read_pgn_entries, zip_pgns,
@@ -128,6 +130,7 @@ use std::fmt;
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read};
 use std::iter;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -207,6 +210,7 @@ struct Indexes {
     on_demand: OnceLock<codec::Dictionary>,
     shared_games: Mutex<Option<Arc<shared_games::SharedGames>>>,
     repertoire: Mutex<positions::Repertoire>,
+    annotated: Mutex<Option<annotations::Answer>>,
 }
 
 /// An open database. Opening it reads its directories, and every block of games is verified when
@@ -308,21 +312,29 @@ impl Database {
         self.games_from(0, codec::Location::default())
     }
 
+    /// Reads games in stored order, starting with the one that has this original number.
+    /// The iterator stops after the first read or decoding error.
+    pub fn games_starting_at(
+        &self,
+        number: NonZeroU64,
+    ) -> Result<impl Iterator<Item = Result<Game, OpenError>> + '_, OpenError> {
+        let target = (number.get() - 1).min(self.game_count());
+        let (first, location) = self.near(target);
+        let mut decoder = codec::Decoder::new(self, first, location)?;
+        for _ in first..target {
+            decoder.skip_stored_game()?;
+        }
+        Ok(remaining_games(decoder))
+    }
+
     fn games_from(
         &self,
         number: u64,
         location: codec::Location,
     ) -> Result<impl Iterator<Item = Result<Game, OpenError>> + '_, OpenError> {
-        let mut decoder = codec::Decoder::new(self, number, location)?;
-        let mut finished = false;
-        Ok(iter::from_fn(move || {
-            if finished {
-                return None;
-            }
-            let next = decoder.next_game();
-            finished = !matches!(next, Ok(Some(_)));
-            next.map_err(OpenError::from).transpose()
-        }))
+        Ok(remaining_games(codec::Decoder::new(
+            self, number, location,
+        )?))
     }
 
     /// Reads the games after these.
@@ -344,6 +356,20 @@ impl Database {
     fn reader(&self, part: usize, position: u64) -> io::Result<PartReader<'_>> {
         PartReader::new(&self.source, &self.state.segments, part, position)
     }
+}
+
+fn remaining_games(
+    mut decoder: codec::Decoder<'_>,
+) -> impl Iterator<Item = Result<Game, OpenError>> + '_ {
+    let mut finished = false;
+    iter::from_fn(move || {
+        if finished {
+            return None;
+        }
+        let next = decoder.next_game();
+        finished = !matches!(next, Ok(Some(_)));
+        next.map_err(OpenError::from).transpose()
+    })
 }
 
 fn read_bytes<const N: usize>(source: &mut impl Read) -> io::Result<[u8; N]> {
