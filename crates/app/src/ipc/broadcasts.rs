@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -356,11 +355,7 @@ impl SharedGames {
     }
 }
 
-const EVENT_GAME: GameKey = GameKey(&[("GameURL", address)]);
-
-fn address(url: &str) -> Option<Cow<'_, str>> {
-    Some(url.into())
-}
+const EVENT_GAME: GameKey = GameKey(&[("GameURL", |address| Some(address.into()))]);
 
 const FIRST_REPERTOIRE_PLY: usize = 10;
 

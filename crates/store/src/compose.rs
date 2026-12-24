@@ -508,7 +508,7 @@ impl PgnBatch {
             |error| error,
             |entry| match entry {
                 Entry::Game { game, problem, .. } => visit(problem.is_none().then_some(game)),
-                _ => Ok(()),
+                Entry::StrayText { .. } => Ok(()),
             },
         )
     }
@@ -740,19 +740,14 @@ mod tests {
         Ok(())
     }
 
-    fn whole(value: &str) -> Option<Cow<'_, str>> {
-        Some(value.into())
-    }
-
-    fn round(value: &str) -> Option<Cow<'_, str>> {
-        Some(format!("round {value}").into())
-    }
+    const WHOLE: ReadKey = |value| Some(value.into());
+    const ROUND: ReadKey = |value| Some(format!("round {value}").into());
 
     #[test]
     fn a_batch_reads_the_stored_games_only_as_far_as_their_keys_need() -> io::Result<()> {
         let root = StagingDirectory::beside(&env::temp_dir().join("reads.zobrist"))?;
         let path = root.0.join("games.zobrist");
-        let key = GameKey(&[("GameId", whole), ("Site", whole)]);
+        let key = GameKey(&[("GameId", WHOLE), ("Site", WHOLE)]);
         let known = |wanted: &str| -> io::Result<(HashSet<String>, u64)> {
             let database = Database::open(&path).map_err(io::Error::other)?;
             let opened = database.source.bytes_read.load(Ordering::Relaxed);
@@ -799,7 +794,7 @@ mod tests {
         let root = StagingDirectory::beside(&env::temp_dir().join("batch.zobrist"))?;
         let path = root.0.join("Lichess Rook.zobrist");
         let identity = || file_identity(&File::open(&path)?).map(Some);
-        let key = GameKey(&[("GameId", whole)]);
+        let key = GameKey(&[("GameId", WHOLE)]);
         let record =
             |id: &str, moves: &str| format!("[GameId \"{id}\"]\n[Result \"1-0\"]\n\n{moves} 1-0\n");
         let add = |games: &[(&str, &str)], create: bool| {
@@ -912,7 +907,7 @@ mod tests {
                 batch.push(game)?;
             }
             // The last game shares a value with another one, in a tag that names it otherwise.
-            let key = GameKey(&[("White", whole), ("Round", round)]);
+            let key = GameKey(&[("White", WHOLE), ("Round", ROUND)]);
             batch.add_new_to_database(path, identity, key, |_| Ok(()))
         };
         let games = |path: &Path| -> io::Result<Vec<Game>> {
@@ -941,7 +936,7 @@ mod tests {
     fn batches_extend_an_indexed_collection_and_show_it_to_the_owner_first() -> io::Result<()> {
         let root = StagingDirectory::beside(&env::temp_dir().join("rounds.zobrist"))?;
         let path = root.0.join("Rounds.zobrist");
-        let key = GameKey(&[("GameId", whole)]);
+        let key = GameKey(&[("GameId", WHOLE)]);
         for round in 1..=3 {
             let mut batch = PgnBatch::new()?;
             for game in 0..200 {
@@ -974,7 +969,7 @@ mod tests {
     {
         let root = StagingDirectory::beside(&env::temp_dir().join("batch.zobrist"))?;
         let path = root.0.join("Lichess Rook.zobrist");
-        let key = GameKey(&[("GameId", whole)]);
+        let key = GameKey(&[("GameId", WHOLE)]);
         let batch = || -> io::Result<PgnBatch> {
             let mut games = PgnBatch::new()?;
             games.push("[GameId \"Qq11ww22\"]\n[Result \"1-0\"]\n\n1. c4 1-0\n")?;
