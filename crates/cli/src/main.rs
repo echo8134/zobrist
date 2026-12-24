@@ -692,11 +692,16 @@ fn novelties(path: &Path, reference: &Path, numbers: &[NonZeroU64]) -> Result<us
     };
     let (numbers, games): (Vec<_>, Vec<_>) = games.into_iter().unzip();
     let unreadable = |error| Failure::Reference(reference.to_owned(), error);
+    let never = AtomicBool::new(false);
     let found = Database::open(reference)
-        .and_then(|mut reference| reference.novelties(&games))
+        .and_then(|mut reference| reference.novelties(&games, &never))
         .map_err(unreadable)?;
     let mut output = io::stdout().lock();
-    for ((number, game), novelty) in numbers.into_iter().zip(&games).zip(found) {
+    for ((number, game), novelty) in numbers
+        .into_iter()
+        .zip(&games)
+        .zip(found.into_iter().flatten())
+    {
         let PgnGameRow { white, black, .. } = PgnGameRow::new(number, game);
         write!(output, "{number}\t{white}\t{black}\t")?;
         match novelty {

@@ -73,7 +73,7 @@ use tauri::async_runtime::{Mutex, RwLock, spawn_blocking};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
-use zobrist_core::game::{Game, GameBuilder, MainLine, Move};
+use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, MainLine, Move};
 use zobrist_core::pgn::{self, Entry};
 
 mod drawing;
@@ -1542,6 +1542,8 @@ impl NotationMove {
             {
                 position_symbols.push(symbol.text().to_owned());
                 position_symbol.get_or_insert(symbol);
+            } else if glyph == AnnotationSymbol::NOVELTY {
+                other_symbols.push("N".to_owned());
             } else {
                 other_symbols.push(format!("${}", glyph.0));
             }
@@ -2157,7 +2159,7 @@ mod tests {
     #[test]
     fn pictures_group_imported_glyphs_and_select_the_first_of_each_kind() -> io::Result<()> {
         let source =
-            b"{Start} 1. e4 $7 $10 $1 $16 $3 $13 $2 $14 $4 $15 $5 $17 $6 $18 $19 $36 {one} {two} *";
+            b"{Start} 1. e4 $7 $10 $1 $16 $3 $13 $2 $14 $4 $15 $5 $17 $6 $18 $19 $36 $146 {one} {two} *";
         let mut imported = None;
         pgn::read_games(source.as_slice(), |entry| {
             if let Entry::Game { game, problem, .. } = entry {
@@ -2177,7 +2179,7 @@ mod tests {
                 "place": [0], "number": 1, "side": "white", "text": "e4",
                 "inVariation": false, "hasNextMove": false, "moveSymbol": "!", "positionSymbol": "=",
                 "commentsBefore": ["Start"], "commentsAfter": ["one", "two"],
-                "symbols": ["!", "!!", "?", "??", "!?", "?!", "=", "±", "∞", "⩲", "⩱", "∓", "+-", "-+", "$7", "$36"],
+                "symbols": ["!", "!!", "?", "??", "!?", "?!", "=", "±", "∞", "⩲", "⩱", "∓", "+-", "-+", "$7", "$36", "N"],
                 "variations": []
             }])
         );

@@ -11,6 +11,10 @@ export type GameAnalysis = { source: string, destination: string,
  */
 games: number, 
 /**
+ * Whether the games are being compared with the reference, which comes first.
+ */
+comparing: boolean, 
+/**
  * Positions of all games, and those that the engine has seen.
  */
 positions: number, done: number, 

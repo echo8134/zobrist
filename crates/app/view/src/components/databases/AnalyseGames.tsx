@@ -2,13 +2,16 @@ import { LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import collection from "../../controls/CollectionPage.module.css";
 import type { AnalysedRow } from "../../generated/AnalysedRow";
+import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { GameAnalysis } from "../../generated/GameAnalysis";
+import type { Opening } from "../../generated/Opening";
 import { ask, errorText } from "../../ipc";
 import styles from "./AnalyseGames.module.css";
 
 const { button, confirmation, confirmationActions, confirmButton } = collection;
 const { pathText, refusal, title } = collection;
-const { choices, spinner, strip, position, results, resultList, loss } = styles;
+const { choices, detail, spinner, strip, position } = styles;
+const { results, resultList, loss, opening, roomy } = styles;
 
 const paces = [
   [200, "Quick", "0.2 seconds"],
@@ -37,29 +40,67 @@ function heading({ games, finished, end }: GameAnalysis) {
     : `${finished.length} of ${count(games)} analysed`;
 }
 
-function Losses({ rows }: { rows: AnalysedRow[] }) {
+function openingText(found: Opening) {
+  switch (found.type) {
+    case "New":
+      return found.notation;
+    case "Known":
+      return "known";
+    case "NoEarlierGame":
+      return "no earlier game";
+    case "Undated":
+      return "undated";
+  }
+}
+
+function Results({ rows }: { rows: AnalysedRow[] }) {
+  const evaluated = rows.some(
+    ({ white_loss, black_loss }) => white_loss !== null || black_loss !== null,
+  );
+  const compared = rows.some((row) => row.opening);
   return (
     <div className={results}>
       <table className={resultList} aria-label="Analysed games">
         <thead>
           <tr>
             <th scope="col">White</th>
-            <th scope="col" className={loss} title="Average centipawn loss">
-              Loss
-            </th>
+            {evaluated && (
+              <th scope="col" className={loss} title="Average centipawn loss">
+                Loss
+              </th>
+            )}
             <th scope="col">Black</th>
-            <th scope="col" className={loss} title="Average centipawn loss">
-              Loss
-            </th>
+            {evaluated && (
+              <th scope="col" className={loss} title="Average centipawn loss">
+                Loss
+              </th>
+            )}
+            {compared && (
+              <th scope="col" className={opening}>
+                New move
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.number}>
               <td>{row.white}</td>
-              <td className={loss}>{row.white_loss ?? "–"}</td>
+              {evaluated && <td className={loss}>{row.white_loss ?? "–"}</td>}
               <td>{row.black}</td>
-              <td className={loss}>{row.black_loss ?? "–"}</td>
+              {evaluated && <td className={loss}>{row.black_loss ?? "–"}</td>}
+              {row.opening && (
+                <td
+                  className={row.opening.type === "New" ? opening : detail}
+                  title={
+                    row.opening.type === "New"
+                      ? row.opening.evidence
+                      : undefined
+                  }
+                >
+                  {openingText(row.opening)}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -70,20 +111,22 @@ function Losses({ rows }: { rows: AnalysedRow[] }) {
 
 /** The state of an analysis that has started. Everything in it comes from Rust. */
 export function AnalysisReport({ analysis }: { analysis: GameAnalysis }) {
-  const { games, positions, done, finished, end } = analysis;
+  const { games, comparing, positions, done, finished, end } = analysis;
   return (
     <>
       {!end && (
         <div className={position}>
           <progress
             aria-label="Positions analysed"
-            value={done}
+            value={comparing ? undefined : done}
             max={positions || 1}
           />
           <p role="status">
-            {positions
-              ? `Game ${Math.min(finished.length + 1, games)} of ${games} · ${timeLeft(analysis.seconds_left)}`
-              : "Starting the engine…"}
+            {comparing
+              ? "Looking for new moves…"
+              : positions
+                ? `Game ${Math.min(finished.length + 1, games)} of ${games} · ${timeLeft(analysis.seconds_left)}`
+                : "Starting the engine…"}
           </p>
         </div>
       )}
@@ -102,11 +145,19 @@ export function AnalysisReport({ analysis }: { analysis: GameAnalysis }) {
       )}
       {finished.length > 0 && (
         <>
-          <Losses rows={finished} />
-          <p className={pathText}>
-            Loss is what a side gave away per move on average, in hundredths of
-            a pawn. Lower is better.
-          </p>
+          <Results rows={finished} />
+          {positions > 0 && (
+            <p className={pathText}>
+              Loss is what a side gave away per move on average, in hundredths
+              of a pawn. Lower is better.
+            </p>
+          )}
+          {finished.some((row) => row.opening) && (
+            <p className={pathText}>
+              A new move leaves all games played before it. Its comment in the
+              notation names the latest of them.
+            </p>
+          )}
         </>
       )}
       {end?.type === "Saved" && (
@@ -140,6 +191,10 @@ export function AnalyseGames({
   const [engine, setEngine] = useState<string>();
   const [failure, setFailure] = useState("");
   const [pace, setPace] = useState(1000);
+  const [evaluate, setEvaluate] = useState(true);
+  const [compare, setCompare] = useState(true);
+  const [references, setReferences] = useState<DatabaseEntry[]>([]);
+  const [reference, setReference] = useState(path);
   const [stopping, setStopping] = useState(false);
   const running = !!analysis && !analysis.end;
 
@@ -187,6 +242,7 @@ export function AnalyseGames({
     if (numbers) setAnalysis((earlier) => (earlier?.end ? undefined : earlier));
   }, [numbers]);
 
+  const evaluating = evaluate && !!engine;
   const choosing = !!numbers && !analysis;
   useEffect(() => {
     if (!choosing) return;
@@ -201,10 +257,32 @@ export function AnalyseGames({
         if (current) setFailure(errorText(cause));
       },
     );
+    void Promise.all([
+      ask({ type: "ListDatabases" }),
+      ask({ type: "LibraryCards" }),
+    ]).then(
+      ([{ entries }, { cards }]) => {
+        if (!current) return;
+        const others = entries.filter((entry) => entry.path !== path);
+        setReferences(
+          others.map((entry) => ({
+            ...entry,
+            name: cards[entry.path]?.title || fileName(entry.name),
+          })),
+        );
+        const marked = others.find(
+          (entry) => cards[entry.path]?.role === "Reference",
+        );
+        setReference(marked?.path ?? path);
+      },
+      (cause: unknown) => {
+        if (current) setFailure(errorText(cause));
+      },
+    );
     return () => {
       current = false;
     };
-  }, [choosing]);
+  }, [choosing, path]);
 
   function close() {
     setOpen(false);
@@ -223,12 +301,14 @@ export function AnalyseGames({
         path,
         numbers,
         destination,
-        thinking_time: pace,
+        thinking_time: evaluating ? pace : null,
+        reference: compare ? reference : null,
       });
       setAnalysis({
         source: path,
         destination,
         games: numbers.length,
+        comparing: compare,
         positions: 0,
         done: 0,
         seconds_left: 0,
@@ -276,7 +356,7 @@ export function AnalyseGames({
   return (
     <dialog
       data-block-file-drop=""
-      className={confirmation}
+      className={`${confirmation} ${roomy}`}
       aria-labelledby={label}
       ref={(node) => {
         if (node && !node.open) node.showModal();
@@ -297,24 +377,65 @@ export function AnalyseGames({
       ) : (
         <>
           <p>
-            {engine === ""
-              ? "Add an engine on the page Engines first."
-              : `${engine ?? "The engine"} evaluates every position and shows how much each side lost. The analysed games go into a new database, and this one stays as it is.`}
+            The analysed games go into a new database, and this one stays as it
+            is.
           </p>
           <fieldset className={choices}>
-            <legend>Time per position</legend>
-            {paces.map(([time, name, detail]) => (
-              <label key={time}>
-                <input
-                  type="radio"
-                  name={label}
-                  checked={pace === time}
-                  onChange={() => setPace(time)}
-                />
-                {name}
-                <span>{detail}</span>
-              </label>
-            ))}
+            <label>
+              <input
+                type="checkbox"
+                checked={evaluating}
+                disabled={!engine}
+                onChange={() => setEvaluate(!evaluate)}
+              />
+              Evaluate every position
+            </label>
+            <p className={detail}>
+              {engine === ""
+                ? "Add an engine on the page Engines first."
+                : `${engine ?? "The engine"} shows how much each side lost.`}
+            </p>
+            {evaluating &&
+              paces.map(([time, name, duration]) => (
+                <label key={time}>
+                  <input
+                    type="radio"
+                    name={label}
+                    checked={pace === time}
+                    onChange={() => setPace(time)}
+                  />
+                  {name}
+                  <span>{duration} per position</span>
+                </label>
+              ))}
+          </fieldset>
+          <fieldset className={choices}>
+            <label>
+              <input
+                type="checkbox"
+                checked={compare}
+                onChange={() => setCompare(!compare)}
+              />
+              Find the new move
+            </label>
+            <p className={detail}>
+              Compares each game with the games played before it.
+            </p>
+            {compare && (
+              <select
+                aria-label="Reference database"
+                value={reference}
+                title={reference}
+                onChange={(event) => setReference(event.target.value)}
+              >
+                <option value={path}>This database</option>
+                {references.map((entry) => (
+                  <option key={entry.path} value={entry.path}>
+                    {entry.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </fieldset>
         </>
       )}
@@ -366,7 +487,7 @@ export function AnalyseGames({
           <button
             type="button"
             className={`${button} ${confirmButton}`}
-            disabled={!engine}
+            disabled={!evaluating && !compare}
             onClick={() => void start(numbers)}
           >
             Analyse…
