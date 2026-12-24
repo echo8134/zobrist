@@ -54,6 +54,19 @@ fn check_places(entries: &[Entry], length: usize) {
     assert!(last <= length as u64);
 }
 
+/// A line break at the end says nothing new, except behind a tag line that the source breaks off.
+fn check_line_break(source: &[u8], entries: &[Entry]) {
+    if let Some(Entry::Game {
+        problem: Some(problem),
+        ..
+    }) = entries.last()
+        && problem.reason == Reason::UnreadableTagLine
+    {
+        return;
+    }
+    assert_eq!(read(&[source, b"\n"].concat(), usize::MAX), entries);
+}
+
 fn check_written(game: &Game) {
     let mut text = Vec::new();
     if pgn::write_game(game, &mut text).is_err() {
@@ -97,6 +110,7 @@ fuzz_target!(|source: &[u8]| {
     let entries = within_memory(source.len(), 4 << 20, 4096, || read(source, usize::MAX));
     check_places(&entries, source.len());
     assert_eq!(read(source, 1 + source.len() % 7), entries);
+    check_line_break(source, &entries);
     for entry in &entries {
         if let Entry::Game { game, .. } = entry {
             check_written(game);
@@ -104,4 +118,5 @@ fuzz_target!(|source: &[u8]| {
         }
     }
     black_box(pgn::is_single_game(source));
+    black_box(pgn::read_export_record(source, |_| ()).is_ok());
 });

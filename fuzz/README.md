@@ -5,6 +5,7 @@ These targets feed damaged input to the readers of zobrist. They need [cargo-fuz
 | Target | What it reads |
 | --- | --- |
 | `pgn` | Any bytes as PGN, whole and in pieces, and back from what the writer makes of them |
+| `pgn_file` | A PGN file of any bytes in which one game is added, replaced or deleted |
 | `archive` | Any bytes as a ZIP or Zstandard file of PGN |
 | `database` | A game database with one changed part and valid checksums |
 | `position_index` | A position index with a few changed bytes and valid checksums |

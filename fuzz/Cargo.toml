@@ -31,6 +31,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pgn_file"
+path = "fuzz_targets/pgn_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "database"
 path = "fuzz_targets/database.rs"
 test = false
