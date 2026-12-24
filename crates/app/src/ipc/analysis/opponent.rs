@@ -451,7 +451,7 @@ done
         /// The board of a game from the start against the engine at 1400.
         fn against_engine(side: &str) -> io::Result<Self> {
             let mut board = Self::new("*", STRENGTHS)?;
-            let opened = board.begin(side, json!(1400))?;
+            let opened = board.begin(side, &json!(1400))?;
             board.game = serde_json::from_value(opened["game"].clone())?;
             Ok(board)
         }
@@ -474,7 +474,7 @@ done
             Ok(json!(answer))
         }
 
-        fn begin(&self, side: &str, rating: Value) -> io::Result<Value> {
+        fn begin(&self, side: &str, rating: &Value) -> io::Result<Value> {
             let answer = self.analysis(json!({
                 "type":"PlayEngine","game":self.game,"engine":self.file("engine"),
                 "rating":rating,"side":side,"date":"2026.12.24"
@@ -490,7 +490,7 @@ done
             Ok(())
         }
 
-        fn act(&self, action: Value) -> io::Result<Value> {
+        fn act(&self, action: &Value) -> io::Result<Value> {
             let answer = self.analysis(json!({
                 "type":"EngineGame","game":self.game,"action":action
             }))?;
@@ -500,7 +500,7 @@ done
         /// Asks the engine to answer the position on the board with this move.
         fn reply(&self, chosen: &str) -> io::Result<Value> {
             fs::write(self.file("move"), chosen)?;
-            self.act(json!({"type":"Reply","revision":self.revision()}))
+            self.act(&json!({"type":"Reply","revision":self.revision()}))
         }
 
         fn revision(&self) -> usize {
@@ -531,9 +531,9 @@ done
             STRENGTHS,
         )?;
         board.ask(json!({"type":"GoTo","game":board.game,"place":[0]}))?;
-        let opened = board.begin("white", json!(1400))?;
+        let opened = board.begin("white", &json!(1400))?;
         assert_ne!(opened["game"], json!(board.game));
-        assert_eq!(board.pgn()?.contains("Alpha"), true);
+        assert!(board.pgn()?.contains("Alpha"));
         board.game = serde_json::from_value(opened["game"].clone())?;
         assert_eq!(
             board.pgn()?,
@@ -562,12 +562,12 @@ done
             json!([1320, 1400, 1600])
         );
         assert_eq!(
-            board.begin("white", json!(1500)).unwrap_err().to_string(),
+            board.begin("white", &json!(1500)).unwrap_err().to_string(),
             "The engine does not offer this strength any more. Choose another one."
         );
         fs::write(board.file("options"), "")?;
         assert_eq!(board.analysis(ask)?["ratings"], json!([]));
-        assert_ne!(board.begin("white", Value::Null)?, Value::Null);
+        assert_ne!(board.begin("white", &Value::Null)?, Value::Null);
         Ok(())
     }
 
@@ -579,7 +579,7 @@ done
         let before = board.revision();
         board.play("e2", "e4")?;
         assert_eq!(
-            board.act(json!({"type":"Reply","revision":before}))?,
+            board.act(&json!({"type":"Reply","revision":before}))?,
             unchanged
         );
         assert_eq!(board.reply("e7e5")?["type"], "Playing");
@@ -591,14 +591,14 @@ done
     fn takes_back_the_last_move_of_the_player_with_the_reply() -> io::Result<()> {
         let board = Board::against_engine("white")?;
         let take_back = json!({"type":"TakeBack"});
-        assert_eq!(board.act(take_back.clone())?, json!({"type":"Unchanged"}));
+        assert_eq!(board.act(&take_back)?, json!({"type":"Unchanged"}));
         board.play("e2", "e4")?;
         board.reply("e7e5")?;
         board.play("g1", "f3")?;
         // The engine has not answered yet.
-        assert_eq!(board.act(take_back.clone())?["type"], "Playing");
+        assert_eq!(board.act(&take_back)?["type"], "Playing");
         assert!(board.pgn()?.ends_with("\n1. e4 e5 *\n"));
-        assert_eq!(board.act(take_back)?["type"], "Playing");
+        assert_eq!(board.act(&take_back)?["type"], "Playing");
         assert!(board.pgn()?.ends_with("\n*\n"));
         Ok(())
     }
@@ -612,7 +612,7 @@ done
         board.play("d2", "d4")?;
         board.reply("d7d5")?;
         assert!(board.pgn()?.ends_with("\n1. e4 (1. d4 d5) 1... e5 *\n"));
-        board.act(json!({"type":"TakeBack"}))?;
+        board.act(&json!({"type":"TakeBack"}))?;
         assert!(board.pgn()?.ends_with("\n1. e4 e5 *\n"));
         Ok(())
     }
@@ -628,7 +628,7 @@ done
         assert_eq!(mated["reason"], "Checkmate. Black wins.");
         assert!(board.pgn()?.ends_with("\n1. f3 e5 2. g4 Qh4# 0-1\n"));
         assert!(!board.engine_runs()?);
-        assert_eq!(board.act(json!({"type":"TakeBack"}))?["type"], "Playing");
+        assert_eq!(board.act(&json!({"type":"TakeBack"}))?["type"], "Playing");
         assert!(board.pgn()?.ends_with("\n1. f3 e5 *\n"));
         Ok(())
     }
@@ -639,7 +639,7 @@ done
         board.reply("f2f3")?;
         board.play("e7", "e5")?;
         board.reply("g2g4")?;
-        let resigned = board.act(json!({"type":"Resign"}))?;
+        let resigned = board.act(&json!({"type":"Resign"}))?;
         assert_eq!(resigned["reason"], "You resigned. White wins.");
         assert!(board.pgn()?.ends_with("\n1. f3 e5 2. g4 1-0\n"));
         assert!(!board.engine_runs()?);
@@ -672,7 +672,7 @@ done
         let board = Board::against_engine("black")?;
         board.reply("e2e4")?;
         assert!(board.engine_runs()?);
-        board.act(json!({"type":"End"}))?;
+        board.act(&json!({"type":"End"}))?;
         assert!(!board.engine_runs()?);
         assert!(board.pgn()?.ends_with("\n1. e4 *\n"));
         drop(board);

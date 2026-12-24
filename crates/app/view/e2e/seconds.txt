@@ -14,7 +14,7 @@
 10 drop-pgn.e2e.ts
 8 endgame-tablebase.e2e.ts
 33 engine-analysis.e2e.ts
-13 engine-game.e2e.ts
+8 engine-game.e2e.ts
 7 engine-variation.e2e.ts
 27 engines.e2e.ts
 7 evaluation-graph.e2e.ts
