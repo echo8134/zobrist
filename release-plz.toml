@@ -28,6 +28,12 @@ git_release_enable = true
 git_release_name = "v{{ version }}"
 git_release_draft = true
 
+# The server is in no release file, and it is newer than the last tag, where release-plz looks for
+# every package that it releases. The server still takes its version from the workspace.
+[[package]]
+name = "zobrist-server"
+git_only = false
+
 [changelog]
 commit_parsers = [
   { message = "^feat", group = "added" },
