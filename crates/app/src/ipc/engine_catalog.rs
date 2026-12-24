@@ -41,6 +41,8 @@ pub enum CatalogEngine {
     Cinder,
     /// Stormphrax.
     Stormphrax,
+    /// Berserk.
+    Berserk,
 }
 
 /// Only a project and a compatible build can be requested by the view.
@@ -108,7 +110,7 @@ struct Member {
     digest: &'static str,
 }
 
-const PROJECTS: [CatalogEngine; 11] = [
+const PROJECTS: [CatalogEngine; 12] = [
     CatalogEngine::Stockfish,
     CatalogEngine::Lc0,
     CatalogEngine::Reckless,
@@ -120,6 +122,7 @@ const PROJECTS: [CatalogEngine; 11] = [
     CatalogEngine::Crownd,
     CatalogEngine::Cinder,
     CatalogEngine::Stormphrax,
+    CatalogEngine::Berserk,
 ];
 const INCOMPATIBLE: &str =
     "No reviewed package for this computer. Use Add engine… to link a compatible UCI program.";
@@ -623,6 +626,17 @@ const PACKAGES: &[Package] = &[
             digest: "baf96b2a32c338f0bd3daa89f2fb6e7f6d0584e11843e52101d4b83128f8523c",
         },
     ),
+    Package::standalone(
+        CatalogEngine::Berserk,
+        "14",
+        "windows",
+        "x86_64-v3",
+        &Member {
+            name: "berserk-14-avx2.exe",
+            bytes: 26_567_470,
+            digest: "129df854a536d72143d431d1b764ddbd7e50e2f54c28e6ac9ffb50d7a85d6462",
+        },
+    ),
 ];
 
 /// The x86-64-v3 builds need every v2 and v3 CPU feature and an operating system that saves the
@@ -676,6 +690,7 @@ impl CatalogEngine {
             Self::Crownd => ("Crownd", "thomashuijbregts/Crownd", "v"),
             Self::Cinder => ("Cinder", "brunocodutra/cinder", "v"),
             Self::Stormphrax => ("Stormphrax", "Ciekce/Stormphrax", "v"),
+            Self::Berserk => ("Berserk", "jhonnold/berserk", ""),
         }
     }
 
@@ -691,6 +706,7 @@ impl CatalogEngine {
             Self::Viridithas => "20.0.0",
             Self::Crownd => "1.0",
             Self::Cinder => "0.6.1",
+            Self::Berserk => "14",
         }
     }
 
@@ -1224,7 +1240,17 @@ mod tests {
                 "https://github.com/Ciekce/Stormphrax/releases/tag/v8.0.0",
             ),
         ];
-        assert_eq!(listed.as_array().unwrap().len(), 5 + optimized.len());
+        assert_eq!(listed.as_array().unwrap().len(), 6 + optimized.len());
+        assert_eq!(listed[11]["engine"], "Berserk");
+        assert_eq!(listed[11]["name"], "Berserk");
+        assert_eq!(listed[11]["version"], "14");
+        assert_eq!(
+            listed[11]["source"],
+            "https://github.com/jhonnold/berserk/releases/tag/14"
+        );
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            assert_eq!(listed[11]["builds"], json!([]));
+        }
         for (index, (engine, version, bytes, source)) in optimized.into_iter().enumerate() {
             let offer = &listed[5 + index];
             assert_eq!(offer["engine"], engine);
@@ -1272,7 +1298,8 @@ mod tests {
                 | CatalogEngine::Viridithas
                 | CatalogEngine::Crownd
                 | CatalogEngine::Cinder
-                | CatalogEngine::Stormphrax => None,
+                | CatalogEngine::Stormphrax
+                | CatalogEngine::Berserk => None,
                 CatalogEngine::Lc0 => {
                     Some(folder.join("791556.pb.gz").to_str().unwrap().to_owned())
                 }
@@ -1551,6 +1578,7 @@ mod tests {
             "crownd_1.0_v3.exe",
             "cinder-v0.6.1-windows-avx2.exe",
             "stormphrax-8.0.0-avx2-bmi2.exe",
+            "berserk-14-avx2.exe",
         ]);
         assert_eq!(files("windows", "x86_64", true), expected);
     }
@@ -1582,6 +1610,9 @@ mod tests {
                 ("Leela Chess Zero", "linux"),
                 // The code only supports x86 processors with AVX2.
                 ("Crownd", "macos"),
+                // The project only publishes builds for Windows.
+                ("Berserk", "macos"),
+                ("Berserk", "linux"),
             ]
         );
     }
@@ -1674,6 +1705,7 @@ mod tests {
                 "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2",
                 "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-apple-m1",
                 "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2.exe",
+                "https://github.com/jhonnold/berserk/releases/download/14/berserk-14-avx2.exe",
             ]
         );
         for package in packages {
@@ -1722,6 +1754,7 @@ mod tests {
             (CatalogEngine::Crownd, "v1.0", "1.0"),
             (CatalogEngine::Cinder, "v0.6.1", "0.6.1"),
             (CatalogEngine::Stormphrax, "v8.0.0", "8.0.0"),
+            (CatalogEngine::Berserk, "14", "14"),
         ] {
             assert_eq!(version(engine, tag, false, false), Ok(expected.into()));
         }

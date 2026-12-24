@@ -1,0 +1,54 @@
+# Temporary: runs Berserk once on Windows, and its source on macOS. Removed before review.
+name: engine trial
+on:
+  push:
+    branches: [claude/berserk]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Search with Berserk
+        shell: bash
+        run: |
+          curl -fsSLO https://github.com/jhonnold/berserk/releases/download/14/berserk-14-avx2.exe
+          { printf 'uci\nisready\nposition startpos moves e2e4\ngo depth 10\n'; sleep 8; echo quit; } | ./berserk-14-avx2.exe > out.txt 2> err.txt || true
+          grep -E '^id name|^bestmove' out.txt
+          grep -q '^bestmove' out.txt; rm berserk-14-avx2.exe out.txt err.txt
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        if: always()
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: always()
+        with:
+          package_json_file: crates/app/view/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: always()
+        with:
+          node-version-file: crates/app/view/package.json
+      - if: always()
+        run: pnpm --dir crates/app/view install --frozen-lockfile
+      - if: always()
+        run: pnpm --dir crates/app/view build
+      - name: Catalog tests and the install of every offered engine
+        if: always()
+        run: cargo test -p zobrist-app --locked engine_catalog -- --include-ignored --nocapture --test-threads=1
+  source:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, arch: arm64 }
+          - { os: ubuntu-latest, arch: avx2 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Build Berserk 14 from its source and search
+        run: |
+          git clone -q --depth 1 --branch 14 https://github.com/jhonnold/berserk
+          cd berserk/src
+          make pgo ARCH=${{ matrix.arch }} 2>&1 | tail -15
+          { printf 'uci\nisready\nposition startpos moves e2e4\ngo depth 10\n'; sleep 8; echo quit; } | ./berserk | grep -E '^id name|^bestmove'
+          ./berserk bench 13 | tail -3; ls -l berserk

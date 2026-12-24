@@ -432,7 +432,7 @@ const variants = {
 
 const ratingList = {
   name: "CCRL 40/15",
-  computed: "18 December 2026",
+  computed: "24 December 2026",
   conditions:
     "40 moves in 15 minutes, scaled to an Intel i7-4770K. Ponder off, general opening book up to 12 moves.",
   source: "https://computerchess.org.uk/4040/rating_list_all.html",
@@ -443,16 +443,17 @@ type Rating = { elo: number; margin: number; games: number };
 // Elo depends on the list, the tested release and its conditions, so a rating
 // belongs to one project and release and never carries over to another.
 const ratings: Record<`${EngineOffer["engine"]} ${string}`, Rating> = {
-  "Stockfish 19": { elo: 3628, margin: 10, games: 1759 },
-  "Reckless 0.9.0": { elo: 3620, margin: 8, games: 3491 },
-  "PlentyChess 8.0.0": { elo: 3617, margin: 9, games: 2579 },
-  "Coda 0.9.5": { elo: 3612, margin: 14, games: 946 },
-  "Pawnocchio 2.0.1": { elo: 3611, margin: 8, games: 3024 },
-  "Hobbes 4.0": { elo: 3610, margin: 13, games: 1072 },
-  "Viridithas 20.0.0": { elo: 3610, margin: 8, games: 3060 },
-  "Crownd 1.0": { elo: 3608, margin: 17, games: 625 },
-  "Cinder 0.6.1": { elo: 3607, margin: 17, games: 1721 },
-  "Stormphrax 8.0.0": { elo: 3607, margin: 8, games: 3143 },
+  "Stockfish 19": { elo: 3628, margin: 10, games: 1805 },
+  "Reckless 0.9.0": { elo: 3620, margin: 8, games: 3529 },
+  "PlentyChess 8.0.0": { elo: 3616, margin: 9, games: 2616 },
+  "Coda 0.9.5": { elo: 3612, margin: 14, games: 994 },
+  "Pawnocchio 2.0.1": { elo: 3611, margin: 8, games: 3064 },
+  "Hobbes 4.0": { elo: 3610, margin: 13, games: 1159 },
+  "Viridithas 20.0.0": { elo: 3609, margin: 8, games: 3098 },
+  "Crownd 1.0": { elo: 3608, margin: 15, games: 803 },
+  "Cinder 0.6.1": { elo: 3607, margin: 11, games: 1760 },
+  "Stormphrax 8.0.0": { elo: 3607, margin: 8, games: 3181 },
+  "Berserk 14": { elo: 3600, margin: 9, games: 2266 },
 };
 
 function ratingOf({ engine, version }: EngineOffer): Rating | undefined {
@@ -474,6 +475,7 @@ const projects: Record<
   Crownd: { license: "GPL v3" },
   Cinder: { license: "GPL v3", logo: cinderLogo },
   Stormphrax: { license: "GPL v3" },
+  Berserk: { license: "GPL v3" },
 };
 
 function ProjectMark({ engine, name }: Pick<EngineOffer, "engine" | "name">) {
