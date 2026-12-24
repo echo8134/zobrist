@@ -8,8 +8,14 @@ export const engines = {
   beside: {
     keepAlive: true,
     analysisTools: EngineTools,
-    view: ({ game }) => (
-      <EngineAnalysis game={game.id} origin={game.picture} draw={game.draw} />
+    view: ({ game, focused }) => (
+      <EngineAnalysis
+        game={game.id}
+        origin={game.picture}
+        draw={game.draw}
+        inCheck={game.picture.inCheck}
+        focused={focused}
+      />
     ),
     tile: {
       name: "Engine",

@@ -74,6 +74,8 @@ function stoppedTile(entries: (typeof engine)[] | undefined, error = "") {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
 }
@@ -92,6 +94,8 @@ test("a download leaves analysis available on the board and toolbar", () => {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(tile).toContain('aria-label="Start engine" title="Start engine">');
@@ -697,6 +701,8 @@ test("revealing an engine through Compare or Split waits for Start", () => {
         game: 7,
         origin: { revision: 10, place: [] },
         draw: vi.fn(),
+        inCheck: false,
+        focused: false,
       }),
     ),
   );
@@ -749,6 +755,18 @@ test("the header shows only measured depth and speed, and the threads", () => {
   expect(searchMeasurements(8, null, null)).toBe("depth 8");
   expect(searchMeasurements(null, null, null)).toBe("");
   expect(searchMeasurements(null, 345, null)).toBe("345 N/s");
+});
+
+test("only the start of a run asks for the threat", async () => {
+  ask.mockClear();
+  ask.mockReturnValue(new Promise(() => {}));
+  const origin = { revision: 10, place: [] };
+  const search = followAnalysis(7, origin, 2, vi.fn(), "Engine A", 1, 10);
+  search.stop();
+  expect(ask.mock.calls).toEqual([
+    [expect.objectContaining({ action: "Start", threat: 10 })],
+    [expect.not.objectContaining({ threat: 10 })],
+  ]);
 });
 
 test("a poll from the first visit cannot put its lines on the board after the player returns", async () => {
@@ -900,6 +918,8 @@ test("idle headers use installed versions and recognized binary names without a 
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(tile).toContain("Leela Chess Zero 0.32.0</h2>");
@@ -941,6 +961,8 @@ test("opening Lichess Engine explicitly starts analysis without a local default 
           game: 7,
           origin: { revision: 10, place: [] },
           draw: vi.fn(),
+          inCheck: false,
+          focused: false,
         }),
       ),
     ),
@@ -996,6 +1018,8 @@ test("opening ChessDB shows its one line count and sends the position only to Ch
           game: 7,
           origin: { revision: 10, place: [] },
           draw: vi.fn(),
+          inCheck: false,
+          focused: false,
         }),
       ),
     ),
@@ -1057,6 +1081,8 @@ test("a ChessDB tablebase answer shows its result in place of a depth", () => {
         game: 7,
         origin: { revision: 10, place: [] },
         draw: vi.fn(),
+        inCheck: false,
+        focused: false,
       }),
     );
   };
@@ -1088,6 +1114,8 @@ test("an idle tile previews the preferred cloud engine and its disclosure withou
         game: 7,
         origin: { revision: 10, place: [] },
         draw: vi.fn(),
+        inCheck: false,
+        focused: false,
       }),
     ),
   );
@@ -1127,6 +1155,8 @@ test("removing the running cloud engine stops its tile and starts nothing else",
             game: 7,
             origin: { revision: 10, place: [] },
             draw: vi.fn(),
+            inCheck: false,
+            focused: false,
           }),
         ),
       ),
@@ -1160,6 +1190,8 @@ test("removing Lichess takes its extra line off local analysis", () => {
       game: 7,
       origin: { revision: 10, place: [] },
       draw: vi.fn(),
+      inCheck: false,
+      focused: false,
     }),
   );
   expect(markup).toContain("local-uci</h2>");
@@ -1189,6 +1221,8 @@ test("removing Lichess forgets Show Lichess line on the closed tiles of every bo
               game: 7,
               origin: { revision: 10, place: [] },
               draw: vi.fn(),
+              inCheck: false,
+              focused: false,
             }),
           ),
         ),
@@ -1299,6 +1333,8 @@ test.each([false, true])(
               game: 7,
               origin: { revision: 10, place: [] },
               draw: vi.fn(),
+              inCheck: false,
+              focused: false,
             }),
           ),
         ),
