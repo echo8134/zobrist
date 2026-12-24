@@ -228,22 +228,16 @@ pub(super) fn in_order<T: Send>(
         .min(8);
     let work = &work;
     thread::scope(|scope| {
-        let mut running: VecDeque<thread::ScopedJoinHandle<'_, _>> = VecDeque::new();
-        for job in 0..jobs + threads {
-            if job >= threads
+        let mut running = VecDeque::new();
+        for job in 0..jobs {
+            running.push_back(start(scope, move || work(job)));
+            if running.len() == threads
                 && let Some(first) = running.pop_front()
             {
-                take(
-                    first
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
-                )?;
-            }
-            if job < jobs {
-                running.push_back(scope.spawn(move || work(job)));
+                take(first()?)?;
             }
         }
-        Ok(())
+        running.into_iter().try_for_each(|job| take(job()?))
     })
 }
 
@@ -259,19 +253,32 @@ pub(super) fn read_together<T: Sync, R: Send>(
         let first = shares.next().unwrap_or_default();
         let others: Vec<_> = shares
             .map(|share| {
-                scope.spawn(move || share.iter().map(read).collect::<io::Result<Vec<_>>>())
+                start(scope, move || {
+                    share.iter().map(read).collect::<io::Result<Vec<_>>>()
+                })
             })
             .collect();
         let mut results: Vec<R> = first.iter().map(read).collect::<io::Result<_>>()?;
         for other in others {
-            results.extend(
-                other
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
-            );
+            results.extend(other()?);
         }
         Ok(results)
     })
+}
+
+/// Starts the work on a thread of its own and returns what waits for its result. A busy server
+/// can reach its limit of threads, and then the work runs on the thread that waits.
+fn start<'scope, T: Send + 'scope>(
+    scope: &'scope thread::Scope<'scope, '_>,
+    work: impl Fn() -> T + Copy + Send + 'scope,
+) -> impl FnOnce() -> T {
+    let running = thread::Builder::new().spawn_scoped(scope, work);
+    move || match running {
+        Ok(running) => running
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(_) => work(),
+    }
 }
 
 /// The part of the index that one run of games contributes.
