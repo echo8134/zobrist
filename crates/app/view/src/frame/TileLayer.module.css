@@ -23,10 +23,6 @@
 
 .layer[data-comparison] {
   --tile-board-margin: var(--tile-compare-board-margin);
-  --notation-actions-room: calc(
-    var(--tile-corner-room) +
-    var(--player-control-width)
-  );
   --tile-text-margin: var(--analysis-subtitle-size);
   --tile-notation-padding: var(--tile-content-margin) var(--tile-text-margin);
   --analysis-heading-size: var(--analysis-reading-size);

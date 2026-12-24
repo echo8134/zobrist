@@ -17,7 +17,7 @@ import { shareApp, visitPage, withDesktopApp } from "./desktop-session";
 import { pick } from "./file-picker";
 import { documentTab } from "./library";
 import { removeFolder } from "./remove-folder";
-import { tile } from "./tiles";
+import { boardAction, tile } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -318,7 +318,7 @@ describe("deleting one PGN game on PGN files", function () {
         "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2",
       );
       await session.$("main:not([hidden])").$("button=Cancel").click();
-      await tile("Notation", session).$("aria/Save as new game").click();
+      await chooseBoardTool("Game", "Save as new game", session);
       await session.$("dialog:modal form").$("aria/Save").click();
       await expect(
         session.$('header [aria-selected="true"] span:empty'),
@@ -379,7 +379,7 @@ describe("deleting one PGN game on PGN files", function () {
       await expect(tile("Notation", app).$("ol [aria-current]")).toHaveText(
         "d5",
       );
-      await tile("Notation", app).$("aria/Save").click();
+      await boardAction("Save", app).click();
       await expect(
         app.$('header [aria-selected="true"] span:empty'),
       ).not.toExist();

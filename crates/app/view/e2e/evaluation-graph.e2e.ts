@@ -55,7 +55,7 @@ describe("the evaluation graph", () => {
 
         await pick("File", file, app);
         await app.$("main:not([hidden]) table tbody tr").click();
-        await chooseBoardTool("Game", "Analyse this game…", app);
+        await chooseBoardTool("Analysis", "Analyse this game…", app);
         await expect(graph()).toBeDisplayed();
         await move("1. e4 +0.30").click();
         await expect(notation("e4")).toHaveAttribute("aria-current");

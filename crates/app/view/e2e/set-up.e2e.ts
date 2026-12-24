@@ -5,6 +5,7 @@ import {
   boardMenuEntry,
   chooseBoardTool,
   expectBoard,
+  rightClick,
   showBoardTile,
   startPositionWithWhiteAtBottom,
 } from "./board";
@@ -219,6 +220,10 @@ describe("recorded evaluation and move times in a PGN file", () => {
     }
   }
 
+  async function editTimes(move: string) {
+    await rightClick(notation().$(`button=${move}`));
+    await browser.$('[role="menuitem"][aria-label="Move times…"]').click();
+  }
   async function selectMove(
     move: string,
     evaluation: string[],
@@ -266,7 +271,6 @@ describe("recorded evaluation and move times in a PGN file", () => {
     await browser.keys("Home");
     await expect(notation().$("button[aria-current]")).not.toExist();
     await expectReadings([], []);
-    await expect(named("Edit move times")).not.toExist();
 
     expect(await copyFrom("Copy PGN")).toBe("Copied PGN");
     await chooseBoardTool("Edit", "Paste PGN…");
@@ -283,7 +287,7 @@ describe("recorded evaluation and move times in a PGN file", () => {
     const elapsed = () => dialog().$("aria/Time spent");
 
     await selectMove("c5", ["Evaluation -0.25"], ["White clock 0:04:59"]);
-    await named("Edit move times").click();
+    await editTimes("c5");
     await expect(clock()).toHaveValue("");
     await expect(elapsed()).toHaveValue("");
     await clock().setValue("0:04:55");
@@ -300,7 +304,7 @@ describe("recorded evaluation and move times in a PGN file", () => {
       ["White clock 0:04:59", "Black clock 0:04:55", "Black spent 0:00:05.50"],
     );
 
-    await named("Edit move times").click();
+    await editTimes("c5");
     await expect(elapsed()).toHaveValue("0:00:05.50");
     await clock().clearValue();
     await dialog().$("button=Save").click();
@@ -320,7 +324,7 @@ describe("recorded evaluation and move times in a PGN file", () => {
       [],
       ["White clock 0:04:59", "Black clock 0:04:56", "Black spent 0:00:04"],
     );
-    await named("Edit move times").click();
+    await editTimes("e5");
     await elapsed().clearValue();
     nativeKey("escape");
     await expect(dialog()).not.toExist();

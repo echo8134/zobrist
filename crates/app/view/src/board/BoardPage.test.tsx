@@ -37,8 +37,9 @@ const tab: Tab = {
   picture: {
     place: [0],
     tags: [{ name: "White", value: "Ada" }],
+    notation: [],
     fen: "8/8/8/8/8/8/4k3/7K w - - 0 1",
-  } as Tab["picture"],
+  } as Partial<Tab["picture"]> as Tab["picture"],
   bottomSide: "white",
   gameData: "closed",
   sequence: { position: 25, total: 99, open: vi.fn() },
@@ -78,7 +79,6 @@ function render(current = tab, layer: Tiles["layer"] = () => null) {
         view: [],
         layout: [],
         layer,
-        comparing: false,
         restore: undefined,
         showEvaluation: undefined,
         analysis: { targets: [], add: undefined, close: vi.fn() },

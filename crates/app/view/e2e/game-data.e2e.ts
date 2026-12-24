@@ -499,7 +499,7 @@ describe("the data of a game", () => {
     ).toHaveText("d4");
     const firstGame = '[White "Gamma"]\n\n1. e4 *\n';
 
-    await browser.$("aria/Save as new game").click();
+    await chooseBoardTool("Game", "Save as new game");
     await expect(saveButton()).toBeDisplayed();
     await cancelButton().click();
     expect(await form().isDisplayed()).toBe(false);

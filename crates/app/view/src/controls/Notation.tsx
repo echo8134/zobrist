@@ -1,4 +1,4 @@
-import { Clock, Eye, EyeOff, GitBranch } from "lucide-react";
+import { Eye, GitBranch } from "lucide-react";
 import {
   type ReactNode,
   use,
@@ -11,7 +11,6 @@ import {
 import {
   acceptsBoardShortcut,
   BoardIdentity,
-  FaceIdentity,
   type Game,
   isSaveKey,
 } from "../component";
@@ -24,12 +23,14 @@ import { symbols, variationTools } from "./moveTools";
 import styles from "./Notation.module.css";
 import {
   annotationShortcut,
+  changeNotationView,
   containsSelection,
   currentMove,
+  hasVariations,
   type NotationView,
-  notationViews,
   type SymbolKey,
   trainingLine,
+  useNotationView,
 } from "./notationView";
 
 const {
@@ -163,17 +164,12 @@ export function NotationFace({
   variationMenuOnly?: boolean;
 }) {
   const { picture } = game;
-  const face = use(FaceIdentity);
-  const [view, setView] = useState<NotationView>(
-    () => notationViews.get(face) ?? { training: false, folded: false },
-  );
-  const [preview, setPreview] = useState<Game["picture"] | null>(null);
-  const revealed = preview === picture;
-  const changeView = (next: NotationView) => {
-    notationViews.set(face, next);
-    setView(next);
-    setPreview(null);
-  };
+  const board = use(BoardIdentity);
+  const view = useNotationView(board);
+  // A revealed move is hidden again once the board moves or its menus change the view.
+  const [preview, setPreview] = useState<object[]>([]);
+  const revealed = preview[0] === picture && preview[1] === view;
+  const changeView = (next: NotationView) => changeNotationView(board, next);
   const toggleTraining = () =>
     changeView({ ...view, training: !view.training });
   const toggleVariations = () =>
@@ -200,7 +196,6 @@ export function NotationFace({
   };
   const [menu, setMenu] = useState<MoveMenu | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const board = use(BoardIdentity);
   const snapshot = () => editors.get(board);
   const editor = useSyncExternalStore(subscribe, snapshot, snapshot);
   const draft = editor?.draft ?? null;
@@ -512,6 +507,14 @@ export function NotationFace({
     symbolEntries(symbols.position, move.positionSymbol, (symbol) =>
       edit({ type: "SetPositionSymbol", symbol }),
     );
+  // The dialog shows the times of the current move, so the board goes to the chosen one first.
+  const editTimes = async (move: NotationMove) => {
+    const answer =
+      move.place.join() === place
+        ? picture
+        : await game.edit({ type: "GoTo", place: move.place });
+    if (answer) setTimePicture(answer);
+  };
   const closeMenu = () => {
     setMenu(null);
     menu?.button.focus({ preventScroll: true });
@@ -522,10 +525,7 @@ export function NotationFace({
     onComment:
       draft || training || variationMenuOnly ? undefined : startComment,
   };
-  const branching = picture.notation.some((move) => move.variations.length > 0);
-  const hasDisplayTools = variationMenuOnly
-    ? branching
-    : picture.notation.length > 0 || training;
+  const foldable = variationMenuOnly && hasVariations(picture.notation);
   return (
     <>
       {draft ? (
@@ -611,64 +611,44 @@ export function NotationFace({
           }}
         />
       </div>
-      {!draft && hasDisplayTools && (
+      {!draft && (training || foldable) && (
         <fieldset className={displayTools} aria-label="Notation display">
-          {!variationMenuOnly && (
-            <button
-              type="button"
-              aria-pressed={training}
-              title={
-                training
-                  ? "Exit training"
-                  : "Hide the continuation, annotations and game result"
-              }
-              onClick={toggleTraining}
-            >
-              <EyeOff aria-hidden="true" />
-              Training
-            </button>
-          )}
           {training ? (
-            <button
-              type="button"
-              disabled={!picture.hasNextMove}
-              onClick={() => setPreview(revealed ? null : picture)}
-              title="Preview the next move without playing it"
-            >
-              <Eye aria-hidden="true" />
-              {picture.hasNextMove
-                ? revealed
-                  ? "Hide next"
-                  : "Reveal next"
-                : "End of line"}
-            </button>
-          ) : (
-            branching && (
+            <>
               <button
                 type="button"
-                aria-expanded={!view.folded}
-                title={
-                  view.folded
-                    ? "Expand all variations"
-                    : "Collapse variations outside the current line"
-                }
-                onClick={toggleVariations}
+                disabled={!picture.hasNextMove}
+                onClick={() => setPreview(revealed ? [] : [picture, view])}
+                title="Preview the next move without playing it"
               >
-                <GitBranch aria-hidden="true" />
-                Variations
+                <Eye aria-hidden="true" />
+                {picture.hasNextMove
+                  ? revealed
+                    ? "Hide next"
+                    : "Reveal next"
+                  : "End of line"}
               </button>
-            )
-          )}
-          {!training && !variationMenuOnly && place && (
+              <button
+                type="button"
+                title="Show the next moves, the annotations and the result again"
+                onClick={toggleTraining}
+              >
+                Exit training
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              aria-label="Edit move times"
-              aria-haspopup="dialog"
-              title="Edit move times"
-              onClick={() => setTimePicture(picture)}
+              aria-expanded={!view.folded}
+              title={
+                view.folded
+                  ? "Expand all variations"
+                  : "Collapse variations outside the current line"
+              }
+              onClick={toggleVariations}
             >
-              <Clock aria-hidden="true" />
-              Times
+              <GitBranch aria-hidden="true" />
+              Variations
             </button>
           )}
         </fieldset>
@@ -755,6 +735,12 @@ export function NotationFace({
                       run: () => startComment(notes, menu.button),
                     };
                   }),
+                  { separator: "times" },
+                  {
+                    name: "Move times…",
+                    disabled: draft !== null,
+                    run: () => void editTimes(menu.move),
+                  },
                 ]),
           ]}
           onClose={closeMenu}

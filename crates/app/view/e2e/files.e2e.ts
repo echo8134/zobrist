@@ -33,7 +33,7 @@ import {
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
-import { tile } from "./tiles";
+import { boardAction } from "./tiles";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -407,7 +407,6 @@ describe("the PGN files page", () => {
     mkdirSync(folder);
     const path = `${folder}/test.pgn`;
     const files = () => browser.$("nav").$("aria/Files").click();
-    const tool = (name: string) => tile("Notation").$(`aria/${name}`);
     const form = () => browser.$("dialog:modal form");
     await files();
     await expect(button("New")).toBeDisplayed();
@@ -445,7 +444,7 @@ describe("the PGN files page", () => {
     await form().$("aria/White").setValue("Alpha");
     await browser.keys("Enter");
     await form().$("button=Close").click();
-    await tool("Save").click();
+    await boardAction("Save").click();
     await form().$("aria/Save").click();
     await expect(
       browser.$('header [role="tab"][data-board-tab] span:empty'),
