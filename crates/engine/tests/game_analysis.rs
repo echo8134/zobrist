@@ -1,11 +1,13 @@
 //! Whole games analysed through the public UCI protocol.
 
 use std::{
+    collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
     process,
+    sync::atomic::{AtomicBool, Ordering},
     sync::{Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use zobrist_core::pgn::{Entry, read_games, write_game};
@@ -28,7 +30,11 @@ impl Fixture {
         fs::create_dir_all(&directory)?;
         fs::write(directory.join("scores"), scores.join("\n") + "\n")?;
         let program = write_engine(&directory, option)?;
-        let analyser = GameAnalyser::start(&program, Duration::from_millis(50))?;
+        let analyser = GameAnalyser::start(
+            &program,
+            &BTreeMap::from([("Hash".to_owned(), "64".to_owned())]),
+            Duration::from_millis(50),
+        )?;
         Ok(Self {
             directory,
             analyser,
@@ -36,13 +42,23 @@ impl Fixture {
     }
 
     fn analyse(&mut self, pgn: &str) -> io::Result<AnalysedGame> {
+        self.analyse_until(pgn, &AtomicBool::new(false), || ())?
+            .ok_or_else(|| io::Error::other("the analysis stopped"))
+    }
+
+    fn analyse_until(
+        &mut self,
+        pgn: &str,
+        stop: &AtomicBool,
+        on_position: impl FnMut(),
+    ) -> io::Result<Option<AnalysedGame>> {
         let mut games = Vec::new();
         read_games(pgn.as_bytes(), |entry| {
             if let Entry::Game { game, .. } = entry {
                 games.push(*game);
             }
         })?;
-        self.analyser.analyse(games.remove(0))
+        self.analyser.analyse(games.remove(0), stop, on_position)
     }
 
     fn commands(&self) -> io::Result<Vec<String>> {
@@ -73,7 +89,8 @@ while read -r command; do
       isready) echo readyok ;;
       position*moves*) set -- ${{command#*moves}}; index=$(($# + 1)) ;;
       position*) index=1 ;;
-      go*) score=$(sed -n "${{index}}p" "$folder/scores")
+      go*) while [ -e "$folder/hold" ]; do sleep 0.02; done
+           score=$(sed -n "${{index}}p" "$folder/scores")
            if [ -n "$score" ]; then echo "info depth 9 score $score pv a1a1"; fi
            echo 'info depth 10 score cp 900 lowerbound pv a1a1'
            echo 'bestmove a1a1' ;;
@@ -93,7 +110,7 @@ fn write_engine(directory: &Path, option: &str) -> io::Result<PathBuf> {
     fs::write(
         &program,
         format!(
-            r#"@powershell.exe -NoProfile -NonInteractive -Command "$scores = @(Get-Content '%~dp0scores'); while ($line = [Console]::ReadLine()) {{ [IO.File]::AppendAllText('%~dp0commands', $line + [Environment]::NewLine); switch -wildcard ($line) {{ 'uci' {{ '{option}'; 'uciok' }} 'isready' {{ 'readyok' }} 'position*' {{ $index = 0 }} 'position*moves*' {{ $index = ($line -replace '.*moves ', '').Split(' ').Count }} 'go*' {{ if ($scores[$index]) {{ 'info depth 9 score ' + $scores[$index] + ' pv a1a1' }}; 'info depth 10 score cp 900 lowerbound pv a1a1'; 'bestmove a1a1' }} 'quit' {{ exit }} }} }}"
+            r#"@powershell.exe -NoProfile -NonInteractive -Command "$scores = @(Get-Content '%~dp0scores'); while ($line = [Console]::ReadLine()) {{ [IO.File]::AppendAllText('%~dp0commands', $line + [Environment]::NewLine); switch -wildcard ($line) {{ 'uci' {{ '{option}'; 'uciok' }} 'isready' {{ 'readyok' }} 'position*' {{ $index = 0 }} 'position*moves*' {{ $index = ($line -replace '.*moves ', '').Split(' ').Count }} 'go*' {{ while (Test-Path '%~dp0hold') {{ Start-Sleep -Milliseconds 20 }}; if ($scores[$index]) {{ 'info depth 9 score ' + $scores[$index] + ' pv a1a1' }}; 'info depth 10 score cp 900 lowerbound pv a1a1'; 'bestmove a1a1' }} 'quit' {{ exit }} }} }}"
 "#
         ),
     )?;
@@ -210,4 +227,32 @@ fn an_engine_without_a_score_ends_the_analysis_with_the_position() -> io::Result
         "The engine gave no evaluation for “position startpos moves e2e4”."
     );
     Ok(())
+}
+
+#[test]
+fn tells_each_position_and_stops_during_a_search() -> io::Result<()> {
+    let option = "option name Hash type spin default 16 min 1 max 1024";
+    let mut fixture = Fixture::start("stop", option, &["cp 10", "cp -10", "cp 10"])?;
+    let mut positions = 0;
+    let going = AtomicBool::new(false);
+    let analysed = fixture.analyse_until("1. e4 e5 *", &going, || positions += 1)?;
+    assert!(analysed.is_some());
+    assert_eq!(positions, 3);
+    assert_eq!(fixture.commands()?[2], "setoption name Hash value 64");
+
+    // The engine never answers this search.
+    fs::write(fixture.directory.join("hold"), "")?;
+    let stop = AtomicBool::new(false);
+    let started = Instant::now();
+    let analysed = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            stop.store(true, Ordering::Release);
+        });
+        fixture.analyse_until("1. e4 *", &stop, || ())
+    })?;
+    assert_eq!(analysed, None);
+    // Without the stop the engine has more than five seconds to answer.
+    assert!(started.elapsed() < Duration::from_secs(4));
+    fs::remove_file(fixture.directory.join("hold"))
 }

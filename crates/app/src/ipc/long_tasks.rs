@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use zobrist_store::PendingWrite;
 
-use super::database_collection::SelectionAction;
+use super::database_collection::{GameAnalysisTask, SelectionAction};
 use super::{AccountRequest, DatabaseRequest, DesktopRequest, Response, SharedGames};
 
 enum Task {
@@ -17,6 +17,7 @@ enum Task {
     LichessImport,
     ChessComImport,
     EngineDownload,
+    GameAnalysis,
 }
 
 impl Task {
@@ -36,6 +37,9 @@ impl Task {
             )
             | DesktopRequest::Broadcast(super::BroadcastRequest::SaveBroadcastGames { .. }) => {
                 Self::Import
+            }
+            DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames { .. }) => {
+                Self::GameAnalysis
             }
             DesktopRequest::Account(AccountRequest::ImportLichessGames { .. }) => {
                 Self::LichessImport
@@ -71,6 +75,9 @@ impl Task {
             (Self::EngineDownload, Self::EngineDownload) => {
                 Some("Another engine installation is in progress.")
             }
+            (Self::GameAnalysis, Self::GameAnalysis) => {
+                Some("Another analysis is running. Wait for it or stop it first.")
+            }
             (Self::Pgn(destination), Self::Pgn(path)) if path == destination => {
                 Some("A PGN import is already writing to that destination.")
             }
@@ -82,6 +89,9 @@ impl Task {
         match self {
             Self::Download | Self::LichessImport | Self::ChessComImport | Self::EngineDownload => {
                 "A download is still running. zobrist closes when it finishes. Close again to stop it and quit."
+            }
+            Self::GameAnalysis => {
+                "An analysis is still running. zobrist closes when it finishes. Close again to stop it and quit."
             }
             Self::Pgn(_) | Self::Import => {
                 "An import is still running. zobrist closes when it finishes. Close again to stop it and quit."
@@ -95,6 +105,8 @@ pub(super) struct LongTasks {
     abandoning: bool,
     running: Vec<(Task, Weak<PendingWrite>)>,
     chess_base: Weak<ChessBaseTask>,
+    /// Kept after its end, so that the player can still read the result.
+    game_analysis: Option<Arc<GameAnalysisTask>>,
 }
 
 /// A separate process writes to its own staging directory. On quit we must also
@@ -129,6 +141,7 @@ impl ChessBaseTask {
 pub struct RunningWrite {
     permission: Arc<PendingWrite>,
     chess_base: Option<Arc<ChessBaseTask>>,
+    game_analysis: Option<Arc<GameAnalysisTask>>,
 }
 
 impl RunningWrite {
@@ -140,6 +153,10 @@ impl RunningWrite {
 
     pub(super) fn chess_base(&self) -> Option<&ChessBaseTask> {
         self.chess_base.as_deref()
+    }
+
+    pub(super) fn game_analysis(&self) -> Option<&GameAnalysisTask> {
+        self.game_analysis.as_deref()
     }
 }
 
@@ -201,10 +218,33 @@ impl SharedGames {
             tasks.chess_base = Arc::downgrade(&conversion);
             write.chess_base = Some(conversion);
         }
+        if let DesktopRequest::Databases(DatabaseRequest::AnalyseDatabaseGames {
+            path,
+            numbers,
+            destination,
+            ..
+        }) = request
+        {
+            let analysis = Arc::new(GameAnalysisTask::new(
+                path.clone(),
+                destination.clone(),
+                numbers.len(),
+            ));
+            tasks.game_analysis = Some(Arc::clone(&analysis));
+            write.game_analysis = Some(analysis);
+        }
         tasks
             .running
             .push((kind, Arc::downgrade(&write.permission)));
         Ok(Some(write))
+    }
+
+    pub(super) fn game_analysis(&self) -> Option<Arc<GameAnalysisTask>> {
+        self.long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .game_analysis
+            .clone()
     }
 
     pub(super) fn cancel_engine_download(&self) -> bool {
@@ -315,6 +355,10 @@ impl SharedGames {
             if let Some(task) = tasks.chess_base.upgrade() {
                 task.cancelled.store(true, Ordering::Release);
                 drop(task.worker.lock().unwrap_or_else(PoisonError::into_inner));
+            }
+            if let Some(analysis) = &tasks.game_analysis {
+                analysis.stop();
+                analysis.wait();
             }
             for write in writes {
                 write.finish_abandoning();

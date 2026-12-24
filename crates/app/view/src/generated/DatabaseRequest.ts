@@ -40,7 +40,23 @@ numbers: Array<number>,
 /**
  * What to do with the games.
  */
-action: SelectionAction, } | { "type": "ComposeDatabase", 
+action: SelectionAction, } | { "type": "AnalyseDatabaseGames", 
+/**
+ * Collection containing the games. It stays unchanged.
+ */
+path: string, 
+/**
+ * Distinct original game numbers, in the order the player sees them.
+ */
+numbers: Array<number>, 
+/**
+ * The new collection for the analysed games.
+ */
+destination: string, 
+/**
+ * Thinking time for each position in milliseconds.
+ */
+thinking_time: number, } | { "type": "ComposeDatabase", 
 /**
  * Zero, one or multiple registered inputs in the intended order.
  */
