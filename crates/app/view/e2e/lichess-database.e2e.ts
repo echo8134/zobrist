@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { play, showBoardTile } from "./board";
 import { visitPage } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { importPgn } from "./file-picker";
 import { exportOrigin, exportPaths, replyWith } from "./game-export";
 import { expectFilePickerReady, expectSelectedCollection } from "./library";
@@ -62,8 +63,7 @@ describe("Lichess in a database tile", () => {
   afterEach(() => rmSync(work, { recursive: true, force: true }));
 
   for (const source of ["Masters", "Online"]) {
-    it(`opens a game from the ${source} sample at e4 and keeps the original board`, async function () {
-      this.timeout(60000);
+    it(`opens a game from the ${source} sample at e4 and keeps the original board`, async () => {
       const master = source === "Masters";
       await visitPage(
         work,
@@ -130,18 +130,20 @@ describe("Lichess in a database tile", () => {
           } else {
             await first.click();
             await app.keys("ArrowDown");
-            await expect(table.$('tr[aria-selected="true"]')).toHaveText(/Eve/);
+            await expectText(() => table.$('tr[aria-selected="true"]'), /Eve/);
             await app.keys("Enter");
           }
           await expect(
             app.$$("header [data-board-tab]"),
           ).toBeElementsArrayOfSize(2);
-          await expect(
-            app.$('header [data-board-tab][aria-selected="true"]'),
-          ).toHaveText(master ? "Ada - Ben" : "Eve - Ben");
-          await expect(
-            app.$('main:not([hidden]) button[aria-current="true"]'),
-          ).toHaveText("e4");
+          await expectText(
+            () => app.$('header [data-board-tab][aria-selected="true"]'),
+            master ? "Ada - Ben" : "Eve - Ben",
+          );
+          await expectText(
+            () => app.$('main:not([hidden]) button[aria-current="true"]'),
+            "e4",
+          );
           expect((await exportPaths()).at(-1)).toBe(
             master ? "/masters/pgn/Master01" : "/game/export/OnLine02",
           );
@@ -149,22 +151,23 @@ describe("Lichess in a database tile", () => {
             await app
               .$('main:not([hidden]) button[aria-label="Previous game"]')
               .click();
-            await expect(
-              app.$('header [data-board-tab][aria-selected="true"]'),
-            ).toHaveText("Ada - Ben");
-            await expect(
-              app.$('main:not([hidden]) button[aria-current="true"]'),
-            ).toHaveText("e4");
+            await expectText(
+              () => app.$('header [data-board-tab][aria-selected="true"]'),
+              "Ada - Ben",
+            );
+            await expectText(
+              () => app.$('main:not([hidden]) button[aria-current="true"]'),
+              "e4",
+            );
             expect((await exportPaths()).at(-1)).toBe("/game/export/OnLine01");
           }
         },
         { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
       );
-    });
+    }).timeout(60000);
   }
 
-  it("keeps one pane for each Lichess source without Cloud access", async function () {
-    this.timeout(60000);
+  it("keeps one pane for each Lichess source without Cloud access", async () => {
     await visitPage(
       work,
       "Files",
@@ -212,10 +215,9 @@ describe("Lichess in a database tile", () => {
       },
       { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
     );
-  });
+  }).timeout(60000);
 
-  it("opens a sample game from below the moves without another lookup", async function () {
-    this.timeout(60000);
+  it("opens a sample game from below the moves without another lookup", async () => {
     await visitPage(
       work,
       "Files",
@@ -241,12 +243,14 @@ describe("Lichess in a database tile", () => {
         await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
           2,
         );
-        await expect(
-          app.$('header [data-board-tab][aria-selected="true"]'),
-        ).toHaveText("Ada - Ben");
-        await expect(
-          app.$('main:not([hidden]) button[aria-current="true"]'),
-        ).toHaveText("e4");
+        await expectText(
+          () => app.$('header [data-board-tab][aria-selected="true"]'),
+          "Ada - Ben",
+        );
+        await expectText(
+          () => app.$('main:not([hidden]) button[aria-current="true"]'),
+          "e4",
+        );
         expect(await exportPaths()).toEqual([
           ...looked,
           "/masters/pgn/Master01",
@@ -254,10 +258,9 @@ describe("Lichess in a database tile", () => {
       },
       { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
     );
-  });
+  }).timeout(60000);
 
-  it("applies online groups and months together and resets to all games", async function () {
-    this.timeout(60000);
+  it("applies online groups and months together and resets to all games", async () => {
     await visitPage(
       work,
       "Files",
@@ -337,10 +340,9 @@ describe("Lichess in a database tile", () => {
       },
       { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
     );
-  });
+  }).timeout(60000);
 
-  it("compares the position with a local collection only after choosing Lichess", async function () {
-    this.timeout(60000);
+  it("compares the position with a local collection only after choosing Lichess", async () => {
     await visitPage(
       work,
       "Files",
@@ -396,11 +398,10 @@ describe("Lichess in a database tile", () => {
       },
       { ZOBRIST_TEST_EXPORT_PORT: exportOrigin().port },
     );
-  });
+  }).timeout(60000);
 
   for (const held of ["Explorer", "Cloud"] as const) {
-    it(`shows both Lichess answers for the current position after a slow ${held} reply`, async function () {
-      this.timeout(60000);
+    it(`shows both Lichess answers for the current position after a slow ${held} reply`, async () => {
       const lookups: Lookup[] = [];
       const server = createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -493,6 +494,6 @@ describe("Lichess in a database tile", () => {
         server.close();
         server.closeAllConnections();
       }
-    });
+    }).timeout(60000);
   }
 });

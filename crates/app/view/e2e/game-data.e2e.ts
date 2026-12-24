@@ -14,6 +14,7 @@ import {
   drawnBoard,
   showBoardTile,
 } from "./board";
+import { expectText } from "./expect-text";
 import { pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
@@ -644,11 +645,10 @@ describe("the data of a game", () => {
     await field("Black").setValue("Caruana");
     nativeKey("enter");
     await expect(dialog).not.toExist();
-    const selected = browser.$(
-      'header [role="tab"][data-board-tab][aria-selected="true"]',
-    );
-    await expect(selected).toHaveText("Carlsen - Caruana");
-    await expect(selected.$("span:empty")).not.toExist();
+    const selected = () =>
+      browser.$('header [role="tab"][data-board-tab][aria-selected="true"]');
+    await expectText(() => selected(), "Carlsen - Caruana");
+    await expect(selected().$("span:empty")).not.toExist();
     await browser.$("header").$("button=match.pgn").click();
     const last = browser.$("main:not([hidden]) table tbody tr:last-child");
     expect(await last.$$("td").map((cell) => cell.getText())).toEqual([
@@ -664,14 +664,13 @@ describe("the data of a game", () => {
   it("saves a move and edited game data in place for a game opened from PGN files", async () => {
     const first = browser.$("main:not([hidden]) table tbody tr:first-child");
     await first.click();
-    const selected = browser.$(
-      'header [role="tab"][data-board-tab][aria-selected="true"]',
-    );
-    await expect(selected).toHaveText("Alpha - Beta");
+    const selected = () =>
+      browser.$('header [role="tab"][data-board-tab][aria-selected="true"]');
+    await expectText(() => selected(), "Alpha - Beta");
     await playMove("d2", "d4");
-    await expect(selected.$("span:empty")).toExist();
+    await expect(selected().$("span:empty")).toExist();
     await browser.keys(["Control", "s"]);
-    await expect(selected.$("span:empty")).not.toExist();
+    await expect(selected().$("span:empty")).not.toExist();
     await expect(browser.$("dialog:modal")).not.toExist();
 
     await chooseBoardTool("Game", "Edit game data…");
@@ -679,10 +678,10 @@ describe("the data of a game", () => {
     await field("White").setValue("Kramnik");
     await closeButton().click();
     await expect(form()).not.toExist();
-    await expect(selected).toHaveText("Kramnik - Beta");
-    await expect(selected.$("span:empty")).toExist();
+    await expectText(() => selected(), "Kramnik - Beta");
+    await expect(selected().$("span:empty")).toExist();
     await browser.keys(["Control", "s"]);
-    await expect(selected.$("span:empty")).not.toExist();
+    await expect(selected().$("span:empty")).not.toExist();
     await expect(browser.$("dialog:modal")).not.toExist();
     await browser.$("header").$("button=match.pgn").click();
     expect(await first.$$("td").map((cell) => cell.getText())).toEqual([

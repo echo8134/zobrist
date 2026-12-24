@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { expect } from "@wdio/globals";
 import { play } from "./board";
 import { visitPage } from "./desktop-session";
+import { expectText } from "./expect-text";
 import { documentTab } from "./library";
 
 const archive = "GET /pub/player/rookexample/games/2024/02/pgn";
@@ -137,8 +138,7 @@ describe("public Chess.com games", () => {
     check: (app: WebdriverIO.Browser) => Promise<void>,
   ) => visitPage(work, page, check, { ZOBRIST_TEST_EXPORT_PORT: port });
 
-  it("imports a chosen month once and keeps the games after a restart and after the name is removed", async function () {
-    this.timeout(180_000);
+  it("imports a chosen month once and keeps the games after a restart and after the name is removed", async () => {
     await visit("User", async (app) => {
       await nameField(app).setValue("rook/example");
       await saveButton(app).click();
@@ -178,9 +178,10 @@ describe("public Chess.com games", () => {
         const preview = main(app).$('aside[aria-label="Game preview"]');
         await expect(preview.$("h2")).toHaveText(title);
         await preview.$("button=Open here").click();
-        await expect(
-          app.$('header [data-board-tab][aria-selected="true"]'),
-        ).toHaveText(title.replace("–", "-"));
+        await expectText(
+          () => app.$('header [data-board-tab][aria-selected="true"]'),
+          title.replace("–", "-"),
+        );
         await play(app, from, to, to);
       }
       expect(requests).toEqual([archive]);
@@ -204,10 +205,9 @@ describe("public Chess.com games", () => {
       expect(readFileSync(collection)).toEqual(imported);
       expect(requests).toEqual([archive, archive]);
     });
-  });
+  }).timeout(180_000);
 
-  it("adds nothing when the import is cancelled or refused, then allows a retry", async function () {
-    this.timeout(120_000);
+  it("adds nothing when the import is cancelled or refused, then allows a retry", async () => {
     await visit("User", async (app) => {
       await saveName(app);
       await openImport(app);
@@ -245,5 +245,5 @@ describe("public Chess.com games", () => {
       await expect(collections(app)).toBeElementsArrayOfSize(1);
       expect(requests).toEqual([archive, archive, archive]);
     });
-  });
+  }).timeout(120_000);
 });

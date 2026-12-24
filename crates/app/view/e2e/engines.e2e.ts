@@ -40,8 +40,7 @@ async function checkRows(
 }
 
 describe("the page Engines", () => {
-  it("edits only the chosen engine and saves a reset only on Save", async function () {
-    this.timeout(60_000);
+  it("edits only the chosen engine and saves a reset only on Save", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-engine-options-"));
     const first = join(work, "first");
     const second = join(work, "second");
@@ -176,7 +175,7 @@ done
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 
   it("keeps a test result when the player leaves Engines during the handshake", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-test-return-"));
@@ -358,8 +357,7 @@ done
     }
   });
 
-  it("remembers local engine paths and the player's default after restarting", async function () {
-    this.timeout(60_000);
+  it("remembers local engine paths and the player's default after restarting", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-engines-"));
     const first = join(work, "sample-a");
     const second = join(work, "sample-b");
@@ -529,5 +527,5 @@ done
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  });
+  }).timeout(60_000);
 });

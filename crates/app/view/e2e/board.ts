@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { browser, expect } from "@wdio/globals";
+import { nativePointer } from "./native-pointer";
 import { tile, title } from "./tiles";
 
 export const drawnBoard = (app: WebdriverIO.Browser = browser) =>
@@ -97,10 +96,7 @@ export async function rightClick(
     await target.getElement(),
     offset,
   );
-  execFileSync("python3", [
-    fileURLToPath(new URL("./native-right-click.py", import.meta.url)),
-    ...String(point).split(" "),
-  ]);
+  nativePointer("move", ...String(point).split(" "), "click", "3", "1");
   await browser.waitUntil(() =>
     browser.execute("return window.lastRightClick?.isTrusted === true"),
   );
