@@ -20,7 +20,7 @@ use crate::ipc::local_library::{self, LibraryFolder, plain};
 
 use super::{
     CatalogEdit, DatabaseGameQuery, Response, RunningWrite, database_error, file_name,
-    lock_collection, open_database, paths, publish_collection, read_list,
+    lock_collection, open_database, open_source, paths, publish_collection, read_list,
 };
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
@@ -116,7 +116,7 @@ pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
     ] {
         let path = databases.join(format!("{stem}.zobrist"));
         if plain(&path, false)? {
-            Database::open(&path).map_err(database_error)?;
+            open_database(&path)?;
         } else {
             let source = samples.join(format!("{stem}.pgn"));
             let bytes = fs::read(&source).map_err(|error| {
@@ -305,20 +305,19 @@ fn game_prefix(database: &mut Database, games: u64) -> io::Result<[u8; 32]> {
 }
 
 impl OnlineCollection {
-    fn prepared(path: &Path, staged: &Path, registering: bool) -> io::Result<Self> {
-        let mut database = Database::open(staged).map_err(database_error)?;
+    fn prepared(path: &Path, database: &mut Database, registering: bool) -> io::Result<Self> {
         let games = database.game_count();
         Ok(Self {
             path: path.to_owned(),
             identity: database.file_identity()?,
             games,
-            digest: game_prefix(&mut database, games)?,
+            digest: game_prefix(database, games)?,
             registering,
         })
     }
 
     fn current(&self) -> io::Result<Option<[u64; 2]>> {
-        let mut database = match Database::open(&self.path).map_err(database_error) {
+        let mut database = match open_database(&self.path) {
             Ok(database) => database,
             Err(error)
                 if matches!(
@@ -333,8 +332,7 @@ impl OnlineCollection {
         let identity = database.file_identity()?;
         if self.games == 0
             || database.game_count() < self.games
-            || (identity != self.identity
-                && (self.registering || database.game_count() == self.games))
+            || (identity != self.identity && self.registering)
             || game_prefix(&mut database, self.games)? != self.digest
         {
             return Ok(None);
@@ -609,6 +607,13 @@ pub(super) fn compose(
     }
     let standalone = PendingWrite::default();
     let task = write.map_or(&standalone, |write| write.permission().as_ref());
+    for source in sources {
+        // The store reads only the current format.
+        open_source(source, usize::MAX).map_err(|error| {
+            let path = source.display();
+            io::Error::new(error.kind(), format!("Could not read {path}: {error}"))
+        })?;
+    }
     let games = compose_collection(sources, &destination, task).map_err(|error| {
         if error.kind() == io::ErrorKind::AlreadyExists {
             io::Error::new(error.kind(), "That file already exists. Choose a new name.")

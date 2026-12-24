@@ -9,6 +9,7 @@ These targets feed damaged input to the readers of zobrist. They need [cargo-fuz
 | `archive` | Any bytes as a ZIP or Zstandard file of PGN |
 | `database` | A game database with one changed part and valid checksums |
 | `position_index` | A position index with a few changed bytes and valid checksums |
+| `upgrade` | A game database of format version 1 with one changed part and valid checksums |
 | `uci` | A program that answers with any bytes as a chess engine |
 
 Run a target from this directory:
@@ -22,9 +23,9 @@ cargo fuzz run --sanitizer none pgn corpus/pgn ../demo -- -max_total_time=600
 - `RUSTC_BOOTSTRAP` lets the pinned stable compiler take the flags that cargo-fuzz passes. A nightly compiler does not need it.
 - `TMPDIR` names a file system in memory, because most targets write every input to a file.
 - zobrist forbids unsafe code, so the address sanitizer finds little and costs most of the speed.
-- New inputs go to the first directory. The others only give a start: `../demo` for `pgn` and `../crates/store/tests/fixtures` for `database`.
+- New inputs go to the first directory. The others only give a start: `../demo` for `pgn` and `../crates/store/tests/fixtures` for `database` and `upgrade`.
 - `database` runs several times faster on one processor, for example behind `taskset -c 0`, because the store then starts no threads.
-- `position_index` starts from an index of its own. Give it `-max_len=200000`, or that index does not fit.
+- `position_index` starts from an index of its own. Give it `-max_len=1000000`, or that index does not fit.
 
 A target fails on a panic, on an answer that contradicts another one, on an input that takes more than ten seconds with `-timeout=10`, and on memory far beyond the size of the input. Reduce a failing input with `cargo fuzz tmin`, and turn it into a test of the crate that it broke.
 

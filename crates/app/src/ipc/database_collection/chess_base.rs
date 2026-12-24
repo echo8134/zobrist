@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use super::super::file_collection::is_chess_base;
 use super::super::long_tasks::ChessBaseTask;
-use super::{CatalogEdit, Database, Response, database_error, file_name};
+use super::{CatalogEdit, Response, file_name, open_source};
 
 const SAMPLE: u32 = 1_000;
 
@@ -270,10 +270,7 @@ fn verify(database: &Path, report: &Path, sample: bool) -> io::Result<Summary> {
         || summary.rejected != 0
         || summary.records_with_warnings > summary.games
         || summary.games.checked_add(summary.non_games) != Some(requested)
-        || Database::open(database)
-            .map_err(database_error)?
-            .game_count()
-            != u64::from(summary.games)
+        || open_source(database, usize::MAX)?.game_count() != u64::from(summary.games)
     {
         return Err(io::Error::new(
             ErrorKind::InvalidData,

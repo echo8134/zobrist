@@ -6,21 +6,24 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import files from "../../controls/CollectionPage.module.css";
 import {
+  basicColumns,
   type GameAction,
+  type GameColumn,
   GameRows,
   type GameSelection,
   gamesFor,
 } from "../../controls/GameRows";
+import { Menu, type MenuPoint } from "../../controls/Menu";
 import type { CollectionCard } from "../../generated/CollectionCard";
+import type { DatabaseGameColumn } from "../../generated/DatabaseGameColumn";
 import type { DatabaseGameQuery } from "../../generated/DatabaseGameQuery";
 import type { HeaderFilters } from "../../generated/HeaderFilters";
 import type { Response } from "../../generated/Response";
 import { ask, errorText } from "../../ipc";
 import { AnalyseGames } from "./AnalyseGames";
-import { Choices } from "./DatabaseChoices";
 import styles from "./DatabaseGames.module.css";
 import { GamePreview } from "./GamePreview";
 
@@ -29,20 +32,21 @@ const { filters, paging, sort, detail, tableWidth } = styles;
 const { numberColumn, resultColumn, dateColumn, button, count, refusal, list } =
   files;
 
-const columns = [
-  ["Number", numberColumn],
-  ["White"],
-  ["Black"],
-  ["Result", resultColumn],
-  ["Date", dateColumn],
-  ["Event"],
-] as const;
-const details = [
-  ["eco", "ECO"],
-  ["whiteElo", "White Elo"],
-  ["blackElo", "Black Elo"],
-] as const;
-type Detail = (typeof details)[number][0];
+const columns: readonly {
+  key: GameColumn;
+  title: string;
+  width?: string | undefined;
+  sort?: DatabaseGameColumn;
+}[] = [
+  { key: "white", title: "White", sort: "White" },
+  { key: "black", title: "Black", sort: "Black" },
+  { key: "result", title: "Result", sort: "Result", width: resultColumn },
+  { key: "date", title: "Date", sort: "Date", width: dateColumn },
+  { key: "event", title: "Event", sort: "Event" },
+  { key: "eco", title: "ECO", width: detail },
+  { key: "whiteElo", title: "White Elo", width: detail },
+  { key: "blackElo", title: "Black Elo", width: detail },
+];
 const textFilters = [
   ["player", "Player"],
   ["event", "Event"],
@@ -62,6 +66,13 @@ export const firstPage: DatabaseGameQuery = {
   page: 1,
 };
 export const pageSize = 100;
+
+const numberHeading = {
+  key: "number",
+  title: "#",
+  sort: "Number",
+  width: numberColumn,
+} as const;
 
 type Page = Extract<Response, { type: "ListDatabaseGames" }>;
 type Props = {
@@ -96,9 +107,14 @@ export function DatabaseGames({
   refresh = 0,
 }: Props) {
   const [advanced, setAdvanced] = useState(false);
-  const [shown, setShown] = useState<Detail[]>([]);
+  const [shown, setShown] = useState(basicColumns);
+  const visible = columns.filter(({ key }) => shown.includes(key));
+  const [columnMenu, setColumnMenu] = useState<MenuPoint>();
   const chooser = useRef<HTMLButtonElement>(null);
-  const extraColumns = details.filter(([key]) => shown.includes(key));
+  function chooseColumnsBelow(element: Element) {
+    const { left, bottom } = element.getBoundingClientRect();
+    setColumnMenu({ x: left, y: bottom });
+  }
   const [naming, setNaming] = useState(false);
   const [picked, setPicked] = useState<{
     page: Page;
@@ -243,15 +259,7 @@ export function DatabaseGames({
     const rows = gamesFor(page.rows, selection, number);
     const text = rows
       .map((row) =>
-        [
-          row.number,
-          row.white,
-          row.black,
-          row.result,
-          row.date,
-          row.event,
-          ...extraColumns.map(([key]) => row[key] ?? "–"),
-        ].join("\t"),
+        [row.number, ...visible.map(({ key }) => row[key] ?? "–")].join("\t"),
       )
       .join("\n");
     try {
@@ -473,29 +481,53 @@ export function DatabaseGames({
           {status}
         </p>
         <div className={selectionTools}>
-          <Choices
-            label="Choose game columns"
-            trigger={chooser}
+          <button
+            type="button"
+            ref={chooser}
             className={button}
-            opener={<Columns3 size={15} aria-hidden="true" />}
+            aria-label="Choose game columns"
+            title="Choose game columns"
+            aria-haspopup="menu"
+            aria-expanded={!!columnMenu}
+            onClick={(event) => chooseColumnsBelow(event.currentTarget)}
           >
-            {details.map(([key, title]) => (
-              <label key={key}>
-                <input
-                  type="checkbox"
-                  checked={shown.includes(key)}
-                  onChange={(event) =>
-                    setShown(
-                      event.target.checked
-                        ? [...shown, key]
-                        : shown.filter((value) => value !== key),
-                    )
-                  }
-                />
-                {title}
-              </label>
-            ))}
-          </Choices>
+            <Columns3 size={15} aria-hidden="true" />
+          </button>
+          {columnMenu && (
+            <Menu
+              name="Game columns"
+              placement={{ point: columnMenu }}
+              entries={[
+                {
+                  name: "#",
+                  checked: true,
+                  disabled: true,
+                  run: () => undefined,
+                },
+                ...columns.map(({ key, title }) => {
+                  const checked = shown.includes(key);
+                  return {
+                    name: title,
+                    checked,
+                    disabled: false,
+                    staysOpen: true,
+                    run: () =>
+                      setShown(
+                        checked
+                          ? shown.filter((other) => other !== key)
+                          : [...shown, key],
+                      ),
+                  };
+                }),
+              ]}
+              onClose={(reason) => {
+                setColumnMenu(undefined);
+                // The heading under the cursor may be hidden by now.
+                if (reason === "dismiss")
+                  chooser.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
           {previewHidden && (
             <button
               type="button"
@@ -573,24 +605,34 @@ export function DatabaseGames({
               aria-label="Collection games"
               aria-busy={updating}
               style={
-                shown.length
-                  ? { minWidth: `${31 + shown.length * 6}rem` }
-                  : undefined
+                {
+                  "--column-change": `${(shown.length - basicColumns.length) * 6}rem`,
+                } as CSSProperties
               }
             >
               <thead
                 onContextMenu={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  chooser.current?.click();
+                  if (event.clientX)
+                    setColumnMenu({ x: event.clientX, y: event.clientY });
+                  else if (event.target instanceof Element)
+                    chooseColumnsBelow(event.target);
                 }}
               >
                 <tr>
-                  {columns.map(([column, width]) => {
+                  {[numberHeading, ...visible].map((shownColumn) => {
+                    const { key, title, width, sort: column } = shownColumn;
+                    if (!column)
+                      return (
+                        <th key={key} scope="col" className={width}>
+                          {title}
+                        </th>
+                      );
                     const sorted = visibleQuery.sort === column;
                     return (
                       <th
-                        key={column}
+                        key={key}
                         className={width}
                         scope="col"
                         aria-sort={
@@ -615,7 +657,7 @@ export function DatabaseGames({
                             })
                           }
                         >
-                          {column === "Number" ? "#" : column}
+                          {title}
                           {sorted && (
                             <span aria-hidden="true">
                               {visibleQuery.descending ? "▾" : "▴"}
@@ -625,16 +667,11 @@ export function DatabaseGames({
                       </th>
                     );
                   })}
-                  {extraColumns.map(([key, title]) => (
-                    <th key={key} scope="col" className={detail}>
-                      {title}
-                    </th>
-                  ))}
                 </tr>
               </thead>
               <GameRows
                 selectBeforeOpen={selectBeforeOpen}
-                extraColumns={extraColumns.map(([key]) => key)}
+                columns={visible.map(({ key }) => key)}
                 inactive={updating}
                 browse={
                   page

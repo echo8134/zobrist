@@ -544,6 +544,8 @@ pub(super) fn append_database(
             if let Some(source) = &source {
                 source.check_destination(&path, &resolved)?;
             }
+            // The store adds games only to the current format.
+            super::database_collection::open_database(&path)?;
             let added = zobrist_store::append_database_game_excluding(
                 &path,
                 &copy,
