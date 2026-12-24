@@ -327,6 +327,11 @@ test("a refused move or drawing leaves the board again", async () => {
   expect(given(Board).picture).toEqual(afterKnight);
 });
 
+test("the board takes the next move before the answer to the last one", () => {
+  render();
+  expect(given(Board).keepsNextMove).toBe(true);
+});
+
 test("a late refusal does not replace a newer picture", async () => {
   render();
   let refuse = () => {};

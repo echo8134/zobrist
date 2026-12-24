@@ -155,6 +155,7 @@ export function AnalysisWorkspace({
                   focused={focused}
                   inert={false}
                   menuWithoutTile
+                  keepsNextMove
                   onFlip={turnBoard}
                   onMove={onMove}
                   onShapes={onShapes}
