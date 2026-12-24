@@ -139,7 +139,7 @@ pub enum VariationError {
 /// symbols, comments, and variations.
 #[derive(Clone, Debug)]
 pub struct GameBuilder {
-    tags: Vec<Tag>,
+    pub(super) tags: Vec<Tag>,
     start: Chess,
     main: OpenLine,
     variations: Vec<OpenLine>,
@@ -181,8 +181,9 @@ impl Game {
         &self.main_line
     }
 
-    /// The result from the marker that ends the move text. Imported games keep the original
-    /// `Result` tag until the editor sets the result.
+    /// The result from the marker that ends the move text, or from the `Result` tag of an
+    /// imported game without a marker. Imported games keep the original tag until the editor
+    /// sets the result.
     #[must_use]
     pub fn result(&self) -> Outcome {
         self.result

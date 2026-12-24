@@ -140,6 +140,26 @@ fn reads_the_tags_moves_and_results_of_clean_pgn() {
     );
 }
 
+#[test]
+fn takes_the_result_from_the_tag_when_the_moves_end_without_one() {
+    let result = |text: &str| {
+        let entries = read(text.as_bytes()).unwrap();
+        assert_eq!(entries.len(), 1, "{text}");
+        split(&entries[0]).unwrap().0.result().to_string()
+    };
+
+    assert_eq!(result("[Result \"1-0\"]\n\n1. e4 c5\n"), "1-0");
+    assert_eq!(result("[Result \"0-1\"]\n\n1. e4 c5"), "0-1");
+    assert_eq!(result("[Result \"1/2-1/2\"]\n\n1. e4 e5 1/2\n"), "1/2-1/2");
+    assert_eq!(result("[Result \"1-0\"]\n"), "1-0");
+    assert_eq!(result("[Result \"1-0\"]\n\n1. e4 {cut off"), "1-0");
+
+    assert_eq!(result("[Result \"1-0\"]\n\n1. e4 c5 *\n"), "*");
+    assert_eq!(result("[Result \"1-0\"]\n\n1. e4 c5 0-1\n"), "0-1");
+    assert_eq!(result("[Result \"White won\"]\n\n1. e4 c5\n"), "*");
+    assert_eq!(result("[White \"Alpha\"]\n\n1. e4 c5\n"), "*");
+}
+
 const JOINED: &[u8] = b"\xEF\xBB\xBF[Event \"First\"]\n\
     [White \"Alpha\"]\n\
     \n\
