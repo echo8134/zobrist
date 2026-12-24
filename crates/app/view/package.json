@@ -15,17 +15,17 @@
     "e2e": "wdio run wdio.conf.ts"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/inter": "5.3.2",
     "@lichess-org/chessground": "10.5.0",
     "@tauri-apps/api": "2.12.5",
-    "lucide-react": "1.80.0",
+    "lucide-react": "1.94.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.11",
     "@tauri-apps/cli": "2.12.6",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@wdio/cli": "9.31.9",
@@ -34,8 +34,8 @@
     "@wdio/mocha-framework": "9.31.9",
     "@wdio/spec-reporter": "9.31.2",
     "@wdio/tauri-service": "1.5.1",
-    "typescript": "7.0.2",
-    "vite": "8.3.8",
-    "vitest": "5.1.1"
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
   }
 }
