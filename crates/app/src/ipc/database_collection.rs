@@ -12,7 +12,7 @@ pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
 pub(super) use game_analysis::GameAnalysisTask;
 pub use game_analysis::{GameAnalysis, GamesToAnalyse};
-pub use library::{CollectionCard, CollectionTag, PreviewFrame, TagEdit};
+pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use selection::SelectionAction;
 
 use std::collections::BTreeSet;

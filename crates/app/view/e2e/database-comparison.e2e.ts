@@ -82,10 +82,10 @@ describe("comparing collections", () => {
       await expect(rows.$("tbody td:nth-child(4)")).toHaveText("1-0");
       await rows.$('button[aria-label="Preview Ada – Ben"]').click();
       const preview = pane.$('aside[aria-label="Game preview"]');
-      const current = () => preview.$('button[aria-current="step"]');
-      await expectText(() => current(), "1. e4");
+      const current = () => preview.$('button[aria-current="true"]');
+      await expectText(() => current(), "e4");
       await app.keys("ArrowRight");
-      await expectText(() => current(), "1... e5");
+      await expectText(() => current(), "e5");
       nativeKey("escape");
       await expect(preview).not.toExist();
       await expect(
@@ -281,9 +281,9 @@ describe("comparing collections", () => {
       await expectText(
         () =>
           board.$(
-            'aside[aria-label="Game preview"] button[aria-current="step"]',
+            'aside[aria-label="Game preview"] button[aria-current="true"]',
           ),
-        "1. e4",
+        "e4",
       );
       await expectText(() => board.$('ol button[aria-current="true"]'), "e4");
       const boards = () => app.$$("header [data-board-tab]");

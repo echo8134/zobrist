@@ -91,7 +91,6 @@ type Props = {
     query: DatabaseGameQuery,
     position: number,
     total: number,
-    match?: { ply: number; expectedFen: string },
     background?: boolean,
   ) => void;
 };
@@ -598,18 +597,6 @@ export function DatabaseGames({
             : undefined
         }
         onClose={() => hidePreview(true)}
-        onOpen={(ply, expectedFen) => {
-          if (!page || !preview || updating) return;
-          const index = page.rows.indexOf(preview);
-          if (index >= 0)
-            open(
-              preview.number,
-              query,
-              (query.page - 1) * pageSize + index + 1,
-              page.total,
-              { ply, expectedFen },
-            );
-        }}
       >
         <div className={tableWidth}>
           <div className={stylesTable}>
@@ -709,7 +696,6 @@ export function DatabaseGames({
                       query,
                       (query.page - 1) * pageSize + index + 1,
                       page.total,
-                      undefined,
                       background,
                     );
                 }}

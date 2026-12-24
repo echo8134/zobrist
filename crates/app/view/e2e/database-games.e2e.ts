@@ -298,7 +298,7 @@ describe("games in a collection", () => {
     });
   }).timeout(60_000);
 
-  it("previews the main line without editing a board and opens the exact move in the filtered sequence", async () => {
+  it("previews comments and variations without editing a board and opens the game in the filtered sequence", async () => {
     await onSharedCollection(async (app, browse) => {
       const original = readFileSync(browse);
       await app.$("header").$("aria/New board").click();
@@ -315,24 +315,56 @@ describe("games in a collection", () => {
       await expect(app.$(table)).toBeDisplayed();
       await expect(preview.$("h2")).toHaveText("Cora – Ada");
       await expect(preview.$("cg-board")).toBeDisplayed();
-      const line = preview.$('nav[aria-label="Main line"]');
-      const current = () => line.$('button[aria-current="step"]');
-      await expectText(() => current(), "Start");
-      expect(await line.$$("button").map((move) => move.getText())).toEqual([
-        "Start",
-        "1. d4",
-        "1... d5",
-        "2. c4",
-      ]);
-      await current().click();
+      const text = preview.$('nav[aria-label="Game notation"]');
+      const current = () => text.$('button[aria-current="true"]');
+      const move = (san: string) => text.$(`button=${san}`);
+      // The board draws a frame after the notation.
+      const expectBlackPiece = (role: string, square: string) =>
+        app.waitUntil(
+          async () =>
+            app.execute<boolean, [WebdriverIO.Element, string, string]>(
+              `return [...arguments[0].querySelectorAll("cg-board piece.black." + arguments[1])]
+                 .some((piece) => piece.cgKey === arguments[2]);`,
+              await preview.getElement(),
+              role,
+              square,
+            ),
+          { timeoutMsg: `Expected a black ${role} on ${square}` },
+        );
+      await expect(move("d4")).toBeDisplayed();
+      await expect(current()).not.toExist();
+      expect(await text.$$("button").map((button) => button.getText())).toEqual(
+        ["d4", "d5", "Nf6", "c4"],
+      );
+      await expect(text.$('[role="note"]')).toHaveText("Main reply.");
+      await expect(text).toHaveText(/0–1$/);
+      await expect(preview.$("button*=Start")).not.toExist();
+      await expect(preview.$("button*=Open")).not.toExist();
+      await move("Nf6").click();
+      await expectText(() => current(), "Nf6");
+      await expectBlackPiece("knight", "f6");
       await app.keys("End");
-      await expectText(() => current(), "2. c4");
+      await expectText(() => current(), "Nf6");
       await app.keys("ArrowLeft");
-      await expectText(() => current(), "1... d5");
+      await expectText(() => current(), "d4");
+      await app.keys("ArrowRight");
+      await expectText(() => current(), "d5");
+      await expectBlackPiece("pawn", "d5");
+      await expectBlackPiece("knight", "g8");
+      await app.keys("End");
+      await expectText(() => current(), "c4");
+      await app.keys("Home");
+      await expect(current()).not.toExist();
+      nativeKey("tab");
+      await app.waitUntil(() => move("Nf6").isFocused());
+      nativeKey("enter");
+      await expectText(() => current(), "Nf6");
+      await expectBlackPiece("knight", "f6");
       await expect(
         app.$$('header [role="tab"][data-board-tab]'),
       ).toBeElementsArrayOfSize(1);
-      await preview.$("button=Open here").click();
+      await app.$(table).$("aria/Preview game 2").click();
+      await app.keys("Enter");
       await expect(preview).not.toExist();
       await expect(
         app.$$('header [role="tab"][data-board-tab]'),
@@ -344,7 +376,7 @@ describe("games in a collection", () => {
       );
       const active = () =>
         tile("Notation", app).$('ol button[aria-current="true"]');
-      await expectText(() => active(), "d5");
+      await expect(active()).not.toExist();
       await expect(app.$("aria/Previous game")).toBeEnabled();
       await expect(app.$("aria/Next game")).toBeDisabled();
       await app
@@ -387,25 +419,21 @@ describe("games in a collection", () => {
       await expect(rows()).toBeElementsArrayOfSize(2);
       await app.$("button=Show preview").click();
       await expect(title).toExist();
-      const end = () => app.$("aria/Last preview position (End)");
+      const end = () => app.$("aria/End of line (End)");
       await expect(end()).toBeEnabled();
       // Only a real click moves the focus into the preview, where the arrow keys are read.
       await nativeClick(app, end());
       // Real input arrives after the call returns. The button is disabled once the last position shows.
       await expect(end()).toBeDisabled();
       const line =
-        'main:not([hidden]) aside[aria-label="Game preview"] nav[aria-label="Main line"]';
+        'main:not([hidden]) aside[aria-label="Game preview"] nav[aria-label="Game notation"]';
       // A kept element stays the same move button, so every check looks the current step up again.
-      const step = () => app.$(`${line} button[aria-current="step"]`);
-      const labels = await app
-        .$$(`${line} button`)
-        .map((move) => move.getText());
-      const [previous, last] = labels.slice(-2);
-      if (!previous || !last) throw new Error("Missing preview moves");
-      await expectText(() => step(), last);
+      const step = () => app.$(`${line} button[aria-current="true"]`);
+      await expectText(() => step(), "c4");
       await app.keys("ArrowLeft");
-      await expectText(() => step(), previous);
-      expect(await step().getText()).not.toBe(last);
+      await expect(step()).not.toExist();
+      await app.keys("ArrowRight");
+      await expectText(() => step(), "c4");
     });
   });
 

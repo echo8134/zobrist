@@ -198,6 +198,7 @@ impl From<io::Error> for OpenError {
 struct Indexes {
     position_pages: query::PositionPages,
     dictionary: OnceLock<codec::Dictionary>,
+    loading_dictionary: Mutex<()>,
     /// The dictionary for reading single games, which knows most tag values only by their place.
     on_demand: OnceLock<codec::Dictionary>,
     shared_games: Mutex<Option<Arc<shared_games::SharedGames>>>,

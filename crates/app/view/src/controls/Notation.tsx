@@ -16,6 +16,7 @@ import {
   type Game,
   isSaveKey,
 } from "../component";
+import type { GameResult } from "../generated/GameResult";
 import type { MoveAction } from "../generated/MoveAction";
 import type { NotationMove } from "../generated/NotationMove";
 import controls from "./CollectionPage.module.css";
@@ -116,7 +117,7 @@ function commentLabel({ label, texts }: Comments, index: number) {
     : label;
 }
 
-function moveLabel(move: NotationMove) {
+export function moveLabel(move: NotationMove) {
   return `${move.number}${move.side === "white" ? "." : "..."} ${move.text}`;
 }
 
@@ -565,43 +566,28 @@ export function NotationFace({
             {picture.turn === "white" ? "White" : "Black"} to move
           </p>
         )}
-        <ol className={notation} aria-live={training ? "polite" : undefined}>
-          {!training && picture.startComments.length > 0 && (
-            <li>
-              {renderComments(
-                {
-                  place: [],
-                  side: "before",
-                  label: "at the start of the game",
-                  texts: picture.startComments,
-                },
-                comments,
-              )}
-            </li>
-          )}
-          <Moves
-            moves={visible}
-            folds={
-              view.folded && !training ? { expanded, toggleBranch } : undefined
-            }
-            currentPlace={place}
-            comments={comments}
-            onGoTo={(place) => game.edit({ type: "GoTo", place })}
-            onMenu={(move, point, button) => {
-              setMenu({
-                move,
-                point,
-                button,
-                revision: picture.revision,
-                editRevision: picture.editRevision,
-                submenu: null,
-              });
-            }}
-          />
-        </ol>
-        {!training && scores[picture.result] && (
-          <span className={result}>{scores[picture.result]}</span>
-        )}
+        <NotationLines
+          live={training}
+          startComments={training ? [] : picture.startComments}
+          result={training ? "unknown" : picture.result}
+          moves={visible}
+          folds={
+            view.folded && !training ? { expanded, toggleBranch } : undefined
+          }
+          currentPlace={place}
+          comments={comments}
+          onGoTo={(place) => game.edit({ type: "GoTo", place })}
+          onMenu={(move, point, button) => {
+            setMenu({
+              move,
+              point,
+              button,
+              revision: picture.revision,
+              editRevision: picture.editRevision,
+              submenu: null,
+            });
+          }}
+        />
       </div>
       {!draft && hasDisplayTools && (
         <fieldset className={displayTools} aria-label="Notation display">
@@ -887,6 +873,51 @@ function MoveTimeDialog({
   );
 }
 
+const readOnly: CommentEditor = {
+  draft: null,
+  field: null,
+  onComment: undefined,
+};
+
+/** The comments, moves, variations and result of a game as running text. */
+export function NotationLines({
+  live = false,
+  startComments,
+  result: gameResult,
+  comments = readOnly,
+  ...moves
+}: Omit<MovesProps, "comments"> & {
+  /** Whether a screen reader announces changes of the text. */
+  live?: boolean;
+  startComments: string[];
+  result: GameResult;
+  comments?: CommentEditor;
+}) {
+  return (
+    <>
+      <ol className={notation} aria-live={live ? "polite" : undefined}>
+        {startComments.length > 0 && (
+          <li>
+            {renderComments(
+              {
+                place: [],
+                side: "before",
+                label: "at the start of the game",
+                texts: startComments,
+              },
+              comments,
+            )}
+          </li>
+        )}
+        <Moves {...moves} comments={comments} />
+      </ol>
+      {scores[gameResult] && (
+        <span className={result}>{scores[gameResult]}</span>
+      )}
+    </>
+  );
+}
+
 const scores = {
   whiteWin: "1–0",
   blackWin: "0–1",
@@ -996,7 +1027,7 @@ function renderComments(
 
 type MovesProps = {
   moves: readonly NotationMove[];
-  folds:
+  folds?:
     | {
         expanded: ReadonlySet<string> | undefined;
         toggleBranch: (key: string) => void;
@@ -1005,11 +1036,14 @@ type MovesProps = {
   currentPlace: string;
   comments: CommentEditor;
   onGoTo: (place: number[]) => void;
-  onMenu: (
-    move: NotationMove,
-    point: MenuPoint,
-    button: HTMLButtonElement,
-  ) => void;
+  /** Without a menu only the start of each variation is a tab stop. The host steps through a line. */
+  onMenu?:
+    | ((
+        move: NotationMove,
+        point: MenuPoint,
+        button: HTMLButtonElement,
+      ) => void)
+    | undefined;
 };
 
 function Moves({
@@ -1033,6 +1067,7 @@ function Moves({
     const branches = expanded ? move.variations : selected;
     const moveBefore = moves[index - 1];
     const editingHere = editing === key;
+    const startsVariation = move.inVariation && index === 0;
     const numbered =
       move.side === "white" ||
       moveBefore === undefined ||
@@ -1058,16 +1093,20 @@ function Moves({
             className={moveText}
             data-editing={editingHere || undefined}
             aria-current={key === currentPlace ? "true" : undefined}
+            tabIndex={onMenu || startsVariation ? undefined : -1}
             onClick={() => onGoTo(move.place)}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              onMenu(
-                move,
-                { x: event.clientX, y: event.clientY },
-                event.currentTarget,
-              );
-            }}
+            onContextMenu={
+              onMenu &&
+              ((event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onMenu(
+                  move,
+                  { x: event.clientX, y: event.clientY },
+                  event.currentTarget,
+                );
+              })
+            }
           >
             {`${move.text}${signs}`}
           </button>

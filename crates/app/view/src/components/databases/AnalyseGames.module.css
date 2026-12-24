@@ -1,6 +1,10 @@
-/* Two names, two losses and the new move need more room than a question. */
+/* The results need more room than a question. */
 .roomy {
   width: min(4 / 3 * var(--dialog-width), 90vw);
+}
+
+.roomy:has(progress, table) {
+  width: min(5 / 3 * var(--dialog-width), 90vw);
 }
 
 .choices {
@@ -22,8 +26,13 @@
   font-weight: var(--heading-weight);
 }
 
-.choices label:has([type="radio"]) {
+.choices label:has([type="radio"]),
+.choices .part {
   margin-inline-start: var(--list-gap-above);
+}
+
+.choices .part {
+  font-weight: inherit;
 }
 
 .choices p {
@@ -100,6 +109,11 @@
   width: var(--list-result-width);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.resultList .mistakes {
+  width: 108px;
+  font-variant-numeric: tabular-nums;
 }
 
 .resultList .opening {

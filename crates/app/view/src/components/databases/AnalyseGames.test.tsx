@@ -17,8 +17,7 @@ const running: GameAnalysis = {
       number: 4,
       white: "Ada",
       black: "Ben",
-      white_loss: 18,
-      black_loss: null,
+      evaluated: { white_loss: 18, black_loss: null, mistakes: null },
       opening: null,
     },
   ],
@@ -59,6 +58,34 @@ test("the end says what became of the games", () => {
   );
 });
 
+test("mistakes are counted beside the loss of each side", () => {
+  const analysis: GameAnalysis = {
+    ...running,
+    finished: [
+      {
+        number: 4,
+        white: "Ada",
+        black: "Ben",
+        evaluated: {
+          white_loss: 18,
+          black_loss: 47,
+          mistakes: {
+            white: { blunders: 0, mistakes: 0, dubious: 0 },
+            black: { blunders: 1, mistakes: 0, dubious: 3 },
+          },
+        },
+        opening: null,
+      },
+    ],
+  };
+  expect(text(analysis)).toContain(
+    "|White|Loss|Mistakes|Black|Loss|Mistakes|Ada|18|none|Ben|47|1\u00a0??, 3\u00a0?!|",
+  );
+  expect(
+    renderToStaticMarkup(<AnalysisReport analysis={analysis} />),
+  ).toContain('title="Blunders: 1, Dubious moves: 3"');
+});
+
 test("a comparison without an engine shows the new moves and no losses", () => {
   const openings: Opening[] = [
     { type: "New", notation: "9... b5", evidence: "New. One earlier game." },
@@ -73,8 +100,7 @@ test("a comparison without an engine shows the new moves and no losses", () => {
       number: index + 1,
       white: "Ada",
       black: "Ben",
-      white_loss: null,
-      black_loss: null,
+      evaluated: null,
       opening,
     })),
     end: { type: "Saved", failure: null },

@@ -25,11 +25,12 @@ while read -r command; do
   case "$command" in
     uci) echo uciok ;;
     isready) echo readyok ;;
-    'position startpos moves e2e4 e7e5') score=125 ;;
+    'position startpos moves e2e4') score=0; line='c7c5 g1f3' ;;
+    'position startpos moves e2e4 e7e5') score=125; line='g1f3' ;;
     'position startpos moves d2d4') score=0
       while [ "$(cat "$0.gate")" = shut ]; do sleep 0.02; done ;;
-    position*) score=0 ;;
-    go*) echo "info depth 5 score cp $score pv e2e4"; echo 'bestmove e2e4' ;;
+    position*) score=0; line=e2e4 ;;
+    go*) echo "info depth 5 score cp $score pv $line"; echo 'bestmove e2e4' ;;
     quit) exit ;;
   esac
 done
@@ -141,13 +142,15 @@ describe("the analysis of selected games", () => {
         await expect(dialog().$('p[role="status"]')).toHaveText(
           "Game 2 of 3 · less than a minute left",
         );
-        await expect(report().$$("tbody td")).toBeElementsArrayOfSize(5);
+        await expect(report().$$("tbody td")).toBeElementsArrayOfSize(7);
         const cells = report().$$("tbody td");
         expect(await cells.map((cell) => cell.getText())).toEqual([
           "Ada",
           "0",
+          "none",
           "Ben",
           "125",
+          "1\u00a0?",
           "no earlier game",
         ]);
         await screenshot("running");
@@ -172,6 +175,12 @@ describe("the analysis of selected games", () => {
         const notation = tile("Notation", app);
         await notation.$("button*=e5").click();
         await expect(notation.$("strong=+1.25")).toBeDisplayed();
+        await expect(notation.$("button*=e5")).toHaveText(
+          expect.stringContaining("?"),
+        );
+        await notation.$("button*=c5").click();
+        await expect(notation.$("strong=+0.00")).toBeDisplayed();
+        await screenshot("better-line");
 
         await documentTab(app, analysed).click();
         await nativeClick(app, app.$(table).$("aria/Preview game 2"), "double");
