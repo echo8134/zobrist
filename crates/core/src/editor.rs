@@ -670,6 +670,22 @@ impl GameEditor {
         Ok(())
     }
 
+    /// Makes several changes one undo step. The first refusal leaves the game unchanged.
+    pub fn in_one_step<E>(
+        &mut self,
+        changes: impl FnOnce(&mut Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut inner = Self {
+            current: self.current.clone(),
+            previous: Vec::new(),
+            undone: Vec::new(),
+            edit_revision: 0,
+        };
+        changes(&mut inner)?;
+        self.replace_state(inner.current);
+        Ok(())
+    }
+
     /// Records the evaluation after each move of the main line, in order, in one undo step.
     /// A move without a new evaluation keeps what it has.
     pub fn record_evaluations(&mut self, evaluations: &[Option<Evaluation>]) {

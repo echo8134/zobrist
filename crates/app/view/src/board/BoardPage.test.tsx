@@ -80,6 +80,7 @@ function render(current = tab, layer: Tiles["layer"] = () => null) {
         layer,
         comparing: false,
         restore: undefined,
+        showEvaluation: undefined,
         analysis: { targets: [], add: undefined },
         databases: {
           comparisonTarget: undefined,

@@ -107,6 +107,8 @@ export type Tiles = {
   comparing: boolean;
   restore: (() => void) | undefined;
   databases: DatabaseControls;
+  /** Shows the tile that analyses the game, unless the page has no room for it. */
+  showEvaluation: (() => void) | undefined;
   analysis: {
     targets: { tile: object; reveal: () => void; close: () => void }[];
     add: ((manual: boolean) => void) | undefined;
