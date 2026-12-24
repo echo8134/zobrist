@@ -409,6 +409,82 @@ describe("games in a collection", () => {
     });
   });
 
+  it("chooses columns in a menu at the cursor that stays open and inside the window", async () => {
+    await onSharedCollection(async (app) => {
+      const menu = () => app.$('[role="menu"][aria-label="Game columns"]');
+      const item = (name: string) =>
+        menu().$(`[role="menuitemcheckbox"][aria-label="${name}"]`);
+      const expectHeadings = (expected: string[]) =>
+        app.waitUntil(async () =>
+          isDeepStrictEqual(
+            await app.execute<string[], [string]>(
+              `return Array.from(document.querySelectorAll(arguments[0]), cell => cell.textContent)`,
+              `${table} thead th`,
+            ),
+            expected,
+          ),
+        );
+      const corners = async () => {
+        const measured = await app.execute(
+          `const { left, top, right, bottom } = document.querySelector(arguments[0]).getBoundingClientRect();
+           return [window.lastRightClick.clientX, window.lastRightClick.clientY, left, top, innerWidth - right, innerHeight - bottom].map(Math.round).join(" ");`,
+          '[role="menu"][aria-label="Game columns"]',
+        );
+        return String(measured).split(" ").map(Number);
+      };
+      const rightClick = async (heading: string) => {
+        await app.execute(
+          `window.addEventListener("contextmenu", event => { window.lastRightClick = event; }, { capture: true, once: true });`,
+        );
+        await nativeClick(app, app.$(table).$(`aria/${heading}`), "right");
+        await expect(menu()).toBeDisplayed();
+      };
+
+      await rightClick("White");
+      const [x, y, left, top] = await corners();
+      expect([left, top]).toEqual([x, y]);
+      expect(
+        await menu()
+          .$$("button")
+          .map((entry) => entry.getAttribute("aria-label")),
+      ).toEqual([
+        "#",
+        "White",
+        "Black",
+        "Result",
+        "Date",
+        "Event",
+        "ECO",
+        "White Elo",
+        "Black Elo",
+      ]);
+      await expect(item("#")).toBeDisabled();
+      await nativeClick(app, item("White"));
+      await expect(item("White")).toHaveAttribute("aria-checked", "false");
+      await nativeClick(app, item("ECO"));
+      await expect(item("ECO")).toHaveAttribute("aria-checked", "true");
+      await expectHeadings(["#▴", "Black", "Result", "Date", "Event", "ECO"]);
+      await app.keys("Escape");
+      await expect(menu()).not.toExist();
+      await expect(app.$("aria/Choose game columns")).toBeFocused();
+
+      await app.setWindowSize(1280, 400);
+      await rightClick("Date");
+      const [, cursor = 0, ...edges] = await corners();
+      expect(Math.min(...edges)).toBeGreaterThanOrEqual(0);
+      expect(edges[1]).toBeLessThan(cursor);
+      await app.keys("Escape");
+      await app.setWindowSize(1280, 720);
+
+      await nativeClick(app, app.$("aria/Choose game columns"));
+      await nativeClick(app, item("White"));
+      await nativeClick(app, item("ECO"));
+      await expectHeadings(["#▴", "White", "Black", "Result", "Date", "Event"]);
+      await nativeClick(app, app.$(table).$("aria/Preview game 2"));
+      await expect(menu()).not.toExist();
+    });
+  });
+
   it("copies, exports and trains with only the selected games in the order of the list", async () => {
     const second = `[Event "Harbor Open"]
 [Date "2025.03.02"]
