@@ -245,6 +245,8 @@ pub enum GameFileRefusal {
     FileChanged,
     /// Another change holds the history lock beyond the wait allowed for a save.
     ChangeInProgress,
+    /// The reader kept only a part of the game, and a save would delete the rest from the file.
+    PartlyRead,
     /// The game in the file cannot be replaced.
     CannotReplace,
     /// The file cannot be written.
@@ -273,10 +275,16 @@ impl Refused {
 
     fn writing(error: &io::Error, replacing: Option<&Path>) -> Self {
         if let Some(conflict) = PgnWriteConflict::from_io_error(error) {
-            return Self::without_text(match conflict {
-                PgnWriteConflict::GameChanged => GameFileRefusal::FileChanged,
-                PgnWriteConflict::HistoryLocked => GameFileRefusal::ChangeInProgress,
-            });
+            return match conflict {
+                PgnWriteConflict::GameChanged => Self::without_text(GameFileRefusal::FileChanged),
+                PgnWriteConflict::HistoryLocked => {
+                    Self::without_text(GameFileRefusal::ChangeInProgress)
+                }
+                PgnWriteConflict::PartlyRead(unread) => Self {
+                    reason: GameFileRefusal::PartlyRead,
+                    system: Some(unread),
+                },
+            };
         }
         let mut reason = GameFileRefusal::CannotWrite;
         if let Some(path) = replacing {

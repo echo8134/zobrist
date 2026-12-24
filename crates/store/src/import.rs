@@ -249,6 +249,7 @@ pub fn import_pgn_export_for_task<T>(
                     game,
                     problem: None,
                     range: Some(_),
+                    ..
                 } if !game.tags().is_empty()
                     && matches!(
                         game.tag("Variant"),
