@@ -15,7 +15,7 @@ An online tailnet peer says nothing about spare capacity.
 
 Size the guest from a representative synthetic import. Measure startup,
 first and repeated position searches, concurrent reads, peak memory and disk
-latency. The first search builds in-memory indexes. Allow space for both old
+latency. Without a position index the first search builds one in memory. Allow space for both old
 and new collections during replacement, history growth (one full game per
 version), a restore and filesystem headroom. Verify that the host still has spare
 CPU and RAM at peak. Defer allocation if any of these measurements are missing.
@@ -136,6 +136,12 @@ Keep codes separately in protected storage. Never put them in command arguments
 or request logs. Never reuse an account ID or rename the configuration. Replace a
 reference only while stopped and assign a fresh collection ID if numbering changes.
 The service opens one snapshot per collection at startup.
+
+Write a position index beside each large reference with
+`zobrist database index FILE.zobrist`, and again after you replace it. A search
+then takes a few short reads instead of a pass over every game. The server uses
+`FILE.zobrist.positions` from its next start. It searches without an index that is
+damaged or belongs to other games, and says so on standard error.
 
 On an isolated guest with the paths prepared, verify the example before using it.
 The unit limits persistent writes to history, unsets both Sentry variables and

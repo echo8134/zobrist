@@ -74,20 +74,42 @@ impl Encoder {
         if annotated {
             annotations.write_all(&[END_GAME])?;
         }
-        let result = match game.result() {
-            Outcome::Unknown => 0,
-            Outcome::Known(KnownOutcome::Decisive {
-                winner: Color::White,
-            }) => 1,
-            Outcome::Known(KnownOutcome::Decisive {
-                winner: Color::Black,
-            }) => 2,
-            Outcome::Known(KnownOutcome::Draw) => 3,
-        };
         games.write_all(&first.to_le_bytes())?;
         games.write_all(&(self.move_index - first).to_le_bytes())?;
-        games.write_all(&[result, u8::from(has_start) | (u8::from(annotated) << 1)])
+        games.write_all(&[
+            result_code(game.result()),
+            u8::from(has_start) | (u8::from(annotated) << 1),
+        ])
     }
+}
+
+pub(super) fn result_code(result: Outcome) -> u8 {
+    match result {
+        Outcome::Unknown => 0,
+        Outcome::Known(KnownOutcome::Decisive {
+            winner: Color::White,
+        }) => 1,
+        Outcome::Known(KnownOutcome::Decisive {
+            winner: Color::Black,
+        }) => 2,
+        Outcome::Known(KnownOutcome::Draw) => 3,
+    }
+}
+
+pub(super) fn result_from_code(code: u8) -> io::Result<Outcome> {
+    Ok(match code {
+        0 => Outcome::Unknown,
+        1 => KnownOutcome::Decisive {
+            winner: Color::White,
+        }
+        .into(),
+        2 => KnownOutcome::Decisive {
+            winner: Color::Black,
+        }
+        .into(),
+        3 => KnownOutcome::Draw.into(),
+        _ => return Err(damaged()),
+    })
 }
 
 fn intern(
@@ -208,10 +230,10 @@ impl Dictionary {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Location {
-    move_index: u64,
-    starts: u64,
-    tags: u64,
-    annotations: u64,
+    pub move_index: u64,
+    pub starts: u64,
+    pub tags: u64,
+    pub annotations: u64,
 }
 
 type Reader<'file> = BufReader<PartReader<'file>>;
@@ -225,7 +247,6 @@ pub(super) struct Decoder<'file> {
     dictionary: &'file Dictionary,
     pending_tags: Vec<(&'file str, usize)>,
     database: &'file Database,
-    saw_annotations: bool,
     remaining: u64,
     move_index: u64,
 }
@@ -235,6 +256,14 @@ pub(super) struct PositionRecord {
     pub result: Outcome,
     pub tags: Vec<Tag>,
     pub found: Option<Occurrence>,
+}
+
+pub(super) struct IndexedGame {
+    pub row: PgnGameRow,
+    pub result: Outcome,
+    pub moves: u64,
+    /// The length of the set-up position in its part, or zero for the standard opening position.
+    pub start_bytes: u64,
 }
 
 pub(super) struct Occurrence {
@@ -271,7 +300,6 @@ impl<'file> Decoder<'file> {
             dictionary,
             pending_tags: Vec::new(),
             database,
-            saw_annotations: false,
             remaining,
             move_index: location.move_index,
         })
@@ -288,10 +316,6 @@ impl<'file> Decoder<'file> {
             tags: offset(&self.tags),
             annotations: offset(&self.annotations),
         }
-    }
-
-    pub(super) fn saw_annotations(&self) -> bool {
-        self.saw_annotations
     }
 
     pub(super) fn skip_row(&mut self) -> io::Result<()> {
@@ -326,23 +350,10 @@ impl<'file> Decoder<'file> {
         let count = u64::from_le_bytes(read_bytes(&mut self.games)?);
         self.move_index = self.move_index.checked_add(count).ok_or_else(damaged)?;
         let [result, flags] = read_bytes(&mut self.games)?;
-        let result = match result {
-            0 => Outcome::Unknown,
-            1 => KnownOutcome::Decisive {
-                winner: Color::White,
-            }
-            .into(),
-            2 => KnownOutcome::Decisive {
-                winner: Color::Black,
-            }
-            .into(),
-            3 => KnownOutcome::Draw.into(),
-            _ => return Err(damaged()),
-        };
+        let result = result_from_code(result)?;
         if flags > 3 {
             return Err(damaged());
         }
-        self.saw_annotations |= flags & 2 != 0;
         Ok((count, result, flags))
     }
 
@@ -439,19 +450,7 @@ impl<'file> Decoder<'file> {
         if flags & 1 == 0 {
             Ok(Chess::new())
         } else {
-            let mode = match read_bytes(&mut self.starts)? {
-                [0] => CastlingMode::Standard,
-                [1] => CastlingMode::Chess960,
-                _ => return Err(damaged()),
-            };
-            let fen: Fen = read_string(&mut self.starts)?
-                .parse()
-                .map_err(|_| damaged())?;
-            // These two conditions can be present in a Chess that a caller supplies.
-            fen.into_position(mode)
-                .or_else(PositionError::ignore_too_much_material)
-                .or_else(PositionError::ignore_impossible_check)
-                .map_err(|_| damaged())
+            read_start(&mut self.starts)
         }
     }
 
@@ -602,6 +601,46 @@ impl<'file> Decoder<'file> {
         Ok(())
     }
 
+    /// Skips one whole game, so that [`Self::location`] also names the next annotations.
+    pub(super) fn skip_stored_game(&mut self) -> io::Result<()> {
+        let (count, _, flags) = self.header()?;
+        self.start(flags)?;
+        self.skip_tags()?;
+        self.skip_moves(count)?;
+        if flags & 2 != 0 {
+            skip_annotations(&mut self.annotations)?;
+        }
+        self.remaining -= 1;
+        Ok(())
+    }
+
+    /// Validates one main line and visits each position with its ply and the stored next move.
+    pub(super) fn index_game(
+        &mut self,
+        number: u64,
+        mut visit: impl FnMut(&Chess, u64, Option<u16>),
+    ) -> io::Result<IndexedGame> {
+        let (moves, result, flags) = self.header()?;
+        let before = self.location().starts;
+        let mut position = self.start(flags)?;
+        let start_bytes = self.location().starts - before;
+        let row = PgnGameRow::from_tags(number, &self.read_tags()?, result);
+        for ply in 0..moves {
+            let word = u16::from_le_bytes(read_bytes(&mut self.moves)?);
+            let played = legal_move(word, &position)?;
+            visit(&position, ply, Some(word));
+            advance(&mut position, played)?;
+        }
+        visit(&position, moves, None);
+        self.remaining -= 1;
+        Ok(IndexedGame {
+            row,
+            result,
+            moves,
+            start_bytes,
+        })
+    }
+
     pub(super) fn next_game(&mut self) -> io::Result<Option<Game>> {
         if self.remaining == 0 {
             self.check_end()?;
@@ -626,7 +665,7 @@ impl<'file> Decoder<'file> {
         Ok(Some(builder.finish(result)))
     }
 
-    fn check_end(&mut self) -> io::Result<()> {
+    pub(super) fn check_end(&mut self) -> io::Result<()> {
         for part in [
             &mut self.games,
             &mut self.moves,
@@ -640,6 +679,20 @@ impl<'file> Decoder<'file> {
         }
         Ok(())
     }
+}
+
+fn read_start(starts: &mut impl BufRead) -> io::Result<Chess> {
+    let mode = match read_bytes(starts)? {
+        [0] => CastlingMode::Standard,
+        [1] => CastlingMode::Chess960,
+        _ => return Err(damaged()),
+    };
+    let fen: Fen = read_string(starts)?.parse().map_err(|_| damaged())?;
+    // These two conditions can be present in a Chess that a caller supplies.
+    fen.into_position(mode)
+        .or_else(PositionError::ignore_too_much_material)
+        .or_else(PositionError::ignore_impossible_check)
+        .map_err(|_| damaged())
 }
 
 fn read_annotations(
@@ -682,8 +735,67 @@ fn read_annotations(
 
 fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()> {
     builder
-        .play_uci(read_coordinates(input)?)
+        .play_uci(coordinates(u16::from_le_bytes(read_bytes(input)?))?)
         .map_err(|_| damaged())
+}
+
+/// Steps over the instructions of one game. Reading the game checks what they mean.
+fn skip_annotations(annotations: &mut impl BufRead) -> io::Result<()> {
+    loop {
+        let operand = match read_bytes(annotations)? {
+            [END_GAME] => return Ok(()),
+            [MAIN_MOVE | BEGIN_VARIATION | END_VARIATION] => 0,
+            [VARIATION_MOVE] => 2,
+            [COMMENT] => u64::from_le_bytes(read_bytes(annotations)?),
+            [SYMBOL] => 1,
+            _ => return Err(damaged()),
+        };
+        if io::copy(&mut annotations.by_ref().take(operand), &mut io::sink())? != operand {
+            return Err(damaged());
+        }
+    }
+}
+
+/// Replays one main line of an indexed collection up to the first occurrence of the target.
+pub(super) fn find_position(
+    database: &Database,
+    location: Location,
+    moves: u64,
+    set_up: bool,
+    target: &Chess,
+) -> io::Result<Option<Occurrence>> {
+    let mut position = if set_up {
+        read_start(&mut database.reader(2, location.starts)?)?
+    } else {
+        Chess::new()
+    };
+    let bytes = moves
+        .checked_mul(2)
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .ok_or_else(damaged)?;
+    let mut line = vec![0; bytes];
+    let first = location.move_index.checked_mul(2).ok_or_else(damaged)?;
+    database.part_reader(1, first)?.read_exact(&mut line)?;
+    let mut line = line.as_slice();
+    let required = crate::positions::home_pawns(target);
+    for ply in 0.. {
+        let found = position == *target;
+        if line.is_empty() {
+            return Ok(found.then_some(Occurrence { ply, next: None }));
+        }
+        if required & !crate::positions::home_pawns(&position) != 0 {
+            break;
+        }
+        let legal = read_main_move(&mut line, &position)?;
+        if found {
+            return Ok(Some(Occurrence {
+                ply,
+                next: Some(legal.map_or(Move::Null, Move::Legal)),
+            }));
+        }
+        advance(&mut position, legal)?;
+    }
+    Ok(None)
 }
 
 // Standard starts need only a fixed-size game header and the compact move stream.
@@ -757,7 +869,12 @@ pub(super) fn sample_opening(
 }
 
 fn read_main_move(input: &mut impl Read, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
-    let coordinates = read_coordinates(input)?;
+    legal_move(u16::from_le_bytes(read_bytes(input)?), position)
+}
+
+/// The stored move in this position, or none for a null move.
+pub(super) fn legal_move(word: u16, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
+    let coordinates = coordinates(word)?;
     if coordinates == UciMove::Null {
         Ok(None)
     } else {
@@ -776,8 +893,7 @@ fn advance(position: &mut Chess, played: Option<shakmaty::Move>) -> io::Result<(
     Ok(())
 }
 
-fn read_coordinates(input: &mut impl Read) -> io::Result<UciMove> {
-    let word = u16::from_le_bytes(read_bytes(input)?);
+fn coordinates(word: u16) -> io::Result<UciMove> {
     Ok(if word == u16::MAX {
         UciMove::Null
     } else {
@@ -827,7 +943,7 @@ fn read_string(input: &mut impl BufRead) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| damaged())
 }
 
-fn damaged() -> io::Error {
+pub(super) fn damaged() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "damaged game data")
 }
 

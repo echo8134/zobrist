@@ -1,6 +1,7 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
+use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::RangeInclusive;
 use std::str::FromStr;
@@ -9,7 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use shakmaty::{Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, san::SanPlus};
 use zobrist_core::game::{Game, Move};
 
-use crate::codec::{Decoder, Location, PositionRecord};
+use crate::codec::{self, Decoder, Location, PositionRecord};
+use crate::index_file::{self, Card, Games, IndexFile, List};
 use crate::{Database, OpenError, POSITION_STRIDE, PgnGameRow};
 
 const PAGE_SIZE: usize = 100;
@@ -152,7 +154,7 @@ pub struct ComparisonGame {
 }
 
 /// All continuations and a filtered page of games from several collections.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PositionComparison {
     /// Continuations ordered by combined frequency, then notation.
     pub moves: Vec<ComparisonMove>,
@@ -400,24 +402,27 @@ impl Database {
         years: impl Fn(usize) -> Option<&'a RangeInclusive<u16>>,
     ) -> Result<PositionComparison, OpenError> {
         if source.is_some_and(|index| index >= sources.len()) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Unknown collection",
-            )
-            .into());
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Unknown collection").into());
         }
         let years: Vec<_> = (0..sources.len()).map(years).collect();
         let offset = (page.get() - 1).saturating_mul(PAGE_SIZE);
+        let (first, found) =
+            Self::compare_indexed(sources, target, san, offset, &years).unwrap_or_default();
         if let ([database], [None]) = (sources, years.as_slice())
+            && first == 0
             && source.is_none()
             && san.is_none()
             && let Some(summary) = database.openings()?.and_then(|book| book.get(target))
         {
             return database.opening_page(summary, target, offset);
         }
-        let mut moves = HashMap::new();
-        let mut rows: Vec<ComparisonGame> = Vec::new();
-        let mut total = 0;
+        let PositionComparison {
+            moves,
+            mut rows,
+            mut total,
+        } = found;
+        let mut moves: HashMap<_, _> = moves.into_iter().map(|row| (row.played, row)).collect();
+        let known = total;
         let keys = [RandomState::new(), RandomState::new()];
         let mut seen = HashMap::new();
         let mut on_page: HashMap<_, usize> = HashMap::new();
@@ -428,10 +433,12 @@ impl Database {
             let remember = source.map_or(index + 1 < sources.len(), |_| include);
             // Copies need identification tags even off the page. A single unfiltered
             // source only needs to materialize the tags it is about to display.
-            let tag_rows = (sources.len() == 1 && san.is_none())
-                .then(|| offset..offset.saturating_add(PAGE_SIZE));
+            let tag_rows = (sources.len() == 1 && san.is_none()).then(|| {
+                offset.saturating_sub(known)..offset.saturating_add(PAGE_SIZE).saturating_sub(known)
+            });
             sources[index].visit_positions(
                 target,
+                first,
                 tag_rows.as_ref(),
                 years[index],
                 |number, record, found, line| {
@@ -495,6 +502,153 @@ impl Database {
         let mut moves: Vec<_> = moves.into_values().collect();
         moves.sort_unstable_by(|a, b| a.order().cmp(&b.order()));
         Ok(PositionComparison { moves, rows, total })
+    }
+
+    /// The answer for the first games of a collection and their number, if it is the only source
+    /// and has an index without damage.
+    fn compare_indexed(
+        sources: &[Self],
+        target: &Chess,
+        san: Option<&str>,
+        offset: usize,
+        years: &[Option<&RangeInclusive<u16>>],
+    ) -> Option<(u64, PositionComparison)> {
+        let ([database], [years]) = (sources, years) else {
+            return None;
+        };
+        let index = database.index.as_ref()?;
+        let found = match index.find(target).ok()? {
+            Games::Common(list) => {
+                database.compare_listed(index, &list, target, san, offset, *years)
+            }
+            Games::Candidates(games) => {
+                database.compare_candidates(index, &games, target, san, offset, *years)
+            }
+        };
+        Some((index.games, found.ok()?))
+    }
+
+    /// Replays the few games that the index names for a position.
+    fn compare_candidates(
+        &self,
+        index: &IndexFile,
+        games: &[u64],
+        target: &Chess,
+        san: Option<&str>,
+        offset: usize,
+        years: Option<&RangeInclusive<u16>>,
+    ) -> io::Result<PositionComparison> {
+        let cards = index.cards(games)?;
+        let found = index_file::read_together(&cards, |card| self.replay_card(card, target))?;
+        let mut moves = HashMap::new();
+        let mut rows = Vec::new();
+        let mut total = 0;
+        for (card, found) in cards.into_iter().zip(found) {
+            let Some(found) = found else {
+                continue;
+            };
+            if years.is_some_and(|years| {
+                pgn_year(&card.row.date).is_none_or(|year| !years.contains(&year))
+            }) {
+                continue;
+            }
+            let next = found
+                .next
+                .map(|played| count_move(&mut moves, played, target, 0, 1, card.result));
+            if san.is_some() && san != next {
+                continue;
+            }
+            if total >= offset && rows.len() < PAGE_SIZE {
+                rows.push(ComparisonGame {
+                    origins: vec![(0, card.row.number)],
+                    row: card.row,
+                    ply: found.ply,
+                    san: next.map(str::to_owned),
+                });
+            }
+            total += 1;
+        }
+        Ok(PositionComparison {
+            moves: moves.into_values().collect(),
+            rows,
+            total,
+        })
+    }
+
+    /// Reads the counts of a common position and one page of its games.
+    fn compare_listed(
+        &self,
+        index: &IndexFile,
+        list: &List,
+        target: &Chess,
+        san: Option<&str>,
+        offset: usize,
+        years: Option<&RangeInclusive<u16>>,
+    ) -> io::Result<PositionComparison> {
+        let mut moves = Vec::with_capacity(list.moves.len());
+        for code in &list.moves {
+            moves.push(match code {
+                Some(code) => {
+                    let played = codec::legal_move(*code, target)?.map_or(Move::Null, Move::Legal);
+                    Some((played, notation(played, target)))
+                }
+                None => None,
+            });
+        }
+        let name = |next: usize| moves[next].as_ref().map(|(_, san)| san.as_str());
+        let selected: Option<Vec<_>> = san.map(|san| {
+            (0..moves.len())
+                .map(|next| name(next) == Some(san))
+                .collect()
+        });
+        let selected = selected.as_deref();
+        let runs = index.runs(list, years)?;
+        let total = runs.iter().map(|run| run.matching(selected)).sum();
+        let wanted = offset..offset.saturating_add(PAGE_SIZE);
+        let page = index.page(list, &runs, selected, years, wanted)?;
+        let numbers: Vec<_> = page.iter().map(|game| game.number).collect();
+        let mut rows = Vec::with_capacity(page.len());
+        for (card, game) in index.cards(&numbers)?.into_iter().zip(page) {
+            let ply = match game.ply {
+                Some(ply) => ply,
+                None => {
+                    self.replay_card(&card, target)?
+                        .ok_or_else(codec::damaged)?
+                        .ply
+                }
+            };
+            rows.push(ComparisonGame {
+                origins: vec![(0, card.row.number)],
+                row: card.row,
+                ply,
+                san: name(game.next).map(str::to_owned),
+            });
+        }
+        let moves = moves
+            .into_iter()
+            .enumerate()
+            .filter_map(|(next, played)| {
+                let (played, san) = played?;
+                let count = |kind: usize| runs.iter().map(|run| run.counts[next][kind]).sum();
+                let [games, white_wins, black_wins, draws] = std::array::from_fn(count);
+                (games > 0).then(|| ComparisonMove {
+                    played,
+                    cells: vec![Some(DatabaseMove {
+                        san: san.clone(),
+                        games,
+                        white_wins,
+                        draws,
+                        black_wins,
+                    })],
+                    san,
+                })
+            })
+            .collect();
+        Ok(PositionComparison { moves, rows, total })
+    }
+
+    fn replay_card(&self, card: &Card, target: &Chess) -> io::Result<Option<codec::Occurrence>> {
+        codec::find_position(self, card.location, card.moves, card.set_up, target)
     }
 
     /// Searches headers across the collection. Pages contain up to 100 matches and count from 1.
@@ -622,12 +776,11 @@ impl Database {
     /// The first lookup verifies preceding games. Later lookups reuse their checkpoints.
     pub fn game(&mut self, number: NonZeroU64) -> Result<Option<Game>, OpenError> {
         let target = (number.get() - 1).min(self.game_count());
-        let main_lines = self.indexes.main_lines.get();
-        if main_lines.is_some_and(|lines| !lines.saw_annotations) && self.game_count() != 0 {
-            let start = target.min(self.game_count() - 1) / POSITION_STRIDE * POSITION_STRIDE;
-            let mut decoder = self.decoder_at(start)?;
+        if target < self.game_count()
+            && let Some((start, mut decoder)) = self.decoder_before(target)?
+        {
             for _ in start..target {
-                decoder.skip_game(true)?;
+                decoder.skip_stored_game()?;
             }
             return Ok(decoder.next_game()?);
         }
@@ -646,7 +799,7 @@ impl Database {
             .map_or(Location::default(), |previous| checkpoints[previous]);
         let mut decoder = Decoder::new(self, start, location)?;
         for index in start..target {
-            decoder.skip_game(main_lines.is_some() || index < verified)?;
+            decoder.skip_game(index < verified)?;
             if (index + 1).is_multiple_of(GAME_STRIDE) && index >= verified {
                 checkpoints.push(decoder.location());
             }
@@ -666,14 +819,18 @@ fn count_move<'a>(
 ) -> &'a str {
     let row = moves.entry(played).or_insert_with(|| ComparisonMove {
         played,
-        san: match played {
-            Move::Legal(legal) => SanPlus::from_move(target.clone(), legal).to_string(),
-            Move::Null => "--".to_owned(),
-        },
+        san: notation(played, target),
         cells: vec![None; sources],
     });
     row.count(index, result);
     row.san.as_str()
+}
+
+fn notation(played: Move, target: &Chess) -> String {
+    match played {
+        Move::Legal(legal) => SanPlus::from_move(target.clone(), legal).to_string(),
+        Move::Null => "--".to_owned(),
+    }
 }
 
 /// Complete counts for positions that a sample of the games suggests are common.
@@ -821,8 +978,7 @@ impl Database {
                 .ok_or(OpenError::Damaged)?;
             let mut marks = summary.checkpoints[nearest..].iter().peekable();
             let (mut rank, start) = summary.checkpoints[nearest];
-            let mut next = start - start % POSITION_STRIDE;
-            let mut decoder = self.decoder_at(next)?;
+            let (mut next, mut decoder) = self.decoder_before(start)?.ok_or(OpenError::Damaged)?;
             let mut number = start;
 
             while number < self.game_count() {
@@ -830,8 +986,7 @@ impl Database {
                     number = *marked;
                 }
                 if number - next >= POSITION_STRIDE {
-                    next = number - number % POSITION_STRIDE;
-                    decoder = self.decoder_at(next)?;
+                    (next, decoder) = self.decoder_before(number)?.ok_or(OpenError::Damaged)?;
                 }
                 for _ in next..number {
                     decoder.skip_position()?;
