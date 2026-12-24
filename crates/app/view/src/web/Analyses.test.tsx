@@ -588,6 +588,34 @@ test("one click on Cloud searches the position in Zobrist Complete and the next 
   expect(searching()).toBeUndefined();
 });
 
+test("on a phone Engine and Cloud bring the panel they open into view, and closing one scrolls nothing", async () => {
+  openWindow(390);
+  const seen: string[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+  Object.assign(document, {
+    querySelector: (selector: string) => ({
+      scrollIntoView: () => seen.push(selector),
+    }),
+  });
+  await settle();
+  await press("Engine");
+  expect(seen).toEqual(['[aria-label="Engine analysis"]']);
+  await press("Engine");
+  expect(seen).toHaveLength(1);
+  await clickCloud();
+  expect(seen).toEqual(['[aria-label="Engine analysis"]', ".cloudPane"]);
+  await clickCloud();
+  expect(seen).toHaveLength(2);
+});
+
+test("in a wide window Engine opens its panel without scrolling", async () => {
+  const frame = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", frame);
+  await settle();
+  await press("Engine");
+  expect(frame).not.toHaveBeenCalled();
+});
+
 test("the arrow lists the grants in server order, sends nothing, and a pick searches and is remembered", async () => {
   await settle();
   const listed = () =>
