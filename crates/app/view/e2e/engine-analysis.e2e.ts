@@ -241,10 +241,14 @@ describe("the default engine on the board", () => {
   it("shows the opponent's threat with X until the position changes", async () => {
     const work = mkdtempSync(join(tmpdir(), "zobrist-engine-threat-"));
     const program = join(work, "five-lines");
+    const other = join(work, "two-lines");
     try {
-      copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
-      chmodSync(program, 0o700);
+      for (const engine of [program, other]) {
+        copyFileSync(new URL("./analysis-engine.sh", import.meta.url), engine);
+        chmodSync(engine, 0o700);
+      }
       await openEngines(work, async (session) => {
+        await pick("Engine", other, session);
         await pick("Engine", program, session);
         await expect(
           session.$("main:not([hidden]) li").$("span=Default"),
@@ -273,6 +277,22 @@ describe("the default engine on the board", () => {
         await play(session, "e7", "e5", "e5");
         await expect(line).toHaveText("2. Nf3 Nc6");
         await expect(mark()).not.toExist();
+        await session
+          .$('main:not([hidden]) [aria-label="Engine options"]')
+          .click();
+        await session
+          .$('[role="menu"][aria-label="Engine options"]')
+          .$("aria/five-lines")
+          .click();
+        const lines = () =>
+          session.$$('section[aria-label="Engine analysis"] ol');
+        const marks = () =>
+          session.$$('section[aria-label="Engine analysis"] mark');
+        await expect(lines()).toBeElementsArrayOfSize(2);
+        await session.keys("x");
+        await expect(marks()).toBeElementsArrayOfSize(2);
+        await session.keys("x");
+        await expect(marks()).toBeElementsArrayOfSize(0);
       });
     } finally {
       removeFolder(work);

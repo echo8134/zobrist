@@ -383,9 +383,9 @@ export function EngineAnalysis({
       const { key, target, ctrlKey, altKey, metaKey, repeat } = event;
       if (key.toLowerCase() !== "x" || ctrlKey || altKey || metaKey || repeat)
         return;
-      // The button that started the engine keeps the focus, so X counts there too.
+      // The button that started the engine keeps the focus, so X counts there too. A press that
+      // another engine tile has already handled counts here as well.
       if (
-        event.defaultPrevented ||
         event.isComposing ||
         (target instanceof HTMLElement &&
           (target.isContentEditable ||

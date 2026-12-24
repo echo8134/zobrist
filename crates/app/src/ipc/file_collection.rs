@@ -31,6 +31,10 @@ pub enum CollectionRequest {
         /// What the player chose in Settings.
         action: TablebaseFilesAction,
     },
+    /// Stop the tablebase download and delete what it fetched.
+    CancelTablebaseDownload,
+    /// Check the tablebase download without reading the folder.
+    PollTablebaseDownload,
     /// Choose a local engine program.
     PickEnginePath,
     /// Ask the two official projects about stable releases.
@@ -339,7 +343,9 @@ impl CollectionRequest {
         let games = || window.state::<super::SharedGames>();
         match self {
             Self::LocalLibrary { action } => action.answer(window, &data_directory()?),
-            Self::TablebaseFiles { action } => action.answer(window, &data_directory()?),
+            Self::TablebaseFiles { action } => action.answer(window, &data_directory()?, write),
+            Self::CancelTablebaseDownload => Ok(games().cancel_tablebase_download()),
+            Self::PollTablebaseDownload => Ok(games().poll_tablebase_download()),
             Self::PickEnginePath => Ok(Response::PickEnginePath {
                 path: picker_path(file_dialog().blocking_pick_file())?,
             }),
@@ -348,9 +354,7 @@ impl CollectionRequest {
             Self::CancelEngineDownload => Ok(Response::CancelEngineDownload {
                 abandoned: games().cancel_engine_download(),
             }),
-            Self::PollEngineDownload => Ok(Response::PollEngineDownload {
-                received: super::engine_catalog::received(),
-            }),
+            Self::PollEngineDownload => Ok(super::engine_catalog::poll_download()),
             Self::PickPgnPath { choice, folder } => Ok(Response::PickPgnPath {
                 path: choice.pick(window, folder)?,
             }),

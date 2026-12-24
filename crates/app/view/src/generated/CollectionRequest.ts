@@ -16,7 +16,7 @@ action: LibraryAction, } | { "type": "TablebaseFiles",
 /**
  * What the player chose in Settings.
  */
-action: TablebaseFilesAction, } | { "type": "PickEnginePath" } | { "type": "CheckEngineUpdates" } | { "type": "CancelEngineDownload" } | { "type": "PollEngineDownload" } | { "type": "EngineInventory", 
+action: TablebaseFilesAction, } | { "type": "CancelTablebaseDownload" } | { "type": "PollTablebaseDownload" } | { "type": "PickEnginePath" } | { "type": "CheckEngineUpdates" } | { "type": "CancelEngineDownload" } | { "type": "PollEngineDownload" } | { "type": "EngineInventory", 
 /**
  * The requested inventory operation.
  */
