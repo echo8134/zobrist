@@ -162,13 +162,21 @@ const second = await until("a greater depth", async () => {
 console.log(`Stockfish 19 went from depth ${first} to depth ${second}.`);
 photograph("2-engine");
 
+// There is room for one Stockfish, so its settings must not need a second one.
+await page.press("Settings for Stockfish 19");
+await until("the settings while the engine runs", async () =>
+  /Threads/.test(await page.text("dialog[open]")),
+);
+photograph("3-settings");
+await page.press("Close settings");
+
 await page.play("e7", "e5");
 await until("a line for White after 1...e5", async () =>
   /^2\. /m.test(
     (await page.text(`${engine} ol`)).replace(/^[+\-#\d.]+\s+(?=\d+\.)/gm, ""),
   ),
 );
-photograph("3-after-e5");
+photograph("4-after-e5");
 await page.press("Stop engine");
 await until(
   "the button that starts the engine",
@@ -185,6 +193,6 @@ await until("the game after a restart", async () =>
   (await page.text(notation)).includes("e5"),
 );
 assert.equal(await page.count('[role="alert"]'), 0);
-photograph("4-restarted");
+photograph("5-restarted");
 page.close();
 console.log("The game was there after a restart.");

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -373,10 +373,18 @@ pub fn test_engine(path: &Path) -> io::Result<Identity> {
     handshake(path, |_| {}).map(|(_, identity)| identity)
 }
 
+/// The controls of the one engine of a phone. It has no room for a second start, so they are read
+/// from the first one. A computer never fills this.
+static BUILT_IN_OPTIONS: OnceLock<Vec<EngineOption>> = OnceLock::new();
+
 /// Read a program's advertised controls without setting any options or starting a search.
 pub fn engine_options(path: &Path) -> io::Result<Vec<EngineOption>> {
+    if let Some(options) = BUILT_IN_OPTIONS.get() {
+        return Ok(options.clone());
+    }
     let mut options = Options::default();
     handshake(path, |line| options.observe(line))?;
+    options.keep_built_in();
     Ok(options.into_list())
 }
 
@@ -593,7 +601,7 @@ fn run(
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Options(BTreeMap<String, EngineOption>);
 
 impl Options {
@@ -605,6 +613,12 @@ impl Options {
                     previous.managed = Some("The engine declared this name more than once.".into());
                 })
                 .or_insert(option);
+        }
+    }
+
+    fn keep_built_in(&self) {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            BUILT_IN_OPTIONS.get_or_init(|| self.clone().into_list());
         }
     }
 

@@ -8,6 +8,10 @@ use zobrist_stockfish::Pipes;
 
 pub(super) struct Process;
 
+#[expect(
+    clippy::unused_self,
+    reason = "The child process of a computer has the same methods and needs all of this"
+)]
 impl Process {
     /// Starts Stockfish, whatever the path says, because a phone has no other engine.
     pub(super) fn start(_path: &Path) -> io::Result<(Self, PipeReader, PipeWriter)> {

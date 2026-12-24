@@ -12,6 +12,8 @@ project=gen/android
 
 ZOBRIST_STOCKFISH=$(scripts/fetch-stockfish.sh)
 export ZOBRIST_STOCKFISH
+# Tauri names the compiler of the NDK for the C code of the crates, but not this tool.
+export "RANLIB_${target}_linux_android=$(echo "$NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-ranlib)"
 {
   pnpm --dir "$view" run build:phone
   # The license of Stockfish requires that its text goes with the program.
