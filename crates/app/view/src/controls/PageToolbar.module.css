@@ -4,6 +4,7 @@
   z-index: 1;
   background: var(--background-color);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   min-height: var(--page-row-height);
@@ -47,9 +48,15 @@
 .trigger:is([aria-expanded="true"], [aria-pressed="true"]) {
   background: var(--analysis-tint);
 }
+.trigger:disabled {
+  background: transparent;
+  color: var(--dim-icon-button-color);
+  cursor: default;
+}
 .popup [role="menu"] {
   top: calc(100% + 3px);
-  min-width: 164px;
+  min-width: min(164px, 100cqi - 2 * var(--page-row-inset));
+  max-width: calc(100cqi - 2 * var(--page-row-inset));
   padding: 4px;
   box-shadow: 0 6px 16px #0003;
 }
