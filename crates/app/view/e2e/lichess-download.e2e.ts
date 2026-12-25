@@ -55,7 +55,7 @@ async function connectForDownload(app: WebdriverIO.Browser, work: string) {
   await fetch(
     `${address.searchParams.get("redirect_uri")}?code=fixture-code&state=${address.searchParams.get("state")}`,
   );
-  await expect(app.$("main summary")).toHaveText(
+  await expect(app.$('section[aria-labelledby="chess-accounts"]')).toHaveText(
     expect.stringContaining("Connected as RookExample"),
   );
 }
@@ -159,9 +159,9 @@ describe("downloading public games from My games", () => {
             await app.$("nav").$("aria/Files").click();
             await show(app, "User");
             await expect(main(app).$("button=Disconnect")).toBeDisabled();
-            await expect(main(app).$("summary span:last-of-type")).toHaveText(
-              "Connected as RookExample",
-            );
+            await expect(
+              main(app).$("p=Connected as RookExample"),
+            ).toBeDisplayed();
             // The Import button of Files leads back to the running download.
             await showFiles(app);
             await filesToolbar(app).$("button=Import").click();
@@ -174,7 +174,6 @@ describe("downloading public games from My games", () => {
           );
           const completed = bytes();
           await show(app, "User");
-          await main(app).$("summary").click();
           const disconnect = main(app).$("button=Disconnect");
           await expect(disconnect).toBeEnabled();
           await disconnect.click();
