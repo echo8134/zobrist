@@ -2,8 +2,10 @@
 //! lines here and the commands back.
 
 mod games;
+mod puzzles;
 
 pub use games::{BrowserGame, describe_position};
+pub use puzzles::{BrowserPuzzles, BrowserResults, Judged};
 
 use shakmaty::{Chess, Position as _};
 use wasm_bindgen::prelude::wasm_bindgen;

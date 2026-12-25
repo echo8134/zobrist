@@ -5,18 +5,15 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, EnPassantMode, Position as _, Square, fen::Fen};
+use shakmaty::{Chess, Position as _};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
-use zobrist_core::editor::board_target;
 use zobrist_core::game::{Game, Move, Step, move_number};
-use zobrist_core::puzzle::{
-    self, FirstMove, Puzzle, Shown, judged_wrong, line_text, numbered_step,
-};
+use zobrist_core::puzzle::{FirstMove, Puzzle, judged_wrong, line_text, numbered_step};
 use zobrist_store::{NameColumn, NameKind, NameQuery};
 
 use super::{database_error, open_database};
-use crate::ipc::{LegalMove, MoveSquares, Promotion, Response, Side, square};
+use crate::ipc::{ExerciseMove, ExercisePosition, MoveSquares, Response};
 
 /// One answer ends after this many exercises or games, so a large collection answers quickly.
 pub(super) const EXERCISES: usize = 50;
@@ -62,95 +59,6 @@ pub struct Exercise {
     /// The mistake with its number and judgement, like `9... b5?!`.
     mistake: String,
     position: ExercisePosition,
-}
-
-/// What the board shows during an exercise and after it.
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ExercisePosition {
-    fen: String,
-    turn: Side,
-    in_check: bool,
-    legal_moves: Vec<LegalMove>,
-    /// The move that led here, unless the game starts here.
-    last_move: Option<MoveSquares>,
-}
-
-impl ExercisePosition {
-    pub(in crate::ipc) fn new(position: &Chess, last_move: Option<MoveSquares>) -> Self {
-        Self {
-            fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
-            turn: position.turn().into(),
-            in_check: position.is_check(),
-            legal_moves: LegalMove::all(position),
-            last_move,
-        }
-    }
-}
-
-impl From<Shown> for ExercisePosition {
-    fn from(shown: Shown) -> Self {
-        Self {
-            fen: shown.fen,
-            turn: if shown.white_to_move {
-                Side::White
-            } else {
-                Side::Black
-            },
-            in_check: shown.in_check,
-            legal_moves: shown
-                .legal_moves
-                .into_iter()
-                .map(|legal| LegalMove {
-                    squares: MoveSquares {
-                        from: legal.from,
-                        to: legal.to,
-                    },
-                    promotion: legal.promotion,
-                })
-                .collect(),
-            last_move: shown.last_move.map(|[from, to]| MoveSquares { from, to }),
-        }
-    }
-}
-
-/// A move on the board of an exercise.
-#[derive(Clone, Copy, Debug, Deserialize, TS)]
-pub struct ExerciseMove {
-    #[serde(with = "square")]
-    #[ts(as = "String")]
-    from: Square,
-    #[serde(with = "square")]
-    #[ts(as = "String")]
-    to: Square,
-    /// The new piece when a pawn promotes.
-    promotion: Option<Promotion>,
-}
-
-impl ExerciseMove {
-    /// The legal move that the player made on the board.
-    pub(in crate::ipc) fn find(self, position: &Chess) -> Option<shakmaty::Move> {
-        position.legal_moves().into_iter().find(|candidate| {
-            candidate.from() == Some(self.from)
-                && candidate.promotion() == self.promotion.map(Into::into)
-                && board_target(*candidate, position.turn()) == self.to
-        })
-    }
-}
-
-impl From<ExerciseMove> for puzzle::BoardMove {
-    fn from(played: ExerciseMove) -> Self {
-        Self {
-            from: played.from.to_string(),
-            to: played.to.to_string(),
-            promotion: played.promotion.map(|piece| match piece {
-                Promotion::Queen => puzzle::Promotion::Queen,
-                Promotion::Rook => puzzle::Promotion::Rook,
-                Promotion::Bishop => puzzle::Promotion::Bishop,
-                Promotion::Knight => puzzle::Promotion::Knight,
-            }),
-        }
-    }
 }
 
 /// What became of a move in an exercise.

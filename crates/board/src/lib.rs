@@ -8,6 +8,8 @@ mod drawing;
 mod edit;
 mod picture;
 mod position;
+mod puzzle;
+mod training;
 
 pub use drawing::{BoardShapes, ShapeEdit, ShapeEditFields};
 pub use edit::{EditableTag, MoveAction, MoveEdit, Promotion};
@@ -17,3 +19,8 @@ pub use picture::{
     pgn_text,
 };
 pub use position::{PositionDraft, PositionFields, PositionInput, square, start_position};
+pub use puzzle::{
+    ExerciseMove, ExercisePosition, PackagePuzzle, PackageQuestion, PuzzleAnswer, PuzzleDownload,
+    PuzzlePackage, PuzzlePackageRequest, PuzzleResult, PuzzleStart,
+};
+pub use training::{LichessPuzzle, PuzzleTry, TrainingEntry};

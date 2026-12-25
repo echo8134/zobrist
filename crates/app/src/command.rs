@@ -7,6 +7,7 @@ use tauri::{Manager as _, State, Window};
 
 use crate::ipc::{
     AssistantState, CloudState, DesktopRequest, Knowledge, Response, SessionRequest, SharedGames,
+    puzzle_packages,
 };
 
 #[tauri::command]
@@ -80,6 +81,9 @@ pub(crate) async fn answer(
         }
         DesktopRequest::Welcome(request) => {
             spawn_blocking(move || request.answer(&data_directory(&window)?))
+        }
+        DesktopRequest::PuzzlePackages(request) => {
+            return puzzle_packages::answer(&request).map_err(|error| error.to_string());
         }
         DesktopRequest::Cloud(request) => spawn_blocking(move || {
             Ok(window

@@ -25,6 +25,7 @@ mod pgn_file;
 pub(crate) mod picked_files;
 mod preparation;
 mod printing;
+pub(crate) mod puzzle_packages;
 mod session;
 mod tablebase;
 mod tablebase_download;
@@ -50,9 +51,9 @@ pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
-    ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    NewPositions, PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult,
-    Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, NewPositions, PreviewPosition,
+    Puzzle, PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer, TrainingMove, TrainingQuery,
+    TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -97,12 +98,14 @@ use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, GameBuilder};
 
 use zobrist_board::{
-    BoardShapes, CurrentPlace, EditorPicture, LegalMove, MoveSquares, NotationMove, Side, Tag,
-    comment_texts, first_game, pgn_text, square, start_position,
+    BoardShapes, CurrentPlace, EditorPicture, MoveSquares, NotationMove, Side, Tag, comment_texts,
+    first_game, pgn_text, square, start_position,
 };
 pub use zobrist_board::{
-    EditableTag, GameResult, MoveAction, MoveEdit, MoveSymbol, PositionDraft, PositionFields,
-    PositionInput, PositionSymbol, Promotion, ShapeEdit,
+    EditableTag, ExerciseMove, ExercisePosition, GameResult, MoveAction, MoveEdit, MoveSymbol,
+    PackagePuzzle, PackageQuestion, PositionDraft, PositionFields, PositionInput, PositionSymbol,
+    Promotion, PuzzleAnswer, PuzzleDownload, PuzzlePackage, PuzzlePackageRequest, PuzzleResult,
+    PuzzleStart, ShapeEdit,
 };
 
 mod cloud;
@@ -138,6 +141,8 @@ pub enum DesktopRequest {
     Assistant(AssistantRequest),
     /// Requests about the welcome of a new player.
     Welcome(WelcomeRequest),
+    /// Requests about the packages of ready-made puzzles.
+    PuzzlePackages(PuzzlePackageRequest),
 }
 
 /// What the view can ask for.
@@ -887,6 +892,52 @@ pub enum Response {
     },
     /// The welcome will not show again.
     EndWelcome,
+    /// The packages of ready-made puzzles.
+    ListPuzzlePackages {
+        /// In the order of their ratings. None where Zobrist cannot use packages.
+        packages: Option<Vec<PuzzlePackage>>,
+    },
+    /// The download of a package is over.
+    DownloadPuzzlePackage {
+        /// Whether the package is on this device. It is not after the player stopped the download.
+        downloaded: bool,
+    },
+    /// How far the download is.
+    PollPuzzleDownload {
+        /// Absent while no download runs.
+        download: Option<PuzzleDownload>,
+    },
+    /// The download was stopped, or none ran.
+    CancelPuzzleDownload,
+    /// The package is no longer on this device.
+    RemovePuzzlePackage,
+    /// A package is open.
+    OpenPuzzlePackage {
+        /// Where the player can start, from the lowest rating up.
+        starts: Vec<PuzzleStart>,
+    },
+    /// The next puzzles of a package.
+    ListPackagePuzzles {
+        /// In the order of their ratings. They do not tell the solutions.
+        puzzles: Vec<PackagePuzzle>,
+        /// The puzzles left out because the player knows them for now.
+        known: u32,
+        /// When the first of those comes back, in seconds since 1970.
+        #[ts(type = "number | null")]
+        due: Option<u64>,
+        /// The puzzle to continue from, unless this was the last one.
+        next: Option<u32>,
+    },
+    /// What a move in a puzzle of a package is worth, or its solution.
+    AnswerPackagePuzzle {
+        /// Holds the solution only once the puzzle is over.
+        answer: PuzzleAnswer,
+    },
+    /// The new board tab with a puzzle of a package.
+    OpenPackagePuzzle {
+        /// The game is a copy that belongs to no file.
+        answer: OpenGameAnswer,
+    },
     /// The executable path selected on this computer.
     PickEnginePath {
         /// Absent after cancellation.

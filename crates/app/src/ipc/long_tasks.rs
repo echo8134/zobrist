@@ -63,6 +63,7 @@ impl Task {
             | DesktopRequest::Account(_)
             | DesktopRequest::Appearance(_)
             | DesktopRequest::Welcome(_)
+            | DesktopRequest::PuzzlePackages(_)
             | DesktopRequest::Databases(_)
             | DesktopRequest::Broadcast(_)
             | DesktopRequest::Cloud(_)
