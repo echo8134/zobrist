@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
-import { Answered, ExerciseBoard, PreviewBoard } from "../component";
+import { Answered, ExerciseBoard, PreviewBoard, Site } from "../component";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
 import { Phone } from "../phone/Phone";
@@ -9,11 +9,11 @@ import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
-import { filesAnswers } from "./files/answers";
 import { engineAnswers } from "./engineAnswers";
+import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
-import { takeSentGame } from "./sentGame";
 import { usePhoneView } from "./phone";
+import { takeSentGame } from "./sentGame";
 
 const { problem: problemLine } = styles;
 
@@ -42,9 +42,11 @@ async function openSent({ pgn }: Draft) {
 export default function AppFrame({
   api,
   account,
+  site,
 }: {
   api: Client;
   account: string;
+  site: ComponentProps<typeof Site>["value"];
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
@@ -97,11 +99,13 @@ export default function AppFrame({
       )}
       {ready && (
         <Answered value={answered}>
-          <PreviewBoard value={ReadOnlyBoard}>
-            <ExerciseBoard value={MoveBoard}>
-              {phone ? <Phone inBrowser /> : <Frame />}
-            </ExerciseBoard>
-          </PreviewBoard>
+          <Site value={site}>
+            <PreviewBoard value={ReadOnlyBoard}>
+              <ExerciseBoard value={MoveBoard}>
+                {phone ? <Phone inBrowser /> : <Frame />}
+              </ExerciseBoard>
+            </PreviewBoard>
+          </Site>
         </Answered>
       )}
     </div>

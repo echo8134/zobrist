@@ -1,6 +1,7 @@
+import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { Answered } from "../component";
+import { Answered, Site } from "../component";
 import { IconBar } from "../frame/IconBar";
 import {
   compareTiles,
@@ -10,6 +11,7 @@ import {
   type TileKind,
 } from "../frame/tiles";
 import { Phone } from "../phone/Phone";
+import { sitePages } from "../web/pages";
 
 vi.mock("./list", () => import("./webList"));
 
@@ -28,27 +30,42 @@ test("the web app offers no tile of a component that it leaves out", () => {
   expect(compareTiles(startTiling)).toBeUndefined();
 });
 
-test("the icon bar of the web app names only pages that work there", () => {
+function entries(site: ComponentProps<typeof Site>["value"]) {
   const command = vi.fn();
   const bar = renderToStaticMarkup(
     <Answered value={() => false}>
-      <IconBar
-        open
-        currentPage="Home"
-        assistantOpen={false}
-        onAssistant={command}
-        onChoose={command}
-        onOpen={command}
-        onDrag={command}
-        onDrop={command}
-        onCancelDrag={command}
-      />
+      <Site value={site}>
+        <IconBar
+          open
+          currentPage="Home"
+          assistantOpen={false}
+          onAssistant={command}
+          onChoose={command}
+          onOpen={command}
+          onDrag={command}
+          onDrop={command}
+          onCancelDrag={command}
+        />
+      </Site>
     </Answered>,
   );
   const labels = [...bar.matchAll(/<button[^>]* aria-label="([^"]+)"/g)];
-  expect(labels.map((match) => match[1])).toEqual([
+  return labels.map((match) => match[1]);
+}
+
+test("the icon bar of the web app names only pages that work there", () => {
+  const parts = { user: "", feedback: "", privacy: false };
+  expect(entries(sitePages({ ...parts, administration: false }))).toEqual([
     "Files",
     "Feedback",
+    "User",
+    "Settings",
+  ]);
+  expect(entries(sitePages({ ...parts, administration: "Accounts" }))).toEqual([
+    "Files",
+    "Administration",
+    "Feedback",
+    "User",
     "Settings",
   ]);
 });

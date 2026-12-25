@@ -1,7 +1,9 @@
 import { useState } from "react";
 import styles from "../frame/Frame.module.css";
+import pageStyles from "./pages.module.css";
 
 const { closeQuestion, closeAnswers } = styles;
+const { answers } = pageStyles;
 
 type Props = {
   /** How many open games have changes that the server does not have. */
@@ -45,7 +47,7 @@ export function SignOutQuestion({ unsaved, save, signOut, stay }: Props) {
         Signing out removes your open games from this browser.
       </p>
       {problem && <p role="alert">{problem} You are still signed in.</p>}
-      <div className={closeAnswers}>
+      <div className={`${closeAnswers} ${answers}`}>
         <button
           type="button"
           className="actionButton"

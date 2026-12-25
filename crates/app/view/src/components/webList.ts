@@ -1,5 +1,6 @@
 import type { Component } from "../component";
 import { watchDrafts } from "../web/drafts";
+import { administration, user } from "../web/pages";
 import { newAnalysisPath } from "../web/saving";
 import { comments } from "./comments";
 import { engines } from "./engines";
@@ -20,4 +21,6 @@ export const components = [
   // The web app has one engine, so there is no page to choose engines on.
   { name: engines.name, beside: { analysisTools, keepAlive, tile, view } },
   comments,
+  user,
+  administration,
 ] as const satisfies readonly Component[];
