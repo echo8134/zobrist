@@ -2,7 +2,7 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
@@ -154,8 +154,17 @@ impl Browser {
     }
 
     pub(super) fn save(&self, title: &str) -> Request<Body> {
-        let data = json!({"title":title,"pgn":"1. c4 *"});
-        Request::post("/api/analyses")
+        self.change(
+            Method::POST,
+            "/api/analyses",
+            &json!({"title":title,"pgn":"1. c4 *"}),
+        )
+    }
+
+    pub(super) fn change(&self, method: Method, path: &str, data: &Value) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(path)
             .header(header::HOST, HOST)
             .header(header::COOKIE, &self.cookie)
             .header(NONCE, &self.nonce)
@@ -164,7 +173,7 @@ impl Browser {
             .unwrap()
     }
 
-    fn logout(&self) -> Request<Body> {
+    pub(super) fn logout(&self) -> Request<Body> {
         form(
             "/auth/logout",
             &self.cookie,
@@ -187,7 +196,7 @@ impl Preview {
         preview
     }
 
-    async fn auth(&self, request: Request<Body>, status: StatusCode) -> Response {
+    pub(super) async fn auth(&self, request: Request<Body>, status: StatusCode) -> Response {
         let response = self.app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), status);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");

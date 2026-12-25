@@ -147,6 +147,41 @@ account and does not count towards the storage limit. An administrator reads all
 of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
 `PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
 
+## Engine for the players
+
+An engine can run beside the server, for the accounts that an administrator
+gave time for it. One player uses it at a time. Without the program below, the
+players find the engine unavailable, and everything else works.
+
+`zobrist-engine-server` runs the engine under an account of its own, so neither
+the engine nor a fault in it reaches what the server can read. The
+[unit](zobrist-engine.service) limits its processor time and memory. The program
+listens on a Unix socket, and only its group can open that. Create the account,
+then let the server join the group:
+
+```sh
+useradd --system --no-create-home --shell /usr/sbin/nologin zobrist-engine
+usermod --append --groups zobrist-engine zobrist
+```
+
+Build it with `cargo build --release --locked -j 2 -p zobrist-engine-server` and
+place it beside the server, with the engine as `/opt/zobrist/stockfish`. Choose
+threads and memory that leave enough for the server. Raise `CPUQuota` with
+`--threads`, and `MemoryMax` with `--hash`. Then start `zobrist-engine.service`
+and restart the server, which joins the group only at its start.
+
+An administrator reads the hours with `GET /api/admin/engine`.
+`{"sharedSeconds":36000}` sent to `PUT /api/admin/engine` sets what all accounts
+together may use in a month (UTC). `{"seconds":3600}` sent to
+`PUT /api/admin/engine/accounts/ID` sets it for one account, and `0` takes the
+engine away within 30 seconds. Both start at 0.
+
+The server keeps the granted and the used time in `preview.json.analyses/engine.json`.
+If that file is damaged, nobody has the engine, and the server neither changes
+nor replaces the file. If it is missing, nobody has the engine until an
+administrator grants time again. A restored backup knows only the time that was
+used before it, so check the hours after every restore.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
@@ -185,6 +220,7 @@ on the target. Keep the loopback bind and deny inbound network access independen
 
 ```sh
 systemd-analyze verify ./ops/preview/zobrist-preview.service
+systemd-analyze verify ./ops/preview/zobrist-engine.service
 ```
 
 For a future trial, place the reviewed unit under `/etc/systemd/system/`, reload
