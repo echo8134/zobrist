@@ -12,7 +12,8 @@ use ts_rs::TS;
 
 use super::database_collection::{library, paths};
 use super::file_collection::{
-    lock_collection, parse_collection, picker_path, publish_collection, read_list, refresh_backup,
+    file_dialog, lock_collection, parse_collection, pick_folder, picker_path, publish_collection,
+    read_list, refresh_backup,
 };
 use super::{AccountConnection, CollectionEntry, Response};
 
@@ -177,17 +178,17 @@ pub(super) fn conversion_folder(window: &Window, directory: &Path) -> io::Result
         Some(LibraryRoot::Ready(folder)) => Ok(Some(databases_folder(folder))),
         // The system dialog cannot open in a missing folder, so the player decides beforehand.
         Some(LibraryRoot::Missing(folder)) => {
-            let create = window
+            let question = window
                 .dialog()
                 .message(format!("Create {} for your databases?", folder.display()))
                 .title("Convert to database")
-                .parent(window)
                 .buttons(MessageDialogButtons::OkCancelCustom(
                     "Create folder".to_owned(),
                     "Choose another folder".to_owned(),
-                ))
-                .blocking_show();
-            if create {
+                ));
+            #[cfg(desktop)]
+            let question = question.parent(window);
+            if question.blocking_show() {
                 ensure_folder(folder).map(databases_folder).map(Some)
             } else {
                 Ok(folder.parent().map(Path::to_owned))
@@ -269,13 +270,13 @@ impl LibraryAction {
         let result = match self {
             Self::Location => location(directory),
             Self::Choose => {
-                let mut dialog = window.dialog().file().set_parent(window);
+                let mut dialog = file_dialog(window);
                 if let Ok(Some(folder)) = configured(directory)
                     && folder.is_dir()
                 {
                     dialog = dialog.set_directory(folder);
                 }
-                if let Some(folder) = picker_path(dialog.blocking_pick_folder())? {
+                if let Some(folder) = picker_path(pick_folder(dialog))? {
                     choose(directory, Some(&folder))?;
                 }
                 location(directory)

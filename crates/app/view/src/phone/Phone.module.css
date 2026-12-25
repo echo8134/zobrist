@@ -1,0 +1,71 @@
+.phone {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  background: var(--top-bar-background-color);
+  position: relative;
+  z-index: 1;
+}
+
+.bar h1 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--analysis-heading-size);
+  font-weight: var(--top-bar-name-weight);
+}
+
+/* As wide as the screen, with the two players and the move controls. A low screen makes it smaller,
+   so that the engine and the notation keep their room. */
+.board {
+  flex: none;
+  display: flex;
+  height: min(100vw + 4 * var(--player-height), 62dvh + var(--player-height));
+}
+
+/* Over a narrow board GameBoard leaves a row free for the buttons of a tile. A phone has none, so
+   this row lies under the bar. */
+@media (max-width: 471px) {
+  .board {
+    margin-top: calc(-1 * var(--player-height));
+  }
+}
+
+.engine {
+  flex: none;
+}
+
+.notation {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--analysis-line);
+}
+
+.message {
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.question {
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+}
+
+.question p {
+  margin: 0 0 16px;
+}
+
+.question div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

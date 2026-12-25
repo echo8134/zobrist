@@ -16,7 +16,7 @@ use zobrist_store::{
     AnnotationKind, AnnotationQuery, ComparisonGame, ComparisonMove, Database, DatabaseMove,
     DatabaseWriter, GameColumn, GameQuery, HeaderRanges, MaterialQuery, NameColumn, NameKind,
     NameQuery, PgnGameRow, PlacementQuery, PositionComparison, RatedPlayers, SideMaterial,
-    append_database_game, pgn_year,
+    append_database_game, pgn_year, replace_database_game,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -1035,6 +1035,25 @@ fn combined_filters_agree_with_and_without_an_index() {
     assert_eq!(database.query(&karpov, None).unwrap().total, 176);
 }
 
+/// Checks that a collection holds exactly these games and finds them by their positions.
+fn assert_holds(path: &Path, games: &[Game]) -> Result<()> {
+    let mut database = Database::open(path)?;
+    assert_eq!(database.game_count(), games.len() as u64);
+    for (target, games) in &occurrences(games) {
+        // Every shared position and a sample of those in one game.
+        if games.len() == 1 && games[0].row.number % 7 != 1 {
+            continue;
+        }
+        let san = games[0].next.as_ref().map(|(_, san)| san.as_str());
+        assert_answer(&database, target, games, None, 1, None);
+        assert_answer(&database, target, games, san, 1, Some(&(1990..=2003)));
+        assert_answer(&database, target, games, None, 2, None);
+    }
+    let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+    assert_eq!(read, games);
+    Ok(())
+}
+
 #[test]
 fn games_added_one_by_one_are_found_like_games_stored_at_once() {
     let directory = Directory::new("added").unwrap();
@@ -1047,25 +1066,44 @@ fn games_added_one_by_one_are_found_like_games_stored_at_once() {
         if ![127, 128, 420].contains(&count) {
             continue;
         }
-        let mut database = Database::open(&path).unwrap();
-        assert_eq!(database.game_count(), number);
-        for (target, games) in &occurrences(&games[..count]) {
-            // Every shared position and a sample of those in one game.
-            if games.len() == 1 && games[0].row.number % 7 != 1 {
-                continue;
-            }
-            let san = games[0].next.as_ref().map(|(_, san)| san.as_str());
-            assert_answer(&database, target, games, None, 1, None);
-            assert_answer(&database, target, games, san, 1, Some(&(1990..=2003)));
-            assert_answer(&database, target, games, None, 2, None);
-        }
-        let read: Vec<_> = database
-            .games()
-            .unwrap()
-            .collect::<std::result::Result<_, _>>()
-            .unwrap();
-        assert_eq!(read, games[..count]);
+        assert_holds(&path, &games[..count]).unwrap();
     }
+}
+
+#[test]
+fn a_replaced_game_is_found_like_one_that_was_stored_there_at_once() {
+    let directory = Directory::new("replaced").unwrap();
+    let path = directory.0.join("games");
+    let mut games = varied_games(604).unwrap();
+    let others = games.split_off(600);
+    // Two indexes and a few games without one.
+    grow(&path, &games, 400).unwrap();
+    assert_eq!(indexes(&fs::read(&path).unwrap()).len(), 2);
+    let mut snapshot = Database::open(&path).unwrap();
+    let before = games.clone();
+    for (place, other) in [599, 400, 399, 1].into_iter().zip(others) {
+        let number = NonZeroU64::new(place as u64 + 1).unwrap();
+        let replaced = replace_database_game(&path, number, &other, &games[place]).unwrap();
+        assert_eq!(replaced.number, number.get());
+        assert!(replaced.sync_error.is_none());
+        games[place] = other;
+        assert_holds(&path, &games).unwrap();
+        assert_ne!(indexes(&fs::read(&path).unwrap()), []);
+        let database = Database::open(&path).unwrap();
+        database.verify().unwrap();
+        let from: Vec<_> = database
+            .games_starting_at(number)
+            .unwrap()
+            .map(|game| game.unwrap())
+            .collect();
+        assert_eq!(from, games[place..]);
+    }
+    let kept: Vec<_> = snapshot
+        .games()
+        .unwrap()
+        .map(|game| game.unwrap())
+        .collect();
+    assert_eq!(kept, before);
 }
 
 #[test]

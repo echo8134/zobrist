@@ -26,6 +26,7 @@ import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
 import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
 import type { EngineEntry } from "./EngineEntry";
+import type { EngineGameAnswer } from "./EngineGameAnswer";
 import type { EngineOffer } from "./EngineOffer";
 import type { Exercise } from "./Exercise";
 import type { ExerciseAnswer } from "./ExerciseAnswer";
@@ -35,6 +36,7 @@ import type { GameAnalysis } from "./GameAnalysis";
 import type { GamePicture } from "./GamePicture";
 import type { GameReview } from "./GameReview";
 import type { GameRow } from "./GameRow";
+import type { GuessAnswer } from "./GuessAnswer";
 import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
 import type { LichessStudy } from "./LichessStudy";
@@ -46,6 +48,7 @@ import type { PgnExport } from "./PgnExport";
 import type { PgnFileAnswer } from "./PgnFileAnswer";
 import type { PositionChange } from "./PositionChange";
 import type { PositionDraft } from "./PositionDraft";
+import type { PreparedSide } from "./PreparedSide";
 import type { PreviewPosition } from "./PreviewPosition";
 import type { ReleaseCheck } from "./ReleaseCheck";
 import type { RepertoireHints } from "./RepertoireHints";
@@ -236,7 +239,23 @@ answer: VariationAnswer, } | { "type": "ReviewGame",
 /**
  * Its progress or its result.
  */
-review: GameReview, } | { "type": "LiveAnalysis", 
+review: GameReview, } | { "type": "GuessMove", 
+/**
+ * The verdict, the hint or the next question.
+ */
+answer: GuessAnswer, } | { "type": "EngineStrengths", 
+/**
+ * Its ratings, weakest first. Empty if it only plays at its full strength.
+ */
+ratings: Array<number>, } | { "type": "PlayEngine", 
+/**
+ * Absent when the game with the first position is no longer open.
+ */
+opened: OpenedGame | null, } | { "type": "EngineGame", 
+/**
+ * What became of it.
+ */
+answer: EngineGameAnswer, } | { "type": "LiveAnalysis", 
 /**
  * What the engine has found so far.
  */
@@ -584,7 +603,15 @@ rows: Array<DatabaseNameRow>,
 /**
  * Number of names across all pages.
  */
-total: number, } | { "type": "AddDatabase", 
+total: number, } | { "type": "PreparePlayer", 
+/**
+ * What the player does with White.
+ */
+white: PreparedSide, 
+/**
+ * What the player does with Black.
+ */
+black: PreparedSide, } | { "type": "AddDatabase", 
 /**
  * Names and locations after registration.
  */

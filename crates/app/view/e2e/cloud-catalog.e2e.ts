@@ -319,9 +319,8 @@ describe("the Cloud panel of a board", () => {
       await panel(app).$("a=CC BY-NC 4.0").click();
       await app.waitUntil(
         () =>
-          readFileSync(join(work, "browser-addresses"), "utf8")
-            .trim()
-            .split("\n").length === 2,
+          readFileSync(join(work, "browser-addresses"), "utf8").split("\n")
+            .length === 3,
       );
       expect(readFileSync(join(work, "browser-addresses"), "utf8")).toBe(
         "https://lumbrasgigabase.com/\nhttps://creativecommons.org/licenses/by-nc/4.0/\n",

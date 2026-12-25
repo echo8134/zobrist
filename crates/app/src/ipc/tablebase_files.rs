@@ -9,14 +9,15 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Position};
 use shakmaty_syzygy::{AmbiguousWdl, Dtz, MaybeRounded, SyzygyError, Tablebase};
 use tauri::Window;
-use tauri_plugin_dialog::DialogExt as _;
 use ts_rs::TS;
 use zobrist_core::game::Move;
 use zobrist_online::{TablebaseDistance, TablebaseOutcome};
 
 use super::Response;
 use super::database_games::Continuation;
-use super::file_collection::{lock_collection, picker_path, publish_collection, read_list};
+use super::file_collection::{
+    file_dialog, lock_collection, pick_folder, picker_path, publish_collection, read_list,
+};
 use super::tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
 use super::{RunningWrite, tablebase_download};
 
@@ -60,13 +61,13 @@ impl TablebaseFilesAction {
         match self {
             Self::Inspect => {}
             Self::Choose => {
-                let mut dialog = window.dialog().file().set_parent(window);
+                let mut dialog = file_dialog(window);
                 if let Ok(Some(folder)) = chosen(directory)
                     && folder.is_dir()
                 {
                     dialog = dialog.set_directory(folder);
                 }
-                if let Some(folder) = picker_path(dialog.blocking_pick_folder())? {
+                if let Some(folder) = picker_path(pick_folder(dialog))? {
                     choose(directory, &folder)?;
                 }
             }

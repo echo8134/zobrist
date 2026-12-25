@@ -3,17 +3,20 @@
 mod exchange;
 mod game_analysis;
 mod move_grades;
+mod opponent;
+#[cfg_attr(any(target_os = "android", target_os = "ios"), path = "built_in.rs")]
+mod process;
 
 pub use exchange::Conversation;
-pub use game_analysis::{AnalysedGame, GameAnalyser, Mistake};
+pub use game_analysis::{AnalysedGame, Comparison, GameAnalyser, Mistake, Standing};
 pub use move_grades::{MoveGrade, grade_moves};
+pub use opponent::{Candidate, set_rating};
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -23,6 +26,7 @@ use shakmaty::{
 use zobrist_core::game::Move;
 
 use exchange::{Analysis, Exchange, Report};
+use process::Process;
 
 /// The evaluation in the root side-to-move's perspective.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,7 +297,7 @@ enum Event {
 }
 
 struct Program {
-    child: Child,
+    process: Process,
     events: SyncSender<Event>,
     receive: Receiver<Event>,
     write: Sender<String>,
@@ -308,24 +312,7 @@ fn engine_text(line: Vec<u8>) -> String {
 
 impl Program {
     fn launch(path: &Path) -> io::Result<Self> {
-        let mut command = Command::new(path);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt as _;
-
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let (Some(output), Some(mut input)) = (child.stdout.take(), child.stdin.take()) else {
-            drop(child.kill());
-            drop(child.wait());
-            return Err(io::Error::other("Could not open the engine pipes."));
-        };
+        let (process, output, mut input) = Process::start(path)?;
         let (events, receive) = mpsc::sync_channel(16);
         let reader = events.clone();
         thread::spawn(move || {
@@ -356,7 +343,7 @@ impl Program {
             }
         });
         Ok(Self {
-            child,
+            process,
             events,
             receive,
             write,
@@ -367,20 +354,19 @@ impl Program {
         drop(self.write.send("quit".to_owned()));
         let deadline = Instant::now() + limit;
         while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
+            if self.process.has_ended() {
                 return;
             }
             // An engine blocked on a full output pipe cannot read `quit`.
             drop(self.receive.recv_timeout(Duration::from_millis(5)));
         }
-        drop(self.child.kill());
-        drop(self.child.wait());
+        self.process.kill();
     }
 }
 
 impl Drop for Program {
     fn drop(&mut self) {
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+        if !self.process.has_ended() {
             self.stop(Duration::from_millis(150));
         }
     }
@@ -419,10 +405,18 @@ pub fn test_engine(path: &Path) -> io::Result<Identity> {
     handshake(path, |_| {}).map(|(_, identity)| identity)
 }
 
+/// The controls of the one engine of a phone. It has no room for a second start, so they are read
+/// from the first one. A computer never fills this.
+static BUILT_IN_OPTIONS: OnceLock<Vec<EngineOption>> = OnceLock::new();
+
 /// Read a program's advertised controls without setting any options or starting a search.
 pub fn engine_options(path: &Path) -> io::Result<Vec<EngineOption>> {
+    if let Some(options) = BUILT_IN_OPTIONS.get() {
+        return Ok(options.clone());
+    }
     let mut options = Options::default();
     handshake(path, |line| options.observe(line))?;
+    options.keep_built_in();
     Ok(options.into_list())
 }
 
@@ -639,7 +633,7 @@ fn run(
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Options(BTreeMap<String, EngineOption>);
 
 impl Options {
@@ -651,6 +645,12 @@ impl Options {
                     previous.managed = Some("The engine declared this name more than once.".into());
                 })
                 .or_insert(option);
+        }
+    }
+
+    fn keep_built_in(&self) {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            BUILT_IN_OPTIONS.get_or_init(|| self.clone().into_list());
         }
     }
 
@@ -946,6 +946,9 @@ impl EngineOption {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::process::{Command, Stdio};
+
     use super::*;
 
     // On Unix, another test forking as we write its sibling's script can inherit the

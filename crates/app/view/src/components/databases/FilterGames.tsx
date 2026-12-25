@@ -29,6 +29,8 @@ export const noFilters: Pick<
   event: null,
   extra: {
     players: [],
+    white_player: null,
+    black_player: null,
     tournament: null,
     opponent: "",
     white: "",
@@ -91,6 +93,12 @@ function chosenNames(query: DatabaseGameQuery): ActiveFilter[] {
         players: extra.players.filter((other) => other !== name),
       }),
     ),
+    ...(extra.white_player === null
+      ? []
+      : [chosen(`White is ${extra.white_player}`, { white_player: null })]),
+    ...(extra.black_player === null
+      ? []
+      : [chosen(`Black is ${extra.black_player}`, { black_player: null })]),
     ...(extra.tournament === null
       ? []
       : [chosen(`Tournament is ${extra.tournament}`, { tournament: null })]),

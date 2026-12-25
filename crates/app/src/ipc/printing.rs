@@ -5,7 +5,9 @@ use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, EnPassantMode, fen::Fen};
-use tauri::{Manager as _, Window};
+#[cfg(desktop)]
+use tauri::Manager as _;
+use tauri::Window;
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{GameEditor, Place, PlacedStep};
@@ -155,12 +157,13 @@ pub enum Paper {
 
 /// Opens the print dialog for the page that the window shows. The answer does not wait for the
 /// player, because the dialogs of the three systems report their end in different ways.
+#[cfg(desktop)]
 pub(super) fn print(window: &Window, paper: Paper) -> io::Result<Response> {
     let view = window
         .get_webview_window(window.label())
         .ok_or_else(|| io::Error::other("The window is closed."))?;
     // The other systems read the paper size from the stylesheet of the page.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(desktop, not(target_os = "linux")))]
     let opened = {
         let _: Paper = paper;
         view.print()
@@ -191,6 +194,12 @@ pub(super) fn print(window: &Window, paper: Paper) -> io::Result<Response> {
     });
     opened.map_err(io::Error::other)?;
     Ok(Response::PrintPages)
+}
+
+/// A phone does not print yet.
+#[cfg(mobile)]
+pub(super) fn print(_window: &Window, _paper: Paper) -> io::Result<Response> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]

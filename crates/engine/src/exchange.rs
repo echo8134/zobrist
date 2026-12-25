@@ -301,6 +301,7 @@ impl Exchange {
                 }
             }
             (Phase::Identify, Some("uciok")) => {
+                self.options.keep_built_in();
                 (self.maximum_lines, self.supports_chess960) = self.options.board_controls();
                 analysis.maximum_lines = self.maximum_lines;
                 self.phase = Phase::Configure;

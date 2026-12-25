@@ -97,25 +97,20 @@ export type GameAction = (typeof gameActions)[number][0];
 /** What a menu offers for the selected games, or for a single game outside the selection. */
 export function gameEntries({
   selected,
-  actions = gameActions.map(([action]) => action),
   act,
   copy,
 }: {
   selected: boolean;
-  /** Without it, everything a collection can do with its games. */
-  actions?: readonly GameAction[] | undefined;
   act?: (action: GameAction) => void;
   copy?: () => void;
 }): MenuAction[] {
   return [
     ...(act
-      ? gameActions
-          .filter(([action]) => actions.includes(action))
-          .map(([action, one, several]) => ({
-            name: selected ? several : one,
-            disabled: false,
-            run: () => act(action),
-          }))
+      ? gameActions.map(([action, one, several]) => ({
+          name: selected ? several : one,
+          disabled: false,
+          run: () => act(action),
+        }))
       : []),
     ...(copy
       ? [
@@ -132,17 +127,18 @@ export function gameEntries({
 
 /** A column after the number, which every list shows because its cell opens the game. */
 export type GameColumn = Exclude<keyof GameRow, "number">;
-export const basicColumns: readonly GameColumn[] = [
+export const basicColumns = [
   "white",
   "black",
   "result",
   "date",
   "event",
-];
+] as const satisfies readonly GameColumn[];
 
 type Props = {
   rows: GameRow[];
-  renderEvent?: (row: GameRow) => ReactNode;
+  /** Draws the last column, which can hold more than its text. */
+  renderLast?: (row: GameRow, text: string) => ReactNode;
   columns?: readonly GameColumn[];
   /** A last column that the games themselves do not hold. */
   lastColumn?: ((number: number) => string) | undefined;
@@ -155,7 +151,6 @@ type Props = {
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
         act?: (number: number, action: GameAction) => void;
-        actions?: readonly GameAction[];
         /** More entries for the menu of a game. */
         group?: ((number: number) => MenuGroup) | undefined;
         showPreview?: () => void;
@@ -177,7 +172,6 @@ export function GameLine({
         select: (event: Modifiers) => void;
         copy?: () => void;
         act?: (action: GameAction) => void;
-        actions?: readonly GameAction[] | undefined;
         group?: MenuGroup | undefined;
         preview?: () => void;
       }
@@ -273,7 +267,7 @@ export function GameLine({
 export function GameRows({
   rows,
   open,
-  renderEvent,
+  renderLast,
   columns = basicColumns,
   lastColumn,
   inactive,
@@ -318,7 +312,6 @@ export function GameRows({
                   ...(browse.act && {
                     act: (action) => browse.act?.(row.number, action),
                   }),
-                  actions: browse.actions,
                   group: browse.group?.(row.number),
                   preview: () => {
                     browse.select(selectGames(rows, selection, row.number, {}));
@@ -375,8 +368,8 @@ export function GameRows({
           </td>
           {columns.map((column) => (
             <td key={column}>
-              {column === "event" && renderEvent
-                ? renderEvent(row)
+              {column === columns.at(-1) && renderLast
+                ? renderLast(row, row[column] ?? "–")
                 : (row[column] ?? "–")}
             </td>
           ))}

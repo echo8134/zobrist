@@ -76,6 +76,7 @@ type Part = ReactElement<{
   onClick?: (event: object) => void;
   onChange?: (event: object) => void;
   onKeyDown?: (event: object) => void;
+  onSubmit?: (event: object) => void;
   run?: () => void;
   entries?: { name?: string; run?: () => void }[];
   picture?: { place: number[] };
@@ -105,7 +106,8 @@ const editAnalysis = vi.fn(async (pgn: string, place: number[]) => ({
   pgn,
   picture: { place, fen: "after the move", comment: "" },
 }));
-const api = { analyses, analysis, editAnalysis } as unknown as Client;
+const save = vi.fn<() => Promise<Analysis>>();
+const api = { analyses, analysis, editAnalysis, save } as unknown as Client;
 const setTheme = vi.fn();
 const confirm = vi.fn<() => boolean>();
 const onPending = () => {};
@@ -261,9 +263,10 @@ function pressKey(key: string) {
   return event;
 }
 
-function openWindow(innerWidth: number) {
+function openWindow(innerWidth: number, innerHeight = 800) {
   vi.stubGlobal("window", {
     innerWidth,
+    innerHeight,
     confirm,
     addEventListener: (_: string, hear: (event: object) => void) =>
       keys.add(hear),
@@ -324,6 +327,27 @@ test("My analyses refreshes its list and opens a saved analysis on the board", a
   expect(headings()).toEqual([]);
   expect(editor).toEqual({ current: saved, title: "Cup", pgn: saved.pgn });
   expect(workspace()?.focused).toBe(true);
+});
+
+test("a refused save says so between the title and the board", async () => {
+  editor = { title: "Mine", pgn: "1. d4 *" };
+  save.mockRejectedValue(
+    new ApiError(413, "Your storage is full. This version was not saved."),
+  );
+  await settle();
+  const form = parts(page).find(({ props }) => props.onSubmit);
+  form?.props.onSubmit?.({ preventDefault: () => {} });
+  await settle();
+  const order = parts(page).flatMap((part) => {
+    if (part.props.onSubmit) return ["title"];
+    if (part.props.role === "alert") return [text(part)];
+    return part.props.picture ? ["board"] : [];
+  });
+  expect(order).toEqual([
+    "title",
+    "Your storage is full. This version was not saved.",
+    "board",
+  ]);
 });
 
 test("a saved analysis that cannot open says so in the list and leaves the draft alone", async () => {
@@ -586,6 +610,48 @@ test("one click on Cloud searches the position in Zobrist Complete and the next 
   await clickCloud();
   expect(cloudButton().active).toBe(false);
   expect(searching()).toBeUndefined();
+});
+
+test("on a phone Engine and Cloud bring the panel they open into view, and closing one scrolls nothing", async () => {
+  openWindow(390);
+  const seen: string[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+  Object.assign(document, {
+    querySelector: (selector: string) => ({
+      scrollIntoView: () => seen.push(selector),
+    }),
+  });
+  await settle();
+  await press("Engine");
+  expect(seen).toEqual(['[aria-label="Engine analysis"]']);
+  await press("Engine");
+  expect(seen).toHaveLength(1);
+  await clickCloud();
+  expect(seen).toEqual(['[aria-label="Engine analysis"]', ".cloudPane"]);
+  await clickCloud();
+  expect(seen).toHaveLength(2);
+});
+
+test("a phone held sideways brings the engine panel into view although it is wide", async () => {
+  openWindow(844, 390);
+  const seen: string[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+  Object.assign(document, {
+    querySelector: (selector: string) => ({
+      scrollIntoView: () => seen.push(selector),
+    }),
+  });
+  await settle();
+  await press("Engine");
+  expect(seen).toEqual(['[aria-label="Engine analysis"]']);
+});
+
+test("in a wide window Engine opens its panel without scrolling", async () => {
+  const frame = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", frame);
+  await settle();
+  await press("Engine");
+  expect(frame).not.toHaveBeenCalled();
 });
 
 test("the arrow lists the grants in server order, sends nothing, and a pick searches and is remembered", async () => {

@@ -18,6 +18,7 @@ mod game_file;
 mod local_library;
 mod long_tasks;
 mod pgn_file;
+mod preparation;
 mod printing;
 mod session;
 mod tablebase;
@@ -27,8 +28,9 @@ mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
 pub use analysis::{
-    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, GameReview,
-    LiveAnalysis, LiveQuery, ReviewAction, VariationAnswer,
+    AnalysisRequest, AnalysisSnapshot, CloudAnswer, CloudLookup, CloudVariation, EngineGameAction,
+    EngineGameAnswer, GameReview, GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest,
+    GuessStep, GuessVerdict, LiveAnalysis, LiveQuery, NewEngineGame, ReviewAction, VariationAnswer,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -62,6 +64,7 @@ use game_file::{GameSource, OpenGame, SaveHistory, SavedState, save_as};
 pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
+pub use preparation::{PreparationQuery, PreparedSide};
 pub use printing::{DatabaseGame, Diagram, Paper};
 pub use session::{BoardPicture, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
@@ -298,7 +301,7 @@ pub enum Request {
         #[ts(type = "number")]
         number: u64,
     },
-    /// Save an open game into its place in its file.
+    /// Save an open game into its place in its PGN file or its database.
     SaveGame {
         /// The open game's number.
         game: usize,
@@ -860,6 +863,26 @@ pub enum Response {
         /// Its progress or its result.
         review: GameReview,
     },
+    /// The answer to a guess in an open game.
+    GuessMove {
+        /// The verdict, the hint or the next question.
+        answer: GuessAnswer,
+    },
+    /// How strong an engine can play.
+    EngineStrengths {
+        /// Its ratings, weakest first. Empty if it only plays at its full strength.
+        ratings: Vec<i32>,
+    },
+    /// The board of a new game against an engine.
+    PlayEngine {
+        /// Absent when the game with the first position is no longer open.
+        opened: Option<OpenedGame>,
+    },
+    /// The game against an engine after an action.
+    EngineGame {
+        /// What became of it.
+        answer: EngineGameAnswer,
+    },
     /// The grades of the moves at the current position of an open game.
     LiveAnalysis {
         /// What the engine has found so far.
@@ -1268,6 +1291,13 @@ pub enum Response {
         /// Number of names across all pages.
         total: usize,
     },
+    /// The openings of one player in the selected collection.
+    PreparePlayer {
+        /// What the player does with White.
+        white: PreparedSide,
+        /// What the player does with Black.
+        black: PreparedSide,
+    },
     /// The updated list and count from the selected database.
     AddDatabase {
         /// Names and locations after registration.
@@ -1495,6 +1525,10 @@ pub struct GamePicture {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     database: Option<PathBuf>,
+    /// The game's number in that database, where a save writes it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    database_number: Option<NonZeroU64>,
     start_comments: Vec<String>,
     place: Vec<usize>,
     notation: Vec<NotationMove>,
@@ -1556,6 +1590,15 @@ struct RecordedClock {
 enum Side {
     White,
     Black,
+}
+
+impl From<Side> for Color {
+    fn from(side: Side) -> Self {
+        match side {
+            Side::White => Self::White,
+            Side::Black => Self::Black,
+        }
+    }
 }
 
 impl From<Color> for Side {
@@ -1813,6 +1856,7 @@ impl GamePicture {
             can_redo: editor.can_redo(),
             can_save_copy: matches!(file, GameSource::Copy(..)).then_some(true),
             database: file.database().map(|source| source.path.clone()),
+            database_number: file.database().and_then(|source| source.number),
             start_comments: match editor.game().main_line() {
                 MainLine::Empty { comments } => {
                     comment_texts(comments, &mut MoveReadings::default())

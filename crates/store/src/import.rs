@@ -14,6 +14,12 @@ use zobrist_core::pgn::{self, Entry};
 
 use crate::{DatabaseWriter, PendingWrite};
 
+/// A compressed file may always hold this many bytes of PGN, however small it is.
+const SMALL_PGN: u64 = 64 << 20;
+/// A larger PGN may have this many times the size of its compressed file. Real collections have
+/// 3 to 14 times that size.
+const LARGEST_EXPANSION: u64 = 32;
+
 /// Totals for PGN entries read in source order.
 #[derive(Default)]
 pub struct PgnReport {
@@ -127,6 +133,7 @@ pub fn build_reference(sources: &[PathBuf], destination: &Path) -> io::Result<(u
 
 /// Reads the PGN once and publishes a new database after all games and diagnostics are written.
 /// A ZIP must contain a single PGN. A `.pgn.zst` file may contain several Zstandard frames.
+/// A PGN that is far larger than its compressed file is refused, unless it is given unpacked.
 /// An existing destination is refused. `diagnostics` receives each problem as `Some` in source
 /// order, then `None` to finish writing the report before the destination is published.
 pub fn import_pgn(
@@ -157,6 +164,7 @@ pub fn import_pgn_for_task<T>(
     before_publication: impl FnOnce() -> T,
 ) -> Result<(PgnReport, T), ImportError> {
     let file = File::open(source).map_err(ImportError::Read)?;
+    let compressed = file.metadata().map_err(ImportError::Read)?.len();
     let mut import = StagedPgn::new(destination, task, diagnostics)?;
     let collect = |entry| import.push(&entry);
     let extension = source.extension().unwrap_or_default();
@@ -188,7 +196,7 @@ pub fn import_pgn_for_task<T>(
             )
             .map_err(|error| ImportError::Read(zip_error(error)))?;
         read_pgn_entries(
-            game_file,
+            Unpacked::new(game_file, compressed),
             |error| ImportError::Read(zip_error(error)),
             collect,
         )?;
@@ -211,7 +219,7 @@ pub fn import_pgn_for_task<T>(
             written: 0,
         };
         read_pgn_entries(
-            stream,
+            Unpacked::new(stream, compressed),
             |error| {
                 ImportError::Read(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -379,6 +387,34 @@ fn zip_error(error: impl std::fmt::Display) -> io::Error {
         io::ErrorKind::InvalidData,
         format!("Could not read the ZIP archive. {error}"),
     )
+}
+
+/// The PGN of a compressed file. Reading fails once it is far larger than its file.
+struct Unpacked<R> {
+    pgn: R,
+    allowed: u64,
+}
+
+impl<R> Unpacked<R> {
+    fn new(pgn: R, compressed: u64) -> Self {
+        Self {
+            pgn,
+            allowed: compressed.saturating_mul(LARGEST_EXPANSION).max(SMALL_PGN),
+        }
+    }
+}
+
+impl<R: Read> Read for Unpacked<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.pgn.read(buffer)?;
+        self.allowed = self.allowed.checked_sub(count as u64).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The PGN is far larger than its file. Unpack it yourself and import the PGN.",
+            )
+        })?;
+        Ok(count)
+    }
 }
 
 // A frame boundary can fall in the middle of a game. Only the end of the last frame

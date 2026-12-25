@@ -1,0 +1,88 @@
+//! The one command that the view calls.
+
+use std::io;
+
+use tauri::async_runtime::spawn_blocking;
+use tauri::{Manager as _, State, Window};
+
+use crate::ipc::{CloudState, DesktopRequest, Response, SessionRequest, SharedGames};
+
+#[tauri::command]
+pub(crate) async fn answer(
+    request: DesktopRequest,
+    games: State<'_, SharedGames>,
+    window: Window,
+) -> Result<Response, String> {
+    let data_directory = |window: &Window| {
+        window
+            .path()
+            .app_local_data_dir()
+            .map_err(std::io::Error::other)
+    };
+    let write = games
+        .start_write(&request)
+        .map_err(|error| error.to_string())?;
+    let task = match request {
+        DesktopRequest::Editor(request) => {
+            return games
+                .answer(request)
+                .await
+                .map_err(|error| error.to_string());
+        }
+        DesktopRequest::Session(request) => {
+            let quitting = matches!(request, SessionRequest::QuitWithBoards { .. });
+            let on_error = |error: io::Error| {
+                if quitting {
+                    games.resume_writes();
+                }
+                error.to_string()
+            };
+            let directory = data_directory(&window).map_err(on_error)?;
+            let response = games
+                .answer_session(request, directory)
+                .await
+                .map_err(on_error)?;
+            if quitting {
+                window
+                    .destroy()
+                    .map_err(io::Error::other)
+                    .map_err(on_error)?;
+            }
+            return Ok(response);
+        }
+        DesktopRequest::Analysis(request) => {
+            let directory = data_directory(&window).map_err(|error| error.to_string())?;
+            return request
+                .answer(&games, directory)
+                .await
+                .map_err(|error| error.to_string());
+        }
+        DesktopRequest::Collection(request) => {
+            spawn_blocking(move || request.answer(&window, write.as_ref()))
+        }
+        DesktopRequest::Broadcast(request) => spawn_blocking(move || {
+            Ok(request.answer(
+                &window.state::<SharedGames>(),
+                &data_directory(&window)?,
+                write.as_ref(),
+            ))
+        }),
+        DesktopRequest::Databases(request) => {
+            spawn_blocking(move || request.answer(&window, write.as_ref()))
+        }
+        DesktopRequest::Account(request) => {
+            spawn_blocking(move || request.answer(&window, write.as_ref()))
+        }
+        DesktopRequest::Appearance(request) => {
+            spawn_blocking(move || request.answer(&data_directory(&window)?))
+        }
+        DesktopRequest::Cloud(request) => spawn_blocking(move || {
+            Ok(window
+                .state::<CloudState>()
+                .answer(request, &window.state::<SharedGames>()))
+        }),
+    };
+    task.await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}

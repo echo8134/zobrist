@@ -93,6 +93,17 @@ function isNarrow() {
   return window.innerWidth <= 960;
 }
 
+/**
+ * Scrolls to a panel that just opened, because on a phone it stands below the board, or below the
+ * notation when the phone is held sideways.
+ */
+function showOnPhone(panel: string) {
+  if (window.innerWidth < 760 || window.innerHeight <= 500)
+    requestAnimationFrame(() =>
+      document.querySelector(panel)?.scrollIntoView({ block: "nearest" }),
+    );
+}
+
 /** The control that opened a page can be gone, so the focus goes to the page. */
 function focusPage(section: HTMLElement | null) {
   section?.focus();
@@ -304,17 +315,17 @@ export function Analyses({
   function openCloud(collection?: string) {
     chooseCloud(collection);
     setCatalog(true);
-    if (window.innerWidth < 760)
-      requestAnimationFrame(() =>
-        document
-          .querySelector(".cloudPane")
-          ?.scrollIntoView({ block: "nearest" }),
-      );
+    showOnPhone(".cloudPane");
   }
 
   function toggleCloud() {
     if (catalog) setCatalog(false);
     else openCloud(destination?.id);
+  }
+
+  function toggleEngine() {
+    setEngine(!engine);
+    if (!engine) showOnPhone('[aria-label="Engine analysis"]');
   }
 
   useEffect(() => {
@@ -645,6 +656,7 @@ export function Analyses({
     }).finally(() => setQueued(false));
   }
 
+  const retry = text && editor?.pendingComment !== undefined;
   const showsCloud = catalog && !text;
   const mustChoose = !showsCloud && !destination && playable.length > 0;
   const cloudEntries = collections.length
@@ -981,7 +993,7 @@ export function Analyses({
               title="Analyse the position with Stockfish on your device"
               aria-pressed={engine}
               disabled={text || !picture}
-              onClick={() => setEngine(!engine)}
+              onClick={toggleEngine}
             >
               Engine
             </button>
@@ -1066,6 +1078,24 @@ export function Analyses({
               </label>
             )}
           </form>
+          {/* Under Save, because the end of the analysis can stand outside the window. */}
+          {(error || editor.conflict || retry) && (
+            <div className="alerts">
+              {retry && (
+                <p role="alert">
+                  Return to the board to retry your comment.{" "}
+                  {editor.pendingComment}
+                </p>
+              )}
+              {error && <p role="alert">{error}</p>}
+              {editor.conflict && (
+                <p role="alert">
+                  A newer version exists. {editor.conflict} Save a copy or
+                  reload the latest version.
+                </p>
+              )}
+            </div>
+          )}
           {!text &&
             (drawn && picture ? (
               <div
@@ -1109,23 +1139,11 @@ export function Analyses({
                 Loading board…
               </p>
             ))}
-          {text && editor.pendingComment !== undefined && (
-            <p role="alert">
-              Return to the board to retry your comment. {editor.pendingComment}
-            </p>
-          )}
-          {error && <p role="alert">{error}</p>}
           {editor.conflict && !text && (
             <details>
               <summary>Unsaved PGN</summary>
               <pre>{editor.pgn}</pre>
             </details>
-          )}
-          {editor.conflict && (
-            <p role="alert">
-              A newer version exists. {editor.conflict} Save a copy or reload
-              the latest version.
-            </p>
           )}
           <div className="actions">
             {editor.conflict && current ? (

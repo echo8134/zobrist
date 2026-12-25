@@ -12,6 +12,7 @@ mod upgrades;
 pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
+pub(super) use exercises::numbered_move;
 pub use exercises::{
     BetterLine, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition, ExerciseQuery,
     ExerciseQuestion,
@@ -39,7 +40,7 @@ use zobrist_store::{
 };
 
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
-use super::{DatabaseGameQuery, DatabaseNameQuery, Response, RunningWrite};
+use super::{DatabaseGameQuery, DatabaseNameQuery, PreparationQuery, Response, RunningWrite};
 
 /// One local collection in the Databases list.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -188,6 +189,13 @@ pub enum DatabaseRequest {
         /// The filters, ordering and page chosen by the player.
         query: Box<DatabaseNameQuery>,
     },
+    /// Sort the games of one player by opening.
+    PreparePlayer {
+        /// The collection on this device.
+        path: PathBuf,
+        /// The player and the filters of the page.
+        query: Box<PreparationQuery>,
+    },
     /// Verify the chosen database and keep its location.
     AddDatabase {
         /// The absolute path chosen by the player.
@@ -289,6 +297,7 @@ impl DatabaseRequest {
             }
             Self::ListDatabaseGames { path, query } => query.list(&path),
             Self::ListDatabaseNames { path, query } => query.list(&path),
+            Self::PreparePlayer { path, query } => query.answer(&path),
             Self::AddDatabase { path } => {
                 let games = game_count(&path)?;
                 let entries =

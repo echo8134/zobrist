@@ -14,7 +14,8 @@ use zobrist_core::editor::{
     AnnotationError, EditVariationError, EditableTag, GameEditor, MoveSymbol, NoSuchPlace, Place,
     PlayError, PositionSymbol, TagError,
 };
-use zobrist_core::game::{Game, MAX_VARIATION_DEPTH};
+use zobrist_core::ending::Ending;
+use zobrist_core::game::{Game, MAX_VARIATION_DEPTH, Tag};
 use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
 use zobrist_core::shapes::Color::{self as ShapeColor, Green, Red};
@@ -1551,5 +1552,42 @@ fn a_line_that_leaves_the_known_openings_keeps_its_last_name() -> io::Result<()>
 fn a_game_from_a_position_of_its_own_has_no_opening() -> io::Result<()> {
     let endgame = "[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n\n1. e4 Kd7 *";
     assert_eq!(opening_after(endgame, &[0, 0])?, None);
+    Ok(())
+}
+
+#[test]
+fn a_new_game_takes_the_moves_to_the_place_and_the_start_but_nothing_else() -> io::Result<()> {
+    let mut editor = open(concat!(
+        "[White \"Alpha\"]\n[SetUp \"1\"]\n",
+        "[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n\n",
+        "1. e4 $1 {Best.} (1. e3 Kd7 {Closer.} 2. Kd2) 1... Ke7 *\n",
+    ))?;
+    editor.go_to(Place(vec![1, 0])).unwrap();
+    let copy = editor.branch_off(vec![Tag {
+        name: "BlackElo".to_owned(),
+        value: "1400".to_owned(),
+    }]);
+    assert_state(
+        &GameEditor::new(copy.unwrap()),
+        &[],
+        concat!(
+            "[BlackElo \"1400\"]\n[SetUp \"1\"]\n",
+            "[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n\n",
+            "1. e3 Kd7 *\n",
+        ),
+    )
+}
+
+#[test]
+fn the_ending_follows_the_place_on_the_board() -> io::Result<()> {
+    let mut editor = open("1. f3 e5 2. g4 Qh4# *\n")?;
+    assert_eq!(editor.ending(), None);
+    editor.go_to(Place(vec![0; 4])).unwrap();
+    assert_eq!(
+        editor.ending(),
+        Some(Ending::Checkmate {
+            winner: Color::Black
+        })
+    );
     Ok(())
 }
