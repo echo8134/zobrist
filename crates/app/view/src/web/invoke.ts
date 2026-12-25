@@ -2,7 +2,7 @@ import type { BoardAppearance } from "../generated/BoardAppearance";
 import type { BoardPalette } from "../generated/BoardPalette";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { PieceSet } from "../generated/PieceSet";
-import { type Answers, answer } from "./answers";
+import { type Answers, answer, answers } from "./answers";
 
 const key = "zobrist.board";
 
@@ -83,4 +83,9 @@ export function invoke(
   { request }: { request: DesktopRequest },
 ): Promise<unknown> {
   return answer(page, request);
+}
+
+/** The value of `Answered` in the web app. The answers of the session stand before a page asks. */
+export function answered(type: DesktopRequest["type"]) {
+  return answers(page, type);
 }

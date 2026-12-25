@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { answerWhileSignedIn } from "./answers";
-import { invoke } from "./invoke";
+import { answered, invoke } from "./invoke";
 
 const undo = { type: "Undo", game: 3 } as const;
 const ask = () => invoke("answer", { request: undo });
@@ -23,4 +23,16 @@ test("the end of an older session leaves the answers of the newer one", async ()
   signOutOld();
   expect(await ask()).toEqual({ type: "Undo", picture: null });
   signOut();
+});
+
+test("a control learns whether its request has an answer", () => {
+  expect(answered("SetBoardAppearance")).toBe(true);
+  expect(answered("Undo")).toBe(false);
+  const signOut = answerWhileSignedIn({
+    Undo: () => ({ type: "Undo", picture: null }),
+  });
+  expect(answered("Undo")).toBe(true);
+  expect(answered("Redo")).toBe(false);
+  signOut();
+  expect(answered("Undo")).toBe(false);
 });
