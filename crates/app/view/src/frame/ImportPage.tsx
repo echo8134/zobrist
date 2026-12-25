@@ -42,7 +42,9 @@ export function ImportPage({
   const parts = pages.flatMap(({ component, app }) =>
     (component.imports ?? []).map((offered) => ({ ...offered, app })),
   );
-  const [offers, setOffers] = useState<{ [Place in ImportPlace]?: string }>({});
+  const [offers, setOffers] = useState<{
+    [Place in ImportPlace]?: string | undefined;
+  }>({});
   // One function for each place, so that an offer can stand in an effect of its component.
   const [tell] = useState(
     () =>
@@ -50,19 +52,22 @@ export function ImportPage({
         places.map(({ name }) => [
           name,
           (detail: string | undefined) =>
-            setOffers(({ [name]: _, ...others }) =>
-              detail === undefined ? others : { ...others, [name]: detail },
-            ),
+            setOffers((others) => ({ ...others, [name]: detail })),
         ]),
       ),
   );
   const listed = places.flatMap(({ name, detail = offers[name], icon }) =>
     detail === undefined ? [] : [{ name, detail, icon }],
   );
+  // An offer is told after the first look at the page, which must not start another place.
+  const untold =
+    !(wanted.place in offers) &&
+    parts.some(({ place, offer }) => offer && place === wanted.place);
   // A place that is no longer offered gives way to the first one.
-  const chosen: ImportChoice = listed.some(({ name }) => name === wanted.place)
-    ? wanted
-    : { place: "Lichess", part: "Studies" };
+  const chosen: ImportChoice =
+    untold || listed.some(({ name }) => name === wanted.place)
+      ? wanted
+      : { place: "Lichess", part: "Studies" };
   const partsOf = (place: ImportPlace) =>
     parts.filter((offered) => offered.place === place);
   const beside = partsOf(chosen.place);
