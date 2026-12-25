@@ -204,6 +204,11 @@ test("refusals have fixed messages and cloud keys stay apart from other sources"
   const search = await import("./positionSearch");
   expect(search.cloudMessages).toEqual({
     Unavailable: "Zobrist Cloud is not set up on this device.",
+    SignedOut: "Sign in to Zobrist to use the Cloud databases.",
+    SignInUnused:
+      "You are signed in, but Zobrist Cloud does not accept sign-ins from the app yet.",
+    Waiting: "Your Zobrist account is waiting for approval.",
+    Blocked: "Your Zobrist account is blocked.",
     Offline:
       "Zobrist Cloud could not be reached. Check your connection and try again.",
     Expired: "The Zobrist Cloud session has expired. Reconnect to continue.",
@@ -876,6 +881,58 @@ test("a device without Cloud access gets an explanation and keeps its local tool
   expect(local).not.toContain("Cloud");
 });
 
+test.each([
+  ["SignInUnused", "You are signed in, but Zobrist Cloud does not", undefined],
+  ["Waiting", "Your Zobrist account is waiting for approval.", "Check again"],
+  ["Blocked", "Your Zobrist account is blocked.", undefined],
+])(
+  "a tile refused as %s offers only what can help",
+  async (refusal, message, action) => {
+    const search = await connectedSearch({ type: "Refused", refusal });
+    const face = {};
+    search.positionSearch(face).setCloud();
+    const alert = (await drawPane(face)).match(
+      /<p[^>]*role="alert">.*?<\/p>/,
+    )?.[0];
+    expect(alert).toContain(message);
+    expect(alert?.match(/<button[^>]*>([^<]*)</)?.[1]).toBe(action);
+  },
+);
+
+test("a signed-out player gets a sign-in and no error", async () => {
+  const search = await connectedSearch({
+    type: "Refused",
+    refusal: "SignedOut",
+  });
+  const face = {};
+  search.positionSearch(face).setCloud();
+  const pane = await drawPane(face);
+  expect(pane).toMatch(
+    /role="status"><span>Sign in to Zobrist to use the Cloud databases\.<\/span><button[^>]*>Sign in</,
+  );
+  expect(pane).not.toContain('role="alert"');
+});
+
+test("signing in continues the click on Cloud, and an open session keeps its choice", async () => {
+  const search = await import("./positionSearch");
+  const board = {};
+  const view = search.positionSearch({});
+  view.subscribe(() => {});
+  view.startCloud(board);
+  search.cloudSession.connect();
+  await answer("ConnectCloud", { type: "Refused", refusal: "SignedOut" });
+  expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
+
+  search.cloudSession.accountsChanged();
+  await answer("ConnectCloud", granted);
+  expect(view.cloud()).toEqual({ collection: "archive", page: 1 });
+
+  search.cloudSession.accountsChanged();
+  await wait();
+  expect(asked("ConnectCloud")).toHaveLength(2);
+  expect(view.cloud()).toEqual({ collection: "archive", page: 1 });
+});
+
 test("a comparison offers granted cloud sources and holds back planned ones", async () => {
   const search = await import("./positionSearch");
   const { CloudChoices } = await import("./CloudPane");
@@ -888,7 +945,11 @@ test("a comparison offers granted cloud sources and holds back planned ones", as
     ],
   });
   const choices = renderToStaticMarkup(
-    <CloudChoices selected={["/games/local.pgn"]} compare={vi.fn()} />,
+    <CloudChoices
+      app={{} as App}
+      selected={["/games/local.pgn"]}
+      compare={vi.fn()}
+    />,
   );
   expect(
     [...choices.matchAll(/<input([^>]*)\/><span>([^<]*)</g)].map(

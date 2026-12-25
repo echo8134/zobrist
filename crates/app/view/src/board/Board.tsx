@@ -15,14 +15,12 @@ import "./pieces.css";
 import {
   type MouseEvent as ReactMouseEvent,
   type TouchEvent as ReactTouchEvent,
-  use,
   useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { CloseTile } from "../component";
 import { Menu, type MenuPoint } from "../controls/Menu";
 import type { ExercisePosition } from "../generated/ExercisePosition";
 import type { GamePicture } from "../generated/GamePicture";
@@ -161,8 +159,8 @@ type Props = {
   inert: boolean;
   onFlip: () => void;
   onAppearance?: () => void;
-  /** Offers the menu of the board also where no tile holds the board. */
-  menuWithoutTile?: boolean;
+  /** Offers a menu on a right click. The board of an exercise has none. */
+  offersMenu?: boolean;
   /**
    * The moves that the player made and the picture does not have yet, in order. The board shows
    * them on the picture and takes further moves, although nobody knows yet if they are legal.
@@ -239,14 +237,12 @@ export function Board({
   inert,
   onFlip,
   onAppearance,
-  menuWithoutTile = false,
+  offersMenu = false,
   ahead,
   onMove,
   onShapes,
   setup,
 }: Props) {
-  const closeTile = use(CloseTile);
-  const offersMenu = menuWithoutTile || closeTile !== undefined;
   const [menu, setMenu] = useState<{
     point: MenuPoint;
     picture: BoardPicture;
@@ -716,12 +712,6 @@ export function Board({
                     disabled: false,
                     run: () => onShapes({ squares: [], arrows: [] }),
                   },
-                ]
-              : []),
-            ...(closeTile
-              ? [
-                  { separator: "tile" },
-                  { name: "Close tile", disabled: false, run: closeTile },
                 ]
               : []),
           ]}

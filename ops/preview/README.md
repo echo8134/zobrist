@@ -141,6 +141,12 @@ with `PUT /api/admin/accounts/ID`. The body is
 answer is the new list. A block takes effect at the next request and deletes
 nothing. Changes need no restart.
 
+Every active account can send feedback with `POST /api/feedback`, at most 20
+messages in 24 hours. Each message is a file in the folder `feedback` of its
+account and does not count towards the storage limit. An administrator reads all
+of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
+`PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
