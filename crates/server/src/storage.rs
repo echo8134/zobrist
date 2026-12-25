@@ -330,6 +330,15 @@ impl Storage {
         self.accounts().values().map(Person::from).collect()
     }
 
+    /// The IDs of the blocked accounts.
+    pub(super) fn blocked(&self) -> Vec<String> {
+        self.accounts()
+            .values()
+            .filter(|account| matches!(account.record.standing, Standing::Blocked { .. }))
+            .map(|account| account.record.id.clone())
+            .collect()
+    }
+
     pub(super) fn register(&self) -> Register {
         let accounts = self.accounts();
         Register {

@@ -2,10 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::join;
+use tower::ServiceExt;
 
 use super::Preview;
 
@@ -76,6 +78,21 @@ impl Preview {
 
     async fn send(&self, code: &str, batch: &Value, status: StatusCode) -> Value {
         self.log(Method::POST, LOG, code, batch, status).await
+    }
+
+    /// A refused batch, with the seconds after which the app may try again.
+    async fn refused(&self, code: &str, batch: &Value) -> (StatusCode, String, Value) {
+        let request = Request::post(LOG)
+            .header(header::AUTHORIZATION, format!("Bearer {code}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(batch.to_string()))
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let wait = response.headers()[header::RETRY_AFTER].to_str().unwrap();
+        let wait = wait.to_owned();
+        let body = to_bytes(response.into_body(), 1000).await.unwrap();
+        (status, wait, serde_json::from_slice(&body).unwrap())
     }
 
     fn accounts(&self) -> PathBuf {
@@ -232,16 +249,16 @@ async fn topics_need_a_yes_of_their_own_and_go_without_the_rest() {
         json!({"log":"yes","text":1}),
         json!({"log":"yes","topics":true}),
     ] {
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
         preview
-            .log(
-                Method::PUT,
-                SETTINGS,
-                &preview.bob,
-                &invalid,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            )
+            .log(Method::PUT, SETTINGS, &preview.bob, &invalid, status)
             .await;
     }
+    let long = json!({"log":"no","text":1,"note":"a".repeat(1024)});
+    let status = StatusCode::PAYLOAD_TOO_LARGE;
+    preview
+        .log(Method::PUT, SETTINGS, &preview.bob, &long, status)
+        .await;
 }
 
 #[tokio::test]
@@ -360,10 +377,12 @@ async fn an_account_stores_at_most_1_mebibyte_a_day_beside_its_storage() {
     let mut next = batch(&json!([click(1000)]));
     next["batch"] = json!("5b0c7a52-3f5e-4c1b-9a53-0f6f0f3f8f12");
     assert_eq!(
-        preview
-            .send(&preview.bob, &next, StatusCode::TOO_MANY_REQUESTS)
-            .await,
-        json!({"error":"This account sent too much today."})
+        preview.refused(&preview.bob, &next).await,
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            "3600".into(),
+            json!({"error":"This account sent too much today."})
+        )
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), full);
     let restarted = super::router(&preview.directory.path().join("config.json"), None).unwrap();
@@ -375,6 +394,77 @@ async fn an_account_stores_at_most_1_mebibyte_a_day_beside_its_storage() {
         preview.get("/api/me", &preview.bob, StatusCode::OK).await["usedBytes"],
         0
     );
+}
+
+#[tokio::test]
+async fn an_account_stores_one_batch_at_a_time_and_a_no_waits_for_it() {
+    let preview = Preview::logging();
+    preview.answer(&preview.bob, &yes(false)).await;
+    preview.answer(&preview.alice, &yes(false)).await;
+    let sent = batch(&json!([click(1000)]));
+    preview.send(&preview.bob, &sent, StatusCode::OK).await;
+    let name = format!("{}.jsonl", hex::encode(Sha256::digest("bob")));
+    let today = now() / DAY;
+    let full = fs::read_to_string(preview.day(today).join(&name)).unwrap();
+    let full = full.repeat(1024 * 1024 / full.len());
+    for day in today - 7..today {
+        fs::create_dir(preview.day(day)).unwrap();
+        fs::write(preview.day(day).join(&name), &full).unwrap();
+    }
+    let mut next = sent.clone();
+    next["batch"] = json!("5b0c7a52-3f5e-4c1b-9a53-0f6f0f3f8f12");
+    let no = no();
+    let (_, refused, other, ()) = join!(
+        preview.send(&preview.bob, &next, StatusCode::OK),
+        preview.refused(&preview.bob, &sent),
+        preview.send(&preview.alice, &sent, StatusCode::OK),
+        preview.answer(&preview.bob, &no),
+    );
+    assert_eq!(
+        refused,
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            "60".into(),
+            json!({"error":"Another batch of this account is still being stored."})
+        )
+    );
+    assert_eq!(other, json!({"skipped":0}));
+    assert_eq!(preview.stored("bob"), Vec::<Value>::new());
+    assert_eq!(preview.stored("alice").len(), 1);
+}
+
+#[tokio::test]
+async fn the_entries_of_a_blocked_account_go() {
+    let mut preview = Preview::logging();
+    let sent = batch(&json!([click(1000)]));
+    for code in [&preview.bob, &preview.alice] {
+        preview.answer(code, &yes(false)).await;
+        preview.send(code, &sent, StatusCode::OK).await;
+    }
+    let blocked = json!({"state":"blocked","storageBytes":0});
+    preview.decide("bob", &blocked, StatusCode::OK).await;
+    preview.configure(&json!({}));
+    assert_eq!(preview.stored("bob"), Vec::<Value>::new());
+    assert_eq!(preview.stored("alice").len(), 1);
+}
+
+#[tokio::test]
+async fn the_oldest_days_go_when_all_accounts_together_exceed_1_gibibyte() {
+    let mut preview = Preview::logging();
+    preview.answer(&preview.bob, &yes(false)).await;
+    let sent = batch(&json!([click(1000)]));
+    preview.send(&preview.bob, &sent, StatusCode::OK).await;
+    let today = now() / DAY;
+    for (day, bytes) in [(today - 3, 1), (today - 2, 1 << 29), (today - 1, 1 << 29)] {
+        fs::create_dir(preview.day(day)).unwrap();
+        let file = fs::File::create(preview.day(day).join("others.jsonl")).unwrap();
+        file.set_len(bytes).unwrap();
+    }
+    preview.configure(&json!({}));
+    assert!(!preview.day(today - 3).exists());
+    assert!(!preview.day(today - 2).exists());
+    assert!(preview.day(today - 1).exists());
+    assert_eq!(preview.stored("bob").len(), 1);
 }
 
 #[tokio::test]

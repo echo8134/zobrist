@@ -6,19 +6,22 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write as _};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axum::extract::rejection::JsonRejection;
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, JsonRejection};
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
+use tokio::sync::OwnedMutexGuard;
 use tokio::task::spawn_blocking;
 
 use crate::feedback::{App, valid_version};
@@ -30,10 +33,13 @@ const DAY: u64 = 24 * 60 * 60;
 const KEPT_DAYS: u64 = 90;
 /// How long an app may keep a batch and send it again.
 const RESENT_DAYS: u64 = 7;
+const ANSWER_BYTES: usize = 1024;
 const BATCH_BYTES: usize = 64 * 1024;
 const BATCH_ENTRIES: usize = 500;
 /// Entries do not count towards the storage limit, so their number is limited instead.
 const BYTES_A_DAY: u64 = 1024 * 1024;
+/// For all accounts together. Beyond it, the oldest days go first.
+const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 const TOO_LARGE: ApiError = ApiError(
     StatusCode::PAYLOAD_TOO_LARGE,
@@ -43,6 +49,27 @@ const FAILED: ApiError = ApiError(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Cannot access the log of this account.",
 );
+
+struct Refusal {
+    error: ApiError,
+    /// The seconds after which the app can send the same batch again.
+    wait: Option<&'static str>,
+}
+
+impl From<ApiError> for Refusal {
+    fn from(error: ApiError) -> Self {
+        Self { error, wait: None }
+    }
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        match self.wait {
+            Some(seconds) => ([(header::RETRY_AFTER, seconds)], self.error).into_response(),
+            None => self.error.into_response(),
+        }
+    }
+}
 
 /// The answer of a player. Only a yes to the log can also share topics.
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -132,6 +159,7 @@ enum Event {
 enum Page {
     Analyses,
     Assistant,
+    Cloud,
     Collections,
     Comments,
     Databases,
@@ -146,6 +174,7 @@ enum Page {
     OpeningRepertoire,
     Settings,
     Tactics,
+    User,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -170,7 +199,7 @@ enum Button {
 enum Action {
     AddDatabase,
     AddEngine,
-    AnalyseGame,
+    AnalyseGames,
     ConnectChessCom,
     ConnectLichess,
     CreateDatabase,
@@ -237,14 +266,21 @@ struct Received {
     skipped: usize,
 }
 
+/// A lock that a request waits for without a thread, and that moves into the thread that works.
+/// So the work keeps it when the connection closes.
+type Turn = Arc<tokio::sync::Mutex<()>>;
+
 #[derive(Clone)]
 struct Activity(Arc<Shared>);
 
 struct Shared {
     storage: Storage,
     folder: PathBuf,
-    /// Held while files change, so that no entry is stored after a no.
-    writing: Mutex<()>,
+    /// Held while files change, so that no entry is stored after a no. One lock for all accounts
+    /// keeps the log to a single thread.
+    writing: Turn,
+    /// One request of an account at a time may wait for `writing`, so none can hold up the others.
+    accounts: Mutex<BTreeMap<String, Turn>>,
 }
 
 pub(super) fn routes(storage: Storage) -> Router {
@@ -255,7 +291,12 @@ pub(super) fn routes(storage: Storage) -> Router {
                 .layer(DefaultBodyLimit::max(BATCH_BYTES))
                 .delete(forget),
         )
-        .route("/activity/settings", get(answered).put(answer))
+        .route(
+            "/activity/settings",
+            get(answered)
+                .put(answer)
+                .layer(DefaultBodyLimit::max(ANSWER_BYTES)),
+        )
         .with_state(Activity::open(storage))
 }
 
@@ -264,10 +305,11 @@ impl Activity {
         let activity = Self(Arc::new(Shared {
             folder: storage.shared_file("activity"),
             storage,
-            writing: Mutex::default(),
+            writing: Turn::default(),
+            accounts: Mutex::default(),
         }));
         // An error here must not stop the server. The next hour tries again.
-        activity.remove_old_days().unwrap_or_default();
+        activity.clean().unwrap_or_default();
         let shared = Arc::downgrade(&activity.0);
         // Old days have to go on a server that nobody uses too.
         thread::spawn(move || {
@@ -276,17 +318,36 @@ impl Activity {
                 let Some(shared) = shared.upgrade() else {
                     break;
                 };
-                Self(shared).remove_old_days().unwrap_or_default();
+                let activity = Self(shared);
+                let _writing = activity.0.writing.blocking_lock();
+                activity.clean().unwrap_or_default();
             }
         });
         activity
     }
 
-    fn writing(&self) -> MutexGuard<'_, ()> {
-        self.0
-            .writing
+    fn turn(&self, account: &str) -> Turn {
+        let mut accounts = self
+            .0
+            .accounts
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner);
+        accounts.entry(account.to_owned()).or_default().clone()
+    }
+
+    /// Runs `work` while `writing` is held, after the account got its turn.
+    async fn write<T: Send + 'static>(
+        self,
+        turn: OwnedMutexGuard<()>,
+        work: impl FnOnce(&Self) -> T + Send + 'static,
+    ) -> Result<T, ApiError> {
+        let writing = self.0.writing.clone().lock_owned().await;
+        spawn_blocking(move || {
+            let _held = (writing, turn);
+            work(&self)
+        })
+        .await
+        .map_err(|_| FAILED)
     }
 
     fn days(&self) -> io::Result<BTreeMap<u64, PathBuf>> {
@@ -305,11 +366,21 @@ impl Activity {
         Ok(days)
     }
 
-    fn remove_old_days(&self) -> io::Result<()> {
-        let _writing = self.writing();
+    /// Deletes what the server keeps no longer. Call it while `writing` is held.
+    fn clean(&self) -> io::Result<()> {
         let first = (now()? / DAY).saturating_sub(KEPT_DAYS - 1);
-        for (_, old) in self.days()?.range(..first) {
-            fs::remove_dir_all(old)?;
+        let mut bytes = 0;
+        for (day, folder) in self.days()?.iter().rev() {
+            for file in fs::read_dir(folder)? {
+                bytes += file?.metadata()?.len();
+            }
+            if *day < first || bytes > TOTAL_BYTES {
+                fs::remove_dir_all(folder)?;
+            }
+        }
+        // Their players cannot reach the settings, where a no would delete the entries.
+        for account in self.0.storage.blocked() {
+            self.forget(&account)?;
         }
         Ok(())
     }
@@ -336,8 +407,8 @@ impl Activity {
         }
     }
 
+    /// Call it while `writing` is held.
     fn set_answer(&self, account: &str, answer: Answer) -> io::Result<()> {
-        let _writing = self.writing();
         // First the entries, so that a stop in between never leaves them behind a no.
         match answer {
             Answer::Yes { topics: true, .. } => (),
@@ -381,13 +452,23 @@ impl Activity {
         Ok(())
     }
 
-    fn add(&self, account: &str, sent: Sent) -> Result<Received, ApiError> {
-        let _writing = self.writing();
+    /// Reads the batch only now, because one can take many times its size in memory. Call it while
+    /// `writing` is held.
+    fn add(&self, account: &str, sent: &[u8]) -> Result<Received, Refusal> {
+        let Json(sent) = Json::<Sent>::from_bytes(sent)
+            .map_err(|error| ApiError(error.status(), "Invalid batch."))?;
+        if sent.entries.len() > BATCH_ENTRIES {
+            return Err(TOO_LARGE.into());
+        }
+        if !valid_batch_id(&sent.batch) || !valid_version(sent.version.as_deref()) {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid batch.").into());
+        }
         let Some(Answer::Yes { topics, .. }) = self.answer(account).map_err(|_| FAILED)? else {
             return Err(ApiError(
                 StatusCode::FORBIDDEN,
                 "This account does not share what it uses.",
-            ));
+            )
+            .into());
         };
         let received = now().map_err(|_| FAILED)?;
         let all = sent.entries.len();
@@ -420,10 +501,7 @@ impl Activity {
         self.store(account, received / DAY, &batch)
             .map_err(|_| FAILED)?
             .then_some(answer)
-            .ok_or(ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "This account sent too much today.",
-            ))
+            .ok_or_else(|| later("3600", "This account sent too much today."))
     }
 
     /// Whether the batch is stored now. It is not when the account has no space left today.
@@ -450,6 +528,13 @@ impl Activity {
         file.write_all(line.as_bytes())?;
         file.sync_data()?;
         Ok(true)
+    }
+}
+
+fn later(seconds: &'static str, reason: &'static str) -> Refusal {
+    Refusal {
+        error: ApiError(StatusCode::TOO_MANY_REQUESTS, reason),
+        wait: Some(seconds),
     }
 }
 
@@ -507,9 +592,10 @@ async fn answer(
     answer: Result<Json<Answer>, JsonRejection>,
 ) -> Result<Json<Answer>, ApiError> {
     let Json(answer) = answer.map_err(|error| ApiError(error.status(), "Invalid answer."))?;
-    spawn_blocking(move || activity.set_answer(&user.id, answer))
-        .await
-        .map_err(|_| FAILED)?
+    let turn = activity.turn(&user.id).lock_owned().await;
+    activity
+        .write(turn, move |activity| activity.set_answer(&user.id, answer))
+        .await?
         .map_err(|_| FAILED)?;
     Ok(Json(answer))
 }
@@ -517,21 +603,19 @@ async fn answer(
 async fn add(
     State(activity): State<Activity>,
     Extension(user): Extension<User>,
-    sent: Result<Json<Sent>, JsonRejection>,
-) -> Result<Json<Received>, ApiError> {
-    let Json(sent) = sent.map_err(|error| match error.status() {
+    sent: Result<Bytes, BytesRejection>,
+) -> Result<Json<Received>, Refusal> {
+    let sent = sent.map_err(|error| match error.status() {
         StatusCode::PAYLOAD_TOO_LARGE => TOO_LARGE,
         status => ApiError(status, "Invalid batch."),
     })?;
-    if sent.entries.len() > BATCH_ENTRIES {
-        return Err(TOO_LARGE);
-    }
-    if !valid_batch_id(&sent.batch) || !valid_version(sent.version.as_deref()) {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid batch."));
-    }
-    spawn_blocking(move || activity.add(&user.id, sent))
-        .await
-        .map_err(|_| FAILED)?
+    let turn = activity
+        .turn(&user.id)
+        .try_lock_owned()
+        .map_err(|_| later("60", "Another batch of this account is still being stored."))?;
+    activity
+        .write(turn, move |activity| activity.add(&user.id, &sent))
+        .await?
         .map(Json)
 }
 
@@ -539,12 +623,10 @@ async fn forget(
     State(activity): State<Activity>,
     Extension(user): Extension<User>,
 ) -> Result<Json<()>, ApiError> {
-    spawn_blocking(move || {
-        let _writing = activity.writing();
-        activity.forget(&user.id)
-    })
-    .await
-    .map_err(|_| FAILED)?
-    .map_err(|_| FAILED)?;
+    let turn = activity.turn(&user.id).lock_owned().await;
+    activity
+        .write(turn, move |activity| activity.forget(&user.id))
+        .await?
+        .map_err(|_| FAILED)?;
     Ok(Json(()))
 }
