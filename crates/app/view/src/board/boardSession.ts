@@ -13,10 +13,11 @@ export function boardSession(
   };
   const write = (type: "CheckpointBoards" | "QuitWithBoards") => {
     const { tabs, shownTab } = shown();
+    const boards = tabs.flatMap(({ game, sample }) => (sample ? [] : [game]));
     return ask({
       type,
-      boards: tabs.map(({ game }) => game),
-      selected: shownTab ?? null,
+      boards,
+      selected: boards.find((game) => game === shownTab) ?? null,
     });
   };
   return {

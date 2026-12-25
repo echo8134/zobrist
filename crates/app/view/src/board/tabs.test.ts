@@ -1727,6 +1727,22 @@ test("a burst of edits asks for one checkpoint and an idle board asks for none",
   }
 });
 
+test("the sample game of the guided tour never comes back after a restart", async () => {
+  vi.useFakeTimers();
+  try {
+    const { change, session } = sessionWindow();
+    change({ type: "openTab", game: 8, picture, sample: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    await session.quit(new AbortController().signal, () => {});
+    expect(vi.mocked(ask).mock.calls).toEqual([
+      [{ type: "CheckpointBoards", boards: [7], selected: null }],
+      [{ type: "QuitWithBoards", boards: [7], selected: null }],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("closing waits for a pending board without sending a late checkpoint", async () => {
   vi.useFakeTimers();
   try {

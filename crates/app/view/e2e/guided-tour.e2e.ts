@@ -113,7 +113,7 @@ describe("the guided tour", () => {
     }
     await expect(dialogs()).toBeElementsArrayOfSize(0);
     await expect(boardTabs()).toBeElementsArrayOfSize(0);
-    await expect(browser.$("main[data-files]")).toBeDisplayed();
+    await expect(browser.$("main[data-files]:not([hidden])")).toBeDisplayed();
   }).timeout(60_000);
 
   it("goes on and back with the keyboard, and Escape ends it on the board where it began", async () => {
@@ -148,6 +148,22 @@ describe("the guided tour", () => {
     ).toHaveText("New game");
     await expect(menuButton()).toBeFocused();
   }).timeout(60_000);
+
+  it("comes back to the page and the tabs from before", async () => {
+    const tabs = () =>
+      browser.$$('header [role="tab"]').map((tab) => tab.getText());
+    await browser.$("nav").$("aria/Engines").click();
+    await expect(browser.$("h1=Engines")).toBeDisplayed();
+    const before = await tabs();
+    await openChoice();
+    await choice().$("button=Start the tour").click();
+    await readStep("1 of 11");
+    await expect(browser.$("main[data-files]:not([hidden])")).toBeDisplayed();
+    await browser.$("button=Skip the tour").click();
+    await expect(dialogs()).toBeElementsArrayOfSize(0);
+    await expect(browser.$("h1=Engines")).toBeDisplayed();
+    expect(await tabs()).toEqual(before);
+  });
 
   it("keeps its card whole in a small window", async () => {
     await browser.setWindowSize(720, 600);

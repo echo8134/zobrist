@@ -155,7 +155,7 @@ function BoardWorkspace({
   );
 }
 
-/** The guided tour with its sample game, which is open only as long as the tour. */
+/** The guided tour in tabs of its own, which are open only as long as the tour. */
 function Tour({
   now,
   change,
@@ -166,20 +166,30 @@ function Tour({
   onClose: () => void;
 }) {
   const [before] = useState(() => focusOf(now()));
+  const files = useRef<number>(undefined);
   const sample = useRef<Promise<number | undefined>>(undefined);
   const shown = useRef<"Files" | "Sample game">(undefined);
   async function openSample() {
     const { opened } = await ask({ type: "OpenPgnText", text: samplePgn });
     if (!opened) return;
     const { game, picture } = opened;
-    change({ type: "openTab", game, picture, background: true });
+    change({ type: "openTab", game, picture, sample: true, background: true });
     return game;
+  }
+  function showFiles() {
+    if (files.current !== undefined) {
+      change({ type: "showPageTab", id: files.current });
+      return;
+    }
+    // The page in view stays as it is, because it can hold an open list or a search.
+    change({ type: "openPage", page: "Home", foreground: true });
+    files.current = now().shownPage;
   }
   async function show({ scene }: (typeof steps)[number]) {
     if (shown.current === scene) return;
     shown.current = scene;
     if (scene === "Files") {
-      change({ type: "showPage", page: "Home" });
+      showFiles();
       return;
     }
     sample.current ??= openSample();
@@ -191,8 +201,12 @@ function Tour({
   async function close() {
     shown.current = undefined;
     onClose();
+    if (files.current === undefined) return;
+    // Closing the sample game in view would show the board beside it.
+    showFiles();
     const game = await sample.current;
     if (game !== undefined) closeTab(game, change);
+    change({ type: "closePage", id: files.current });
     if (!before) return;
     if ("board" in before) change({ type: "showTab", game: before.board });
     else if ("page" in before) change({ type: "showPageTab", id: before.page });
