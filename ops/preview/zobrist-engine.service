@@ -1,16 +1,15 @@
 [Unit]
 Description=Engine for the players of the private web preview
-RequiresMountsFor=/opt/zobrist
+RequiresMountsFor=/opt/zobrist /run/zobrist-engine
 
 [Service]
 Type=exec
 User=zobrist-engine
 Group=zobrist-engine
 ExecStart=/opt/zobrist/zobrist-engine-server --engine /opt/zobrist/stockfish --socket /run/zobrist-engine/socket --threads 2 --hash 512
-RuntimeDirectory=zobrist-engine
-RuntimeDirectoryMode=0750
 UMask=0007
 Restart=on-failure
+RestartSec=5s
 CPUQuota=200%
 CPUWeight=20
 MemoryMax=2G
@@ -24,10 +23,10 @@ ProtectProc=invisible
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-PrivateTmp=yes
 PrivateDevices=yes
 PrivateNetwork=yes
-TemporaryFileSystem=/media:ro /mnt:ro /opt:ro /srv:ro /var:ro
+TemporaryFileSystem=/dev/shm:ro /media:ro /mnt:ro /opt:ro /run:ro /srv:ro /tmp:ro /var:ro
+BindPaths=/run/zobrist-engine
 BindReadOnlyPaths=/opt/zobrist/stockfish /opt/zobrist/zobrist-engine-server
 RestrictAddressFamilies=AF_UNIX
 RestrictNamespaces=yes

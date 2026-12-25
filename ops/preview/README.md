@@ -274,12 +274,17 @@ players find the engine unavailable, and everything else works.
 the engine nor a fault in it reaches what the server can read. The
 [unit](zobrist-engine.service) limits its processor time and memory and shows it
 nothing of the data on the computer. The program listens on a Unix socket, and
-only its group can open that. Create the account, then let the server join the
-group:
+only its group can open that. The socket lies in a [small mount](zobrist-engine.mount)
+of its own. Create the account, let the server join the group and install both
+files:
 
 ```sh
 useradd --system --no-create-home --shell /usr/sbin/nologin zobrist-engine
 usermod --append --groups zobrist-engine zobrist
+install -m 644 ops/preview/zobrist-engine.service /etc/systemd/system/
+install -m 644 ops/preview/zobrist-engine.mount \
+  "/etc/systemd/system/$(systemd-escape --path --suffix=mount /run/zobrist-engine)"
+systemctl daemon-reload
 ```
 
 Build it with `cargo build --release --locked -j 2 -p zobrist-engine-server` and
