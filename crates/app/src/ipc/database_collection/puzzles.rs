@@ -213,11 +213,12 @@ fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<(
     let _lock = lock_collection(directory, PuzzleResults::LOCK)?;
     let mut results = read_results(directory)?;
     let tries = results.entry(key).or_default();
-    tries.push(Try {
-        id,
-        at: now,
-        solved,
-    });
+    // Tries are ordered by their seconds, so two quick ones must not share one.
+    let mut at = now;
+    while tries.iter().any(|earlier| earlier.at == at) {
+        at += 1;
+    }
+    tries.push(Try { id, at, solved });
     order(tries);
     publish_collection(&directory.join(RESULTS), &results)
 }
@@ -769,6 +770,17 @@ mod tests {
             json!([NOON, NOON + 60])
         );
         assert_eq!(club.left(true, NOON + 61)?[0][1], json!([3, "Solved"]));
+        Ok(())
+    }
+
+    #[test]
+    fn two_tries_in_one_second_keep_their_order() -> io::Result<()> {
+        for _ in 0..8 {
+            let club = Club::new(PAIR)?;
+            club.mate("g1", "f1", false, NOON)?;
+            club.mate("a1", "a8", false, NOON)?;
+            assert_eq!(club.left(true, NOON)?[0][1], json!([3, "Solved"]));
+        }
         Ok(())
     }
 
