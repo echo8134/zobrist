@@ -5,6 +5,7 @@ import {
   NotebookPen,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ReadOnlyBoard } from "../board/Board";
 import {
   GameNavigation,
@@ -85,6 +86,8 @@ export function References({
   const [opened, setOpened] = useState<OpenGame>();
   const [flipped, setFlipped] = useState(false);
   const [followed, setFollowed] = useState({ boardFen, search });
+  const [left, setLeft] = useState({ panel: 0, page: 0 });
+  const panel = useRef<HTMLElement>(null);
   const board = useRef<HTMLElement>(null);
   // The explored line, its matches and the open game all belong to one search of one position.
   if (followed.boardFen !== boardFen || followed.search !== search) {
@@ -177,8 +180,24 @@ export function References({
   }
 
   function open(row: Match) {
+    // The matches are out of view while a game is open, so only their list has a place to keep.
+    if (!opened && panel.current)
+      setLeft({ panel: panel.current.scrollTop, page: window.scrollY });
     setError("");
     setWanted(row);
+  }
+
+  function backToMatches() {
+    // The list needs its height back before anything can scroll to its place.
+    flushSync(() => {
+      setOpened(undefined);
+      setWanted(undefined);
+      setError("");
+    });
+    if (!panel.current) return;
+    panel.current.scrollTop = left.panel;
+    // On a phone the page scrolls instead of the panel.
+    window.scrollTo(0, left.page);
   }
 
   const opening = wanted !== undefined;
@@ -198,7 +217,7 @@ export function References({
   }
 
   return (
-    <section className="cloudPane" aria-label="Zobrist Cloud">
+    <section ref={panel} className="cloudPane" aria-label="Zobrist Cloud">
       <section ref={board} className="board panel" aria-label="Position">
         <div className="bar">
           {opened ? (
@@ -206,11 +225,7 @@ export function References({
               <IconButton
                 name="Back to matches"
                 icon={ArrowLeft}
-                onClick={() => {
-                  setOpened(undefined);
-                  setWanted(undefined);
-                  setError("");
-                }}
+                onClick={backToMatches}
               />
               {listed >= 0 && (
                 <GameNavigation
