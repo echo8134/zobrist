@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import { Answered } from "../../component";
 import type { EngineOption } from "../../generated/EngineOption";
 import {
   EngineSettings,
@@ -28,19 +29,26 @@ const hash = {
   comfortable: 1_500,
 };
 
-function settings(options: EngineOption[]) {
+function settings(options: EngineOption[], answered = (_: string) => true) {
+  const dialog = createElement(EngineSettings, {
+    name: "Stockfish 19",
+    path: "/engines/stockfish",
+    options,
+    saving: false,
+    error: "",
+    onCancel: vi.fn(),
+    onSave: vi.fn(),
+  });
   return renderToStaticMarkup(
-    createElement(EngineSettings, {
-      name: "Stockfish 19",
-      path: "/engines/stockfish",
-      options,
-      saving: false,
-      error: "",
-      onCancel: vi.fn(),
-      onSave: vi.fn(),
-    }),
+    createElement(Answered, { value: answered }, dialog),
   );
 }
+
+test("the web app shows the license of the engine that it brings with it", () => {
+  const license = 'href="/assets/stockfish-license.txt"';
+  expect(settings([hash], (type) => type === "Analysis")).toContain(license);
+  expect(settings([hash])).not.toContain("license");
+});
 
 function input(markup: string, type: string) {
   const [element = ""] =

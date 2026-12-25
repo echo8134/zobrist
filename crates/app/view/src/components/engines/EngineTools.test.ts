@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
-import type { AnalysisTarget } from "../../component";
+import { type AnalysisTarget, Answered } from "../../component";
 import type { MenuAction, MenuEntries } from "../../controls/Menu";
 import { chosenEngines, EngineTools } from "./EnginesPage";
 
@@ -44,10 +44,13 @@ function target(engine: string, running: boolean) {
   } satisfies AnalysisTarget;
 }
 
-function board(targets: AnalysisTarget[], add?: () => object) {
-  renderToStaticMarkup(
-    createElement(EngineTools, { targets, add, close, showPage }),
-  );
+function board(
+  targets: AnalysisTarget[],
+  add?: () => object,
+  answered = (_: string) => true,
+) {
+  const tools = createElement(EngineTools, { targets, add, close, showPage });
+  renderToStaticMarkup(createElement(Answered, { value: answered }, tools));
   const [properties] = toolbar.mock.lastCall ?? [];
   const { active, run, entries } = properties as {
     active: boolean;
@@ -145,4 +148,13 @@ test("Install engine… opens the page Engines and no file dialog", () => {
     .run();
   expect(showPage).toHaveBeenCalledOnce();
   expect(ask).not.toHaveBeenCalled();
+});
+
+test("the web app offers its engine and nothing that needs a desktop", () => {
+  const { names } = board(
+    [target(stockfish, false)],
+    undefined,
+    (type) => type === "Analysis" || type === "EngineInventory",
+  );
+  expect(names).toEqual(["Stockfish", "Leela Chess Zero", "Engine settings…"]);
 });

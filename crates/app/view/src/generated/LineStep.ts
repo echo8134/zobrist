@@ -8,4 +8,12 @@ export type LineStep = {
 /**
  * The move as the notation of the line writes it.
  */
-text: string, fen: string, lastMove: MoveSquares | null, };
+text: string, 
+/**
+ * The position after the move.
+ */
+fen: string, 
+/**
+ * The squares of the move.
+ */
+lastMove: MoveSquares | null, };
