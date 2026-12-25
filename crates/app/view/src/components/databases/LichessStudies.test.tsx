@@ -101,8 +101,8 @@ test("an import without a question tells where the study went or why it failed",
   function report(latest: StudyImport) {
     shown.answers = [{ name: "RookExample" }, { kind: "Ready", studies: [] }];
     shown.title = "";
-    return renderToStaticMarkup(<Files latest={latest} />).replace(
-      /<[^>]+>/g,
+    const markup = renderToStaticMarkup(<Files latest={latest} />);
+    return Array.from(markup.matchAll(/>([^<]+)/g), ([, text]) => text).join(
       "",
     );
   }
