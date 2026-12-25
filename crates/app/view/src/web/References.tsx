@@ -310,7 +310,7 @@ export function References({
               className="primary"
               onClick={() => analyze(opened.game, opened.ply)}
             >
-              <NotebookPen /> Analyze game
+              <NotebookPen /> Analyse game
             </button>
           </div>
           {error && (

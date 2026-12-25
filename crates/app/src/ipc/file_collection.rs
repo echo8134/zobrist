@@ -612,7 +612,7 @@ pub(super) fn pick_folder(dialog: FileDialogBuilder<tauri::Wry>) -> Option<FileP
 }
 
 fn database_dialog(window: &Window) -> FileDialogBuilder<tauri::Wry> {
-    file_dialog(window).add_filter("zobrist databases", &["zobrist"])
+    file_dialog(window).add_filter("Zobrist databases", &["zobrist"])
 }
 
 fn database_name(source: &Path) -> String {

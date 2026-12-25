@@ -1208,7 +1208,7 @@ export function Analyses({
         >
           <BookOpen />
           <p>
-            Open a saved analysis, choose <strong>Analyze game</strong> in a
+            Open a saved analysis, choose <strong>Analyse game</strong> in a
             reference game, or start from the first move.
           </p>
           <button
