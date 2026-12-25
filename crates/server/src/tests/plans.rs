@@ -296,6 +296,35 @@ async fn new_accounts_follow_the_plan_unless_their_limit_is_given() {
 }
 
 #[tokio::test]
+async fn an_invitation_that_an_older_server_replaced_keeps_its_own_limit() {
+    let mut preview = preview();
+    for email in ["replaced@example.test", "same@example.test"] {
+        let follows_the_plan = json!({"email":email});
+        preview
+            .change("POST", ACCOUNTS, &follows_the_plan, StatusCode::OK)
+            .await;
+    }
+    // Older servers know this file only, so they leave the list of those that follow the plan.
+    fs::write(
+        preview.shared("invited.json"),
+        r#"[{"email":"same@example.test","storageBytes":8192},
+            {"email":"replaced@example.test","storageBytes":12288}]"#,
+    )
+    .unwrap();
+    restart(&mut preview);
+    let register = preview
+        .set_limits(&limits(4096, 4096, 65536), StatusCode::OK)
+        .await;
+    assert_eq!(
+        register["invited"],
+        json!([
+            {"email":"same@example.test","storageBytes":4096},
+            {"email":"replaced@example.test","storageBytes":12288}
+        ])
+    );
+}
+
+#[tokio::test]
 async fn who_waited_with_another_plan_gets_its_limit_with_the_first_access() {
     let mut preview = preview();
     preview
