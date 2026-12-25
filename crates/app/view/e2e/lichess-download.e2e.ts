@@ -5,7 +5,12 @@ import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { answerNextPicker, pick } from "./file-picker";
 import { exportOrigin, exportPaths, replyWithPlayerGames } from "./game-export";
-import { filesAction } from "./library";
+import {
+  filesAction,
+  filesToolbar,
+  showFiles,
+  showGamesImport,
+} from "./library";
 import { removeFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
@@ -21,20 +26,13 @@ const main = (app: WebdriverIO.Browser) => app.$("main:not([hidden])");
 const panel = (app: WebdriverIO.Browser) =>
   main(app).$('section[aria-label="Import from Lichess"]');
 
-async function show(app: WebdriverIO.Browser, page: "My games" | "User") {
+async function show(app: WebdriverIO.Browser, page: "User") {
   await app.$("nav").$(`aria/${page}`).click();
   await expect(main(app).$("h1")).toHaveText(page);
 }
 
 async function openPanel(app: WebdriverIO.Browser, account: string) {
-  await show(app, "My games");
-  if (!(await panel(app).isExisting())) {
-    const toolbar = main(app).$('[role="toolbar"][aria-label="My games"]');
-    await toolbar.$("button=Import").click();
-    await toolbar
-      .$('[role="menuitem"][aria-label="Import from Lichess"]')
-      .click();
-  }
+  await showGamesImport(app, "Lichess");
   await expect(panel(app).$('p[role="status"]')).toHaveText(account);
 }
 
@@ -164,8 +162,9 @@ describe("downloading public games from My games", () => {
             await expect(main(app).$("summary span:last-of-type")).toHaveText(
               "Connected as RookExample",
             );
-            // A running download is shown without opening the Import menu again.
-            await show(app, "My games");
+            // The Import button of Files leads back to the running download.
+            await showFiles(app);
+            await filesToolbar(app).$("button=Import").click();
             await expect(status).toHaveText("RookExample: Downloading games…");
           } finally {
             await replyWithPlayerGames("games");
