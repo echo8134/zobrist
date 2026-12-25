@@ -536,6 +536,13 @@ await says("the board after the move", notation, /King's Pawn/);
 await page.play("c7", "c5");
 await pressSave();
 await until("the game saved in its place", unchanged);
+// The app keeps the open game for its next start a moment after the last change. Without that
+// record it would ask before it starts a new game.
+await until("the saved game kept for the next start", async () => {
+  const record = adb("shell", "run-as", app, "cat", "boards.json");
+  const [board] = JSON.parse(record).boards;
+  return /c5/.test(board.game) && board.game === board.original;
+});
 page.close();
 
 adb("shell", "am", "force-stop", app);
