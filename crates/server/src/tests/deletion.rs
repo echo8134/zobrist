@@ -15,15 +15,17 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::task::spawn_blocking;
+use tokio::time::sleep;
 use tower::ServiceExt;
 
-use super::Preview;
 use super::analyses::LIST;
 use super::storage::ONE;
+use super::{Preview, arguments, workos};
 use crate::User;
 use crate::engine::{self, Remote};
+use crate::reports::Reports;
 use crate::storage::{Decision, Limits, SignUp, SignUpMethod, SignedUp, Storage};
-use crate::workos::now;
+use crate::workos::{Failure, now};
 
 const ACCOUNTS: &str = "/api/admin/accounts";
 
@@ -252,6 +254,38 @@ async fn whoever_signs_in_after_the_deletion_starts_anew() {
         .await;
     let library = preview.api(new.get(LIST), StatusCode::OK).await;
     assert_eq!(library, json!({"items":[]}));
+}
+
+/// Answers as the service does, but takes its time for a code that ends in `Late`.
+fn exchange_late(request: &Value) -> Result<Vec<u8>, Failure> {
+    let mut request = request.clone();
+    if let Some(code) = request["code"].as_str().unwrap().strip_suffix("Late") {
+        let code = code.to_owned();
+        thread::sleep(Duration::from_millis(300));
+        request["code"] = code.into();
+    }
+    workos::exchange(&request)
+}
+
+#[tokio::test]
+async fn a_sign_in_that_was_on_its_way_revives_no_session_of_the_deleted_account() {
+    let mut preview = with_sign_in();
+    let config = preview.directory.path().join("config.json");
+    let options = arguments(&config, &["--port", "8134"]);
+    preview.app = crate::router(&options, Reports::default(), exchange_late).unwrap();
+    let old = preview.login("One").await;
+    preview
+        .on_account("PUT", ONE, &blocked(), StatusCode::OK)
+        .await;
+    let (new, ()) = tokio::join!(preview.login("OneLate"), async {
+        sleep(Duration::from_millis(100)).await;
+        preview.delete(ONE, StatusCode::OK).await;
+    });
+    let profile = preview.api(new.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(profile["state"], "waiting");
+    preview
+        .api(old.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
 }
 
 #[tokio::test]
