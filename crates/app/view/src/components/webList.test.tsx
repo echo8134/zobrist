@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import { Answered } from "../component";
+import { Answered, type Component } from "../component";
 import { IconBar } from "../frame/IconBar";
 import {
   compareTiles,
@@ -10,6 +10,7 @@ import {
   type TileKind,
 } from "../frame/tiles";
 import { Phone } from "../phone/Phone";
+import { components } from "./webList";
 
 vi.mock("./list", () => import("./webList"));
 
@@ -26,6 +27,13 @@ test("the web app offers no tile of a component that it leaves out", () => {
     "Engine",
   ]);
   expect(compareTiles(startTiling)).toBeUndefined();
+});
+
+test("no page of the web app promises something for today that it cannot have", () => {
+  const promising = (components as readonly Component[]).filter(
+    ({ today }) => today,
+  );
+  expect(promising.map(({ name }) => name)).toEqual([]);
 });
 
 test("the icon bar of the web app names only pages that work there", () => {
@@ -48,6 +56,7 @@ test("the icon bar of the web app names only pages that work there", () => {
   const labels = [...bar.matchAll(/<button[^>]* aria-label="([^"]+)"/g)];
   expect(labels.map((match) => match[1])).toEqual([
     "Files",
+    "Tactics",
     "Feedback",
     "Settings",
   ]);

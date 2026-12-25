@@ -15,6 +15,7 @@ import { filesAnswers } from "./files/answers";
 import type { Games } from "./games";
 import { answered } from "./invoke";
 import { usePhoneView } from "./phone";
+import { puzzleAnswers } from "./puzzles";
 import { takeSentGame } from "./sentGame";
 
 const { problem: problemLine } = styles;
@@ -63,22 +64,26 @@ export default function AppFrame({
       open.current = games;
       hearRefusals(setProblem);
       const answers = await keeper.signIn(api, account);
+      const rust = await import("./rust/zobrist_browser");
       if (left) return;
       const sent = takeSentGame();
       const refused = sent && (await openSent(sent));
       if (left) return;
       if (refused) setProblem(refused);
       const engine = engineAnswers(games);
+      const puzzles = puzzleAnswers(api, account, rust, games);
       const leave = answerWhileSignedIn({
         ...start,
         ...games.answers,
         ...engine.answers,
         ...filesAnswers(api, account),
         ...answers,
+        ...puzzles.answers,
       });
       stop = () => {
         leave();
         engine.stop();
+        puzzles.leave();
       };
       setReady(true);
     }

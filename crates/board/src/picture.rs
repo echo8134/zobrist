@@ -10,6 +10,7 @@ use zobrist_core::editor::{self, GameEditor, Place, PlacedStep, board_target};
 use zobrist_core::game::{self, AnnotationSymbol, Game, MainLine, Move};
 use zobrist_core::openings::Opening;
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::puzzle;
 
 use crate::drawing::BoardShapes;
 
@@ -322,6 +323,18 @@ impl LegalMove {
                 })
             })
             .collect()
+    }
+}
+
+impl From<puzzle::LegalMove> for LegalMove {
+    fn from(legal: puzzle::LegalMove) -> Self {
+        Self {
+            squares: MoveSquares {
+                from: legal.from,
+                to: legal.to,
+            },
+            promotion: legal.promotion,
+        }
     }
 }
 

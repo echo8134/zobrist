@@ -1,6 +1,7 @@
 import type { GameEdit } from "../component";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveAction } from "../generated/MoveAction";
+import type { PuzzlePackage } from "../generated/PuzzlePackage";
 
 export type AccountDecision = {
   state: "active" | "blocked";
@@ -122,6 +123,12 @@ export type AnalysisPicture = Omit<
   | "database"
 >;
 
+export type OfferedPuzzles = Omit<PuzzlePackage, "downloaded"> & {
+  formatVersion: number;
+  sha256: string;
+};
+export type PuzzleList = { packages: OfferedPuzzles[] };
+
 const promotionLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
 
 export class ApiError extends Error {
@@ -190,7 +197,7 @@ export function client(
     };
   }
 
-  async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  async function send(path: string, options?: RequestInit) {
     const response = await fetch(`/api/${path}`, {
       ...options,
       headers: {
@@ -211,9 +218,16 @@ export function client(
       throw new ApiError(401, ended);
     }
     if (response.status === 403 && path !== "me") refused?.();
+    if (!response.ok) {
+      const { error, reference } = await response.json();
+      throw new ApiError(response.status, error, reference);
+    }
+    return response;
+  }
+
+  async function request<T>(path: string, options?: RequestInit): Promise<T> {
+    const response = await send(path, options);
     const data = await response.json();
-    if (!response.ok)
-      throw new ApiError(response.status, data.error, data.reference);
     if (path === "me")
       webErrors = response.headers.get("X-Zobrist-Web-Errors") === "1";
     return data;
@@ -371,6 +385,25 @@ export function client(
           signal: signal ?? null,
         },
       );
+    },
+    puzzlePackages: () => request<PuzzleList>("puzzles/packages"),
+    /** Reads a package to its end and tells how many bytes have come so far. */
+    async puzzlePackage(
+      sha256: string,
+      received: (bytes: number) => void,
+      signal: AbortSignal,
+    ) {
+      const response = await send(`puzzles/packages/${sha256}`, { signal });
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      let bytes = 0;
+      const reader = response.body?.getReader();
+      for (;;) {
+        const part = await reader?.read();
+        if (!part || part.done) return new Blob(parts).arrayBuffer();
+        parts.push(part.value);
+        bytes += part.value.length;
+        received(bytes);
+      }
     },
     save({ title, pgn }: Draft, current?: Revision) {
       return request<Analysis>(

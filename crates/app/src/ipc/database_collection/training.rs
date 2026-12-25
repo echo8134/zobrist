@@ -13,10 +13,10 @@ use zobrist_core::game::{Game, Move};
 use zobrist_core::puzzle::judged_wrong;
 use zobrist_core::recall;
 
-use super::exercises::{ExerciseMove, ExercisePosition, numbered_move};
+use super::exercises::numbered_move;
 use super::{database_error, library, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
-use crate::ipc::{MoveSquares, Response, Side};
+use crate::ipc::{ExerciseMove, ExercisePosition, MoveSquares, Response, Side};
 
 const PROGRESS: &str = "repertoire-training.json";
 const COLORS: &str = "repertoire-colors.json";

@@ -5,6 +5,7 @@ import { comments } from "./comments";
 import { engines } from "./engines";
 import { files } from "./files";
 import { notation } from "./notation";
+import { tactics } from "./tactics";
 
 const { analysisTools, keepAlive, tile, view } = engines.beside;
 
@@ -20,4 +21,6 @@ export const components = [
   // The web app has one engine, so there is no page to choose engines on.
   { name: engines.name, beside: { analysisTools, keepAlive, tile, view } },
   comments,
+  // Its line for today is about mistakes in own databases, and the web app has none.
+  { name: tactics.name, page: tactics.page },
 ] as const satisfies readonly Component[];
