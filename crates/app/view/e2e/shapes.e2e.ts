@@ -145,7 +145,6 @@ describe("the shapes on the board", () => {
       "Flip board",
       "Board appearance…",
       "Clear drawings",
-      "Close tile",
     ]);
     await menu.$("button=Flip board").click();
     await expect(menu).not.toExist();
@@ -214,7 +213,6 @@ describe("the shapes on the board", () => {
     expect(await menu.$$("button").map((item) => item.getText())).toEqual([
       "Flip board",
       "Board appearance…",
-      "Close tile",
     ]);
     await browser.keys("Escape");
     await browser.keys(["Control", "z"]);
