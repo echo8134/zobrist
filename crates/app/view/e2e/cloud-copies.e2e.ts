@@ -289,4 +289,33 @@ describe("a cloud database on this computer", () => {
       cloud.close();
     }
   }).timeout(60_000);
+
+  it("opens Import again at the chosen place and starts Lichess only without an offer", async () => {
+    const cloud = await offerDownload(database(work), 9000);
+    try {
+      await withCloudApp(work, cloud.origin, async (app) => {
+        const lichess = app.$(
+          'main:not([hidden]) section[aria-label="My Lichess Studies"]',
+        );
+        const reopen = async () => {
+          const button = filesToolbar(app).$("button=Import");
+          await button.click();
+          await expect(button).toHaveAttribute("aria-pressed", "false");
+          await button.click();
+        };
+        await showDownloads(app);
+        await expect(lichess).toExist();
+        await reopen();
+        await expect(entry(app)).toBeDisplayed();
+        await expect(lichess).not.toExist();
+
+        cloud.close();
+        await reopen();
+        await expect(lichess).toBeDisplayed();
+        await expect(place(app)).not.toExist();
+      });
+    } finally {
+      cloud.close();
+    }
+  }).timeout(60_000);
 });
