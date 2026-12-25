@@ -190,8 +190,8 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
     active,
     onAccountChange,
   );
-  const google = useId();
-  const others = useId();
+  const offered = useId();
+  const apple = useId();
   const signedOut = account
     ? account.state === "SignedOut" || account.state === "Disabled"
     : error !== "";
@@ -215,16 +215,21 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                   type="button"
                   className={googleArtwork}
                   disabled={busy || account?.state !== "SignedOut"}
-                  aria-describedby={google}
-                  onClick={() => void change("SignIn")}
+                  aria-describedby={offered}
+                  onClick={() => void change({ SignIn: "Google" })}
                 >
                   Sign in with Google
                 </button>
-                <button type="button" disabled aria-describedby={others}>
+                <button type="button" disabled aria-describedby={apple}>
                   <AppleLogo />
                   Sign in with Apple
                 </button>
-                <button type="button" disabled aria-describedby={others}>
+                <button
+                  type="button"
+                  disabled={busy || account?.state !== "SignedOut"}
+                  aria-describedby={offered}
+                  onClick={() => void change({ SignIn: "Email" })}
+                >
                   <Mail aria-hidden="true" />
                   Sign in with email
                 </button>
@@ -259,7 +264,7 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
                 Signed in as <bdi>{account.name}</bdi>
               </>
             ) : account?.state === "Waiting" ? (
-              "Waiting for Google in your browser"
+              "Waiting for your sign-in in the browser"
             ) : account?.state === "Finishing" ? (
               "Finishing sign-in…"
             ) : account?.state === "SigningOut" ? (
@@ -271,12 +276,12 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
           <p className={description}>
             {signedOut && (
               <>
-                <span id={google}>
+                <span id={offered}>
                   {account?.state === "Disabled"
-                    ? "Google is unavailable because sign-in is not set up in this copy of Zobrist."
-                    : "Use Google to sign in or create an account."}
+                    ? "Google and email are unavailable because sign-in is not set up in this copy of Zobrist."
+                    : "Use Google or email to sign in or create an account."}
                 </span>{" "}
-                <span id={others}>Apple and email are unavailable.</span>{" "}
+                <span id={apple}>Apple is unavailable.</span>{" "}
               </>
             )}
             Closed beta access is granted separately.

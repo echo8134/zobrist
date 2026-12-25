@@ -19,7 +19,7 @@ use super::cloud::{CloudAccess, CloudRefusal, agent, is_code, secure_origin};
 const SIGN_IN: &str = "/desktop/callback";
 const SIGN_OUT: &str = "/desktop/signed-out";
 const FAILED: &str = "Could not sign in to Zobrist. Try again.";
-const DENIED: &str = "Google sign-in was refused. Try again.";
+const DENIED: &str = "The sign-in was refused. Try again.";
 const CANCELLED: &str = "Sign-in cancelled.";
 const UNREACHABLE: &str =
     "Zobrist Cloud could not be reached. Check your connection and try again.";
@@ -35,12 +35,30 @@ const TIMEOUT: &str = "Sign-in timed out. Try again.";
 pub enum ZobristAction {
     /// Read the current session.
     State,
-    /// Ask Google to identify the player through `WorkOS`.
-    SignIn,
+    /// Let the player sign in through `WorkOS` in the browser.
+    SignIn(SignInMethod),
     /// Stop waiting for the browser.
     Cancel,
     /// Forget the local session before visiting `WorkOS`.
     SignOut,
+}
+
+/// How the player proves who they are.
+#[derive(Clone, Copy, Deserialize, TS)]
+pub enum SignInMethod {
+    /// The account at Google.
+    Google,
+    /// The page of `WorkOS` that asks for an email address.
+    Email,
+}
+
+impl SignInMethod {
+    fn provider(self) -> &'static str {
+        match self {
+            Self::Google => "GoogleOAuth",
+            Self::Email => "authkit",
+        }
+    }
 }
 
 /// Only presentation data crosses IPC.
@@ -266,14 +284,14 @@ impl ZobristAccount {
                     *status = Status::SignedOut(signing_out.then_some(LOCAL_ONLY));
                 }
             }
-            ZobristAction::SignIn => {
+            ZobristAction::SignIn(method) => {
                 if matches!(*self.status(), Status::SignedOut(_)) {
                     let client = provider.client_id();
                     let mut status = self.status();
                     if matches!(*status, Status::SignedOut(_)) {
                         *status = match client {
                             Ok(client) => {
-                                self.start(provider, &Visit::SignIn(&client), open, focus)
+                                self.start(provider, &Visit::SignIn(&client, method), open, focus)
                             }
                             Err(message) => Status::SignedOut(Some(message)),
                         };
@@ -356,7 +374,7 @@ fn random() -> io::Result<String> {
 /// Why the player visits the browser.
 enum Visit<'a> {
     /// To sign in to this `WorkOS` application.
-    SignIn(&'a str),
+    SignIn(&'a str, SignInMethod),
     /// To end this session of `WorkOS`.
     SignOut(&'a str),
 }
@@ -402,7 +420,7 @@ impl Attempt {
                 ]);
                 None
             }
-            Visit::SignIn(client) => {
+            Visit::SignIn(client, method) => {
                 let state = random()?;
                 let verifier = random()?;
                 let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -410,7 +428,7 @@ impl Attempt {
                 address.query_pairs_mut().extend_pairs([
                     ("client_id", *client),
                     ("redirect_uri", &format!("http://{host}{SIGN_IN}")),
-                    ("provider", "GoogleOAuth"),
+                    ("provider", method.provider()),
                     ("response_type", "code"),
                     ("state", &state),
                     ("code_challenge", &challenge),
@@ -811,7 +829,7 @@ mod tests {
     #[test]
     fn a_failed_sign_in_says_why() {
         for (status, message) in [
-            (403, "Google sign-in was refused. Try again."),
+            (403, "The sign-in was refused. Try again."),
             (
                 404,
                 "Zobrist Cloud does not offer this sign-in yet. Try again later.",
@@ -848,7 +866,7 @@ mod tests {
         let (origin, _requests) = server(vec![(404, json!({}))]);
         let account = ZobristAccount::with(Some(provider(&origin)), None);
         let row = account.apply(
-            ZobristAction::SignIn,
+            ZobristAction::SignIn(SignInMethod::Google),
             |_| Err(io::Error::other("a browser opened")),
             || {},
         );
@@ -860,6 +878,23 @@ mod tests {
                 )
             }
         );
+    }
+
+    #[test]
+    fn each_way_to_sign_in_asks_for_its_own_page() {
+        for (method, page) in [
+            (SignInMethod::Google, "GoogleOAuth"),
+            (SignInMethod::Email, "authkit"),
+        ] {
+            let attempt =
+                Attempt::listen(&provider(UNUSED), &Visit::SignIn("client_preview", method))
+                    .unwrap();
+            let asked = attempt
+                .address
+                .query_pairs()
+                .find(|(name, _)| name == "provider");
+            assert_eq!(asked, Some(("provider".into(), page.into())));
+        }
     }
 
     #[test]
@@ -907,7 +942,7 @@ mod tests {
                 "Signed out on this device. WorkOS sign-out could not be confirmed in the browser.",
             ),
             (
-                ZobristAction::SignIn,
+                ZobristAction::SignIn(SignInMethod::Google),
                 "Could not open your browser. Try again.",
             ),
         ] {
@@ -947,7 +982,11 @@ mod tests {
 
     #[test]
     fn only_a_single_matching_browser_return_is_accepted() {
-        let attempt = Attempt::listen(&provider(UNUSED), &Visit::SignIn("client_preview")).unwrap();
+        let attempt = Attempt::listen(
+            &provider(UNUSED),
+            &Visit::SignIn("client_preview", SignInMethod::Google),
+        )
+        .unwrap();
         let state = &attempt.proof.as_ref().unwrap().state;
         let host = &attempt.host;
         let callback = |path: &str, host: &str| {
@@ -966,8 +1005,11 @@ mod tests {
 
     #[test]
     fn accepts_a_browser_request_split_across_writes() {
-        let mut attempt =
-            Attempt::listen(&provider(UNUSED), &Visit::SignIn("client_preview")).unwrap();
+        let mut attempt = Attempt::listen(
+            &provider(UNUSED),
+            &Visit::SignIn("client_preview", SignInMethod::Google),
+        )
+        .unwrap();
         let state = &attempt.proof.as_ref().unwrap().state;
         let mut browser = TcpStream::connect(&attempt.host).unwrap();
         write!(
@@ -989,8 +1031,11 @@ mod tests {
 
     #[test]
     fn deadline_ends_an_attempt_without_opening_a_browser() {
-        let mut attempt =
-            Attempt::listen(&provider(UNUSED), &Visit::SignIn("client_preview")).unwrap();
+        let mut attempt = Attempt::listen(
+            &provider(UNUSED),
+            &Visit::SignIn("client_preview", SignInMethod::Google),
+        )
+        .unwrap();
         attempt.deadline = Instant::now();
         let ticket = Arc::new(());
         let pending = Arc::downgrade(&ticket);
