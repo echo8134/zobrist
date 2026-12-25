@@ -1,5 +1,5 @@
-//! Writes any bytes as a game database of format version 1 again in the current format. The mutator
-//! changes one part at a time and then repairs the table and checksums, because the upgrade
+//! Writes any bytes as a game database of format version 1 or 2 again in the current format. The
+//! mutator changes one part at a time and then repairs the table and checksums, because the upgrade
 //! refuses a file at the first wrong one.
 #![no_main]
 
@@ -8,11 +8,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
-use zobrist_fuzz::{random, scratch, version_1_file, version_1_parts, within_memory, write};
+use zobrist_fuzz::{
+    Collection, VERSION, mutate_collection, random, scratch, version_1_file, version_1_parts,
+    within_memory, write,
+};
 use zobrist_store::{Database, PendingWrite, upgrade_database};
 
-/// A start for a run without a corpus.
-const SOUND: &[u8] = include_bytes!("../../crates/store/tests/fixtures/version-1.zobrist");
+/// Starts for a run without a corpus.
+const VERSION_1: &[u8] = include_bytes!("../../crates/store/tests/fixtures/version-1.zobrist");
+const VERSION_2: &[u8] = include_bytes!("../../crates/store/tests/fixtures/version-2.zobrist");
 
 thread_local! {
     static DIRECTORY: LazyCell<PathBuf> = LazyCell::new(scratch);
@@ -25,14 +29,29 @@ fn check(bytes: &[u8], directory: &Path) {
         assert!(fs::read(&path).expect("the old file") == bytes);
         return;
     }
-    let Some([records, ..]) = version_1_parts(bytes) else {
+    if fs::read(&path).expect("the new file") == bytes {
+        // The upgrade leaves a file of the current version alone, even a damaged one.
         return;
-    };
+    }
     let mut database = Database::open(&path).expect("an upgraded database");
     database.verify().expect("sound checksums");
-    assert_eq!(database.game_count(), records.len() as u64 / 18);
-    let mut games = database.games().expect("its games");
-    assert!(games.all(|game| game.is_ok()));
+    let count = database.game_count();
+    let games: Result<Vec<_>, _> = database.games().expect("its games").collect();
+    let games = games.expect("only sound games");
+    assert_eq!(games.len() as u64, count);
+    if let Some([records, ..]) = version_1_parts(bytes) {
+        assert_eq!(count, records.len() as u64 / 18);
+    } else if let Some(mut earlier) = Collection::read(bytes)
+        && earlier.version == 2
+    {
+        // Without its indexes it is a file of the current version, which holds the same games.
+        earlier.version = VERSION;
+        earlier.indexes.clear();
+        write(&path, &earlier.file());
+        let mut database = Database::open(&path).expect("the games of the earlier version");
+        let kept = database.games().expect("its games");
+        assert!(kept.map(|game| game.expect("a sound game")).eq(games));
+    }
 }
 
 fuzz_target!(|bytes: &[u8]| {
@@ -46,7 +65,11 @@ fuzz_mutator!(|data: &mut [u8], size: usize, max_size: usize, seed: u32| {
     if random(&mut seed).is_multiple_of(32) {
         return fuzzer_mutate(data, size, max_size);
     }
-    let Some(mut parts) = version_1_parts(&data[..size]).or_else(|| version_1_parts(SOUND)) else {
+    if data[..size].get(8) == Some(&2) || random(&mut seed).is_multiple_of(64) {
+        return mutate_collection(data, size, max_size, seed, 2, VERSION_2);
+    }
+    let Some(mut parts) = version_1_parts(&data[..size]).or_else(|| version_1_parts(VERSION_1))
+    else {
         return size;
     };
     let used = version_1_file(&parts).len();

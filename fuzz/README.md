@@ -9,7 +9,7 @@ These targets feed damaged input to the readers of zobrist. They need [cargo-fuz
 | `archive` | Any bytes as a ZIP or Zstandard file of PGN |
 | `database` | A game database with one changed part and valid checksums |
 | `position_index` | A position index with a few changed bytes and valid checksums |
-| `upgrade` | A game database of format version 1 with one changed part and valid checksums |
+| `upgrade` | A game database of format version 1 or 2 with one changed part and valid checksums |
 | `uci` | A program that answers with any bytes as a chess engine |
 | `remote` | Any bytes as a message between an app, the web server and a computer that runs an engine, and as a position that an app asks for |
 | `cloud` | Any bytes as what Lichess or ChessDB answers about a position |
