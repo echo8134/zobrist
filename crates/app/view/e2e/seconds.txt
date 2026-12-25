@@ -53,6 +53,6 @@
 29 tile-faces.e2e.ts
 29 tiles.e2e.ts
 10 update.e2e.ts
-9 welcome.e2e.ts
+22 welcome.e2e.ts
 30 window.e2e.ts
 7 zobrist-account.e2e.ts

@@ -59,6 +59,7 @@ import { copyTiles, useTiles } from "./TileLayer";
 import { type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
 import { samplePgn, steps, welcome } from "./tourSteps";
+import { WelcomeAccount } from "./WelcomeAccount";
 
 declare global {
   interface WindowEventMap {
@@ -248,7 +249,10 @@ export function Frame() {
   const [recording, setRecording] = useState(noSteps);
   // Absent until the first opening, so that the app reads no key before.
   const [assistantOpen, setAssistantOpen] = useState<boolean>();
-  const [tour, setTour] = useState<"For a new player" | "From the menu">();
+  const [tour, setTour] = useState<
+    "Account" | "For a new player" | "After the account" | "From the menu"
+  >();
+  const signsIn = useRef(false);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -320,6 +324,13 @@ export function Frame() {
     const heard: {
       [Notice in keyof Notices]?: (detail: Notices[Notice]) => void;
     } = {
+      zobristAccountChanged: async () => {
+        if (!signsIn.current) return;
+        const { row } = await ask({ type: "ZobristAccount", action: "State" });
+        if (row.state !== "SignedIn") return;
+        signsIn.current = false;
+        setTour("After the account");
+      },
       accountsChanged: () => updateAccounts((revision) => revision + 1),
       libraryChanged: () => updateLibrary((revision) => revision + 1),
       databaseWritten: () => updateLibrary((revision) => revision + 1),
@@ -443,6 +454,16 @@ export function Frame() {
     close: closeBoard,
     afterSave,
   } = usePaneChanges(newest, boards, hasDraft, restoreFocus);
+  function endWelcome() {
+    setTour(undefined);
+    void ask({ type: "EndWelcome" });
+  }
+  const welcomeNewPlayer = useCallback(async () => {
+    const player = await ask({ type: "IsNewPlayer" });
+    if (!player.new) return;
+    const { row } = await ask({ type: "ZobristAccount", action: "State" });
+    setTour(row.state === "SignedOut" ? "Account" : "For a new player");
+  }, []);
   const restoring = useRef<Promise<boolean> | undefined>(undefined);
   const restore = useCallback(() => {
     if (restoring.current !== undefined) return;
@@ -451,9 +472,7 @@ export function Frame() {
       (answer) => {
         change(answer);
         setProblem(answer.warning);
-        void ask({ type: "IsNewPlayer" }).then(
-          (player) => player.new && setTour("For a new player"),
-        );
+        void welcomeNewPlayer();
         return true;
       },
       (error: unknown) => {
@@ -462,7 +481,7 @@ export function Frame() {
         return false;
       },
     );
-  }, [change]);
+  }, [change, welcomeNewPlayer]);
 
   useLayoutEffect(() => {
     let closing: AbortController | undefined;
@@ -861,16 +880,28 @@ export function Frame() {
           </p>
         </dialog>
       )}
-      {tour && (
-        <Tour
-          now={() => newest.current}
-          change={change}
-          newPlayer={tour === "For a new player"}
-          onClose={() => {
+      {tour === "Account" ? (
+        <WelcomeAccount
+          onSignIn={() => {
+            // The welcome goes on once the player has signed in, or at the next start.
+            signsIn.current = true;
             setTour(undefined);
-            if (tour === "For a new player") void ask({ type: "EndWelcome" });
+            tell("connectAccount", { service: "Zobrist" });
           }}
+          onContinue={() => setTour("After the account")}
+          onLeave={endWelcome}
         />
+      ) : (
+        tour && (
+          <Tour
+            now={() => newest.current}
+            change={change}
+            newPlayer={tour === "For a new player"}
+            onClose={() =>
+              tour === "From the menu" ? setTour(undefined) : endWelcome()
+            }
+          />
+        )
       )}
       {(problem || checkpointProblem) && (
         <p role="alert" className={problemLine}>
