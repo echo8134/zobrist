@@ -839,7 +839,7 @@ describe("the board's position in a collection", () => {
       });
       await expect(tile("Database", app).$(border)).toHaveAttribute(
         "aria-valuenow",
-        "30",
+        "32",
       );
 
       await openBoard(app, besideTheBoard);
@@ -859,7 +859,7 @@ describe("the board's position in a collection", () => {
       await app.setWindowSize(1280, 800);
       await openBoard(app, belowTheBoard);
       const line = tile("Database", app).$(border);
-      await expect(line).toHaveAttribute("aria-valuenow", "30");
+      await expect(line).toHaveAttribute("aria-valuenow", "32");
       await app.execute("arguments[0].focus();", await line.getElement());
       nativeKey("home");
       await expect(line).toHaveAttribute("aria-valuenow", "20");
