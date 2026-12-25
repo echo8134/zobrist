@@ -34,7 +34,7 @@ export function leaveBoards(api: Client) {
   void running?.keeper.leave(api);
 }
 
-/** How many games of this account a sign-out would lose. */
+/** How many games and refused comments of this account a sign-out would lose. */
 export async function unsavedGames(owner: string) {
   const { keeper } = await openBoards();
   return keeper.unsavedBeforeSignOut(owner);
