@@ -3,6 +3,7 @@ use std::fs;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
+use tower::ServiceExt as _;
 
 use super::analyses::{LIST, PGN, SECOND, save};
 use super::{Preview, router};
@@ -30,13 +31,16 @@ impl Preview {
         self.app = router(&path, None).unwrap();
     }
 
-    async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
-        let request = Request::put(format!("{ACCOUNTS}/{id}"))
+    fn decision(&self, id: &str, standing: &Value) -> Request<Body> {
+        Request::put(format!("{ACCOUNTS}/{id}"))
             .header(header::AUTHORIZATION, format!("Bearer {}", self.alice))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(standing.to_string()))
-            .unwrap();
-        self.api(request, status).await
+            .unwrap()
+    }
+
+    async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
+        self.api(self.decision(id, standing), status).await
     }
 }
 
@@ -357,11 +361,11 @@ async fn analyses_from_before_the_first_record_count() {
 }
 
 #[tokio::test]
-async fn at_most_one_hundred_accounts_wait() {
+async fn at_most_ten_thousand_accounts_wait() {
     let mut preview = Preview::administered(&google("approval"));
     let waiting = preview.login("One").await;
     let analyses = preview.directory.path().join("config.json.analyses");
-    for number in 1..100 {
+    for number in 2..10_000 {
         let id = format!("workos:{number}");
         let folder = analyses.join(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&id)));
         fs::create_dir(&folder).unwrap();
@@ -369,15 +373,23 @@ async fn at_most_one_hundred_accounts_wait() {
         fs::write(folder.join("account.json"), record.to_string()).unwrap();
     }
     preview.configure(&json!({}));
+    preview.login("Two").await;
     let attempt = preview.start().await;
     preview
-        .reject(attempt.callback("Two"), "/?login=failed")
+        .reject(attempt.callback("Member1"), "/?login=failed")
         .await;
     // Whoever already waits can still sign in and see that.
     drop(waiting);
     preview.login("One").await;
-    preview.decide(ONE, &active(0), StatusCode::OK).await;
-    preview.login("Two").await;
+    // The answer lists every account, which is more than `decide` reads.
+    let response = preview
+        .app
+        .clone()
+        .oneshot(preview.decision(ONE, &active(0)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    preview.login("Member1").await;
 }
 
 #[test]

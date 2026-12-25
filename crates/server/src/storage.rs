@@ -13,7 +13,7 @@ use tempfile::NamedTempFile;
 use crate::log::{Event, Log};
 
 const RECORD: &str = "account.json";
-const MAX_WAITING: usize = 100;
+const MAX_WAITING: usize = 10_000;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
 const BLOCK: u64 = 4096;
 /// The folder of an account that holds its feedback, which does not count as used storage.
