@@ -1,6 +1,7 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CloudButton } from "../controls/CloudCatalog";
+import { ThemeSettings } from "../frame/Theme";
 import { Analyses, type Editor } from "./Analyses";
 import {
   type Analysis,
@@ -110,7 +111,6 @@ const editAnalysis = vi.fn(async (pgn: string, place: number[]) => ({
 }));
 const save = vi.fn<() => Promise<Analysis>>();
 const api = { analyses, analysis, editAnalysis, save } as unknown as Client;
-const setTheme = vi.fn();
 const confirm = vi.fn<() => boolean>();
 const onPending = () => {};
 const keys = new Set<(event: object) => void>();
@@ -164,8 +164,6 @@ function draw() {
         return view.shown ? "Cloud listens" : "Cloud rests";
       },
       account: <button type="submit">Sign out</button>,
-      theme: "System",
-      setTheme,
     });
     for (const { props } of parts(page)) {
       const { ref, children } = props;
@@ -293,7 +291,6 @@ beforeEach(() => {
   analyses.mockReset().mockResolvedValue({ items: [saved] });
   analysis.mockReset().mockResolvedValue(saved);
   editAnalysis.mockClear();
-  setTheme.mockClear();
   confirm.mockReset().mockReturnValue(true);
   openWindow(1280);
   vi.stubGlobal("document", {
@@ -580,22 +577,22 @@ test("a search result replaces a changed draft only after the player agrees", as
   expect(workspace()?.focused).toBe(true);
 });
 
-test("User holds the account controls and Settings switches the theme", async () => {
+test("User holds the account controls and Settings the themes of the desktop app", async () => {
   await settle();
+  await press("View");
+  const view = parts(page).find(({ props }) => props.entries);
+  expect(view?.props.entries?.map(({ name }) => name)).toEqual([
+    "My analyses",
+    "Refresh analyses",
+    "Cloud",
+  ]);
   const signOut = () =>
     parts(page).filter((part) => nameOf(part) === "Sign out");
   expect(signOut()).toHaveLength(0);
   await press("User");
   expect(signOut()).not.toHaveLength(0);
   await press("Settings");
-  const choices = parts(page).filter(({ type }) => type === "input");
-  expect(choices.map(({ props }) => [props.value, props.checked])).toEqual([
-    ["System", true],
-    ["Light", false],
-    ["Dark", false],
-  ]);
-  choices[2]?.props.onChange?.({});
-  expect(setTheme.mock.calls).toEqual([["Dark"]]);
+  expect(parts(page).map(({ type }) => type)).toContain(ThemeSettings);
 });
 
 test("Databases and the View menu still reach the saved analyses", async () => {

@@ -17,7 +17,7 @@ test("sign-in with Google or email is optional and never submits a personal code
   expect(codeOnly).not.toContain("/auth/email");
   const both = renderToStaticMarkup(<Login google error="" signIn={vi.fn()} />);
   expect(both).toMatch(
-    /<form action="\/auth\/google" method="post"><button type="submit"[^>]*><picture>.*<img[^>]* alt="Sign in with Google"[^>]*\/><\/picture><\/button><\/form>/,
+    /<form action="\/auth\/google" method="post"><button type="submit"[^>]*>Sign in with Google<\/button><\/form>/,
   );
   expect(both).toMatch(
     /<form action="\/auth\/email" method="post"><button type="submit"[^>]*>Continue with email<\/button><\/form>/,
@@ -274,8 +274,6 @@ test("a conflict keeps the draft on screen without offering another stale update
       editor={afterConflict({ current, title: "New title", pgn: "1. d4 *" })}
       edit={vi.fn()}
       account="Ada"
-      theme="System"
-      setTheme={vi.fn()}
     />,
   );
   expect(view).toContain('value="New title"');
@@ -458,8 +456,6 @@ test("a fresh board starts clean without claiming a saved version", () => {
       editor={blank}
       edit={vi.fn()}
       account="Ada"
-      theme="System"
-      setTheme={vi.fn()}
     />,
   );
   expect(view).toContain("New game");
