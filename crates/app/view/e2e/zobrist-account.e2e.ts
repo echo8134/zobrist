@@ -218,7 +218,7 @@ describe("optional Zobrist account", () => {
             const callback = params.get("redirect_uri");
             expect(state).toMatch(/^[\w-]{43}$/);
             expect(callback).toMatch(
-              /^http:\/\/127\.0\.0\.1:\d+\/desktop\/callback$/,
+              /^http:\/\/127\.0\.0\.1:\d+\/desktop\/127\.0\.0\.1:\d+\/callback$/,
             );
             return { state, callback };
           }
@@ -271,7 +271,7 @@ describe("optional Zobrist account", () => {
           expect(logout.searchParams.get("session_id")).toBe("session_One");
           const destination = logout.searchParams.get("return_to") ?? "";
           expect(destination).toMatch(
-            /^http:\/\/127\.0\.0\.1:\d+\/desktop\/signed-out$/,
+            /^http:\/\/127\.0\.0\.1:\d+\/desktop\/127\.0\.0\.1:\d+\/signed-out$/,
           );
           await expect(section().$('[role="status"]')).toHaveText(
             "Signed out here. Waiting for WorkOS…",

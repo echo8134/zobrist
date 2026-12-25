@@ -358,6 +358,9 @@ fn preview_access_needs_a_safe_origin_and_a_long_single_line_code() {
         "https://cloud.example.test/api",
         "https://cloud.example.test?next=1",
         "https://cloud.example.test#top",
+        "https://.",
+        "https://..",
+        "https://...:8443",
     ] {
         assert!(
             CloudAccess::preview(origin, CODE.as_bytes()).is_none(),
