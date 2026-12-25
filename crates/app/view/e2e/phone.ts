@@ -394,6 +394,38 @@ await page.pressText("club");
 await says("the games after a restart", found, /Ada/);
 adb("shell", "input", "keyevent", "KEYCODE_BACK");
 await says("the list after the back key", list, /club 2/);
+await page.press("Back");
+
+const search = 'section[aria-label="Position search"]';
+await page.press("New game");
+await until(
+  "the start position",
+  async () => (await page.text(notation)).trim() === "",
+);
+await page.press("Start engine");
+await until("a depth before the search", depth);
+await page.pressText("Position search");
+await says("the moves of three games", search, /3 games with a next move/);
+photograph("10-search");
+await page.pressText("d4");
+await until(
+  "one game with d4",
+  async () => (await page.count(`${search} li`)) === 1,
+);
+await page.pressText("Notation");
+await until(
+  "the engine that ran on",
+  async () => (await page.count('button[aria-label="Stop engine"]')) === 1,
+);
+await page.press("Stop engine");
+await page.pressText("Position search");
+await page.pressText("Ada Example");
+await page.pressText("Open game");
+await says("the whole found game", notation, /d4.*d5.*c4/s);
+await page.play("a7", "a6");
+await page.pressText("Position search");
+await says("no games", search, /No game reaches this position/);
+photograph("11-none");
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(
