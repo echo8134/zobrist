@@ -95,11 +95,10 @@ use tauri::async_runtime::{Mutex, RwLock, spawn_blocking};
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, GameBuilder};
-use zobrist_core::pgn::{self, Entry};
 
 use zobrist_board::{
     BoardShapes, CurrentPlace, EditorPicture, LegalMove, MoveSquares, NotationMove, Side, Tag,
-    comment_texts, pgn_text, square, start_position,
+    comment_texts, first_game, pgn_text, square, start_position,
 };
 pub use zobrist_board::{
     DatabaseGame, Diagram, EditableTag, GameResult, MoveAction, MoveEdit, MoveSymbol,
@@ -1303,28 +1302,21 @@ impl Games {
     }
 
     fn open_pgn(&mut self, text: &str) -> Option<OpenedGame> {
-        let mut first = None;
-        pgn::read_games(text.as_bytes(), |entry| {
-            if first.is_none()
-                && let Entry::Game { game, problem, .. } = entry
-            {
-                first = Some((game, problem));
-            }
-        })
-        .ok()?;
-        let (game, problem) = first?;
-        let problem = problem.map(|problem| {
-            let moves = game.counts().main_line_moves;
-            let noun = if moves == 1 { "move" } else { "moves" };
-            format!("{}, {moves} {noun} kept", problem.reason)
-        });
+        let (game, problem) = first_game(text)?;
         let source = GameSource::copy_of(&game);
-        let (game, picture) = self.open(*game, source);
+        let (game, picture) = self.open(game, source);
         Some(OpenedGame {
             game,
             picture,
             problem,
         })
+    }
+
+    fn edit_move(&mut self, edit: MoveEdit) -> Option<GamePicture> {
+        let open = self.open_games.get_mut(&edit.game)?;
+        let revision = open.position.revision;
+        open.edit(|editor| edit.apply(editor, revision))?;
+        Some(open.picture())
     }
 
     fn edit<T>(
@@ -1445,11 +1437,7 @@ impl Games {
                 picture: self.edit(game, |editor| editor.go_to(Place(place))),
             },
             Request::EditMove(edit) => Response::EditMove {
-                picture: self.open_games.get_mut(&edit.game).and_then(|open| {
-                    let revision = open.position.revision;
-                    open.edit(|editor| edit.apply(editor, revision))?;
-                    Some(open.picture())
-                }),
+                picture: self.edit_move(edit),
             },
             Request::SetComment { game, text } => Response::SetComment {
                 picture: self.edit(game, |editor| editor.set_comment(&text)),
