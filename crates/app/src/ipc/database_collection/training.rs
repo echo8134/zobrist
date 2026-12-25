@@ -1136,7 +1136,7 @@ mod tests {
 
     #[test]
     fn chosen_games_are_gone_through_once_also_when_known() -> io::Result<()> {
-        let club = Club::new(THREE_LINES, "WhiteRepertoire")?;
+        let club = Club::new(THREE_LINES, &["WhiteRepertoire"])?;
         let chosen = Chosen(&club, &[2, 3]);
         let mut known = Vec::new();
         for now in [NOON, NOON + HOUR] {
@@ -1164,7 +1164,7 @@ mod tests {
 
     #[test]
     fn a_miss_in_a_chosen_game_comes_back_in_the_daily_training() -> io::Result<()> {
-        let club = Club::new(THREE_LINES, "WhiteRepertoire")?;
+        let club = Club::new(THREE_LINES, &["WhiteRepertoire"])?;
         let chosen = Chosen(&club, &[1]);
         let training = chosen.start()?;
         let training = chosen.right(&training, "e2", "e4", NOON)?;
