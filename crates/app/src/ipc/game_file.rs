@@ -84,7 +84,7 @@ impl DatabaseSource {
             || self.resolved == resolved
             || same_file::is_same_file(&self.resolved, resolved).map_err(|_| {
                 io::Error::other(
-                    "The source cannot be verified. Restore its location or save a PGN copy.",
+                    "Could not check the database that this game came from. Make it available again or save a PGN copy.",
                 )
             })?
         {
@@ -447,10 +447,10 @@ pub(super) fn delete(listed: ListedPgnGame, history: &SaveHistory) -> FirstStep 
                 history_at(root),
             ),
             SaveHistory::Unavailable(reason) => Err(io::Error::other(format!(
-                "Could not delete game {number}. The current bytes could not be kept. {reason}"
+                "Could not delete game {number}. The current state of the file could not be kept. {reason}"
             ))),
             SaveHistory::Disabled => Err(io::Error::other(format!(
-                "Could not delete game {number}. The current bytes could not be kept. No app data folder is available."
+                "Could not delete game {number}. The current state of the file could not be kept. No app data folder is available."
             ))),
         };
         move |games: &mut Games| {

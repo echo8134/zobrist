@@ -366,6 +366,12 @@ impl Conversation {
         (conversation, vec!["uci".to_owned()])
     }
 
+    /// Ends each search by itself after this time.
+    pub(super) fn with_thinking_time(mut self, thinking_time: Duration) -> Self {
+        self.analysis.thinking_time = Some(thinking_time);
+        self
+    }
+
     /// Follows the newest position and immediately clears lines when its search changes.
     pub fn set_search(
         &mut self,

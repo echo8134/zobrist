@@ -81,7 +81,12 @@ test("a pasted game is a copy that has nothing to save before its first change",
   expect(opened?.problem).toBeNull();
   expect(opened?.picture).toMatchObject({ canSaveCopy: true, unsaved: false });
   const none = await ask({ type: "OpenPgnText", text: "no game" });
-  expect(none.opened).toBeNull();
+  expect(none).toEqual({ type: "OpenPgnText", opened: null, further: 0 });
+  const several = `${petrov}\n1. d4 *\n\n1. c4 *`;
+  expect(await ask({ type: "OpenPgnText", text: several })).toMatchObject({
+    opened: { game: 2 },
+    further: 2,
+  });
 });
 
 test("a very large text is refused before anything reads it", async () => {
@@ -92,6 +97,37 @@ test("a very large text is refused before anything reads it", async () => {
     "This text is too large. Zobrist in the browser opens up to 5 MB at once.",
   );
   expect(games.numbers()).toEqual([1]);
+});
+
+test("a pasted game is named after its players, or else after its event", async () => {
+  const { games } = await setUp();
+  const { found } = games.pasted(`[Event "?"]
+[White "?"]
+[Black "?"]
+
+1. e4 *
+
+[Event "Club championship"]
+[White "Ann"]
+[Black "?"]
+
+1. d4 *
+
+[Event "Rook endings: Lucena"]
+
+1. c4 *
+
+[Event "   "]
+[White " "]
+
+1. Nf3 *
+`);
+  expect(found.map(({ title }) => title)).toEqual([
+    "Pasted game 1",
+    "Ann - Black",
+    "Rook endings: Lucena",
+    "Pasted game 4",
+  ]);
 });
 
 test("a saved game counts as changed until the server holds its text", async () => {

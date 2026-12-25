@@ -6,6 +6,7 @@ import { newAnalysisPath } from "../web/saving";
 import { comments } from "./comments";
 import { databases } from "./databases";
 import { engines } from "./engines";
+import { evaluation } from "./evaluation";
 import { files } from "./files";
 import { notation } from "./notation";
 import { tactics } from "./tactics";
@@ -36,6 +37,7 @@ export const components = [
   watchDrafts(notation),
   // The web app has one engine, so there is no page to choose engines on.
   { name: engines.name, beside: { analysisTools, keepAlive, tile, view } },
+  evaluation,
   cloud,
   comments,
   user,
