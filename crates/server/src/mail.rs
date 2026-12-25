@@ -130,7 +130,10 @@ impl Mail {
         (self.0.post)(key, &body)
     }
 
+    // Both changes hold the settings for as long as they touch the file. Two at the same time would
+    // otherwise leave a file that does not match what the server does until its next start.
     fn store(&self, settings: Settings) -> io::Result<()> {
+        let mut current = self.settings();
         let folder = self.0.file.parent().ok_or(ErrorKind::NotFound)?;
         fs::create_dir_all(folder)?;
         // Only the account of the server can read a temporary file, and it stays that way.
@@ -138,16 +141,17 @@ impl Mail {
         serde_json::to_writer(&mut staged, &settings)?;
         staged.as_file().sync_all()?;
         staged.persist(&self.0.file)?;
-        *self.settings() = Some(settings);
+        *current = Some(settings);
         Ok(())
     }
 
     fn turn_off(&self) -> io::Result<()> {
+        let mut current = self.settings();
         match fs::remove_file(&self.0.file) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             Ok(()) | Err(_) => (),
         }
-        *self.settings() = None;
+        *current = None;
         Ok(())
     }
 }

@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
+use tower::ServiceExt;
 
 use super::storage::ONE;
 use super::{Preview, arguments};
@@ -253,6 +254,34 @@ async fn settings_that_resend_does_not_take_change_nothing() {
 }
 
 #[tokio::test]
+async fn changes_at_the_same_time_leave_the_settings_that_a_restart_reads() {
+    let resend = Resend::default();
+    let mut preview = Preview::with_email(&resend);
+    for _ in 0..200 {
+        let changes = (0..8).map(|number| {
+            let settings = json!({"to":format!("team{number}@example.test"),"key":KEY});
+            let request = Request::builder()
+                .method(if number % 4 == 0 { "DELETE" } else { "PUT" })
+                .uri(EMAIL)
+                .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(settings.to_string()))
+                .unwrap();
+            tokio::spawn(preview.app.clone().oneshot(request))
+        });
+        for change in changes.collect::<Vec<_>>() {
+            assert_eq!(change.await.unwrap().unwrap().status(), StatusCode::OK);
+        }
+        let running = preview.get(EMAIL, &preview.alice, StatusCode::OK).await;
+        resend.attach(&mut preview);
+        assert_eq!(
+            preview.get(EMAIL, &preview.alice, StatusCode::OK).await,
+            running
+        );
+    }
+}
+
+#[tokio::test]
 async fn feedback_is_kept_and_marked_when_its_email_does_not_leave() {
     let resend = Resend::default();
     let preview = Preview::with_email(&resend);
@@ -298,7 +327,7 @@ async fn at_most_fifty_emails_leave_in_a_day() {
     resend.take();
     for code in &codes {
         preview.bob.clone_from(code);
-        for _ in 0..20 {
+        for _ in 0..200 {
             preview.bob_sends("Hello").await;
         }
     }

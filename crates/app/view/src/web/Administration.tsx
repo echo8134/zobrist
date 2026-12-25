@@ -197,6 +197,7 @@ export function FeedbackList({
 
 function Emails({ api }: { api: Client }) {
   const [destination, setDestination] = useState<Destination>();
+  const [changes, setChanges] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -215,6 +216,7 @@ function Emails({ api }: { api: Client }) {
     setError("");
     try {
       setDestination(await answer);
+      setChanges((changes) => changes + 1);
     } catch (error) {
       setError(message(error));
     } finally {
@@ -236,8 +238,8 @@ function Emails({ api }: { api: Client }) {
       )}
       {destination !== undefined && (
         <EmailSettings
-          // A saved address starts a new form, which no longer holds the key.
-          key={destination?.to}
+          // Each change starts a new form, which no longer holds the key.
+          key={changes}
           destination={destination}
           busy={busy}
           start={(to, key) => void change(api.sendEmails(to, key))}
