@@ -23,9 +23,7 @@ use super::{
     TlsConfig, TlsProvider,
 };
 use crate::ipc::database_collection::{CollectionCard, check_new_collection, publish_listed};
-use crate::ipc::file_collection::{
-    lock_collection, new_database_name, publish_collection, read_list,
-};
+use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{Response, RunningWrite, SharedGames};
 
 const LIST: &str = "cloud-copies.json";
@@ -619,6 +617,11 @@ impl CloudState {
             };
             let path = copy.part();
             folder(&path)?;
+            // The end of the app or a full disk can come between the name of the file and its entry
+            // in the list. Such a file takes its last step again.
+            if !path.exists() && self.has_name(collection, file, &copy.path, task)? {
+                fs::rename(&copy.path, &path).map_err(|error| written(&error, &path))?;
+            }
             let mut part = File::options()
                 .read(true)
                 .write(true)
@@ -761,22 +764,7 @@ impl CloudState {
         task: &PendingWrite,
     ) -> io::Result<()> {
         part.sync_all().map_err(|error| written(&error, path))?;
-        part.seek(SeekFrom::Start(0))?;
-        let mut digest = Sha256::new();
-        let mut block = vec![0; 1024 * 1024];
-        let mut checked = 0;
-        loop {
-            task.check()?;
-            self.copies
-                .show(collection, CloudCopyStage::Checking, checked);
-            let count = part.read(&mut block)?;
-            if count == 0 {
-                break;
-            }
-            digest.update(block.get(..count).unwrap_or_default());
-            checked += u64::try_from(count).map_err(io::Error::other)?;
-        }
-        if hex::encode(digest.finalize()) != file.sha256 {
+        if self.digest(collection, &mut part, task)? != file.sha256 {
             part.set_len(0)?;
             return Err(io::Error::other(DAMAGED));
         }
@@ -789,6 +777,38 @@ impl CloudState {
                 "Zobrist cannot open the downloaded database: {error}."
             ))),
         }
+    }
+
+    /// Whether the whole file of a download already lies in its place.
+    fn has_name(
+        &self,
+        collection: &str,
+        file: &CloudFile,
+        path: &Path,
+        task: &PendingWrite,
+    ) -> io::Result<bool> {
+        Ok(fs::symlink_metadata(path)
+            .is_ok_and(|found| found.is_file() && found.len() == file.bytes)
+            && self.digest(collection, &mut File::open(path)?, task)? == file.sha256)
+    }
+
+    fn digest(&self, collection: &str, file: &mut File, task: &PendingWrite) -> io::Result<String> {
+        file.seek(SeekFrom::Start(0))?;
+        let mut digest = Sha256::new();
+        let mut block = vec![0; 1024 * 1024];
+        let mut checked = 0;
+        loop {
+            task.check()?;
+            self.copies
+                .show(collection, CloudCopyStage::Checking, checked);
+            let count = file.read(&mut block)?;
+            if count == 0 {
+                break;
+            }
+            digest.update(block.get(..count).unwrap_or_default());
+            checked += u64::try_from(count).map_err(io::Error::other)?;
+        }
+        Ok(hex::encode(digest.finalize()))
     }
 
     fn cancel(&self, directory: &Path, collection: &str) -> io::Result<()> {
@@ -815,6 +835,24 @@ impl CloudState {
     }
 }
 
+/// Writes the credit beside the games, as the license asks. It stays when the app is gone.
+/// Answers false if another text already has the name.
+fn write_credit(text: &Path, notice: &str) -> io::Result<bool> {
+    match File::create_new(text) {
+        Ok(mut created) => created
+            .write_all(notice.as_bytes())
+            .map(|()| true)
+            .map_err(|error| {
+                let _removed = fs::remove_file(text);
+                written(&error, text)
+            }),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            Ok(fs::read(text).is_ok_and(|found| found == notice.as_bytes()))
+        }
+        Err(error) => Err(written(&error, text)),
+    }
+}
+
 /// Gives a checked file its name and lists it in Files.
 fn install(
     directory: &Path,
@@ -826,30 +864,26 @@ fn install(
         return Ok(());
     };
     let folder = folder(&copy.path)?;
-    let name = |path: &Path| {
-        let name = path.file_stem().unwrap_or_default();
-        name.to_string_lossy().into_owned()
-    };
+    let name = copy.path.file_stem().unwrap_or_default().to_string_lossy();
     let card = CollectionCard::reference(copy.name.clone());
     publish_listed(directory, Some(card), task, || {
         // The player may have saved another file under this name since the start.
-        let free = || folder.join(new_database_name(Some(folder), &name(&copy.path)));
-        let mut path = if copy.path.exists() {
-            free()
-        } else {
-            copy.path.clone()
-        };
+        let mut path = copy.path.clone();
+        let mut number = 1;
         loop {
-            // The license asks for this text beside the games. It stays when the app is gone.
-            let text = folder.join(format!("{} (source and license).txt", name(&path)));
-            fs::write(&text, &file.notice).map_err(|error| written(&error, &text))?;
-            match publish_new(&copy.part(), &path) {
-                Err(error) if error.kind() == ErrorKind::AlreadyExists && path.exists() => {
-                    path = free();
+            let text = path.with_file_name(format!(
+                "{} (source and license).txt",
+                path.file_stem().unwrap_or_default().to_string_lossy()
+            ));
+            if !path.exists() && write_credit(&text, &file.notice)? {
+                match publish_new(&copy.part(), &path) {
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists && path.exists() => {}
+                    Err(error) => return Err(written(&error, &path)),
+                    Ok(()) => break,
                 }
-                Err(error) => return Err(written(&error, &path)),
-                Ok(()) => break,
             }
+            number += 1;
+            path = folder.join(format!("{name} {number}.zobrist"));
         }
         // Some drives give the name by a rename, and then the unfinished file is already gone.
         let _removed = fs::remove_file(copy.part());

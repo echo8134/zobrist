@@ -591,22 +591,45 @@ fn a_file_that_takes_the_name_at_the_last_moment_stays() {
 }
 
 #[test]
-fn a_file_that_cannot_get_its_name_says_why_and_stays_complete() {
+fn a_finished_file_that_could_not_be_noted_is_not_loaded_again() {
     let bytes = database("First");
-    let host = Host::serve(vec![Offered::new(bytes, "2026-12-01")], &[]);
-    let text = host.profile.path().join("Archive (source and license).txt");
-    fs::create_dir(&text).unwrap();
+    let host = Host::serve(vec![Offered::new(bytes.clone(), "2026-12-01")], &[]);
     let app = host.app();
-    let download = app.start().unwrap()["download"].clone();
+    let list = lock_collection(host.profile.path(), "databases.lock").unwrap();
+    let lock = host.profile.path().join("cloud-copies.lock");
+    let download = thread::scope(|scope| {
+        let running = scope.spawn(|| app.start());
+        app.wait_for("Checking", bytes.len());
+        // The file can still get its name, but the list of the copies takes no change.
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+        drop(list);
+        running.join().unwrap().unwrap()["download"].clone()
+    });
     assert_eq!(download["stage"], "Paused");
-    let message = download["message"].as_str().unwrap();
-    assert!(
-        message.starts_with(&format!("Could not write {}.", text.display())),
-        "{message}"
-    );
-    assert!(!host.path().exists());
+    assert!(download["message"].is_string());
 
-    fs::remove_dir(text).unwrap();
-    assert!(app.go_on()["installed"].is_object());
+    fs::remove_dir(&lock).unwrap();
+    let copy = app.go_on();
+    assert_eq!(copy["installed"]["date"], "2026-12-01");
+    assert_eq!(copy["path"], json!(host.path()));
+    assert_eq!(fs::read(host.path()).unwrap(), bytes);
+    assert!(!host.part().exists());
     assert_eq!(host.starts(), [0]);
+}
+
+#[test]
+fn a_text_of_the_player_beside_the_file_stays() {
+    let bytes = database("First");
+    let host = Host::serve(vec![Offered::new(bytes.clone(), "2026-12-01")], &[]);
+    let text = |name: &str| {
+        let name = format!("{name} (source and license).txt");
+        host.profile.path().join(name)
+    };
+    fs::write(text("Archive"), "mine").unwrap();
+    let path = host.profile.path().join("Archive 2.zobrist");
+    assert_eq!(host.app().start().unwrap()["path"], json!(path));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(fs::read_to_string(text("Archive")).unwrap(), "mine");
+    assert_eq!(fs::read_to_string(text("Archive 2")).unwrap(), NOTICE);
 }
