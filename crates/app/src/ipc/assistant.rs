@@ -18,7 +18,7 @@ use tauri::{Manager as _, Window};
 use ts_rs::TS;
 use zobrist_online::{
     AnsweredQuestion, ApiKey, AssistantError, AssistantInput, AssistantLookup, AssistantQuestion,
-    AssistantTool, ask_assistant, list_assistant_models,
+    AssistantTool, AssistantUsage, ask_assistant, list_assistant_models,
 };
 
 use self::board::BoardOnScreen;
@@ -473,6 +473,7 @@ impl AssistantState {
                         earlier: &earlier,
                         question: &asked.question,
                     },
+                    &mut AssistantUsage::default(),
                     |lookup| {
                         let Some(answered) = knowledge.look_up(lookup) else {
                             return "There is nothing under this name.".to_owned();
@@ -1024,6 +1025,7 @@ mod tests {
         {
             let mut lookups = Vec::new();
             let mut said = String::new();
+            let mut usage = AssistantUsage::default();
             let end = ask_assistant(
                 zobrist_online::AssistantProvider::Anthropic,
                 &key,
@@ -1034,6 +1036,7 @@ mod tests {
                     earlier: &[],
                     question: &question,
                 },
+                &mut usage,
                 |lookup| {
                     lookups.extend(lookup.input.clone());
                     knowledge
@@ -1045,7 +1048,11 @@ mod tests {
                     ControlFlow::Continue(())
                 },
             );
-            writeln!(io::stderr(), "# {question}\n{lookups:?}\n{said}\n").unwrap();
+            writeln!(
+                io::stderr(),
+                "# {question}\n{lookups:?}\n{said}\n{usage:?}\n"
+            )
+            .unwrap();
             if end.is_err()
                 || !lookups.contains(&part)
                 || !answer.iter().all(|name| said.contains(name.as_str()))
