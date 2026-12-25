@@ -188,6 +188,29 @@ version for 7 days, so that a paused download can go on. To withdraw a download,
 upload an empty list, `[]`, and delete the files. The server reads the list for every
 request, so none of this needs a restart.
 
+### Try it with placeholders
+
+`placeholders.py` makes small databases with invented games in the current file
+format, so nothing has to be converted when the format changes. One is sound, one
+has a damaged file and one is described as too large for any disk. This starts a
+server that offers them:
+
+```sh
+cargo build --locked -p zobrist-server -p zobrist-store --bins --examples
+python3 -I ops/preview/placeholders.py make target/placeholders
+python3 -I ops/preview/placeholders.py try target/placeholders --bytes-per-second 1000000
+```
+
+The last command prints the address of the server and an access code. A desktop app
+connects to it with the address in `ZOBRIST_CLOUD_ORIGIN` and the code on standard
+input. Run `make` again meanwhile for a newer version. `serve` in place of `try`
+starts only the storage, for a server with a configuration of its own. The desktop
+app keeps only whole steps of 64 MiB after a restart, so use `--games 200000` to see
+it go on from there.
+
+`python3 -I ops/preview/test_placeholders.py` takes them the whole way from the list to
+a checked file. The gate runs it.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
