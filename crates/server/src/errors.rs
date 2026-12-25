@@ -4,9 +4,10 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::extract::Request;
 use axum::http::Method;
@@ -16,6 +17,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
+use tokio::time::sleep;
 
 use crate::administration::authorize;
 use crate::storage::Storage;
@@ -58,7 +60,8 @@ struct Shared {
 
 struct Counted {
     days: Days,
-    written: Option<Instant>,
+    /// A write follows after the pause and brings along what is counted until then.
+    planned: bool,
 }
 
 impl Errors {
@@ -72,7 +75,7 @@ impl Errors {
             file,
             counted: Mutex::new(Counted {
                 days,
-                written: None,
+                planned: false,
             }),
         }))
     }
@@ -84,7 +87,9 @@ impl Errors {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn add(&self, kind: Kind) -> io::Result<()> {
+    /// Writes the first error of a kind on a day at once. The answer is whether the caller has to
+    /// write the others after a pause.
+    fn add(&self, kind: Kind) -> io::Result<bool> {
         let now = now();
         let today = now / DAY;
         let mut counted = self.counted();
@@ -101,20 +106,24 @@ impl Errors {
             });
         tally.count += 1;
         tally.last = now;
-        let new = tally.count == 1;
-        if !new
-            && counted
-                .written
-                .is_some_and(|written| written.elapsed() < PAUSE)
-        {
-            return Ok(());
+        if tally.count == 1 {
+            return self.write(&counted.days).map(|()| false);
         }
+        Ok(!mem::replace(&mut counted.planned, true))
+    }
+
+    fn write_planned(&self) -> io::Result<()> {
+        let mut counted = self.counted();
+        counted.planned = false;
+        self.write(&counted.days)
+    }
+
+    fn write(&self, days: &Days) -> io::Result<()> {
         let folder = self.0.file.parent().ok_or(io::ErrorKind::NotFound)?;
         fs::create_dir_all(folder)?;
         let mut staged = NamedTempFile::new_in(folder)?;
-        serde_json::to_writer(&mut staged, &counted.days)?;
+        serde_json::to_writer(&mut staged, days)?;
         staged.persist(&self.0.file)?;
-        counted.written = Some(Instant::now());
         Ok(())
     }
 
@@ -174,7 +183,13 @@ impl Errors {
                 };
                 if let Some(kind) = kind {
                     // The disk can be the reason for the error. The count in memory stays.
-                    drop(spawn_blocking(move || errors.add(kind)).await);
+                    let counting = errors.clone();
+                    if let Ok(Ok(true)) = spawn_blocking(move || counting.add(kind)).await {
+                        tokio::spawn(async move {
+                            sleep(PAUSE).await;
+                            drop(spawn_blocking(move || errors.write_planned()).await);
+                        });
+                    }
                 }
                 response
             }

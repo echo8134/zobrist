@@ -1,11 +1,12 @@
 use std::fs;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::time::sleep;
 
 use super::analyses::PGN;
 use super::reports::Sink;
@@ -30,6 +31,22 @@ fn send(method: &str, path: &str, code: &str, body: &Value) -> Request<Body> {
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap()
+}
+
+impl Preview {
+    fn with_web_errors(&mut self) {
+        let config = self.directory.path().join("config.json");
+        let reports = Reports {
+            web: Some(Arc::new(Sink::default())),
+            server: None,
+        };
+        self.app = crate::router(
+            &arguments(&config, &["--port", "8134"]),
+            reports,
+            super::workos::exchange,
+        )
+        .unwrap();
+    }
 }
 
 #[tokio::test]
@@ -93,18 +110,7 @@ async fn an_administrator_sees_what_failed_and_a_restart_forgets_nothing() {
 #[tokio::test]
 async fn an_error_of_the_web_page_counts_only_when_it_is_a_known_one() {
     let mut preview = Preview::administered(&json!({}));
-    preview.app = crate::router(
-        &arguments(
-            &preview.directory.path().join("config.json"),
-            &["--port", "8134"],
-        ),
-        Reports {
-            web: Some(Arc::new(Sink::default())),
-            server: None,
-        },
-        super::workos::exchange,
-    )
-    .unwrap();
+    preview.with_web_errors();
     for (kind, status) in [
         ("script", StatusCode::OK),
         ("promise", StatusCode::OK),
@@ -125,6 +131,20 @@ async fn an_error_of_the_web_page_counts_only_when_it_is_a_known_one() {
             {"kind":"browser","week":2,"count":2,"first":first,"last":last}
         ]})
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_error_that_repeats_is_on_disk_within_a_minute() {
+    let mut preview = Preview::administered(&json!({}));
+    preview.with_web_errors();
+    for _ in 0..3 {
+        let request = send("POST", "/api/errors", &preview.bob, &json!("script"));
+        preview.api(request, StatusCode::OK).await;
+    }
+    sleep(Duration::from_secs(61)).await;
+    preview.configure(&json!({}));
+    let page = preview.get(ERRORS, &preview.alice, StatusCode::OK).await;
+    assert_eq!(page["errors"][0]["count"], 3);
 }
 
 #[tokio::test]
