@@ -16,6 +16,7 @@ export default defineConfig({
     nav: [
       { text: "Install", link: "/install" },
       { text: "First game", link: "/first-game" },
+      { text: "Databases", link: "/databases" },
     ],
     sidebar: [
       {
@@ -24,6 +25,10 @@ export default defineConfig({
           { text: "Install Zobrist", link: "/install" },
           { text: "Open your first game", link: "/first-game" },
         ],
+      },
+      {
+        text: "Your games",
+        items: [{ text: "Keep games in a database", link: "/databases" }],
       },
     ],
     socialLinks: [

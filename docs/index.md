@@ -23,17 +23,17 @@ titleTemplate: false
     <ul class="topics">
       <li style="--topic: var(--topic-annotate)">
         <p class="sample">7... Nxe4??</p>
-        <h3>Annotate games</h3>
+        <h3><a href="./first-game.html#_3-add-your-own-move-and-a-comment">Annotate games</a></h3>
         <p>Zobrist opens PGN files where they are. Add variations, symbols and comments, and save them back to the same file.</p>
       </li>
       <li style="--topic: var(--topic-databases)">
         <p class="sample">Morphy, Paul 1-0</p>
-        <h3>Build databases</h3>
+        <h3><a href="./databases.html">Build databases</a></h3>
         <p>Collect games in one file and find them by player, event, rating, opening, position or material.</p>
       </li>
       <li style="--topic: var(--topic-engine)">
         <p class="sample">White mates in 2</p>
-        <h3>Ask an engine</h3>
+        <h3><a href="./first-game.html#_4-ask-an-engine">Ask an engine</a></h3>
         <p>Install Stockfish or another open-source engine inside the app. It runs on your computer.</p>
       </li>
       <li style="--topic: var(--topic-train)">

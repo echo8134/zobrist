@@ -8,7 +8,7 @@ The first time, Zobrist starts on the page **Files**. Its menu **Open** lists th
 
 ![The page Files with the menu Open. Its entries are Open file, Open folder, Paste PGN, Open Lichess link, and Recent files and boards.](/images/files.png)
 
-- **You have a PGN file.** Drag it into the window, or choose **Open file…**. Zobrist lists its games. Double-click one to open it.
+- **You have a PGN file.** Drag it into the window, or choose **Open file…** and pick it. Zobrist lists its games. Double-click one to open it.
 - **You have a link to a Lichess game.** Choose **Open Lichess link…** and paste it.
 - **You have the moves as text.** Choose **Paste PGN…**, paste them, and click **Open as new game**.
 
@@ -69,3 +69,5 @@ A dot in the tab means that the game has changes you have not saved.
 From now on, <kbd>Ctrl</kbd>+<kbd>S</kbd> saves to that file without asking. On a Mac, use the Control key for these shortcuts too, not Command.
 
 If you quit before you save, Zobrist opens your boards again at the next start, with their unsaved changes.
+
+Next: [keep your games in a database](databases.md).

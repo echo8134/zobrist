@@ -28,6 +28,12 @@
   line-height: 1.15;
 }
 
+.home h3 a {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration-color: var(--topic);
+}
+
 .home section {
   margin-top: 72px;
   padding-top: 40px;
