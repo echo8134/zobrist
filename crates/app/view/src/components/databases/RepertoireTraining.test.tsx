@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { ExercisePosition } from "../../generated/ExercisePosition";
 import type { TrainingAnswer } from "../../generated/TrainingAnswer";
-import { NothingLeft, Task } from "./RepertoireTraining";
+import { LinesDone, NothingLeft, Task } from "./RepertoireTraining";
 
 const position: ExercisePosition = {
   fen: "",
@@ -84,5 +84,16 @@ test("the end of a day says how many new positions wait", () => {
   );
   expect(end(1, null)).toBe(
     '<p role="status">You are done for today. 1 new position waits for the next days.</p>',
+  );
+});
+
+test("the end of chosen lines counts their positions", () => {
+  const end = (positions: number) =>
+    renderToStaticMarkup(<LinesDone positions={positions} />);
+  expect(end(12)).toBe(
+    '<p role="status">You went through all 12 positions.</p>',
+  );
+  expect(end(1)).toBe(
+    '<p role="status">You went through the only position.</p>',
   );
 });
