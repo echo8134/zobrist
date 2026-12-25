@@ -18,6 +18,7 @@ function commands() {
     iconBarOpen: true,
     onToggleIconBar: vi.fn(),
     splitAction: { name: "Split view", disabled: false, run: vi.fn() },
+    onShowTour: vi.fn(),
     onShowShortcuts: vi.fn(),
   };
 }
@@ -33,13 +34,14 @@ test("File, View and Help list their entries and run the commands of the frame",
   ).toEqual([
     ["File", ["New board", "Open…"]],
     ["View", ["Icon bar", "---", "Split view"]],
-    ["Help", ["Keyboard shortcuts", "---", "Version 1.2.3"]],
+    ["Help", ["Guided tour", "Keyboard shortcuts", "---", "Version 1.2.3"]],
   ]);
   const called = [
     ["New board", frame.onOpenTab],
     ["Open…", frame.onOpenFiles],
     ["Icon bar", frame.onToggleIconBar],
     ["Split view", frame.splitAction.run],
+    ["Guided tour", frame.onShowTour],
     ["Keyboard shortcuts", frame.onShowShortcuts],
   ] as const;
   for (const [chosen, command] of called) {
@@ -77,6 +79,7 @@ test("View checks the icon bar while it is open and Help shows the version once 
     "Icon bar",
     "---",
     "Split view",
+    "Guided tour",
     "Keyboard shortcuts",
   ]);
   expect(entriesOf(true, "0.9.0")).toContainEqual(
@@ -98,6 +101,7 @@ function stripCommands(shown: Shown) {
     onCancelDrag: vi.fn(),
     onOpenTab: vi.fn(),
     onOpenFiles: vi.fn(),
+    onShowTour: vi.fn(),
     onBeforeTabPress: vi.fn(),
   };
 }
@@ -186,11 +190,11 @@ test("the open Application menu lists File, View and Help as labelled groups, an
     { heading: "View", entries: ["Icon bar", "---", "Split view"] },
     {
       heading: "Help",
-      entries: ["Keyboard shortcuts", "---", "Version 1.2.3"],
+      entries: ["Guided tour", "Keyboard shortcuts", "---", "Version 1.2.3"],
     },
   ]);
-  // The trigger and the six entries.
-  expect(menu.match(/<button/g)).toHaveLength(7);
+  // The trigger and the seven entries.
+  expect(menu.match(/<button/g)).toHaveLength(8);
   expect(menu).toMatch(
     /<button[^>]*role="menuitemcheckbox" aria-checked="true" aria-label="Icon bar"/,
   );
@@ -213,6 +217,7 @@ test("the Application menu offers again the commands of the tab strip and of Fil
     expect(menus.props.onToggleIconBar).toBe(strip.onToggleIconBar);
     expect(menus.props.iconBarOpen).toBe(true);
     expect(menus.props.splitAction).toBe(strip.splitAction);
+    expect(menus.props.onShowTour).toBe(strip.onShowTour);
     return null;
   }
   renderToStaticMarkup(<Strip />);

@@ -1,11 +1,14 @@
 //! Shared reference searches and private, versioned analyses for the web client.
 
 mod accounts;
+mod activity;
 mod administration;
 mod analyses;
 mod diagnostics;
+mod downloads;
 mod editor;
 mod feedback;
+mod log;
 mod mail;
 mod origin;
 mod references;
@@ -37,6 +40,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use accounts::{Accounts, Collection, User};
 use diagnostics::SaveDiagnostics;
+use downloads::Bucket;
 use mail::Mail;
 use origin::Origin;
 use reports::Reports;
@@ -90,7 +94,11 @@ fn router(
     let accounts = Arc::new(Accounts::load(&arguments.config, origin)?);
     let storage = accounts.storage.clone();
     let auth = workos::routes(accounts.workos.clone(), arguments.port, exchange)?;
-    let mail = Mail::open(storage.shared_file("email.json"), arguments.post.clone());
+    let mail = Mail::open(
+        storage.shared_file("email.json"),
+        arguments.post.clone(),
+        storage.log().clone(),
+    );
     let web_errors = reports.web.is_some();
     let api = Router::new()
         .route(
@@ -106,13 +114,20 @@ fn router(
             }),
         )
         .merge(references::routes())
+        .merge(downloads::routes(Bucket::beside(&arguments.config)?))
         .merge(analyses::routes(
             storage.clone(),
             arguments.save_diagnostics.clone(),
         ))
         .merge(editor::routes())
         .merge(feedback::routes(storage.clone(), mail.clone()))
+        .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
+        .merge(if accounts.activity {
+            activity::routes(storage.clone())
+        } else {
+            Router::new()
+        })
         .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports

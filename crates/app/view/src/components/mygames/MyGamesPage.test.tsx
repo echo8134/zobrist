@@ -5,12 +5,8 @@ import type { CollectionCard } from "../../generated/CollectionCard";
 import type { LichessRow } from "../../generated/LichessRow";
 import { ChessComPanel } from "./ChessComImport";
 import type { ChessComJob, LichessJob } from "./gameImports";
-import {
-  LichessImport,
-  MyGamesList,
-  MyGamesPage,
-  myGamesRows,
-} from "./MyGamesPage";
+import { LichessPanel } from "./LichessImport";
+import { MyGamesList, MyGamesPage, myGamesRows } from "./MyGamesPage";
 
 const card: CollectionCard = {
   title: "",
@@ -155,14 +151,13 @@ test("the page starts with its toolbar, where Import waits closed, and has no ti
 
 test("an empty page says how to add a collection", () => {
   const page = renderToStaticMarkup(
-    <MyGamesList rows={[]} open={vi.fn()} importFrom={vi.fn()} chessComBusy />,
+    <MyGamesList rows={[]} open={vi.fn()} importFrom={vi.fn()} />,
   );
   expect(page).toContain(
     "No databases here yet. Import your games, or open the menu of a database in Files and choose Use as, then My games, or add a tag that shows in My games.",
   );
-  // The panel of a running Chess.com import has to stay in reach.
   expect(page).toMatch(
-    /<button type="button" class="actionButton" disabled="">Import from Lichess<\/button>/,
+    /<button type="button" class="actionButton">Import from Lichess<\/button>/,
   );
   expect(page).toMatch(
     /<button type="button" class="actionButton">Import from Chess\.com<\/button>/,
@@ -172,15 +167,15 @@ test("an empty page says how to add a collection", () => {
 
 test("the Lichess import shows the linked name and the date range", () => {
   const linked = renderToStaticMarkup(
-    <LichessImport
+    <LichessPanel
       account={{ state: "Connected", name: "RookExample" }}
       error=""
-      job={undefined}
+      job={null}
       download={null}
       start={vi.fn()}
       startDownload={vi.fn()}
       connect={vi.fn()}
-      close={vi.fn()}
+      open={vi.fn()}
     />,
   );
   expect(linked).toContain("Connected as RookExample");
@@ -195,12 +190,9 @@ test("the Lichess import shows the linked name and the date range", () => {
 });
 
 test("a running import locks the dates and a refused one keeps its reason on the page", () => {
-  const panel = (
-    job: LichessJob | undefined,
-    download: LichessJob | null = null,
-  ) =>
+  const panel = (job: LichessJob | null, download: LichessJob | null = null) =>
     renderToStaticMarkup(
-      <LichessImport
+      <LichessPanel
         account={{ state: "Connected", name: "RookExample" }}
         error=""
         job={job}
@@ -208,7 +200,7 @@ test("a running import locks the dates and a refused one keeps its reason on the
         start={vi.fn()}
         startDownload={vi.fn()}
         connect={vi.fn()}
-        close={vi.fn()}
+        open={vi.fn()}
       />,
     );
   const running = panel({
@@ -227,7 +219,7 @@ test("a running import locks the dates and a refused one keeps its reason on the
       message: "Player not found.",
     }),
   ).toMatch(/<output class="[^"]*refusal[^"]*">Player not found\.<\/output>/);
-  const downloading = panel(undefined, {
+  const downloading = panel(null, {
     name: "RookExample",
     busy: true,
     failed: false,
@@ -240,11 +232,11 @@ test("a running import locks the dates and a refused one keeps its reason on the
 function lichess(
   account: LichessRow | undefined,
   error: string,
-  job: LichessJob | undefined,
+  job: LichessJob | null,
   download: LichessJob | null,
 ) {
   return renderToStaticMarkup(
-    <LichessImport
+    <LichessPanel
       account={account}
       error={error}
       job={job}
@@ -252,7 +244,7 @@ function lichess(
       start={vi.fn()}
       startDownload={vi.fn()}
       connect={vi.fn()}
-      close={vi.fn()}
+      open={vi.fn()}
     />,
   );
 }
@@ -309,7 +301,7 @@ test("a running Lichess import or download stays in view whatever account is lin
     expect(lichess(account, error, importing, null)).toContain(
       "<output>RookExample: Importing games…</output>",
     );
-    expect(lichess(account, error, undefined, downloading)).toContain(
+    expect(lichess(account, error, null, downloading)).toContain(
       "RookExample: Downloading games…",
     );
   }
@@ -330,7 +322,7 @@ function chessCom(
       job={job}
       start={vi.fn()}
       cancel={vi.fn()}
-      close={vi.fn()}
+      open={vi.fn()}
     />,
   );
 }
@@ -371,7 +363,6 @@ test("a running Chess.com import keeps its month and Cancel, even after its user
     expect(page.match(/<select[^>]* disabled=""/g)).toHaveLength(2);
     expect(page).toMatch(/<button type="button"[^>]*>Cancel import<\/button>/);
     expect(page).not.toMatch(/disabled="">Cancel import/);
-    expect(page).toMatch(/disabled="">Close/);
     expect(page).toContain("<output>Importing games…</output>");
   }
 });
@@ -491,15 +482,15 @@ test("without a linked account the import leads to User and offers no dates", ()
     { state: "Refused", message: "Lichess did not connect the account." },
   ] as const) {
     const page = renderToStaticMarkup(
-      <LichessImport
+      <LichessPanel
         account={account}
         error=""
-        job={undefined}
+        job={null}
         download={null}
         start={vi.fn()}
         startDownload={vi.fn()}
         connect={vi.fn()}
-        close={vi.fn()}
+        open={vi.fn()}
       />,
     );
     expect(page).toContain("No Lichess account is connected.");
@@ -508,4 +499,23 @@ test("without a linked account the import leads to User and offers no dates", ()
     expect(page).not.toContain("Download games");
     expect(page).not.toContain('type="date"');
   }
+});
+
+test("a finished import leads to the database that holds its games", () => {
+  const path = "/library/Lichess RookExample.zobrist";
+  const account = { state: "Connected", name: "RookExample" } as const;
+  expect(lichess(account, "", { ...imported, path }, null)).toContain(
+    ">Open database</button>",
+  );
+  expect(lichess(account, "", imported, null)).not.toContain("Open database");
+  expect(
+    lichess({ state: "NotConnected" }, "", { ...imported, path }, null),
+  ).not.toContain("Open database");
+  const finished = { ...march, busy: false, path };
+  expect(chessCom({ name: "rookexample" }, finished)).toContain(
+    ">Open database</button>",
+  );
+  expect(chessCom({ name: "knightsample" }, finished)).not.toContain(
+    "Open database",
+  );
 });

@@ -87,6 +87,7 @@ export function ask<Asked extends Request>(
     request.type === "LookupExplorer" ||
     request.type === "LichessStudyAccount" ||
     request.type === "ListLichessStudies" ||
+    request.type === "ListLibraryStudies" ||
     request.type === "ListBroadcasts" ||
     request.type === "ListBroadcastRounds" ||
     request.type === "LoadBroadcastRound" ||
@@ -97,7 +98,6 @@ export function ask<Asked extends Request>(
     request.type === "ListExercises" ||
     request.type === "AnswerExercise" ||
     request.type === "ListPuzzles" ||
-    request.type === "AnswerPuzzle" ||
     request.type === "TrainRepertoire" ||
     request.type === "GuessMove" ||
     request.type === "EngineStrengths" ||

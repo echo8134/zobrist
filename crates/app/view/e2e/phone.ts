@@ -192,10 +192,12 @@ async function open() {
       const { x, y } = await until(`${text} on the page`, () =>
         read<{ x: number; y: number } | undefined>(`(() => {
           const text = ${JSON.stringify(text)};
-          const buttons = [...document.querySelectorAll("button:enabled")];
+          const buttons = [...document.querySelectorAll("button:enabled")]
+            .filter((button) => button.checkVisibility());
           const found =
             buttons.find(({ innerText }) => innerText.trim().split("\\n")[0].trim() === text) ??
             buttons.find(({ innerText }) => innerText.includes(text));
+          found?.scrollIntoView({ block: "nearest" });
           const box = found?.getBoundingClientRect();
           return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
         })()`),
@@ -394,15 +396,86 @@ await page.pressText("club");
 await says("the games after a restart", found, /Ada/);
 adb("shell", "input", "keyevent", "KEYCODE_BACK");
 await says("the list after the back key", list, /club 2/);
+await page.press("Back");
+
+const search = 'section[aria-label="Position search"]';
+await page.press("New game");
+await says("the start position", notation, /Play a move/);
+await page.press("Start engine");
+await until("a depth before the search", depth);
+await page.pressText("Position search");
+await says("the moves of three games", search, /3 games with a next move/);
+photograph("10-search");
+await page.pressText("d4");
+await until(
+  "one game with d4",
+  async () => (await page.count(`${search} li`)) === 1,
+);
+await page.pressText("Notation");
+await until(
+  "the engine that ran on",
+  async () => (await page.count('button[aria-label="Stop engine"]')) === 1,
+);
+await page.press("Stop engine");
+await page.pressText("Position search");
+await page.pressText("Ada Example");
+await page.pressText("Open game");
+await says("the whole found game", notation, /d4.*d5.*c4/s);
+await page.play("a7", "a6");
+await page.pressText("Position search");
+await says("no games", search, /No game reaches this position/);
+photograph("11-none");
+
+await page.press("Databases");
+await page.pressText("club");
+const exportable = async () =>
+  (await page.count('button[aria-label="Save as PGN"]:enabled')) === 1;
+await page.press("Save as PGN");
+await closePicker();
+await until("the games after the closed picker", exportable);
+assert.doesNotMatch(await page.text(found), /Saved/);
+assert.equal(await page.count('[role="alert"]'), 0);
+// The pushed file has the suggested name, and the picker would choose another one.
+adb("shell", "rm", "/sdcard/Download/club.pgn");
+await page.press("Save as PGN");
+await until(
+  "the button of the picker",
+  async () => tapOutside("Save") || tapOutside("SAVE"),
+);
+await says("the saved file", found, /Saved 3 games as PGN\./);
+photograph("12-saved");
+const saved = adb("shell", "cat", "/sdcard/Download/club.pgn");
+assert.equal(saved.match(/^\[Event "Club"\]$/gm)?.length, 3);
+assert.match(saved, /1\. d4 d5 2\. c4 1-0/);
+await page.press("Share");
+await until("the apps that take a file", async () =>
+  /ChooserActivity/.test(front()),
+);
+photograph("13-share");
+adb("shell", "input", "keyevent", "KEYCODE_BACK");
+await until("the games after the closed list of apps", exportable);
+await page.press("Back");
+await page.press("Import PGN");
+await choose("club.pgn");
+await says("the import of the export", list, /Imported 3 games into club 3\./);
+page.close();
+
+adb("shell", "am", "force-stop", app);
+page = await open();
+await until(
+  "a board after the last restart",
+  async () => (await page.count("cg-board piece")) > 0,
+);
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(
   kept
     .split("\n")
-    .filter((path) => /\.zobrist$|\/picked\//.test(path))
+    .filter((path) => /\.zobrist$|\.pgn$/.test(path))
     .sort(),
   [
     "./Zobrist/Databases/club 2.zobrist",
+    "./Zobrist/Databases/club 3.zobrist",
     "./Zobrist/Databases/club.zobrist",
     "./Zobrist/Databases/league.zobrist",
   ],

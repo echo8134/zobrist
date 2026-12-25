@@ -1,0 +1,140 @@
+import { useEffect, useState } from "react";
+import { searchText } from "../controls/searchText";
+import { size, tiers } from "./Accounts";
+import { type Client, type LogEntry, type LogPage, message } from "./api";
+
+const clock = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+const kinds = {
+  "Sign-ins": ["signedUp", "signedIn"],
+  Accounts: ["activated", "blocked", "storageChanged", "tierChanged"],
+  Email: ["emailsOn", "emailsOff"],
+} satisfies Record<string, LogEntry["kind"][]>;
+
+function described(entry: LogEntry, name: (id: string) => string) {
+  switch (entry.kind) {
+    case "signedUp":
+      return "signed up";
+    case "signedIn":
+      return "signed in";
+    case "activated":
+      return `gave ${name(entry.account)} access with ${size(entry.storageBytes)}`;
+    case "blocked":
+      return `blocked ${name(entry.account)}`;
+    case "storageChanged":
+      return `changed the storage of ${name(entry.account)} to ${size(entry.storageBytes)}`;
+    case "tierChanged":
+      return `changed the plan of ${name(entry.account)} to ${tiers[entry.tier]}`;
+    case "emailsOn":
+      return `turned on emails to ${entry.to}`;
+    case "emailsOff":
+      return "turned off emails";
+  }
+}
+
+export function Log({ api }: { api: Client }) {
+  const [page, setPage] = useState<LogPage>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const request = new AbortController();
+    api
+      .log(request.signal)
+      .then(setPage)
+      .catch((error) => {
+        if (!request.signal.aborted) setError(message(error));
+      });
+    return () => request.abort();
+  }, [api]);
+  return (
+    <>
+      {[error, page?.warning].filter(Boolean).map((text) => (
+        <p className="notice" role="alert" key={text}>
+          {text}
+        </p>
+      ))}
+      {!page && !error && (
+        <p className="notice" role="status">
+          Loading the log…
+        </p>
+      )}
+      {page && <LogList page={page} />}
+    </>
+  );
+}
+
+export type LogFilter = { kind: keyof typeof kinds | "All"; term: string };
+
+export function LogList({
+  page: { entries, people, more },
+  initial = { kind: "All", term: "" },
+}: {
+  page: LogPage;
+  initial?: LogFilter;
+}) {
+  const [{ kind, term }, setFilter] = useState(initial);
+  const known = new Map(people.map((person) => [person.id, person]));
+  const name = (id: string) => known.get(id)?.name ?? id;
+  const contact = (id: string) => known.get(id)?.email ?? id;
+  const wanted = searchText(term.trim());
+  const lines = entries
+    .map((entry) => ({ entry, text: described(entry, name) }))
+    .filter(
+      ({ entry, text }) =>
+        (kind === "All" ||
+          kinds[kind].some((included) => included === entry.kind)) &&
+        [
+          `${name(entry.by)} ${text}`,
+          contact(entry.by),
+          "account" in entry ? contact(entry.account) : "",
+        ].some((shown) => searchText(shown).includes(wanted)),
+    );
+  return (
+    <>
+      <search className="filters">
+        <select
+          aria-label="Kind"
+          value={kind}
+          onChange={(event) =>
+            setFilter({ kind: event.target.value as LogFilter["kind"], term })
+          }
+        >
+          <option value="All">All entries</option>
+          {Object.keys(kinds).map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+        <input
+          type="search"
+          aria-label="Search the log"
+          placeholder="Search the log"
+          autoComplete="off"
+          value={term}
+          onChange={(event) => setFilter({ kind, term: event.target.value })}
+        />
+      </search>
+      <p className="notice" role="status">
+        {entries.length === 0
+          ? "No entries yet."
+          : `${lines.length} of ${more ? "the newest " : ""}${entries.length} shown`}
+      </p>
+      <ul className="inbox">
+        {lines.map(({ entry, text }, position) => (
+          // Two entries can be equal, and the list only ever changes as a whole.
+          <li key={position}>
+            <div className="sender">
+              <strong>{name(entry.by)}</strong>
+              <span className="deed">{text}</span>
+              <span>{contact(entry.by)}</span>
+              <time dateTime={new Date(entry.time * 1000).toISOString()}>
+                {clock.format(entry.time * 1000)}
+              </time>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}

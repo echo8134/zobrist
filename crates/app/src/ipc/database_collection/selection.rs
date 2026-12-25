@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use ts_rs::TS;
 use zobrist_core::game::Game;
+#[cfg(any(target_os = "android", test))]
+use zobrist_core::pgn::write_game;
 use zobrist_store::{DatabaseWriter, PendingWrite, read_listed_pgn_games};
 
 use crate::ipc::{DatabaseGame, pgn_text};
@@ -31,6 +33,15 @@ pub enum SelectionAction {
         /// The path chosen by the player.
         destination: PathBuf,
     },
+}
+
+/// Where the PGN of a whole database goes on a phone.
+#[derive(Clone, Copy, Deserialize, TS)]
+pub enum PgnReceiver {
+    /// A new file at a place that the player picks.
+    File,
+    /// Another app that the player picks.
+    App,
 }
 
 pub(super) fn answer(
@@ -161,6 +172,24 @@ fn export(games: &[Game], mut destination: PathBuf, task: &PendingWrite) -> io::
         .persist_noclobber(&destination)
         .map_err(|error| refused(error.error))?;
     Ok(())
+}
+
+/// Writes all games of a database to a new file and counts them. A damaged database leaves none.
+#[cfg(any(target_os = "android", test))]
+pub(in crate::ipc) fn write_pgn(source: &Path, destination: &Path) -> io::Result<u64> {
+    let mut database = open_database(source)?;
+    database.verify().map_err(database_error)?;
+    let mut output = io::BufWriter::new(std::fs::File::create_new(destination)?);
+    let mut count = 0;
+    for game in database.games().map_err(database_error)? {
+        if count > 0 {
+            output.write_all(b"\n")?;
+        }
+        write_game(&game.map_err(database_error)?, &mut output)?;
+        count += 1;
+    }
+    output.flush()?;
+    Ok(count)
 }
 
 fn train(
@@ -383,6 +412,30 @@ mod tests {
         after.sort();
         assert_eq!(club.files()?, after);
         assert_eq!(fs::read(&club.path)?, club.bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn writes_a_whole_database_as_pgn_and_nothing_of_a_damaged_one() -> io::Result<()> {
+        let club = Club::new()?;
+        let source = club.file("Source.pgn");
+        fs::write(&source, FIFTH_THEN_SECOND)?;
+        let two = club.file("Two.zobrist");
+        club.ask(json!({"type":"ImportDatabase","source":source,"destination":two}))?;
+        let written = club.file("Written.pgn");
+        assert_eq!(write_pgn(&two, &written)?, 2);
+        assert_eq!(fs::read_to_string(&written)?, FIFTH_THEN_SECOND);
+
+        let mut damaged = fs::read(&two)?;
+        damaged[28] ^= 1;
+        let copy = club.file("Damaged.zobrist");
+        fs::write(&copy, damaged)?;
+        let refused = club.file("Refused.pgn");
+        assert_eq!(
+            write_pgn(&copy, &refused).unwrap_err().to_string(),
+            "damaged zobrist database"
+        );
+        assert!(!refused.exists());
         Ok(())
     }
 

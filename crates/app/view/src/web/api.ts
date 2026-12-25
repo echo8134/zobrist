@@ -6,10 +6,13 @@ export type AccountDecision = {
   state: "active" | "blocked";
   storageBytes: number;
 };
+/** A label without any effect. */
+export type Tier = "free" | "plus";
 export type Account = {
   id: string;
   name: string;
   email?: string;
+  tier: Tier;
   usedBytes: number;
   administrator: boolean;
 } & ({ state: "waiting" } | AccountDecision);
@@ -30,6 +33,30 @@ export type Feedback = {
   done: boolean;
   /** The server was to email this message, and the email did not leave. */
   notEmailed?: boolean;
+};
+/** What the account `by` did. Accounts are IDs, and the page brings their names along. */
+export type LogEntry = {
+  /** Seconds since 1970. */
+  time: number;
+  by: string;
+} & (
+  | { kind: "signedUp" | "signedIn" | "emailsOff" }
+  | {
+      kind: "activated" | "storageChanged";
+      account: string;
+      storageBytes: number;
+    }
+  | { kind: "blocked"; account: string }
+  | { kind: "tierChanged"; account: string; tier: Tier }
+  | { kind: "emailsOn"; to: string }
+);
+export type LogPage = {
+  /** The newest first. */
+  entries: LogEntry[];
+  people: Feedback["account"][];
+  /** The server has older entries too. */
+  more: boolean;
+  warning?: string;
 };
 /** Where the server emails feedback, or nothing while it sends no emails. */
 export type Destination = { to: string } | null;
@@ -242,11 +269,18 @@ export function client(
         method: "PUT",
         body: JSON.stringify(decision),
       }),
+    setTier: (id: string, tier: Tier) =>
+      request<Register>(`admin/accounts/${encodeURIComponent(id)}/tier`, {
+        method: "PUT",
+        body: JSON.stringify({ tier }),
+      }),
     sendFeedback: (text: string) =>
       request<null>("feedback", {
         method: "POST",
         body: JSON.stringify({ text, app: "web" }),
       }),
+    log: (signal?: AbortSignal) =>
+      request<LogPage>("admin/log", { signal: signal ?? null }),
     feedback: (signal?: AbortSignal) =>
       request<{ items: Feedback[]; warning?: string }>("admin/feedback", {
         signal: signal ?? null,

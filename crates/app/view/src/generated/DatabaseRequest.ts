@@ -7,6 +7,7 @@ import type { DatabaseNameQuery } from "./DatabaseNameQuery";
 import type { ExerciseQuery } from "./ExerciseQuery";
 import type { ExerciseQuestion } from "./ExerciseQuestion";
 import type { GamesToAnalyse } from "./GamesToAnalyse";
+import type { PgnReceiver } from "./PgnReceiver";
 import type { PreparationQuery } from "./PreparationQuery";
 import type { PuzzleQuery } from "./PuzzleQuery";
 import type { PuzzleQuestion } from "./PuzzleQuestion";
@@ -18,7 +19,7 @@ import type { TrainingQuery } from "./TrainingQuery";
 /**
  * An operation on the local database catalog.
  */
-export type DatabaseRequest = { "type": "LibraryCards" } | { "type": "ListCitations" } | { "type": "SaveCollectionCard", 
+export type DatabaseRequest = { "type": "LibraryCards" } | { "type": "ListLibraryStudies" } | { "type": "ListCitations" } | { "type": "SaveCollectionCard", 
 /**
  * A registered source.
  */
@@ -174,7 +175,15 @@ paths: Array<string>, } | { "type": "RevealDatabase",
 /**
  * The exact location selected in Files.
  */
-path: string, } | { "type": "RemoveDatabase", 
+path: string, } | { "type": "ExportDatabase", 
+/**
+ * The database to read.
+ */
+path: string, 
+/**
+ * Who gets the PGN.
+ */
+receiver: PgnReceiver, } | { "type": "RemoveDatabase", 
 /**
  * The saved location to forget.
  */

@@ -1,4 +1,4 @@
-import { ArrowLeft, FilePlus2 } from "lucide-react";
+import { ArrowLeft, FilePlus2, Save, Share2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { firstPage } from "../controls/gameQuery";
 import { IconButton } from "../controls/IconButton";
@@ -6,19 +6,19 @@ import { PgnProgress } from "../controls/PgnProgress";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseImport } from "../generated/DatabaseImport";
 import type { DatabaseMember } from "../generated/DatabaseMember";
+import type { PgnReceiver } from "../generated/PgnReceiver";
 import type { Response } from "../generated/Response";
 import { ask, errorText } from "../ipc";
+import { GameRows, PageTurner } from "./GameRows";
 import styles from "./Phone.module.css";
 
-const { page, bar, rows, row, detail, text, refusal, search, turning } = styles;
+const { page, bar, rows, row, detail, text, refusal, search } = styles;
 
 type Listed = DatabaseEntry & {
   /** None for a file that cannot be read. */
   games: number | null;
 };
 type GamePage = Extract<Response, { type: "ListDatabaseGames" }>;
-
-const pageSize = 100;
 
 const counted = (count: number, one: string) =>
   `${count.toLocaleString("en")} ${one}${count === 1 ? "" : "s"}`;
@@ -39,9 +39,17 @@ export function importReport({
   return `${report} ${counted(problems, "problem")}, the first in ${firstProblem}.`;
 }
 
+/** What the player reads after an export. An app that got the file shows that by itself. */
+export const exportReport = (receiver: PgnReceiver, games: number | null) =>
+  receiver === "File" && games !== null
+    ? `Saved ${counted(games, "game")} as PGN.`
+    : undefined;
+
 /** The databases of the phone. An import goes on while the player is back at the board. */
 export function useDatabases() {
   const [databases, setDatabases] = useState<readonly Listed[]>();
+  /** Where the player searches positions. It stays while other games come to the board. */
+  const [searched, search] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const [destination, setDestination] = useState<string>();
   /** A ZIP with several PGNs, until the player chooses one of them. */
@@ -125,6 +133,8 @@ export function useDatabases() {
     archive,
     importMember,
     closeArchive: () => setArchive(undefined),
+    searched,
+    search,
   };
 }
 
@@ -291,9 +301,53 @@ export function GameList({
     };
   }, [path, player, number]);
   const found = typeof answer === "string" ? undefined : answer;
-  const first = (number - 1) * pageSize + 1;
+  const [exporting, setExporting] = useState(false);
+  const [report, setReport] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  async function exportTo(receiver: PgnReceiver) {
+    setExporting(true);
+    setReport(undefined);
+    setProblem(undefined);
+    try {
+      const { games } = await ask({ type: "ExportDatabase", path, receiver });
+      setReport(exportReport(receiver, games));
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
-    <Page title={titleOf(database.name)} back={back}>
+    <Page
+      title={titleOf(database.name)}
+      back={back}
+      tools={
+        <>
+          <IconButton
+            name="Save as PGN"
+            icon={Save}
+            disabled={exporting}
+            onClick={() => void exportTo("File")}
+          />
+          <IconButton
+            name="Share"
+            icon={Share2}
+            disabled={exporting}
+            onClick={() => void exportTo("App")}
+          />
+        </>
+      }
+    >
+      {problem && (
+        <p className={`${text} ${refusal}`} role="alert">
+          {problem}
+        </p>
+      )}
+      {(report || exporting) && (
+        <p className={text} role="status">
+          {report ?? "Writing the PGN file…"}
+        </p>
+      )}
       <input
         type="search"
         className={search}
@@ -315,52 +369,8 @@ export function GameList({
           {player.trim() ? "No game matches." : "This database has no games."}
         </p>
       )}
-      <ul className={rows}>
-        {found?.rows.map((game) => (
-          <li key={game.number}>
-            <button
-              type="button"
-              className={row}
-              onClick={() => open(game.number)}
-            >
-              <span>
-                {game.white} – {game.black}
-              </span>
-              <span className={detail}>{game.result}</span>
-              <span className={detail}>
-                {[game.event, game.date]
-                  .filter((part) => /[^?.\s]/.test(part))
-                  .join(", ")}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {found && found.total > pageSize && (
-        <footer className={turning}>
-          <button
-            type="button"
-            className="actionButton"
-            disabled={number === 1}
-            onClick={() => setNumber(number - 1)}
-          >
-            Previous
-          </button>
-          <span>
-            {first.toLocaleString("en")}–
-            {(first + found.rows.length - 1).toLocaleString("en")} of{" "}
-            {found.total.toLocaleString("en")}
-          </span>
-          <button
-            type="button"
-            className="actionButton"
-            disabled={number * pageSize >= found.total}
-            onClick={() => setNumber(number + 1)}
-          >
-            Next
-          </button>
-        </footer>
-      )}
+      <GameRows rows={found?.rows ?? []} open={(game) => open(game.number)} />
+      <PageTurner page={number} total={found?.total ?? 0} turn={setNumber} />
     </Page>
   );
 }
