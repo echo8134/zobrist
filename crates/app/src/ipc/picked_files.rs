@@ -8,11 +8,15 @@
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::file_collection::{allowed_name, check_database_source};
 
 const PICKED: &str = "picked";
 const EXPORTED: &str = "exported";
+
+/// The turn to use the folder of the exports.
+static EXPORT: Mutex<()> = Mutex::new(());
 
 /// Deletes the copy of the last picked file.
 pub(crate) fn clear(cache: &Path) -> io::Result<()> {
@@ -33,11 +37,16 @@ fn place(cache: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(emptied(cache, PICKED)?.join(name))
 }
 
-/// The place for the PGN of this database.
-fn place_for_export(cache: &Path, database: &Path) -> io::Result<PathBuf> {
+/// The place for the PGN of this database, and the turn to use the folder. The next export waits
+/// for the end of that turn, because it would delete the file.
+fn place_for_export(
+    cache: &Path,
+    database: &Path,
+) -> io::Result<(MutexGuard<'static, ()>, PathBuf)> {
+    let turn = EXPORT.lock().unwrap_or_else(PoisonError::into_inner);
     let name = database.with_extension("pgn");
     let name = name.file_name().ok_or(ErrorKind::InvalidInput)?;
-    Ok(emptied(cache, EXPORTED)?.join(name))
+    Ok((turn, emptied(cache, EXPORTED)?.join(name)))
 }
 
 fn emptied(cache: &Path, folder: &str) -> io::Result<PathBuf> {
@@ -105,7 +114,7 @@ mod android {
     ) -> io::Result<Option<u64>> {
         let files = window.state::<PickedFiles>();
         let cache = window.path().app_cache_dir().map_err(io::Error::other)?;
-        let path = place_for_export(&cache, database)?;
+        let (_turn, path) = place_for_export(&cache, database)?;
         let games = write_pgn(database, &path)?;
         match receiver {
             PgnReceiver::App => files
@@ -142,7 +151,8 @@ pub(crate) use android::{copy, export, plugin};
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::time::Duration;
+    use std::{fs, thread};
 
     use super::*;
 
@@ -168,11 +178,29 @@ mod tests {
     fn an_export_has_the_name_of_its_database_and_replaces_the_last_one() -> io::Result<()> {
         let cache = tempfile::tempdir()?;
         let cache = cache.path();
-        let first = place_for_export(cache, Path::new("/x/Club 2.zobrist"))?;
+        let (turn, first) = place_for_export(cache, Path::new("/x/Club 2.zobrist"))?;
         assert_eq!(first, cache.join("exported").join("Club 2.pgn"));
         fs::write(&first, "1. e4 *")?;
-        let second = place_for_export(cache, Path::new("/x/vs. Ada.zobrist"))?;
+        drop(turn);
+        let (_turn, second) = place_for_export(cache, Path::new("/x/vs. Ada.zobrist"))?;
         assert_eq!(second, cache.join("exported").join("vs. Ada.pgn"));
+        assert!(!first.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_export_waits_until_the_one_before_has_passed_on_its_file() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let cache = folder.path().to_path_buf();
+        let (turn, first) = place_for_export(&cache, Path::new("/x/Club.zobrist"))?;
+        fs::write(&first, "1. e4 *")?;
+        let next = thread::spawn(move || {
+            place_for_export(&cache, Path::new("/x/Team.zobrist")).map(|(_, path)| path)
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert!(first.exists());
+        drop(turn);
+        assert!(next.join().unwrap()?.ends_with("Team.pgn"));
         assert!(!first.exists());
         Ok(())
     }
