@@ -34,6 +34,7 @@
   [data-section="Engines"],
   [data-section="Feedback"],
   [data-section="User"],
+  [data-section="Administration"],
   [data-section="Settings"]
 ) {
   padding: 0;
@@ -57,6 +58,7 @@
     [data-section="Opening repertoire"],
     [data-section="Feedback"],
     [data-section="User"],
+    [data-section="Administration"],
     [data-section="Settings"]
   )
   > .heading {

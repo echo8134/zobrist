@@ -12,6 +12,7 @@ import {
   BoardSettingsForm,
   BoardSettingsProvider,
 } from "../board/BoardSettings";
+import { Answered, Site } from "../component";
 import { components } from "../components/list";
 import type { FileCollection } from "../generated/FileCollection";
 import { IconBar, pageEntry } from "./IconBar";
@@ -276,6 +277,34 @@ test("Feedback and Assistant stand directly above User in both sidebar sizes", (
   }
 });
 
+test("the website hides a page from an account that may not open it, and only that page", () => {
+  const entries = (pages: { Feedback: string; Engines?: null }) =>
+    [
+      ...renderToStaticMarkup(
+        <Site value={{ pages, settings: {} }}>
+          <IconBar
+            open={false}
+            currentPage="User"
+            assistantOpen={false}
+            {...iconBarCommands()}
+          />
+        </Site>,
+      ).matchAll(/<button[^>]* aria-label="([^"]+)"/g),
+    ].map(([, name]) => name);
+  expect(entries({ Feedback: "Send it to us" })).toContain("Engines");
+  expect(entries({ Feedback: "Send it to us", Engines: null })).toEqual([
+    "Files",
+    "Events",
+    "Opening repertoire",
+    "My games",
+    "Tactics",
+    "Feedback",
+    "Assistant",
+    "User",
+    "Settings",
+  ]);
+});
+
 test("the Assistant entry opens its window from a click or a key at either width, and never a page", () => {
   for (const open of [true, false]) {
     const commands = iconBarCommands();
@@ -423,6 +452,42 @@ test("Settings opens on Board appearance and keeps the other categories mounted 
   expect(page).toMatch(
     /<div hidden=""><section [^>]*aria-label="Sidebar"><h2>Sidebar<\/h2>.*<input type="checkbox"\/>Open the sidebar when Zobrist starts<\/label>/,
   );
+});
+
+test("the website adds its own settings, leaves out those for files of the computer and brings its own Feedback", async () => {
+  const pages = (page: "Settings" | "Feedback") => (
+    <PageArea page={page} tabs={[]} change={vi.fn()} pages={[]} />
+  );
+  const { prelude } = await prerender(
+    <BoardSettingsProvider>
+      <Answered value={() => false}>
+        <Site
+          value={{
+            pages: { Feedback: <p>Send it to us</p> },
+            settings: { Privacy: <p>What Zobrist records</p> },
+          }}
+        >
+          {pages("Settings")}
+          {pages("Feedback")}
+        </Site>
+      </Answered>
+    </BoardSettingsProvider>,
+  );
+  const page = await new Response(prelude).text();
+  expect(
+    [...page.matchAll(/<li><button type="button"[^>]*>([^<]+)</g)].map(
+      ([, name]) => name,
+    ),
+  ).toEqual([
+    "Board appearance",
+    "Theme",
+    "Sidebar",
+    "Keyboard shortcuts",
+    "Privacy",
+    "About",
+  ]);
+  expect(page).toContain('<div hidden=""><p>What Zobrist records</p></div>');
+  expect(page).toContain("Feedback</h1><p>Send it to us</p></main>");
 });
 
 test("a window without move hints leaves out their switches", () => {
