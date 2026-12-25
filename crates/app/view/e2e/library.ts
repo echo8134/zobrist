@@ -121,3 +121,33 @@ export async function expectSelectedCollection(
   await expect(details.$("h2 button")).toHaveAttribute("title", path);
   await expect(main.$('section[aria-label="Databases"]')).not.toExist();
 }
+
+/** Opens Use as in the menu of a database in Files. The choices stay open until `closeUses`. */
+export async function openUses(app: WebdriverIO.Browser, file: string) {
+  await app.$(`aria/Manage ${file}`).click();
+  await app.$('[role="menu"]').$("aria/Use as").click();
+  return app.$('[role="menu"][aria-label="Use as"]');
+}
+
+export async function closeUses(app: WebdriverIO.Browser) {
+  // The first press closes the choices and the second the menu.
+  await app.keys("Escape");
+  await app.keys("Escape");
+  await expect(app.$('[role="menu"]')).not.toExist();
+}
+
+/** Uses a database in Files for one thing and for nothing else. */
+export async function useOnlyAs(
+  app: WebdriverIO.Browser,
+  file: string,
+  use: string,
+) {
+  const choices = await openUses(app, file);
+  for (const name of ["General", use]) {
+    const choice = choices.$(`aria/${name}`);
+    if ((await choice.getAttribute("aria-checked")) !== "true")
+      await choice.click();
+    await expect(choice).toHaveAttribute("aria-checked", "true");
+  }
+  await closeUses(app);
+}
