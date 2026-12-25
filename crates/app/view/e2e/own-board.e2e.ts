@@ -56,8 +56,9 @@ async function expectMoves(...expected: string[]) {
 async function expectPiece(square: string, piece: string) {
   await browser.waitUntil(
     async () =>
-      (await browser.execute(
-        `const { x, y, width } = arguments[0].getBoundingClientRect();
+      String(
+        await browser.execute(
+          `const { x, y, width } = arguments[0].getBoundingClientRect();
          const side = width / 8;
          const left = x + "abcdefgh".indexOf(arguments[1][0]) * side;
          const top = y + (8 - Number(arguments[1][1])) * side;
@@ -65,9 +66,10 @@ async function expectPiece(square: string, piece: string) {
            const place = drawn.getBoundingClientRect();
            return Math.abs(place.x - left) < 1 && Math.abs(place.y - top) < 1;
          })?.dataset.piece;`,
-        await board().getElement(),
-        square,
-      )) === piece,
+          await board().getElement(),
+          square,
+        ),
+      ) === piece,
     { timeoutMsg: `Expected a ${piece} on ${square}` },
   );
 }
