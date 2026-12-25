@@ -12,6 +12,7 @@ mod feedback;
 mod log;
 mod mail;
 mod origin;
+mod puzzles;
 mod references;
 mod reports;
 mod storage;
@@ -70,6 +71,9 @@ struct Arguments {
     /// Directory containing the built web client.
     #[arg(long)]
     web: Option<PathBuf>,
+    /// Directory containing `puzzles.json` and the puzzle packages that it lists.
+    #[arg(long)]
+    puzzles: Option<PathBuf>,
     /// Set from `ZOBRIST_SAVE_DIAGNOSTICS`, never from the command line.
     #[arg(skip)]
     save_diagnostics: Option<SaveDiagnostics>,
@@ -137,6 +141,10 @@ fn router(
             activity::routes(storage.clone())
         } else {
             Router::new()
+        })
+        .merge(match &arguments.puzzles {
+            Some(directory) => puzzles::routes(directory)?,
+            None => Router::new(),
         })
         .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });

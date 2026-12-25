@@ -253,6 +253,8 @@ pub enum DatabaseRequest {
         /// The exact location selected in Files.
         path: PathBuf,
     },
+    /// Take the next PGN or compressed PGN that another app gave to the app on a phone.
+    TakeReceivedFile,
     /// Give all games of a database as one PGN to another place on a phone.
     ExportDatabase {
         /// The database to read.
@@ -276,8 +278,11 @@ impl DatabaseRequest {
             .map_err(io::Error::other)?;
         #[cfg(target_os = "android")]
         if let Self::ExportDatabase { path, receiver } = self {
-            return super::picked_files::export(window, &path, receiver)
-                .map(|games| Response::ExportDatabase { games });
+            return super::picked_files::export(window, &path, receiver);
+        }
+        #[cfg(target_os = "android")]
+        if matches!(self, Self::TakeReceivedFile) {
+            return super::picked_files::take_received(window);
         }
         #[cfg(target_os = "android")]
         let imports = matches!(self, Self::ImportDatabase { .. });
@@ -380,6 +385,7 @@ impl DatabaseRequest {
                 games: paths.iter().map(|path| listed_games(path)).collect(),
             }),
             Self::RevealDatabase { path } => reveal(&catalog, &path),
+            Self::TakeReceivedFile => Ok(Response::TakeReceivedFile { path: None }),
             // A computer exports the games that the player selects.
             Self::ExportDatabase { .. } => Err(ErrorKind::Unsupported.into()),
             Self::RemoveDatabase { path } => {

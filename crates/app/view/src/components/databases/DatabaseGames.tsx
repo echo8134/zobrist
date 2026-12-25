@@ -9,11 +9,13 @@ import {
 import {
   type ReactNode,
   type RefObject,
+  use,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { Answered } from "../../component";
 import { AnalyseGames } from "../../controls/AnalyseGames";
 import files from "../../controls/CollectionPage.module.css";
 import styles from "../../controls/DocumentPage.module.css";
@@ -194,8 +196,9 @@ export function DatabaseGames({
   const colors = useRepertoireColors(path, bothColors, refresh, setFailure);
   const chosenWith = (number: number) =>
     page ? gamesFor(page.rows, selection, number).map((row) => row.number) : [];
+  const answered = use(Answered);
   const lineEntries = (number: number) => {
-    if (!isRepertoire(card.role)) return [];
+    if (!isRepertoire(card.role) || !answered("TrainRepertoire")) return [];
     const numbers = chosenWith(number);
     return [
       {
@@ -324,6 +327,7 @@ export function DatabaseGames({
   const selectedEntries = (current: number) => [
     ...gameEntries({
       selected: true,
+      answered,
       boards: [...lineEntries(current), ...boards(current)],
       act: (action) => void act(current, action),
       copy: () => void copy(current),
