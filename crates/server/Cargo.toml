@@ -23,7 +23,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
 shakmaty = "0.30.2"
-tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
 tower-http = { version = "0.6.11", default-features = false, features = ["fs"] }
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
 url = "2.5.9"
@@ -33,4 +33,5 @@ zobrist-store = { path = "../store", version = "0.5.0" }
 getrandom = "0.4.3"
 tempfile = "3.27.0"
 [dev-dependencies]
+tokio = { version = "1.54.1", features = ["test-util"] }
 tower = { version = "0.5.3", features = ["util"] }

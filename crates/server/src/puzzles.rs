@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path as RoutePath, Request, State};
@@ -17,6 +17,7 @@ use axum::{Extension, Json, Router};
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use tokio::time::Instant;
 use tower_http::services::ServeFile;
 
 use crate::{ApiError, User};
@@ -74,6 +75,8 @@ struct Usage {
 struct Download {
     accounts: Accounts,
     account: String,
+    /// The 24 hours in which `unsent` counts.
+    since: Instant,
     unsent: u64,
 }
 
@@ -165,10 +168,12 @@ impl Download {
             ));
         }
         usage.running += 1;
+        let since = usage.since;
         drop(all);
         Ok(Self {
             accounts,
             account,
+            since,
             unsent: 0,
         })
     }
@@ -188,6 +193,7 @@ impl Download {
             ));
         }
         usage.bytes += bytes;
+        self.since = usage.since;
         self.unsent = bytes;
         Ok(())
     }
@@ -202,8 +208,10 @@ impl Drop for Download {
         let mut all = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(usage) = all.get_mut(&self.account) {
             usage.running -= 1;
-            // A new day may have begun meanwhile.
-            usage.bytes = usage.bytes.saturating_sub(self.unsent);
+            // The next 24 hours count from zero, without this download.
+            if usage.since == self.since {
+                usage.bytes -= self.unsent;
+            }
         }
     }
 }

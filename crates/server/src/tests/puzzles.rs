@@ -1,5 +1,6 @@
 use std::fs::{self, File};
 use std::path::Path;
+use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
@@ -68,6 +69,22 @@ impl Preview {
     fn with_puzzles(settings: &Value) -> Self {
         let mut preview = Self::administered(settings);
         let folder = folder(preview.directory.path());
+        preview.start_with_puzzles(&folder).unwrap();
+        preview
+    }
+
+    /// The large package and the small one together are exactly 1 GB.
+    fn with_one_gigabyte() -> Self {
+        let mut preview = Self::new();
+        let folder = folder(preview.directory.path());
+        let large = Path::new(&folder).join("large");
+        File::create(large).unwrap().set_len(999_999_988).unwrap();
+        let packages = json!([
+            {"bytes":999_999_988,"sha256":"large"},
+            {"bytes":12,"sha256":EASY}
+        ]);
+        let path = Path::new(&folder).join("puzzles.json");
+        fs::write(path, list(&packages).to_string()).unwrap();
         preview.start_with_puzzles(&folder).unwrap();
         preview
     }
@@ -182,19 +199,7 @@ async fn an_account_downloads_two_packages_at_a_time() {
 
 #[tokio::test]
 async fn an_account_downloads_one_gigabyte_a_day() {
-    let mut preview = Preview::new();
-    let folder = folder(preview.directory.path());
-    // Together with the small package this is exactly 1 GB.
-    let large = Path::new(&folder).join("large");
-    File::create(large).unwrap().set_len(999_999_988).unwrap();
-    let packages = json!([
-        {"bytes":999_999_988,"sha256":"large"},
-        {"bytes":12,"sha256":EASY}
-    ]);
-    let path = Path::new(&folder).join("puzzles.json");
-    fs::write(path, list(&packages).to_string()).unwrap();
-    preview.start_with_puzzles(&folder).unwrap();
-
+    let preview = Preview::with_one_gigabyte();
     let running = preview.send(request("large", &preview.bob)).await;
     assert_eq!(running.status(), StatusCode::OK);
     wait(&preview.send(request("large", &preview.bob)).await);
@@ -208,6 +213,18 @@ async fn an_account_downloads_one_gigabyte_a_day() {
     assert!((86_000..=86_400).contains(&seconds), "{seconds}");
     let other = request(EASY, &preview.alice);
     preview.download(other, StatusCode::OK).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_download_from_yesterday_frees_nothing_of_today() {
+    let preview = Preview::with_one_gigabyte();
+    let yesterday = preview.send(request("large", &preview.bob)).await;
+    tokio::time::advance(Duration::from_hours(24)).await;
+    let today = preview.send(request("large", &preview.bob)).await;
+    assert_eq!(today.status(), StatusCode::OK);
+    drop(yesterday);
+    let another = preview.send(request("large", &preview.bob)).await;
+    assert_eq!(wait(&another), 86_400);
 }
 
 #[tokio::test]
