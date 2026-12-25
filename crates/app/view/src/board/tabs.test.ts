@@ -1663,10 +1663,10 @@ test("queued move delivery keeps the earlier game when a copy opens immediately"
   expect(now(1)?.picture).toBe(pictureAfterE4);
 });
 
-function sessionWindow() {
+function sessionWindow(tilesOf?: (game: number) => string | undefined) {
   const view = tabState({ tabs: [], shownTab: undefined, page: "Home" });
   const report = vi.fn();
-  const session = boardSession(view.shown, report);
+  const session = boardSession(view.shown, report, tilesOf);
   const change = (next: Change) => {
     const before = view.shown();
     view.change(next);
@@ -1720,7 +1720,29 @@ test("a burst of edits asks for one checkpoint and an idle board asks for none",
     await vi.advanceTimersByTimeAsync(1000);
     expect(vi.mocked(ask).mock.calls).toEqual([
       [{ type: "SetComment", game: 7, text: "Final move" }],
-      [{ type: "CheckpointBoards", boards: [7], selected: 7 }],
+      [{ type: "CheckpointBoards", boards: [{ game: 7 }], selected: 7 }],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("changed tiles reach the next checkpoint without a change of the game", async () => {
+  vi.useFakeTimers();
+  try {
+    const { session } = sessionWindow((game) => `tiles of ${game}`);
+    session.tilesChanged();
+    await vi.advanceTimersByTimeAsync(200);
+    session.tilesChanged();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.mocked(ask).mock.calls).toEqual([
+      [
+        {
+          type: "CheckpointBoards",
+          boards: [{ game: 7, tiles: "tiles of 7" }],
+          selected: 7,
+        },
+      ],
     ]);
   } finally {
     vi.useRealTimers();
@@ -1736,7 +1758,7 @@ test("the sample game of the guided tour never comes back after a restart", asyn
     await session.quit(new AbortController().signal, () => {});
     expect(vi.mocked(ask).mock.calls).toEqual([
       [{ type: "CloseGame", game: 8 }],
-      [{ type: "QuitWithBoards", boards: [7], selected: null }],
+      [{ type: "QuitWithBoards", boards: [{ game: 7 }], selected: null }],
     ]);
   } finally {
     vi.useRealTimers();
@@ -1762,7 +1784,13 @@ test("closing waits for a pending board without sending a late checkpoint", asyn
     await closed;
     await vi.advanceTimersByTimeAsync(1000);
     expect(vi.mocked(ask).mock.calls).toEqual([
-      [{ type: "QuitWithBoards", boards: [7, 8], selected: 8 }],
+      [
+        {
+          type: "QuitWithBoards",
+          boards: [{ game: 7 }, { game: 8 }],
+          selected: 8,
+        },
+      ],
     ]);
   } finally {
     vi.useRealTimers();

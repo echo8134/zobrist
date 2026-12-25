@@ -218,7 +218,7 @@ describe("import a PGN into a local collection", () => {
            const send = request => window.__TAURI_INTERNALS__.invoke("answer", {request});
            return (async () => [
              (await send({type: "PrepareToClose", abandon: true})).type,
-             await send({type: "CheckpointBoards", boards: [1], selected: 1})
+             await send({type: "CheckpointBoards", boards: [{game: 1}], selected: 1})
                .then(answer => answer.type, () => "checkpoint failed"),
              await send({type: "ImportDatabase", source, destination})
                .then(answer => answer.type, error => String(error))

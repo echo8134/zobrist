@@ -78,7 +78,7 @@ pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
 pub use preparation::{PreparationQuery, PreparedSide};
 pub use printing::{DatabaseGame, Diagram, Paper};
-pub use session::{BoardPicture, SessionRequest};
+pub use session::{BoardPicture, BoardTab, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
 pub use tablebase_files::{TablebaseFiles, TablebaseFilesAction};
 pub use welcome::WelcomeRequest;

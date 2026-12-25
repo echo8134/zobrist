@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -25,16 +27,40 @@ import {
 } from "./board";
 import { freePort, withDesktopApp } from "./desktop-session";
 import { expectLabel, expectText } from "./expect-text";
-import { pick } from "./file-picker";
+import { importPgn, pick } from "./file-picker";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
-import { boardAction, tile, tiles } from "./tiles";
+import { boardAction, choose, expectTiles, tile, tiles } from "./tiles";
 
 const target = fileURLToPath(new URL("../../../../target", import.meta.url));
 const fixture = fileURLToPath(
   new URL("../../../cli/tests/fixtures/clean.pgn", import.meta.url),
 );
+
+const named = (name: string) => ({ name, kind: name });
+/** What the session keeps of a board whose player opened the tile Comments. */
+const withComments = JSON.stringify({
+  tiles: ["Board", "Notation", "Comments"].map(named),
+  tree: {
+    direction: "row",
+    parts: [
+      { share: 0.46, tree: "Board" },
+      {
+        share: 0.54,
+        tree: {
+          direction: "column",
+          parts: [
+            { share: 0.78, tree: "Notation" },
+            { share: 0.22, tree: "Comments" },
+          ],
+        },
+      },
+    ],
+  },
+  layout: "Automatic",
+  selections: {},
+});
 
 const tabs = (app: WebdriverIO.Browser) =>
   app.$$('header [role="tab"][data-board-tab]');
@@ -229,6 +255,84 @@ describe("boards after quitting and starting zobrist", function () {
     });
   });
 
+  it("brings back the tiles of each board with their databases and with stopped engines", async () => {
+    const profile = `${work}/io.github.echo8134.zobrist.nightly`;
+    const programs = ["two-lines", "single-line"].map((name) => {
+      const program = `${work}/${name}`;
+      copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
+      chmodSync(program, 0o700);
+      return program;
+    });
+    mkdirSync(profile);
+    writeFileSync(`${profile}/engines.json`, JSON.stringify(programs));
+    const browse = `${work}/Browse.zobrist`;
+    const other = `${work}/Other.zobrist`;
+    const source = (app: WebdriverIO.Browser) =>
+      tile("Database", app).$('select[aria-label="Reference database"]');
+    const wideNotation = {
+      Board: { x: 54, y: 86, width: 558, height: 576 },
+      Engine: { x: 54, y: 668, width: 558, height: 126 },
+      Notation: { x: 618, y: 86, width: 656, height: 386 },
+      Database: { x: 618, y: 478, width: 656, height: 316 },
+    };
+
+    await withDesktopApp(work, async (app) => {
+      await app.$("nav").$("aria/Files").click();
+      for (const database of [browse, other])
+        await importPgn(app, file, database);
+      await newBoard(app);
+      await play(app, "e2", "e4", "e4");
+      await choose("Engine options", "single-line", app);
+      await expect(tile("Engine", app).$("aria/Stop engine")).toBeDisplayed();
+      await choose("View", "Add database", app);
+      await expect(source(app)).toHaveValue(browse);
+      await app.execute(
+        `const [select, value] = arguments;
+         select.value = value;
+         select.dispatchEvent(new Event("change", { bubbles: true }));`,
+        await source(app).getElement(),
+        other,
+      );
+      await expect(source(app)).toHaveValue(other);
+      await app.execute(
+        `document.querySelector('main:not([hidden]) hr[aria-orientation="vertical"]').focus()`,
+      );
+      await app.keys("ArrowLeft");
+      await expectTiles(wideNotation, app);
+      await newBoard(app);
+      for (const name of ["Engine", "Notation"])
+        await choose("View", name, app);
+      await tile("Database", app)
+        .$("aria/Compare databases in this tile")
+        .click();
+      await expect(
+        app.$('main:not([hidden]) section[aria-label="Database comparison"]'),
+      ).toBeDisplayed();
+    });
+    const asked = readFileSync(`${programs[1]}.commands`, "utf8");
+    expect(asked).toContain("go infinite");
+
+    await withDesktopApp(work, async (app) => {
+      await expect(tabs(app)).toBeElementsArrayOfSize(2);
+      expect(Object.keys(await tiles(app))).toEqual(["Board", "Database"]);
+      await expect(
+        app.$('main:not([hidden]) section[aria-label="Database comparison"]'),
+      ).toBeDisplayed();
+      await app.$("header [data-board-tab]").click();
+      await expectMove(app, "e4");
+      await expectTiles(wideNotation, app);
+      await expect(source(app)).toHaveValue(other);
+      await captureWindow(app, "restored-tiles.png");
+      const engine = tile("Engine", app);
+      await expect(engine.$("h2")).toHaveText("single-line");
+      await expect(engine.$("aria/Start engine")).toBeEnabled();
+      expect(readFileSync(`${programs[1]}.commands`, "utf8")).toBe(asked);
+      expect(existsSync(`${programs[0]}.commands`)).toBe(false);
+      await engine.$("aria/Start engine").click();
+      await expect(engine.$("aria/Stop engine")).toBeDisplayed();
+    });
+  });
+
   it("keeps one running copy per data directory and restores its board after quitting", async () => {
     const directory = `${work}/io.github.echo8134.zobrist.nightly`;
     await withDesktopApp(work, async (app) => {
@@ -347,8 +451,14 @@ describe("boards after quitting and starting zobrist", function () {
         game: held.replace("Qh4# 0-1", "Qh4# {Final move} 0-1"),
         place: [0, 0, 0, 0],
         origin: { path: file, number: 2, held },
+        tiles: withComments,
       },
-      { game: "1. d4 d5 (1... Nf6) *\n", place: [0, 1], origin: null },
+      {
+        game: "1. d4 d5 (1... Nf6) *\n",
+        place: [0, 1],
+        origin: null,
+        tiles: withComments,
+      },
     ];
     await withDesktopApp(
       work,
@@ -360,6 +470,7 @@ describe("boards after quitting and starting zobrist", function () {
               game: held,
               place: [0, 0, 0, 0],
               origin: { path: file, number: 2, held },
+              tiles: withComments,
             },
           ],
           selected: 0,
@@ -439,7 +550,7 @@ describe("boards after quitting and starting zobrist", function () {
     writeFileSync(
       path,
       JSON.stringify({
-        boards: [{ game: held, place: [0], origin }],
+        boards: [{ game: held, place: [0], origin, tiles: withComments }],
         selected: 0,
       }),
     );
@@ -453,7 +564,7 @@ describe("boards after quitting and starting zobrist", function () {
         work,
         async (app) => {
           await expectMove(app, "e4");
-          await showBoardTile("Comments", app);
+          await expect(tile("Comments", app)).toBeDisplayed();
           // The embedded driver has no BiDi clock command. Install WebdriverIO's bundled clock in this window.
           const webdriver = createRequire(
             import.meta.resolve("@wdio/globals"),
@@ -498,6 +609,7 @@ describe("boards after quitting and starting zobrist", function () {
                 game: "1. e4 {Final move} 1... e5 2. Nf3 *\n",
                 place: [0, 0, 0],
                 origin,
+                tiles: withComments,
               },
             ],
             selected: 0,
