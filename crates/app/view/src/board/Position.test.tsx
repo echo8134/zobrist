@@ -18,7 +18,7 @@ function placed(page: string, attribute: string) {
 function coordinates(page: string, kind: string) {
   const [, spans = ""] =
     page.match(new RegExp(`data-coordinates="${kind}">(.*?)</div>`)) ?? [];
-  return spans.replace(/<[^>]*>/g, "");
+  return [...spans.matchAll(/>([^<]+)</g)].map(([, text]) => text).join("");
 }
 
 const ending = { fen: "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", lastMove: null };
