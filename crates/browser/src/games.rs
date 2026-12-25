@@ -98,12 +98,24 @@ impl BrowserGame {
     /// Opens one complete game at this place.
     #[wasm_bindgen(constructor)]
     pub fn new(pgn: &str, place: Vec<usize>) -> Result<Self, String> {
-        let mut game = Self::open(read_game(pgn)?, None)?;
+        Self::reopen(pgn, place, 0, 0)
+    }
+
+    /// Opens the text of a game that a crash broke. The view keeps what it knows by the two
+    /// revisions, so they go on from the last picture.
+    pub fn reopen(
+        pgn: &str,
+        place: Vec<usize>,
+        revision: usize,
+        edit_revision: usize,
+    ) -> Result<Self, String> {
+        let mut game = Self::open(read_game(pgn)?, None, edit_revision)?;
         game.editor
             .go_to(Place(place))
             .map_err(|_| "This move is not in the game.")?;
         game.place.clone_from(game.editor.place());
         game.search = search(&game.editor);
+        game.revision = revision;
         Ok(game)
     }
 
@@ -117,7 +129,7 @@ impl BrowserGame {
         else {
             return Ok(None);
         };
-        let opened = Self::open(game, problem)?;
+        let opened = Self::open(game, problem, 0)?;
         Ok(Some(Self { further, ..opened }))
     }
 
@@ -239,12 +251,12 @@ pub(crate) fn picture_fits(game: &Game) -> bool {
 }
 
 impl BrowserGame {
-    fn open(game: Game, problem: Option<String>) -> Result<Self, String> {
+    fn open(game: Game, problem: Option<String>, edit_revision: usize) -> Result<Self, String> {
         let pgn = storable(&game).ok_or(TOO_LARGE)?;
-        let editor = GameEditor::new(game);
+        let editor = GameEditor::counting_from(game, edit_revision);
         Ok(Self {
             pgn,
-            edit_revision: editor.edit_revision(),
+            edit_revision,
             place: editor.place().clone(),
             search: search(&editor),
             revision: 0,
@@ -260,7 +272,7 @@ impl BrowserGame {
         if self.edit_revision != self.editor.edit_revision() {
             match storable(self.editor.game()) {
                 Some(pgn) => self.pgn = pgn,
-                None => taken_back = self.editor.undo(),
+                None => taken_back = self.editor.forget_last_change(),
             }
             self.edit_revision = self.editor.edit_revision();
         }

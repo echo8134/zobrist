@@ -50,6 +50,14 @@ test("no position leaves the browser before the player chooses one of several co
   expect(search([club, masters], "masters")).toContain("Searching…");
 });
 
+test("the collection that is left can be chosen when the chosen one is gone", () => {
+  expect(search([club], "withdrawn")).toEqual([
+    "Choose a collection",
+    "Club games",
+    "Zobrist Cloud receives the position on the board when you choose a collection.",
+  ]);
+});
+
 const result = (answer: CloudSearchAnswer) =>
   words(
     <CloudResult

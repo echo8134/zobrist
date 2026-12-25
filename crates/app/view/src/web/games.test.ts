@@ -3,6 +3,7 @@ import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { Response } from "../generated/Response";
 import { answer } from "./answers";
 import { type Games, openGames } from "./games";
+import type { BrowserGame } from "./rust/zobrist_browser";
 import program from "./rust/zobrist_browser_bg.wasm?url&inline";
 
 type Rust = typeof import("./rust/zobrist_browser");
@@ -81,6 +82,16 @@ test("a pasted game is a copy that has nothing to save before its first change",
   expect(opened?.picture).toMatchObject({ canSaveCopy: true, unsaved: false });
   const none = await ask({ type: "OpenPgnText", text: "no game" });
   expect(none.opened).toBeNull();
+});
+
+test("a very large text is refused before anything reads it", async () => {
+  const { games, ask } = await setUp();
+  const text = `1. e4 *${" ".repeat(4_999_993)}`;
+  expect((await ask({ type: "OpenPgnText", text })).opened?.game).toBe(1);
+  await expect(ask({ type: "OpenPgnText", text: `${text} ` })).rejects.toBe(
+    "This text is too large. Zobrist in the browser opens up to 5 MB at once.",
+  );
+  expect(games.numbers()).toEqual([1]);
 });
 
 test("a saved game counts as changed until the server holds its text", async () => {
@@ -179,19 +190,62 @@ test("a closed game answers nothing, and signing out closes all", async () => {
   expect(games.numbers()).toEqual([]);
 });
 
-test("a crash keeps the text of every game", async () => {
-  const { games, tell, ask } = await setUp();
-  const { game } = games.openCopy({ pgn: petrov, place: [0] });
-  const { BrowserGame } = await import("./rust/zobrist_browser");
-  vi.spyOn(BrowserGame.prototype, "edit").mockImplementationOnce(() => {
+async function crashOnce() {
+  const rust = await import("./rust/zobrist_browser");
+  vi.spyOn(rust.BrowserGame.prototype, "edit").mockImplementationOnce(function (
+    this: BrowserGame,
+  ) {
+    // The game stays borrowed, as after a crash in the middle of a change.
+    this.edit = () => {
+      throw new Error("recursive use of an object detected");
+    };
     throw new WebAssembly.RuntimeError("unreachable");
   });
+}
+
+test("after a crash the game goes on from its text", async () => {
+  const { games, tell, ask } = await setUp();
+  const { game } = games.openCopy({ pgn: petrov, place: [0] });
+  await ask({ type: "SetTag", game, tag: "White", text: "Ann" });
+  await ask({ type: "GoTo", game, place: [0, 0] });
+  await crashOnce();
   const { picture } = await ask({ type: "DeleteRest", game });
   expect(picture?.notation).toHaveLength(4);
-  expect(games.text(game)?.pgn).toBe(petrov);
+  // The engine and the databases know a position by its revision.
+  expect(picture).toMatchObject({
+    place: [0, 0],
+    revision: 1,
+    editRevision: 1,
+  });
   expect(tell.mock.calls).toEqual([
-    ["Zobrist could not finish your last change. Reload the page to go on."],
+    [
+      "Zobrist could not finish your last change. The game is as it was before, but earlier changes can no longer be undone.",
+    ],
   ]);
+  const next = await ask({ type: "DeleteRest", game });
+  expect(next.picture).toMatchObject({ revision: 1, editRevision: 2 });
+  expect(games.text(game)?.pgn).toBe('[White "Ann"]\n\n1. e4 e5 *\n');
+});
+
+test("a change that was taken back does not block the next one", async () => {
+  const { games, tell, ask } = await setUp();
+  const full = `1. e4 {${"x".repeat(1_048_000)}} 1... e5 *`;
+  const { game, picture } = games.openCopy({ pgn: full, place: [0, 0] });
+  const { revision, editRevision } = picture;
+  const comment = (text: string) =>
+    ask({
+      type: "EditMove",
+      game,
+      revision,
+      editRevision,
+      place: [0, 0],
+      action: { type: "SetComment", text },
+    });
+  expect((await comment("x".repeat(1_048_500))).picture).toBeNull();
+  expect(tell.mock.calls).toEqual([
+    ["Your last change would make this game too large to save. It was undone."],
+  ]);
+  expect((await comment("Open game")).picture?.comment).toBe("Open game");
 });
 
 test("signing out closes every game even after a crash", async () => {
