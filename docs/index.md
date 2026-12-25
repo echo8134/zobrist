@@ -61,7 +61,7 @@ titleTemplate: false
       <p class="lede">Your own games, your databases and an installed engine also work without an internet connection.</p>
     </div>
     <ul class="facts">
-      <li>Zobrist goes online for live tournaments, for imports from Lichess and Chess.com, for the Lichess opening explorer, and to download engines and endgame tablebases.</li>
+      <li>Zobrist goes online where a function needs it, such as live tournaments, imports from Lichess and Chess.com, the Lichess opening explorer, and downloads of engines and endgame tablebases.</li>
       <li>It can also ask Lichess or ChessDB for a stored analysis. Then it sends the position on the board, not your game.</li>
     </ul>
   </section>
