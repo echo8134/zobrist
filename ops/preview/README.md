@@ -168,11 +168,11 @@ app. It refuses to start when a file is missing or has another size, but it does
 not compare the SHA-256. Give a changed package a new file instead of writing
 into the old one, and restart the server after a change of the list.
 
-`GET /api/puzzles/packages` answers with the list and `GET
-/api/puzzles/packages/SHA256` with a file, or with a part of it for one `Range`.
-Both need an active account. An account downloads two packages at a time and
-1 GB in 24 hours. Beyond that the server answers 429 and names the seconds to
-wait in `Retry-After`. The counts start again with the server.
+`GET /api/puzzles/packages` answers with the list.
+`GET /api/puzzles/packages/SHA256` answers with a file, or with a part of it for
+one `Range`. Both need an active account. An account downloads two packages at a
+time and 1 GB in 24 hours. Beyond that the server answers 429 and names the
+seconds to wait in `Retry-After`. The counts start again with the server.
 
 ## Guest layout and startup
 
