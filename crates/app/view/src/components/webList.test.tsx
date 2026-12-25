@@ -9,6 +9,7 @@ import {
   startTiling,
   type TileKind,
 } from "../frame/tiles";
+import { Phone } from "../phone/Phone";
 
 vi.mock("./list", () => import("./webList"));
 
@@ -44,4 +45,8 @@ test("the icon bar of the web app names only pages that work there", () => {
     "Feedback",
     "Settings",
   ]);
+});
+
+test("the phone view stands without the engine that the web app leaves out", () => {
+  expect(renderToStaticMarkup(<Phone inBrowser />)).toContain("<main");
 });
