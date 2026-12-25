@@ -91,17 +91,20 @@ export function moreBroadcasts(
     .slice(0, 3);
 }
 
-type Rated = Pick<BroadcastGame, "result" | "whiteElo" | "blackElo">;
+type Rated = Pick<BroadcastGame, "result" | "whiteElo" | "blackElo" | "engine">;
 
-/** The running game with the highest average rating. An unrated player counts as zero. */
+/**
+ * The running game with the highest average rating. An unrated player counts as zero.
+ * Engines are rated far above people, so their games count only without one between people.
+ */
 export function highestRated<T extends Rated>(games: readonly T[]) {
   const rating = (game: T) =>
     (Number.parseInt(game.whiteElo, 10) || 0) +
     (Number.parseInt(game.blackElo, 10) || 0);
-  return games
-    .filter((game) => game.result === "*")
-    .reduce<T | undefined>(
-      (best, game) => (!best || rating(game) > rating(best) ? game : best),
-      undefined,
-    );
+  const running = games.filter((game) => game.result === "*");
+  const people = running.filter((game) => !game.engine);
+  return (people.length ? people : running).reduce<T | undefined>(
+    (best, game) => (!best || rating(game) > rating(best) ? game : best),
+    undefined,
+  );
 }

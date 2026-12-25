@@ -44,6 +44,7 @@ const game: BroadcastGame = {
   opening: "Sicilian Defense",
   eco: "B90",
   repertoire: null,
+  engine: false,
 };
 const match = {
   ...game,
@@ -207,4 +208,19 @@ test("the highest rated running game leads, and a finished or unrated one does n
   expect(highestRated([club, half, over, top])).toBe(top);
   expect(highestRated([over])).toBeUndefined();
   expect(highestRated([rated("New", "", "")])?.white).toBe("New");
+});
+
+test("a game between people leads over a higher rated engine game", () => {
+  const people = { ...game, whiteElo: "1900", blackElo: "1850" };
+  const engines = {
+    ...game,
+    whiteElo: "3636",
+    blackElo: "3631",
+    engine: true,
+  };
+  const weaker = { ...engines, whiteElo: "3100" };
+  expect(highestRated([engines, people])).toBe(people);
+  expect(highestRated([people, engines])).toBe(people);
+  expect(highestRated([weaker, engines])).toBe(engines);
+  expect(highestRated([engines, { ...people, result: "1-0" }])).toBe(engines);
 });
