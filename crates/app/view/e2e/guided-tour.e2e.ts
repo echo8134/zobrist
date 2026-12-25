@@ -2,9 +2,10 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { startOver } from "./desktop-session";
+import { startOver, withDesktopApp } from "./desktop-session";
 import { nativeKey } from "./native-key";
 import { nativeClick } from "./native-pointer";
+import { temporaryFolder } from "./remove-folder";
 import { inWindow } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -164,6 +165,29 @@ describe("the guided tour", () => {
     await expect(browser.$("h1=Engines")).toBeDisplayed();
     expect(await tabs()).toEqual(before);
   });
+
+  it("lets the app close in the middle and brings no sample game back", async () => {
+    using work = temporaryFolder();
+    const data = join(work.path, "data");
+    await withDesktopApp(data, async (app) => {
+      await app.$("header").$("aria/New board").click();
+      await expect(app.$("header [data-board-tab]")).toHaveText("New game");
+      await app.$('header button[aria-label="Application menu"]').click();
+      await app.$('[role="menuitem"][aria-label="Guided tour"]').click();
+      await app.$("button=Start the tour").click();
+      for (let step = 1; step < 4; step += 1)
+        await app.$("button=Next").click();
+      await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+        2,
+      );
+    });
+    await withDesktopApp(data, async (app) => {
+      await expect(app.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+        1,
+      );
+      await expect(app.$("header [data-board-tab]")).toHaveText("New game");
+    });
+  }).timeout(60_000);
 
   it("keeps its card whole in a small window", async () => {
     await browser.setWindowSize(720, 600);

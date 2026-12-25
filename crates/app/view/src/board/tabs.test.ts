@@ -1735,7 +1735,7 @@ test("the sample game of the guided tour never comes back after a restart", asyn
     await vi.advanceTimersByTimeAsync(1000);
     await session.quit(new AbortController().signal, () => {});
     expect(vi.mocked(ask).mock.calls).toEqual([
-      [{ type: "CheckpointBoards", boards: [7], selected: null }],
+      [{ type: "CloseGame", game: 8 }],
       [{ type: "QuitWithBoards", boards: [7], selected: null }],
     ]);
   } finally {

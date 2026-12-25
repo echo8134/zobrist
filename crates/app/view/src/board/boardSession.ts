@@ -43,6 +43,8 @@ export function boardSession(
       const turn = setTimeout(async () => {
         await finishRequests();
         if (timer !== turn) return;
+        // Rust saves every open game or none. The end of the tour asks for the next checkpoint.
+        if (shown().tabs.some(({ sample }) => sample)) return;
         let problem: string | undefined;
         try {
           await write("CheckpointBoards");
@@ -64,6 +66,8 @@ export function boardSession(
       await prepareToClose(secondClose, showWaiting);
       // Finishing an edit can schedule another notification before the quit takes its snapshot.
       cancel();
+      for (const { game, sample } of shown().tabs)
+        if (sample) await ask({ type: "CloseGame", game });
       await write("QuitWithBoards");
     },
     cancel,
