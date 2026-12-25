@@ -59,13 +59,16 @@ async function loadRust() {
 export function cloudAnswers({
   api,
   boards,
+  signedOut,
   searched,
 }: {
   api: Client;
   boards: CloudBoards;
+  /** Ends a running search, so that the next player does not wait for it. */
+  signedOut: AbortSignal;
   /**
-   * Hears of a search that the player started, once for each game and collection. One call for
-   * each position after it would show when somebody moves.
+   * Hears of the first search of each game in a collection. One call for each position after it
+   * would show when somebody moves.
    */
   searched: (found: boolean) => void;
 }): Answers {
@@ -73,6 +76,17 @@ export function cloudAnswers({
   const counted = new Set<string>();
   let tickets = 0;
   let prepared: Prepared | undefined;
+  let lastSearch: Promise<unknown> = Promise.resolve();
+
+  /**
+   * One slow search at a time keeps a player who steps through a game from piling them up on the
+   * server. A search that waited checks its position again, so an outdated one is never sent.
+   */
+  function inTurn<Answer>(search: () => Promise<Answer>) {
+    const answer = lastSearch.then(search);
+    lastSearch = answer.catch(() => undefined);
+    return answer;
+  }
 
   function grant(collection: string) {
     if (!collections) throw new Refused("Expired");
@@ -100,6 +114,8 @@ export function cloudAnswers({
     try {
       return await data;
     } catch (error) {
+      // A server that restarts can answer with a page of its proxy instead of JSON.
+      if (error instanceof SyntaxError) throw new Refused("Failed");
       if (!(error instanceof ApiError)) throw new Refused("Offline");
       if (error.status !== 401) throw new Refused(meaning(error));
       collections = undefined;
@@ -125,15 +141,24 @@ export function cloudAnswers({
     SearchCloudPosition: async ({ type, collection, page, ...board }) => ({
       type,
       answer: await orRefusal(async () => {
-        grant(collection);
-        const fen = positionOn(board);
-        const { total, moves, games } = await reply(
-          api.position(collection, page, fen, AbortSignal.timeout(searchTime)),
-          ({ status }) => {
-            if (status === 404) return unlist(collection);
-            return status === 400 && page > 1 ? "PageMissing" : "Failed";
-          },
-        );
+        const { fen, total, moves, games } = await inTurn(async () => {
+          grant(collection);
+          const fen = positionOn(board);
+          const time = AbortSignal.timeout(searchTime);
+          const found = await reply(
+            api.position(
+              collection,
+              page,
+              fen,
+              AbortSignal.any([signedOut, time]),
+            ),
+            ({ status }) => {
+              if (status === 404) return unlist(collection);
+              return status === 400 && page > 1 ? "PageMissing" : "Failed";
+            },
+          );
+          return { ...found, fen };
+        });
         const { cloudMove } = await loadRust();
         positionOn(board);
         const search = `${board.game} ${collection}`;

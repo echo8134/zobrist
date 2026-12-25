@@ -941,7 +941,7 @@ test("without databases on a device the tools offer only the Cloud and its open 
 });
 
 test("without databases on a device the tile starts at the collections and sends no position", async () => {
-  const search = await connectedSearch();
+  const search = await connectedSearch(granted);
   const face = {};
   expect(await showPane(face, {}, cloudOnly)).toBe("");
   expect(search.positionSearch(face).cloud()).toEqual({

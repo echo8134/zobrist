@@ -58,6 +58,7 @@ export default function AppFrame({
   useEffect(() => {
     let left = false;
     let stop = () => {};
+    const signedOut = new AbortController();
     async function begin() {
       const { games, keeper } = await openBoards();
       if (left) return;
@@ -76,6 +77,7 @@ export default function AppFrame({
         ...cloudAnswers({
           api,
           boards: games,
+          signedOut: signedOut.signal,
           searched: (found) =>
             record({ kind: "searched", place: "position", found }),
         }),
@@ -84,6 +86,7 @@ export default function AppFrame({
       });
       stop = () => {
         leave();
+        signedOut.abort();
         engine.stop();
       };
       cloudAccountChanged();
