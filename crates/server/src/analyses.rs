@@ -279,16 +279,19 @@ fn parse(body: Body, updating: bool) -> Result<Draft, ApiError> {
     let Json(mut draft) =
         body.map_err(|error| ApiError(error.status(), "Invalid analysis request."))?;
     draft.title = draft.title.trim().to_owned();
-    if draft.title.is_empty()
-        || draft.title.chars().count() > TITLE_CHARS
-        || draft.title.contains(char::is_control)
-        || draft.version.is_some() != updating
-        || draft.version == Some(0)
-    {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "Invalid title or version.",
-        ));
+    let refusal = if draft.title.is_empty() {
+        Some("Enter a title.")
+    } else if draft.title.chars().count() > TITLE_CHARS {
+        Some("The title is longer than 200 characters. Shorten it.")
+    } else if draft.title.contains(char::is_control) {
+        Some("The title contains a character that cannot be stored. Type it again.")
+    } else if draft.version.is_some() != updating || draft.version == Some(0) {
+        Some("Invalid version.")
+    } else {
+        None
+    };
+    if let Some(message) = refusal {
+        return Err(ApiError(StatusCode::BAD_REQUEST, message));
     }
     if serde_json::to_vec(&(&draft.title, &draft.pgn))
         .map_err(|_| STORAGE)?

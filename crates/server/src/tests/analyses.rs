@@ -279,6 +279,40 @@ async fn malformed_paths_return_json_errors() {
 }
 
 #[tokio::test]
+async fn a_refused_title_says_what_is_wrong_with_it() {
+    let preview = Preview::new();
+    let refusal = async |draft: Value| {
+        preview
+            .api(save(LIST, &preview.alice, &draft), StatusCode::BAD_REQUEST)
+            .await
+    };
+    for (title, message) in [
+        ("   ".to_owned(), "Enter a title."),
+        (
+            "a".repeat(201),
+            "The title is longer than 200 characters. Shorten it.",
+        ),
+        (
+            "Two\nlines".to_owned(),
+            "The title contains a character that cannot be stored. Type it again.",
+        ),
+    ] {
+        assert_eq!(
+            refusal(json!({"title":title, "pgn":PGN})).await,
+            json!({"error":message})
+        );
+    }
+    assert_eq!(
+        refusal(json!({"title":"Study", "pgn":PGN, "version":1})).await,
+        json!({"error":"Invalid version."})
+    );
+    let longest = json!({"title":"ä".repeat(200), "pgn":PGN});
+    preview
+        .api(save(LIST, &preview.alice, &longest), StatusCode::OK)
+        .await;
+}
+
+#[tokio::test]
 async fn invalid_input_does_not_create_history() {
     let preview = Preview::new();
     for pgn in [
