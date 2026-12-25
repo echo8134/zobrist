@@ -25,7 +25,7 @@ import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { activityLog } from "./activityLog";
 import { type Client, message, readSession, type User } from "./api";
-import { keeperOfBoards, leaveBoards, openBoards } from "./boards";
+import { discardGames, leaveBoards, openBoards } from "./boards";
 import { type Draft, FeedbackForm } from "./Feedback";
 import {
   type LockedDraft,
@@ -35,7 +35,7 @@ import {
   openSession,
   type Session,
 } from "./Login";
-import { sitePages, UserPage } from "./pages";
+import { sitePages, useSignOut } from "./pages";
 import { References } from "./References";
 import { keepSentGame, takeSentGame } from "./sentGame";
 import { startWebTheme } from "./theme";
@@ -145,8 +145,7 @@ function App() {
         <NoAccess
           user={user}
           nonce={api.nonce}
-          dirty={locked || !!keeperOfBoards()?.unsaved()}
-          forget={keeperOfBoards()?.signOut}
+          dirty={locked}
           check={async () => update(await api.me())}
           signOut={signOut}
         />
@@ -225,6 +224,7 @@ function Workspace({
   const active = editor ?? (closed ? undefined : { title: "", pgn: "*" });
   const [pending, setPending] = useState(false);
   const saving = !!editor?.saving || pending;
+  const [leaving, setLeaving] = useState(false);
   const [expiring, setExpiring] = useState(false);
   const [status, setStatus] = useState<"ready" | "checking" | "offline">(
     "ready",
@@ -314,6 +314,12 @@ function Workspace({
     };
   }, [api, retry, signOut, update]);
   useUnloadWarning(dirty || saving);
+  const { signingOut, question: signOutQuestion } = useSignOut({
+    api,
+    account: user.id,
+    signOut,
+    reopen: () => setGeneration(generation + 1),
+  });
 
   const offline = status === "offline" && (
     <OfflineNotice key={retry} retry={() => setRetry(retry + 1)} />
@@ -339,6 +345,7 @@ function Workspace({
     return (
       <RecordActivity value={activity.record}>
         {question}
+        {signOutQuestion}
         {offline}
         <div hidden={status !== "ready"}>
           <AppFrame
@@ -346,23 +353,15 @@ function Workspace({
             api={api}
             account={user.id}
             site={sitePages({
-              user: (
-                <UserPage
-                  api={api}
-                  user={user}
-                  signOut={signOut}
-                  reopen={() => setGeneration(generation + 1)}
-                />
-              ),
+              api,
+              account: user,
+              signingOut,
               feedback: (
                 <FeedbackForm
                   api={api}
                   draft={feedback}
                   setDraft={setFeedback}
                 />
-              ),
-              administration: user.administrator && (
-                <Administration api={api} />
               ),
               privacy,
             })}
@@ -400,18 +399,17 @@ function Workspace({
                 <IconButton
                   name="Sign out"
                   icon={LogOut}
-                  disabled={saving}
-                  onClick={(event) => {
-                    if (
-                      dirty &&
-                      !window.confirm("Discard unsaved changes and sign out?")
-                    )
-                      return;
+                  disabled={saving || leaving}
+                  onClick={async (event) => {
+                    const { form } = event.currentTarget;
+                    setLeaving(true);
+                    if (!(await discardGames(user.id, dirty)))
+                      return setLeaving(false);
                     if (!api.nonce) return signOut();
                     edit();
                     api.notifySignOut();
                     window.removeEventListener("beforeunload", warn);
-                    event.currentTarget.form?.requestSubmit();
+                    form?.requestSubmit();
                   }}
                 />
               </form>

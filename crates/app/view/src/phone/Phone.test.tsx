@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import type { Tab } from "../board/tabs";
-import { Answered } from "../component";
+import { Answered, Site } from "../component";
 import { components } from "../components/list";
 import { Phone, phoneFaces } from "./Phone";
 
@@ -74,7 +74,12 @@ test("the app for phones keeps all of its controls and gets none of the web app"
 });
 
 test("a browser shows what the web app can answer for the account", () => {
-  const web = ["SaveGameAs", "SearchCloudPosition", "RestorePgnState"];
+  const web = [
+    "SaveGameAs",
+    "GetFileCollection",
+    "SearchCloudPosition",
+    "RestorePgnState",
+  ];
   const { markup, bar, below } = drawn(
     <Answered value={(type) => web.includes(type)}>
       <Phone inBrowser />
@@ -85,6 +90,15 @@ test("a browser shows what the web app can answer for the account", () => {
   expect(markup).toContain("sideways");
 });
 
+test("a browser that can save but not list the saved games has no page for them", () => {
+  const { bar } = drawn(
+    <Answered value={(type) => type === "SaveGameAs"}>
+      <Phone inBrowser />
+    </Answered>,
+  );
+  expect(bar).toEqual(["Save", "Undo", "Redo", "More"]);
+});
+
 test("a browser without an account has no way to files or the Cloud", () => {
   const { bar, below } = drawn(
     <Answered value={() => false}>
@@ -93,4 +107,13 @@ test("a browser without an account has no way to files or the Cloud", () => {
   );
   expect(bar).toEqual(["Undo", "Redo", "More"]);
   expect(below).toEqual([]);
+});
+
+test("the website puts the account at the end of the header, the only way to sign out on a phone", () => {
+  const { bar } = drawn(
+    <Site value={{ pages: { Feedback: "" }, settings: {} }}>
+      <Phone inBrowser />
+    </Site>,
+  );
+  expect(bar.at(-1)).toBe("Account");
 });

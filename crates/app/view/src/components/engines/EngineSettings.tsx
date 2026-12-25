@@ -1,6 +1,6 @@
 import { ChevronDown, RotateCcw, Settings, X } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
-import { isSaveKey } from "../../component";
+import { use, useId, useLayoutEffect, useRef, useState } from "react";
+import { Answered, isSaveKey } from "../../component";
 import type { EngineOption } from "../../generated/EngineOption";
 import styles from "./EngineSettings.module.css";
 
@@ -107,6 +107,8 @@ export function EngineSettings({
 }: Props) {
   const title = useId();
   const engine = useId();
+  // The web app brings one engine with it, whose license every visitor has to find.
+  const builtIn = !use(Answered)("PickEnginePath");
   const modal = useRef<HTMLDialogElement>(null);
   const start = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
@@ -184,6 +186,19 @@ export function EngineSettings({
             <p id={engine} title={path}>
               {name}
             </p>
+            {builtIn && (
+              <p>
+                It runs on your device. Its{" "}
+                <a
+                  href="/assets/stockfish-license.txt"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  license and source
+                </a>{" "}
+                are open.
+              </p>
+            )}
           </div>
           <button
             type="button"

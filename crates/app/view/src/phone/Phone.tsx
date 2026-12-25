@@ -48,12 +48,10 @@ import { components } from "../components/list";
 import { IconButton } from "../controls/IconButton";
 import iconButtons from "../controls/IconButton.module.css";
 import { Menu, type MenuAction } from "../controls/Menu";
-import { hasDraft } from "../controls/Notation";
 import type { CloudGameTarget } from "../generated/CloudGameTarget";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseGameTarget } from "../generated/DatabaseGameTarget";
 import type { EditableTag } from "../generated/EditableTag";
-import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
 import { answersOnTheirWay, ask, errorText } from "../ipc";
 import { AccountPage } from "./Account";
@@ -61,9 +59,11 @@ import { CloudSearch, cloudRefusals, useCloud } from "./CloudSearch";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
 import { EarlierStates } from "./EarlierStates";
 import { FileList } from "./Files";
+import { phoneGames, wouldLose } from "./games";
 import { PastePgn } from "./PastePgn";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
+import { pageStack } from "./pages";
 
 const {
   phone,
@@ -102,42 +102,17 @@ type Page =
   | { statesOf: string }
   | DatabaseEntry;
 
-/** The pages over the board. The back key of the system closes the last one. */
 function usePages() {
   const [pages, setPages] = useState<readonly Page[]>([]);
-  // An import can open a page long after the player left the one where it began.
-  const newest = useRef(pages);
-  const show = useCallback((next: readonly Page[]) => {
-    newest.current = next;
-    setPages(next);
-  }, []);
+  const stack = useMemo(() => pageStack<Page>(setPages), []);
   useEffect(() => {
     history.replaceState(0, "");
-    const goBack = ({ state }: PopStateEvent) =>
-      show(newest.current.slice(0, Number(state)));
+    const goBack = ({ state }: PopStateEvent) => stack.reached(Number(state));
     addEventListener("popstate", goBack);
     return () => removeEventListener("popstate", goBack);
-  }, [show]);
-  return {
-    pages,
-    open: (page: Page) => {
-      if (newest.current.at(-1) === page) return;
-      show([...newest.current, page]);
-      history.pushState(newest.current.length, "");
-    },
-    back: () => history.back(),
-    // Going no step back would load the page again.
-    toBoard: () => {
-      if (pages.length > 0) history.go(-pages.length);
-    },
-  };
+  }, [stack]);
+  return { pages, ...stack };
 }
-
-/** Whether another game on the board would delete what the player entered there. */
-export const wouldLose = (
-  { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
-  identity: object,
-) => (unsaved && notation.length > 0) || hasDraft(identity, true);
 
 /** What the player can put under the board. */
 const belowBoard = ["Notation", "Position search", "Cloud"] as const;
@@ -145,8 +120,7 @@ const belowBoard = ["Notation", "Position search", "Cloud"] as const;
 type Asked = { question: string; answer: string; run: () => void };
 
 /** Where a game without a file goes, as the frame of the desktop asks for it. */
-const saveTarget = () =>
-  listed.find((component) => component.saveTarget)?.saveTarget?.();
+const saveTarget = listed.find((component) => component.saveTarget)?.saveTarget;
 
 async function pgnOf(game: number) {
   await answersOnTheirWay(game);
@@ -168,6 +142,15 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     shownTab: undefined,
   });
   const [problem, setProblem] = useState<string>();
+  /** What the player must not miss, so it stays until they close it. */
+  const [warning, setWarning] = useState<string>();
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
   // A change can come before React has drawn the one before it.
   const newest = useRef(shown);
   const session = useMemo(
@@ -176,6 +159,8 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
   );
   const change = useCallback(
     (next: Change) => {
+      // The frame of a wide window can have taken over before an answer came.
+      if (left.current) return;
       const before = newest.current;
       newest.current = apply(before, next);
       setShown(newest.current);
@@ -190,7 +175,8 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     try {
       const restored = await ask({ type: "RestoreBoards" });
       change(restored);
-      if (restored.warning) setProblem(restored.warning);
+      if (restored.warning)
+        (inBrowser ? setWarning : setProblem)(restored.warning);
       const [kept] = restored.boards;
       if (newest.current.shownTab === undefined) {
         if (kept) change({ type: "showTab", game: kept.game });
@@ -199,28 +185,28 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     } catch (error) {
       setProblem(`Cannot open the board. ${errorText(error)}`);
     }
-  }, [change]);
+  }, [change, inBrowser]);
   useLayoutEffect(() => void open(), [open]);
 
   const tab = shown.tabs.find(({ game }) => game === shown.shownTab);
-  /** The notation keeps an unfinished comment under this object, so each game has its own. */
-  const identity = useMemo(() => ({ game: tab?.game }), [tab?.game]);
+  const games = useMemo(
+    () => phoneGames(() => newest.current, change, inBrowser),
+    [change, inBrowser],
+  );
+  const identity = games.identityOf(tab?.game);
   const { pages, open: openPage, back, toBoard } = usePages();
   const answered = use(Answered);
   const site = use(Site);
-  const saves = inBrowser && answered("SaveGameAs");
+  const saves = inBrowser && !!saveTarget && answered("SaveGameAs");
+  const lists = inBrowser && answered("GetFileCollection");
   const databases = useDatabases(() => openPage("Databases"));
   const cloud = useCloud();
   const [asked, setAsked] = useState<Asked>();
   const replace = async (openNext: () => Promise<unknown>, failed: string) => {
     setProblem(undefined);
+    setWarning(undefined);
     try {
-      const old = newest.current.shownTab;
-      await openNext();
-      // Rust and the web app answer with the open game when it is that one again.
-      if (old === undefined || old === newest.current.shownTab) return;
-      change({ type: "closeTab", game: old });
-      await ask({ type: "CloseGame", game: old });
+      await games.replace(openNext);
     } catch (error) {
       setProblem(`${failed} ${errorText(error)}`);
     }
@@ -310,7 +296,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
           const { opened } = await ask({ type: "OpenPgnText", text });
           if (!opened) throw new Error("This text holds no game.");
           change({ type: "openTab", ...opened });
-          if (opened.problem) setProblem(opened.problem);
+          if (opened.problem) setWarning(opened.problem);
           toBoard();
         }, "Cannot open the game."),
     );
@@ -340,43 +326,36 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       setProblem("Could not copy PGN to the clipboard.");
     else setCopied(true);
   };
-  /** The file gets a new state, so its game leaves the board and comes back with that one. */
-  const restore = ({ game, picture }: Tab, path: string, state: number) =>
-    setAsked({
-      question: `Restore State ${state}? The current contents will be kept as an earlier state.${
-        wouldLose(picture, identity) ? " Your unsaved changes are deleted." : ""
-      }`,
-      answer: "Restore",
-      run: async () => {
-        setProblem(undefined);
-        let failed = `Cannot restore State ${state}.`;
-        try {
-          const { stamp } = await ask({
-            type: "PreparePgnRestore",
-            path,
-            number: state,
-          });
-          await ask({ type: "RestorePgnState", path, number: state, stamp });
-          failed = `State ${state} is restored, but the game cannot be opened.`;
-          change({ type: "closeTab", game });
-          await ask({ type: "CloseGame", game });
-          const { answer } = await ask({ type: "OpenGame", path, number: 1 });
-          if (answer.type === "Refusal")
-            throw new Error(answer.system ?? "It is no longer there.");
-          change({ ...answer, type: "openTab" });
-          toBoard();
-        } catch (error) {
-          setProblem(`${failed} ${errorText(error)}`);
-          if (newest.current.shownTab === undefined) await openTab(change);
-        }
-      },
-    });
+  const askToRestore = async (game: number, path: string, state: number) => {
+    setProblem(undefined);
+    setWarning(undefined);
+    const problem = (error: unknown) =>
+      setProblem(`Cannot restore State ${state}. ${errorText(error)}`);
+    try {
+      const restore = await games.prepareRestore(game, path, state);
+      const now = newest.current.tabs.find((open) => open.game === game);
+      const loses = now && wouldLose(now.picture, games.identityOf(game));
+      setAsked({
+        question: `Restore State ${state}? The current contents will be kept as an earlier state.${
+          loses ? " Your unsaved changes are deleted." : ""
+        }`,
+        answer: "Restore",
+        run: () =>
+          void restore().then((warning) => {
+            setWarning(warning);
+            toBoard();
+          }, problem),
+      });
+    } catch (error) {
+      problem(error);
+    }
+  };
   const file = tab?.picture.file?.path;
   const moreActions: MenuAction[] = tab
     ? [
         {
           name: "New game",
-          disabled: tab.picture.notation.length === 0,
+          disabled: tab.picture.notation.length === 0 && !file,
           run: startAgain,
         },
         {
@@ -428,7 +407,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
                 : undefined
             }
             openFiles={
-              saves || shown.tabs.length > 1
+              lists || shown.tabs.length > 1
                 ? () => openPage("Files")
                 : undefined
             }
@@ -439,7 +418,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
                     save(
                       tab.game,
                       tool,
-                      saveTarget(),
+                      saveTarget?.(),
                       (game) =>
                         newest.current.tabs.find((open) => open.game === game),
                       change,
@@ -456,7 +435,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       {shownPage === "Files" && (
         <FileList
           shown={shown}
-          saved={saves}
+          saved={lists}
           back={back}
           show={showGame}
           open={openFile}
@@ -470,7 +449,9 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
         <EarlierStates
           path={shownPage.statesOf}
           back={back}
-          restore={(state) => restore(tab, shownPage.statesOf, state)}
+          restore={(state) =>
+            void askToRestore(tab.game, shownPage.statesOf, state)
+          }
         />
       )}
       {typeof shownPage === "object" && "path" in shownPage && (
@@ -484,6 +465,18 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       {problem && (
         <p className={message} role="alert">
           {problem}
+        </p>
+      )}
+      {warning && (
+        <p className={message} role="alert">
+          {warning}{" "}
+          <button
+            type="button"
+            className="actionButton"
+            onClick={() => setWarning(undefined)}
+          >
+            Close
+          </button>
         </p>
       )}
       {copied && !problem && <output className={message}>Copied PGN</output>}
@@ -688,7 +681,7 @@ function PhoneBoard({
           onSetTag={(tag, text) => setTag(game, tag, text)}
           onSetResult={(result) => game.edit({ type: "SetResult", result })}
           source={picture.file?.path ?? picture.database}
-          target={picture.file?.path ?? saveTarget()}
+          target={picture.file?.path ?? saveTarget?.()}
           onSave={async (_, fields) =>
             void (await saveGame("ConfirmSave", fields))
           }

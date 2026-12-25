@@ -516,18 +516,20 @@ export function BoardPage({
             DatabaseTools && (
               <>
                 <DatabaseTools {...tiles.databases} />
-                <IconButton
-                  name="Repertoire moves"
-                  icon={BookOpen}
-                  pressed={showsRepertoire}
-                  onClick={() =>
-                    change({
-                      type: "setRepertoireHints",
-                      game: tab.game,
-                      shown: !showsRepertoire,
-                    })
-                  }
-                />
+                {RepertoireHints && (
+                  <IconButton
+                    name="Repertoire moves"
+                    icon={BookOpen}
+                    pressed={showsRepertoire}
+                    onClick={() =>
+                      change({
+                        type: "setRepertoireHints",
+                        game: tab.game,
+                        shown: !showsRepertoire,
+                      })
+                    }
+                  />
+                )}
                 {(showsRepertoire || live) && RepertoireHints && (
                   <RepertoireHints game={game} onMoves={setRepertoireMoves} />
                 )}

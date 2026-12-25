@@ -233,3 +233,15 @@ test("a change that was taken back does not block the next one", async () => {
   const next = await comment(refused.picture, "Open game");
   expect(next.picture?.comment).toBe("Open game");
 });
+
+test("signing out closes every game even after a crash", async () => {
+  const { games } = await setUp();
+  games.openCopy({ pgn: petrov, place: [] });
+  games.openCopy({ pgn: petrov, place: [] });
+  const { BrowserGame } = await import("./rust/zobrist_browser");
+  vi.spyOn(BrowserGame.prototype, "free").mockImplementationOnce(() => {
+    throw new Error("attempted to take ownership of Rust value");
+  });
+  games.clear();
+  expect(games.numbers()).toEqual([]);
+});

@@ -21,6 +21,7 @@ import {
 import {
   Answered,
   type Component,
+  type FileOptions,
   type ImportChoice,
   type PageApp,
   Site,
@@ -254,6 +255,18 @@ function focusField(field: HTMLElement | null) {
   field?.focus();
 }
 
+/** Stands in for the databases of the web app, which has no page for them yet. */
+function NoDatabases({ renderFiles }: FileOptions) {
+  return renderFiles?.({
+    open: () => {},
+    create: () => {},
+    busy: false,
+    ready: true,
+    count: 0,
+    content: null,
+  });
+}
+
 function FilesOverview({
   change,
   tabs,
@@ -285,8 +298,8 @@ function FilesOverview({
     ({ component }) => component.name === "Databases",
   );
   const files = pages.find(({ component }) => component.name === "Files");
-  if (!databases || !files) return null;
-  const Databases = databases.component.page.view;
+  if (!files) return null;
+  const Databases = databases?.component.page.view ?? NoDatabases;
   const Files = files.component.page.view;
   const close = () => show(undefined);
   const setup = async () => {
@@ -297,7 +310,7 @@ function FilesOverview({
   return (
     <Databases
       active={active}
-      app={databases.app}
+      app={databases?.app ?? files.app}
       renderFiles={(database) => (
         <Files
           active={active}
@@ -484,6 +497,7 @@ function RecentBoards({
   tabs,
   pages,
 }: Pick<Props, "change" | "tabs" | "pages">) {
+  const onDisk = use(Answered)("PickPgnPath");
   return (
     <div className={home}>
       {tabs.length > 0 && (
@@ -504,7 +518,7 @@ function RecentBoards({
                         <span className={unsaved}>Unsaved</span>
                       )}
                       <small>
-                        {picture.file
+                        {picture.file && onDisk
                           ? `${picture.file.path} · #${picture.file.number}`
                           : picture.turn === "white"
                             ? "White to move"

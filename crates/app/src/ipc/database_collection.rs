@@ -20,7 +20,7 @@ pub use exercises::{
 };
 pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
-pub use library::{CitedGame, CollectionCard, CollectionTag, PreviewPosition, TagEdit};
+pub use library::{CitedGame, CollectionCard, CollectionTag, TagEdit};
 pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult};
 pub(super) use selection::chosen;
 #[cfg(target_os = "android")]
@@ -89,7 +89,7 @@ pub enum DatabaseRequest {
     ListLibraryStudies,
     /// How comments name the games in Reference Games.
     ListCitations,
-    /// Save a collection title, role and named views in this profile.
+    /// Save a collection title, uses and named views in this profile.
     SaveCollectionCard {
         /// A registered source.
         path: PathBuf,

@@ -7,6 +7,14 @@
   color: var(--version-line-color);
 }
 
+/* A long storage limit does not fit beside its bar on a phone. */
+.plan :global(.storage) {
+  white-space: normal;
+}
+.plan [role="alert"] {
+  color: var(--refusal-color);
+}
+
 .licenses h2 {
   margin: 0;
   font-size: var(--collection-heading-size);

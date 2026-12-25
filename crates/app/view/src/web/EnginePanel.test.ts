@@ -23,8 +23,8 @@ test("the panel names the engine and waits for the player to start it", () => {
 test("a finished game shows its ending in place of a search", () => {
   const picture = {
     depth: 0,
-    lineCount: 2,
-    maximumLines: 5,
+    line_count: 2,
+    maximum_lines: 5,
     lines: [],
     ending: "Checkmate",
   };

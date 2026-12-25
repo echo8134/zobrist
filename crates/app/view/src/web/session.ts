@@ -1,12 +1,13 @@
 import type { Answers } from "./answers";
 import type { Client } from "./api";
 import {
+  dropComment,
   finishComments,
   hasUnfinishedComment,
   textWithComment,
 } from "./drafts";
 import type { Games } from "./games";
-import { type GameText, gameSaving, openText } from "./saving";
+import { type GameText, gameSaving, isUnsaved, openText } from "./saving";
 
 /** The open games of one tab of the browser, in the order of its board tabs. */
 export type TabRecord = {
@@ -18,6 +19,8 @@ export type TabRecord = {
   boards: GameText[];
   /** The place of the selected game among the boards. */
   selected: number | null;
+  /** Comments that PGN cannot store or that came too late for their move. */
+  comments?: string[];
 };
 
 /** Where the browser keeps the records of its tabs. */
@@ -27,7 +30,8 @@ export type Shelf = {
   /** Takes the record of a closed tab, or tells that its tab still lives. */
   claim(tab: string): Promise<boolean>;
   records(): Promise<TabRecord[]>;
-  put(record: TabRecord): Promise<void>;
+  /** Writes a record and removes those of other tabs in the same step. */
+  put(record: TabRecord, replaced: readonly string[]): Promise<void>;
   remove(tabs: string[]): Promise<void>;
   /** Tells the other tabs that only this account may leave games in the browser, or none. */
   announce(owner: string | null): void;
@@ -51,8 +55,21 @@ type Account = {
   order: number[];
   /** Games that could not be opened. Their text stays in the record. */
   unopened: GameText[];
+  /** Comments that no game could take. The player hears of them with the boards. */
+  comments: string[];
+  /** Closed tabs whose games are open here. Their records go with the next write. */
+  taken: string[];
   warning?: string;
 };
+
+function refusedComments(comments: readonly string[]) {
+  const texts = comments.map((text) => `“${text}”`).join(", ");
+  return comments.length === 1
+    ? `This comment could not be added to its game: ${texts}`
+    : `These comments could not be added to their games: ${texts}`;
+}
+
+const ended = "Your session has ended.";
 
 /**
  * Keeps the open games of one page for the account that they belong to. They outlast a reload
@@ -121,19 +138,25 @@ export function boardKeeper(games: Games, shelf: Shelf) {
     const current = writes;
     if (!account.readable)
       throw new Error("The browser did not give access to its storage.");
-    const { owner, selected, unopened } = account;
+    const { owner, selected, unopened, taken } = account;
+    const replaced = [...taken];
     const numbers = ordered(account);
     const place = numbers.indexOf(selected ?? -1);
-    const boards = numbers.flatMap(
-      (game) => textWithComment(games, game) ?? [],
-    );
+    const kept = numbers.map((game) => textWithComment(games, game));
+    const boards = kept.flatMap(({ text }) => text ?? []);
+    const comments = [
+      ...account.comments,
+      ...kept.flatMap(({ refused }) => refused ?? []),
+    ];
     const record = {
       owner,
       written: Date.now(),
       boards: [...boards, ...unopened],
       selected: place < 0 ? null : place,
+      ...(comments.length && { comments }),
     };
-    await shelf.put({ tab: await shelf.tab(), ...record });
+    await shelf.put({ tab: await shelf.tab(), ...record }, replaced);
+    account.taken = account.taken.filter((tab) => !replaced.includes(tab));
     written = Math.max(written, current);
   }
 
@@ -156,37 +179,69 @@ export function boardKeeper(games: Games, shelf: Shelf) {
 
   async function restore(into: Account) {
     // First, so that the tab of another account hears of this one at once.
-    const own = await keepOnly(into.owner);
+    await keepOnly(into.owner);
+    const closed = await closedTabs(into.owner);
+    // Read after the claims, because a tab that closes writes its last changes before it goes.
+    const own = await recordsOf(into.owner);
     const tab = await shelf.tab();
-    const found = own.filter((record) => record.tab === tab);
-    const closed: TabRecord[] = [];
-    for (const record of own.toSorted((a, b) => b.written - a.written))
-      if (record.tab !== tab && (await shelf.claim(record.tab)))
-        closed.push(record);
     if (account !== into) return;
-    for (const { boards, selected } of [...found, ...closed]) {
-      const numbers = boards.map((text) => reopen(into, text));
-      into.selected ??= numbers[selected ?? -1] ?? null;
-    }
+    take(
+      into,
+      own.filter((record) => record.tab === tab),
+    );
+    take(
+      into,
+      own.filter((record) => closed.includes(record.tab)),
+    );
+    into.taken.push(...closed);
     const lost = into.unopened.length;
     if (lost)
       into.warning = `${lost === 1 ? "1 game" : `${lost} games`} could not be reopened. The browser still keeps the text.`;
     into.readable = true;
-    // The games of closed tabs leave their old records only once this tab has them. The new date
-    // keeps the games of a player who comes back but changes nothing.
+    // The new date keeps the games of a player who comes back but changes nothing.
     if (own.length) await write();
-    await shelf.remove(closed.map((record) => record.tab));
+  }
+
+  async function recordsOf(owner: string) {
+    const records = await remaining();
+    return records.filter((record) => record.owner === owner);
+  }
+
+  /** Makes the closed tabs of this account belong to this one, and names them. */
+  async function closedTabs(owner: string) {
+    const tab = await shelf.tab();
+    const closed: string[] = [];
+    for (const record of await recordsOf(owner))
+      if (record.tab !== tab && (await shelf.claim(record.tab)))
+        closed.push(record.tab);
+    return closed;
+  }
+
+  function take(into: Account, records: TabRecord[]) {
+    for (const record of records.toSorted((a, b) => b.written - a.written)) {
+      const numbers = record.boards.map((text) => reopen(into, text));
+      into.selected ??= numbers[record.selected ?? -1] ?? null;
+      into.comments.push(...(record.comments ?? []));
+    }
   }
 
   function unsaved() {
-    return games.numbers().filter((game) => games.picture(game)?.unsaved)
-      .length;
+    return games
+      .numbers()
+      .filter(
+        (game) => games.picture(game)?.unsaved || hasUnfinishedComment([game]),
+      ).length;
   }
 
   /** Takes over the text that the player is still typing, then keeps all games. */
   function settle() {
     const focused = document.activeElement;
+    const before = games.refusals();
     if (focused instanceof HTMLElement) focused.blur();
+    if (account && games.refusals() > before && focused && "value" in focused) {
+      const text = String(focused.value);
+      if (!account.comments.includes(text)) account.comments.push(text);
+    }
     return write();
   }
 
@@ -217,6 +272,8 @@ export function boardKeeper(games: Games, shelf: Shelf) {
           selected: null,
           order: [],
           unopened: [],
+          comments: [],
+          taken: [],
         };
         account = next;
         next.restored = restore(next).catch(() => {
@@ -229,7 +286,12 @@ export function boardKeeper(games: Games, shelf: Shelf) {
       return {
         ...saving.answers(api, signal),
         RestoreBoards: ({ type }) => {
-          const { warning, selected } = current;
+          const { selected } = current;
+          const comments = current.comments.splice(0);
+          const warnings = [
+            current.warning ?? [],
+            comments.length ? refusedComments(comments) : [],
+          ].flat();
           delete current.warning;
           return {
             type,
@@ -238,11 +300,13 @@ export function boardKeeper(games: Games, shelf: Shelf) {
               return picture ? [{ game, picture }] : [];
             }),
             selected: games.numbers().find((game) => game === selected) ?? null,
-            ...(warning !== undefined && { warning }),
+            ...(warnings.length && { warning: warnings.join(" ") }),
           };
         },
         CheckpointBoards: async ({ type, boards, selected }) => {
           if (account === current) {
+            // The player went on, so the field still has the text or it was given up.
+            current.comments = [];
             current.order = boards;
             current.selected = selected;
             await write();
@@ -265,14 +329,64 @@ export function boardKeeper(games: Games, shelf: Shelf) {
     async leave(api: Client) {
       if (session?.api !== api) return;
       const kept = settle();
-      finishComments(games);
+      // The record has them already. The games stay open, but the notation goes.
+      const refused = finishComments(games);
+      games.numbers().forEach(dropComment);
+      account?.comments.push(...refused);
       session?.abort();
       session = undefined;
       await kept.catch(() => {});
     },
     /** Saves every game with changes. Resolves to the reason when one of them was not saved. */
-    saveAll: async () =>
-      session ? saving.saveAll(session.api) : "Your session has ended.",
+    async saveAll() {
+      if (!session) return ended;
+      const { api, signal } = session;
+      // Those of an earlier page are told once here. The others stay open in their notation.
+      const refused = [
+        ...(account?.comments.splice(0) ?? []),
+        ...finishComments(games),
+      ];
+      if (refused.length) return refusedComments(refused);
+      const reason = await saving.saveAll(api);
+      return signal.aborted ? ended : reason;
+    },
+    /**
+     * How many games and refused comments a sign-out of this account would lose. First opens the
+     * games of its closed tabs here, so that they can be saved too. Draw the boards again if the
+     * player stays.
+     */
+    async unsavedBeforeSignOut(owner: string) {
+      const into = account;
+      if (into?.owner !== owner) {
+        // An account without access gets no boards.
+        const records = await recordsOf(owner).catch(() => []);
+        return records.flatMap(({ boards, comments = [] }) => [
+          ...boards.filter(isUnsaved),
+          ...comments,
+        ]).length;
+      }
+      if (into.readable && !into.forgotten) {
+        try {
+          const closed = await closedTabs(owner);
+          const own = await recordsOf(owner);
+          if (account === into) {
+            take(
+              into,
+              own.filter(({ tab }) => closed.includes(tab)),
+            );
+            into.taken.push(...closed);
+            if (closed.length) await write();
+          }
+        } catch {
+          // What this page has open still counts.
+        }
+      }
+      return (
+        unsaved() +
+        into.unopened.filter(isUnsaved).length +
+        into.comments.length
+      );
+    },
     /**
      * The player signs out, or their account is deleted. Closes all games and deletes them from
      * the browser. Wait for this before the page moves on to another address.
@@ -286,16 +400,17 @@ export function boardKeeper(games: Games, shelf: Shelf) {
     },
     /** Keeps the games when the page closes, and warns while closing it could lose something. */
     watch(page: Window) {
+      // After the session nothing changes any more, and a new date would keep the games longer.
+      const kept = () => !session && !account?.forgotten && written === writes;
       const closing = (event: BeforeUnloadEvent) => {
-        const kept = !session && !account?.forgotten && written === writes;
+        if (kept()) return;
         void settle().catch(() => {});
-        const open =
-          unsaved() > 0 ||
-          saving.saving() ||
-          hasUnfinishedComment(games.numbers());
-        if (!kept && open) event.preventDefault();
+        if (unsaved() || saving.saving() || account?.comments.length)
+          event.preventDefault();
       };
-      const hide = () => void settle().catch(() => {});
+      const hide = () => {
+        if (!kept()) void settle().catch(() => {});
+      };
       page.addEventListener("beforeunload", closing);
       page.addEventListener("pagehide", hide);
       return () => {
@@ -340,13 +455,30 @@ export function browserShelf(): Shelf {
       const request = indexedDB.open("zobrist.boards", 1);
       request.onupgradeneeded = () =>
         request.result.createObjectStore("tabs", { keyPath: "tab" });
-      settled(request).then(resolve, reject);
+      settled(request).then((database) => {
+        database.onclose = forget;
+        resolve(database);
+      }, reject);
     });
     return opened;
   }
 
+  function forget() {
+    opened = undefined;
+  }
+
+  /** A browser can drop the connection of a page in the background. A new one then helps. */
+  async function begin(mode: IDBTransactionMode) {
+    try {
+      return (await database()).transaction("tabs", mode);
+    } catch {
+      forget();
+      return (await database()).transaction("tabs", mode);
+    }
+  }
+
   async function change(work: (tabs: IDBObjectStore) => void) {
-    const transaction = (await database()).transaction("tabs", "readwrite");
+    const transaction = await begin("readwrite");
     const done = new Promise<void>((resolve, reject) => {
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
@@ -375,10 +507,14 @@ export function browserShelf(): Shelf {
     tab: () => named,
     claim: (tab) => lock(lockOf(tab), { ifAvailable: true }),
     async records() {
-      const transaction = (await database()).transaction("tabs");
+      const transaction = await begin("readonly");
       return settled(transaction.objectStore("tabs").getAll());
     },
-    put: (record) => change((tabs) => tabs.put(record)),
+    put: (record, replaced) =>
+      change((tabs) => {
+        tabs.put(record);
+        for (const tab of replaced) tabs.delete(tab);
+      }),
     remove: (names) =>
       change((tabs) => {
         for (const tab of names) tabs.delete(tab);
