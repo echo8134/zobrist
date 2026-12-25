@@ -54,6 +54,69 @@
   grid-row: 1 / -1;
 }
 
+/* An upright window: the board takes the whole width, or the height that the toolbars and the
+   parts under it leave. A window that is nearly square has a larger board beside the notation. */
+@media (max-aspect-ratio: 5 / 6) {
+  @container analysis (min-width: 640px) {
+    .tiles {
+      --parts-height: 230px;
+      --upright-board-height: min(
+        100cqw +
+        128px,
+        100svh -
+        142px -
+        var(--parts-height)
+      );
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      grid-template-rows: var(--upright-board-height) minmax(
+          var(--parts-height),
+          1fr
+        );
+    }
+
+    .tiles[data-engine] {
+      --parts-height: 268px;
+      grid-template-rows: var(--upright-board-height) minmax(170px, 2fr) minmax(
+          90px,
+          1fr
+        );
+    }
+
+    .tiles[data-panel] {
+      --parts-height: 320px;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      grid-template-rows: var(--upright-board-height) minmax(
+          var(--parts-height),
+          1fr
+        );
+    }
+
+    .tiles[data-panel][data-engine] {
+      --parts-height: 328px;
+      grid-template-rows: var(--upright-board-height) minmax(160px, 1fr) minmax(
+          160px,
+          1fr
+        );
+    }
+
+    .boardTile {
+      grid-row: 1;
+      grid-column: 1 / -1;
+    }
+
+    /* The notation stands beside the engine and the comment. */
+    .tiles[data-engine]:not([data-panel]) > .boardTile + .tile {
+      grid-row: 2 / -1;
+    }
+
+    /* The panel stands beside the notation and the engine. */
+    .tiles[data-panel][data-engine] > .tile:last-child {
+      grid-row: 2 / -1;
+      grid-column: 2;
+    }
+  }
+}
+
 /* One column: the board as wide as the host allows, with controls that a finger can press. */
 @container analysis (max-width: 639px) {
   .tiles {
