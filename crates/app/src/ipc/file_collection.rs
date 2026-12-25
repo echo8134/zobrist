@@ -227,7 +227,7 @@ impl CollectionFile {
         } else {
             &["zobrist", "pgn", "zip", "zst"]
         };
-        let dialog = file_dialog(window).add_filter("Game collections", extensions);
+        let dialog = file_dialog(window).add_filter("Databases and PGN files", extensions);
         // Linux file filters can hide mixed-case extensions.
         #[cfg(target_os = "linux")]
         let dialog = dialog.add_filter("All files", &["*"]);
@@ -560,7 +560,7 @@ fn add(
             io::Error::new(
                 error.kind(),
                 format!(
-                    "Created {}. The collection could not be updated. {error}",
+                    "Created {}. The list of files could not be updated. {error}",
                     file.path
                 ),
             )
@@ -616,7 +616,7 @@ fn database_dialog(window: &Window) -> FileDialogBuilder<tauri::Wry> {
 }
 
 fn database_name(source: &Path) -> String {
-    let name = source.file_stem().unwrap_or("Collection".as_ref());
+    let name = source.file_stem().unwrap_or("Database".as_ref());
     format!("{}.zobrist", name.to_string_lossy())
 }
 
@@ -692,7 +692,7 @@ fn pick_new_database(
         LibraryFolder::Databases
     }
     .destination(&directory);
-    let name = name.unwrap_or("Collection");
+    let name = name.unwrap_or("Database");
     let mut dialog =
         database_dialog(window).set_file_name(new_database_name(folder.as_deref(), name));
     if let Some(folder) = folder {
@@ -747,7 +747,7 @@ fn pick_database_source(window: &Window) -> io::Result<Option<PathBuf>> {
     let dialog = file_dialog(window);
     // Android often does not know the type of a PGN and would not let the player choose it.
     #[cfg(desktop)]
-    let dialog = dialog.add_filter("Game collections", &["pgn", "zip", "zst"]);
+    let dialog = dialog.add_filter("PGN files", &["pgn", "zip", "zst"]);
     let selected = dialog.blocking_pick_file();
     #[cfg(target_os = "android")]
     if let Some(FilePath::Url(address)) = &selected {
@@ -882,7 +882,7 @@ fn read_collection(
     let backup = directory.join("files.last-good.json");
     let untouched = "Your existing PGN files are untouched.";
     let mut damaged = None;
-    let problem = match read_list(&list, "the file collection", untouched, |bytes| {
+    let problem = match read_list(&list, "the list of files", untouched, |bytes| {
         let entries = parse_collection(bytes).inspect_err(|_| {
             if recover {
                 damaged = Some(bytes.to_vec());
@@ -945,7 +945,7 @@ fn read_collection(
     let damaged = damaged.ok_or_else(|| preserve_error(problem))?;
     preserve_damaged(directory, &damaged).map_err(preserve_error)?;
     publish_bytes(&list, &bytes)
-        .map_err(|error| recovery_error(error, "restore the file collection"))?;
+        .map_err(|error| recovery_error(error, "restore the list of files"))?;
     Ok(entries)
 }
 
@@ -1432,7 +1432,7 @@ mod tests {
         fs::write(&game, b"1. e4 *\n")?;
 
         let message = format!(
-            "Could not read the file collection at {}. Your existing PGN files are untouched. Restore the list from a backup or move it aside, then reopen Files.",
+            "Could not read the list of files at {}. Your existing PGN files are untouched. Restore the list from a backup or move it aside, then reopen Files.",
             list.display()
         );
         assert_eq!(collection(&directory).unwrap_err().to_string(), message);
@@ -1483,7 +1483,7 @@ mod tests {
         assert_eq!(
             collection(&directory).unwrap_err().to_string(),
             format!(
-                "Could not read the file collection at {}. Your existing PGN files are untouched. Choose Recover file list to restore the last good copy.",
+                "Could not read the list of files at {}. Your existing PGN files are untouched. Choose Recover file list to restore the last good copy.",
                 list.display()
             )
         );

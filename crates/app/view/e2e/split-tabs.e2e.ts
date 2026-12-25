@@ -265,7 +265,7 @@ describe("split tabs and the sidebar preview", function () {
       );
       await expectStrip(app, ["Files | My games"]);
       await expect(pane(app, "Right").$("p[role=status]")).toHaveText(
-        expect.stringContaining("No collections here yet"),
+        expect.stringContaining("No databases here yet"),
       );
       await pane(app, "Left")
         .$('button[aria-label="Manage Club.zobrist"]')

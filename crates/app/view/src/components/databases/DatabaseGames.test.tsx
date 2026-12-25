@@ -378,7 +378,7 @@ test("a new training collection is announced to the list of databases", async ()
     action: { type: "Train", destination: "/games/Drill.zobrist" },
   });
   expect(created.mock.calls).toEqual([["/games/Drill.zobrist"]]);
-  expect(render()).toContain("Created a training collection with 2 games");
+  expect(render()).toContain("Created a training database with 2 games");
 });
 
 test("a refused destination shows the reason and announces nothing", async () => {

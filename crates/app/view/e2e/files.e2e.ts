@@ -58,11 +58,11 @@ const count = (text: string) => selection().$(`span=${text}`);
 const button = (name: string) => main().$(`button=${name}`);
 const line = () =>
   main().$(
-    'section:is([aria-label="Selection"],[aria-label="Collection"]) p[role="status"]',
+    'section:is([aria-label="Selection"],[aria-label="Files and folders"]) p[role="status"]',
   );
 const list = () => main().$('table[aria-label="PGN games"]');
 
-const collection = () => main().$('section[aria-label="Collection"]');
+const collection = () => main().$('section[aria-label="Files and folders"]');
 const entry = (path: string) => collection().$(`button[title="${path}"]`);
 const headCells = () => list().$$("thead th");
 const rows = () => list().$$("tbody tr");
@@ -548,19 +548,17 @@ describe("the PGN files page", () => {
     copyFileSync(clean, `${folder}/Round-2.pgn`);
     await button("Refresh").click();
     await expect(contents.$$("button")).toBeElementsArrayOfSize(2);
-    await selectOption("Sort collection", "descending");
+    await selectOption("Sort files", "descending");
     expect(await contents.$$("button").map((entry) => entry.getText())).toEqual(
       ["Round-10.pgn", "Round-2.pgn"],
     );
-    await main().$("aria/Search collection").setValue("ROUND-2");
+    await main().$("aria/Search files").setValue("ROUND-2");
     expect(await contents.$$("button").map((entry) => entry.getText())).toEqual(
       ["Round-2.pgn"],
     );
     await browser.$("nav").$("aria/Files").click();
     await documentTab(browser, folder).click();
-    await expect(selection().$("aria/Search collection")).toHaveValue(
-      "ROUND-2",
-    );
+    await expect(selection().$("aria/Search files")).toHaveValue("ROUND-2");
     await contents.$("button=Round-2.pgn").click();
     await expect(pathLine(`${folder}/Round-2.pgn`)).toBeDisplayed();
     expect(await cellTexts()).toEqual(cleanRows);
@@ -577,7 +575,9 @@ describe("the PGN files page", () => {
     await visitPage(profile, "Files", async (app) => {
       const shown = () => app.$("main:not([hidden])");
       const child = () =>
-        shown().$(`section[aria-label="Collection"] button[title="${source}"]`);
+        shown().$(
+          `section[aria-label="Files and folders"] button[title="${source}"]`,
+        );
       // Each opening mounts a new menu, so a kept element would be the closed one.
       const menu = () => app.$('[role="menu"][aria-label="File actions"]');
       const names = () =>
@@ -638,9 +638,7 @@ describe("the PGN files page", () => {
       await convert(null);
       await expectFilePickerReady(app);
       expect(existsSync(suggested)).toBe(false);
-      await expect(
-        shown().$('section[aria-label="Collections"]'),
-      ).not.toExist();
+      await expect(shown().$('section[aria-label="Databases"]')).not.toExist();
 
       await convert(suggested);
       await expectSelectedCollection(app, suggested);
@@ -661,7 +659,7 @@ describe("the PGN files page", () => {
     await visitPage(profile, "Files", async (app) => {
       await expectCollectionsReady(app);
       await app
-        .$('section[aria-label="Collections"]')
+        .$('section[aria-label="Databases"]')
         .$("aria/Example-Lines.zobrist")
         .click();
       await expectSelectedCollection(app, suggested);
@@ -859,7 +857,7 @@ describe("the PGN files page", () => {
     await answerNextPicker("PickNewDatabasePath", drill);
     await act("Train with selected games…");
     await expect(status()).toHaveText(
-      "Created a training collection with 2 games",
+      "Created a training database with 2 games",
     );
     expect(existsSync(drill)).toBe(true);
 
@@ -1187,7 +1185,7 @@ describe("the PGN files page", () => {
       writeFileSync(collection, "[[");
       await files();
       await expect(line()).toHaveText(
-        `Could not read the file collection at ${collection}. Your existing PGN files are untouched. Choose Recover file list to restore the last good copy.`,
+        `Could not read the list of files at ${collection}. Your existing PGN files are untouched. Choose Recover file list to restore the last good copy.`,
       );
     } finally {
       writeFileSync(collection, original);

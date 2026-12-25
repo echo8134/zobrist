@@ -158,7 +158,7 @@ test("an empty page says how to add a collection", () => {
     <MyGamesList rows={[]} open={vi.fn()} importFrom={vi.fn()} chessComBusy />,
   );
   expect(page).toContain(
-    "No collections here yet. Import your games, or open the menu of a database in Files and choose Use as, then My games, or add a tag that shows in My games.",
+    "No databases here yet. Import your games, or open the menu of a database in Files and choose Use as, then My games, or add a tag that shows in My games.",
   );
   // The panel of a running Chess.com import has to stay in reach.
   expect(page).toMatch(

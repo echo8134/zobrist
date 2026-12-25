@@ -2,6 +2,7 @@ import {
   BookOpen,
   Bot,
   Folder,
+  Info,
   type LucideIcon,
   Puzzle,
   Settings,
@@ -21,6 +22,7 @@ function label(page: PageName) {
 const home = { page: "Home", icon: Folder } as const;
 const pages: readonly { page: PageName; icon: LucideIcon }[] = [
   home,
+  { page: "Feedback", icon: Info },
   { page: "Assistant", icon: Bot },
   ...components.flatMap((entry) =>
     "page" in entry &&
@@ -46,6 +48,7 @@ export function pageEntry(shown: PageName) {
 
 /** The pages whose entries stand at the bottom of the icon bar. */
 const lowerGroup: ReadonlySet<PageName> = new Set([
+  "Feedback",
   "Assistant",
   "User",
   "Settings",
@@ -53,7 +56,7 @@ const lowerGroup: ReadonlySet<PageName> = new Set([
 
 type Props = {
   open: boolean;
-  /** Marks Assistant while the window records feedback steps. */
+  /** Marks Feedback while the window records feedback steps. */
   recording?: boolean;
   currentPage: PageName | undefined;
   onChoose: (page: PageName) => void;
@@ -95,7 +98,7 @@ export function IconBar({
                 : undefined
             }
             aria-description={
-              recording && page === "Assistant" ? "Recording steps" : undefined
+              recording && page === "Feedback" ? "Recording steps" : undefined
             }
             {...drag(page)}
             onClick={(event) =>

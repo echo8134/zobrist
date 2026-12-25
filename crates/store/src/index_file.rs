@@ -539,7 +539,7 @@ impl Partition<'_> {
 pub(super) fn too_large() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        "The collection is too large for a position index",
+        "The database is too large for a position index",
     )
 }
 

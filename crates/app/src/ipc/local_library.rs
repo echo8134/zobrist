@@ -411,7 +411,7 @@ fn files(directory: &Path) -> io::Result<Vec<CollectionEntry>> {
     }
     read_list(
         &path,
-        "the file collection",
+        "the list of files",
         "Recover the list before importing.",
         parse_collection,
     )
@@ -511,7 +511,7 @@ fn merge(source: &Path, directory: &Path) -> io::Result<LibraryResult> {
     let added = registered.len() + entries.len() - before;
     Ok(LibraryResult::Message {
         text: format!(
-            "References added · {added}. Collection cards added · {added_cards}. Conflicts kept in this profile · {conflicts}. Reopen Files to see changes."
+            "References added · {added}. Database cards added · {added_cards}. Conflicts kept in this profile · {conflicts}. Reopen Files to see changes."
         ),
     })
 }
@@ -677,11 +677,11 @@ mod tests {
         fs::remove_dir(directory.join("library.tmp"))?;
         assert_eq!(
             json!(merge(&source, &directory)?),
-            json!({"type":"Message","text":"References added · 2. Collection cards added · 1. Conflicts kept in this profile · 1. Reopen Files to see changes."})
+            json!({"type":"Message","text":"References added · 2. Database cards added · 1. Conflicts kept in this profile · 1. Reopen Files to see changes."})
         );
         assert_eq!(
             json!(merge(&source, &directory)?),
-            json!({"type":"Message","text":"References added · 0. Collection cards added · 0. Conflicts kept in this profile · 1. Reopen Files to see changes."})
+            json!({"type":"Message","text":"References added · 0. Database cards added · 0. Conflicts kept in this profile · 1. Reopen Files to see changes."})
         );
         assert_eq!(databases(&directory)?.len(), 26);
         assert_eq!(

@@ -198,7 +198,7 @@ export function DatabaseTools({
                   name:
                     error?.message ??
                     (entries
-                      ? "Add a collection in Files"
+                      ? "Add a database in Files"
                       : "Loading databases…"),
                   disabled: true,
                   run: () => {},
@@ -335,8 +335,8 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
         <p className={error ? refusal : message} role="status">
           {error?.message ??
             (entries
-              ? "Add a collection or import a PGN in Files."
-              : "Loading collections…")}
+              ? "Add a database or import a PGN in Files."
+              : "Loading databases…")}
         </p>
       </section>
     );
@@ -395,7 +395,7 @@ function LocalPane({ game, app }: { game: Game; app: App }) {
               type="button"
               onClick={() => compare([])}
               aria-label="Compare databases in this tile"
-              title="Compare collections at this position"
+              title="Compare databases at this position"
             >
               <Columns2 size={15} aria-hidden="true" />
               <span>Compare</span>

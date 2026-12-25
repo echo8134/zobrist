@@ -514,11 +514,11 @@ function SortCollection({
 }) {
   return (
     <select
-      aria-label="Sort collection"
+      aria-label="Sort files"
       value={order}
       onChange={(event) => onChange(event.target.value)}
     >
-      <option value="">Collection order</option>
+      <option value="">Original order</option>
       <option value="ascending">Name A–Z</option>
       <option value="descending">Name Z–A</option>
     </select>
@@ -594,7 +594,10 @@ export function FilesPage({
     <SortCollection order={order} onChange={setOrder} />
   );
   const content = (
-    <section className={`${browser} ${collection}`} aria-label="Collection">
+    <section
+      className={`${browser} ${collection}`}
+      aria-label="Files and folders"
+    >
       {status}
       <FileGroup label="PGN files" count={files.length} tools={sort}>
         <Collection items={files} app={app} order={order} />
@@ -878,7 +881,7 @@ export function PgnDocument({
                 <Search aria-hidden="true" />
                 <input
                   type="search"
-                  aria-label="Search collection"
+                  aria-label="Search files"
                   placeholder="Search files and folders"
                   spellCheck={false}
                   value={search}

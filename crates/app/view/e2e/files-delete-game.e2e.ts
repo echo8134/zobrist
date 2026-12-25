@@ -230,7 +230,7 @@ describe("deleting one PGN game on PGN files", function () {
           await session.$("nav").$("aria/Files").click();
           await expect(
             session.$(
-              `section[aria-label="Collection"] button[title="${path}"]`,
+              `section[aria-label="Files and folders"] button[title="${path}"]`,
             ),
           ).toBeDisplayed();
           await showFile(session, path);

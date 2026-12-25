@@ -170,7 +170,7 @@ describe("import a PGN into a local collection", () => {
         "New game",
       );
       await app
-        .$('section[aria-label="Collections"]')
+        .$('section[aria-label="Databases"]')
         .$("aria/Held.zobrist")
         .click();
       await expectSelectedCollection(app, join(collections, "Held.zobrist"));
@@ -341,7 +341,7 @@ describe("import a PGN into a local collection", () => {
     });
     await onFiles(async (app) => {
       await app
-        .$('section[aria-label="Collections"]')
+        .$('section[aria-label="Databases"]')
         .$("aria/Study.zobrist")
         .click();
       await expectSelectedCollection(app, study);
@@ -404,7 +404,7 @@ describe("import a PGN into a local collection", () => {
     expect(readdirSync(collections)).toEqual(["Study.zobrist"]);
     await onFiles(async (app) => {
       await app
-        .$('section[aria-label="Collections"]')
+        .$('section[aria-label="Databases"]')
         .$("aria/Study.zobrist")
         .click();
       await expectSelectedCollection(app, study);
@@ -497,7 +497,7 @@ describe("import a PGN into a local collection", () => {
       ).toBeDisplayed();
       await allCollections(app);
       await app
-        .$('section[aria-label="Collections"]')
+        .$('section[aria-label="Databases"]')
         .$("aria/Study.zobrist")
         .click();
       await expectSelectedCollection(app, join(collections, "Study.zobrist"));
@@ -527,7 +527,7 @@ describe("import a PGN into a local collection", () => {
       await release();
       await app.$("nav").$("aria/Files").click();
       await expect(app.$("main:not([hidden]) div > p[role=status]")).toHaveText(
-        `The collection was saved at ${study}. Could not read the database collection at ${list}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files. Use “Open file…” to register the saved file.`,
+        `The database was saved at ${study}. Could not read the list of databases at ${list}. Your existing database files are untouched. Restore the list from a backup or move it aside, then reopen Files. Use “Open file…” to register the saved file.`,
       );
       const recovery = await app
         .$("main:not([hidden]) div > p[role=status]")
@@ -546,10 +546,12 @@ describe("import a PGN into a local collection", () => {
         await importPgn(app, source, null);
         if (source) {
           await expect(
-            app.$(`section[aria-label="Collection"] button[title="${source}"]`),
+            app.$(
+              `section[aria-label="Files and folders"] button[title="${source}"]`,
+            ),
           ).toBeDisplayed();
           await expect(
-            app.$('section[aria-label="Collections"] li'),
+            app.$('section[aria-label="Databases"] li'),
           ).not.toExist();
         } else
           await expect(app.$("h2=Open a file to get started")).toBeDisplayed();
@@ -586,7 +588,7 @@ describe("import a PGN into a local collection", () => {
         app.$("main:not([hidden])").$("span=3 games"),
       ).toBeDisplayed();
       await allCollections(app);
-      const overview = app.$('section[aria-label="Collections"]');
+      const overview = app.$('section[aria-label="Databases"]');
       await expect(overview.$("aria/Study.zobrist")).toBeDisplayed();
       await expect(overview.$("aria/Retry.zobrist")).toBeDisplayed();
       await expect(overview.$$("li")).toBeElementsArrayOfSize(2);
