@@ -66,7 +66,9 @@ test("only studies with the same title need an ID to distinguish their import bu
         { name: "White", id: "Study002" },
         { name: "Rook endings", id: "Study003" },
       ]}
+      library={{}}
       busy={false}
+      onOpen={vi.fn()}
       onImport={vi.fn()}
       onChoosePlace={vi.fn()}
     />,
@@ -77,6 +79,29 @@ test("only studies with the same title need an ID to distinguish their import bu
   expect(markup).toContain(">Study003</small>");
   expect(markup).toContain('aria-label="Import White"');
   expect(markup).not.toContain("Study002");
+});
+
+test("a study in the library can be opened or imported again", () => {
+  const markup = renderToStaticMarkup(
+    <StudyList
+      studies={training(3, { 1: "Rook endings", 3: "Rook endings" })}
+      library={{ Study001: "/Zobrist/Databases/Rook endings.zobrist" }}
+      busy={false}
+      onOpen={vi.fn()}
+      onImport={vi.fn()}
+      onChoosePlace={vi.fn()}
+    />,
+  );
+  const labels = [...markup.matchAll(/aria-label="([^"]*)"/g)];
+  expect(labels.map(([, label]) => label)).toEqual([
+    "Open Rook endings (Study001)",
+    "Import Rook endings (Study001) again",
+    "Import Training 2",
+    "Choose a place for Training 2",
+    "Import Rook endings (Study003)",
+    "Choose a place for Rook endings (Study003)",
+  ]);
+  expect(markup.match(/In your library/g)).toHaveLength(1);
 });
 
 test("the Import page lists every study in Lichess order and counts them", () => {
