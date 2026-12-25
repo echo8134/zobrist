@@ -791,7 +791,11 @@ describe("the board's position in a collection", () => {
         'localStorage.setItem("zobrist.nightly.defaultLayout.v1", arguments[0]);',
         saved,
       );
+      const tabs = () => app.$$("header [data-board-tab]");
+      const open = await tabs().length;
       await app.$("header").$("aria/New board").click();
+      // Until the new tab is there, the lookup below finds the list of the board before it.
+      await expect(tabs()).toBeElementsArrayOfSize(open + 1);
       await expect(
         tile("Database", app).$('table[aria-label="Matching games"]'),
       ).toBeDisplayed();
