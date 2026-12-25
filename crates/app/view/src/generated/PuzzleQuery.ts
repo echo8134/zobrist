@@ -11,4 +11,8 @@ path: string,
 /**
  * The first game to look at.
  */
-from: number, };
+from: number, 
+/**
+ * Whether to find also the puzzles that the player knows for now.
+ */
+all: boolean, };

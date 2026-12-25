@@ -50,8 +50,8 @@ pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
     ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer,
-    TrainingMove, TrainingQuery, TrainingStep,
+    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training,
+    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -830,6 +830,11 @@ pub enum Response {
         /// The number of the last game looked at. Those without a puzzle are left out.
         #[ts(type = "number")]
         seen: u64,
+        /// The puzzles left out because the player knows them for now.
+        known: usize,
+        /// When the first of those comes back, in seconds since 1970.
+        #[ts(type = "number | null")]
+        due: Option<u64>,
         /// The game to continue from, unless this was the last one.
         #[ts(type = "number | null")]
         next: Option<NonZeroU64>,
