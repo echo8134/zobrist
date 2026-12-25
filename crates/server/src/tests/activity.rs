@@ -172,6 +172,34 @@ async fn nothing_is_stored_before_a_yes_and_everything_goes_after_a_no() {
 }
 
 #[tokio::test]
+async fn the_last_100_answers_stay_with_their_times() {
+    let preview = Preview::logging();
+    let start = now();
+    for answer in [yes(true), yes(true), yes(false), no()] {
+        preview.answer(&preview.bob, &answer).await;
+    }
+    let file = preview
+        .accounts()
+        .join(hex::encode(Sha256::digest("bob")))
+        .join("activity.json");
+    let stored = || serde_json::from_slice::<Vec<Value>>(&fs::read(&file).unwrap()).unwrap();
+    let answers: Vec<_> = stored().iter().map(|one| one["answer"].clone()).collect();
+    assert_eq!(answers, [yes(true), yes(false), no()]);
+    for answer in stored() {
+        assert!((start..=now()).contains(&answer["time"].as_u64().unwrap()));
+    }
+
+    let many: Vec<_> = (0..100)
+        .map(|time| json!({"time":time,"answer":no()}))
+        .collect();
+    fs::write(&file, json!(many).to_string()).unwrap();
+    preview.answer(&preview.bob, &yes(false)).await;
+    assert_eq!(stored().len(), 100);
+    assert_eq!(stored()[0]["time"], 1);
+    assert_eq!(stored()[99]["answer"], yes(false));
+}
+
+#[tokio::test]
 async fn a_batch_keeps_only_known_names_and_no_text() {
     let preview = Preview::logging();
     preview.answer(&preview.bob, &yes(true)).await;
@@ -259,6 +287,22 @@ async fn topics_need_a_yes_of_their_own_and_go_without_the_rest() {
     preview
         .activity(Method::PUT, SETTINGS, &preview.bob, &long, status)
         .await;
+}
+
+#[tokio::test]
+async fn days_without_topics_are_not_written_again() {
+    let preview = Preview::logging();
+    preview.answer(&preview.bob, &yes(false)).await;
+    let sent = batch(&json!([click(1000)]));
+    preview.send(&preview.bob, &sent, StatusCode::OK).await;
+    let file = preview
+        .day(now() / DAY)
+        .join(format!("{}.jsonl", hex::encode(Sha256::digest("bob"))));
+    let cut_off = format!("{}\n{{", fs::read_to_string(&file).unwrap());
+    fs::write(&file, &cut_off).unwrap();
+    let newer = json!({"log":"yes","topics":false,"text":2});
+    preview.answer(&preview.bob, &newer).await;
+    assert_eq!(fs::read_to_string(&file).unwrap(), cut_off);
 }
 
 #[tokio::test]
@@ -434,7 +478,7 @@ async fn an_account_stores_one_batch_at_a_time_and_a_no_waits_for_it() {
 }
 
 #[tokio::test]
-async fn the_entries_of_a_blocked_account_go() {
+async fn a_blocked_account_loses_its_entries_and_is_asked_again() {
     let mut preview = Preview::logging();
     let sent = batch(&json!([click(1000)]));
     for code in [&preview.bob, &preview.alice] {
@@ -446,6 +490,11 @@ async fn the_entries_of_a_blocked_account_go() {
     preview.configure(&json!({}));
     assert_eq!(preview.stored("bob"), Vec::<Value>::new());
     assert_eq!(preview.stored("alice").len(), 1);
+    let active = json!({"state":"active","storageBytes":0});
+    preview.decide("bob", &active, StatusCode::OK).await;
+    for (code, answer) in [(&preview.bob, Value::Null), (&preview.alice, yes(false))] {
+        assert_eq!(preview.get(SETTINGS, code, StatusCode::OK).await, answer);
+    }
 }
 
 #[tokio::test]

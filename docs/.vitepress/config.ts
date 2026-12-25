@@ -18,6 +18,8 @@ export default defineConfig({
       { text: "First game", link: "/first-game" },
       { text: "Databases", link: "/databases" },
       { text: "Engines", link: "/engines" },
+      { text: "My games", link: "/my-games" },
+      { text: "Openings", link: "/repertoire" },
     ],
     sidebar: [
       {
@@ -32,6 +34,8 @@ export default defineConfig({
         items: [
           { text: "Keep games in a database", link: "/databases" },
           { text: "Analyse with an engine", link: "/engines" },
+          { text: "Learn from your own games", link: "/my-games" },
+          { text: "Train your openings", link: "/repertoire" },
         ],
       },
     ],

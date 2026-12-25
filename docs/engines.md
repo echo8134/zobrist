@@ -51,7 +51,7 @@ Your default engine marks the mistakes with ?!, ? or ??, and adds the better lin
 
 The marks and lines are now part of your game. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to keep them, or <kbd>Ctrl</kbd>+<kbd>Z</kbd> to take them all back.
 
-To analyse several games at once, open their [database](databases.md) or PGN file. Click the first game, hold <kbd>Shift</kbd> and click the last. Then click one of them with the right mouse button. **Analyse selected games…** starts the analysis. The results go into a new database, and your own file stays as it is.
+To analyse several games at once, open their [database](databases.md) or PGN file. Click the first game, hold <kbd>Shift</kbd> and click the last. Then click one of them with the right mouse button. **Analyse selected games…** starts the analysis. The results go into a new database, and your own file stays as it is. With the marks, you can [learn from your own mistakes](my-games.md).
 
 ## 4. Play against an engine
 

@@ -65,12 +65,11 @@ impl Method {
     }
 
     fn accepts(self, method: &str, profile: &Profile) -> bool {
-        match self {
-            Self::Google => method == "GoogleOAuth",
-            Self::Email => {
-                matches!(method, "Password" | "MagicAuth" | "GoogleOAuth") && profile.email_verified
+        profile.email_verified
+            && match self {
+                Self::Google => method == "GoogleOAuth",
+                Self::Email => matches!(method, "Password" | "MagicAuth" | "GoogleOAuth"),
             }
-        }
     }
 }
 

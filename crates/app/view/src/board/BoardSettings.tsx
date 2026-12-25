@@ -93,9 +93,9 @@ export function useHighlightedRepertoire() {
   return use(BoardSettings)?.selection?.highlightRepertoire ?? false;
 }
 
-/** Whether the squares of a held piece show how good its moves are. */
-export function useLiveAnalysis() {
-  return use(BoardSettings)?.selection?.liveAnalysis ?? false;
+/** The moves of a held piece that show how good they are. */
+export function useRatedMoves() {
+  return use(BoardSettings)?.selection?.ratedMoves ?? "none";
 }
 
 export function BoardSettingsProvider({ children }: { children: ReactNode }) {
@@ -381,17 +381,34 @@ export function BoardSettingsForm({
                   <label className={checkbox}>
                     <input
                       type="checkbox"
-                      checked={appearance.liveAnalysis}
+                      checked={appearance.ratedMoves !== "none"}
                       onChange={({ currentTarget: { checked } }) =>
-                        save({ ...appearance, liveAnalysis: checked })
+                        save({
+                          ...appearance,
+                          ratedMoves: checked ? "outsideRepertoire" : "none",
+                        })
                       }
                     />
                     Colour the squares of a held piece
                   </label>
+                  <label className={checkbox}>
+                    <input
+                      type="checkbox"
+                      disabled={appearance.ratedMoves === "none"}
+                      checked={appearance.ratedMoves === "all"}
+                      onChange={({ currentTarget: { checked } }) =>
+                        save({
+                          ...appearance,
+                          ratedMoves: checked ? "all" : "outsideRepertoire",
+                        })
+                      }
+                    />
+                    Rate repertoire moves too
+                  </label>
                   <p className={note}>
                     Your default engine rates each move, from dark green for the
-                    best to red for a blunder. Moves of your repertoire are
-                    violet.
+                    best to red for a blunder. Moves of your repertoire have a
+                    violet frame.
                   </p>
                 </fieldset>
               </>

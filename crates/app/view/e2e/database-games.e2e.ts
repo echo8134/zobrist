@@ -990,6 +990,72 @@ describe("games in a collection", () => {
     });
   });
 
+  it("keeps the citations of two games of a match apart", async () => {
+    const source = join(directory, "Match.pgn");
+    const played = (day: string, moves: string) => `[Event "Harbor Match"]
+[Date "1990.05.${day}"]
+[Round "?"]
+[White "Ada"]
+[Black "Ben"]
+[Result "1-0"]
+
+${moves} 1-0
+`;
+    writeFileSync(
+      source,
+      [
+        played("01", "1. e4 e5"),
+        played("02", "1. e4 c5"),
+        played("02", "1. e4 d5"),
+      ].join("\n"),
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      const boards = () => app.$$("header [data-board-tab]");
+      await app.$("header").$("aria/New board").click();
+      // The new tab comes to the front late, and would cover the import.
+      await expect(boards()).toBeElementsArrayOfSize(1);
+      await app.$("nav").$("button=Files").click();
+      await importPgn(app, source, browse);
+      await expectSelectedCollection(app, browse);
+      await expectNumbers(app, [1, 2, 3]);
+      const status = app.$('main:not([hidden]) span[role="status"]');
+      const cited = "Cited at the start. Reference Games has a copy.";
+      for (const [number, text] of [
+        [1, cited],
+        [3, cited],
+        [2, "Already cited at the start"],
+      ] as const) {
+        await nativeClick(
+          app,
+          app.$(table).$(`aria/Preview game ${number}`),
+          "right",
+        );
+        await app
+          .$('[role="menu"][aria-label="Game actions"]')
+          .$('[role="menuitem"][aria-label="Cite in New game"]')
+          .click();
+        await expect(status).toHaveText(text);
+      }
+
+      const notation = () => tile("Notation", app);
+      const citation = (day: string) =>
+        notation().$(`button=Ada – Ben, Harbor Match, 1990.05.${day}, 1-0`);
+      await boards()[0]?.click();
+      await citation("01").click();
+      await expect(boards()).toBeElementsArrayOfSize(2);
+      await expect(notation().$("button=e5")).toBeDisplayed();
+
+      // Two games of one day share their citation, so its link opens both.
+      await boards()[0]?.click();
+      await citation("02").click();
+      await expect(boards()).toBeElementsArrayOfSize(4);
+      await expect(notation().$("button=d5")).toBeDisplayed();
+      await boards()[3]?.click();
+      await expect(notation().$("button=c5")).toBeDisplayed();
+    });
+  });
+
   it("inserts a whole game into the open board that the player chooses", async () => {
     const source = join(directory, "Model.pgn");
     writeFileSync(
@@ -1052,7 +1118,7 @@ describe("games in a collection", () => {
       await board(0);
       const notation = () => tile("Notation", app);
       const citation = () =>
-        notation().$("span=Ada – Ben, Harbor Open 1990, 1-0");
+        notation().$("span=Ada – Ben, Harbor Open, 1990.05.01, 1-0");
       await expect(notation().$("ol ol button")).toHaveText(/^e5/);
       await expect(citation()).toBeDisplayed();
       await boardAction("Undo", app).click();

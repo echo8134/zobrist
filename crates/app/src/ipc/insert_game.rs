@@ -210,7 +210,7 @@ mod tests {
             assert_eq!(inserted["type"], "Inserted");
             assert_eq!(inserted["after"], json!([0]));
             assert_eq!(inserted["picture"]["place"], json!([]));
-            let after = "1. e4 c5 (1... e5 2. Nf3 {Ada – Ben, Harbor Open 1990, 1-0}) *\n";
+            let after = "1. e4 c5 (1... e5 2. Nf3 {Ada – Ben, Harbor Open, 1990.05.01, 1-0}) *\n";
             assert_eq!(text(&mut games), after);
             assert_eq!(insert(&mut games, game, 1)?, json!({"type": "Present"}));
             for (game, number, reason) in [
@@ -302,7 +302,7 @@ mod tests {
         }
         assert_eq!(
             ask(json!({"type": "GamePgn", "game": game}))?["text"],
-            "{Ada – Ben, Harbor Open 1990, 1-0} {Cora – ?} *\n"
+            "{Ada – Ben, Harbor Open, 1990.05.01, 1-0} {Cora – ?} *\n"
         );
         let texts = kept()?;
         assert_eq!(texts.len(), 2);

@@ -80,7 +80,10 @@ class PickedFiles(private val activity: Activity) : Plugin(activity) {
       .setType("application/x-chess-pgn")
       .putExtra(Intent.EXTRA_STREAM, address)
       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    activity.startActivity(Intent.createChooser(message, file.name))
+    // Zobrist takes PGN files as well. As the only such app it would get its own file at once.
+    val others = Intent.createChooser(message, file.name)
+      .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(activity.componentName))
+    activity.startActivity(others)
     null
   }
 

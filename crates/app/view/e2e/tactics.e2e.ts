@@ -29,7 +29,8 @@ const analysed = `[White "Ben"]
 
 1. f4 $6 {[%eval -0.60]} (1. e4 {[%eval 0.30]}) 1... e5 *
 `;
-const later = `[White "Dora"]
+const longName = `Dora ${"von und zu Langenfeld ".repeat(6)}`.trim();
+const later = `[White "${longName}"]
 [Black "Ada"]
 
 1. g4 $4 {[%eval -1.90]} (1. d4 {[%eval 0.20]}) 1... d5 *
@@ -54,14 +55,19 @@ describe("the page Tactics", () => {
         const other = join(work, "Later.zobrist");
         await importPgn(app, laterSource, other);
         const main = () => app.$("main:not([hidden])");
-        const label = (text: string) => main().$(`label*=${text}`).$("select");
-        const choose = async (select: string, value: string) =>
-          app.execute(
-            `arguments[0].value = arguments[1];
-            arguments[0].dispatchEvent(new Event("change", { bubbles: true }));`,
-            await label(select).getElement(),
-            value,
-          );
+        const bar = () => main().$('[role="toolbar"][aria-label="Tactics"]');
+        const choice = (menu: string) =>
+          bar().$(`button[aria-label^="${menu}: "]`);
+        const choose = async (menu: string, entry: string) => {
+          await (menu === "Open"
+            ? bar().$("button=Open")
+            : choice(menu)
+          ).click();
+          await bar()
+            .$(`[role="menu"][aria-label="${menu}"]`)
+            .$(`button[aria-label="${entry}"]`)
+            .click();
+        };
         const panel = () => main().$('section[aria-label="Exercise"]');
         const verdict = () => panel().$('[role="status"]');
         const pager = () => panel().$('nav[aria-label="Positions"]').$("span");
@@ -69,8 +75,8 @@ describe("the page Tactics", () => {
         await expect(
           main().$("p*=Choose a database with analysed games."),
         ).toBeDisplayed();
-        await choose("Database", marked);
-        await expect(label("Mistakes by")).toHaveValue("Ada");
+        await choose("Open", "Marked");
+        await expect(choice("Mistakes by")).toHaveText("Ada");
         await expect(panel().$("h2")).toHaveText("Black to move");
         await expect(
           panel().$("p=The game went 3... Bg4?!. Find a better move."),
@@ -112,7 +118,7 @@ describe("the page Tactics", () => {
         // The page keeps its place while the game is on the board.
         await app.$('header [role="tab"][aria-label="Tactics"]').click();
         await expect(pager()).toHaveText("2 of 2");
-        await choose("Mistakes by", "");
+        await choose("Mistakes by", "Both sides");
         await expect(pager()).toHaveText("1 of 3");
 
         // A game that comes into the database later brings its mistake along.
@@ -140,13 +146,33 @@ describe("the page Tactics", () => {
         await expect(dialog).not.toExist();
         await app.$('header [role="tab"][aria-label="Tactics"]').click();
         await expect(pager()).toHaveText("3 of 4");
-        await expect(label("Mistakes by").$("option=Dora")).toExist();
+        await choice("Mistakes by").click();
+        await expect(
+          bar().$('[role="menu"]').$(`button=${longName}`),
+        ).toBeDisplayed();
+        await app.keys("Escape");
+        await expect(choice("Mistakes by")).toBeFocused();
         await panel().$("aria/Skip to next position").click();
         await expect(
           panel().$("p=The game went 1. g4??. Find a better move."),
         ).toBeDisplayed();
 
-        await choose("Database", plain);
+        // A long name must not make a narrow page scroll sideways.
+        await app.setWindowSize(420, 800);
+        await app.waitUntil(
+          async () => Number(await app.execute("return innerWidth;")) === 420,
+        );
+        await choose("Mistakes by", longName);
+        await expect(pager()).toHaveText("1 of 1");
+        expect(
+          await app.execute(
+            "return arguments[0].scrollWidth <= arguments[0].clientWidth;",
+            await main().getElement(),
+          ),
+        ).toBe(true);
+        await app.setWindowSize(1280, 800);
+
+        await choose("Open", "Plain");
         await expect(
           main().$("p*=This database has no marked mistakes"),
         ).toHaveText(expect.stringContaining("turn on “Mark mistakes”"));

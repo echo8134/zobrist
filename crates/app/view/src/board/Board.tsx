@@ -8,7 +8,6 @@ import {
 import { initial, write } from "@lichess-org/chessground/fen";
 import { renderResized, updateBounds } from "@lichess-org/chessground/render";
 import type { Key } from "@lichess-org/chessground/types";
-import { key2pos } from "@lichess-org/chessground/util";
 import "@lichess-org/chessground/assets/chessground.base.css";
 import "@lichess-org/chessground/assets/chessground.brown.css";
 import "./pieces.css";
@@ -35,10 +34,18 @@ import { useOwnBoard } from "./ownBoard";
 import { Position } from "./Position";
 import { PromotionChooser } from "./PromotionChooser";
 import type { PositionSetup } from "./positionSetup";
+import { SquareMarks } from "./SquareMarks";
 import type { Move, Shapes } from "./tabs";
 
-const { board, framedBoard, ground, linePreview, repertoireHint } = styles;
-const repertoireBrush = "repertoire";
+const { board, framedBoard, ground, linePreview, rated } = styles;
+
+/** What the board knows about the moves of a held piece. */
+export type MoveMarks = {
+  repertoire: MoveSquares[];
+  graded: GradedMove[];
+  /** Shows the grade of a repertoire move too. The player chose that move already. */
+  rateRepertoire: boolean;
+};
 
 function useChessground() {
   const api = useRef<Api>(null);
@@ -171,10 +178,8 @@ type Props = {
   picture: BoardPicture;
   /** Covers the board with another position while the player looks at it. */
   preview?: LineStep | undefined;
-  /** The moves to highlight, or nothing where the board does not show the repertoire. */
-  repertoire: MoveSquares[] | undefined;
-  /** Colors the squares of a held piece by these moves. */
-  live?: { moves: GradedMove[]; repertoire: MoveSquares[] } | undefined;
+  /** Marks the squares of a held piece by these moves. */
+  marks?: MoveMarks | undefined;
   /** Hears each movement of the pointer over the squares. */
   onReach?: () => void;
   bottomSide: Side;
@@ -252,8 +257,7 @@ function showAhead(api: Api, moves: readonly Move[], turn: Side) {
 export function Board({
   picture,
   preview,
-  repertoire,
-  live,
+  marks,
   onReach,
   bottomSide,
   focused,
@@ -275,7 +279,6 @@ export function Board({
   >(undefined);
   const groundElement = useRef<HTMLElement>(null);
   const groundApi = useChessground();
-  const [candidate, setCandidate] = useState<{ from: Key; to: Key }>();
   const [promotionInPicture, setPromotionInPicture] = useState<{
     picture: BoardPicture;
     squares: MoveSquares;
@@ -292,11 +295,11 @@ export function Board({
   else if (setup === undefined && promotionInPicture?.picture === picture)
     waitingPromotion = promotionInPicture.squares;
 
-  const lit = !!live && !setup && !waitingPromotion;
+  const watching = !!marks && !setup && !waitingPromotion;
   const [held, setHeld] = useState<Key>();
   useLayoutEffect(() => {
     const element = groundElement.current;
-    if (!lit || !element) return;
+    if (!watching || !element) return;
     const events = new AbortController();
     const { signal } = events;
     const read = () => setHeld(groundApi.current?.state.selected);
@@ -310,52 +313,7 @@ export function Board({
       events.abort();
       setHeld(undefined);
     };
-  }, [lit, picture.revision, groundApi]);
-
-  const watching = (!!repertoire || lit) && !waitingPromotion;
-  useLayoutEffect(() => {
-    const element = groundElement.current;
-    if (!watching || !element) return;
-    const events = new AbortController();
-    const { signal } = events;
-    const clear = () => setCandidate(undefined);
-    const hover = (event: MouseEvent | TouchEvent) => {
-      const api = groundApi.current;
-      const from = api?.state.selected;
-      const point = "touches" in event ? event.touches[0] : event;
-      if (!api || !from || !point || api.state.drawable.current) return clear();
-      const to = api.getKeyAtDomPos([point.clientX, point.clientY]);
-      if (!to || to === from) return clear();
-      setCandidate((current) =>
-        current?.from === from && current.to === to ? current : { from, to },
-      );
-    };
-    element.addEventListener("mousemove", hover, { signal });
-    element.addEventListener("touchmove", hover, { signal });
-    for (const event of [
-      "mousedown",
-      "mouseleave",
-      "touchstart",
-      "touchcancel",
-      "pointercancel",
-    ]) {
-      element.addEventListener(event, clear, { signal });
-    }
-    document.addEventListener("mouseup", clear, { signal });
-    document.addEventListener("touchend", clear, { signal });
-    document.addEventListener(
-      "keydown",
-      (event) => {
-        if (event.key === "Escape") clear();
-      },
-      { signal },
-    );
-    window.addEventListener("blur", clear, { signal });
-    return () => {
-      events.abort();
-      clear();
-    };
-  }, [watching, picture.revision, bottomSide, groundApi]);
+  }, [watching, picture.revision, groundApi]);
 
   function preparePress(event: ReactMouseEvent | ReactTouchEvent) {
     const api = groundApi.current;
@@ -486,13 +444,6 @@ export function Board({
         ...drawn,
         trustAllEvents: true,
       });
-      // The stylesheet of the board gives its layer of shapes the colour of the repertoire.
-      groundApi.current.state.drawable.brushes[repertoireBrush] = {
-        key: repertoireBrush,
-        color: "currentColor",
-        opacity: 1,
-        lineWidth: 10,
-      };
     } else {
       groundApi.current.set(drawn);
     }
@@ -578,70 +529,28 @@ export function Board({
     return () => events.abort();
   }, [ahead, playLegal, onMove, groundApi]);
 
-  // The board component keeps automatic shapes apart from the drawings, so the arrows of the
-  // repertoire never reach the game.
-  useLayoutEffect(() => {
-    groundApi.current?.setAutoShapes(
-      (repertoire ?? []).map(({ from, to }) => ({
-        orig: from as Key,
-        dest: to as Key,
-        brush: repertoireBrush,
-      })),
-    );
-  }, [repertoire, groundApi]);
-
-  useLayoutEffect(() => {
-    const state = groundApi.current?.state;
-    if (!state) return;
-    const colored = new Map<Key, string>();
-    for (const { from, to } of held && live && lit ? picture.legalMoves : []) {
-      if (from !== held) continue;
-      const same = (move: MoveSquares) => move.from === from && move.to === to;
-      const grade = live?.moves.find(same)?.grade;
-      const known = live?.repertoire.some(same);
-      if (!grade && !known) continue;
-      const over = candidate?.from === from && candidate.to === to;
-      colored.set(
-        to as Key,
-        [
-          "live-move",
-          grade && `live-${grade.toLowerCase()}`,
-          known && "live-repertoire",
-          over && "live-over",
-        ]
-          .filter(Boolean)
-          .join(" "),
-      );
-    }
-    if (!colored.size && !state.highlight.custom?.size) return;
-    state.highlight.custom = colored;
-    state.dom.redraw();
-  }, [held, live, lit, candidate, picture.legalMoves, groundApi]);
-
-  let hint = null;
-  if (
-    candidate &&
-    repertoire?.some(
-      ({ from, to }) => from === candidate.from && to === candidate.to,
-    )
-  ) {
-    const [file, rank] = key2pos(candidate.to);
-    const white = bottomSide === "white";
-    hint = (
-      <span
-        className={repertoireHint}
-        aria-hidden="true"
-        data-repertoire-hint={candidate.to}
-        style={{
-          left: `${(white ? file : 7 - file) * 12.5}%`,
-          top: `${(white ? 7 - rank : rank) * 12.5}%`,
-        }}
-      />
-    );
+  const marked = [];
+  const targets = new Set(
+    watching && held
+      ? picture.legalMoves
+          .filter(({ from }) => from === held)
+          .map(({ to }) => to)
+      : [],
+  );
+  for (const square of targets) {
+    const same = ({ from, to }: MoveSquares) => from === held && to === square;
+    const repertoire = !!marks?.repertoire.some(same);
+    const grade =
+      repertoire && !marks?.rateRepertoire
+        ? undefined
+        : marks?.graded.find(same)?.grade;
+    if (grade || repertoire) marked.push({ square, grade, repertoire });
   }
+  const everyMoveRated =
+    marked.some(({ grade }) => grade) && marked.length === targets.size;
 
   return (
-    <div className={board} inert={inert}>
+    <div className={everyMoveRated ? `${board} ${rated}` : board} inert={inert}>
       <section
         ref={groundElement}
         className={ground}
@@ -703,7 +612,7 @@ export function Board({
             });
         }}
       />
-      {hint}
+      <SquareMarks bottomSide={bottomSide} marks={marked} />
       {preview && (
         <div className={linePreview}>
           <ReadOnlyBoard
@@ -779,7 +688,6 @@ export function MoveBoard({
   return (
     <Board
       picture={picture}
-      repertoire={undefined}
       bottomSide={bottomSide}
       focused
       inert={false}

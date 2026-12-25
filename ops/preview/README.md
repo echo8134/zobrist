@@ -117,7 +117,8 @@ file with `zobrist database create` and add the same entry to its
 ## Accounts and storage
 
 Every account has a folder of its own under `preview.json.analyses/`. It holds
-the saved analyses and, once the account signed in through WorkOS or an
+the saved analyses, `training.jsonl` with the training results that the player's
+devices share and, once the account signed in through WorkOS or an
 administrator changed it, `account.json` with its ID, name, email address, state
 and storage limit. Email addresses are personal data, so treat the folder and
 its backups accordingly. These optional members of `preview.json` decide how
@@ -144,6 +145,11 @@ nothing. Changes need no restart.
 
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
 changes with `{"tier":"plus"}`. It is only a label that the player sees.
+
+`POST /api/admin/accounts` with `{"email":"new@example.org","storageBytes":1073741824}`
+creates an account for somebody who has not signed up yet. It is active as soon as
+they sign up with this address. Until then, `DELETE
+/api/admin/accounts/invited/new@example.org` removes it again.
 
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
@@ -178,6 +184,9 @@ there is none. `PUT` changes it:
 | `{"log":"yes","topics":false,"text":1}` | The same without the topics of questions to the Assistant. Topics from before are deleted |
 | `{"log":"no","text":1}` | Takes nothing and deletes all entries of the account |
 
+The server keeps the last 100 answers of an account with their times in
+`activity.json` in the folder of the account, so you can show who agreed to what.
+
 An app sends entries in batches with `POST /api/activity`. Every name in them
 comes from a list in `crates/server/src/activity.rs`. The server skips an entry
 with another name, says how many it skipped, and never stores a field that it does
@@ -191,9 +200,9 @@ that day. The entries do not count towards its storage limit.
 The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server
 deletes days older than 90 days, the oldest days while the folder exceeds 1 GiB,
-and the entries of blocked accounts. Your backups keep them as long as you keep
-the backups. Before you turn the setting off for good, delete the folder, because
-then nothing deletes old days anymore.
+and the entries and answers of blocked accounts. Your backups keep them as long as
+you keep the backups. Before you turn the setting off for good, delete the folder,
+because then nothing deletes old days anymore.
 
 ## Downloads for offline use
 
@@ -255,6 +264,43 @@ it go on from there.
 `python3 -I ops/preview/test_placeholders.py` takes them the whole way from the list to
 a checked file. The gate runs it.
 
+## Engine for the players
+
+An engine can run beside the server, for the accounts that an administrator
+gave time for it. One player uses it at a time. Without the program below, the
+players find the engine unavailable, and everything else works.
+
+`zobrist-engine-server` runs the engine under an account of its own, so neither
+the engine nor a fault in it reaches what the server can read. The
+[unit](zobrist-engine.service) limits its processor time and memory and shows it
+nothing of the data on the computer. The program listens on a Unix socket, and
+only its group can open that. Create the account, then let the server join the
+group:
+
+```sh
+useradd --system --no-create-home --shell /usr/sbin/nologin zobrist-engine
+usermod --append --groups zobrist-engine zobrist
+```
+
+Build it with `cargo build --release --locked -j 2 -p zobrist-engine-server` and
+place it beside the server, with the engine as `/opt/zobrist/stockfish`. Choose
+threads and memory that leave enough for the server. Raise `CPUQuota` with
+`--threads`, and `MemoryMax` with `--hash`. Then start `zobrist-engine.service`
+and restart the server, which joins the group only at its start.
+
+An administrator reads the hours with `GET /api/admin/engine`.
+`{"sharedSeconds":36000}` sent to `PUT /api/admin/engine` sets what all accounts
+together may use in a month (UTC). `{"seconds":3600}` sent to
+`PUT /api/admin/engine/accounts/ID` sets it for one account, and `0` takes the
+engine away within 30 seconds. Both start at 0.
+
+The server keeps the granted and the used time in `preview.json.analyses/engine.json`.
+If that file is damaged, nobody has the engine, and the server neither changes
+nor replaces the file. If it is missing, nobody has the engine until an
+administrator grants time again. A restored backup knows only the time that was
+used before it, so check the hours after every restore. A deleted account
+leaves the file with the first change or start in the next month.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
@@ -293,6 +339,7 @@ on the target. Keep the loopback bind and deny inbound network access independen
 
 ```sh
 systemd-analyze verify ./ops/preview/zobrist-preview.service
+systemd-analyze verify ./ops/preview/zobrist-engine.service
 ```
 
 For a future trial, place the reviewed unit under `/etc/systemd/system/`, reload

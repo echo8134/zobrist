@@ -1,5 +1,6 @@
 package io.github.echo8134.zobrist.nightly
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
@@ -14,6 +15,10 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     val dark = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(dark, dark)
+    // Android brings an ended app back with the intent that once opened it. A file that came with it
+    // is already in a database.
+    val seen = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (seen || savedInstanceState != null) intent = Intent(Intent.ACTION_MAIN)
     super.onCreate(savedInstanceState)
     // The page has one layout so far, for a phone that stands upright.
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
