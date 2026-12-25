@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  Answered,
   type App,
   BoardIdentity,
   type DatabaseControls,
@@ -71,6 +72,7 @@ export function DatabaseTools({
   addReference,
   references,
 }: DatabaseControls) {
+  const answered = use(Answered);
   const { entries, error } = useDatabases(false);
   // A tile changes its source without drawing these tools, so the Cloud menu draws them when it opens.
   const [, setOpened] = useState(0);
@@ -80,7 +82,9 @@ export function DatabaseTools({
     target?.comparing ?? inactive,
   );
   const closeComparison = comparing ? closeTile : undefined;
-  const cloudPanel = references?.find(({ tile }) => cloudPanels.has(tile));
+  const cloudPanel = references?.find(
+    ({ tile }) => cloudPanels.has(tile) || !answered("SearchDatabasePosition"),
+  );
   const cloud = cloudPanel && positionSearch(cloudPanel.tile);
   // The panel can turn into a comparison and back.
   const showsCloud =
@@ -113,19 +117,21 @@ export function DatabaseTools({
   }
   const lichessPanel = (source: ExplorerDatabase) =>
     references?.find(({ tile }) => positionSearch(tile).explorer() === source);
-  const otherEntries: MenuEntries = [
-    { separator: "explorer" },
-    ...explorerSources.map((source) => ({
-      name: `Lichess ${source}`,
-      disabled: !addReference && !lichessPanel(source),
-      run: () => {
-        const open = lichessPanel(source);
-        if (open) return open.reveal();
-        const target = addReference?.();
-        if (target) positionSearch(target).setExplorer(source);
-      },
-    })),
-  ];
+  const otherEntries: MenuEntries = answered("LookupExplorer")
+    ? [
+        { separator: "explorer" },
+        ...explorerSources.map((source) => ({
+          name: `Lichess ${source}`,
+          disabled: !addReference && !lichessPanel(source),
+          run: () => {
+            const open = lichessPanel(source);
+            if (open) return open.reveal();
+            const target = addReference?.();
+            if (target) positionSearch(target).setExplorer(source);
+          },
+        })),
+      ]
+    : [];
   const cloudEntries: MenuEntries = collections.length
     ? collections.map((entry) => ({
         name: entry.name,
@@ -151,62 +157,64 @@ export function DatabaseTools({
       ];
   return (
     <>
-      <ToolbarButton
-        icon={Database}
-        label={closeComparison ? "Close comparison" : "Compare"}
-        title={
-          closeComparison
-            ? "Close database comparison"
-            : "Compare databases at this position"
-        }
-        active={Boolean(closeComparison)}
-        run={closeComparison ?? showComparison}
-        optionsLabel="Database options"
-        onOpen={loadDatabases}
-        entries={[
-          {
-            name: "Choose comparison sources…",
-            disabled: !showComparison,
-            run: () => {
-              const target = showComparison?.();
-              if (target) positionSearch(target).requestSources(true);
+      {answered("CompareDatabasePosition") && (
+        <ToolbarButton
+          icon={Database}
+          label={closeComparison ? "Close comparison" : "Compare"}
+          title={
+            closeComparison
+              ? "Close database comparison"
+              : "Compare databases at this position"
+          }
+          active={Boolean(closeComparison)}
+          run={closeComparison ?? showComparison}
+          optionsLabel="Database options"
+          onOpen={loadDatabases}
+          entries={[
+            {
+              name: "Choose comparison sources…",
+              disabled: !showComparison,
+              run: () => {
+                const target = showComparison?.();
+                if (target) positionSearch(target).requestSources(true);
+              },
             },
-          },
-          { separator: "references" },
-          ...(entries?.length
-            ? entries.map(({ name, path }) => ({
-                name:
-                  entries.some(
-                    (other) => other.name === name && other.path !== path,
-                  ) ||
-                  explorerSources.some(
-                    (source) =>
-                      `Lichess ${source}` === name.replace(/\.zobrist$/i, ""),
-                  )
-                    ? path
-                    : name.replace(/\.zobrist$/i, ""),
-                disabled: !addReference,
-                run: () => {
-                  const target = addReference?.();
-                  if (!target) return;
-                  const view = positionSearch(target);
-                  view.compare(undefined);
-                  view.select(path);
-                },
-              }))
-            : [
-                {
+            { separator: "references" },
+            ...(entries?.length
+              ? entries.map(({ name, path }) => ({
                   name:
-                    error?.message ??
-                    (entries
-                      ? "Add a database in Files"
-                      : "Loading databases…"),
-                  disabled: true,
-                  run: () => {},
-                },
-              ]),
-        ]}
-      />
+                    entries.some(
+                      (other) => other.name === name && other.path !== path,
+                    ) ||
+                    explorerSources.some(
+                      (source) =>
+                        `Lichess ${source}` === name.replace(/\.zobrist$/i, ""),
+                    )
+                      ? path
+                      : name.replace(/\.zobrist$/i, ""),
+                  disabled: !addReference,
+                  run: () => {
+                    const target = addReference?.();
+                    if (!target) return;
+                    const view = positionSearch(target);
+                    view.compare(undefined);
+                    view.select(path);
+                  },
+                }))
+              : [
+                  {
+                    name:
+                      error?.message ??
+                      (entries
+                        ? "Add a database in Files"
+                        : "Loading databases…"),
+                    disabled: true,
+                    run: () => {},
+                  },
+                ]),
+          ]}
+        />
+      )}
       <CloudButton
         active={showsCloud}
         disabled={cloudFull}
@@ -280,6 +288,12 @@ export function RepertoireHints({
 export function DatabasePane({ game, app }: { game: Game; app: App }) {
   const view = positionSearch(use(FaceIdentity));
   const source = useSyncExternalStore(view.subscribe, view.remote);
+  const cloudOnly = !use(Answered)("SearchDatabasePosition");
+  useEffect(() => {
+    // The tile starts at the list of collections, which sends no position.
+    if (cloudOnly && source !== "Cloud") view.setCloud();
+  }, [cloudOnly, source, view]);
+  if (cloudOnly && source !== "Cloud") return null;
   if (source === "Cloud") return <CloudPane game={game} app={app} />;
   if (source)
     return <ExplorerPane key={source} game={game} app={app} source={source} />;

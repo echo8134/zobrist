@@ -19,7 +19,7 @@ use tokio::task::spawn_blocking;
 
 use crate::ApiError;
 use crate::administration::authorize;
-use crate::storage::{Person, Storage, Tier};
+use crate::storage::{Person, PlanLimits, Storage, Tier, is_false};
 
 const DAY: u64 = 24 * 60 * 60;
 const KEPT_DAYS: u64 = 90;
@@ -54,15 +54,42 @@ pub(super) enum Event {
     StorageChanged {
         account: String,
         storage_bytes: u64,
+        /// Whether the account follows its plan from here on.
+        #[serde(default, skip_serializing_if = "is_false")]
+        by_plan: bool,
     },
     TierChanged {
         account: String,
         tier: Tier,
     },
+    LimitsChanged(PlanLimits),
     EmailsOn {
         to: String,
     },
     EmailsOff,
+    /// In seconds. An account whose time was taken back to zero no longer has the engine.
+    EngineTimeChanged {
+        account: String,
+        from: u64,
+        to: u64,
+    },
+    /// What all accounts together may use in a month.
+    EngineLimitChanged {
+        seconds: u64,
+    },
+    /// Read what the account used.
+    Looked {
+        account: String,
+        reason: LookReason,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum LookReason {
+    Support,
+    Error,
+    Abuse,
 }
 
 /// Names its accounts by ID only, so the log always shows their current name and address.
@@ -81,13 +108,17 @@ impl Entry {
             Event::Activated { account, .. }
             | Event::Blocked { account }
             | Event::StorageChanged { account, .. }
-            | Event::TierChanged { account, .. } => Some(account.as_str()),
+            | Event::TierChanged { account, .. }
+            | Event::EngineTimeChanged { account, .. }
+            | Event::Looked { account, .. } => Some(account.as_str()),
             Event::SignedUp
             | Event::SignedIn
             | Event::Invited { .. }
             | Event::Uninvited { .. }
+            | Event::LimitsChanged(_)
             | Event::EmailsOn { .. }
-            | Event::EmailsOff => None,
+            | Event::EmailsOff
+            | Event::EngineLimitChanged { .. } => None,
         };
         about.into_iter().chain([self.by.as_str()])
     }
