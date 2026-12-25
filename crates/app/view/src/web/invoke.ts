@@ -12,8 +12,8 @@ const start: BoardAppearance = {
   boardPalette: "azure",
   showCoordinates: true,
   pieceSize: 100,
-  highlightRepertoire: false,
-  ratedMoves: "none",
+  markRepertoire: true,
+  ratedMoves: "outsideRepertoire",
 };
 const pieceSets: Record<PieceSet, true> = {
   cburnett: true,
@@ -74,6 +74,11 @@ const page: Answers = {
       // When storage is unavailable the choice lasts until the page is closed.
     }
     return { type, appearance };
+  },
+  Version: async ({ type }) => {
+    const rust = await import("./rust/zobrist_browser");
+    await rust.default();
+    return { type, version: rust.version() };
   },
 };
 

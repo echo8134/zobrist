@@ -44,6 +44,13 @@ export default defineConfig({
           new URL("src/components/webList.ts", import.meta.url),
         ),
       },
+      // The guided tour of the frame tells only what is true in the web app.
+      {
+        find: /^\.\/tourSteps$/,
+        replacement: fileURLToPath(
+          new URL("src/web/tourSteps.ts", import.meta.url),
+        ),
+      },
     ],
   },
   build: {

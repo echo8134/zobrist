@@ -147,6 +147,14 @@ member?: DatabaseMember,
 /**
  * The new native database path.
  */
+destination: string, } | { "type": "ImportPgnText", 
+/**
+ * The PGN text as the player pasted it.
+ */
+text: string, 
+/**
+ * The new native database path.
+ */
 destination: string, } | { "type": "PlaceNewDatabase", 
 /**
  * The name for the database, without an ending.
