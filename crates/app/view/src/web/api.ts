@@ -15,6 +15,12 @@ export type Account = {
   tier: Tier;
   usedBytes: number;
   administrator: boolean;
+  /** Only in the register, and only for accounts that signed up since the server notes it. */
+  signedUp?: {
+    /** Seconds since 1970. */
+    time: number;
+    method: "google" | "email";
+  };
 } & ({ state: "waiting" } | AccountDecision);
 export type Register = {
   totalBytes: number;

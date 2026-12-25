@@ -168,6 +168,33 @@ sends from `no-reply@` the domain of the address, at most 50 emails a day. It ne
 outgoing HTTPS to `api.resend.com`, which the unit below does not allow. Treat
 backups of that folder like the key.
 
+## Puzzle packages
+
+With `--puzzles DIRECTORY` the server also offers ready-made puzzles, which
+players download to train offline. The directory holds each package as a file
+named after its SHA-256 and the list `puzzles.json`:
+
+```json
+{
+  "source": "Lichess puzzle database",
+  "license": "CC0",
+  "packages": [
+    { "id": "rating-1400-1", "formatVersion": 1, "bytes": 4900000, "sha256": "64 hexadecimal digits" }
+  ]
+}
+```
+
+The server reads `bytes` and `sha256` and passes every other member on to the
+app. It refuses to start when a file is missing or has another size, but it does
+not compare the SHA-256. Give a changed package a new file instead of writing
+into the old one, and restart the server after a change of the list.
+
+`GET /api/puzzles/packages` answers with the list.
+`GET /api/puzzles/packages/SHA256` answers with a file, or with a part of it for
+one `Range`. Both need an active account. An account downloads two packages at a
+time and 1 GB in 24 hours. Beyond that the server answers 429 and names the
+seconds to wait in `Retry-After`. The counts start again with the server.
+
 ## What players use
 
 With `"activity": true` the server takes a log of what a player uses in an app,
@@ -274,12 +301,17 @@ players find the engine unavailable, and everything else works.
 the engine nor a fault in it reaches what the server can read. The
 [unit](zobrist-engine.service) limits its processor time and memory and shows it
 nothing of the data on the computer. The program listens on a Unix socket, and
-only its group can open that. Create the account, then let the server join the
-group:
+only its group can open that. The socket lies in a [small mount](zobrist-engine.mount)
+of its own. Create the account, let the server join the group and install both
+files:
 
 ```sh
 useradd --system --no-create-home --shell /usr/sbin/nologin zobrist-engine
 usermod --append --groups zobrist-engine zobrist
+install -m 644 ops/preview/zobrist-engine.service /etc/systemd/system/
+install -m 644 ops/preview/zobrist-engine.mount \
+  "/etc/systemd/system/$(systemd-escape --path --suffix=mount /run/zobrist-engine)"
+systemctl daemon-reload
 ```
 
 Build it with `cargo build --release --locked -j 2 -p zobrist-engine-server` and

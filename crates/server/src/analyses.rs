@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
@@ -39,6 +40,9 @@ const STORAGE: ApiError = ApiError(
 pub(super) const ANALYSIS_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const TITLE_CHARS: usize = 200;
 
+/// The storage of an account holds thousands of versions, and nobody looks through more than these.
+const LISTED_VERSIONS: usize = 200;
+
 /// Reading a posted game takes memory, so all accounts together read four at a time and further
 /// requests wait.
 pub(super) static GAMES: Semaphore = Semaphore::const_new(4);
@@ -47,6 +51,7 @@ pub(super) fn routes(storage: Storage, diagnostics: Option<SaveDiagnostics>) -> 
     Router::new()
         .route("/analyses", get(list).post(create))
         .route("/analyses/{id}", get(latest).put(update))
+        .route("/analyses/{id}/versions", get(history))
         .route("/analyses/{id}/versions/{version}", get(previous))
         .layer(DefaultBodyLimit::max(ANALYSIS_BYTES + 64))
         .layer(Extension(diagnostics))
@@ -68,9 +73,27 @@ struct Summary {
     version: u64,
 }
 
+/// An analysis whose latest version cannot be read.
+#[derive(Serialize)]
+struct Damaged {
+    id: String,
+    version: u64,
+}
+
+/// What the file of a version tells without being read.
+#[derive(Serialize)]
+struct SavedVersion {
+    version: u64,
+    /// When it was saved, in seconds since 1970.
+    time: u64,
+    bytes: u64,
+}
+
 #[derive(Serialize)]
 struct Library {
     items: Vec<Summary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    damaged: Vec<Damaged>,
     #[serde(skip_serializing_if = "Option::is_none")]
     warning: Option<&'static str>,
 }
@@ -183,6 +206,7 @@ async fn list(
 ) -> Result<Json<Library>, ApiError> {
     with_library(storage, user, |folder| {
         let mut items = Vec::new();
+        let mut damaged = Vec::new();
         let mut warning = None;
         for entry in entries(folder)? {
             let entry = entry.map_err(|_| STORAGE)?;
@@ -203,6 +227,7 @@ async fn list(
                     warning = Some(
                         "Some saved analyses are hidden because their latest version is damaged.",
                     );
+                    damaged.push(Damaged { id, version });
                     continue;
                 };
                 items.push(Summary {
@@ -213,7 +238,12 @@ async fn list(
             }
         }
         items.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
-        Ok(Library { items, warning })
+        damaged.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(Library {
+            items,
+            damaged,
+            warning,
+        })
     })
     .await
     .map_err(ApiError::from)
@@ -226,6 +256,17 @@ async fn latest(
 ) -> Result<Json<Analysis>, ApiError> {
     let RoutePath(id) = path.map_err(|_| NOT_FOUND)?;
     with_library(storage, user, move |folder| read(folder, &id, None))
+        .await
+        .map_err(ApiError::from)
+}
+
+async fn history(
+    State(storage): State<Storage>,
+    Extension(user): Extension<User>,
+    path: Result<RoutePath<String>, PathRejection>,
+) -> Result<Json<Vec<SavedVersion>>, ApiError> {
+    let RoutePath(id) = path.map_err(|_| NOT_FOUND)?;
+    with_library(storage, user, move |folder| saved_versions(folder, &id))
         .await
         .map_err(ApiError::from)
 }
@@ -332,8 +373,8 @@ fn entries(folder: &Path) -> Result<impl Iterator<Item = io::Result<fs::DirEntry
     }
 }
 
-fn newest(directory: &Path) -> Result<Option<u64>, Failure> {
-    let mut newest = None;
+fn versions(directory: &Path) -> Result<Vec<u64>, Failure> {
+    let mut versions = Vec::new();
     for entry in entries(directory)? {
         let path = entry.map_err(storage(Step::ListVersions))?.path();
         if path.extension().is_some_and(|ext| ext == "json") {
@@ -342,10 +383,44 @@ fn newest(directory: &Path) -> Result<Option<u64>, Failure> {
                 .and_then(|stem| stem.to_str())
                 .and_then(|stem| stem.parse::<u64>().ok())
                 .ok_or(Failure::Storage(Step::ListVersions, Category::Damaged))?;
-            newest = newest.max(Some(version));
+            versions.push(version);
         }
     }
-    Ok(newest)
+    Ok(versions)
+}
+
+fn newest(directory: &Path) -> Result<Option<u64>, Failure> {
+    Ok(versions(directory)?.into_iter().max())
+}
+
+/// The newest versions of an analysis, the newest first. Their numbers give the order, because a
+/// copy of the files can lose the times.
+fn saved_versions(folder: &Path, id: &str) -> Result<Vec<SavedVersion>, Failure> {
+    if !valid_id(id) {
+        return Err(NOT_FOUND.into());
+    }
+    let directory = folder.join(id);
+    let mut versions = versions(&directory)?;
+    if versions.is_empty() {
+        return Err(NOT_FOUND.into());
+    }
+    versions.sort_unstable_by(|a, b| b.cmp(a));
+    versions.truncate(LISTED_VERSIONS);
+    versions
+        .into_iter()
+        .map(|version| {
+            let file = fs::metadata(directory.join(format!("{version}.json")))
+                .map_err(storage(Step::ListVersions))?;
+            let saved = file.modified().map_err(storage(Step::ListVersions))?;
+            Ok(SavedVersion {
+                version,
+                time: saved
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |time| time.as_secs()),
+                bytes: file.len(),
+            })
+        })
+        .collect()
 }
 
 fn read(folder: &Path, id: &str, version: Option<u64>) -> Result<Analysis, Failure> {

@@ -22,9 +22,9 @@ pub struct BoardAppearance {
     /// Whether each board shows the repertoire moves until the player decides otherwise there.
     #[serde(default)]
     highlight_repertoire: bool,
-    /// Whether the squares of a held piece show how good its moves are.
+    /// Which moves of a held piece show on their squares how good they are.
     #[serde(default)]
-    live_analysis: bool,
+    rated_moves: RatedMoves,
 }
 
 fn original_piece_size() -> u8 {
@@ -46,9 +46,19 @@ impl Default for BoardAppearance {
             show_coordinates: true,
             piece_size: original_piece_size(),
             highlight_repertoire: false,
-            live_analysis: false,
+            rated_moves: RatedMoves::None,
         }
     }
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+enum RatedMoves {
+    #[default]
+    None,
+    /// The player chose the repertoire moves already, so these need no grade.
+    OutsideRepertoire,
+    All,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
@@ -112,7 +122,7 @@ pub(super) struct BoardSetup {
     show_coordinates: bool,
     piece_size: u8,
     highlight_repertoire: bool,
-    live_analysis: bool,
+    rated_moves: RatedMoves,
 }
 
 pub(super) fn setup(directory: &Path) -> io::Result<BoardSetup> {
@@ -123,7 +133,7 @@ pub(super) fn setup(directory: &Path) -> io::Result<BoardSetup> {
         show_coordinates: settings.show_coordinates,
         piece_size: settings.piece_size,
         highlight_repertoire: settings.highlight_repertoire,
-        live_analysis: settings.live_analysis,
+        rated_moves: settings.rated_moves,
     })
 }
 
@@ -186,7 +196,7 @@ mod tests {
         ] {
             let choice = json!({
                 "pieceSet":"studio","boardPalette":palette,"showCoordinates":true,"pieceSize":105,
-                "highlightRepertoire":true,"liveAnalysis":true
+                "highlightRepertoire":true,"ratedMoves":"outsideRepertoire"
             });
             assert_eq!(
                 ask(
@@ -209,7 +219,7 @@ mod tests {
         for set in ["merida", "mpchess", "firi"] {
             let choice = json!({
                 "pieceSet":set,"boardPalette":"fjord","showCoordinates":false,"pieceSize":75,
-                "highlightRepertoire":false,"liveAnalysis":false
+                "highlightRepertoire":false,"ratedMoves":"none"
             });
             assert_eq!(
                 ask(
@@ -235,7 +245,7 @@ mod tests {
         saved["pieceSet"] = json!("cburnett");
         saved["pieceSize"] = json!(100);
         saved["highlightRepertoire"] = json!(false);
-        saved["liveAnalysis"] = json!(false);
+        saved["ratedMoves"] = json!("none");
         assert_eq!(
             ask(json!({"type":"GetBoardAppearance"}), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":saved})
@@ -252,7 +262,7 @@ mod tests {
         fs::write(directory.join("settings.json"), saved.to_string())?;
         saved["pieceSize"] = json!(100);
         saved["highlightRepertoire"] = json!(false);
-        saved["liveAnalysis"] = json!(false);
+        saved["ratedMoves"] = json!("none");
         assert_eq!(
             ask(json!({"type":"GetBoardAppearance"}), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":saved})
@@ -267,7 +277,7 @@ mod tests {
         for (requested, expected) in [(0, 75), (94, 94), (255, 105)] {
             let mut choice = json!({
                 "pieceSet":"merida","boardPalette":"ocean","showCoordinates":false,
-                "pieceSize":requested,"highlightRepertoire":true,"liveAnalysis":true
+                "pieceSize":requested,"highlightRepertoire":true,"ratedMoves":"outsideRepertoire"
             });
             fs::write(directory.join("settings.json"), choice.to_string())?;
             let request = json!({"type":"SetBoardAppearance","appearance":choice});
@@ -294,11 +304,11 @@ mod tests {
         let get = json!({"type":"GetBoardAppearance"});
         let defaults = json!({
             "pieceSet":"cburnett","boardPalette":"azure","showCoordinates":true,"pieceSize":100,
-            "highlightRepertoire":false,"liveAnalysis":false
+            "highlightRepertoire":false,"ratedMoves":"none"
         });
         let chosen = json!({
             "pieceSet":"chessnut","boardPalette":"green","showCoordinates":false,"pieceSize":92,
-            "highlightRepertoire":true,"liveAnalysis":true
+            "highlightRepertoire":true,"ratedMoves":"all"
         });
         assert_eq!(
             ask(get.clone(), &directory)?,
