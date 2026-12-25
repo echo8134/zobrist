@@ -97,6 +97,7 @@ export function ask<Asked extends Request>(
     request.type === "AnswerExercise" ||
     request.type === "TrainRepertoire" ||
     request.type === "GuessMove" ||
+    request.type === "EngineStrengths" ||
     request.type === "CheckDatabaseLine" ||
     request.type === "RepertoireMoves" ||
     request.type === "SearchDatabasePosition" ||
@@ -151,7 +152,9 @@ export function ask<Asked extends Request>(
         request.type === "CheckpointBoards"
       : request.type !== "GamePgn" &&
         request.type !== "Analysis" &&
-        request.type !== "LiveAnalysis";
+        request.type !== "LiveAnalysis" &&
+        // The engine thinks for a while, and a save or a close must not wait for its move.
+        !(request.type === "EngineGame" && request.action.type === "Reply");
   const handled: Promise<void> = Promise.allSettled([answer])
     // A sender handles its answer in the same turn of the event loop in which it came.
     .then(() => new Promise<void>((nextTurn) => setTimeout(nextTurn)))

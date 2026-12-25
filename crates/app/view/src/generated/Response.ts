@@ -26,6 +26,7 @@ import type { DatabasePositionAnswer } from "./DatabasePositionAnswer";
 import type { DeletePgnGameAnswer } from "./DeletePgnGameAnswer";
 import type { EarlierState } from "./EarlierState";
 import type { EngineEntry } from "./EngineEntry";
+import type { EngineGameAnswer } from "./EngineGameAnswer";
 import type { EngineOffer } from "./EngineOffer";
 import type { Exercise } from "./Exercise";
 import type { ExerciseAnswer } from "./ExerciseAnswer";
@@ -241,7 +242,19 @@ review: GameReview, } | { "type": "GuessMove",
 /**
  * The verdict, the hint or the next question.
  */
-answer: GuessAnswer, } | { "type": "LiveAnalysis", 
+answer: GuessAnswer, } | { "type": "EngineStrengths", 
+/**
+ * Its ratings, weakest first. Empty if it only plays at its full strength.
+ */
+ratings: Array<number>, } | { "type": "PlayEngine", 
+/**
+ * Absent when the game with the first position is no longer open.
+ */
+opened: OpenedGame | null, } | { "type": "EngineGame", 
+/**
+ * What became of it.
+ */
+answer: EngineGameAnswer, } | { "type": "LiveAnalysis", 
 /**
  * What the engine has found so far.
  */

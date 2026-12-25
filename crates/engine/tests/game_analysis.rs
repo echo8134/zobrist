@@ -126,7 +126,8 @@ while read -r command; do
            score=$(sed -n "${{index}}p" "$folder/scores")
            if [ -n "$score" ]; then echo "info depth 9 score $score pv a1a1"; fi
            echo 'info depth 10 score cp 900 lowerbound pv a1a1'
-           echo 'bestmove a1a1' ;;
+           if [ -e "$folder/move" ]; then echo "bestmove $(cat "$folder/move") ponder a1a1"
+           else echo 'bestmove a1a1'; fi ;;
       quit) exit ;;
     esac
 done
@@ -143,7 +144,7 @@ fn write_engine(directory: &Path, option: &str) -> io::Result<PathBuf> {
     fs::write(
         &program,
         format!(
-            r#"@powershell.exe -NoProfile -NonInteractive -Command "while ($line = [Console]::ReadLine()) {{ [IO.File]::AppendAllText('%~dp0commands', $line + [Environment]::NewLine); switch -wildcard ($line) {{ 'uci' {{ '{option}'; 'uciok' }} 'isready' {{ 'readyok' }} 'position*' {{ $index = 0 }} 'position*moves*' {{ $index = ($line -replace '.*moves ', '').Split(' ').Count }} 'go*' {{ while (Test-Path '%~dp0hold') {{ Start-Sleep -Milliseconds 20 }}; $scores = @(Get-Content '%~dp0scores'); if ($scores[$index]) {{ 'info depth 9 score ' + $scores[$index] + ' pv a1a1' }}; 'info depth 10 score cp 900 lowerbound pv a1a1'; 'bestmove a1a1' }} 'quit' {{ exit }} }} }}"
+            r#"@powershell.exe -NoProfile -NonInteractive -Command "while ($line = [Console]::ReadLine()) {{ [IO.File]::AppendAllText('%~dp0commands', $line + [Environment]::NewLine); switch -wildcard ($line) {{ 'uci' {{ '{option}'; 'uciok' }} 'isready' {{ 'readyok' }} 'position*' {{ $index = 0 }} 'position*moves*' {{ $index = ($line -replace '.*moves ', '').Split(' ').Count }} 'go*' {{ while (Test-Path '%~dp0hold') {{ Start-Sleep -Milliseconds 20 }}; $scores = @(Get-Content '%~dp0scores'); if ($scores[$index]) {{ 'info depth 9 score ' + $scores[$index] + ' pv a1a1' }}; 'info depth 10 score cp 900 lowerbound pv a1a1'; if (Test-Path '%~dp0move') {{ 'bestmove ' + (Get-Content '%~dp0move') + ' ponder a1a1' }} else {{ 'bestmove a1a1' }} }} 'quit' {{ exit }} }} }}"
 "#
         ),
     )?;
@@ -403,6 +404,41 @@ fn a_checkmate_beats_another_move_for_either_side() -> io::Result<()> {
             .iter()
             .rfind(|line| line.starts_with("position")),
         Some(&"position startpos moves f2f3 e7e5 g2g4 d7d6".to_owned())
+    );
+    Ok(())
+}
+
+#[test]
+fn chooses_the_move_that_the_engine_announces_and_not_the_one_of_its_line() -> io::Result<()> {
+    let mut fixture = Fixture::start("opponent", "id name Engine", &["", "", "cp 40 pv g1f3"])?;
+    fs::write(fixture.directory.join("move"), "f1c4")?;
+    let mut editor = GameEditor::new(read_game("1. e4 e5 2. Nf3 *")?);
+    editor.go_to(Place(vec![0, 0])).unwrap();
+    let going = AtomicBool::new(false);
+    let chosen = fixture.analyser.choose_move(&editor, &going)?;
+    assert_eq!(
+        chosen.map(|played| played.to_string()),
+        Some("Bf1-c4".to_owned())
+    );
+    let commands = fixture.commands()?;
+    assert_eq!(
+        commands[commands.len() - 2..],
+        ["position startpos moves e2e4 e7e5", "go movetime 50"]
+    );
+    fs::write(fixture.directory.join("move"), "(none)")?;
+    assert_eq!(
+        fixture
+            .analyser
+            .choose_move(&editor, &going)
+            .unwrap_err()
+            .to_string(),
+        "The engine gave no legal move."
+    );
+    assert_eq!(
+        fixture
+            .analyser
+            .choose_move(&editor, &AtomicBool::new(true))?,
+        None
     );
     Ok(())
 }

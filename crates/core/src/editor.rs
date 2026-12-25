@@ -7,9 +7,10 @@ use shakmaty::{
 };
 
 use crate::comment::Evaluation;
+use crate::ending::Ending;
 use crate::game::{
-    AnnotationSymbol, Game, GameBuilder, Line, MAX_VARIATION_DEPTH, MainLine, Move, Node, Step,
-    Steps, Tag,
+    AnnotationSymbol, Game, GameBuilder, Line, MAX_VARIATION_DEPTH, MainLine, Move, MoveError,
+    Node, Step, Steps, Tag,
 };
 use crate::openings::{Opening, opening_at};
 use crate::pgn::{escaped_tag_value, validate_comment};
@@ -404,6 +405,24 @@ impl GameEditor {
                 Continuation::at(line, &self.place().0, |node| moves.push(node.played()));
         }
         moves
+    }
+
+    /// A new game with these tags that begins with the moves to the current place. It also takes
+    /// over the tags that explain the start position, and neither comments nor variations.
+    pub fn branch_off(&self, mut tags: Vec<Tag>) -> Result<Game, MoveError> {
+        let setup = |tag: &&Tag| matches!(tag.name.as_str(), "Variant" | "SetUp" | "FEN");
+        tags.extend(self.game().tags().iter().filter(setup).cloned());
+        let mut game = GameBuilder::new(tags, self.game().start_position().clone());
+        for played in self.moves_to_place() {
+            game.append_move(played)?;
+        }
+        Ok(game.finish(Outcome::Unknown))
+    }
+
+    /// Why the game is over at the current place, if the rules end it there.
+    #[must_use]
+    pub fn ending(&self) -> Option<Ending> {
+        Ending::after(self.game().start_position(), &self.moves_to_place())
     }
 
     /// The opening of the current position, or else of the last named position on the way to it.
