@@ -1,4 +1,4 @@
-import { Database, Plus, Redo2, Undo2 } from "lucide-react";
+import { Database, Plus, Redo2, Save, Undo2 } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -13,9 +13,13 @@ import { GameBoard } from "../board/GameBoard";
 import {
   apply,
   type Change,
+  canSave,
   gameOf,
   openTab,
+  refusedSaveLine,
   type Shown,
+  save,
+  savesInPlace,
   type Tab,
 } from "../board/tabs";
 import {
@@ -35,6 +39,7 @@ import { ask, errorText } from "../ipc";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
+import { SaveGame } from "./SaveGame";
 
 const { phone, bar, board, engine, choice, notation, message, question } =
   styles;
@@ -54,7 +59,7 @@ const NotationFace = faceNamed("Notation");
 /** Nothing on a phone hears the notices of the desktop window or opens a second board. */
 const app: App = { openOnBoard: () => {}, tell: () => {} };
 
-type Page = "Databases" | DatabaseEntry;
+type Page = "Databases" | "Save game" | DatabaseEntry;
 
 /** The pages over the board. The back key of the system closes the last one. */
 function usePages() {
@@ -189,6 +194,20 @@ export function Phone() {
       run,
     );
   };
+  const tabNow = (game: number) =>
+    newest.current.tabs.find((tab) => tab.game === game);
+  /** A game without a place in a database gets one on its own page. */
+  const saveGame = async ({ game, picture }: Tab) => {
+    setProblem(undefined);
+    try {
+      await save(game, "Save", undefined, tabNow, change);
+      if (!savesInPlace(picture)) return openPage("Save game");
+      const refused = tabNow(game)?.refusedSave;
+      if (refused) setProblem(refusedSaveLine(refused));
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  };
   const shownPage = pages.at(-1);
   return (
     <>
@@ -204,13 +223,23 @@ export function Phone() {
             focused={!asked && !shownPage}
             startAgain={startAgain}
             openDatabases={() => openPage("Databases")}
+            save={() => void saveGame(tab)}
           />
         )}
       </main>
       {shownPage === "Databases" && (
         <DatabaseList state={databases} back={back} open={openPage} />
       )}
-      {shownPage && shownPage !== "Databases" && (
+      {shownPage === "Save game" && tab && (
+        <SaveGame
+          tab={tab}
+          tabNow={tabNow}
+          change={change}
+          state={databases}
+          back={back}
+        />
+      )}
+      {typeof shownPage === "object" && (
         <GameList
           key={shownPage.path}
           database={shownPage}
@@ -272,6 +301,7 @@ function PhoneBoard({
   focused,
   startAgain,
   openDatabases,
+  save,
 }: {
   tab: Tab;
   identity: object;
@@ -281,6 +311,7 @@ function PhoneBoard({
   focused: boolean;
   startAgain: () => void;
   openDatabases: () => void;
+  save: () => void;
 }) {
   const { picture } = tab;
   const game = useMemo(
@@ -299,6 +330,12 @@ function PhoneBoard({
       <header className={bar}>
         <h1>zobrist</h1>
         <IconButton name="Databases" icon={Database} onClick={openDatabases} />
+        <IconButton
+          name="Save"
+          icon={Save}
+          disabled={!canSave(picture, "Save") || picture.notation.length === 0}
+          onClick={save}
+        />
         <IconButton
           name="Undo"
           icon={Undo2}
