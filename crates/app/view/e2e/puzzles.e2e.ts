@@ -40,14 +40,19 @@ describe("puzzles on the page Tactics", () => {
         const puzzles = join(work, "Book.zobrist");
         await importPgn(app, source, puzzles);
         const main = () => app.$("main:not([hidden])");
-        const label = (text: string) => main().$(`label*=${text}`).$("select");
-        const choose = async (select: string, value: string) =>
-          app.execute(
-            `arguments[0].value = arguments[1];
-            arguments[0].dispatchEvent(new Event("change", { bubbles: true }));`,
-            await label(select).getElement(),
-            value,
-          );
+        const bar = () => main().$('[role="toolbar"][aria-label="Tactics"]');
+        const choice = (menu: string) =>
+          bar().$(`button[aria-label^="${menu}: "]`);
+        const choose = async (menu: string, entry: string) => {
+          await (menu === "Open"
+            ? bar().$("button=Open")
+            : choice(menu)
+          ).click();
+          await bar()
+            .$(`[role="menu"][aria-label="${menu}"]`)
+            .$(`button[aria-label="${entry}"]`)
+            .click();
+        };
         const panel = () => main().$('section[aria-label="Puzzle"]');
         const verdict = () => panel().$('[role="status"]');
         const pager = () => panel().$('nav[aria-label="Positions"]').$("span");
@@ -55,8 +60,9 @@ describe("puzzles on the page Tactics", () => {
         await expect(
           main().$("p*=Or choose a database of puzzles."),
         ).toBeDisplayed();
-        await choose("Database", puzzles);
-        await expect(label("Solve")).toHaveValue("puzzles");
+        await choose("Open", "Book");
+        await expect(bar().$("h2")).toHaveText("Book");
+        await expect(choice("Solve")).toHaveText("Puzzles");
         await expect(panel().$("h2")).toHaveText("White to move");
         await expect(panel().$("p=White takes the back rank.")).toBeDisplayed();
         await expect(pager()).toHaveText("1 of 2");
@@ -135,7 +141,7 @@ describe("puzzles on the page Tactics", () => {
           ),
         ).toBeDisplayed();
         await app.saveScreenshot(join(screenshots, "puzzles-known.png"));
-        await choose("Show", "all");
+        await choose("Show", "All puzzles");
         await last("You solved this one last time.");
         await panel().$('button[aria-label="Skip to next position"]').click();
         await expect(panel().$("p=Endings · Game 3")).toBeDisplayed();
@@ -149,7 +155,7 @@ describe("puzzles on the page Tactics", () => {
         await expect(move).not.toHaveAttribute("aria-current", "true");
 
         await app.$('header [role="tab"][aria-label="Tactics"]').click();
-        await choose("Solve", "mistakes");
+        await choose("Solve", "Marked mistakes");
         await expect(main().$("p*=The game went")).toHaveText(
           "The game went 1. e4?. Find a better move.",
         );

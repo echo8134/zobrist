@@ -1,3 +1,13 @@
+.title {
+  min-width: 0;
+  max-width: 280px;
+  margin: 0 var(--files-toolbar-gap);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-size);
+  font-weight: var(--top-bar-name-weight);
+}
 .game {
   color: var(--analysis-muted);
   font-size: var(--analysis-subtitle-size);
