@@ -1,6 +1,6 @@
 //! Reads, creates and extends game databases. Reads, adds and replaces games in PGN files.
 //!
-//! # File format, version 2
+//! # File format, version 3
 //!
 //! A file only grows. Everything that was written stays where it is, and what is new follows it.
 //! All integers are little-endian unless a table says that they are numbers. A number holds seven
@@ -84,6 +84,7 @@ mod compose;
 mod game_set;
 mod import;
 mod index_file;
+mod list_tables;
 mod material;
 mod names;
 mod novelty;
@@ -155,7 +156,7 @@ use storage::{PartReader, Place, Save, Source, State};
 use zobrist_core::game::Game;
 
 const MAGIC: &[u8; 8] = b"ZOBRIST\0";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 /// Why a database could not be opened or a stored game could not be read.
@@ -251,12 +252,12 @@ impl Database {
     /// Reads the same handle for which the caller obtained a file identity.
     pub fn from_file(file: File) -> Result<Self, OpenError> {
         let source = Arc::new(Source::new(file));
-        let mut place = Place::newest(&source)?;
+        let mut place = Place::newest(&source, VERSION)?;
         loop {
             let opened = Self::at(Arc::clone(&source), place);
             // An append can replace the place while it is read.
             let current = match opened {
-                Err(OpenError::Damaged) => Place::newest(&source)?,
+                Err(OpenError::Damaged) => Place::newest(&source, VERSION)?,
                 _ => place,
             };
             if current == place {

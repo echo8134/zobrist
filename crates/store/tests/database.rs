@@ -1780,7 +1780,7 @@ fn open_distinguishes_read_failure_file_type_and_format_version() {
         Database::open(&path),
         Err(OpenError::Version {
             found: 27,
-            expected: 2
+            expected: 3
         })
     ));
 }

@@ -1,4 +1,4 @@
-//! Collections that Zobrist wrote up to version 0.3.0, as the callers that upgrade them see them.
+//! Collections that Zobrist wrote up to version 0.5.0, as the callers that upgrade them see them.
 
 use std::error::Error;
 use std::fs::{self, File};
@@ -12,13 +12,15 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Outcome, Position as _};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
 use zobrist_store::{
-    Database, OpenError, PendingWrite, append_database_game, compose_collection,
-    replace_database_game, upgrade_database,
+    Database, GameColumn, GameQuery, HeaderRanges, OpenError, PendingWrite, RatedPlayers,
+    append_database_game, compose_collection, replace_database_game, upgrade_database,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/version-1.zobrist");
+/// 130 games with an index.
+const VERSION_2: &[u8] = include_bytes!("fixtures/version-2.zobrist");
 
 struct Directory(PathBuf);
 
@@ -228,7 +230,7 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
         Database::open(&path),
         Err(OpenError::Version {
             found: 1,
-            expected: 2
+            expected: 3
         })
     ));
     upgrade(&path)?;
@@ -250,6 +252,65 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
     let mut database = Database::open(&path)?;
     let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
     assert_eq!(read, games);
+    Ok(())
+}
+
+#[test]
+fn a_collection_of_version_2_keeps_its_games_and_gets_a_new_index() -> Result<()> {
+    let directory = Directory::new("version-2")?;
+    let path = directory.0.join("games.zobrist");
+    fs::write(&path, VERSION_2)?;
+    assert!(matches!(
+        Database::open(&path),
+        Err(OpenError::Version {
+            found: 2,
+            expected: 3
+        })
+    ));
+    upgrade(&path)?;
+    let mut database = Database::open(&path)?;
+    database.verify()?;
+    // The file remembers when its games were saved before.
+    let saves = database
+        .saves()
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let games: Vec<_> = saves.iter().map(|(_, games)| *games).collect();
+    assert_eq!(games, [130, 130]);
+    let games: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+    assert_eq!(games.len(), 130);
+    assert_eq!(games[3].tag("White"), Some("Gamma, C"));
+    assert_eq!(games[3].tag("BlackElo"), Some("2497"));
+    let found = database.search_position(&Chess::new(), None, NonZeroUsize::MIN)?;
+    assert_eq!(found.games.total, 130);
+    let query = GameQuery {
+        players: vec!["asa".to_owned()],
+        ranges: HeaderRanges {
+            ratings: Some((RatedPlayers::Both, 2380..=2420)),
+            codes: None,
+        },
+        sort: GameColumn::White,
+        ..GameQuery::default()
+    };
+    let list = database.query(&query, Some(NonZeroUsize::MIN))?;
+    let numbers: Vec<_> = list.rows.iter().map(|row| row.number).collect();
+    assert_eq!((list.total, numbers), (6, vec![86, 102, 118, 88, 104, 120]));
+    assert_eq!(directory.files()?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_file_of_version_2_stays_as_it_is() -> Result<()> {
+    let directory = Directory::new("damaged-2")?;
+    let path = directory.0.join("games.zobrist");
+    // Behind the header lie the games, up to the index.
+    for offset in (8..2000).step_by(7) {
+        let mut bytes = VERSION_2.to_vec();
+        bytes[offset] ^= 0x40;
+        fs::write(&path, &bytes)?;
+        assert!(upgrade(&path).is_err(), "changed byte {offset}");
+        assert!(fs::read(&path)? == bytes, "changed byte {offset}");
+    }
+    assert_eq!(directory.files()?, 1);
     Ok(())
 }
 
