@@ -90,6 +90,29 @@ test("an account without a limit still shows its storage", () => {
   expect(page).toContain("0 KB of 0 KB used");
 });
 
+test("a long list shows 100 accounts and offers a search for the others", () => {
+  const list = (count: number) =>
+    renderToStaticMarkup(
+      <AccountList
+        register={{
+          ...register,
+          accounts: Array.from({ length: count }, (_, index) => ({
+            ...bob,
+            id: `workos:${index}`,
+          })),
+        }}
+        busy={false}
+        decide={vi.fn()}
+      />,
+    );
+  expect(list(100).split("<li>").length - 1).toBe(100);
+  expect(list(100)).not.toContain("Search accounts");
+  const page = list(10_000);
+  expect(page.split("<li>").length - 1).toBe(100);
+  expect(page).toContain('aria-label="Search accounts"');
+  expect(page).toContain("The first 100 of 10,000 accounts.");
+});
+
 test("a decision goes to the account with its colon escaped", async () => {
   const request = vi
     .spyOn(globalThis, "fetch")
