@@ -656,6 +656,24 @@ async fn time_is_written_down_a_minute_ahead_and_the_rest_is_given_back() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn time_from_a_balance_that_was_taken_back_is_not_added_to_the_next_one() {
+    let site = Site::new().await;
+    // Both analyses take their first minute from the old balance, and the longer one also takes its
+    // second minute from the new one.
+    for (seconds, used) in [(5, 5), (55, 60)] {
+        let mut player = site.play(&site.preview.bob).await;
+        site.credit("bob", -3600).await;
+        site.credit("bob", 600).await;
+        sleep(Duration::from_secs(seconds)).await;
+        player.0.close(None).await.unwrap();
+        while player.next().await.is_some() {}
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(site.left("bob").await, 600);
+        assert_eq!(site.hours().await["usedSeconds"], used);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_new_month_begins_only_the_shared_hours_again_and_never_in_a_clock_that_goes_back() {
     let mut site = Site::new().await;
     let bob = site.preview.bob.clone();

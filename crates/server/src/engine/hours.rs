@@ -46,6 +46,9 @@ pub(super) struct Book {
     revision: u64,
     /// The balance of each account that has the engine. It stays here when it is used up.
     accounts: BTreeMap<String, TimeLeft>,
+    /// What analyses took from each of these balances. No more than that comes back to it.
+    #[serde(skip)]
+    taken: BTreeMap<String, u64>,
 }
 
 /// The month that the used time belongs to, such as `2026-12`.
@@ -213,6 +216,9 @@ impl Hours {
             let from = before.map_or(0, |balance| balance.seconds_left);
             let to = from.saturating_add_signed(seconds);
             let after = (to > 0).then_some(TimeLeft { seconds_left: to });
+            if after.is_none() {
+                book.taken.remove(&account);
+            }
             if before != after {
                 let account = account.clone();
                 self.log(by, Event::EngineTimeChanged { account, from, to })?;
@@ -245,6 +251,7 @@ impl Hours {
                 (own, shared) => own.min(shared).min(PIECE),
             };
             balance.seconds_left -= seconds;
+            *book.taken.entry(account.to_owned()).or_default() += seconds;
             book.used_seconds += seconds;
             Ok(seconds)
         })
@@ -255,9 +262,13 @@ impl Hours {
         self.change(|book| {
             let rest = taken.saturating_sub(used);
             let more = used.saturating_sub(taken);
-            // An account that lost the engine meanwhile gets nothing back.
+            // An account that lost the engine meanwhile gets nothing back, even if it has a new
+            // balance by now.
             if let Some(balance) = book.accounts.get_mut(account) {
-                let left = balance.seconds_left.saturating_add(rest);
+                let taken = book.taken.entry(account.to_owned()).or_default();
+                let back = rest.min(*taken);
+                *taken -= back;
+                let left = balance.seconds_left.saturating_add(back);
                 balance.seconds_left = left.saturating_sub(more);
             }
             // A new month has forgotten what was taken before it.
