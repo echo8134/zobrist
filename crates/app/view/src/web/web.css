@@ -774,13 +774,14 @@ pre {
 .accounts .state[data-state="blocked"] {
   color: var(--refusal-color);
 }
-:is(.accounts :is(form, label), .newAccount label) {
+:is(.accounts :is(form, label), .newAccount label, .storageByPlan label) {
   display: flex;
   align-items: center;
   gap: var(--gap);
 }
-:is(.accounts, .newAccount) .limit {
-  width: 5.5rem;
+.limit {
+  width: 9rem;
+  color: var(--text-color);
 }
 .accounts a {
   text-decoration: none;
@@ -802,9 +803,13 @@ pre {
   .accounts form {
     flex-wrap: wrap;
   }
+  .storageByPlan strong {
+    flex-basis: 100%;
+  }
 }
 .parts,
 .newAccount,
+.storageByPlan,
 .page .filters {
   display: flex;
   flex: none;
@@ -813,12 +818,12 @@ pre {
   gap: var(--gap);
   padding: var(--gap) var(--inset);
 }
-.page .newAccount {
+.page :is(.newAccount, .storageByPlan) {
   max-width: none;
   margin: 0;
   border-bottom: 1px solid var(--list-line-color);
 }
-.newAccount label {
+:is(.newAccount, .storageByPlan) label {
   white-space: nowrap;
 }
 .newAccount input[type="email"] {
