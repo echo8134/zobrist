@@ -209,6 +209,7 @@ test("a downloaded package is solved, and its first try reaches the account", as
     position: "6k1/r2r1ppp/8/8/8/8/5PPP/1R4K1 w - -",
     at: expect.any(Number),
     solved: true,
+    lichess: { id: "00008", rating: 1866, deviation: 76 },
   });
   const left = await ask({
     type: "ListPackagePuzzles",

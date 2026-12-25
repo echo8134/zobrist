@@ -278,19 +278,3 @@ test("many results behind a slow answer go out together", async () => {
   const sent = api.syncTraining.mock.calls.map(([, entries]) => entries.length);
   expect(sent.slice(0, 2)).toEqual([0, 3]);
 });
-
-test("the account gets a puzzle without its name and rating on Lichess", async () => {
-  const { server, api } = account();
-  const { training, waits } = browser(api);
-  const result = { type: "puzzle", position: "4k3 b - -", at: 1, solved: true };
-  const lichess = { id: "00008", rating: 1866, deviation: 76 };
-  server.saving = false;
-  training.add(JSON.stringify({ ...result, lichess }));
-  await training.sync();
-  expect(waits()).toEqual([{ ...result, lichess }]);
-  server.saving = true;
-  await training.sync();
-  expect(server.entries.map(({ body }) => body)).toEqual([result]);
-  for (const [, sent] of api.syncTraining.mock.calls)
-    expect(JSON.stringify(sent)).not.toContain("lichess");
-});
