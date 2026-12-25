@@ -1,11 +1,19 @@
 use std::fs;
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Command;
+#[cfg(unix)]
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use tower::ServiceExt;
 
 use super::Preview;
 use super::storage::ONE;
@@ -223,4 +231,92 @@ async fn an_account_stays_as_it_is_when_the_log_cannot_be_written() {
         .await;
     let bob = preview.get("/api/me", &preview.bob, StatusCode::OK).await;
     assert_eq!(bob["state"], "active");
+}
+
+/// Sends a request from a thread of its own, so that a server that hangs cannot stop the test.
+#[cfg(unix)]
+fn send(app: &Router, request: Request<Body>) -> Receiver<StatusCode> {
+    let (sender, receiver) = channel();
+    let app = app.clone();
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let response = runtime.block_on(app.oneshot(request)).unwrap();
+        sender.send(response.status())
+    });
+    receiver
+}
+
+#[cfg(unix)]
+#[test]
+fn everyone_else_goes_on_while_a_decision_waits_for_the_disk() {
+    everyone_else_goes_on_during(
+        "/api/admin/accounts/bob",
+        &json!({"state":"active","storageBytes":8192}),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn everyone_else_goes_on_while_new_limits_wait_for_the_disk() {
+    everyone_else_goes_on_during(
+        "/api/admin/limits",
+        &json!({"freeBytes":4096,"plusBytes":8192,"totalBytes":1_000_000}),
+    );
+}
+
+#[cfg(unix)]
+fn everyone_else_goes_on_during(path: &str, change: &Value) {
+    const PATIENCE: Duration = Duration::from_secs(10);
+    let preview = with_sign_in();
+    let folder = preview.log_folder();
+    fs::create_dir_all(&folder).unwrap();
+    // Whoever opens a pipe to write waits for a reader, as for a disk that hangs. The day can
+    // change during the test.
+    let today = now() / 86_400;
+    let days = [today, today + 1].map(|day| folder.join(format!("{day}.jsonl")));
+    assert!(
+        Command::new("mkfifo")
+            .args(&days)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let request = |method: &str, path: &str, code: &str, body: &Value| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {code}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+
+    let decision = send(&preview.app, request("PUT", path, &preview.alice, change));
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(10));
+        let profile = request("GET", "/api/me", &preview.bob, &Value::Null);
+        assert_eq!(
+            send(&preview.app, profile).recv_timeout(PATIENCE),
+            Ok(StatusCode::OK)
+        );
+    }
+    let game = json!({"title":"English","pgn":"1. c4 *"});
+    let save = request("POST", "/api/analyses", &preview.bob, &game);
+    assert_eq!(
+        send(&preview.app, save).recv_timeout(PATIENCE),
+        Ok(StatusCode::OK)
+    );
+    assert_eq!(decision.try_recv(), Err(TryRecvError::Empty));
+
+    let _readers = days.map(|day| {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(day)
+            .unwrap()
+    });
+    decision.recv_timeout(PATIENCE).unwrap();
 }
