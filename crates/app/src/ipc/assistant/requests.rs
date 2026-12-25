@@ -465,7 +465,7 @@ mod tests {
     /// dialog, reach an account, or tell a website about the player. A few only read but would add
     /// nothing to the ones that the Assistant can send. A new request belongs here until somebody
     /// has checked that it only reads.
-    const WITHHELD: [&str; 133] = [
+    const WITHHELD: [&str; 143] = [
         "CiteGame",
         "ListCitations",
         "Version",
@@ -573,11 +573,21 @@ mod tests {
         "SaveAnalysedGames",
         "AnswerExercise",
         "AnswerPuzzle",
+        "ListPuzzlePackages",
+        "DownloadPuzzlePackage",
+        "PollPuzzleDownload",
+        "CancelPuzzleDownload",
+        "RemovePuzzlePackage",
+        "OpenPuzzlePackage",
+        "ListPackagePuzzles",
+        "AnswerPackagePuzzle",
+        "OpenPackagePuzzle",
         "AnswerTraining",
         "ComposeDatabase",
         "ListDatabaseMembers",
         "AddDatabase",
         "ImportDatabase",
+        "ImportPgnText",
         "PlaceNewDatabase",
         "ImportChessBase",
         "InspectDatabase",

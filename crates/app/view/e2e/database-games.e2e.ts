@@ -27,6 +27,7 @@ import {
   allCollections,
   closeUses,
   documentTab,
+  expectCollectionsReady,
   expectFilePickerReady,
   expectSelectedCollection,
   listCollections,
@@ -988,6 +989,7 @@ describe("games in a collection", () => {
       await expect(citation()).not.toExist();
 
       await app.$("nav").$("button=Files").click();
+      await expectCollectionsReady(app);
       await app.$("main:not([hidden])").$("button*=Reference Games").click();
       await expectNumbers(app, [1]);
     });

@@ -6615,14 +6615,19 @@ dependencies = [
  "shakmaty",
  "ts-rs",
  "zobrist-core",
+ "zobrist-engine",
 ]
 
 [[package]]
 name = "zobrist-browser"
 version = "0.5.0"
 dependencies = [
+ "ruzstd",
+ "serde",
+ "serde_json",
  "shakmaty",
  "wasm-bindgen",
+ "zobrist-board",
  "zobrist-core",
  "zobrist-engine",
 ]

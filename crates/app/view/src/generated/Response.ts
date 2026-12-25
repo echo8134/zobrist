@@ -50,6 +50,7 @@ import type { LiveAnalysis } from "./LiveAnalysis";
 import type { OpenGameAnswer } from "./OpenGameAnswer";
 import type { OpenGameLinkAnswer } from "./OpenGameLinkAnswer";
 import type { OpenedGame } from "./OpenedGame";
+import type { PackagePuzzle } from "./PackagePuzzle";
 import type { PgnExport } from "./PgnExport";
 import type { PgnFileAnswer } from "./PgnFileAnswer";
 import type { PositionChange } from "./PositionChange";
@@ -58,6 +59,9 @@ import type { PreparedSide } from "./PreparedSide";
 import type { PreviewPosition } from "./PreviewPosition";
 import type { Puzzle } from "./Puzzle";
 import type { PuzzleAnswer } from "./PuzzleAnswer";
+import type { PuzzleDownload } from "./PuzzleDownload";
+import type { PuzzlePackage } from "./PuzzlePackage";
+import type { PuzzleStart } from "./PuzzleStart";
 import type { ReleaseCheck } from "./ReleaseCheck";
 import type { RepertoireHints } from "./RepertoireHints";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
@@ -467,7 +471,11 @@ change: PositionChange | null, } | { "type": "OpenPgnText",
 /**
  * Absent when the text contains no game.
  */
-opened: OpenedGame | null, } | { "type": "OpenGameLink", 
+opened: OpenedGame | null, 
+/**
+ * How many games the text holds after the opened one.
+ */
+further: number, } | { "type": "OpenGameLink", 
 /**
  * The outcome of the fetch.
  */
@@ -575,7 +583,47 @@ appearance: BoardAppearance, } | { "type": "IsNewPlayer",
 /**
  * True from the first start on this device until the welcome ends.
  */
-new: boolean, } | { "type": "EndWelcome" } | { "type": "PickEnginePath", 
+new: boolean, } | { "type": "EndWelcome" } | { "type": "ListPuzzlePackages", 
+/**
+ * In the order of their ratings. None where Zobrist cannot use packages.
+ */
+packages: Array<PuzzlePackage> | null, } | { "type": "DownloadPuzzlePackage", 
+/**
+ * Whether the package is on this device. It is not after the player stopped the download.
+ */
+downloaded: boolean, } | { "type": "PollPuzzleDownload", 
+/**
+ * Absent while no download runs.
+ */
+download: PuzzleDownload | null, } | { "type": "CancelPuzzleDownload" } | { "type": "RemovePuzzlePackage" } | { "type": "OpenPuzzlePackage", 
+/**
+ * Where the player can start, from the lowest rating up.
+ */
+starts: Array<PuzzleStart>, } | { "type": "ListPackagePuzzles", 
+/**
+ * In the order of their ratings. They do not tell the solutions.
+ */
+puzzles: Array<PackagePuzzle>, 
+/**
+ * The puzzles left out because the player knows them for now.
+ */
+known: number, 
+/**
+ * When the first of those comes back, in seconds since 1970.
+ */
+due: number | null, 
+/**
+ * The puzzle to continue from, unless this was the last one.
+ */
+next: number | null, } | { "type": "AnswerPackagePuzzle", 
+/**
+ * Holds the solution only once the puzzle is over.
+ */
+answer: PuzzleAnswer, } | { "type": "OpenPackagePuzzle", 
+/**
+ * The game is a copy that belongs to no file.
+ */
+answer: OpenGameAnswer, } | { "type": "PickEnginePath", 
 /**
  * Absent after cancellation.
  */
@@ -711,7 +759,7 @@ entries: Array<DatabaseEntry>,
 /**
  * The verified number of games, or none while an earlier format is being converted.
  */
-games: number | null, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportChessBase", 
+games: number | null, } | { "type": "ImportDatabase" } & DatabaseImport | { "type": "ImportPgnText" } & DatabaseImport | { "type": "ImportChessBase", 
 /**
  * The registered collections after the import.
  */
