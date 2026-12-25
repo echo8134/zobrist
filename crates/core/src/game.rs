@@ -199,8 +199,9 @@ impl Game {
     }
 
     /// Names the game in one line, like `Ada – Ben, Harbor Open 1990 (3), 1-0`, from what its tags
-    /// tell, with the web address of an online game at the end. It is empty for a game without
-    /// such tags and can stand in a PGN comment.
+    /// tell, with the web address of an online game at the end. A game without a round and an
+    /// address has its day instead, like `Ada – Ben, Harbor Open, 1990.05.01, 1-0`. The line is
+    /// empty for a game without such tags and can stand in a PGN comment.
     #[must_use]
     pub fn citation(&self) -> String {
         let known = |name| {
@@ -217,7 +218,24 @@ impl Game {
             }
         };
         let event = known("Event").or_else(|| known("Site").filter(|site| !site.contains("://")));
+        let round = known("Round");
+        let address = ["GameURL", "Link", "Site"]
+            .into_iter()
+            .filter_map(known)
+            .find(|address| address.starts_with("https://") && !address.contains(' '));
+        // Without a round and an address, only the day tells the games of a match apart.
+        let day = known("Date").filter(|date| {
+            let is_day = |(index, byte): (usize, u8)| match index {
+                4 | 7 => byte == b'.',
+                _ => byte.is_ascii_digit(),
+            };
+            round.is_none()
+                && address.is_none()
+                && date.len() == 10
+                && date.bytes().enumerate().all(is_day)
+        });
         let year = known("Date")
+            .filter(|_| day.is_none())
             .and_then(|date| date.split('.').next().map(str::to_owned))
             .filter(|year| year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()));
         let tournament = match (event, year) {
@@ -225,19 +243,15 @@ impl Game {
             (event, year) => event.or(year),
         };
         // Two players can meet more than once in a match.
-        let tournament = match (tournament, known("Round")) {
+        let tournament = match (tournament, round) {
             (Some(tournament), Some(round)) => Some(format!("{tournament} ({round})")),
             (tournament, _) => tournament,
         };
-        let address = ["GameURL", "Link", "Site"]
-            .into_iter()
-            .filter_map(known)
-            .find(|address| address.starts_with("https://") && !address.contains(' '));
         let result = match self.result {
             Outcome::Known(result) => Some(result.to_string()),
             Outcome::Unknown => None,
         };
-        let parts = [players, tournament, result, address];
+        let parts = [players, tournament, day, result, address];
         parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 

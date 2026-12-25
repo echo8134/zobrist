@@ -652,6 +652,7 @@ mod tests {
             .map(|number| root.join(format!("{number}.zobrist")))
             .collect();
         let card = |title| json!({"title":title,"favorite":true,"role":"General","searches":[]});
+        let listed = |title| json!({"title":title,"favorite":true,"uses":[],"searches":[]});
         publish_collection(
             &source.join("databases.json"),
             &json!([paths[23], paths[24], paths[25]]),
@@ -694,7 +695,7 @@ mod tests {
         assert_eq!(databases(&directory)?.len(), 26);
         assert_eq!(
             json!(library::read(&directory)?),
-            json!({ (paths[23].to_string_lossy()):card("Keep"), (paths[24].to_string_lossy()):card("Missing disk") })
+            json!({ (paths[23].to_string_lossy()):listed("Keep"), (paths[24].to_string_lossy()):listed("Missing disk") })
         );
         assert_eq!(
             fs::read(directory.join("files.last-good.json"))?,

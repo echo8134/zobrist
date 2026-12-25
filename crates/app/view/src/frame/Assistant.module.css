@@ -1,23 +1,34 @@
-/* The player moves the window by its title. It starts below the row of menus that a board or a
-   page has, stays inside the frame, and keeps room for the question. */
+/* The player moves the window by its title and resizes it by its upper left corner. It stays
+   inside the frame and below the row of menus that a board or a page has. */
 .assistant {
-  --width: min(380px, calc(100vw - 2 * var(--files-toolbar-gap)));
-  --highest: calc(2 * var(--top-bar-height) + var(--files-toolbar-gap));
-  position: fixed;
-  top: max(
-    var(--highest),
-    min(var(--from-top, var(--highest)), calc(100vh - 320px))
+  --widest: calc(100vw - 2 * var(--files-toolbar-gap));
+  --highest: calc(
+    100vh -
+    2 *
+    var(--top-bar-height) -
+    2 *
+    var(--files-toolbar-gap)
   );
+  --width: min(max(var(--wide, 320px), 280px), var(--widest));
+  --height: min(max(var(--high, 400px), 280px), var(--highest));
+  position: fixed;
   right: clamp(
     var(--files-toolbar-gap),
     var(--from-right, 0px),
-    calc(100vw - var(--width) - var(--files-toolbar-gap))
+    calc(var(--widest) + var(--files-toolbar-gap) - var(--width))
   );
-  bottom: var(--files-toolbar-gap);
+  bottom: clamp(
+    var(--files-toolbar-gap),
+    var(--from-bottom, 0px),
+    calc(var(--highest) + var(--files-toolbar-gap) - var(--height))
+  );
   z-index: 2;
   display: flex;
   flex-direction: column;
   width: var(--width);
+  max-width: var(--widest);
+  height: var(--height);
+  max-height: var(--highest);
   overflow: hidden;
   border: 1px solid var(--button-line-color);
   border-radius: 12px;
@@ -32,6 +43,31 @@
 
 .assistant:focus {
   outline: none;
+}
+
+.corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px 0 6px;
+  background: none;
+  color: var(--analysis-muted);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.corner svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.corner:hover {
+  color: inherit;
 }
 
 .head {

@@ -112,7 +112,7 @@ async fn an_administrator_sees_every_account_and_nobody_else_does() {
     assert_eq!(
         preview.get(ACCOUNTS, &preview.alice, StatusCode::OK).await,
         json!({
-            "totalBytes":20480, "assignedBytes":16384, "accountBytes":8192,
+            "totalBytes":20480, "assignedBytes":16384, "accountBytes":8192, "invited":[],
             "accounts":[
                 {"id":"alice","name":"Alice","state":"active","storageBytes":8192,
                  "usedBytes":4096,"administrator":true,"tier":"free"},
