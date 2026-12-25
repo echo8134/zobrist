@@ -236,6 +236,19 @@ impl ZobristAccount {
         }
     }
 
+    /// Takes the end of the session from the server, which can move it with each visit. A newer
+    /// session keeps its own.
+    pub(super) fn ends(&self, token: &str, expires: u64) {
+        let mut status = self.status();
+        if let Status::SignedIn(session) = &mut *status
+            && session.token == token
+            && session.expires != expires
+        {
+            session.expires = expires;
+            self.keep(Some(session));
+        }
+    }
+
     /// Remembers the session for the next start. Without a writable folder it lasts until the
     /// app exits.
     fn keep(&self, session: Option<&Session>) {
@@ -724,6 +737,8 @@ impl ZobristAccount {
 mod tests {
     use serde_json::{Value, json};
 
+    use super::super::SharedGames;
+    use super::super::cloud::{CloudRequest, CloudState};
     use super::*;
 
     const TOKEN: &str = "synthetic-session-token-0123456789abcdefghi";
@@ -891,6 +906,41 @@ mod tests {
             Some(CloudRefusal::SignedOut)
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_visit_moves_the_end_of_the_session_only_if_the_server_names_it() {
+        let (first, later) = (now() + 300, now() + 2_592_000);
+        let profile = json!({"id": "workos:0123abcd", "collections": []});
+        let mut extended = profile.clone();
+        extended["expiresAt"] = json!(later);
+        let (origin, _requests) = server(vec![(200, profile), (200, extended)]);
+        let directory = tempfile::tempdir().unwrap();
+        let open = || ZobristAccount::with(Some(provider(&origin)), Some(directory.path().into()));
+        let session = Session {
+            token: TOKEN.to_owned(),
+            name: "Alice".to_owned(),
+            sid: "session_Example".to_owned(),
+            expires: first,
+        };
+        let account = open();
+        account.keep(Some(&session));
+        *account.status() = Status::SignedIn(session);
+        let cloud = CloudState::new(None, account.clone());
+
+        for end in [first, later] {
+            let answer = cloud.answer(CloudRequest::ConnectCloud, &SharedGames::default());
+            assert_eq!(
+                serde_json::to_value(answer).unwrap()["answer"],
+                json!({"type": "Connected", "collections": []})
+            );
+            for account in [&account, &open()] {
+                assert!(matches!(
+                    &*account.status(),
+                    Status::SignedIn(session) if session.expires == end
+                ));
+            }
+        }
     }
 
     #[test]

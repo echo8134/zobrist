@@ -380,10 +380,13 @@ pub enum CloudOpenAnswer {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Account {
     id: String,
     #[serde(default)]
     state: Standing,
+    /// The end of the session in seconds since 1970, from a server that moves it with each visit.
+    expires_at: Option<u64>,
     collections: Vec<CloudCollection>,
 }
 
@@ -660,22 +663,30 @@ impl CloudState {
     /// Asks for the account and replaces the session with what it lists.
     fn enter(&self, access: &CloudAccess) -> Result<CloudConnection, CloudRefusal> {
         let epoch = self.desk().epoch;
-        let reply = access.fetch(&access.address(&["api", "me"]), REPLY_WAIT, ACCOUNT_LIMIT);
+        let answer = access
+            .fetch(&access.address(&["api", "me"]), REPLY_WAIT, ACCOUNT_LIMIT)
+            .and_then(|reply| match reply {
+                (200, body) => serde_json::from_slice::<Account>(&body)
+                    .ok()
+                    .filter(Account::plain)
+                    .map(Some)
+                    .ok_or(CloudRefusal::Failed),
+                (401, _) => Ok(None),
+                _ => Err(CloudRefusal::Failed),
+            });
+        if let Ok(Some(account)) = &answer
+            && let Some(expires) = account.expires_at
+        {
+            self.account.ends(&access.code, expires);
+        }
         // Only connects that were already waiting share this answer. Later ones ask again, and
         // the desk stays locked until the session is settled, so they cannot overtake this one.
         let mut desk = self.desk();
         desk.connecting = Weak::new();
-        let account = match reply? {
-            (200, body) => serde_json::from_slice::<Account>(&body)
-                .ok()
-                .filter(Account::plain)
-                .ok_or(CloudRefusal::Failed)?,
-            (401, _) => {
-                desk.expire(epoch);
-                drop(desk);
-                return Err(self.locked_out(access));
-            }
-            _ => return Err(CloudRefusal::Failed),
+        let Some(account) = answer? else {
+            desk.expire(epoch);
+            drop(desk);
+            return Err(self.locked_out(access));
         };
         // A 401 on another request ended the session while this answer was on its way, and
         // an answer older than that refusal must not open the session again.
