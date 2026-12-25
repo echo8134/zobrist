@@ -8,6 +8,7 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -16,7 +17,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.dont_write_bytecode = True
-from placeholders import cloud, make  # noqa: E402
+from placeholders import cloud, make, store, versions  # noqa: E402
 
 
 # The proxy of the system can't reach servers on this machine.
@@ -95,6 +96,26 @@ class Placeholders(unittest.TestCase):
         self.assertEqual(same["games"], 40)
         content = begun + self.download(same, start=half)
         self.assertEqual(hashlib.sha256(content).hexdigest(), offer["sha256"])
+
+    def test_a_list_that_is_replaced_meanwhile_arrives_whole(self):
+        self.start()
+        longer = json.dumps(100 * versions(self.bucket, "placeholder")).encode()
+        shorter = (self.bucket / "placeholder.json").read_bytes()
+        ended = threading.Event()
+
+        def replace():
+            while not ended.is_set():
+                store(self.bucket, "placeholder.json", longer)
+                store(self.bucket, "placeholder.json", shorter)
+
+        replacing = threading.Thread(target=replace)
+        replacing.start()
+        try:
+            for _ in range(200):
+                self.assertEqual(self.describe()["games"], 40)
+        finally:
+            ended.set()
+            replacing.join()
 
     def test_a_damaged_file_has_its_size_but_not_its_hash(self):
         self.start()

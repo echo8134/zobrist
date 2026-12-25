@@ -102,9 +102,11 @@ class Storage(BaseHTTPRequestHandler):
         if not path or not path.is_file():
             return self.send_error(404)
         with path.open("rb") as file:
-            self.send_file(file, path.stat().st_size)
+            self.send_file(file)
 
-    def send_file(self, file, size):
+    def send_file(self, file):
+        # The name may belong to a newer file by now.
+        size = os.fstat(file.fileno()).st_size
         wanted = re.fullmatch(r"bytes=([0-9]+)-([0-9]*)", self.headers.get("Range", ""))
         first, last = 0, size - 1
         if wanted:
