@@ -949,12 +949,15 @@ describe("the PGN files page", () => {
     await rows()[99]?.scrollIntoView();
     await expect(rows()[99]).toBeDisplayedInViewport();
     await expect(rows()[0]).not.toBeDisplayedInViewport();
-    await expect(list().$("aria/White")).toBeDisplayedInViewport();
-    await selection().$("aria/Next page").click();
+    await expect(list().$("thead").$("aria/White")).toBeDisplayedInViewport();
+    // By its accessible name, a button beside 100 rows takes seconds to find.
+    const turnTo = (page: "Next page" | "Previous page") =>
+      selection().$(`button[aria-label="${page}"]`).click();
+    await turnTo("Next page");
     await expect(count("101–101 of 101")).toBeDisplayed();
-    await selection().$("aria/Previous page").click();
+    await turnTo("Previous page");
     await expect(rows()[0]).toBeDisplayedInViewport();
-    await selection().$("aria/Next page").click();
+    await turnTo("Next page");
     await expect(count("101–101 of 101")).toBeDisplayed();
     await documentTab(browser, clean).click();
     await expect(rows()).toBeElementsArrayOfSize(2);
