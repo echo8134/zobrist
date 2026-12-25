@@ -301,6 +301,7 @@ function Workspace({
   const { askToDelete, question: deleteQuestion } = useAccountDeletion({
     api,
     user,
+    signInAgain: signingOut.start,
     forget: activity.forgetAccount,
   });
 

@@ -82,6 +82,32 @@ test("a refused deletion keeps everything in the browser", async () => {
   expect(takeDeleted()).toBe(false);
 });
 
+test("an old sign-in asks for a new one and keeps everything in the browser", async () => {
+  const refused = vi.fn();
+  api.watchAccess(refused);
+  request.mockResolvedValue(
+    Response.json(
+      { error: "Sign in again to delete your account.", code: "signInAgain" },
+      { status: 403 },
+    ),
+  );
+  await expect(deleteAccount(api, vi.fn())).rejects.toMatchObject({
+    message: "Sign in again to delete your account.",
+    signInAgain: true,
+  });
+  expect(steps).toEqual([]);
+  expect(refused).not.toHaveBeenCalled();
+  // Without the code the account has lost its access.
+  request.mockResolvedValue(
+    Response.json({ error: "This account is blocked." }, { status: 403 }),
+  );
+  await expect(deleteAccount(api, vi.fn())).rejects.toMatchObject({
+    message: "This account is blocked.",
+    signInAgain: false,
+  });
+  expect(refused).toHaveBeenCalledOnce();
+});
+
 test("only a player with a session of their own can delete the account", () => {
   expect(mayDelete(api, ann)).toBe(true);
   expect(mayDelete(api, { ...ann, administrator: true })).toBe(false);
@@ -101,7 +127,11 @@ test("only a player with a session of their own can delete the account", () => {
 
 test("the question says what goes and that it cannot be undone, and starts on Cancel", () => {
   const question = renderToStaticMarkup(
-    <DeleteAccountQuestion run={vi.fn()} stay={vi.fn()} />,
+    <DeleteAccountQuestion
+      run={vi.fn()}
+      signInAgain={vi.fn()}
+      stay={vi.fn()}
+    />,
   );
   expect(question).toContain(
     "This deletes your saved games, your feedback, your name and your email address from Zobrist, and your open games from this browser. It cannot be undone.",

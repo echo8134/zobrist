@@ -1,6 +1,6 @@
 import { useState } from "react";
 import styles from "../frame/Frame.module.css";
-import { type Client, message, type User } from "./api";
+import { ApiError, type Client, message, type User } from "./api";
 import { forgetGames } from "./boards";
 import pageStyles from "./pages.module.css";
 
@@ -50,10 +50,13 @@ export function mayDelete({ nonce }: Client, { administrator }: User) {
 export function useAccountDeletion({
   api,
   user,
+  signInAgain,
   forget,
 }: {
   api: Client;
   user: User;
+  /** Signs the player out, because the server begins no sign-in while a session is open. */
+  signInAgain: () => void;
   /** Drops what the page itself keeps for the account. */
   forget: () => void;
 }) {
@@ -63,6 +66,10 @@ export function useAccountDeletion({
     question: asked && (
       <DeleteAccountQuestion
         run={() => deleteAccount(api, forget)}
+        signInAgain={() => {
+          setAsked(false);
+          signInAgain();
+        }}
         stay={() => setAsked(false)}
       />
     ),
@@ -71,13 +78,17 @@ export function useAccountDeletion({
 
 export function DeleteAccountQuestion({
   run,
+  signInAgain,
   stay,
 }: {
   run: () => Promise<void>;
+  signInAgain: () => void;
   stay: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  /** The server deletes an account only shortly after a sign-in. */
+  const [old, setOld] = useState(false);
   async function confirm() {
     setBusy(true);
     setProblem("");
@@ -86,6 +97,7 @@ export function DeleteAccountQuestion({
       await run();
     } catch (error) {
       setProblem(message(error));
+      setOld(error instanceof ApiError && error.signInAgain);
       setBusy(false);
     }
   }
@@ -120,14 +132,20 @@ export function DeleteAccountQuestion({
         >
           Cancel
         </button>
-        <button
-          type="button"
-          className="actionButton"
-          disabled={busy}
-          onClick={() => void confirm()}
-        >
-          {busy ? "Deleting…" : "Delete account"}
-        </button>
+        {old ? (
+          <button type="button" className="actionButton" onClick={signInAgain}>
+            Sign in again
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="actionButton"
+            disabled={busy}
+            onClick={() => void confirm()}
+          >
+            {busy ? "Deleting…" : "Delete account"}
+          </button>
+        )}
       </div>
     </dialog>
   );
