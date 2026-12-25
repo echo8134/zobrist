@@ -219,10 +219,16 @@ function automatic(tiles: readonly Tile[]): Tiling {
   }
 
   let columns: LoosePart[];
-  const leftShare = board === undefined ? 0.4 : 0.46;
+  // A tile under the board takes its height, so more width would only leave the board empty sides.
+  const [leftShare, rightShare] =
+    board === undefined
+      ? [0.4, 0.6]
+      : underBoard.length === 0
+        ? [0.54, 0.46]
+        : [0.46, 0.54];
   const beside = (rightZone: Tree | undefined) => [
     { share: leftShare, tree: leftZone },
-    { share: 1 - leftShare, tree: rightZone },
+    { share: rightShare, tree: rightZone },
   ];
   if (notation === undefined)
     columns = beside(

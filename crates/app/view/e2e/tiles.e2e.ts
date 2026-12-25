@@ -182,9 +182,11 @@ const dots = async (name: string) =>
 // The tile area of a window of 1280 by 800 pixels starts at 208, 80 and is 1072 by 720 pixels.
 const wholeArea = { x: 208, y: 80, width: 1072, height: 720 };
 const boardAndNotation = {
-  Board: { x: 214, y: 86, width: 485, height: 708 },
-  Notation: { x: 705, y: 86, width: 569, height: 708 },
+  Board: { x: 214, y: 86, width: 569, height: 708 },
+  Notation: { x: 789, y: 86, width: 485, height: 708 },
 };
+/** An engine under the board leaves more of the width to the notation. */
+const notationBesideEngine = { x: 705, y: 86, width: 569, height: 708 };
 
 /** A refresh keeps the tab and restores the default layout. */
 async function startAgain(expected = boardAndNotation) {
@@ -348,7 +350,7 @@ describe("a board tab as tiles", () => {
     await browser.$("header").$("aria/New board").click();
   });
 
-  it("starts with the board at the left using 46 percent of the width and notation at the right", async () => {
+  it("starts with the board at the left using 54 percent of the width and notation at the right", async () => {
     await expectTiles(boardAndNotation);
     await expect(tile("Board").$("cg-board")).toExist();
     await expect(boardAction("Save")).toBeDisplayed();
@@ -357,10 +359,10 @@ describe("a board tab as tiles", () => {
     ).not.toExist();
     await expect(browser.$("main aside")).not.toExist();
     expect(await square()).toEqual({
-      x: 244.5,
-      y: 228,
-      width: 424,
-      height: 424,
+      x: 230.5,
+      y: 172,
+      width: 536,
+      height: 536,
     });
   });
 
@@ -414,7 +416,7 @@ describe("a board tab as tiles", () => {
     await expectTiles({
       Board: { x: 214, y: 86, width: 485, height: 576 },
       Engine: { x: 214, y: 668, width: 485, height: 126 },
-      Notation: boardAndNotation.Notation,
+      Notation: notationBesideEngine,
     });
   });
 
@@ -598,14 +600,14 @@ describe("a board tab as tiles", () => {
     await dragGap(100);
 
     await expectTiles({
-      Board: { x: 214, y: 86, width: 585, height: 708 },
-      Notation: { x: 805, y: 86, width: 469, height: 708 },
+      Board: { x: 214, y: 86, width: 669, height: 708 },
+      Notation: { x: 889, y: 86, width: 385, height: 708 },
     });
     expect(await square()).toEqual({
-      x: 242.5,
-      y: 176,
-      width: 528,
-      height: 528,
+      x: 232.5,
+      y: 124,
+      width: 632,
+      height: 632,
     });
 
     await point(gapBesideBoard, 2);
@@ -679,7 +681,7 @@ describe("a board tab as tiles", () => {
     await expectTiles({
       Board: { x: 214, y: 86, width: 485, height: 576 },
       Engine: { x: 214, y: 668, width: 485, height: 126 },
-      Notation: boardAndNotation.Notation,
+      Notation: notationBesideEngine,
     });
   });
 
@@ -718,8 +720,8 @@ describe("a board tab as tiles", () => {
 
   it("uses a saved divider for new boards and after a refresh until forgotten", async () => {
     const resized = {
-      Board: { x: 214, y: 86, width: 585, height: 708 },
-      Notation: { x: 805, y: 86, width: 469, height: 708 },
+      Board: { x: 214, y: 86, width: 669, height: 708 },
+      Notation: { x: 889, y: 86, width: 385, height: 708 },
     };
     await dragGap(100);
     await expectTiles(resized);

@@ -12,12 +12,12 @@
   --analysis-tint: #203e38;
   --analysis-muted: #adbbc3;
   --analysis-line: #364046;
-  --analysis-heading-size: 14px;
+  --analysis-heading-size: 16px;
   --analysis-subtitle-size: 12px;
   --analysis-heading-weight: 630;
   --analysis-main-weight: 570;
-  --analysis-reading-size: 13px;
-  --analysis-reading-line: 25px;
+  --analysis-reading-size: 15px;
+  --analysis-reading-line: 28px;
   --analysis-branch-padding: 5px 10px;
   --analysis-branch-gap: 5px;
   --analysis-branch-line: 2px;
@@ -26,6 +26,7 @@
   --analysis-heading-gap: 12px;
   --analysis-turn-size: 6px;
   --player-height: 28px;
+  --player-clock-size: 14px;
   --player-stone-size: 13px;
   --player-stone-edge: #8c979d;
   --player-stone-dark: #101315;
@@ -136,9 +137,9 @@
   --board-drawing-blue: #1a469c;
   --board-drawing-yellow: #dd8a00;
   --board-drawing-edge: #ffffffb3;
-  --board-azure-light: #fbfcff;
-  --board-azure-dark: #4678b9;
-  --board-azure-last: #ffda70bf;
+  --board-azure-light: #e8edf4;
+  --board-azure-dark: #5e82b0;
+  --board-azure-last: #f2cf6ea6;
   --board-azure-selection: #55e2c6b3;
   --board-azure-target: #092444a6;
   --board-azure-label: #254c83;
@@ -227,6 +228,7 @@
   --refused-save-size: 12px;
 
   --move-gap: 2px;
+  --move-pair-gap: 10px;
   --move-line-height: 24px;
   --move-padding: 1px 4px;
   --move-corner-radius: 4px;
@@ -313,11 +315,11 @@
   --game-data-chevron-stroke: 1.6;
 
   --tile-gap: 6px;
-  --tile-corner-radius: 4px;
+  --tile-corner-radius: 8px;
   --tile-ground-color: #121619;
   --tile-name-color: var(--analysis-muted);
   --tile-name-padding: 0 28px;
-  --tile-board-margin: 0 28px;
+  --tile-board-margin: 0 16px;
   --tile-compare-board-margin: 7px 12px;
   --coordinate-compact-size: 9px;
   --coordinate-compact-padding: 2px 3px;
@@ -352,6 +354,7 @@
   --tile-appear-time: 200ms;
   --tile-leave-time: 160ms;
   --tile-control-fade-time: 120ms;
+  --menu-open-time: 120ms;
 }
 
 /* A size in this file is the outer size of its part, with the line at its edge. */

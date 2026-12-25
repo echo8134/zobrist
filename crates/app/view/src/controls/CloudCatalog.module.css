@@ -146,7 +146,7 @@
 
 .credit {
   margin: 0;
-  padding: 0 var(--tile-content-margin);
+  padding: 0 var(--tile-text-margin);
   font-size: var(--analysis-subtitle-size);
   color: var(--file-line-color);
   overflow-wrap: anywhere;

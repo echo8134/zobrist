@@ -306,9 +306,9 @@ describe("the board menus", () => {
       await databases.click();
       await expectTiles(
         {
-          Board: { x: 214, y: 86, width: 485, height: 708 },
-          Notation: { x: 705, y: 86, width: 569, height: 386 },
-          Database: { x: 705, y: 478, width: 569, height: 316 },
+          Board: { x: 214, y: 86, width: 569, height: 708 },
+          Notation: { x: 789, y: 86, width: 485, height: 386 },
+          Database: { x: 789, y: 478, width: 485, height: 316 },
         },
         app,
       );
@@ -322,7 +322,7 @@ describe("the board menus", () => {
       const close = pane.$("aria/Close Database");
       await app.$("header").$("aria/New board").moveTo();
       const bounds = await heading.getSize();
-      expect(bounds.width).toBe(569);
+      expect(bounds.width).toBe(485);
       const expectControls = async (
         opacity: 0 | 1,
         events: "none" | "auto",

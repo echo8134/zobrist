@@ -82,6 +82,12 @@
   white-space: nowrap;
 }
 
+/* A move and its reply stand closer together than two pairs. After a variation, which ends its
+   line, the gap would indent the next move. */
+.notation > li:has(+ li > .step > .moveNumber):not(:has(> .variation)) {
+  margin-right: var(--move-pair-gap);
+}
+
 .moveNumber {
   color: var(--move-number-color);
   font-variant-numeric: tabular-nums;

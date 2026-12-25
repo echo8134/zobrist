@@ -109,16 +109,21 @@
 }
 
 .playerDetails {
+  display: flex;
+  align-items: baseline;
+  gap: var(--analysis-label-gap);
   min-width: 0;
   overflow: hidden;
 }
 
 .playerHeading {
+  min-width: 0;
   gap: var(--tab-strip-gap);
   line-height: 1.15;
 }
 
 .playerOrigin {
+  flex: none;
   gap: var(--tab-strip-gap);
   color: var(--analysis-muted);
   font-size: var(--analysis-subtitle-size);
@@ -162,7 +167,7 @@
 }
 
 .remaining {
-  font-size: var(--analysis-heading-size);
+  font-size: var(--player-clock-size);
   font-weight: var(--analysis-heading-weight);
 }
 
