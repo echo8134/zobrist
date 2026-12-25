@@ -685,12 +685,18 @@ fn an_answer_from_before_the_code_does_not_ask_for_it_again() {
         healthy(target)
     });
     let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
-    account.settle(TOKEN, Some(SecondStep::Code));
+    account.settle(
+        TOKEN,
+        Details {
+            second_step: Some(SecondStep::Code),
+            ..Details::default()
+        },
+    );
     let cloud = CloudState::new(None, account.clone());
     let late = thread::scope(|scope| {
         let late = scope.spawn(|| cloud.connect());
         fixture.wait_for("/api/me", 1);
-        account.settle(TOKEN, None);
+        account.settle(TOKEN, Details::default());
         assert!(matches!(cloud.connect(), CloudConnection::Connected { .. }));
         drop(release);
         late.join().unwrap()
@@ -727,6 +733,21 @@ fn a_refused_session_signs_the_player_out() {
     account.sign_in_with(TOKEN);
     assert_eq!(cloud.connect(), no_connection(CloudRefusal::SignedOut));
     assert_eq!(fixture.targets().len(), 3);
+}
+
+#[test]
+fn an_account_that_waits_for_approval_already_has_its_plan() {
+    let fixture = Fixture::serve(|_| {
+        reply(
+            200,
+            r#"{"id":"workos:0a1b","state":"waiting","collections":[],"tier":"plus"}"#,
+        )
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    let cloud = CloudState::new(None, account.clone());
+    assert_eq!(cloud.connect(), no_connection(CloudRefusal::Waiting));
+    let row = account.apply(ZobristAction::State, |_| Ok(()), || {});
+    assert_eq!(serde_json::to_value(row).unwrap()["tier"], "plus");
 }
 
 #[test]
