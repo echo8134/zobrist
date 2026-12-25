@@ -8,4 +8,8 @@ export type AssistantExchange = { question: string,
 /**
  * The name of the model that answers.
  */
-model: string, answer: string, state: AnswerState, };
+model: string, 
+/**
+ * What the model looked up for this answer, in the words of the window.
+ */
+lookups: Array<string>, answer: string, state: AnswerState, };

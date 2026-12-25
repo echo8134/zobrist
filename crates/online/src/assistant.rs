@@ -26,6 +26,8 @@ const MAX_ERROR_CHARACTERS: usize = 300;
 const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// What the model thinks counts too, so a short limit would cut answers off.
 const ANTHROPIC_ANSWER_TOKENS: u32 = 32_000;
+/// The player pays for each round, so a model that only looks things up must come to an end.
+const MAX_ROUNDS: usize = 8;
 
 /// A company whose models the player can use with an account of their own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,6 +83,39 @@ pub struct AnsweredQuestion<'a> {
     pub answer: &'a str,
 }
 
+/// Something that the model may look up before it answers.
+#[derive(Clone, Debug)]
+pub struct AssistantTool {
+    /// What the model calls it.
+    pub name: &'static str,
+    /// When to use it and what it holds.
+    pub description: String,
+    /// The model has to name one of these parts. Empty when there is only the whole.
+    pub parts: Vec<String>,
+}
+
+/// What the model gets to read before it answers.
+#[derive(Clone, Copy, Debug)]
+pub struct AssistantQuestion<'a> {
+    /// The words of the app, which rank above everything else.
+    pub instructions: &'a str,
+    /// What the model may look up.
+    pub tools: &'a [AssistantTool],
+    /// The conversation so far.
+    pub earlier: &'a [AnsweredQuestion<'a>],
+    /// What the player asks now.
+    pub question: &'a str,
+}
+
+/// What the model wants to look up.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AssistantLookup {
+    /// The name of the tool, as the model wrote it.
+    pub tool: String,
+    /// The part, if the model named one.
+    pub part: Option<String>,
+}
+
 /// Why there is no answer, or only the start of one.
 #[derive(Debug, Eq, PartialEq)]
 pub enum AssistantError {
@@ -94,6 +129,8 @@ pub enum AssistantError {
     Declined,
     /// The answer reached the longest length that the model may write.
     CutOff,
+    /// The model looked things up again and again.
+    Lost,
     /// The provider gave this reason.
     Provider(String),
 }
@@ -108,6 +145,7 @@ impl std::fmt::Display for AssistantError {
             Self::Interrupted => "The connection ended before the answer was complete.",
             Self::Declined => "The model declined to answer this.",
             Self::CutOff => "The answer reached the longest length this model may write.",
+            Self::Lost => "The model kept looking things up and did not answer.",
             Self::Provider(reason) => reason,
         })
     }
@@ -142,14 +180,14 @@ pub fn list_assistant_models(
 
 /// Asks the model and hands over its answer piece by piece, until it is complete or
 /// `on_text` breaks off, which closes the connection. While the provider is silent, `on_text`
-/// gets empty text, so that a player who stops then does not pay for the rest.
+/// gets empty text, so that a player who stops then does not pay for the rest. The model reads
+/// what `look_up` returns.
 pub fn ask_assistant(
     provider: AssistantProvider,
     key: &ApiKey,
     model: &str,
-    instructions: &str,
-    earlier: &[AnsweredQuestion<'_>],
-    question: &str,
+    question: &AssistantQuestion<'_>,
+    mut look_up: impl FnMut(&AssistantLookup) -> String,
     mut on_text: impl FnMut(&str) -> ControlFlow<()>,
 ) -> Result<(), AssistantError> {
     let broken_off = Cell::new(false);
@@ -159,23 +197,49 @@ pub fn ask_assistant(
         flow
     });
     let stopped = || on_text.borrow_mut()("").is_break();
-    let (path, body) = question_body(provider, model, instructions, earlier, question);
+    let (path, mut body) = question_body(provider, model, question);
+    let address = format!("{}{path}", host(provider)?);
     let runtime = runtime()?;
-    let request = client()?
-        .post(format!("{}{path}", host(provider)?))
-        .timeout(ANSWER_TIMEOUT)
-        .header(ACCEPT, "text/event-stream")
-        .header("content-type", "application/json")
-        .body(body.to_string());
-    let end = send(&runtime, request, provider, key, &stopped).and_then(|response| {
-        read_answer(
-            provider,
-            key,
-            BufReader::new(response.take(MAX_ANSWER_BYTES)),
-            |text| on_text.borrow_mut()(text),
-        )
-    });
-    if broken_off.get() { Ok(()) } else { end }
+    let client = client()?;
+    let mut spoken = false;
+    for _ in 0..MAX_ROUNDS {
+        let request = client
+            .post(&address)
+            .timeout(ANSWER_TIMEOUT)
+            .header(ACCEPT, "text/event-stream")
+            .header("content-type", "application/json")
+            .body(body.to_string());
+        // What the model writes after a lookup starts a new paragraph.
+        let mut gap = spoken;
+        let round = send(&runtime, request, provider, key, &stopped).and_then(|response| {
+            let stream = BufReader::new(response.take(MAX_ANSWER_BYTES));
+            read_answer(provider, key, stream, |text| {
+                let mut on_text = on_text.borrow_mut();
+                if text.is_empty() {
+                    return on_text(text);
+                }
+                spoken = true;
+                if std::mem::take(&mut gap) {
+                    on_text("\n\n")?;
+                }
+                on_text(text)
+            })
+        });
+        if broken_off.get() {
+            return Ok(());
+        }
+        let round = round?;
+        let lookups = lookups(provider, &round);
+        if lookups.is_empty() {
+            return Ok(());
+        }
+        let results = lookups
+            .iter()
+            .map(|(call, lookup)| (call.as_str(), look_up(lookup)))
+            .collect();
+        add_round(provider, &mut body, round, results);
+    }
+    Err(AssistantError::Lost)
 }
 
 fn host(provider: AssistantProvider) -> Result<String, AssistantError> {
@@ -350,11 +414,10 @@ fn converses(id: &str) -> bool {
 fn question_body(
     provider: AssistantProvider,
     model: &str,
-    instructions: &str,
-    earlier: &[AnsweredQuestion<'_>],
-    question: &str,
+    question: &AssistantQuestion<'_>,
 ) -> (&'static str, Value) {
-    let mut messages: Vec<_> = earlier
+    let mut messages: Vec<_> = question
+        .earlier
         .iter()
         .flat_map(|turn| {
             [
@@ -363,7 +426,26 @@ fn question_body(
             ]
         })
         .collect();
-    messages.push(json!({"role": "user", "content": question}));
+    messages.push(json!({"role": "user", "content": question.question}));
+    let tools = question.tools.iter().map(|tool| {
+        let input = if tool.parts.is_empty() {
+            json!({"type": "object", "properties": {}, "required": [],
+                "additionalProperties": false})
+        } else {
+            json!({"type": "object", "properties": {"part": {"type": "string", "enum": tool.parts}},
+                "required": ["part"], "additionalProperties": false})
+        };
+        match provider {
+            AssistantProvider::Anthropic => json!({
+                "name": tool.name, "description": tool.description, "input_schema": input,
+            }),
+            AssistantProvider::OpenAi => json!({
+                "type": "function", "name": tool.name, "description": tool.description,
+                "parameters": input,
+            }),
+        }
+    });
+    let tools: Vec<_> = tools.collect();
     match provider {
         AssistantProvider::Anthropic => (
             "/v1/messages",
@@ -371,7 +453,11 @@ fn question_body(
                 "model": model,
                 "max_tokens": ANTHROPIC_ANSWER_TOKENS,
                 "stream": true,
-                "system": instructions,
+                // Each round repeats the ones before it, and this makes the repetition cheap.
+                // OpenAI does the same without being asked.
+                "cache_control": {"type": "ephemeral"},
+                "system": question.instructions,
+                "tools": tools,
                 "messages": messages,
             }),
         ),
@@ -381,10 +467,70 @@ fn question_body(
                 "model": model,
                 "stream": true,
                 "store": false,
-                "instructions": instructions,
+                "instructions": question.instructions,
+                "tools": tools,
                 "input": messages,
             }),
         ),
+    }
+}
+
+/// The lookups that the model asks for, each with the provider's name for the call.
+fn lookups(provider: AssistantProvider, round: &[Value]) -> Vec<(String, AssistantLookup)> {
+    let (kind, call) = match provider {
+        AssistantProvider::Anthropic => ("tool_use", "id"),
+        AssistantProvider::OpenAi => ("function_call", "call_id"),
+    };
+    round
+        .iter()
+        .filter(|item| item["type"] == kind)
+        .map(|item| {
+            // OpenAI writes the input as text. What is no JSON names no part.
+            let input = item["arguments"].as_str().map_or_else(
+                || item["input"].clone(),
+                |text| serde_json::from_str(text).unwrap_or_default(),
+            );
+            let lookup = AssistantLookup {
+                tool: item["name"].as_str().unwrap_or_default().to_owned(),
+                part: input["part"].as_str().map(str::to_owned),
+            };
+            (item[call].as_str().unwrap_or_default().to_owned(), lookup)
+        })
+        .collect()
+}
+
+/// Both providers want the model's own words and thoughts back unchanged, with the results behind.
+fn add_round(
+    provider: AssistantProvider,
+    body: &mut Value,
+    round: Vec<Value>,
+    results: Vec<(&str, String)>,
+) {
+    let results = results.into_iter();
+    let (field, added) = match provider {
+        AssistantProvider::Anthropic => {
+            let results: Vec<_> = results
+                .map(|(call, text)| {
+                    json!({"type": "tool_result", "tool_use_id": call, "content": text})
+                })
+                .collect();
+            (
+                "messages",
+                vec![
+                    json!({"role": "assistant", "content": round}),
+                    json!({"role": "user", "content": results}),
+                ],
+            )
+        }
+        AssistantProvider::OpenAi => {
+            let results = results.map(
+                |(call, text)| json!({"type": "function_call_output", "call_id": call, "output": text}),
+            );
+            ("input", round.into_iter().chain(results).collect())
+        }
+    };
+    if let Some(messages) = body[field].as_array_mut() {
+        messages.extend(added);
     }
 }
 
@@ -395,12 +541,15 @@ enum Step<'a> {
     Other,
 }
 
+/// Returns everything that the model wrote in this round, in the provider's own form. After a
+/// stop there is nothing to go on with.
 fn read_answer(
     provider: AssistantProvider,
     key: &ApiKey,
     stream: impl BufRead,
     mut on_text: impl FnMut(&str) -> ControlFlow<()>,
-) -> Result<(), AssistantError> {
+) -> Result<Vec<Value>, AssistantError> {
+    let mut round = Vec::new();
     for line in stream.lines() {
         let line = line.map_err(|_| AssistantError::Interrupted)?;
         // Both providers write each event as one line of data and repeat its name inside.
@@ -408,6 +557,7 @@ fn read_answer(
             continue;
         };
         let event: Value = serde_json::from_str(data).map_err(|_| AssistantError::Interrupted)?;
+        collect(&mut round, provider, &event);
         let step = match provider {
             AssistantProvider::Anthropic => anthropic_step(&event, key),
             AssistantProvider::OpenAi => openai_step(&event, key),
@@ -415,14 +565,59 @@ fn read_answer(
         let text = match step {
             Step::Text(text) => text,
             Step::Other => "",
-            Step::Complete => return Ok(()),
+            Step::Complete => return Ok(round),
             Step::Failed(error) => return Err(error),
         };
         if on_text(text).is_break() {
-            return Ok(());
+            return Ok(Vec::new());
         }
     }
     Err(AssistantError::Interrupted)
+}
+
+fn collect(round: &mut Vec<Value>, provider: AssistantProvider, event: &Value) {
+    match (provider, event["type"].as_str()) {
+        (AssistantProvider::Anthropic, Some("content_block_start")) => {
+            round.push(event["content_block"].clone());
+        }
+        (AssistantProvider::Anthropic, Some("content_block_delta")) => {
+            let Some(block) = round.last_mut() else {
+                return;
+            };
+            let delta = &event["delta"];
+            for field in ["text", "thinking", "signature"] {
+                if let Some(more) = delta[field].as_str() {
+                    append(&mut block[field], more);
+                }
+            }
+            if let Some(more) = delta["partial_json"].as_str() {
+                // The input starts as an empty object and arrives as text.
+                if block["input"].is_object() {
+                    block["input"] = json!("");
+                }
+                append(&mut block["input"], more);
+            }
+        }
+        (AssistantProvider::Anthropic, Some("content_block_stop")) => {
+            if let Some(block) = round.last_mut()
+                && let Some(text) = block["input"].as_str()
+            {
+                // The provider takes only an object back.
+                let input = serde_json::from_str(text).ok().filter(Value::is_object);
+                block["input"] = input.unwrap_or_else(|| json!({}));
+            }
+        }
+        (AssistantProvider::OpenAi, Some("response.output_item.done")) => {
+            round.push(event["item"].clone());
+        }
+        _ => {}
+    }
+}
+
+fn append(field: &mut Value, more: &str) {
+    let mut text = field.as_str().unwrap_or_default().to_owned();
+    text.push_str(more);
+    *field = Value::String(text);
 }
 
 fn failed(error: &Value, key: &ApiKey) -> Step<'static> {
@@ -474,7 +669,10 @@ mod tests {
         ApiKey::new("sample-key").unwrap()
     }
 
-    fn read(provider: AssistantProvider, stream: &str) -> (String, Result<(), AssistantError>) {
+    fn read(
+        provider: AssistantProvider,
+        stream: &str,
+    ) -> (String, Result<Vec<Value>, AssistantError>) {
         let mut answer = String::new();
         let end = read_answer(provider, &key(), stream.as_bytes(), |text| {
             answer.push_str(text);
@@ -516,7 +714,7 @@ data: {"type":"message_stop"}
 "#;
         assert_eq!(
             read(AssistantProvider::Anthropic, stream),
-            ("The pin wins a piece.".to_owned(), Ok(()))
+            ("The pin wins a piece.".to_owned(), Ok(vec![]))
         );
     }
 
@@ -539,7 +737,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
 "#;
         assert_eq!(
             read(AssistantProvider::OpenAi, stream),
-            ("The pin wins a piece.".to_owned(), Ok(()))
+            ("The pin wins a piece.".to_owned(), Ok(vec![]))
         );
     }
 
@@ -558,7 +756,7 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
                 ControlFlow::Break(())
             },
         );
-        assert_eq!((heard, end), (vec![String::new()], Ok(())));
+        assert_eq!((heard, end), (vec![String::new()], Ok(vec![])));
     }
 
     #[test]
@@ -674,39 +872,147 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
             question: "What is a pin?",
             answer: "A piece that cannot move.",
         }];
+        let question = AssistantQuestion {
+            instructions: "Be brief.",
+            tools: &[
+                AssistantTool {
+                    name: "read_setup",
+                    description: "The setup.".to_owned(),
+                    parts: vec![],
+                },
+                AssistantTool {
+                    name: "read_guide",
+                    description: "The guide.".to_owned(),
+                    parts: vec!["Board".to_owned(), "Files".to_owned()],
+                },
+            ],
+            earlier: &earlier,
+            question: "And a skewer?",
+        };
         let messages = json!([
             {"role": "user", "content": "What is a pin?"},
             {"role": "assistant", "content": "A piece that cannot move."},
             {"role": "user", "content": "And a skewer?"},
         ]);
+        let whole = json!({"type": "object", "properties": {}, "required": [],
+            "additionalProperties": false});
+        let part = json!({"type": "object",
+            "properties": {"part": {"type": "string", "enum": ["Board", "Files"]}},
+            "required": ["part"], "additionalProperties": false});
         assert_eq!(
-            question_body(
-                AssistantProvider::Anthropic,
-                "m",
-                "Be brief.",
-                &earlier,
-                "And a skewer?"
-            ),
+            question_body(AssistantProvider::Anthropic, "m", &question),
             (
                 "/v1/messages",
                 json!({"model": "m", "max_tokens": 32_000, "stream": true,
-                    "system": "Be brief.", "messages": messages})
+                    "cache_control": {"type": "ephemeral"}, "system": "Be brief.",
+                    "tools": [
+                        {"name": "read_setup", "description": "The setup.", "input_schema": whole},
+                        {"name": "read_guide", "description": "The guide.", "input_schema": part},
+                    ],
+                    "messages": messages})
             )
         );
         assert_eq!(
-            question_body(
-                AssistantProvider::OpenAi,
-                "m",
-                "Be brief.",
-                &earlier,
-                "And a skewer?"
-            ),
+            question_body(AssistantProvider::OpenAi, "m", &question),
             (
                 "/v1/responses",
                 json!({"model": "m", "stream": true, "store": false,
-                    "instructions": "Be brief.", "input": messages})
+                    "instructions": "Be brief.",
+                    "tools": [
+                        {"type": "function", "name": "read_setup",
+                            "description": "The setup.", "parameters": whole},
+                        {"type": "function", "name": "read_guide",
+                            "description": "The guide.", "parameters": part},
+                    ],
+                    "input": messages})
             )
         );
+    }
+
+    #[test]
+    fn a_lookup_goes_back_with_everything_the_model_wrote_before_it() {
+        let guide = AssistantLookup {
+            tool: "read_guide".to_owned(),
+            part: Some("Files".to_owned()),
+        };
+        let setup = AssistantLookup {
+            tool: "read_setup".to_owned(),
+            part: None,
+        };
+        let anthropic = r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Files, "}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"then."}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"Eq="}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Let me look."}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"read_guide","input":{}}}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":""}}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"part\": \"Fi"}}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"les\"}"}}
+data: {"type":"content_block_stop","index":2}
+data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"toolu_2","name":"read_setup","input":{}}}
+data: {"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":""}}
+data: {"type":"content_block_stop","index":3}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
+data: {"type":"message_stop"}
+"#;
+        let openai = r#"data: {"type":"response.output_item.added","item":{"type":"function_call","name":"read_guide","arguments":""}}
+data: {"type":"response.output_item.done","item":{"type":"reasoning","id":"rs_1","encrypted_content":"gAAA"}}
+data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read_guide","arguments":"{\"part\":\"Files\"}"}}
+data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"read_setup","arguments":"{}"}}
+data: {"type":"response.completed","response":{"id":"resp_1","status":"completed"}}
+"#;
+        for (provider, stream, calls, field, expected) in [
+            (
+                AssistantProvider::Anthropic,
+                anthropic,
+                ["toolu_1", "toolu_2"],
+                "messages",
+                json!([
+                    {"role": "assistant", "content": [
+                        {"type": "thinking", "thinking": "Files, then.", "signature": "Eq="},
+                        {"type": "text", "text": "Let me look."},
+                        {"type": "tool_use", "id": "toolu_1", "name": "read_guide",
+                            "input": {"part": "Files"}},
+                        {"type": "tool_use", "id": "toolu_2", "name": "read_setup", "input": {}},
+                    ]},
+                    {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": "toolu_1", "content": "one"},
+                        {"type": "tool_result", "tool_use_id": "toolu_2", "content": "two"},
+                    ]},
+                ]),
+            ),
+            (
+                AssistantProvider::OpenAi,
+                openai,
+                ["call_1", "call_2"],
+                "input",
+                json!([
+                    {"type": "reasoning", "id": "rs_1", "encrypted_content": "gAAA"},
+                    {"type": "function_call", "id": "fc_1", "call_id": "call_1",
+                        "name": "read_guide", "arguments": "{\"part\":\"Files\"}"},
+                    {"type": "function_call", "id": "fc_2", "call_id": "call_2",
+                        "name": "read_setup", "arguments": "{}"},
+                    {"type": "function_call_output", "call_id": "call_1", "output": "one"},
+                    {"type": "function_call_output", "call_id": "call_2", "output": "two"},
+                ]),
+            ),
+        ] {
+            let round = read(provider, stream).1.unwrap();
+            assert_eq!(
+                lookups(provider, &round),
+                [
+                    (calls[0].to_owned(), guide.clone()),
+                    (calls[1].to_owned(), setup.clone())
+                ]
+            );
+            let mut body = json!({field: []});
+            let results = vec![(calls[0], "one".to_owned()), (calls[1], "two".to_owned())];
+            add_round(provider, &mut body, round, results);
+            assert_eq!(body[field], expected);
+        }
     }
 
     // Without this feature, a build cannot reach a provider that stands in for the real ones.
@@ -731,9 +1037,13 @@ data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text
                     AssistantProvider::OpenAi,
                     &key(),
                     "m",
-                    "Be brief.",
-                    &[],
-                    "What is a pin?",
+                    &AssistantQuestion {
+                        instructions: "Be brief.",
+                        tools: &[],
+                        earlier: &[],
+                        question: "What is a pin?",
+                    },
+                    |_| String::new(),
                     |text| {
                         assert_eq!(text, "");
                         heard += 1;
