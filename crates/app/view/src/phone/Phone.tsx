@@ -28,13 +28,16 @@ import { components } from "../components/list";
 import { IconButton } from "../controls/IconButton";
 import { hasDraft } from "../controls/Notation";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
+import type { DatabaseGameTarget } from "../generated/DatabaseGameTarget";
 import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
 import { ask, errorText } from "../ipc";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
 import styles from "./Phone.module.css";
+import { PositionSearch } from "./PositionSearch";
 
-const { phone, bar, board, engine, notation, message, question } = styles;
+const { phone, bar, board, engine, choice, notation, message, question } =
+  styles;
 
 /** The faces that a phone shows under the board, by the names of their components. */
 export const phoneFaces = ["Engines", "Notation"] as const;
@@ -82,6 +85,9 @@ export const wouldLose = (
   { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
   identity: object,
 ) => (unsaved && notation.length > 0) || hasDraft(identity, true);
+
+/** What the player can put under the board. */
+const belowBoard = ["Notation", "Position search"] as const;
 
 type Asked = { question: string; answer: string; run: () => void };
 
@@ -157,21 +163,17 @@ export function Phone() {
       "New game",
       () => void replace(() => openTab(change), "Cannot start a new game."),
     );
-  const openGame = ({ path }: DatabaseEntry, number: number) => {
+  /** A game takes the place of the one on the board, because a phone has one board. */
+  const openGame = (databaseTarget: DatabaseGameTarget) => {
     const run = () =>
       void replace(async () => {
         const { answer } = await ask({
           type: "OpenDatabaseGame",
-          path,
-          number,
+          ...databaseTarget,
         });
         if (answer.type === "Refusal")
           throw new Error(answer.system ?? "It is no longer there.");
-        change({
-          ...answer,
-          type: "openTab",
-          databaseTarget: { path, number },
-        });
+        change({ ...answer, type: "openTab", databaseTarget });
         toBoard();
       }, "Cannot open the game.");
     unlessLost(
@@ -189,6 +191,8 @@ export function Phone() {
             key={tab.game}
             tab={tab}
             identity={identity}
+            databases={databases}
+            openGame={openGame}
             change={change}
             focused={!asked && !shownPage}
             startAgain={startAgain}
@@ -204,7 +208,7 @@ export function Phone() {
           key={shownPage.path}
           database={shownPage}
           back={back}
-          open={(number) => openGame(shownPage, number)}
+          open={(number) => openGame({ path: shownPage.path, number })}
         />
       )}
       {problem && (
@@ -255,6 +259,8 @@ function Question({
 function PhoneBoard({
   tab,
   identity,
+  databases: { databases, load, searched, search },
+  openGame,
   change,
   focused,
   startAgain,
@@ -262,6 +268,8 @@ function PhoneBoard({
 }: {
   tab: Tab;
   identity: object;
+  databases: ReturnType<typeof useDatabases>;
+  openGame: (target: DatabaseGameTarget) => void;
   change: (change: Change) => void;
   focused: boolean;
   startAgain: () => void;
@@ -273,6 +281,7 @@ function PhoneBoard({
     [tab.game, picture, change],
   );
   const [bottomSide, setBottomSide] = useState(tab.bottomSide);
+  const [below, setBelow] = useState<(typeof belowBoard)[number]>("Notation");
   const [preview, setPreview] = useState<LineStep>();
   const turn = {
     name: "Turn the board",
@@ -324,14 +333,41 @@ function PhoneBoard({
         </GameBoard>
       </section>
       <ShowOnBoard value={setPreview}>
-        <div className={engine}>
+        {/* Hidden, a running analysis goes on. The search needs the room on a small screen. */}
+        <div className={engine} hidden={below === "Position search"}>
           <StartFaceTasks value={false}>
             <EngineFace game={game} app={app} focused={false} />
           </StartFaceTasks>
         </div>
       </ShowOnBoard>
-      <section className={notation} aria-label="Notation">
-        <NotationFace game={game} app={app} focused={focused} />
+      <fieldset className={choice} aria-label="Below the board">
+        {belowBoard.map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={below === name}
+            onClick={() => {
+              setBelow(name);
+              if (name === "Position search") void load();
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </fieldset>
+      <section className={notation} aria-label={below}>
+        {below === "Notation" && (
+          <NotationFace game={game} app={app} focused={focused} />
+        )}
+        {below === "Position search" && (
+          <PositionSearch
+            game={game}
+            databases={databases}
+            path={searched}
+            choose={search}
+            open={openGame}
+          />
+        )}
       </section>
     </BoardIdentity>
   );

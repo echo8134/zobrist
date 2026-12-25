@@ -3,6 +3,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import { ExerciseBoard } from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
 import { IconButton } from "../../controls/IconButton";
+import { KnownForNow } from "../../controls/KnownForNow";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
 import type { ExercisePosition } from "../../generated/ExercisePosition";
 import type { Side } from "../../generated/Side";
@@ -122,22 +123,7 @@ export function NothingLeft({
 }) {
   if (due === null)
     return <p>This repertoire has no moves to train for this side.</p>;
-  const day = new Date(due * 1000).toLocaleString("en", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-  return (
-    <p role="status">
-      {positions === 1
-        ? "You know the only position"
-        : `You know all ${positions.toLocaleString("en")} positions`}{" "}
-      for now. The next one comes back on {day}.
-    </p>
-  );
+  return <KnownForNow count={positions} kind="position" due={due} />;
 }
 
 type Question = Extract<TrainingStep, { type: "Question" }>;

@@ -45,6 +45,7 @@ async fn list(State(storage): State<Storage>) -> Json<Register> {
 
 async fn decide(
     State(storage): State<Storage>,
+    Extension(user): Extension<User>,
     id: Result<Path<String>, PathRejection>,
     standing: Result<Json<Standing>, JsonRejection>,
 ) -> Result<Json<Register>, ApiError> {
@@ -52,7 +53,7 @@ async fn decide(
     let Json(standing) =
         standing.map_err(|error| ApiError(error.status(), "Invalid account state."))?;
     spawn_blocking(move || {
-        storage.decide(&id, standing)?;
+        storage.decide(&user.id, &id, standing)?;
         Ok(Json(storage.register()))
     })
     .await

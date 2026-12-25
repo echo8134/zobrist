@@ -4,6 +4,7 @@ mod editor;
 #[cfg(unix)]
 mod engine;
 mod feedback;
+mod log;
 mod mail;
 mod reports;
 mod storage;

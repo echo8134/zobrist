@@ -63,7 +63,10 @@ export const databases = {
       ),
   },
   today: TrainingToday,
-  imports: { Lichess: LichessStudies, "PGN file": PgnImport },
+  imports: [
+    { place: "Lichess", part: "Studies", view: LichessStudies },
+    { place: "PGN file", part: "File", view: PgnImport },
+  ],
   hears: {
     accountsChanged: () => cloudSession.accountsChanged(),
     trainRepertoire: ({ path }) => trainRepertoire(path),

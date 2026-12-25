@@ -1,16 +1,22 @@
-import { BookOpen, FileText, type LucideIcon } from "lucide-react";
+import {
+  BookOpen,
+  FileText,
+  type LucideIcon,
+  UserRoundCheck,
+} from "lucide-react";
 import { useEffect, useState } from "react";
-import type { ImportPlace } from "../component";
+import type { ImportChoice, ImportPlace } from "../component";
 import type { LibraryAction } from "../generated/LibraryAction";
 import type { LibraryResult } from "../generated/LibraryResult";
 import { ask, errorText } from "../ipc";
 import styles from "./ImportPage.module.css";
 import type { Listed } from "./PageArea";
 
-const { page, places: placeList, content, folder, refusal } = styles;
+const { page, places: placeList, content, switcher, folder, refusal } = styles;
 
 const places: { name: ImportPlace; detail: string; icon: LucideIcon }[] = [
-  { name: "Lichess", detail: "Your studies", icon: BookOpen },
+  { name: "Lichess", detail: "Studies and your games", icon: BookOpen },
+  { name: "Chess.com", detail: "Your games", icon: UserRoundCheck },
   { name: "PGN file", detail: "Also .zip and .zst", icon: FileText },
 ];
 
@@ -18,11 +24,24 @@ const places: { name: ImportPlace; detail: string; icon: LucideIcon }[] = [
 export function ImportPage({
   pages,
   active,
+  chosen,
+  choose,
 }: {
   pages: readonly Listed[];
   active: boolean;
+  chosen: ImportChoice;
+  choose: (choice: ImportChoice) => void;
 }) {
-  const [chosen, choose] = useState<ImportPlace>("Lichess");
+  const parts = pages.flatMap(({ component, app }) =>
+    (component.imports ?? []).map((offered) => ({ ...offered, app })),
+  );
+  const partsOf = (place: ImportPlace) =>
+    parts.filter((offered) => offered.place === place);
+  const beside = partsOf(chosen.place);
+  const keyOf = ({ place, part }: ImportChoice) => `${place} ${part}`;
+  // A part asks its site for lists, so it starts only once the player looks at it.
+  const [visited, setVisited] = useState<readonly string[]>([]);
+  if (!visited.includes(keyOf(chosen))) setVisited([...visited, keyOf(chosen)]);
   return (
     <div className={page}>
       <ul className={placeList} aria-label="Import from">
@@ -30,8 +49,12 @@ export function ImportPage({
           <li key={name}>
             <button
               type="button"
-              aria-current={name === chosen ? "true" : undefined}
-              onClick={() => choose(name)}
+              aria-current={name === chosen.place ? "true" : undefined}
+              onClick={() => {
+                const first = partsOf(name)[0];
+                if (first && name !== chosen.place)
+                  choose({ place: name, part: first.part });
+              }}
             >
               <Icon aria-hidden="true" />
               <span>
@@ -43,15 +66,28 @@ export function ImportPage({
         ))}
       </ul>
       <div className={content}>
-        {/* A hidden place stays mounted, so its list and its choice outlast a look at another. */}
-        {places.map(({ name: place }) => (
-          <div key={place} hidden={place !== chosen}>
-            {pages.map(({ component: { name, imports }, app }) => {
-              const Source = imports?.[place];
-              return Source && <Source key={name} app={app} active={active} />;
-            })}
-          </div>
-        ))}
+        {beside.length > 1 && (
+          <fieldset className={switcher} aria-label={chosen.place}>
+            {beside.map(({ place, part }) => (
+              <button
+                key={part}
+                type="button"
+                aria-pressed={part === chosen.part}
+                onClick={() => choose({ place, part })}
+              >
+                {part}
+              </button>
+            ))}
+          </fieldset>
+        )}
+        {/* A hidden part stays mounted, so its list and its choice outlast a look at another. */}
+        {parts
+          .filter((offered) => visited.includes(keyOf(offered)))
+          .map(({ view: Part, app, ...offered }) => (
+            <div key={keyOf(offered)} hidden={keyOf(offered) !== keyOf(chosen)}>
+              <Part app={app} active={active} />
+            </div>
+          ))}
         <DatabaseFolder active={active} />
       </div>
     </div>
