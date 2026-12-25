@@ -325,6 +325,31 @@ async fn an_invitation_that_an_older_server_replaced_keeps_its_own_limit() {
 }
 
 #[tokio::test]
+async fn an_invitation_follows_its_plan_after_a_stop_between_the_two_files() {
+    let mut preview = preview();
+    let follows_the_plan = json!({"email":"same@example.test"});
+    preview
+        .change("POST", ACCOUNTS, &follows_the_plan, StatusCode::OK)
+        .await;
+    let before = fs::read(preview.shared("invited.json")).unwrap();
+    preview
+        .set_limits(&limits(4096, 4096, 65536), StatusCode::OK)
+        .await;
+    let another = json!({"email":"another@example.test"});
+    preview
+        .change("POST", ACCOUNTS, &another, StatusCode::OK)
+        .await;
+    // The server stopped after it wrote the list of those that follow the plan.
+    fs::write(preview.shared("invited.json"), before).unwrap();
+    restart(&mut preview);
+    let register = preview.get(ACCOUNTS, &preview.alice, StatusCode::OK).await;
+    assert_eq!(
+        register["invited"],
+        json!([{"email":"same@example.test","storageBytes":4096}])
+    );
+}
+
+#[tokio::test]
 async fn who_waited_with_another_plan_gets_its_limit_with_the_first_access() {
     let mut preview = preview();
     preview
