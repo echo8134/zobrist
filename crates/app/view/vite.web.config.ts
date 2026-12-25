@@ -29,12 +29,22 @@ export default defineConfig({
     },
   ],
   resolve: {
-    alias: {
+    alias: [
       // The browser has no Tauri, so the web app answers the requests of shared parts itself.
-      "@tauri-apps/api/core": fileURLToPath(
-        new URL("src/web/invoke.ts", import.meta.url),
-      ),
-    },
+      {
+        find: "@tauri-apps/api/core",
+        replacement: fileURLToPath(
+          new URL("src/web/invoke.ts", import.meta.url),
+        ),
+      },
+      // The frame shows only the components that have their answers in the web app.
+      {
+        find: /^\.\.\/components\/list$/,
+        replacement: fileURLToPath(
+          new URL("src/components/webList.ts", import.meta.url),
+        ),
+      },
+    ],
   },
   build: {
     outDir: "../../../target/web",

@@ -127,6 +127,24 @@ pub(super) fn pawn(color: Color, from: Square) -> Squares {
     Squares::from_bits(PAWN[side][usize::from(from.index())])
 }
 
+/// The squares to which a pawn can go without capturing.
+pub(super) fn pawn_steps(color: Color, from: Square, occupied: Squares) -> Squares {
+    let ahead = |squares: Squares| {
+        let bits = squares.bits();
+        let moved = match color {
+            Color::White => bits << 8,
+            Color::Black => bits >> 8,
+        };
+        Squares::from_bits(moved).without(occupied)
+    };
+    let one = ahead(Squares::only(from));
+    if from.rank() == color.pawn_rank() {
+        one | ahead(one)
+    } else {
+        one
+    }
+}
+
 /// The whole line from a square through another one to the edge, without the first square.
 /// Nothing if no rook and no bishop could follow it.
 pub(super) fn line_through(from: Square, through: Square) -> Squares {
@@ -137,4 +155,9 @@ pub(super) fn line_through(from: Square, through: Square) -> Squares {
         .into_iter()
         .find(|line| line.contains(through))
         .unwrap_or(Squares::NONE)
+}
+
+/// The squares between two squares on one line. Nothing if they are on no common line.
+pub(super) fn between(one: Square, other: Square) -> Squares {
+    line_through(one, other) & line_through(other, one)
 }
