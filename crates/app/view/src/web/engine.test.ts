@@ -10,6 +10,7 @@ const rust = vi.hoisted(() => ({
     freed: boolean;
     known: boolean;
     refusal: string | undefined;
+    crashed: boolean;
   }[],
 }));
 // The real module is compiled from crates/browser, whose own tests cover the exchange.
@@ -22,6 +23,7 @@ vi.mock("./rust/zobrist_browser", () => ({
     freed = false;
     known = false;
     refusal: string | undefined;
+    crashed = false;
     constructor(pgn: string, place: Uint32Array, ...rest: unknown[]) {
       this.asked.push([pgn, [...place], ...rest]);
       rust.made.push(this);
@@ -32,6 +34,7 @@ vi.mock("./rust/zobrist_browser", () => ({
     }
     receive(line: string) {
       if (this.refusal) throw this.refusal;
+      if (this.crashed) throw new Error("unreachable");
       this.heard.push(line);
     }
     takeCommands() {
@@ -44,6 +47,7 @@ vi.mock("./rust/zobrist_browser", () => ({
       return `{"depth":${this.heard.length}}`;
     }
     free() {
+      if (this.crashed) throw new Error("recursive use of an object");
       this.freed = true;
     }
   },
@@ -249,4 +253,16 @@ test("a refusal of Rust ends the engine and reaches the player", async () => {
     message: "This engine does not support Chess960 castling.",
   });
   expect(worker.ended).toBe(true);
+});
+
+test("a crash of Rust ends the engine and lets the player start it again", async () => {
+  const { engine, worker, made } = await run();
+  made.crashed = true;
+  worker.onmessage?.({ data: "uciok" });
+  expect(shown.at(-1)).toEqual({
+    type: "Failed",
+    message: "The engine stopped.",
+  });
+  expect(worker.ended).toBe(true);
+  expect(() => engine.stop()).not.toThrow();
 });

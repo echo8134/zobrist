@@ -201,6 +201,16 @@ test("a path names an analysis by its ID, whatever its title contains", () => {
   expect(analysisId(newAnalysisPath)).toBeUndefined();
 });
 
+test("the frame learns that no link waits when it asks for a sent game", async () => {
+  const { page } = browser();
+  const { keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  expect(await ask({ type: "TakeGameLink" })).toEqual({
+    type: "TakeGameLink",
+    link: null,
+  });
+});
+
 test("a reload brings back every open game in its order, without asking the server", async () => {
   const { page } = browser();
   const first = await page("one");
@@ -777,6 +787,23 @@ test("a comment whose game went on is told instead of landing on another move", 
   await keeper.leave(api);
   expect(games.text(game)?.pgn).toBe(pgn("1. e4 e5"));
   signIn(await keeper.signIn(api, "ann"));
+  expect(await restore()).toMatchObject({
+    warning: "This comment could not be added to its game: “Best by test”",
+  });
+});
+
+test("a view that takes over tells the comment that no game could take", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const { game } = games.open(fresh("1. e4"));
+  const other = games.open(fresh("1. d4")).game;
+  writeComment({}, game, "Best by test");
+  writeComment({}, other, "Solid");
+  play(games, game, "e7", "e5");
+  await keeper.changeView();
+  expect(games.text(game)?.pgn).toBe(pgn("1. e4 e5"));
+  expect(games.text(other)?.pgn).toBe(pgn("1. d4 {Solid}"));
   expect(await restore()).toMatchObject({
     warning: "This comment could not be added to its game: “Best by test”",
   });

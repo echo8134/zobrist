@@ -68,6 +68,13 @@ impl CollectionCard {
         Self::untitled([CollectionUse::Training])
     }
 
+    pub(in crate::ipc) fn reference(title: String) -> Self {
+        Self {
+            title,
+            ..Self::untitled([CollectionUse::Reference])
+        }
+    }
+
     /// The sides whose moves the player prepares in this collection.
     pub(in crate::ipc) fn repertoire_sides(&self) -> &'static [Color] {
         let prepares = |side| self.uses.contains(&side);
@@ -655,7 +662,7 @@ pub(in crate::ipc) fn keep_reference(directory: &Path, game: Game) -> io::Result
         None => own_folder(directory)?.join(REFERENCE_GAMES),
     };
     if !path.try_exists()? {
-        let card = Some(CollectionCard::untitled([CollectionUse::Reference]));
+        let card = Some(CollectionCard::reference(String::new()));
         save_new(directory, &[game], &path, card, &PendingWrite::default())?;
         return Ok(path);
     }

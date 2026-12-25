@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { BoardPage } from "../board/BoardPage";
 import type { Tab } from "../board/tabs";
-import { Answered, Site } from "../component";
+import { Answered, type Component, Site } from "../component";
 import { IconBar } from "../frame/IconBar";
 import {
   compareTiles,
@@ -18,6 +18,7 @@ import { client, type User } from "../web/api";
 import { cloudAccountChanged } from "../web/cloudAccount";
 import { administration, sitePages, user } from "../web/pages";
 import { cloudSession } from "./databases/positionSearch";
+import { components } from "./webList";
 
 const ask = vi.hoisted(() =>
   vi.fn<(request: unknown) => Promise<unknown>>(() => new Promise(() => {})),
@@ -48,6 +49,13 @@ test("the web app offers the tiles that work there and no comparison of database
     "Database",
   ]);
   expect(compareTiles(startTiling)).toBeUndefined();
+});
+
+test("no page of the web app promises something for today that it cannot have", () => {
+  const promising = (components as readonly Component[]).filter(
+    ({ today }) => today,
+  );
+  expect(promising.map(({ name }) => name)).toEqual([]);
 });
 
 test("the toolbar of the board offers the Cloud and nothing for databases on a device", () => {
@@ -170,6 +178,7 @@ function siteOf(administrator: boolean) {
 test("the icon bar of the web app names only pages that work there, and Administration only for administrators", () => {
   expect(entries(siteOf(false))).toEqual([
     "Files",
+    "Tactics",
     "Feedback",
     "User",
     "Settings",
@@ -177,6 +186,7 @@ test("the icon bar of the web app names only pages that work there, and Administ
   expect(entries(siteOf(true))).toEqual([
     "Files",
     "Administration",
+    "Tactics",
     "Feedback",
     "User",
     "Settings",

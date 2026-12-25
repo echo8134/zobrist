@@ -14,6 +14,7 @@ import { openSetup } from "../board/positionSetup";
 import {
   type Change,
   openTab,
+  pastedText,
   type Tab,
   type TabKey,
   tabName,
@@ -31,7 +32,7 @@ import formStyles from "../controls/CollectionPage.module.css";
 import { StartGame, Today } from "../controls/FilesStart";
 import { opensGameInBackground } from "../controls/GameRows";
 import { IconButton } from "../controls/IconButton";
-import { ask } from "../ipc";
+import { ask, errorText } from "../ipc";
 import { Feedback } from "./Feedback";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
 import { ImportPage } from "./ImportPage";
@@ -200,23 +201,26 @@ function GameLinkForm({ change, close, visible }: FormProps) {
   );
 }
 
-function PasteForm({ change, close, visible }: FormProps) {
+export function PasteForm({ change, close, visible }: FormProps) {
   const [text, setText] = useState("");
   const foreground = useForeground(visible);
-  const [refused, submit, pending] = useActionState(async () => {
+  const [reason, submit, pending] = useActionState(async () => {
     foreground.current = true;
-    const { opened } = await ask({ type: "OpenPgnText", text });
-    if (opened === null) return true;
+    const answer = await ask({ type: "OpenPgnText", text }).catch(errorText);
+    if (typeof answer === "string") return answer;
+    const { opened, further } = answer;
+    if (opened === null) return "This text holds no game.";
     change({
       type: "openTab",
       game: opened.game,
       picture: opened.picture,
       openingProblem: opened.problem,
+      pasted: pastedText(text, further),
       background: !foreground.current,
     });
     if (foreground.current) close();
-    return false;
-  }, false);
+    return undefined;
+  }, undefined);
 
   return (
     <form action={submit} className={pasteForm}>
@@ -229,9 +233,9 @@ function PasteForm({ change, close, visible }: FormProps) {
         disabled={pending}
         onChange={(event) => setText(event.target.value)}
       />
-      {refused && (
+      {reason !== undefined && (
         <p className={`${line} ${refusal}`} role="alert">
-          This text holds no game.
+          {reason}
         </p>
       )}
       <div className={toolbar}>

@@ -2,6 +2,7 @@ import type { GameEdit } from "../component";
 import type { ActivityAnswer, ActivityEvent } from "../controls/activityEvents";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveAction } from "../generated/MoveAction";
+import type { PuzzlePackage } from "../generated/PuzzlePackage";
 
 export type AccountDecision = {
   state: "active" | "blocked";
@@ -123,6 +124,12 @@ export type AnalysisPicture = Omit<
   | "database"
 >;
 
+export type OfferedPuzzles = Omit<PuzzlePackage, "downloaded"> & {
+  formatVersion: number;
+  sha256: string;
+};
+export type PuzzleList = { packages: OfferedPuzzles[] };
+
 /** An event as the server takes it. The time is in seconds since 1970. */
 export type ActivityEntry = { time: number } & (
   | Exclude<ActivityEvent, { kind: "clicked" }>
@@ -202,7 +209,7 @@ export function client(
     };
   }
 
-  async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  async function send(path: string, options?: RequestInit) {
     const response = await fetch(`/api/${path}`, {
       ...options,
       headers: {
@@ -222,17 +229,23 @@ export function client(
       expired(ended);
       throw new ApiError(401, ended);
     }
-    const checksAccess = path === "me" && !options?.method;
-    const data = await response.json();
-    const signInAgain = data?.code === "signInAgain";
-    if (response.status === 403 && !checksAccess && !signInAgain) refused?.();
     if (!response.ok) {
-      const error = new ApiError(response.status, data.error, data.reference);
+      const { error, reference, code } = await response.json();
+      const checksAccess = path === "me" && !options?.method;
+      const signInAgain = code === "signInAgain";
+      if (response.status === 403 && !checksAccess && !signInAgain) refused?.();
+      const problem = new ApiError(response.status, error, reference);
       const wait = Number(response.headers.get("Retry-After"));
-      if (wait > 0) error.retryAfter = wait;
-      error.signInAgain = signInAgain;
-      throw error;
+      if (wait > 0) problem.retryAfter = wait;
+      problem.signInAgain = signInAgain;
+      throw problem;
     }
+    return response;
+  }
+
+  async function request<T>(path: string, options?: RequestInit): Promise<T> {
+    const response = await send(path, options);
+    const data = await response.json();
     if (path === "me")
       webErrors = response.headers.get("X-Zobrist-Web-Errors") === "1";
     return data;
@@ -413,6 +426,25 @@ export function client(
           signal: signal ?? null,
         },
       );
+    },
+    puzzlePackages: () => request<PuzzleList>("puzzles/packages"),
+    /** Reads a package to its end and tells how many bytes have come so far. */
+    async puzzlePackage(
+      sha256: string,
+      received: (bytes: number) => void,
+      signal: AbortSignal,
+    ) {
+      const response = await send(`puzzles/packages/${sha256}`, { signal });
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      let bytes = 0;
+      const reader = response.body?.getReader();
+      for (;;) {
+        const part = await reader?.read();
+        if (!part || part.done) return new Blob(parts).arrayBuffer();
+        parts.push(part.value);
+        bytes += part.value.length;
+        received(bytes);
+      }
     },
     save({ title, pgn }: Draft, current?: Revision) {
       return request<Analysis>(
