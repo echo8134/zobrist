@@ -96,7 +96,7 @@ type Kept = {
   /** What became of the latest import on the Import page. */
   latest: LatestImport | null;
   /** The repertoire that another page asked to train, until its page takes it. */
-  toTrain: string | null;
+  toTrain: Notices["trainRepertoire"] | null;
 };
 
 let kept: Kept = {
@@ -190,8 +190,8 @@ export function openDatabase(
     );
 }
 
-export function trainRepertoire(path: string) {
-  keep({ toTrain: path });
+export function trainRepertoire(toTrain: Notices["trainRepertoire"]) {
+  keep({ toTrain });
 }
 
 export function convertPgn(path: string, app: PageApp) {
@@ -444,7 +444,7 @@ export function DatabasesPage({
   const busy = activity !== "Ready";
   const [chessBase, setChessBase] = useState<Choice>();
   const [archive, setArchive] = useState<Archive | null>(null);
-  const [training, train] = useState<string>();
+  const [training, train] = useState<Notices["trainRepertoire"]>();
   const { toTrain } = state;
   useEffect(() => {
     if (!repertoire || !toTrain) return;
@@ -700,17 +700,18 @@ export function DatabasesPage({
         }}
         remove={remove}
         compose={compose}
-        train={train}
+        train={(path) => train({ path, games: [] })}
       />
     ) : null;
   const trained =
-    listing.repertoire && entries?.find(({ path }) => path === training);
-  if (trained) {
+    listing.repertoire && entries?.find(({ path }) => path === training?.path);
+  if (training && trained) {
     const card = cards[trained.path] ?? blankCard;
     return (
       <RepertoireTraining
-        key={trained.path}
+        key={`${trained.path} ${training.games}`}
         path={trained.path}
+        games={training.games}
         name={displayName(trained, card)}
         bothColors={
           isRepertoireFor("white", card.role) &&
@@ -1010,6 +1011,9 @@ export function DatabaseDocument({
           created={() => databaseCreated(app)}
           openDatabase={(path, title) =>
             openDatabase({ path, title, background: false }, app)
+          }
+          train={(games) =>
+            app.tell("trainRepertoire", { path: entry.path, games })
           }
           busy={busy}
           open={(number, query, position, total, background = false) =>

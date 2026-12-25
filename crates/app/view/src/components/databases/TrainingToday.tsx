@@ -23,6 +23,7 @@ export async function nextTraining(
       path: entry.path,
       side: null,
       new: newPositions(daily),
+      games: [],
     }).then(
       ({ training }) => training.left,
       () => 0,
@@ -62,7 +63,7 @@ export function TrainingToday({
       title="Train your repertoire"
       detail={`${next.left.toLocaleString("en")} ${next.left === 1 ? "position" : "positions"} left in ${next.name}`}
       action="Train"
-      run={() => app.tell("trainRepertoire", { path: next.path })}
+      run={() => app.tell("trainRepertoire", { path: next.path, games: [] })}
     />
   );
 }

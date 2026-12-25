@@ -78,6 +78,7 @@ function render() {
       openLine={vi.fn()}
       created={created}
       openDatabase={vi.fn()}
+      train={vi.fn()}
     />,
   );
 }

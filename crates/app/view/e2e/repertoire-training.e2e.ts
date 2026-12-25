@@ -182,6 +182,48 @@ describe("the training of an opening repertoire", () => {
     });
   }).timeout(60_000);
 
+  it("goes through a chosen line again and again", async () => {
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, database);
+      await documentTab(app, database).click();
+      await main(app).$("aria/Preview game 1").click();
+      await main(app).$("button=Actions").click();
+      await expect(
+        app.$('[role="menu"]').$("button=Print selected games…"),
+      ).toBeDisplayed();
+      await expect(
+        app.$('[role="menu"]').$("button=Train this line"),
+      ).not.toExist();
+      await app.keys("Escape");
+      await train(app, "White repertoire");
+      await asks(app, "White", start, "2 of 2");
+
+      await documentTab(app, database).click();
+      await main(app).$("aria/Preview game 1").click();
+      await main(app).$("button=Actions").click();
+      await app.$('[role="menu"]').$("button=Train this line").click();
+      await expect(main(app).$("span=1 line")).toBeDisplayed();
+      await expect(main(app).$("select")).not.toExist();
+      const again = main(app).$("button=Start again");
+      for (const _ of ["new", "known"]) {
+        await asks(app, "White", start, "2 of 2");
+        await playExercise(app, "white", "e2", "e4");
+        await asks(app, "White", "1. e4 e5", "1 of 2");
+        await playExercise(app, "white", "g1", "f3");
+        await expect(main(app).$('[role="status"]')).toHaveText(
+          "You went through all 2 positions.",
+        );
+        await again.click();
+      }
+      await asks(app, "White", start, "2 of 2");
+      // The daily training knows the line by now.
+      await main(app).$("aria/Back to the repertoires").click();
+      await main(app).$("aria/Train Lines.zobrist").click();
+      await known(app, "You know all 2 positions");
+    });
+  }).timeout(60_000);
+
   it("starts afresh when Files asks for another repertoire during a training", async () => {
     const other = join(work, "Other.pgn");
     writeFileSync(other, "1. c4 e5 2. Nc3 *\n");

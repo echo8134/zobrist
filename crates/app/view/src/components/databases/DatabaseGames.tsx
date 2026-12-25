@@ -49,7 +49,7 @@ import { errorText } from "../../ipc";
 import { DatabaseNames, firstNames } from "./DatabaseNames";
 import { activeFilters, FilterBar, FilterGames } from "./FilterGames";
 import { type GamePage, useGamePage, useNamePage } from "./gamePage";
-import { isRepertoireFor } from "./Library";
+import { isRepertoire, isRepertoireFor } from "./Library";
 import { type Prepared, PreparePlayer, withoutNames } from "./PreparePlayer";
 import { useRepertoireColors } from "./repertoireColors";
 
@@ -91,6 +91,8 @@ type Props = {
   /** Announces a new collection that Rust has saved and registered. */
   created: (path: string) => void;
   openDatabase: (path: string, title: string) => void;
+  /** Goes through the moves of these games of a repertoire. */
+  train: (games: number[]) => void;
   open: (
     number: number,
     query: DatabaseGameQuery,
@@ -137,6 +139,7 @@ export function DatabaseGames({
   busy,
   created,
   openDatabase,
+  train,
   refresh = 0,
 }: Props) {
   const [filtering, setFiltering] = useState(false);
@@ -189,12 +192,23 @@ export function DatabaseGames({
   const bothColors =
     isRepertoireFor("white", card.role) && isRepertoireFor("black", card.role);
   const colors = useRepertoireColors(path, bothColors, refresh, setFailure);
+  const chosenWith = (number: number) =>
+    page ? gamesFor(page.rows, selection, number).map((row) => row.number) : [];
+  const lineEntries = (number: number) => {
+    if (!isRepertoire(card.role)) return [];
+    const numbers = chosenWith(number);
+    return [
+      {
+        name: numbers.length > 1 ? "Train selected lines" : "Train this line",
+        disabled: updating,
+        run: () => train(numbers),
+      },
+    ];
+  };
   const colorEntries =
     colors &&
     ((number: number): MenuGroup => {
-      const numbers = page
-        ? gamesFor(page.rows, selection, number).map((row) => row.number)
-        : [];
+      const numbers = chosenWith(number);
       return {
         group: "Train as",
         entries: colors.choices.map(({ side, name }) => ({
@@ -310,7 +324,7 @@ export function DatabaseGames({
   const selectedEntries = (current: number) => [
     ...gameEntries({
       selected: true,
-      boards: boards(current),
+      boards: [...lineEntries(current), ...boards(current)],
       act: (action) => void act(current, action),
       copy: () => void copy(current),
     }),
@@ -644,7 +658,10 @@ export function DatabaseGames({
                             setPicked({ page, selection: next }),
                           copy,
                           act,
-                          boards,
+                          boards: (number) => [
+                            ...lineEntries(number),
+                            ...boards(number),
+                          ],
                           group: colorEntries,
                           showPreview: () => hidePreview(false),
                         }

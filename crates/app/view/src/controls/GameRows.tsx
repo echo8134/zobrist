@@ -153,7 +153,7 @@ type Props = {
         select: (next: GameSelection) => void;
         copy: (number: number) => void;
         act?: (number: number, action: GameAction) => void;
-        /** The entries that insert or cite a game on an open board. */
+        /** The first entries for a game, like those that insert or cite it on an open board. */
         boards?: (number: number) => (MenuAction | Submenu)[];
         /** More entries for the menu of a game. */
         group?: ((number: number) => MenuGroup) | undefined;
