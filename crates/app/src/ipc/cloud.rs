@@ -43,6 +43,12 @@ const REFUSAL_LIMIT: u64 = 1024;
 const GAME_MISSING: &[u8] = b"Game not found.";
 const NULL_MOVE: &str = "--";
 
+mod copies;
+pub use copies::{
+    CloudCopy, CloudCopyDownload, CloudCopyRequest, CloudCopyStage, CloudFile, CloudOffer,
+    CloudOffers,
+};
+
 /// Where Zobrist Cloud is and the code or session token that opens it. Neither is shown.
 #[derive(Clone)]
 pub struct CloudAccess {
@@ -557,6 +563,7 @@ pub struct CloudState {
     desk: Mutex<Desk>,
     /// One slow scan at a time keeps a burst of position changes from piling up on the server.
     lane: Mutex<()>,
+    copies: copies::Copies,
 }
 
 impl CloudState {
@@ -568,6 +575,7 @@ impl CloudState {
             account,
             desk: Mutex::default(),
             lane: Mutex::default(),
+            copies: copies::Copies::default(),
         }
     }
 
