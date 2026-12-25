@@ -19,9 +19,9 @@ import {
 import { References } from "./References";
 import { savedTheme, saveTheme } from "./theme";
 
-const initialError = loginMessage(
-  new URLSearchParams(location.search).get("login"),
-);
+const address = new URLSearchParams(location.search);
+const codeRequested = address.has("access-code");
+const initialError = loginMessage(address.get("login"));
 if (initialError) history.replaceState(null, "", location.pathname);
 
 function App() {
@@ -33,7 +33,7 @@ function App() {
         draft?: LockedDraft & { method: "google" | "code" };
       }
   >();
-  const [google, setGoogle] = useState(false);
+  const [google, setGoogle] = useState<boolean>();
   const api = session && "api" in session ? session.api : undefined;
   const draft = session && "draft" in session ? session.draft : undefined;
   const signOut = useCallback(() => setSession({ error: "" }), []);
@@ -128,6 +128,7 @@ function App() {
   return (
     <Login
       google={google}
+      code={codeRequested}
       resume={session.resume ?? false}
       error={session.error}
       recovery={draft?.method}
