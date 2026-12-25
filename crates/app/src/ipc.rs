@@ -1353,6 +1353,11 @@ pub enum Response {
         /// Any problem cleaning up the staging folder.
         cleanup: Option<String>,
     },
+    /// The path that Rust chose for a new database.
+    PlaceNewDatabase {
+        /// A name that is free in the library.
+        path: PathBuf,
+    },
     /// The result of opening the selected native database.
     InspectDatabase {
         /// The verified number of games, or none while an earlier format is being converted.

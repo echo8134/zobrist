@@ -146,7 +146,11 @@ member?: DatabaseMember,
 /**
  * The new native database path.
  */
-destination: string, } | { "type": "ImportChessBase", 
+destination: string, } | { "type": "PlaceNewDatabase", 
+/**
+ * The name for the database, without an ending.
+ */
+name: string, } | { "type": "ImportChessBase", 
 /**
  * The chosen CBH or 2CBH header, beside its companions.
  */

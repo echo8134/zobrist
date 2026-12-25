@@ -674,7 +674,11 @@ warnings: number,
 /**
  * Any problem cleaning up the staging folder.
  */
-cleanup: string | null, } | { "type": "InspectDatabase", 
+cleanup: string | null, } | { "type": "PlaceNewDatabase", 
+/**
+ * A name that is free in the library.
+ */
+path: string, } | { "type": "InspectDatabase", 
 /**
  * The verified number of games, or none while an earlier format is being converted.
  */
