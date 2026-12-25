@@ -15,8 +15,9 @@ import {
 } from "../frame/tiles";
 import { Phone } from "../phone/Phone";
 import { cloudAccountChanged } from "../web/cloudAccount";
-import { sitePages } from "../web/pages";
 import { cloudSession } from "./databases/positionSearch";
+import { client, type User } from "../web/api";
+import { administration, sitePages, user } from "../web/pages";
 
 const ask = vi.hoisted(() =>
   vi.fn<(request: unknown) => Promise<unknown>>(() => new Promise(() => {})),
@@ -143,21 +144,57 @@ function entries(site: ComponentProps<typeof Site>["value"]) {
   return labels.map((match) => match[1]);
 }
 
-test("the icon bar of the web app names only pages that work there", () => {
-  const parts = { user: "", feedback: "", privacy: false };
-  expect(entries(sitePages({ ...parts, administration: false }))).toEqual([
+const account = {
+  id: "ann",
+  name: "Ann",
+  email: "ann@example.com",
+  tier: "free",
+  usedBytes: 0,
+  administrator: false,
+  state: "active",
+  storageBytes: 1024,
+  collections: [],
+} satisfies User;
+
+function siteOf(administrator: boolean) {
+  return sitePages({
+    api: client({ nonce: "abc", expiresAt: 0 }, vi.fn()),
+    account: { ...account, administrator },
+    signingOut: { start: vi.fn(), busy: false, notice: "" },
+    feedback: "",
+    privacy: false,
+  });
+}
+
+test("the icon bar of the web app names only pages that work there, and Administration only for administrators", () => {
+  expect(entries(siteOf(false))).toEqual([
     "Files",
     "Feedback",
     "User",
     "Settings",
   ]);
-  expect(entries(sitePages({ ...parts, administration: "Accounts" }))).toEqual([
+  expect(entries(siteOf(true))).toEqual([
     "Files",
     "Administration",
     "Feedback",
     "User",
     "Settings",
   ]);
+});
+
+test("User and Administration leave when they are out of sight, so that opening them asks the server again", () => {
+  const drawn = (active: boolean) =>
+    [user, administration].map(({ page: { view: View } }) =>
+      renderToStaticMarkup(
+        <Site value={siteOf(true)}>
+          <View app={{} as never} active={active} />
+        </Site>,
+      ),
+    );
+  expect(drawn(false)).toEqual(["", ""]);
+  const [userPage, administrationPage] = drawn(true);
+  expect(userPage).toContain("Signed in as <bdi>Ann</bdi>");
+  expect(administrationPage).toContain("Accounts</button>");
 });
 
 test("the phone view stands without the engine that the web app leaves out", () => {
