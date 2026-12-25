@@ -34,17 +34,25 @@ async function load() {
   return rust;
 }
 
-/** Asks an engine of its own for the settings it offers. */
-export async function readEngineControls(): Promise<EngineControls> {
+/** Asks an engine of its own for the settings it offers, until the session has ended. */
+export async function readEngineControls(
+  ended: AbortSignal,
+): Promise<EngineControls> {
   let worker: Worker | undefined;
   let waiting: ReturnType<typeof setTimeout> | undefined;
-  try {
+  let over = false;
+  const givenUp = new Promise<never>((_, reject) => {
+    waiting = setTimeout(reject, loadingTime);
+    ended.addEventListener("abort", reject, { once: true });
+  });
+  async function read() {
     const rust = await load();
+    // The download can arrive after the player was told that it did not.
+    if (over) throw new Error(notStarted);
     const engine = new Worker(`${program}.js`);
     worker = engine;
     const output: string[] = [];
     await new Promise<void>((resolve, reject) => {
-      waiting = setTimeout(reject, loadingTime);
       engine.onerror = reject;
       engine.onmessage = ({ data }: MessageEvent<unknown>) => {
         output.push(String(data));
@@ -53,9 +61,13 @@ export async function readEngineControls(): Promise<EngineControls> {
       engine.postMessage("uci");
     });
     return new rust.EngineControls(output);
+  }
+  try {
+    return await Promise.race([read(), givenUp]);
   } catch {
     throw new Error(notStarted);
   } finally {
+    over = true;
     clearTimeout(waiting);
     worker?.terminate();
   }
