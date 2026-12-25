@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "frontendDist": "../../target/phone"
+  },
+  "app": {
+    "windows": [
+      {
+        "create": false,
+        "url": "phone.html"
+      }
+    ]
+  },
+  "bundle": {
+    "android": {
+      "minSdkVersion": 29
+    }
+  }
+}

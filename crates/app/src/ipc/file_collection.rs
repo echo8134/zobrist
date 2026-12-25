@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Manager as _, Window};
-use tauri_plugin_dialog::DialogExt as _;
+use tauri_plugin_dialog::{DialogExt as _, FileDialogBuilder, FilePath};
 use ts_rs::TS;
 use zobrist_store::{PgnHistory, pgn_states, prepare_pgn_restore, restore_pgn_state};
 
@@ -144,7 +144,7 @@ pub enum CollectionRequest {
         /// Absolute path returned by the desktop picker.
         path: PathBuf,
     },
-    /// Open one PGN dropped on the window and keep it in the collection.
+    /// Open one PGN or folder dropped on the window and keep it in the collection.
     DropPgnPaths {
         /// Absolute paths, with a missing value when an OS path cannot be represented as text.
         paths: Vec<Option<PathBuf>>,
@@ -227,11 +227,7 @@ impl CollectionFile {
         } else {
             &["zobrist", "pgn", "zip", "zst"]
         };
-        let dialog = window
-            .dialog()
-            .file()
-            .set_parent(window)
-            .add_filter("Game collections", extensions);
+        let dialog = file_dialog(window).add_filter("Game collections", extensions);
         // Linux file filters can hide mixed-case extensions.
         #[cfg(target_os = "linux")]
         let dialog = dialog.add_filter("All files", &["*"]);
@@ -339,7 +335,6 @@ impl CollectionRequest {
         write: Option<&super::RunningWrite>,
     ) -> io::Result<Response> {
         let data_directory = || window.path().app_local_data_dir().map_err(io::Error::other);
-        let file_dialog = || window.dialog().file().set_parent(window);
         let games = || window.state::<super::SharedGames>();
         match self {
             Self::LocalLibrary { action } => action.answer(window, &data_directory()?),
@@ -347,7 +342,7 @@ impl CollectionRequest {
             Self::CancelTablebaseDownload => Ok(games().cancel_tablebase_download()),
             Self::PollTablebaseDownload => Ok(games().poll_tablebase_download()),
             Self::PickEnginePath => Ok(Response::PickEnginePath {
-                path: picker_path(file_dialog().blocking_pick_file())?,
+                path: picker_path(file_dialog(window).blocking_pick_file())?,
             }),
             Self::EngineInventory { action } => action.answer(&data_directory()?, write),
             Self::CheckEngineUpdates => Ok(super::engine_catalog::check_updates()),
@@ -376,7 +371,7 @@ impl CollectionRequest {
             Self::DiscardAnalysedGames => Ok(games().discard_analysed_games()),
             Self::PickChessBaseSource => Ok(Response::PickChessBaseSource {
                 path: picker_path(
-                    file_dialog()
+                    file_dialog(window)
                         .add_filter("ChessBase databases", &["cbh", "2cbh"])
                         .blocking_pick_file(),
                 )?,
@@ -485,7 +480,9 @@ fn drop_paths(
 ) -> io::Result<AddedPgnPath> {
     let (reason, system) = match paths {
         [Some(path)] => match path.metadata() {
-            Ok(metadata) if metadata.is_dir() => (RefusalReason::DroppedFolder, None),
+            Ok(metadata) if metadata.is_dir() => {
+                return add(&directory?, PickerChoice::Folder, path, None);
+            }
             _ if !is_pgn(path) => (RefusalReason::NotPgn, None),
             Ok(metadata) if metadata.is_file() => {
                 return add(&directory?, PickerChoice::File, path, None);
@@ -593,12 +590,29 @@ fn open_listed(directory: io::Result<PathBuf>, path: PathBuf) -> io::Result<PgnF
     Ok(answer)
 }
 
-fn database_dialog(window: &Window) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
-    window
-        .dialog()
-        .file()
-        .set_parent(window)
-        .add_filter("zobrist databases", &["zobrist"])
+/// A dialog for files and folders that belongs to the window. A phone shows one app at a time, so
+/// there the dialog has no parent.
+pub(super) fn file_dialog(window: &Window) -> FileDialogBuilder<tauri::Wry> {
+    let dialog = window.dialog().file();
+    #[cfg(desktop)]
+    let dialog = dialog.set_parent(window);
+    dialog
+}
+
+/// Asks for a folder. A phone has no folders to choose, so there the answer is the same as when the
+/// player closes the dialog.
+pub(super) fn pick_folder(dialog: FileDialogBuilder<tauri::Wry>) -> Option<FilePath> {
+    #[cfg(desktop)]
+    return dialog.blocking_pick_folder();
+    #[cfg(mobile)]
+    {
+        drop(dialog);
+        None
+    }
+}
+
+fn database_dialog(window: &Window) -> FileDialogBuilder<tauri::Wry> {
+    file_dialog(window).add_filter("zobrist databases", &["zobrist"])
 }
 
 fn database_name(source: &Path) -> String {
@@ -679,9 +693,9 @@ fn save_dialog(
 
 impl PickerChoice {
     fn pick(self, window: &Window, folder: Option<PathBuf>) -> io::Result<Option<PathBuf>> {
-        let dialog = window.dialog().file().set_parent(window);
+        let dialog = file_dialog(window);
         let selected = match self {
-            Self::Folder => dialog.blocking_pick_folder(),
+            Self::Folder => pick_folder(dialog),
             Self::File => dialog
                 .add_filter("PGN files", &["pgn"])
                 .blocking_pick_file(),
@@ -707,10 +721,7 @@ impl PickerChoice {
 
 fn pick_database_source(window: &Window) -> io::Result<Option<PathBuf>> {
     let path = picker_path(
-        window
-            .dialog()
-            .file()
-            .set_parent(window)
+        file_dialog(window)
             .add_filter("Game collections", &["pgn", "zip", "zst"])
             .blocking_pick_file(),
     )?;
@@ -1187,6 +1198,29 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_folder_opens_like_one_from_the_picker() -> io::Result<()> {
+        let work = tempfile::tempdir()?;
+        let folder = work.path().join("Tournaments");
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("Final.pgn"), "1. e4 *\n")?;
+        let entry = json!({"kind":"Folder","name":"Tournaments","path":folder});
+        assert_eq!(
+            json!(drop_paths(
+                Ok(work.path().join("data")),
+                &[Some(folder.clone())]
+            )?),
+            json!({"type":"Folder","entry":entry,"entries":[entry],"children":[
+                {"kind":"File","name":"Final.pgn","path":folder.join("Final.pgn")}
+            ]})
+        );
+        assert_eq!(
+            json!(collection(&work.path().join("data"))?),
+            json!([entry])
+        );
+        Ok(())
+    }
+
+    #[test]
     fn refused_drops_leave_the_collection_and_recent_files_alone() -> io::Result<()> {
         let work = env::temp_dir().join(format!("zobrist-refused-drop-{}", process::id()));
         let data = work.join("data");
@@ -1202,7 +1236,6 @@ mod tests {
         for (paths, reason) in [
             (vec![Some(game.clone()), Some(second)], "oneFileAtATime"),
             (vec![Some(game), Some(notes.clone())], "oneFileAtATime"),
-            (vec![Some(folder)], "droppedFolder"),
             (vec![Some(notes)], "notPgn"),
         ] {
             assert_eq!(

@@ -620,6 +620,11 @@ fn publish_replacement(
     source: &File,
     original: &fs::Metadata,
 ) -> io::Result<()> {
+    // Check the path under the lock in case another append already published a longer collection.
+    #[cfg(not(windows))]
+    source.try_lock()?;
+    #[cfg(windows)]
+    let _alone = replace_alone(path)?;
     #[cfg(windows)]
     {
         // A replacement may have the same size and timestamps, but its header names another state.
@@ -632,9 +637,6 @@ fn publish_replacement(
             return Err(changed_collection());
         }
     }
-    // A Windows exclusive lock would block readers during preparation. Check the path
-    // under the lock in case another append already published a longer collection.
-    source.try_lock()?;
     let current = fs::symlink_metadata(path)?;
     if !current.is_file()
         || current.len() != original.len()
@@ -656,6 +658,29 @@ fn publish_replacement(
         }
     }
     fs::rename(prepared, path)
+}
+
+/// Stops other replacements of this collection while the file is open. A Windows lock on the
+/// collection itself would refuse its readers.
+#[cfg(windows)]
+fn replace_alone(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const SHARING_VIOLATION: i32 = 32;
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    name.push(".zobrist-lock");
+    File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .custom_flags(DELETE_ON_CLOSE)
+        .open(path.with_file_name(name))
+        .map_err(|error| match error.raw_os_error() {
+            Some(SHARING_VIOLATION) => io::ErrorKind::WouldBlock.into(),
+            _ => error,
+        })
 }
 
 fn changed_collection() -> io::Error {

@@ -679,6 +679,31 @@ fn a_replacement_writes_the_file_again_when_its_old_bytes_must_go_or_stay() {
 }
 
 #[test]
+fn no_game_is_lost_when_several_writers_replace_a_collection_at_once() {
+    let directory = Directory::new("several-writers").unwrap();
+    let path = directory.0.join("games");
+    let game = small_game(0).unwrap();
+    store(&path, std::slice::from_ref(&game)).unwrap();
+    let mut games = 1;
+    for round in 0..20 {
+        // With a second name the file must be replaced.
+        let copy = directory.0.join(format!("copy {round}"));
+        fs::hard_link(&path, &copy).unwrap();
+        std::thread::scope(|scope| {
+            let append = || append_database_game(&path, &game).is_ok();
+            let writers = [(); 4].map(|()| scope.spawn(append));
+            for writer in writers {
+                games += u64::from(writer.join().unwrap());
+            }
+        });
+        assert_eq!(Database::open(&path).unwrap().game_count(), games);
+    }
+    assert!(games > 20, "{games} games");
+    // The collection and its copies.
+    assert_eq!(directory.0.read_dir().unwrap().count(), 21);
+}
+
+#[test]
 fn a_collection_remembers_when_it_was_saved() {
     let directory = Directory::new("saves").unwrap();
     let path = directory.0.join("games");
