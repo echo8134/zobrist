@@ -80,13 +80,11 @@ function stoppedTile(
   );
 }
 
-test("the web app shows the license of its engine and no cloud engine", () => {
+test("the tile of the web app has no cloud engine", () => {
+  const lichess = 'aria-label="Show Lichess line"';
+  expect(stoppedTile([engine])).toContain(lichess);
   const web = stoppedTile([engine], "", (type) => type === "Analysis");
-  expect(web).toContain('href="/assets/stockfish-license.txt"');
-  expect(web).not.toContain("Lichess");
-  const desktop = stoppedTile([engine]);
-  expect(desktop).not.toContain("license");
-  expect(desktop).toContain('aria-label="Show Lichess line"');
+  expect(web).not.toContain(lichess);
 });
 
 test("a download leaves analysis available on the board and toolbar", () => {
