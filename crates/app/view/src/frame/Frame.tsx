@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import {
   type PointerEvent,
+  use,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -40,6 +41,7 @@ import {
   LibraryRevision,
   type Notices,
   ReceivingBoards,
+  Site,
   TablebaseFilesRevision,
 } from "../component";
 import { components, type PageName } from "../components/list";
@@ -252,6 +254,7 @@ export function Frame() {
     discard: () => void;
   }>();
   const [iconBarOpen, setIconBarOpen] = useState(sidebarOpensAtStart);
+  const site = use(Site);
   const [recording, setRecording] = useState(noSteps);
   const [lastSteps, setLastSteps] = useState<readonly Step[]>([]);
   // Absent until the first opening.
@@ -924,9 +927,11 @@ export function Frame() {
             ? page
             : undefined
         }
-        // Only the page can stop a recording.
+        // Only the page can stop a recording. The website brings a page that sends.
         onFeedback={
-          recording.active ? undefined : () => setFeedbackOpen(!feedbackOpen)
+          recording.active || site
+            ? undefined
+            : () => setFeedbackOpen(!feedbackOpen)
         }
         feedbackOpen={!!feedbackOpen}
         assistantOpen={!!assistantOpen}
