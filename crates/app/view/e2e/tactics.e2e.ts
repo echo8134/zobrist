@@ -29,7 +29,8 @@ const analysed = `[White "Ben"]
 
 1. f4 $6 {[%eval -0.60]} (1. e4 {[%eval 0.30]}) 1... e5 *
 `;
-const later = `[White "Dora"]
+const longName = `Dora ${"von und zu Langenfeld ".repeat(6)}`.trim();
+const later = `[White "${longName}"]
 [Black "Ada"]
 
 1. g4 $4 {[%eval -1.90]} (1. d4 {[%eval 0.20]}) 1... d5 *
@@ -146,13 +147,30 @@ describe("the page Tactics", () => {
         await app.$('header [role="tab"][aria-label="Tactics"]').click();
         await expect(pager()).toHaveText("3 of 4");
         await choice("Mistakes by").click();
-        await expect(bar().$('[role="menu"]').$("button=Dora")).toBeDisplayed();
+        await expect(
+          bar().$('[role="menu"]').$(`button=${longName}`),
+        ).toBeDisplayed();
         await app.keys("Escape");
         await expect(choice("Mistakes by")).toBeFocused();
         await panel().$("aria/Skip to next position").click();
         await expect(
           panel().$("p=The game went 1. g4??. Find a better move."),
         ).toBeDisplayed();
+
+        // A long name must not make a narrow page scroll sideways.
+        await app.setWindowSize(420, 800);
+        await app.waitUntil(
+          async () => Number(await app.execute("return innerWidth;")) === 420,
+        );
+        await choose("Mistakes by", longName);
+        await expect(pager()).toHaveText("1 of 1");
+        expect(
+          await app.execute(
+            "return arguments[0].scrollWidth <= arguments[0].clientWidth;",
+            await main().getElement(),
+          ),
+        ).toBe(true);
+        await app.setWindowSize(1280, 800);
 
         await choose("Open", "Plain");
         await expect(

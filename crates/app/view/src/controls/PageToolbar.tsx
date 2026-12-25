@@ -48,14 +48,14 @@ export function ToolbarMenu({
         ref={button}
         className={Icon ? `${trigger} ${primary}` : trigger}
         aria-label={current && `${name}: ${current}`}
-        title={current && name}
+        title={current && `${name}: ${current}`}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(!open)}
       >
         {Icon && <Icon aria-hidden="true" />}
-        {current ?? name}
+        <span>{current ?? name}</span>
         <ChevronDown aria-hidden="true" />
       </button>
       {open && (
