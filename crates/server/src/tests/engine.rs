@@ -189,7 +189,8 @@ impl Site {
 
     async fn credit(&self, account: &str, seconds: i64) -> Value {
         let path = format!("/accounts/{account}");
-        let credit = json!({"seconds":seconds});
+        let left = self.left(account).await.as_u64().unwrap_or(0);
+        let credit = json!({"seconds":seconds, "secondsLeft":left});
         self.preview
             .change_hours(&path, &self.preview.alice, &credit, StatusCode::OK)
             .await
@@ -367,19 +368,25 @@ async fn an_administrator_gives_time_and_only_then_an_account_has_the_engine() {
         (
             "/accounts/bob",
             bob,
-            json!({"seconds":1}),
+            json!({"seconds":1, "secondsLeft":1000}),
             StatusCode::FORBIDDEN,
         ),
         (
             "/accounts/nobody",
             alice,
-            json!({"seconds":1}),
+            json!({"seconds":1, "secondsLeft":0}),
             StatusCode::NOT_FOUND,
         ),
         (
             "/accounts/bob",
             alice,
-            json!({"seconds":0.5}),
+            json!({"seconds":0.5, "secondsLeft":1000}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "/accounts/bob",
+            alice,
+            json!({"seconds":1}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
@@ -398,6 +405,26 @@ async fn an_administrator_gives_time_and_only_then_an_account_has_the_engine() {
     let me = site.preview.get("/api/me", bob, StatusCode::OK).await;
     assert_eq!(me.get("engine"), None);
     site.preview.api(ask(bob), StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_that_is_sent_twice_is_added_once() {
+    let site = Site::without_hours(Preview::administered(&json!({})));
+    let (path, alice) = ("/accounts/bob", &site.preview.alice);
+    let credit = json!({"seconds":3600, "secondsLeft":0});
+    let hours = site
+        .preview
+        .change_hours(path, alice, &credit, StatusCode::OK)
+        .await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 3600);
+    assert_eq!(
+        site.preview
+            .change_hours(path, alice, &credit, StatusCode::CONFLICT)
+            .await,
+        json!({"error":"The engine time of this account has changed. Load it again."})
+    );
+    assert_eq!(site.left("bob").await, 3600);
+    assert_eq!(site.preview.logged().await.len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -421,7 +448,7 @@ async fn the_log_names_each_change_of_time_and_a_change_without_its_entry_is_ref
     fs::remove_dir_all(&folder).unwrap();
     fs::write(&folder, "").unwrap();
     let (alice, status) = (&site.preview.alice, StatusCode::SERVICE_UNAVAILABLE);
-    let credit = json!({"seconds":60});
+    let credit = json!({"seconds":60, "secondsLeft":0});
     site.preview
         .change_hours("/accounts/bob", alice, &credit, status)
         .await;
@@ -671,7 +698,7 @@ async fn a_file_that_cannot_be_read_blocks_only_the_engine_and_stays_as_it_is() 
         assert_eq!(site.preview.get(HOURS, &alice, status).await, refusal);
         for (path, body) in [
             ("", json!({"sharedSeconds":7200})),
-            ("/accounts/bob", json!({"seconds":3600})),
+            ("/accounts/bob", json!({"seconds":3600, "secondsLeft":3600})),
         ] {
             let answer = site.preview.change_hours(path, &alice, &body, status).await;
             assert_eq!(answer, refusal);
@@ -790,7 +817,7 @@ async fn signing_out_in_the_browser_ends_the_analysis() {
         (
             Method::POST,
             format!("/accounts/{account}"),
-            json!({"seconds":3600}),
+            json!({"seconds":3600, "secondsLeft":0}),
         ),
     ] {
         let request = browser.change(method, &format!("{HOURS}{path}"), &body);

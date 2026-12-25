@@ -58,6 +58,10 @@ const NOT_ALLOWED: ApiError = ApiError(
 );
 const NO_TICKET: ApiError = ApiError(StatusCode::UNAUTHORIZED, "Invalid or used ticket.");
 const INVALID: &str = "Expected a number of seconds.";
+const CHANGED: ApiError = ApiError(
+    StatusCode::CONFLICT,
+    "The engine time of this account has changed. Load it again.",
+);
 const NO_BOOK: ApiError = ApiError(
     StatusCode::SERVICE_UNAVAILABLE,
     "Cannot read or change the hours of the engine.",
@@ -441,10 +445,12 @@ struct Share {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Credit {
     /// Below zero to take time back.
     seconds: i64,
+    /// The balance that the administrator saw. A request that arrives twice then counts once.
+    seconds_left: u64,
 }
 
 async fn overview(State(remote): State<Remote>) -> Result<Json<Book>, ApiError> {
@@ -458,7 +464,10 @@ async fn share(
 ) -> Result<Json<Book>, ApiError> {
     let Json(share) = share.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
-        .change(move |hours| hours.share(&user.id, share.shared_seconds))
+        .change(move |hours| {
+            let shared = hours.share(&user.id, share.shared_seconds);
+            shared.map_err(|_| NO_BOOK)
+        })
         .await
 }
 
@@ -475,23 +484,26 @@ async fn credit(
         .ok_or(ApiError(StatusCode::NOT_FOUND, "Account not found."))?;
     let Json(credit) = credit.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
-        .change(move |hours| hours.credit(&user.id, account, credit.seconds))
+        .change(move |hours| {
+            match hours.credit(&user.id, account, credit.seconds_left, credit.seconds) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(CHANGED),
+                Err(_) => Err(NO_BOOK),
+            }
+        })
         .await
 }
 
 impl Remote {
     async fn change(
         self,
-        change: impl FnOnce(&Hours) -> Result<(), Reason> + Send + 'static,
+        change: impl FnOnce(&Hours) -> Result<(), ApiError> + Send + 'static,
     ) -> Result<Json<Book>, ApiError> {
         spawn_blocking(move || {
-            change(&self.0.hours).ok()?;
-            self.0.hours.book()
+            change(&self.0.hours)?;
+            self.0.hours.book().map(Json).ok_or(NO_BOOK)
         })
         .await
-        .ok()
-        .flatten()
-        .map(Json)
-        .ok_or(NO_BOOK)
+        .map_err(|_| NO_BOOK)?
     }
 }

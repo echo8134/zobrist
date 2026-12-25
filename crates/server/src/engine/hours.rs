@@ -193,20 +193,30 @@ impl Hours {
     }
 
     /// Adds time to the balance of an account, or takes some back. Taking back all of it takes the
-    /// engine away too.
-    pub(super) fn credit(&self, by: &str, account: String, seconds: i64) -> Result<(), Reason> {
+    /// engine away too. Changes nothing and answers `false` if the balance is not `expected`.
+    pub(super) fn credit(
+        &self,
+        by: &str,
+        account: String,
+        expected: u64,
+        seconds: i64,
+    ) -> Result<bool, Reason> {
         self.change(|book| {
-            let before = book.accounts.remove(&account);
+            let before = book.accounts.get(&account).copied();
             let from = before.map_or(0, |balance| balance.seconds_left);
+            if from != expected {
+                return Ok(false);
+            }
             let to = from.saturating_add_signed(seconds);
             let after = (to > 0).then_some(TimeLeft { seconds_left: to });
             if before != after {
                 let account = account.clone();
                 self.log(by, Event::EngineTimeChanged { account, from, to })?;
             }
+            book.accounts.remove(&account);
             book.accounts
                 .extend(after.map(|balance| (account, balance)));
-            Ok(())
+            Ok(true)
         })
     }
 

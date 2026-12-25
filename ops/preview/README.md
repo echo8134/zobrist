@@ -291,10 +291,12 @@ and restart the server, which joins the group only at its start.
 An administrator reads the hours with `GET /api/admin/engine`.
 `{"sharedSeconds":36000}` sent to `PUT /api/admin/engine` sets what all accounts
 together may use in a month (UTC). Each account also has a balance, which does not
-end with the month. `{"seconds":3600}` sent to `POST /api/admin/engine/accounts/ID`
-adds an hour to it, and a number below zero takes time back. Taking back all of it
-takes the engine away within 30 seconds. Both start at 0, and the log names every
-change.
+end with the month. `{"seconds":3600,"secondsLeft":0}` sent to
+`POST /api/admin/engine/accounts/ID` adds an hour to it, and `seconds` below zero
+takes time back. `secondsLeft` is the balance as last read. If it is another one by
+now, the answer is 409 and nothing changes, so a request that arrives twice counts
+once. Taking back all of it takes the engine away within 30 seconds. Both start at 0,
+and the log names every change.
 
 The server keeps the balances and the used time in `preview.json.analyses/engine.json`.
 If that file is damaged, nobody has the engine, and the server neither changes
