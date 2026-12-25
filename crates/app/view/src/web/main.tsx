@@ -17,6 +17,7 @@ import {
   type Session,
 } from "./Login";
 import { References } from "./References";
+import { savedTheme, saveTheme } from "./theme";
 
 const initialError = loginMessage(
   new URLSearchParams(location.search).get("login"),
@@ -165,7 +166,7 @@ function Workspace({
   update: (user: User) => void;
   signOut: () => void;
 }) {
-  const [theme, setTheme] = useState("System");
+  const [theme, setTheme] = useState<string>(savedTheme);
   const [generation, setGeneration] = useState(0);
   const [closed, setClosed] = useState(false);
   const active = editor ?? (closed ? undefined : { title: "", pgn: "*" });
@@ -277,7 +278,10 @@ function Workspace({
           onPending={setPending}
           onClose={() => setClosed(true)}
           theme={theme}
-          setTheme={setTheme}
+          setTheme={(name) => {
+            saveTheme(name);
+            setTheme(name);
+          }}
           account={
             <>
               <span className="user truncate" title={user.name}>
