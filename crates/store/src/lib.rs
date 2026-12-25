@@ -138,7 +138,7 @@ pub use reference::ReferenceCount;
 pub use search_text::{PlayerSearch, SearchText};
 
 pub use upgrade::upgrade_database;
-pub use writer::DatabaseWriter;
+pub use writer::{DatabaseWriter, publish_new};
 
 use std::error::Error;
 use std::fmt;

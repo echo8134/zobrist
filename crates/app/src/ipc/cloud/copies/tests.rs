@@ -562,3 +562,51 @@ fn a_disk_has_to_hold_the_whole_file() {
     );
     assert!(check_room(None, whole, whole).is_ok());
 }
+
+#[test]
+fn a_file_that_takes_the_name_at_the_last_moment_stays() {
+    let bytes = database("First");
+    let host = Host::serve(vec![Offered::new(bytes.clone(), "2026-12-01")], &[]);
+    let app = host.app();
+    // Another import holds the list of the databases until its own file has the name.
+    let list = lock_collection(host.profile.path(), "databases.lock").unwrap();
+    let copy = thread::scope(|scope| {
+        let running = scope.spawn(|| app.start());
+        app.wait_for("Checking", bytes.len());
+        thread::sleep(Duration::from_millis(100));
+        fs::write(host.path(), "mine").unwrap();
+        drop(list);
+        running.join().unwrap().unwrap()
+    });
+    let path = host.profile.path().join("Archive 2.zobrist");
+    assert_eq!(copy["path"], json!(path));
+    assert_eq!(fs::read(host.path()).unwrap(), b"mine");
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert!(!host.part().exists());
+    let texts = ["Archive", "Archive 2"].map(|name| {
+        let text = format!("{name} (source and license).txt");
+        host.profile.path().join(text).exists()
+    });
+    assert_eq!(texts, [false, true]);
+}
+
+#[test]
+fn a_file_that_cannot_get_its_name_says_why_and_stays_complete() {
+    let bytes = database("First");
+    let host = Host::serve(vec![Offered::new(bytes, "2026-12-01")], &[]);
+    let text = host.profile.path().join("Archive (source and license).txt");
+    fs::create_dir(&text).unwrap();
+    let app = host.app();
+    let download = app.start().unwrap()["download"].clone();
+    assert_eq!(download["stage"], "Paused");
+    let message = download["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!("Could not write {}.", text.display())),
+        "{message}"
+    );
+    assert!(!host.path().exists());
+
+    fs::remove_dir(text).unwrap();
+    assert!(app.go_on()["installed"].is_object());
+    assert_eq!(host.starts(), [0]);
+}

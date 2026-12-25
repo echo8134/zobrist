@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 use sysinfo::{DiskRefreshKind, Disks};
 use ts_rs::TS;
 use url::Url;
-use zobrist_store::{Database, FORMAT_VERSION, OpenError, PendingWrite};
+use zobrist_store::{Database, FORMAT_VERSION, OpenError, PendingWrite, publish_new};
 
 use super::{
     ACCOUNT_LIMIT, CONNECT_WAIT, CloudConnection, CloudRefusal, CloudState, REPLY_WAIT, RootCerts,
@@ -583,17 +583,16 @@ impl CloudState {
             }),
         };
         let result = begun.map(|()| {
-            let finished = self
-                .load(directory, collection, task)
-                .and_then(|copy| match copy {
-                    Some(copy) => install(directory, collection, &copy, task),
-                    None => Ok(()),
-                });
-            // A failure can also come from the pause, which needs no explanation. Any other reason
-            // stays with the download, since the page that asked may be closed.
-            if let Err(failure) = finished
-                && task.check().is_ok()
-            {
+            // A pause needs no explanation. Any other reason to stop stays with the download, since
+            // the page that asked may be closed.
+            let failure = match self.load(directory, collection, task) {
+                Ok(Some(copy)) => install(directory, collection, &copy, task)
+                    .err()
+                    .filter(|error| error.kind() != ErrorKind::Interrupted),
+                Ok(None) => None,
+                Err(error) => task.check().is_ok().then_some(error),
+            };
+            if let Some(failure) = failure {
                 copies.say(collection, Some(failure.to_string()));
             }
         });
@@ -827,22 +826,33 @@ fn install(
         return Ok(());
     };
     let folder = folder(&copy.path)?;
-    // The player may have saved another file under this name since the start.
-    let path = if copy.path.exists() {
-        let name = copy.path.file_stem().unwrap_or_default().to_string_lossy();
-        folder.join(new_database_name(Some(folder), &name))
-    } else {
-        copy.path.clone()
+    let name = |path: &Path| {
+        let name = path.file_stem().unwrap_or_default();
+        name.to_string_lossy().into_owned()
     };
     let card = CollectionCard::reference(copy.name.clone());
-    publish_listed(directory, &path, Some(card), task, || {
-        // The license asks for this text beside the games. It stays when the app is gone.
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        fs::write(
-            folder.join(format!("{name} (source and license).txt")),
-            &file.notice,
-        )?;
-        fs::rename(copy.part(), &path)?;
+    publish_listed(directory, Some(card), task, || {
+        // The player may have saved another file under this name since the start.
+        let free = || folder.join(new_database_name(Some(folder), &name(&copy.path)));
+        let mut path = if copy.path.exists() {
+            free()
+        } else {
+            copy.path.clone()
+        };
+        loop {
+            // The license asks for this text beside the games. It stays when the app is gone.
+            let text = folder.join(format!("{} (source and license).txt", name(&path)));
+            fs::write(&text, &file.notice).map_err(|error| written(&error, &text))?;
+            match publish_new(&copy.part(), &path) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists && path.exists() => {
+                    path = free();
+                }
+                Err(error) => return Err(written(&error, &path)),
+                Ok(()) => break,
+            }
+        }
+        // Some drives give the name by a rename, and then the unfinished file is already gone.
+        let _removed = fs::remove_file(copy.part());
         edit(directory, |copies| {
             let installed = Some(file.clone());
             copies.insert(
@@ -854,7 +864,8 @@ fn install(
                     download: None,
                 },
             );
-        })
+        })?;
+        Ok(path)
     })
 }
 

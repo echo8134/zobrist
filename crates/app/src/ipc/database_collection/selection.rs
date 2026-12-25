@@ -193,24 +193,23 @@ pub(super) fn save_new(
     card: Option<CollectionCard>,
     task: &PendingWrite,
 ) -> io::Result<()> {
-    publish_listed(directory, destination, card, task, || {
+    publish_listed(directory, card, task, || {
         let refused = |error: io::Error| refusal(&error, destination);
         let mut writer = DatabaseWriter::create(destination).map_err(refused)?;
         for game in games {
             writer.push(game).map_err(refused)?;
         }
         writer.finish().map_err(refused)?;
-        Ok(())
+        Ok(destination.to_owned())
     })
 }
 
-/// Runs the step that brings a new collection to its destination and lists it in Files.
+/// Runs the step that gives a new collection its name, and lists the path from its answer in Files.
 pub(in crate::ipc) fn publish_listed(
     directory: &Path,
-    destination: &Path,
     card: Option<CollectionCard>,
     task: &PendingWrite,
-    publish: impl FnOnce() -> io::Result<()>,
+    publish: impl FnOnce() -> io::Result<PathBuf>,
 ) -> io::Result<()> {
     // Read both lists first. A damaged one must not leave a collection that Files cannot show.
     let list = directory.join("databases.json");
@@ -218,13 +217,13 @@ pub(in crate::ipc) fn publish_listed(
     let mut cards = library::read(directory)?;
     // Claimed before staging, as for an export.
     task.begin_publication()?;
-    publish()?;
+    let destination = publish()?;
     let labelled = card.map_or(Ok(()), |card| {
-        cards.insert(destination.to_owned(), card);
+        cards.insert(destination.clone(), card);
         library::publish(directory, &cards)
     });
     labelled
-        .and_then(|()| catalog.update(|paths| paths.insert(destination.to_owned())))
+        .and_then(|()| catalog.update(|paths| paths.insert(destination.clone())))
         .map_err(|error| {
             io::Error::new(
                 error.kind(),
