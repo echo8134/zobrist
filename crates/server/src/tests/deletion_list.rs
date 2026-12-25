@@ -286,6 +286,25 @@ async fn one_account_has_at_most_1000_entries_and_can_still_go_as_a_whole() {
 }
 
 #[tokio::test]
+async fn too_many_deletions_keep_the_analysis() {
+    let mut preview = Preview::new();
+    let id = preview.create_analysis().await;
+    let time = now();
+    let entries: Vec<_> = (1..=1000)
+        .map(|number| training(number, time, "alice", number))
+        .collect();
+    fs::write(preview.list(), signed(1001, time, &entries)).unwrap();
+    preview.configure(&json!({}));
+    assert_eq!(
+        preview
+            .delete_analysis(&id, &preview.alice, StatusCode::TOO_MANY_REQUESTS)
+            .await,
+        json!({"error":"This account deleted too often in the last weeks. Try again later."})
+    );
+    assert!(preview.alice_analysis(&id).join("1.json").exists());
+}
+
+#[tokio::test]
 async fn a_full_list_drops_its_oldest_entry() {
     let mut preview = Preview::new();
     let time = now();
@@ -374,7 +393,7 @@ async fn a_restored_copy_forgets_what_was_deleted_after_it() {
     assert!(account.contains("\"active\""));
     assert_eq!(
         repeat(&config, &preview.list(), &[]).await,
-        Ok(json!({"accounts":1,"training":1}))
+        Ok(json!({"accounts":1,"analyses":0,"training":1}))
     );
     assert!(!folder.join(folder_name(ONE)).exists());
     assert!(!folder.join("restored").exists());
@@ -399,13 +418,49 @@ async fn a_restored_copy_forgets_what_was_deleted_after_it() {
     assert_eq!(
         entry,
         &json!({"time":entry["time"],"by":"The server","kind":"deletionsRepeated",
-            "accounts":1,"training":1})
+            "accounts":1,"analyses":0,"training":1})
     );
     let stored: String = fs::read_dir(folder.join("log"))
         .unwrap()
         .map(|day| fs::read_to_string(day.unwrap().path()).unwrap())
         .collect();
     assert!(!stored.contains("same@example.test"));
+}
+
+#[tokio::test]
+async fn a_restored_copy_forgets_the_analyses_that_were_deleted_after_it() {
+    let mut preview = Preview::new();
+    let before = preview.create_analysis().await;
+    preview
+        .delete_analysis(&before, &preview.alice, StatusCode::OK)
+        .await;
+    let kept = preview.create_analysis().await;
+    let id = preview.create_analysis().await;
+    let config = preview.restored_copy();
+    let later = preview.create_analysis().await;
+    for id in [&id, &later] {
+        preview
+            .delete_analysis(id, &preview.alice, StatusCode::OK)
+            .await;
+    }
+    let (header, entries) = read(&preview.list());
+    assert_eq!(header["next"], 4);
+    assert_eq!(
+        entries[1],
+        json!({"number":2,"time":entries[1]["time"],"account":folder_name("alice"),
+            "kind":"analysis","analysis":id})
+    );
+    assert_eq!(
+        repeat(&config, &preview.list(), &[]).await,
+        Ok(json!({"accounts":0,"analyses":2,"training":0}))
+    );
+    preview.app = router(&config, None).unwrap();
+    assert_eq!(
+        preview
+            .get("/api/analyses", &preview.alice, StatusCode::OK)
+            .await,
+        json!({"items":[{"id":kept,"title":"Alapin","version":1}]})
+    );
 }
 
 #[tokio::test]
@@ -426,7 +481,7 @@ async fn a_repetition_that_stopped_can_run_again() {
         fs::write(folder.join("restored"), "").unwrap();
         assert_eq!(
             repeat(&config, &preview.list(), &[]).await,
-            Ok(json!({"accounts":1,"training":0}))
+            Ok(json!({"accounts":1,"analyses":0,"training":0}))
         );
         assert!(!account.exists());
     }
@@ -434,7 +489,7 @@ async fn a_repetition_that_stopped_can_run_again() {
     fs::write(folder.join("restored"), "").unwrap();
     assert_eq!(
         repeat(&config, &preview.list(), &[]).await,
-        Ok(json!({"accounts":0,"training":0}))
+        Ok(json!({"accounts":0,"analyses":0,"training":0}))
     );
     assert!(router(&config, None).is_ok());
 }
@@ -456,7 +511,7 @@ async fn a_repetition_that_fails_leaves_the_list_of_the_copy() {
     fs::remove_file(folder.join("engine.json")).unwrap();
     assert_eq!(
         repeat(&config, &preview.list(), &[]).await,
-        Ok(json!({"accounts":1,"training":0}))
+        Ok(json!({"accounts":1,"analyses":0,"training":0}))
     );
 }
 
@@ -484,7 +539,7 @@ async fn a_copy_that_is_too_old_needs_the_exact_numbers_that_are_missing() {
     assert!(folder.join("restored").exists());
     assert_eq!(
         repeat(&config, &newest, &["--without", "1-3"]).await,
-        Ok(json!({"accounts":0,"training":1}))
+        Ok(json!({"accounts":0,"analyses":0,"training":1}))
     );
 
     // The results never reached the copy, but the device must not send them again.
@@ -572,7 +627,7 @@ async fn kinds_of_a_newer_version_are_kept_but_not_repeated() {
     let config = preview.restored_copy();
     assert_eq!(
         repeat(&config, &preview.list(), &[]).await,
-        Ok(json!({"accounts":0,"training":0}))
+        Ok(json!({"accounts":0,"analyses":0,"training":0}))
     );
 
     let preview = Preview::new();
@@ -609,7 +664,7 @@ async fn a_folder_without_a_record_goes_too() {
     .unwrap();
     assert_eq!(
         repeat(&config, &newest, &[]).await,
-        Ok(json!({"accounts":2,"training":0}))
+        Ok(json!({"accounts":2,"analyses":0,"training":0}))
     );
     assert!(!account.exists());
 }

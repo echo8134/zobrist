@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -819,11 +819,21 @@ impl Storage {
         Ok(())
     }
 
-    /// No account is deleted while this is held. One that is already gone stays unknown.
+    /// No account or analysis is deleted while this is held. An account that is already gone stays
+    /// unknown.
     pub(super) fn writing(&self) -> RwLockReadGuard<'_, ()> {
         self.0
             .writing
             .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for every save that has begun and holds back new ones, so that none of them brings back
+    /// a part of what is deleted meanwhile.
+    pub(super) fn alone(&self) -> RwLockWriteGuard<'_, ()> {
+        self.0
+            .writing
+            .write()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -834,11 +844,7 @@ impl Storage {
         id: &str,
         forget: impl FnOnce() -> io::Result<()>,
     ) -> Result<(), Refusal> {
-        let _alone = self
-            .0
-            .writing
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _alone = self.alone();
         let mut accounts = self.accounts();
         let account = accounts.get(id).ok_or(Refusal::Unknown)?;
         if !matches!(account.record.standing, Standing::Blocked { .. }) {
@@ -914,7 +920,7 @@ impl Storage {
         })
     }
 
-    /// Counts a file that has another length now. No limit stops this, because a full account must
+    /// Counts what has another length now. No limit stops this, because a full account must
     /// be able to delete.
     pub(super) fn count(&self, id: &str, from: u64, to: u64) {
         if let Some(account) = self.accounts().get_mut(id) {
@@ -1023,7 +1029,7 @@ fn blocks(length: u64) -> u64 {
 }
 
 /// Everything in the folder of an account that it saved itself.
-fn used(folder: &Path) -> io::Result<u64> {
+pub(super) fn used(folder: &Path) -> io::Result<u64> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),

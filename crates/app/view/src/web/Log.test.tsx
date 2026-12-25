@@ -115,13 +115,13 @@ test("the log says how many deletions the server repeated after a restore", () =
     {
       ...page,
       entries: [
-        { ...repeated, accounts: 1, training: 2 },
-        { ...repeated, accounts: 1, training: 0 },
+        { ...repeated, accounts: 1, analyses: 3, training: 2 },
+        { ...repeated, accounts: 1, analyses: 0, training: 0 },
       ],
     },
   );
   expect(texts.map((text) => text.replace(/ \| [^|]*$/, ""))).toEqual([
-    "The server | repeated 3 deletions after a backup was restored | The server",
+    "The server | repeated 6 deletions after a backup was restored | The server",
     "The server | repeated 1 deletion after a backup was restored | The server",
   ]);
 });

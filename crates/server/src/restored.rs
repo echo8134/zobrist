@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
+use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::Path;
 
@@ -25,6 +26,9 @@ const SERVER: &str = "The server";
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub(super) struct Repeated {
     accounts: u64,
+    /// An entry in the log from before analyses were counted has none.
+    #[serde(default)]
+    analyses: u64,
     training: u64,
 }
 
@@ -78,6 +82,7 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
     for entry in newest.since(known.next()) {
         match entry.deletion {
             Deletion::Account => repeated.accounts += 1,
+            Deletion::Analysis { .. } => repeated.analyses += 1,
             Deletion::Training { .. } => repeated.training += 1,
             Deletion::Unknown(_) => {
                 return Err(
@@ -110,6 +115,13 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
                         .map_err(|_| "Cannot change the hours of the engine.")?;
                 }
                 storage.remove_again(&name)?;
+            }
+            Deletion::Analysis { analysis } => {
+                let analysis = folder.join(name).join(hex::encode(analysis));
+                match fs::remove_dir_all(analysis) {
+                    Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+                    _ => {}
+                }
             }
             Deletion::Training { round } => training::forget(&folder.join(name), round)?,
             // Refused above.

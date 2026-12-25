@@ -18,8 +18,9 @@ use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use zobrist_core::pgn;
 
+use crate::deletions::{self, Deletion, TOO_MANY};
 use crate::diagnostics::{Action, Category, SaveDiagnostics, Step};
-use crate::storage::Storage;
+use crate::storage::{Storage, used};
 use crate::{ApiError, User};
 
 const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Analysis not found.");
@@ -50,7 +51,7 @@ pub(super) static GAMES: Semaphore = Semaphore::const_new(4);
 pub(super) fn routes(storage: Storage, diagnostics: Option<SaveDiagnostics>) -> Router {
     Router::new()
         .route("/analyses", get(list).post(create))
-        .route("/analyses/{id}", get(latest).put(update))
+        .route("/analyses/{id}", get(latest).put(update).delete(delete))
         .route("/analyses/{id}/versions", get(history))
         .route("/analyses/{id}/versions/{version}", get(previous))
         .layer(DefaultBodyLimit::max(ANALYSIS_BYTES + 64))
@@ -223,7 +224,12 @@ async fn list(
             }
             let directory = entry.path();
             if let Some(version) = newest(&directory)? {
-                let Some(analysis) = read_version(&directory, &id, version)? else {
+                let read = match read_version(&directory, &id, version) {
+                    // It was deleted since its folder was listed.
+                    Err(Failure::Answer(_)) => continue,
+                    read => read?,
+                };
+                let Some(analysis) = read else {
                     warning = Some(
                         "Some saved analyses are hidden because their latest version is damaged.",
                     );
@@ -325,6 +331,20 @@ async fn update(
         publish(&accounts, &owner, id, draft, version)
     })
     .await
+}
+
+async fn delete(
+    State(storage): State<Storage>,
+    Extension(user): Extension<User>,
+    path: Result<RoutePath<String>, PathRejection>,
+) -> Result<Json<()>, ApiError> {
+    let RoutePath(id) = path.map_err(|_| NOT_FOUND)?;
+    let (accounts, owner) = (storage.clone(), user.id.clone());
+    with_library(storage, user, move |folder| {
+        remove(&accounts, &owner, folder, &id)
+    })
+    .await
+    .map_err(ApiError::from)
 }
 
 fn parse(body: Body, updating: bool) -> Result<Draft, ApiError> {
@@ -478,6 +498,9 @@ fn publish(
     let reservation = accounts.reserve(owner, content.len() as u64).ok_or(FULL)?;
     if version == 1 {
         fs::create_dir_all(&directory).map_err(storage(Step::CreateDirectory))?;
+    } else if !directory.is_dir() {
+        // It was deleted since the version before was read.
+        return Err(NOT_FOUND.into());
     }
     let mut staged = NamedTempFile::new_in(&directory).map_err(storage(Step::StageVersion))?;
     staged
@@ -499,4 +522,29 @@ fn publish(
         })?;
     reservation.keep();
     Ok(analysis)
+}
+
+/// If this stops halfway, the analysis is still there to be deleted again.
+fn remove(accounts: &Storage, owner: &str, folder: &Path, id: &str) -> Result<(), Failure> {
+    let directory = folder.join(id);
+    let mut analysis = [0; 16];
+    if !valid_id(id) || hex::decode_to_slice(id, &mut analysis).is_err() {
+        return Err(NOT_FOUND.into());
+    }
+    let _alone = accounts.alone();
+    if !directory.is_dir() {
+        return Err(NOT_FOUND.into());
+    }
+    let before = used(&directory).map_err(|_| STORAGE)?;
+    accounts
+        .deletions()
+        .add(owner, Deletion::Analysis { analysis })
+        .map_err(|failure| match failure {
+            deletions::Failure::TooMany => TOO_MANY,
+            deletions::Failure::Storage => STORAGE,
+        })?;
+    let removed = fs::remove_dir_all(&directory);
+    let after = used(&directory).map_err(|_| STORAGE)?;
+    accounts.count(owner, before, after);
+    Ok(removed.map_err(|_| STORAGE)?)
 }

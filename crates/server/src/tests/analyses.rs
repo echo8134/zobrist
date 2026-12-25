@@ -6,6 +6,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::join;
+use tower::ServiceExt as _;
 
 use super::{Preview, router};
 
@@ -436,4 +438,127 @@ async fn invalid_input_does_not_create_history() {
     preview
         .api(save(&uri, &preview.alice, &valid), StatusCode::OK)
         .await;
+}
+
+impl Preview {
+    pub(super) async fn delete_analysis(&self, id: &str, code: &str, status: StatusCode) -> Value {
+        let request = Request::delete(format!("{LIST}/{id}"))
+            .header(header::AUTHORIZATION, format!("Bearer {code}"))
+            .body(Body::empty())
+            .unwrap();
+        self.api(request, status).await
+    }
+
+    async fn used(&self) -> Value {
+        let profile = self.get("/api/me", &self.alice, StatusCode::OK).await;
+        profile["usedBytes"].clone()
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_analysis_is_gone_with_all_its_versions() {
+    let preview = Preview::new();
+    let kept = preview.create_analysis().await;
+    let id = preview.create_analysis().await;
+    let uri = format!("{LIST}/{id}");
+    for version in [1, 2] {
+        let edit = json!({"title":"Sicilian","pgn":SECOND,"version":version});
+        preview
+            .api(save(&uri, &preview.alice, &edit), StatusCode::OK)
+            .await;
+    }
+    assert_eq!(preview.used().await, 4 * 4096);
+    let not_found = json!({"error":"Analysis not found."});
+    assert_eq!(
+        preview
+            .delete_analysis(&id, &preview.bob, StatusCode::NOT_FOUND)
+            .await,
+        not_found
+    );
+
+    assert_eq!(
+        preview
+            .delete_analysis(&id, &preview.alice, StatusCode::OK)
+            .await,
+        Value::Null
+    );
+    assert_eq!(
+        preview.get(LIST, &preview.alice, StatusCode::OK).await,
+        json!({"items":[{"id":kept,"title":"Alapin","version":1}]})
+    );
+    assert_eq!(preview.used().await, 4096);
+    assert!(!preview.alice_analysis(&id).exists());
+    for uri in [
+        &uri,
+        &format!("{uri}/versions"),
+        &format!("{uri}/versions/1"),
+    ] {
+        assert_eq!(
+            preview
+                .get(uri, &preview.alice, StatusCode::NOT_FOUND)
+                .await,
+            not_found
+        );
+    }
+    let edit = json!({"title":"Sicilian","pgn":SECOND,"version":3});
+    preview
+        .api(save(&uri, &preview.alice, &edit), StatusCode::NOT_FOUND)
+        .await;
+    for id in [&id, "account.json", "..", &kept.to_uppercase()] {
+        preview
+            .delete_analysis(id, &preview.alice, StatusCode::NOT_FOUND)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_damaged_analysis_can_be_deleted() {
+    let preview = Preview::new();
+    let id = preview.create_analysis().await;
+    fs::write(preview.alice_analysis(&id).join("2.json"), b"{").unwrap();
+    preview
+        .delete_analysis(&id, &preview.alice, StatusCode::OK)
+        .await;
+    assert_eq!(
+        preview.get(LIST, &preview.alice, StatusCode::OK).await,
+        json!({"items":[]})
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_analysis_that_goes_while_the_list_is_read_is_left_out() {
+    let preview = Preview::new();
+    let kept = preview.create_analysis().await;
+    let id = preview.create_analysis().await;
+    // The folder has this name, but nobody can open the file any more.
+    let gone = preview.alice_analysis(&id).join("2.json");
+    std::os::unix::fs::symlink("gone", gone).unwrap();
+    assert_eq!(
+        preview.get(LIST, &preview.alice, StatusCode::OK).await,
+        json!({"items":[{"id":kept,"title":"Alapin","version":1}]})
+    );
+}
+
+#[tokio::test]
+async fn a_save_during_a_deletion_brings_nothing_back() {
+    let preview = Preview::new();
+    for _ in 0..50 {
+        let id = preview.create_analysis().await;
+        let edit = json!({"title":"Sicilian","pgn":SECOND,"version":1});
+        let edit = save(&format!("{LIST}/{id}"), &preview.alice, &edit);
+        // The files are read, written and deleted on threads of their own.
+        let (edited, _, _) = join!(
+            preview.app.clone().oneshot(edit),
+            preview.get(LIST, &preview.alice, StatusCode::OK),
+            preview.delete_analysis(&id, &preview.alice, StatusCode::OK),
+        );
+        let status = edited.unwrap().status();
+        assert!(
+            [StatusCode::OK, StatusCode::NOT_FOUND].contains(&status),
+            "{status}"
+        );
+        assert!(!preview.alice_analysis(&id).exists());
+        assert_eq!(preview.used().await, 0);
+    }
 }

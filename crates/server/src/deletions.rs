@@ -9,11 +9,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::http::StatusCode;
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
+
+use crate::ApiError;
 
 const LIST: &str = "deletions.jsonl";
 /// Made by the server and left out of every backup, so that only this server can sign.
@@ -24,6 +27,10 @@ const KEPT: u64 = 35 * 24 * 60 * 60;
 const MOST: usize = 20_000;
 /// Keeps one account from pushing out the entries of the others.
 const MOST_OF_ONE: usize = 1_000;
+pub(super) const TOO_MANY: ApiError = ApiError(
+    StatusCode::TOO_MANY_REQUESTS,
+    "This account deleted too often in the last weeks. Try again later.",
+);
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -32,6 +39,11 @@ pub(super) enum Deletion {
     /// The training results of an account begin with this round afterwards.
     Training {
         round: u64,
+    },
+    Analysis {
+        /// The ID in the address of the analysis, which names its folder too.
+        #[serde(with = "hex::serde")]
+        analysis: [u8; 16],
     },
     /// From a newer version. After a step back to this one, the list still has to keep it.
     #[serde(untagged)]

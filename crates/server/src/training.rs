@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 use tokio::task::spawn_blocking;
 
-use crate::deletions::{Deletion, Failure};
+use crate::deletions::{Deletion, Failure, TOO_MANY};
 use crate::storage::Storage;
 use crate::{ApiError, User};
 
@@ -37,10 +37,6 @@ const LIST_BYTES: u64 = 100 * 1024 * 1024;
 const FAILED: ApiError = ApiError(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Cannot access the training results.",
-);
-const TOO_MANY: ApiError = ApiError(
-    StatusCode::TOO_MANY_REQUESTS,
-    "This account deleted too often in the last weeks. Try again later.",
 );
 
 #[derive(Clone)]

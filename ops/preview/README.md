@@ -137,6 +137,9 @@ analysis counts towards the limit, in blocks of 4,096 bytes. An account over its
 limit can still open everything. The free disk space is not checked, so choose a
 total that the disk and its backups can hold.
 
+A player deletes an analysis with all its versions with `DELETE /api/analyses/ID`,
+which frees its space at once. It cannot be taken back, so an app has to ask first.
+
 An administrator lists all accounts with `GET /api/admin/accounts` and decides
 with `PUT /api/admin/accounts/ID`. The body is
 `{"state":"active","storageBytes":1073741824}`, or the same with `blocked`. The
@@ -476,9 +479,9 @@ refuses to start with it. While it is stopped, repeat the deletions as its accou
   --repeat-deletions /mnt/backup/deletions.jsonl
 ```
 
-The call prints how many accounts and training results it deleted, such as
-`{"accounts":1,"training":0}`, puts the list in place and removes `restored`. If it
-stops before that, run it again. For a move, use the list in the backup itself.
+The call prints how many accounts, analyses and training results it deleted, such as
+`{"accounts":1,"analyses":2,"training":0}`, puts the list in place and removes
+`restored`. If it stops before that, run it again. For a move, use the list in the backup itself.
 
 A copy older than 35 days can lack deletions that the list does not have any more. The
 call then changes nothing and names their numbers. What they deleted stays in the copy
