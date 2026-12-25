@@ -263,7 +263,11 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
 
 type AccountProps = { active: boolean; onAccountChange: () => void };
 
-export function UserPage({ active, onAccountChange }: AccountProps) {
+export function UserPage({
+  active,
+  onAccountChange,
+  onZobristChange,
+}: AccountProps & { onZobristChange: () => void }) {
   const { account, busy, error, change } = useAccount(
     lichessAccount,
     active,
@@ -277,7 +281,7 @@ export function UserPage({ active, onAccountChange }: AccountProps) {
   const message = error || (account?.state === "Refused" && account.message);
   return (
     <div className={content}>
-      <ZobristProfile active={active} onAccountChange={onAccountChange} />
+      <ZobristProfile active={active} onAccountChange={onZobristChange} />
       <section aria-labelledby="chess-accounts">
         <h2 className={title} id="chess-accounts">
           Connected accounts

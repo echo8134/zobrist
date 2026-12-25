@@ -61,7 +61,6 @@ function openSignIn(app: App) {
 function reconnection(refused: CloudRefusal, app: App): Action | undefined {
   switch (refused) {
     case "Unavailable":
-    case "SignInUnused":
     case "Blocked":
       return undefined;
     case "SignedOut":

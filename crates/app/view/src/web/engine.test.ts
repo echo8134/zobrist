@@ -214,7 +214,11 @@ test("Stop ends the worker, and nothing is drawn after it", async () => {
 });
 
 test("Stop during the download never starts a worker", async () => {
+  const file = new Response("engine");
+  download.mockResolvedValueOnce(file);
   runEngine(start, 2, (state) => shown.push(state)).stop();
+  // On a slow machine the download would otherwise begin in the next test.
+  await vi.waitFor(() => expect(file.bodyUsed).toBe(true));
   await vi.advanceTimersByTimeAsync(1000);
   expect(workers).toEqual([]);
   expect(shown).toEqual([{ type: "Searching" }]);
