@@ -12,6 +12,7 @@ declare const chrome: {
       currentWindow: true;
     }): Promise<{ url?: string }[]>;
     create(tab: { url: string }): Promise<unknown>;
+    update(tab: { url: string }): Promise<unknown>;
   };
 };
 
@@ -33,6 +34,11 @@ createRoot(root).render(
     page={openPage(tab?.url)}
     open={async (url) => {
       await chrome.tabs.create({ url });
+      window.close();
+    }}
+    openApp={async (url) => {
+      // The browser asks before it starts the app. The page of the tab stays where it is.
+      await chrome.tabs.update({ url });
       window.close();
     }}
   />,
