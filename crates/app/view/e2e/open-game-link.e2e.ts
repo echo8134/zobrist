@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempDisposableSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -9,6 +8,7 @@ import { withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { exportOrigin, exportRequests, replyWith } from "./game-export";
 import { filesAction } from "./library";
+import { temporaryFolder } from "./remove-folder";
 import { boardAction, tile } from "./tiles";
 
 const screenshots = fileURLToPath(
@@ -90,7 +90,7 @@ describe("opening a game link in the Library", () => {
   });
 
   it("keeps both tabs when a link or its export is refused", async () => {
-    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
+    using work = temporaryFolder();
     // A 429 makes the whole process refuse Lichess requests for at least a minute, so it must not
     // reach the app that the spec files share.
     await withDesktopApp(
