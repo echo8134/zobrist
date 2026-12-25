@@ -566,7 +566,11 @@ new: boolean, } | { "type": "EndWelcome" } | { "type": "ListPuzzlePackages",
 /**
  * In the order of their ratings. None where Zobrist cannot use packages.
  */
-packages: Array<PuzzlePackage> | null, } | { "type": "DownloadPuzzlePackage", 
+packages: Array<PuzzlePackage> | null, 
+/**
+ * Whether the player has to sign in to see what there is.
+ */
+signIn: boolean, } | { "type": "DownloadPuzzlePackage", 
 /**
  * Whether the package is on this device. It is not after the player stopped the download.
  */

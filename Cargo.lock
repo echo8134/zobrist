@@ -6110,6 +6110,7 @@ dependencies = [
  "keyring-core",
  "native-tls",
  "open",
+ "ruzstd",
  "same-file",
  "serde",
  "serde_json",

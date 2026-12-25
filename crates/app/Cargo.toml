@@ -68,6 +68,7 @@ windows-native-keyring-store = { version = "1.1.0", default-features = false }
 native-tls = { version = "0.2", features = ["vendored"] }
 
 [dev-dependencies]
+ruzstd = "0.9.1"
 tauri = { version = "2.12.7", features = ["test"] }
 
 [build-dependencies]

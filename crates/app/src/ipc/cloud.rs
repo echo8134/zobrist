@@ -36,6 +36,8 @@ const PAGE_SIZE: usize = 100;
 const CODE_LINE_LIMIT: u64 = 513;
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const SCAN_WAIT: Duration = Duration::from_secs(120);
+/// A package of puzzles has about 5 MB.
+const DOWNLOAD_WAIT: Duration = Duration::from_mins(5);
 const REPLY_WAIT: Duration = Duration::from_secs(30);
 const ACCOUNT_LIMIT: u64 = 64 * 1024;
 const MATCHES_LIMIT: u64 = 1024 * 1024;
@@ -187,6 +189,23 @@ impl CloudAccess {
             .map_err(|_| CloudRefusal::Failed)?
             .map_err(|_| CloudRefusal::Offline)?;
         read_answer(response, limit)
+    }
+
+    /// Asks for a file, and gives the status and what the server sends.
+    pub(super) fn download(&self, path: &[&str]) -> Result<(u16, impl Read + use<>), CloudRefusal> {
+        let response = self
+            .agent
+            .get(self.address(path).as_str())
+            .header("Authorization", format!("Bearer {}", self.code))
+            .config()
+            .timeout_global(Some(DOWNLOAD_WAIT))
+            .build()
+            .call()
+            .map_err(|_| CloudRefusal::Offline)?;
+        Ok((
+            response.status().as_u16(),
+            response.into_body().into_reader(),
+        ))
     }
 
     fn patient<Content: AsSendBody>(&self, request: Request<Content>) -> Request<Content> {

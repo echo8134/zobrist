@@ -16,6 +16,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use shakmaty::fen::Epd;
 use ts_rs::TS;
+use zobrist_board::{PuzzleTry, TrainingEntry};
 
 use super::puzzles::PuzzleResults;
 use super::training::{Progress, Recall, now};
@@ -42,44 +43,61 @@ const EXCHANGES: usize = 500;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Entry {
     id: String,
-    body: Body,
+    body: Saved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-struct Body {
-    version: u32,
-    #[serde(flatten)]
-    saved: Saved,
+#[serde(untagged)]
+pub(super) enum Saved {
+    /// Also the website writes and reads these.
+    Shared(TrainingEntry),
+    /// Only this app has them.
+    Opening {
+        version: u32,
+        #[serde(flatten)]
+        opening: Opening,
+    },
 }
 
 /// All times are in seconds since 1970, and all positions are EPD.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub(super) enum Saved {
-    /// The first try of one visit to a puzzle.
-    Puzzle {
-        position: String,
-        at: u64,
-        solved: bool,
-    },
+#[serde(tag = "type")]
+pub(super) enum Opening {
     /// One answer in the opening training.
-    Opening {
+    #[serde(rename = "opening")]
+    Answer {
         position: String,
         at: u64,
         right: bool,
     },
     /// What a device knew before it kept each answer.
-    OpeningStart {
+    #[serde(rename = "openingStart")]
+    Start {
         at: u64,
         positions: BTreeMap<String, Recall>,
     },
 }
 
+impl From<PuzzleTry> for Saved {
+    fn from(one: PuzzleTry) -> Self {
+        Self::Shared(TrainingEntry::Puzzle(one))
+    }
+}
+
+impl From<Opening> for Saved {
+    fn from(opening: Opening) -> Self {
+        Self::Opening {
+            version: 1,
+            opening,
+        }
+    }
+}
+
 impl Entry {
-    pub(super) fn new(id: &str, saved: Saved) -> Self {
+    pub(super) fn new(id: &str, saved: impl Into<Saved>) -> Self {
         Self {
             id: id.to_owned(),
-            body: Body { version: 1, saved },
+            body: saved.into(),
         }
     }
 }
@@ -87,15 +105,18 @@ impl Entry {
 impl Received {
     /// Nothing for an entry of a newer app, which stays in the account.
     fn read(self) -> Option<Entry> {
-        let body: Body = serde_json::from_value(self.body).ok()?;
+        let body = serde_json::from_value(self.body).ok()?;
         let position = |text: &String| text.parse::<Epd>().is_ok();
-        let readable = body.version == 1
-            && match &body.saved {
-                Saved::Puzzle { position: text, .. } | Saved::Opening { position: text, .. } => {
-                    position(text)
-                }
-                Saved::OpeningStart { positions, .. } => positions.keys().all(position),
-            };
+        let readable = match &body {
+            Saved::Shared(TrainingEntry::Puzzle(one)) => position(&one.position),
+            Saved::Opening { version, opening } => {
+                *version == 1
+                    && match opening {
+                        Opening::Answer { position: text, .. } => position(text),
+                        Opening::Start { positions, .. } => positions.keys().all(position),
+                    }
+            }
+        };
         readable.then_some(Entry { id: self.id, body })
     }
 }
@@ -127,7 +148,7 @@ fn take<R: Results>(directory: &Path, entries: &[Entry], now: u64) -> io::Result
     let mut results = R::read(directory)?;
     let mut changed = false;
     for Entry { id, body } in entries {
-        changed |= results.take(id, &body.saved, now)?;
+        changed |= results.take(id, body, now)?;
     }
     if changed {
         publish_collection(&directory.join(R::FILE), &results)?;

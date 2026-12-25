@@ -6,8 +6,8 @@ use tauri::async_runtime::{block_on, spawn_blocking};
 use tauri::{Manager as _, State, Window};
 
 use crate::ipc::{
-    AssistantState, CloudState, DesktopRequest, Knowledge, Response, SessionRequest, SharedGames,
-    puzzle_packages,
+    AssistantState, CloudState, DesktopRequest, Knowledge, PuzzlePackages, Response,
+    SessionRequest, SharedGames, ZobristAccount,
 };
 
 #[tauri::command]
@@ -82,9 +82,15 @@ pub(crate) async fn answer(
         DesktopRequest::Welcome(request) => {
             spawn_blocking(move || request.answer(&data_directory(&window)?))
         }
-        DesktopRequest::PuzzlePackages(request) => {
-            return puzzle_packages::answer(&request).map_err(|error| error.to_string());
-        }
+        DesktopRequest::PuzzlePackages(request) => spawn_blocking(move || {
+            window.state::<PuzzlePackages>().answer(
+                request,
+                &data_directory(&window)?,
+                &window.state::<ZobristAccount>(),
+                &window.state::<SharedGames>(),
+                write.as_ref(),
+            )
+        }),
         DesktopRequest::Cloud(request) => spawn_blocking(move || {
             Ok(window
                 .state::<CloudState>()

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use zobrist_board::{LichessPuzzle, PuzzleTry, TrainingEntry};
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::game::Game;
 use zobrist_core::puzzle::{FirstMove, Puzzle as PuzzleLine};
@@ -75,6 +76,9 @@ pub(super) struct Try {
     /// In seconds since 1970.
     at: u64,
     solved: bool,
+    /// Absent for a puzzle of the player's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lichess: Option<LichessPuzzle>,
 }
 
 /// The tries in their order by puzzle. A puzzle is its position, because it is the same one in every
@@ -102,16 +106,69 @@ fn read_results(directory: &Path) -> io::Result<PuzzleResults> {
     )
 }
 
-fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<()> {
+/// Saves the first try of one visit.
+pub(in crate::ipc) fn record(directory: &Path, first_try: PuzzleTry) -> io::Result<()> {
     let id = random_id()?;
     let _lock = lock_collection(directory, PuzzleResults::LOCK)?;
     let mut results = read_results(directory)?;
-    results.entry(key).or_default().push(Try {
-        id,
-        at: now,
-        solved,
-    });
+    let (key, one) = Try::of(id, first_try);
+    results.entry(key).or_default().push(one);
     publish_collection(&directory.join(RESULTS), &results)
+}
+
+impl Try {
+    fn of(id: String, first_try: PuzzleTry) -> (String, Self) {
+        let PuzzleTry {
+            position,
+            at,
+            solved,
+            lichess,
+            ..
+        } = first_try;
+        let one = Self {
+            id,
+            at,
+            solved,
+            lichess,
+        };
+        (position, one)
+    }
+
+    fn saved(&self, position: &str) -> PuzzleTry {
+        PuzzleTry::new(
+            position.to_owned(),
+            self.at,
+            self.solved,
+            self.lichess.clone(),
+        )
+    }
+}
+
+/// What these tries came to, which can be of several devices.
+fn standing<'a>(tries: impl IntoIterator<Item = &'a Try>) -> Option<Standing> {
+    Standing::after(tries.into_iter().map(|one| recall::Try {
+        id: &one.id,
+        at: one.at,
+        solved: one.solved,
+    }))
+}
+
+/// What the tries at puzzles of Lichess came to.
+pub(in crate::ipc) struct PuzzleStandings(PuzzleResults);
+
+impl PuzzleStandings {
+    pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Self> {
+        read_results(directory).map(Self)
+    }
+
+    pub(in crate::ipc) fn of(&self, position: &str, lichess: &LichessPuzzle) -> Option<Standing> {
+        let tries = self.0.get(position)?;
+        standing(
+            tries
+                .iter()
+                .filter(|one| one.saved(position).counts_for(position, &lichess.id)),
+        )
+    }
 }
 
 impl Results for PuzzleResults {
@@ -129,38 +186,23 @@ impl Results for PuzzleResults {
     fn list(&self) -> Vec<Entry> {
         self.iter()
             .flat_map(|(position, tries)| {
-                tries.iter().map(|Try { id, at, solved }| {
-                    Entry::new(
-                        id,
-                        Saved::Puzzle {
-                            position: position.clone(),
-                            at: *at,
-                            solved: *solved,
-                        },
-                    )
-                })
+                tries
+                    .iter()
+                    .map(|one| Entry::new(&one.id, one.saved(position)))
             })
             .collect()
     }
 
     fn take(&mut self, id: &str, saved: &Saved, _now: u64) -> io::Result<bool> {
-        let Saved::Puzzle {
-            position,
-            at,
-            solved,
-        } = saved
-        else {
+        let Saved::Shared(TrainingEntry::Puzzle(first_try)) = saved else {
             return Ok(false);
         };
-        let tries = self.entry(position.clone()).or_default();
+        let (key, one) = Try::of(id.to_owned(), first_try.clone());
+        let tries = self.entry(key).or_default();
         if tries.iter().any(|earlier| earlier.id == id) {
             return Ok(false);
         }
-        tries.push(Try {
-            id: id.to_owned(),
-            at: *at,
-            solved: *solved,
-        });
+        tries.push(one);
         tries.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         Ok(true)
     }
@@ -178,12 +220,7 @@ impl PuzzleQuery {
         for game in database.games_starting_at(from).map_err(database_error)? {
             let game = game.map_err(database_error)?;
             if let Some(puzzle) = PuzzleLine::of(&game, FirstMove::Player) {
-                let tries = results.get(&puzzle.key()).into_iter().flatten();
-                let standing = Standing::after(tries.map(|Try { id, at, solved }| recall::Try {
-                    id,
-                    at: *at,
-                    solved: *solved,
-                }));
+                let standing = standing(results.get(&puzzle.key()).into_iter().flatten());
                 let back = standing
                     .and_then(|standing| standing.known_until)
                     .filter(|back| !all && *back > now);
@@ -239,7 +276,7 @@ impl PuzzleQuestion {
         if let Some(solved) = answer.result(played.is_none())
             && !missed
         {
-            record(directory, puzzle.key(), solved, now)?;
+            record(directory, PuzzleTry::new(puzzle.key(), now, solved, None))?;
         }
         Ok(Response::AnswerPuzzle { answer })
     }

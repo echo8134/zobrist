@@ -15,7 +15,7 @@ use zobrist_core::puzzle::judged_wrong;
 use zobrist_core::recall;
 
 use super::exercises::numbered_move;
-use super::training_account::{Entry, Results, Saved};
+use super::training_account::{Entry, Opening, Results, Saved};
 use super::{database_error, library, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{ExerciseMove, ExercisePosition, MoveSquares, Response, Side};
@@ -679,7 +679,7 @@ impl Results for Progress {
             entries.extend(learned.answers.iter().map(|answer| {
                 Entry::new(
                     &answer.id,
-                    Saved::Opening {
+                    Opening::Answer {
                         position: position.clone(),
                         at: answer.at,
                         right: answer.right,
@@ -688,15 +688,18 @@ impl Results for Progress {
             }));
         }
         for (id, (at, positions)) in starts {
-            entries.push(Entry::new(id, Saved::OpeningStart { at, positions }));
+            entries.push(Entry::new(id, Opening::Start { at, positions }));
         }
         entries
     }
 
     fn take(&mut self, id: &str, saved: &Saved, now: u64) -> io::Result<bool> {
+        let Saved::Opening { opening, .. } = saved else {
+            return Ok(false);
+        };
         let mut new = false;
-        match saved {
-            Saved::Opening {
+        match opening {
+            Opening::Answer {
                 position,
                 at,
                 right,
@@ -713,7 +716,7 @@ impl Results for Progress {
                     new = true;
                 }
             }
-            Saved::OpeningStart { at, positions } => {
+            Opening::Start { at, positions } => {
                 for (position, recall) in positions {
                     let learned = self.entry(position.clone()).or_default();
                     learned.name_start(now)?;
@@ -728,13 +731,12 @@ impl Results for Progress {
                     }
                 }
             }
-            Saved::Puzzle { .. } => {}
         }
         Ok(new)
     }
 }
 
-pub(super) fn now() -> io::Result<u64> {
+pub(in crate::ipc) fn now() -> io::Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?

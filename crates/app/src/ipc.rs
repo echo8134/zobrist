@@ -25,7 +25,8 @@ mod pgn_file;
 pub(crate) mod picked_files;
 mod preparation;
 mod printing;
-pub(crate) mod puzzle_packages;
+mod puzzle_packages;
+pub use puzzle_packages::PuzzlePackages;
 mod session;
 mod tablebase;
 mod tablebase_download;
@@ -907,6 +908,9 @@ pub enum Response {
     ListPuzzlePackages {
         /// In the order of their ratings. None where Zobrist cannot use packages.
         packages: Option<Vec<PuzzlePackage>>,
+        /// Whether the player has to sign in to see what there is.
+        #[serde(rename = "signIn")]
+        sign_in: bool,
     },
     /// The download of a package is over.
     DownloadPuzzlePackage {

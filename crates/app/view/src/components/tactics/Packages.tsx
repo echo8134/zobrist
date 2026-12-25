@@ -65,12 +65,14 @@ function startDownload(id: string) {
 /** The packages of ready-made puzzles. A device that cannot open any has no list. */
 export function usePackages(active: boolean) {
   const [packages, setPackages] = useState<PuzzlePackage[] | null>(null);
+  const [signIn, askToSignIn] = useState(false);
   const [loading, setLoading] = useState<string>();
   const [problem, report] = useState<string>();
   const read = useCallback(async () => {
     try {
-      const { packages } = await ask({ type: "ListPuzzlePackages" });
+      const { packages, signIn } = await ask({ type: "ListPuzzlePackages" });
       setPackages(packages);
+      askToSignIn(signIn);
     } catch (cause) {
       report(errorText(cause));
     }
@@ -103,6 +105,8 @@ export function usePackages(active: boolean) {
   }, [active, read, follow]);
   return {
     packages,
+    /** Whether the player has to sign in to see what there is. */
+    signIn,
     loading,
     problem,
     download: (id: string) => void follow(startDownload(id)),
@@ -110,6 +114,26 @@ export function usePackages(active: boolean) {
     /** Tells why a package did not open. A damaged one is no longer among the downloaded ones. */
     refuse: (cause: unknown) => void change(Promise.reject(cause)),
   };
+}
+
+/** Training stays on this device. Only the downloads need the account. */
+export function SignInForPackages({ app }: { app: PageApp }) {
+  return (
+    <section className={packageList} aria-label="Ready-made puzzles">
+      <h2>Ready-made puzzles</h2>
+      <p>
+        With a free Zobrist account you can download puzzles from Lichess by
+        their rating. After the download you solve them without a connection.
+      </p>
+      <button
+        type="button"
+        className="actionButton"
+        onClick={() => app.tell("connectAccount", { service: "Zobrist" })}
+      >
+        Sign in…
+      </button>
+    </section>
+  );
 }
 
 export function PackageList({

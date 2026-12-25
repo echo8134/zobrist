@@ -977,7 +977,7 @@ pub(super) fn verified_copy(
         let count_bytes = u32::try_from(count).map_err(io::Error::other)?;
         total += count_bytes;
         if total > bytes {
-            return Err(io::Error::other(CORRUPT));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, CORRUPT));
         }
         digest.update(&buffer[..count]);
         output.write_all(&buffer[..count])?;
@@ -986,7 +986,7 @@ pub(super) fn verified_copy(
         }
     }
     if total != bytes || hex::encode(digest.finalize()) != expected {
-        return Err(io::Error::other(CORRUPT));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, CORRUPT));
     }
     Ok(())
 }

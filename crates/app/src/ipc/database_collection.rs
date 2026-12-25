@@ -5,9 +5,9 @@ mod exercises;
 mod game_analysis;
 pub(super) mod library;
 mod open_files;
-mod puzzles;
+pub(super) mod puzzles;
 mod selection;
-mod training;
+pub(super) mod training;
 pub(super) mod training_account;
 mod upgrades;
 

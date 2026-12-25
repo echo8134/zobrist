@@ -26,7 +26,13 @@ import type { Exercise } from "../../generated/Exercise";
 import type { ExerciseAnswer } from "../../generated/ExerciseAnswer";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
 import { ask, errorText } from "../../ipc";
-import { PackageContents, PackageList, ratings, usePackages } from "./Packages";
+import {
+  PackageContents,
+  PackageList,
+  ratings,
+  SignInForPackages,
+  usePackages,
+} from "./Packages";
 import { openGame, Positions } from "./Positions";
 import { databasePuzzles, Puzzles } from "./Puzzles";
 import styles from "./TacticsPage.module.css";
@@ -89,7 +95,7 @@ export function TacticsPage({
   const [databases, setDatabases] = useState<
     { path: string; name: string }[] | string
   >();
-  const { packages, loading, problem, download, remove, refuse } =
+  const { packages, signIn, loading, problem, download, remove, refuse } =
     usePackages(active);
   const [path, setPath] = useState("");
   const [packageId, setPackageId] = useState("");
@@ -203,6 +209,7 @@ export function TacticsPage({
             solve={setPackageId}
           />
         )}
+        {signIn && <SignInForPackages app={app} />}
         {packages?.length === 0 && !hasDatabases && (
           <p>There are no puzzles to download at the moment.</p>
         )}

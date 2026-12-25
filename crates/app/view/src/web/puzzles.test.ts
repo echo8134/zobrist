@@ -139,6 +139,7 @@ test("a downloaded package is solved, and its first try reaches the account", as
   expect(await ask({ type: "ListPuzzlePackages" })).toEqual({
     type: "ListPuzzlePackages",
     packages: [{ ...listed, downloaded: false }],
+    signIn: false,
   });
   expect(await ask({ type: "DownloadPuzzlePackage", id })).toEqual(downloaded);
   expect((await ask({ type: "ListPuzzlePackages" })).packages).toEqual([
