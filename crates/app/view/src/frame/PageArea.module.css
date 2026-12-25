@@ -39,7 +39,12 @@
 ) {
   padding: 0;
 }
-.area:is([data-files], [data-section="My games"], [data-section="Events"])
+.area:is(
+    [data-files],
+    [data-section="My games"],
+    [data-section="Tactics"],
+    [data-section="Events"]
+  )
   > .heading {
   position: absolute;
   width: 1px;
@@ -51,7 +56,6 @@
 .area:is(
     [data-section="Engines"],
     [data-section="Opening repertoire"],
-    [data-section="Tactics"],
     [data-section="Feedback"],
     [data-section="User"],
     [data-section="Administration"],

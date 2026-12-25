@@ -8,7 +8,7 @@ const start: BoardAppearance = {
   showCoordinates: true,
   pieceSize: 100,
   highlightRepertoire: false,
-  liveAnalysis: false,
+  ratedMoves: "none",
 };
 const walnut: BoardAppearance = {
   ...start,

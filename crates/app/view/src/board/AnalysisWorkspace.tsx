@@ -245,7 +245,6 @@ export function AnalysisWorkspace({
                   picture={
                     restored.from === picture ? restored.picture : picture
                   }
-                  repertoire={undefined}
                   bottomSide={bottomSide}
                   focused={focused}
                   inert={false}
