@@ -113,6 +113,10 @@
 
   --settings-width: 440px;
   --board-settings-width: 736px;
+  --board-dialog-width: 1040px;
+  --board-page-width: 1500px;
+  /* The height of everything around the preview in Settings. */
+  --board-page-rest: 420px;
   --settings-gap: 24px;
   --settings-choice-width: 144px;
   --board-preview-width: 312px;
@@ -136,6 +140,10 @@
   --board-drawing-blue: #1a469c;
   --board-drawing-yellow: #dd8a00;
   --board-drawing-edge: #ffffffb3;
+  --board-selection: #3f9f8a99;
+  --board-target: #20352c8c;
+  --board-check: #e03c31;
+  --piece-glide-time: 200ms;
   --board-azure-light: #fbfcff;
   --board-azure-dark: #4678b9;
   --board-azure-last: #ffda70bf;

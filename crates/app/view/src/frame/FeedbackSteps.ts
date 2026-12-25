@@ -1,7 +1,7 @@
 import { createContext, type Dispatch, type SetStateAction } from "react";
 import type { Change, Shown } from "../board/tabs";
 
-type Step = "Opened Files" | "Opened a board" | "Opened Settings";
+export type Step = "Opened Files" | "Opened a board" | "Opened Settings";
 export type Recording = { active: boolean; steps: readonly Step[] };
 
 export const noSteps: Recording = { active: false, steps: [] };

@@ -1,4 +1,5 @@
 import { browser, expect } from "@wdio/globals";
+import { showFeedbackPage } from "./desktop-session";
 import { nativeKey } from "./native-key";
 
 const entry = (name: string) => browser.$("nav").$(`aria/${name}`);
@@ -20,7 +21,8 @@ const otherFeedbackTab = () =>
   );
 
 async function openPage(name: string) {
-  await entry(name).click();
+  if (name === "Feedback") await showFeedbackPage(browser);
+  else await entry(name).click();
   await expect(onPage("h1")).toHaveText(name);
 }
 

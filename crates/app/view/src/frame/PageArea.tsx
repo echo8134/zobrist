@@ -712,6 +712,7 @@ export function PageArea({
                 : shown.app
             }
             active={active && (!documentPath || !onActivate)}
+            visible={active}
             selectBeforeOpen={!!tabKey}
             {...(documentPath ? { documentPath } : {})}
           />

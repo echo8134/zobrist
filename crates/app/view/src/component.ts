@@ -116,6 +116,12 @@ export const ExerciseBoard = createContext<
 /** An implicit workspace change can reveal an existing face without starting its task. */
 export const StartFaceTasks = createContext(true);
 
+/**
+ * The controls that a phone puts into the row of its engine. The engine then keeps to a switch, the
+ * evaluation and one menu. Without them it draws the tile of the desktop.
+ */
+export const BesideEngine = createContext<ReactNode>(undefined);
+
 export const AnalysisTile = createContext(1);
 /** What one analysis tile does, and the engine it runs or would start next. */
 export type AnalysisControl = {
@@ -224,7 +230,10 @@ type Page = {
       app: PageApp;
       documentPath?: string;
       selectBeforeOpen?: boolean;
+      /** Whether the page is shown. A tab with a document also needs the focus for it. */
       active?: boolean;
+      /** Whether the page is shown, also while the other half of a split has the focus. */
+      visible?: boolean;
     },
   ) => ReactNode;
   openPgn?: (path: string, app: PageApp) => void;
