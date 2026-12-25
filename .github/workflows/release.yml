@@ -36,7 +36,7 @@ jobs:
   release-pr:
     if: >-
       github.event_name == 'push'
-      || (github.event.action == 'ready_for_review' && startsWith(github.head_ref, 'claude/project-thread-tvuguc'))
+      || (github.event.action == 'ready_for_review' && startsWith(github.head_ref, 'release-plz-'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # A token of the release app writes the branch and the PR, so that the checks run on the
@@ -63,9 +63,12 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - run: git status --branch --short && git log -1 --format='%H %s' && test -n "$TOKEN"
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release-pr
+          version: 0.4.3
         env:
-          TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
 
   # Creates the tag and the draft release when the pushed commit is the merge of a release PR.
   release:
@@ -106,7 +109,7 @@ jobs:
       && (github.event_name == 'schedule'
         || (github.event_name == 'pull_request'
           && github.event.action != 'ready_for_review'
-          && !(github.event.pull_request.draft && startsWith(github.head_ref, 'claude/project-thread-tvuguc')))
+          && !(github.event.pull_request.draft && startsWith(github.head_ref, 'release-plz-')))
         || (needs.release.result == 'success' && needs.release.outputs.releases_created == 'true'))
     strategy:
       fail-fast: false
