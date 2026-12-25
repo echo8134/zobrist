@@ -7,7 +7,7 @@ import type { Tab } from "./tabs";
 
 vi.mock("./BoardSettings", () => ({
   useHighlightedRepertoire: () => false,
-  useLiveAnalysis: () => false,
+  useRatedMoves: () => "none",
 }));
 vi.mock("../ipc", async (original) => ({
   ...(await original<typeof import("../ipc")>()),

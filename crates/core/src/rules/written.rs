@@ -244,11 +244,9 @@ impl ChessPosition {
             // The last move was a double step. The pawn itself gives check, or it left the line
             // of the piece that does.
             let DoubleStep { from, to, .. } = DoubleStep::on_file_of(square, self.turn.other());
-            return checkers.into_iter().all(|checker| {
-                checker == to
-                    || reach::line_through(king, checker).contains(from)
-                        && reach::line_through(checker, king).contains(from)
-            });
+            return checkers
+                .into_iter()
+                .all(|checker| checker == to || reach::between(king, checker).contains(from));
         }
         let mut pair = checkers.into_iter();
         match (pair.next(), pair.next(), pair.next()) {

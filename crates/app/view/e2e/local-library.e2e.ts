@@ -132,14 +132,14 @@ describe("local library", () => {
         await expect(panel).toHaveText(
           expect.stringContaining("Connection imported."),
         );
-        await expect(adjacent.$("summary")).toHaveText(
+        await expect(adjacent).toHaveText(
           expect.stringContaining("Connected as Fixture"),
         );
       });
       await visitPage(work, "User", async (app) => {
-        await expect(app.$("main summary")).toHaveText(
-          expect.stringContaining("Connected as Fixture"),
-        );
+        await expect(
+          app.$('section[aria-labelledby="chess-accounts"]'),
+        ).toHaveText(expect.stringContaining("Connected as Fixture"));
       });
       expect(existsSync(grant(preview))).toBe(true);
     } finally {
