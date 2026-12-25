@@ -371,7 +371,7 @@ fn a_citation_names_what_the_tags_know() {
                 ("White", "Ada"),
             ],
             white_wins(),
-            "Ada – ?, Harbor Open 1990, 1-0",
+            "Ada – ?, Harbor Open 1990, 1990.05.01, 1-0",
         ),
         (
             vec![
@@ -408,6 +408,49 @@ fn a_citation_names_what_the_tags_know() {
     ] {
         let tags = tags.iter().map(|(name, value)| tag(name, value)).collect();
         let game = GameBuilder::new(tags, Chess::default()).finish(result);
+        assert_eq!(game.citation(), expected);
+    }
+}
+
+#[test]
+fn a_citation_without_a_round_names_the_day() {
+    for (event, date, round, expected) in [
+        (
+            "Paris m",
+            "1858.12.20",
+            "?",
+            "Ada – Ben, Paris m, 1858.12.20, 1-0",
+        ),
+        (
+            "Paris m",
+            "1858.12.25",
+            "-",
+            "Ada – Ben, Paris m, 1858.12.25, 1-0",
+        ),
+        (
+            "Paris m",
+            "1858.12.25",
+            "2",
+            "Ada – Ben, Paris m 1858 (2), 1-0",
+        ),
+        ("Paris m", "1858.12.??", "?", "Ada – Ben, Paris m 1858, 1-0"),
+        (
+            "Paris 1858",
+            "1858.12.20",
+            "?",
+            "Ada – Ben, Paris 1858, 1858.12.20, 1-0",
+        ),
+        ("?", "1858.12.20", "?", "Ada – Ben, 1858.12.20, 1-0"),
+    ] {
+        let tags = [
+            ("Event", event),
+            ("Date", date),
+            ("Round", round),
+            ("White", "Ada"),
+            ("Black", "Ben"),
+        ];
+        let tags = tags.iter().map(|(name, value)| tag(name, value)).collect();
+        let game = GameBuilder::new(tags, Chess::default()).finish(white_wins());
         assert_eq!(game.citation(), expected);
     }
 }
