@@ -10,6 +10,7 @@ zobrist-core
 zobrist-store
 zobrist-online
 zobrist-engine
+zobrist-stockfish
 zobrist-browser
 zobrist-cli
 zobrist-app
@@ -21,6 +22,7 @@ zobrist-store zobrist-core
 zobrist-online zobrist-core
 zobrist-online zobrist-store
 zobrist-engine zobrist-core
+zobrist-engine zobrist-stockfish
 zobrist-browser zobrist-core
 zobrist-browser zobrist-engine
 zobrist-cli zobrist-core

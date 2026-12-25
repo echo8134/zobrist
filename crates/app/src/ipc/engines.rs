@@ -482,6 +482,9 @@ pub(super) fn registered(entries: &[EngineEntry], path: &Path) -> io::Result<usi
 }
 
 fn executable(selected: &Path) -> io::Result<PathBuf> {
+    if cfg!(mobile) {
+        return Ok(selected.to_owned());
+    }
     let unavailable = || io::Error::new(ErrorKind::InvalidInput, "Engine file is unavailable.");
     if !selected.is_absolute() {
         return Err(unavailable());
@@ -537,6 +540,19 @@ fn entry(path: PathBuf, directory: &Path) -> io::Result<EngineEntry> {
     ))
 }
 
+/// The one engine of a phone. It is a part of the app, so its name stands in for a path.
+fn built_in() -> EngineEntry {
+    const NAME: &str = "Stockfish 19";
+    EngineEntry {
+        name: NAME.to_owned(),
+        path: NAME.into(),
+        installed: true,
+        is_default: true,
+        test: None,
+        settings: None,
+    }
+}
+
 // Keep the legacy array whenever it can represent both order and selection.
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
@@ -563,6 +579,9 @@ fn publish_inventory(directory: &Path, entries: &mut [EngineEntry]) -> io::Resul
 }
 
 fn read(directory: &Path) -> io::Result<Vec<EngineEntry>> {
+    if cfg!(mobile) {
+        return Ok(vec![built_in()]);
+    }
     read_list(
         &directory.join("engines.json"),
         "the engine list",
