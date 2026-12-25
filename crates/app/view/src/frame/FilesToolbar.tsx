@@ -1,32 +1,21 @@
 import {
   ChevronDown,
   ClipboardPaste,
-  CloudDownload,
   Database,
+  Download,
   FilePlus2,
   Folder,
   FolderOpen,
-  FolderSymlink,
   Grid2X2Plus,
   History,
   Link2,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { FileListing } from "../component";
 import { Menu, type MenuEntries } from "../controls/Menu";
-import { ask, errorText } from "../ipc";
 import styles from "./FilesToolbar.module.css";
 
-const {
-  bar,
-  trigger,
-  primary,
-  popup,
-  folder,
-  folderError: notice,
-  downloads,
-  close,
-} = styles;
+const { bar, trigger, primary, popup } = styles;
 export type Panel = "paste" | "link" | "recent";
 
 export function FilesToolbar({
@@ -34,21 +23,24 @@ export function FilesToolbar({
   pgn,
   show,
   setup,
+  importing,
+  setImporting,
 }: {
   databases: FileListing;
   pgn: FileListing;
   show: (panel: Panel) => void;
   setup: () => void;
+  /** The Import page is in place of the files. */
+  importing: boolean;
+  setImporting: (importing: boolean) => void;
 }) {
   const titles = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
-  const downloadButton = useRef<HTMLButtonElement>(null);
-  const downloadDialog = useRef<HTMLDialogElement>(null);
-  const downloadTitle = useId();
-  const [folderError, setFolderError] = useState("");
   const [menu, setMenu] = useState<string>();
   const reveal = (action: () => void) => () => {
     toolbar.current?.closest("main")?.scrollTo(0, 0);
+    // What an entry shows stands on Files, not on the Import page.
+    setImporting(false);
     action();
   };
   const open: MenuEntries = [
@@ -145,58 +137,16 @@ export function FilesToolbar({
       {dropdown("New", create)}
       <button
         type="button"
-        aria-label="Open library folder"
-        title="Open library folder"
-        className={`${trigger} ${folder}`}
-        onClick={async () => {
-          setFolderError("");
-          try {
-            await ask({ type: "LocalLibrary", action: { Open: null } });
-          } catch (error) {
-            setFolderError(errorText(error));
-          }
+        className={trigger}
+        aria-pressed={importing}
+        onClick={() => {
+          toolbar.current?.closest("main")?.scrollTo(0, 0);
+          setImporting(!importing);
         }}
       >
-        <FolderSymlink aria-hidden="true" />
+        <Download aria-hidden="true" />
+        Import
       </button>
-      <button
-        type="button"
-        aria-label="Download databases"
-        title="Download databases"
-        aria-haspopup="dialog"
-        className={trigger}
-        ref={downloadButton}
-        onClick={() => downloadDialog.current?.showModal()}
-      >
-        <CloudDownload aria-hidden="true" />
-      </button>
-      <dialog
-        className={downloads}
-        data-block-file-drop=""
-        aria-labelledby={downloadTitle}
-        ref={downloadDialog}
-        onClose={() => downloadButton.current?.focus()}
-      >
-        <h2 id={downloadTitle}>Download databases</h2>
-        <p>
-          Database downloads are coming soon. You'll be able to save a database
-          to your local library.
-        </p>
-        <form method="dialog">
-          <button type="submit" className={close}>
-            Close
-          </button>
-        </form>
-      </dialog>
-      {folderError && (
-        <button
-          type="button"
-          className={notice}
-          onClick={() => setFolderError("")}
-        >
-          <span role="alert">{folderError}</span> ×
-        </button>
-      )}
     </div>
   );
 }
