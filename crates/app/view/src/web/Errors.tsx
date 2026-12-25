@@ -46,7 +46,7 @@ export function ErrorList({ page: { sentry, errors } }: { page: ErrorPage }) {
       <p className="notice" role="status">
         {errors.length === 0
           ? "Nothing failed in the last 90 days."
-          : "What failed for players in the last 90 days, the latest first."}
+          : "What failed for players in the last 90 days, the latest first. The times are full hours."}
       </p>
       <ul className="inbox">
         {[...errors]
@@ -72,7 +72,8 @@ export function ErrorList({ page: { sentry, errors } }: { page: ErrorPage }) {
             <a href="https://sentry.io/" target="_blank" rel="noreferrer">
               Sentry
             </a>
-            . It names no player either.
+            . It names no player either. The server can count errors of the web
+            page only once an hour, so there may have been more.
           </>
         ) : (
           "Errors of the web page are missing here, because the server does not report to Sentry."

@@ -22,14 +22,14 @@ test("the errors stand in the order in which they last happened", () => {
       ],
     }),
   ).toEqual([
-    "What failed for players in the last 90 days, the latest first.",
+    "What failed for players in the last 90 days, the latest first. The times are full hours.",
     "The web page itself",
     "Failed 12 times, once in the last 7 days",
     `First on ${clock.format(first * 1000)}, last on ${clock.format(last * 1000)}`,
     "Saving an analysis",
     "Failed once, not in the last 7 days",
     `On ${clock.format(first * 1000)}`,
-    "The details are in Sentry. It names no player either.",
+    "The details are in Sentry. It names no player either. The server can count errors of the web page only once an hour, so there may have been more.",
   ]);
 });
 

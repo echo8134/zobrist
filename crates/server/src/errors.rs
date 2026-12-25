@@ -7,6 +7,7 @@ use std::io;
 use std::mem;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use axum::extract::Request;
@@ -23,7 +24,8 @@ use crate::administration::authorize;
 use crate::storage::Storage;
 use crate::workos::now;
 
-const DAY: u64 = 24 * 60 * 60;
+const HOUR: u64 = 60 * 60;
+const DAY: u64 = 24 * HOUR;
 const KEPT_DAYS: u64 = 90;
 const WEEK: u64 = 7;
 /// An error that repeats must not keep the disk busy.
@@ -43,7 +45,7 @@ enum Kind {
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct Tally {
     count: u64,
-    /// Seconds since 1970, as for `last`.
+    /// The start of the hour in seconds since 1970, as for `last`.
     first: u64,
     last: u64,
 }
@@ -71,13 +73,33 @@ impl Errors {
             .ok()
             .and_then(|days| serde_json::from_slice(&days).ok())
             .unwrap_or_default();
-        Self(Arc::new(Shared {
+        let errors = Self(Arc::new(Shared {
             file,
             counted: Mutex::new(Counted {
                 days,
                 planned: false,
             }),
-        }))
+        }));
+        errors.expire();
+        let expiring = errors.clone();
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_hours(1));
+                expiring.expire();
+            }
+        });
+        errors
+    }
+
+    /// What stays in the file after an error goes with the next write.
+    fn expire(&self) {
+        let today = now() / DAY;
+        let mut counted = self.counted();
+        let before = counted.days.len();
+        counted.days.retain(|day, _| day + KEPT_DAYS > today);
+        if counted.days.len() < before {
+            drop(self.write(&counted.days));
+        }
     }
 
     fn counted(&self) -> MutexGuard<'_, Counted> {
@@ -88,15 +110,14 @@ impl Errors {
     }
 
     /// Writes the first error of a kind on a day at once. The answer is whether the caller has to
-    /// write the others after a pause.
-    fn add(&self, kind: Kind) -> io::Result<bool> {
-        let now = now();
-        let today = now / DAY;
+    /// write the counts after a pause.
+    fn add(&self, kind: Kind) -> bool {
+        // An hour is exact enough to find the reason.
+        let now = now() / HOUR * HOUR;
         let mut counted = self.counted();
-        counted.days.retain(|day, _| day + KEPT_DAYS > today);
         let tally = counted
             .days
-            .entry(today)
+            .entry(now / DAY)
             .or_default()
             .entry(kind)
             .or_insert(Tally {
@@ -106,10 +127,8 @@ impl Errors {
             });
         tally.count += 1;
         tally.last = now;
-        if tally.count == 1 {
-            return self.write(&counted.days).map(|()| false);
-        }
-        Ok(!mem::replace(&mut counted.planned, true))
+        let written = tally.count == 1 && self.write(&counted.days).is_ok();
+        !written && !mem::replace(&mut counted.planned, true)
     }
 
     fn write_planned(&self) -> io::Result<()> {
@@ -184,7 +203,7 @@ impl Errors {
                 if let Some(kind) = kind {
                     // The disk can be the reason for the error. The count in memory stays.
                     let counting = errors.clone();
-                    if let Ok(Ok(true)) = spawn_blocking(move || counting.add(kind)).await {
+                    if let Ok(true) = spawn_blocking(move || counting.add(kind)).await {
                         tokio::spawn(async move {
                             sleep(PAUSE).await;
                             drop(spawn_blocking(move || errors.write_planned()).await);

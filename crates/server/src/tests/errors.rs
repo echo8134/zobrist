@@ -14,7 +14,8 @@ use super::{Preview, arguments};
 use crate::reports::Reports;
 
 const ERRORS: &str = "/api/admin/errors";
-const DAY: u64 = 24 * 60 * 60;
+const HOUR: u64 = 60 * 60;
+const DAY: u64 = 24 * HOUR;
 
 fn now() -> u64 {
     SystemTime::now()
@@ -74,7 +75,7 @@ async fn an_administrator_sees_what_failed_and_a_restart_forgets_nothing() {
         .join(&id)
         .join("1.json");
     fs::write(version, "damaged").unwrap();
-    let before = now();
+    let before = now() / HOUR * HOUR;
     preview
         .get(&path, &preview.alice, StatusCode::INTERNAL_SERVER_ERROR)
         .await;
@@ -90,7 +91,9 @@ async fn an_administrator_sees_what_failed_and_a_restart_forgets_nothing() {
     let page = preview.get(ERRORS, &preview.alice, StatusCode::OK).await;
     let times = [&page["errors"][0]["last"], &page["errors"][1]["last"]];
     for time in times {
-        assert!((before..=now()).contains(&time.as_u64().unwrap()));
+        let time = time.as_u64().unwrap();
+        assert!((before..=now()).contains(&time));
+        assert_eq!(time % HOUR, 0);
     }
     assert_eq!(
         page,
@@ -171,6 +174,13 @@ async fn errors_count_for_a_week_and_go_after_ninety_days() {
             "kind":"request","week":1,"count":111,
             "first":(today - 89) * DAY,"last":(today - 6) * DAY + 60
         }])
+    );
+    let kept: Value =
+        serde_json::from_slice(&fs::read(folder.join("errors.json")).unwrap()).unwrap();
+    let kept: Vec<&String> = kept.as_object().unwrap().keys().collect();
+    assert_eq!(
+        kept,
+        [89, 7, 6].map(|age| (today - age).to_string()).each_ref()
     );
 
     fs::write(folder.join("errors.json"), "damaged").unwrap();

@@ -168,7 +168,8 @@ about accounts and changes of the email settings. The entries lie in
 use and the free space of the disk that holds the accounts.
 
 `GET /api/admin/errors` counts what failed for players by kind, for the last 7 and the
-last 90 days. The numbers lie in `preview.json.analyses/errors.json` and name no account.
+last 90 days. The numbers lie in `preview.json.analyses/errors.json` with full hours as
+times and name no account. Older days go at the start and every hour.
 
 To get each feedback by email too, an administrator enters an address and a key
 from [Resend](https://resend.com) under Administration, Email. A key with sending
