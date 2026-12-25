@@ -697,7 +697,8 @@ export function EngineAnalysis({
               service ? cloudDisclosure(service) : `${label} · ${shown?.path}`
             }
           >
-            {(inRow && shownRows[0]?.evaluation) || label}
+            {(inRow && (service ? cloudLines : localLines)[0]?.evaluation) ||
+              label}
           </h2>
           {threat && <mark>Threat</mark>}
           {measurements && (
