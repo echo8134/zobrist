@@ -11,8 +11,8 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, KnownOutcome, Outcome, Position, Role};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{
-    AnnotationError, EditVariationError, EditableTag, GameEditor, InsertGameError, MoveSymbol,
-    NoSuchPlace, Place, PlayError, PositionSymbol, TagError,
+    AddNotesError, AnnotationError, EditVariationError, EditableTag, GameEditor, InsertGameError,
+    MoveSymbol, NoSuchPlace, Place, PlayError, PositionSymbol, TagError,
 };
 use zobrist_core::ending::Ending;
 use zobrist_core::game::{Game, MAX_VARIATION_DEPTH, Tag};
@@ -246,6 +246,53 @@ fn an_inserted_game_shares_known_moves_and_ends_with_its_citation() -> io::Resul
     assert_state(&editor, &[0, 0], before)?;
     assert!(!editor.can_undo());
     Ok(())
+}
+
+#[test]
+fn notes_add_to_a_game_and_take_nothing_from_it() -> io::Result<()> {
+    let before = "{Round one} 1. e4 $1 {Best} 1... c5 (1... e5 {Solid}) 2. Nf3 *\n";
+    let notes = game(
+        "",
+        "{A quiet start} 1. e4 $2 $14 {Best} {Takes the centre} (1. d4 $5 {Slower} 1... d5) \
+         1... c5 $6 (1... e5 2. Nf3 (2. f4 {The gambit})) *",
+    )?;
+    let mut editor = open(before)?;
+    editor.go_to(Place(vec![0, 1])).unwrap();
+    let position = editor.position().clone();
+    assert_eq!(editor.add_notes(&notes), Ok(true));
+    assert_eq!(editor.position(), &position);
+    assert_state(
+        &editor,
+        &[0, 1],
+        "{Round one} {A quiet start} 1. e4 $1 $14 {Best} {Takes the centre} \
+         (1. d4 $5 {Slower} 1... d5) 1... c5 $6 (1... e5 {Solid} 2. Nf3 (2. f4 {The gambit})) \
+         2. Nf3 *\n",
+    )?;
+    assert_eq!(editor.add_notes(&notes), Ok(false));
+    assert!(editor.undo());
+    assert_state(&editor, &[0, 1], before)?;
+    assert!(!editor.can_undo());
+    Ok(())
+}
+
+#[test]
+fn notes_that_do_not_fit_leave_the_game_as_it_was() -> io::Result<()> {
+    let before = "1. e4 e5 *\n";
+    let mut editor = open(before)?;
+    let elsewhere = game(
+        "[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n[SetUp \"1\"]",
+        "1. e4 *",
+    )?;
+    assert_eq!(
+        editor.add_notes(&elsewhere),
+        Err(AddNotesError::AnotherStart)
+    );
+    assert_eq!(
+        editor.add_notes(&game("", "1. e4 e5 2. -- d5 *")?),
+        Err(AddNotesError::NullMove)
+    );
+    assert!(!editor.can_undo());
+    assert_state(&editor, &[], before)
 }
 
 #[test]

@@ -46,6 +46,7 @@ import { components, type PageName } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
 import { GuidedTour } from "../controls/GuidedTour";
 import type { MenuAction } from "../controls/Menu";
+import type { WrittenBoard } from "../generated/WrittenBoard";
 import { answersOnTheirWay, ask } from "../ipc";
 import { Assistant } from "./Assistant";
 import { addStep, FeedbackSteps, noSteps, visitOf } from "./FeedbackSteps";
@@ -407,6 +408,10 @@ export function Frame() {
     );
     return { tell, app, pages };
   }, [change]);
+  const drawWritten = useCallback(
+    (written: WrittenBoard) => change({ type: "drawPicture", ...written }),
+    [change],
+  );
   const hasDraft = useCallback(
     (game: number, changedOnly = false) => {
       const board = workspaces.get(game);
@@ -1084,6 +1089,7 @@ export function Frame() {
               name: tabName(shownBoard.picture),
             }
           }
+          onWritten={drawWritten}
           onClose={() => {
             setAssistantOpen(false);
             document

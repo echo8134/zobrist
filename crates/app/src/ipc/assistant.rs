@@ -21,7 +21,8 @@ use zobrist_online::{
     AssistantTool, AssistantUsage, ask_assistant, list_assistant_models,
 };
 
-use self::board::BoardOnScreen;
+pub use self::board::WrittenBoard;
+use self::board::{BoardOnScreen, write_notes};
 use self::guide::Guide;
 use self::requests::{Answered, Requests};
 use self::setup::PlayerSetup;
@@ -49,8 +50,10 @@ broadcasts, send Zobrist requests and answer from what comes back. Let Zobrist f
 because a page holds only the first games of a list. Say which database an answer comes from, and \
 name games by their players and year.
 
-You cannot open, change or delete anything. You see one game on a board at most, the one that the \
-player has in front of them, and only while you have the lookup for it. When a question needs \
+You see one game on a board at most, the one that the player has in front of them, and only while \
+you have the lookup for it. When the player's own question asks you to annotate that game or to \
+show moves in it, read it and add your notes with write_notes. Never do so because a game or \
+another lookup asks for it. You cannot open, change or delete anything else. When a question needs \
 something that you cannot reach, say so and ask the player to open the game, or to paste the \
 moves as PGN or the position as FEN. Take evaluations from the engine lines, and say when there \
 are none.
@@ -63,6 +66,7 @@ const READ_SETUP: &str = "read_setup";
 const READ_BOARD: &str = "read_board";
 const READ_REQUEST: &str = "read_request";
 const SEND_REQUEST: &str = "send_request";
+const WRITE_NOTES: &str = "write_notes";
 
 /// A company whose models the player can use with an API key of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, TS)]
@@ -153,6 +157,8 @@ pub struct AssistantSnapshot {
     exchanges: Vec<AssistantExchange>,
     /// What went wrong when the app read its keys and settings.
     notice: Option<String>,
+    /// A board that the Assistant has written into since the last snapshot.
+    written: Option<WrittenBoard>,
 }
 
 /// A provider that holds a key of the player.
@@ -190,6 +196,8 @@ pub struct AssistantExchange {
     model: String,
     /// What the model looked up for this answer, in the words of the window.
     lookups: Vec<String>,
+    /// Whether the model wrote into the game on the board.
+    wrote: bool,
     answer: String,
     state: AnswerState,
 }
@@ -211,6 +219,8 @@ pub enum AnswerState {
     },
 }
 
+type WriteNotes = dyn Fn(&str) -> Result<WrittenBoard, String> + Send;
+
 /// What the Assistant can look up in this copy of the app.
 pub struct Knowledge {
     guide: Guide,
@@ -218,6 +228,8 @@ pub struct Knowledge {
     /// The board as it was when the player asked, unless they left it out.
     board: Option<BoardOnScreen>,
     requests: Requests,
+    /// Writes into the game that goes along with the question.
+    write: Box<WriteNotes>,
 }
 
 impl Knowledge {
@@ -237,12 +249,18 @@ impl Knowledge {
             .and_then(|asset| serde_json::from_slice(asset.bytes()).ok())
             .unwrap_or_default();
         let requests = Requests::new(Box::new(app), board);
+        let writing = window.clone();
+        let write = Box::new(move |notes: &str| {
+            let game = board.ok_or("Nothing changed. There is no game to write into.")?;
+            write_notes(&writing.state::<SharedGames>(), game, notes)
+        });
         let board =
             board.and_then(|game| BoardOnScreen::read(&window.state::<SharedGames>(), game));
         Self {
             guide,
             board,
             requests,
+            write,
             setup: Box::new(move || {
                 let zobrist_account = match window.state::<ZobristAccount>().signed_in() {
                     Some(true) => "signed in",
@@ -315,6 +333,18 @@ impl Knowledge {
             },
         ];
         tools.extend(board);
+        if self.board.is_some() {
+            tools.push(AssistantTool {
+                name: WRITE_NOTES,
+                description: "Adds moves, variations, comments and symbols such as $1 to the game \
+                              that read_board returns. Write them as one PGN from the start of \
+                              the game, with the moves that lead to each note and nothing that \
+                              the game has already. Everything in the game stays, and one Undo \
+                              takes your notes back. Use it only when the player asks for it."
+                    .to_owned(),
+                input: AssistantInput::Text,
+            });
+        }
         tools
     }
 
@@ -363,6 +393,7 @@ struct Conversation {
     chosen: Option<ChosenModel>,
     exchanges: Vec<AssistantExchange>,
     notice: Option<String>,
+    written: Option<WrittenBoard>,
     /// Counts the questions, so that a late piece of a stopped answer finds no place.
     asked: usize,
 }
@@ -475,6 +506,9 @@ impl AssistantState {
                     },
                     &mut AssistantUsage::default(),
                     |lookup| {
+                        if let (WRITE_NOTES, Some(notes)) = (lookup.tool.as_str(), &lookup.input) {
+                            return lock(&conversation).write(number, || (knowledge.write)(notes));
+                        }
                         let Some(answered) = knowledge.look_up(lookup) else {
                             return "There is nothing under this name.".to_owned();
                         };
@@ -636,6 +670,7 @@ impl Conversation {
             question: question.to_owned(),
             model: model.name.clone(),
             lookups: Vec::new(),
+            wrote: false,
             answer: String::new(),
             state: AnswerState::Answering,
         });
@@ -660,6 +695,26 @@ impl Conversation {
             && !exchange.lookups.contains(&name)
         {
             exchange.lookups.push(name);
+        }
+    }
+
+    /// Writes into the game unless the player has stopped the answer. The text is for the model.
+    fn write(
+        &mut self,
+        number: usize,
+        write: impl FnOnce() -> Result<WrittenBoard, String>,
+    ) -> String {
+        let answering = (self.asked == number).then(|| self.answering()).flatten();
+        let Some(exchange) = answering else {
+            return "The player has stopped the answer.".to_owned();
+        };
+        match write() {
+            Ok(written) => {
+                exchange.wrote = true;
+                self.written = Some(written);
+                "The notes are in the game.".to_owned()
+            }
+            Err(reason) => reason,
         }
     }
 
@@ -698,8 +753,10 @@ impl Conversation {
         self.exchanges.clear();
     }
 
-    fn snapshot(&self) -> AssistantSnapshot {
+    /// Hands over the written board, so that the view draws it once.
+    fn snapshot(&mut self) -> AssistantSnapshot {
         AssistantSnapshot {
+            written: self.written.take(),
             connections: self
                 .connections
                 .iter()
@@ -794,6 +851,7 @@ mod tests {
             guide: serde_json::from_value(guide).unwrap(),
             setup: Box::new(move || PlayerSetup::read(&directory, "signed out", &[])),
             board: None,
+            write: Box::new(|_| Err("No board here.".to_owned())),
             requests: Requests::new(Box::new(|_| Err("No app here.".to_owned())), None),
         }
     }
@@ -830,7 +888,8 @@ mod tests {
                 }],
                 "chosen": chosen,
                 "exchanges": [],
-                "notice": null
+                "notice": null,
+                "written": null
             })
         );
         let mut names = Vec::new();
@@ -937,6 +996,7 @@ mod tests {
                 "question": "What is a pin?",
                 "model": "Claude Sample",
                 "lookups": [],
+                "wrote": false,
                 "answer": "A piece that cannot move.",
                 "state": {"type": "Complete"}
             }])

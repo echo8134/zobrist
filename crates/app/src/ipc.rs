@@ -41,6 +41,7 @@ pub use analysis::{
 pub use assistant::{
     AnswerState, AssistantAction, AssistantConnection, AssistantExchange, AssistantModel,
     AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel, Knowledge,
+    WrittenBoard,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
