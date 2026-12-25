@@ -9,12 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Tiles } from "../board/BoardPage";
-import {
-  AnalysisTile,
-  CloseTile,
-  FaceIdentity,
-  StartFaceTasks,
-} from "../component";
+import { AnalysisTile, FaceIdentity, StartFaceTasks } from "../component";
 import { Menu, type MenuPoint } from "../controls/Menu";
 import styles from "./TileLayer.module.css";
 import {
@@ -354,6 +349,16 @@ export function useTiles(
     });
   }, [menuTile, movable, page, tiling]);
 
+  /** A tile that cannot move anywhere has no menu, also not later when it can. */
+  function openTileMenu(
+    tile: Tile,
+    point: MenuPoint,
+    trigger?: HTMLButtonElement,
+  ) {
+    if (page && movable && tileMoves(tiling, tile.name, page).length > 0)
+      setTileMenu(trigger ? { tile, point, trigger } : { tile, point });
+  }
+
   function startMove(tile: Tile, press: ReactPointerEvent<HTMLButtonElement>) {
     if (!layer || !page || !press.isPrimary || press.button !== 0) return;
     drag.current?.abort();
@@ -564,15 +569,7 @@ export function useTiles(
                 submenu: tileMenu.submenu ?? null,
                 onSubmenu: (submenu) => setTileMenu({ ...tileMenu, submenu }),
               }}
-              entries={[
-                ...placements,
-                ...(placements.length ? [{ separator: "move" }] : []),
-                {
-                  name: "Close tile",
-                  disabled: false,
-                  run: () => close(tileMenu.tile),
-                },
-              ]}
+              entries={placements}
               onClose={(reason) => {
                 if (reason === "dismiss") tileMenu.trigger?.focus();
                 setTileMenu(null);
@@ -605,9 +602,9 @@ export function useTiles(
                     onContextMenu={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      setTileMenu({
-                        tile,
-                        point: { x: event.clientX, y: event.clientY },
+                      openTileMenu(tile, {
+                        x: event.clientX,
+                        y: event.clientY,
                       });
                     }}
                     onAnimationEnd={({ target, currentTarget }) => {
@@ -628,23 +625,21 @@ export function useTiles(
                     }}
                   >
                     {/* A kind without content shows the name of its tile. */}
-                    <CloseTile value={() => close(tile)}>
-                      <StartFaceTasks value={requestedTasks.current.has(tile)}>
-                        <AnalysisTile
-                          value={
-                            tile.kind === "Engine"
-                              ? Number(tile.name.split(" ")[1] ?? 1)
-                              : 1
-                          }
-                        >
-                          <FaceIdentity value={tile}>
-                            {contents[tile.kind]?.content ?? (
-                              <p className={nameClass}>{tile.name}</p>
-                            )}
-                          </FaceIdentity>
-                        </AnalysisTile>
-                      </StartFaceTasks>
-                    </CloseTile>
+                    <StartFaceTasks value={requestedTasks.current.has(tile)}>
+                      <AnalysisTile
+                        value={
+                          tile.kind === "Engine"
+                            ? Number(tile.name.split(" ")[1] ?? 1)
+                            : 1
+                        }
+                      >
+                        <FaceIdentity value={tile}>
+                          {contents[tile.kind]?.content ?? (
+                            <p className={nameClass}>{tile.name}</p>
+                          )}
+                        </FaceIdentity>
+                      </AnalysisTile>
+                    </StartFaceTasks>
                     <div className={controlsClass}>
                       {movable && (
                         <button
@@ -660,11 +655,7 @@ export function useTiles(
                             const trigger = event.currentTarget;
                             const { left, bottom } =
                               trigger.getBoundingClientRect();
-                            setTileMenu({
-                              tile,
-                              trigger,
-                              point: { x: left, y: bottom },
-                            });
+                            openTileMenu(tile, { x: left, y: bottom }, trigger);
                           }}
                         >
                           <GripVertical />

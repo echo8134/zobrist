@@ -15,7 +15,6 @@ import type { BoardPlace, Game } from "../../component";
 import {
   AnalysisTile,
   BoardIdentity,
-  CloseTile,
   FaceIdentity,
   PublishAnalysis,
   ShowOnBoard,
@@ -472,7 +471,6 @@ export function EngineAnalysis({
     message: string;
   }>();
   const lastClick = useRef(0);
-  const closeTile = use(CloseTile);
   const [menu, setMenu] = useState<{
     point: MenuPoint;
     trigger: HTMLElement;
@@ -794,12 +792,6 @@ export function EngineAnalysis({
                     run: () =>
                       inspect(shown.path, engineLabel(shown, inventory.offers)),
                   },
-                ]
-              : []),
-            ...(closeTile
-              ? [
-                  { separator: "tile" },
-                  { name: "Close tile", disabled: false, run: closeTile },
                 ]
               : []),
           ]}
