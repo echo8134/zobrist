@@ -81,6 +81,19 @@ async fn an_invited_address_gets_an_active_account_at_its_first_sign_in() {
 
     preview.configure(&json!({}));
     assert_eq!(preview.register().await, register);
+
+    // A stop during the first sign-in can leave the address on the list.
+    let list = preview
+        .directory
+        .path()
+        .join("config.json.analyses/invited.json");
+    fs::write(
+        list,
+        r#"[{"email":"same@example.test","storageBytes":12288}]"#,
+    )
+    .unwrap();
+    preview.configure(&json!({}));
+    assert_eq!(preview.register().await, register);
 }
 
 #[tokio::test]

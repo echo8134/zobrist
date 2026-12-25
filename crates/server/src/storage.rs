@@ -228,6 +228,9 @@ impl Storage {
             let used_bytes = used(&folder)?;
             accounts.insert(record.id.clone(), Account { record, used_bytes });
         }
+        // The server can stop between the two writes of a first sign-in.
+        self.invited()
+            .retain(|invited| !has_address(&accounts, &invited.email));
         Ok(())
     }
 
@@ -448,15 +451,11 @@ impl Storage {
             storage_bytes: invited.storage_bytes,
         };
         let mut all = self.invited().clone();
-        let mut known = accounts
-            .values()
-            .filter_map(|account| account.record.email.as_ref())
-            .map(|email| email.to_lowercase())
-            .chain(all.iter().map(|invited| invited.email.clone()));
-        if known.any(|email| email == invited.email) {
+        if has_address(&accounts, &invited.email)
+            || all.iter().any(|known| known.email == invited.email)
+        {
             return Err(Refusal::Taken);
         }
-        drop(known);
         if invited.storage_bytes > self.free(&accounts) {
             return Err(Refusal::Total);
         }
@@ -611,6 +610,14 @@ fn decision(Record { id, standing, .. }: &Record, decided: Standing) -> Option<E
         (_, Standing::Blocked { .. }) => Some(Event::Blocked { account }),
         (_, Standing::Waiting) => None,
     }
+}
+
+/// `address` is in lower case.
+fn has_address(accounts: &BTreeMap<String, Account>, address: &str) -> bool {
+    accounts
+        .values()
+        .filter_map(|account| account.record.email.as_ref())
+        .any(|email| email.to_lowercase() == address)
 }
 
 fn assigned(accounts: &BTreeMap<String, Account>) -> u64 {
