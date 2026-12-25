@@ -8,10 +8,9 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shakmaty::{Color, EnPassantMode, Position as _, fen::Fen};
+use shakmaty::Color;
 use ts_rs::TS;
-use zobrist_core::editor::{GameEditor, PlacedStep, split_comments};
-use zobrist_core::game::{Game, Move};
+use zobrist_core::game::Game;
 use zobrist_store::{
     AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, append_database_game,
     compose_collection, import_pgn_export_for_task, read_pgn_game,
