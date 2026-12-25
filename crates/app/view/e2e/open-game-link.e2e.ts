@@ -151,3 +151,48 @@ describe("opening a game link in the Library", () => {
     await expect(tabs()).toBeElementsArrayOfSize(0);
   });
 });
+
+describe("starting the app with a zobrist: link", () => {
+  const start = (
+    data: string,
+    address: string,
+    visit: (app: WebdriverIO.Browser) => Promise<void>,
+  ) => withDesktopApp(data, visit, {}, "close window", "known", [address]);
+  const sent = (address: string) =>
+    `zobrist://game?link=${encodeURIComponent(address)}`;
+  const problem = (app: WebdriverIO.Browser) => app.$('[role="alert"]');
+
+  it("shows the sent game in front of the restored boards", async () => {
+    using work = temporaryFolder();
+    const data = join(work.path, "data");
+    await withDesktopApp(data, async (app) => {
+      await app.$("header").$("aria/New board").click();
+      await expectText(() => currentTab(app), "New game");
+    });
+    await replyWith(200, pgn);
+    await start(data, sent(link), async (app) => {
+      await expectText(() => currentTab(app), "Aster - Birch");
+      expect(await tabs(app).map((tab) => tab.getText())).toEqual([
+        "New game",
+        "Aster - Birch",
+      ]);
+      expect(await exportRequests()).toBe(1);
+    });
+  }).timeout(60_000);
+
+  it("says why a link opens nothing and asks no other site", async () => {
+    using work = temporaryFolder();
+    await replyWith(200, pgn);
+    await start(
+      join(work.path, "data"),
+      sent("https://example.invalid/Ab12Cd34"),
+      async (app) => {
+        await expect(problem(app)).toHaveText(
+          "Could not open the game from the link. Enter a public Lichess game link.",
+        );
+        await expect(tabs(app)).toBeElementsArrayOfSize(0);
+        expect(await exportRequests()).toBe(0);
+      },
+    );
+  }).timeout(60_000);
+});

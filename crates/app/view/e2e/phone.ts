@@ -94,10 +94,12 @@ async function closePicker() {
   const open = () => /documentsui/i.test(front());
   await until("the picker", async () => open());
   await until("the app after the picker", async () => {
+    if (!open()) return true;
     // The first press can close no more than the keyboard.
-    if (open()) adb("shell", "input", "keyevent", "KEYCODE_BACK");
-    else return true;
-    return false;
+    adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    // A picker that closes slowly is still in front, and another press would reach the app.
+    for (let wait = 0; wait < 10 && open(); wait += 1) await sleep(500);
+    return !open();
   });
 }
 
