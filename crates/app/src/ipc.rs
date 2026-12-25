@@ -47,7 +47,7 @@ pub use broadcasts::{
     BroadcastEvent, BroadcastGame, BroadcastRequest, BroadcastRound, BroadcastSelection,
 };
 pub use database_collection::library::prepare_demo;
-pub use database_collection::training_account::TrainingAccount;
+pub use database_collection::training_account::{TrainingAccount, TrainingDelay};
 pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
@@ -964,6 +964,8 @@ pub enum Response {
     SyncTraining {
         /// Whether this computer got or lost results.
         changed: bool,
+        /// Why the rest has to wait, if it can work later.
+        delay: Option<TrainingDelay>,
     },
     /// What the Zobrist account keeps of the training.
     TrainingAccount {

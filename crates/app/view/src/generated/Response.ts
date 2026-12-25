@@ -64,6 +64,7 @@ import type { TablebaseFiles } from "./TablebaseFiles";
 import type { Training } from "./Training";
 import type { TrainingAccount } from "./TrainingAccount";
 import type { TrainingAnswer } from "./TrainingAnswer";
+import type { TrainingDelay } from "./TrainingDelay";
 import type { VariationAnswer } from "./VariationAnswer";
 import type { ZobristRow } from "./ZobristRow";
 
@@ -322,7 +323,11 @@ row: ZobristRow, } | { "type": "SyncTraining",
 /**
  * Whether this computer got or lost results.
  */
-changed: boolean, } | { "type": "TrainingAccount", 
+changed: boolean, 
+/**
+ * Why the rest has to wait, if it can work later.
+ */
+delay: TrainingDelay | null, } | { "type": "TrainingAccount", 
 /**
  * Nothing without a sign-in or with a server that keeps no results.
  */
