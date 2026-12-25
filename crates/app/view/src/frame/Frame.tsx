@@ -27,6 +27,7 @@ import {
   stripOf,
   type Tab,
   type TabKey,
+  tabName,
   tabOrigin,
 } from "../board/tabs";
 import {
@@ -555,6 +556,7 @@ export function Frame() {
     );
   }
   const { tabs, page, shownTab, documents = [], pages: pageTabs = [] } = shown;
+  const shownBoard = tabs.find(({ game }) => game === shownTab);
   const focus = focusOf(shown);
   const pair = activePair(shown);
   const share = pair?.share ?? 50;
@@ -972,6 +974,12 @@ export function Frame() {
       {assistantOpen !== undefined && (
         <Assistant
           open={assistantOpen}
+          board={
+            shownBoard && {
+              game: shownBoard.game,
+              name: tabName(shownBoard.picture),
+            }
+          }
           onClose={() => {
             setAssistantOpen(false);
             document

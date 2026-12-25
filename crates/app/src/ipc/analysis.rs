@@ -27,7 +27,8 @@ use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_engine::{
-    Engine, Line, LineCount, Position as EnginePosition, Snapshot, Step, ending, play_line,
+    Engine, Line, LineCount, Position as EnginePosition, Snapshot, Step, ending, numbered_moves,
+    play_line,
 };
 
 use super::{
@@ -310,6 +311,39 @@ impl BoardAnalysis {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
     }
+
+    /// What the engines beside the board have found for this position, for the Assistant.
+    pub(super) fn running_lines(&self, revision: usize, position: &Chess) -> Vec<EngineLines> {
+        self.tiles
+            .iter()
+            // A tile whose engine is just starting holds its lock and has no lines yet.
+            .filter_map(|tile| tile.try_lock().ok())
+            // The lines of a threat begin with a move of the other side.
+            .filter(|tile| tile.threat != Some(revision))
+            .filter_map(|tile| tile.run.as_ref()?.as_ref().ok()?.snapshot().ok())
+            .filter(|snapshot| snapshot.revision == revision && !snapshot.lines.is_empty())
+            .map(|snapshot| EngineLines {
+                engine: snapshot.name,
+                depth: snapshot.depth,
+                lines: snapshot
+                    .lines
+                    .iter()
+                    .filter_map(|line| {
+                        let moves = numbered_moves(&line.moves, position)?;
+                        Some(format!("{} {moves}", line.score.for_white(position.turn())))
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+/// The lines of one engine tile, best first, each with its evaluation from White's side.
+#[derive(Serialize)]
+pub(super) struct EngineLines {
+    engine: String,
+    depth: Option<u32>,
+    lines: Vec<String>,
 }
 
 #[derive(Default)]
@@ -994,6 +1028,17 @@ mod tests {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(10));
         };
+        let owner = games.games.blocking_lock().open_games[&game]
+            .analysis
+            .clone();
+        assert_eq!(
+            json!(owner.running_lines(0, &Chess::default())),
+            json!([{
+                "engine": "Engine A", "depth": 30,
+                "lines": ["+0.34 1. e4 e5", "+0.12 1. d4 d5", "+0.10 1. Nf3"]
+            }])
+        );
+        assert_eq!(json!(owner.running_lines(1, &Chess::default())), json!([]));
         let add = json!({"type":"AddEngineVariation", "game":game, "revision":0,
             "generation":1, "place":[], "moves":moves});
         let commands = fs::read_to_string(log)?;
