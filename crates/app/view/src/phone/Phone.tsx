@@ -1,5 +1,6 @@
-import { Database, Plus, Redo2, Undo2 } from "lucide-react";
+import { Database, Files, Plus, Redo2, Save, Undo2 } from "lucide-react";
 import {
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,18 +10,27 @@ import {
 } from "react";
 import { Board } from "../board/Board";
 import { boardSession } from "../board/boardSession";
+import { useLeaveField } from "../board/fields";
 import { GameBoard } from "../board/GameBoard";
+import { GameDataForm } from "../board/GameDataForm";
 import {
   apply,
   type Change,
+  canSave,
   gameOf,
   openTab,
+  refusedSaveLine,
+  type SaveTool,
   type Shown,
+  save,
+  setTag,
   type Tab,
 } from "../board/tabs";
 import {
+  Answered,
   type App,
   BoardIdentity,
+  type Component,
   ShowOnBoard,
   StartFaceTasks,
 } from "../component";
@@ -29,32 +39,41 @@ import { IconButton } from "../controls/IconButton";
 import { hasDraft } from "../controls/Notation";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseGameTarget } from "../generated/DatabaseGameTarget";
+import type { EditableTag } from "../generated/EditableTag";
 import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
 import { ask, errorText } from "../ipc";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
+import { FileList } from "./Files";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
 
-const { phone, bar, board, engine, choice, notation, message, question } =
-  styles;
+const {
+  phone,
+  bar,
+  board,
+  engine,
+  choice,
+  notation,
+  message,
+  question,
+  refusedSave,
+} = styles;
 
 /** The faces that a phone shows under the board, by the names of their components. */
 export const phoneFaces = ["Engines", "Notation"] as const;
 
-function faceNamed(name: (typeof phoneFaces)[number]) {
-  const found = components.find((component) => component.name === name);
-  if (!found || !("beside" in found))
-    throw new Error(`The component ${name} has no face.`);
-  return found.beside.view;
-}
+const listed: readonly Component[] = components;
+/** Nothing for a component that the web app leaves out of its list. */
+const faceNamed = (wanted: (typeof phoneFaces)[number]) =>
+  listed.find(({ name }) => name === wanted)?.beside?.view;
 const EngineFace = faceNamed("Engines");
 const NotationFace = faceNamed("Notation");
 
 /** Nothing on a phone hears the notices of the desktop window or opens a second board. */
 const app: App = { openOnBoard: () => {}, tell: () => {} };
 
-type Page = "Databases" | DatabaseEntry;
+type Page = "Databases" | "Files" | DatabaseEntry;
 
 /** The pages over the board. The back key of the system closes the last one. */
 function usePages() {
@@ -91,8 +110,15 @@ const belowBoard = ["Notation", "Position search"] as const;
 
 type Asked = { question: string; answer: string; run: () => void };
 
-/** The one board of the phone, with the engine and the notation under it. */
-export function Phone() {
+/** Where a game without a file goes, as the frame of the desktop asks for it. */
+const saveTarget = () =>
+  listed.find((component) => component.saveTarget)?.saveTarget?.();
+
+/**
+ * The one board of the phone, with the engine and the notation under it. The app for phones keeps
+ * its game by itself. The web app `saves` games as files of the player.
+ */
+export function Phone({ saves = false }: { saves?: boolean }) {
   const [shown, setShown] = useState<Shown>({
     tabs: [],
     page: "Home",
@@ -137,6 +163,7 @@ export function Phone() {
   /** The notation keeps an unfinished comment under this object, so each game has its own. */
   const identity = useMemo(() => ({ game: tab?.game }), [tab?.game]);
   const { pages, open: openPage, back, toBoard } = usePages();
+  const answered = use(Answered);
   const databases = useDatabases();
   const [asked, setAsked] = useState<Asked>();
   const replace = async (openNext: () => Promise<unknown>, failed: string) => {
@@ -144,7 +171,8 @@ export function Phone() {
     try {
       const old = newest.current.shownTab;
       await openNext();
-      if (old === undefined) return;
+      // Rust and the web app answer with the open game when it is that one again.
+      if (old === undefined || old === newest.current.shownTab) return;
       change({ type: "closeTab", game: old });
       await ask({ type: "CloseGame", game: old });
     } catch (error) {
@@ -157,11 +185,20 @@ export function Phone() {
       setAsked({ question, answer, run });
     else run();
   };
+  /** Only the changes are lost of a game that has a file. */
+  const lost = (deleted: string) =>
+    tab?.picture.file ? "Your unsaved changes are deleted." : deleted;
   const startAgain = () =>
     unlessLost(
-      "Start a new game? The moves and comments of this one are deleted.",
+      `Start a new game? ${lost("The moves and comments of this one are deleted.")}`,
       "New game",
       () => void replace(() => openTab(change), "Cannot start a new game."),
+    );
+  const askToOpen = (run: () => void) =>
+    unlessLost(
+      `Open this game? ${lost("The moves and comments of the game on the board are deleted.")}`,
+      "Open game",
+      run,
     );
   /** A game takes the place of the one on the board, because a phone has one board. */
   const openGame = (databaseTarget: DatabaseGameTarget) => {
@@ -176,10 +213,24 @@ export function Phone() {
         change({ ...answer, type: "openTab", databaseTarget });
         toBoard();
       }, "Cannot open the game.");
-    unlessLost(
-      "Open this game? The moves and comments of the game on the board are deleted.",
-      "Open game",
-      run,
+    askToOpen(run);
+  };
+  const showGame = (game: number) => {
+    change({ type: "showTab", game });
+    toBoard();
+  };
+  const openFile = (path: string) => {
+    const open = shown.tabs.find(({ picture }) => picture.file?.path === path);
+    if (open) return showGame(open.game);
+    askToOpen(
+      () =>
+        void replace(async () => {
+          const { answer } = await ask({ type: "OpenGame", path, number: 1 });
+          if (answer.type === "Refusal")
+            throw new Error(answer.system ?? "It is no longer there.");
+          change({ ...answer, type: "openTab" });
+          toBoard();
+        }, "Cannot open the game."),
     );
   };
   const shownPage = pages.at(-1);
@@ -196,14 +247,46 @@ export function Phone() {
             change={change}
             focused={!asked && !shownPage}
             startAgain={startAgain}
-            openDatabases={() => openPage("Databases")}
+            openDatabases={
+              answered("ListDatabaseGames")
+                ? () => openPage("Databases")
+                : undefined
+            }
+            openFiles={
+              saves || shown.tabs.length > 1
+                ? () => openPage("Files")
+                : undefined
+            }
+            saveGame={
+              saves
+                ? (tool, fields) =>
+                    save(
+                      tab.game,
+                      tool,
+                      saveTarget(),
+                      (game) =>
+                        newest.current.tabs.find((open) => open.game === game),
+                      change,
+                      fields,
+                    )
+                : undefined
+            }
           />
         )}
       </main>
       {shownPage === "Databases" && (
         <DatabaseList state={databases} back={back} open={openPage} />
       )}
-      {shownPage && shownPage !== "Databases" && (
+      {shownPage === "Files" && (
+        <FileList
+          shown={shown}
+          saved={saves}
+          back={back}
+          show={showGame}
+          open={openFile}
+        />
+      )}
+      {typeof shownPage === "object" && (
         <GameList
           key={shownPage.path}
           database={shownPage}
@@ -265,6 +348,8 @@ function PhoneBoard({
   focused,
   startAgain,
   openDatabases,
+  openFiles,
+  saveGame,
 }: {
   tab: Tab;
   identity: object;
@@ -273,9 +358,19 @@ function PhoneBoard({
   change: (change: Change) => void;
   focused: boolean;
   startAgain: () => void;
-  openDatabases: () => void;
+  /** Without them the phone shows no way to these pages. */
+  openDatabases: (() => void) | undefined;
+  openFiles: (() => void) | undefined;
+  saveGame:
+    | ((
+        tool: SaveTool,
+        fields?: Partial<Record<EditableTag, string>>,
+      ) => Promise<boolean>)
+    | undefined;
 }) {
   const { picture } = tab;
+  const answered = use(Answered);
+  useLeaveField(focused);
   const game = useMemo(
     () => gameOf({ game: tab.game, picture }, change),
     [tab.game, picture, change],
@@ -287,11 +382,42 @@ function PhoneBoard({
     name: "Turn the board",
     run: () => setBottomSide(bottomSide === "white" ? "black" : "white"),
   };
+  const refused = tab.refusedSave && (
+    <p className={refusedSave} role="alert">
+      {refusedSaveLine(tab.refusedSave)}{" "}
+      {saveGame && tab.gameData === "closed" && (
+        <button
+          type="button"
+          className="actionButton"
+          onClick={() => void saveGame("SaveAsNewGame")}
+        >
+          Save as a new game
+        </button>
+      )}
+    </p>
+  );
   return (
     <BoardIdentity value={identity}>
       <header className={bar}>
         <h1>zobrist</h1>
-        <IconButton name="Databases" icon={Database} onClick={openDatabases} />
+        {openFiles && (
+          <IconButton name="Files" icon={Files} onClick={openFiles} />
+        )}
+        {openDatabases && (
+          <IconButton
+            name="Databases"
+            icon={Database}
+            onClick={openDatabases}
+          />
+        )}
+        {saveGame && (
+          <IconButton
+            name="Save"
+            icon={Save}
+            disabled={!canSave(picture, "Save")}
+            onClick={() => void saveGame("Save")}
+          />
+        )}
         <IconButton
           name="Undo"
           icon={Undo2}
@@ -311,6 +437,25 @@ function PhoneBoard({
           onClick={startAgain}
         />
       </header>
+      {tab.gameData === "closed" && refused}
+      {saveGame && tab.gameData !== "closed" && (
+        <GameDataForm
+          mode={tab.gameData}
+          picture={picture}
+          onSetTag={(tag, text) => setTag(game, tag, text)}
+          onSetResult={(result) => game.edit({ type: "SetResult", result })}
+          source={picture.file?.path ?? picture.database}
+          target={picture.file?.path ?? saveTarget()}
+          onSave={async (_, fields) =>
+            void (await saveGame("ConfirmSave", fields))
+          }
+          onClose={() =>
+            change({ type: "setGameData", game: tab.game, gameData: "closed" })
+          }
+        >
+          {refused}
+        </GameDataForm>
+      )}
       <section className={board} aria-label="Board">
         <GameBoard
           picture={picture}
@@ -334,29 +479,33 @@ function PhoneBoard({
       </section>
       <ShowOnBoard value={setPreview}>
         {/* Hidden, a running analysis goes on. The search needs the room on a small screen. */}
-        <div className={engine} hidden={below === "Position search"}>
-          <StartFaceTasks value={false}>
-            <EngineFace game={game} app={app} focused={false} />
-          </StartFaceTasks>
-        </div>
+        {EngineFace && (
+          <div className={engine} hidden={below === "Position search"}>
+            <StartFaceTasks value={false}>
+              <EngineFace game={game} app={app} focused={false} />
+            </StartFaceTasks>
+          </div>
+        )}
       </ShowOnBoard>
-      <fieldset className={choice} aria-label="Below the board">
-        {belowBoard.map((name) => (
-          <button
-            key={name}
-            type="button"
-            aria-pressed={below === name}
-            onClick={() => {
-              setBelow(name);
-              if (name === "Position search") void load();
-            }}
-          >
-            {name}
-          </button>
-        ))}
-      </fieldset>
+      {answered("SearchDatabasePosition") && (
+        <fieldset className={choice} aria-label="Below the board">
+          {belowBoard.map((name) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={below === name}
+              onClick={() => {
+                setBelow(name);
+                if (name === "Position search") void load();
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </fieldset>
+      )}
       <section className={notation} aria-label={below}>
-        {below === "Notation" && (
+        {below === "Notation" && NotationFace && (
           <NotationFace game={game} app={app} focused={focused} />
         )}
         {below === "Position search" && (

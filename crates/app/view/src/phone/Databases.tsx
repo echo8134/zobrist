@@ -138,7 +138,8 @@ export function useDatabases() {
   };
 }
 
-function Page({
+/** A page over the board. */
+export function Page({
   title,
   back,
   tools,
