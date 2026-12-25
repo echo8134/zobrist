@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{MutexGuard, OwnedMutexGuard};
 use tokio::task::spawn_blocking;
 
 use crate::feedback::{App, valid_version};
@@ -274,7 +274,7 @@ struct Received {
 type Turn = Arc<tokio::sync::Mutex<()>>;
 
 #[derive(Clone)]
-struct Activity(Arc<Shared>);
+pub(super) struct Activity(Arc<Shared>);
 
 struct Shared {
     storage: Storage,
@@ -286,7 +286,7 @@ struct Shared {
     accounts: Mutex<BTreeMap<String, Turn>>,
 }
 
-pub(super) fn routes(storage: Storage) -> Router {
+pub(super) fn routes(activity: Activity) -> Router {
     Router::new()
         .route(
             "/activity",
@@ -300,11 +300,11 @@ pub(super) fn routes(storage: Storage) -> Router {
                 .put(answer)
                 .layer(DefaultBodyLimit::max(ANSWER_BYTES)),
         )
-        .with_state(Activity::open(storage))
+        .with_state(activity)
 }
 
 impl Activity {
-    fn open(storage: Storage) -> Self {
+    pub(super) fn open(storage: Storage) -> Self {
         let activity = Self(Arc::new(Shared {
             folder: storage.shared_file("activity"),
             storage,
@@ -322,11 +322,16 @@ impl Activity {
                     break;
                 };
                 let activity = Self(shared);
-                let _writing = activity.0.writing.blocking_lock();
+                let _writing = activity.writing();
                 activity.clean().unwrap_or_default();
             }
         });
         activity
+    }
+
+    /// Waits for the log, so call it on a thread that may block.
+    pub(super) fn writing(&self) -> MutexGuard<'_, ()> {
+        self.0.writing.blocking_lock()
     }
 
     fn turn(&self, account: &str) -> Turn {
@@ -418,6 +423,11 @@ impl Activity {
 
     /// Call it while `writing` is held.
     fn set_answer(&self, account: &str, answer: Answer) -> io::Result<()> {
+        let _saving = self.0.storage.saving();
+        // The account can be deleted while the answer is still on its way.
+        if self.0.storage.person(account).is_none() {
+            return Err(ErrorKind::NotFound.into());
+        }
         // First the entries, so that a stop in between never leaves them behind a no.
         if matches!(answer, Answer::No { .. }) {
             self.forget(account)?;
@@ -446,7 +456,7 @@ impl Activity {
     }
 
     /// Call it while `writing` is held.
-    fn forget(&self, account: &str) -> io::Result<()> {
+    pub(super) fn forget(&self, account: &str) -> io::Result<()> {
         for file in self.files(account)?.values() {
             fs::remove_file(file)?;
         }

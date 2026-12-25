@@ -265,6 +265,50 @@ async fn a_damaged_case_still_shows_its_messages() {
 }
 
 #[tokio::test]
+async fn the_notes_go_with_the_last_account_of_their_case() {
+    let preview =
+        Preview::administered(&json!({"workos":{"clientId":"client_preview"},"signUp":"open"}));
+    let id = super::storage::ONE;
+    let browser = preview.login("One").await;
+    for _ in 0..2 {
+        let mut request = browser.save("");
+        *request.uri_mut() = "/api/feedback".parse().unwrap();
+        *request.body_mut() = Body::from(r#"{"text":"Hello","app":"web"}"#);
+        preview.api(request, StatusCode::OK).await;
+    }
+    preview.send_feedback(&preview.bob, "Me too").await;
+    for path in ["/1", "/2"] {
+        let case = json!({"state":"new","notes":"Alice wrote before."});
+        preview.on_cases("PUT", path, &case, StatusCode::OK).await;
+    }
+    let path = format!("/2/messages/{}", preview.id_of("Me too").await);
+    preview
+        .on_cases("PUT", &path, &Value::Null, StatusCode::OK)
+        .await;
+
+    let account = format!("/api/admin/accounts/{id}");
+    let block = json!({"state":"blocked","storageBytes":0});
+    for (method, body) in [("PUT", block), ("DELETE", Value::Null)] {
+        let request = Preview::with_body(method, &account, &preview.alice, &body);
+        preview.api(request, StatusCode::OK).await;
+    }
+    assert_eq!(
+        fs::read_to_string(preview.data().join("cases/1.json")).unwrap(),
+        r#"{"state":"done","notes":""}"#
+    );
+    assert_eq!(
+        preview.outline().await,
+        [json!([
+            2,
+            "new",
+            "Alice wrote before.\n\nA player of this case deleted their account. \
+             Remove what the notes say about them.",
+            ["Me too"]
+        ])]
+    );
+}
+
+#[tokio::test]
 async fn the_notes_of_a_damaged_message_come_back_with_it() {
     let preview = Preview::administered(&json!({}));
     preview.write_message("bob", OLD, &json!({"text":"It flips.","app":"web"}));

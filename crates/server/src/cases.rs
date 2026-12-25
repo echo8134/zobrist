@@ -2,7 +2,7 @@
 //! and notes. So a text goes together with its account, and no case points to a message that is gone.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::ops::Not;
@@ -32,6 +32,8 @@ const FAILED: ApiError = ApiError(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Cannot access the feedback.",
 );
+const CHECK_NOTES: &str =
+    "\n\nA player of this case deleted their account. Remove what the notes say about them.";
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -188,6 +190,34 @@ impl Feedback {
             warning: damaged
                 .then_some("Some feedback or notes are hidden because their file is damaged."),
         })
+    }
+
+    /// Asks to check the notes of each case that an account shares with others. Call it before the
+    /// account goes, because afterwards nobody knows its cases.
+    pub(super) fn ask_to_check_notes(&self, account: &str) -> io::Result<()> {
+        let _writing = self.writing();
+        let (messages, _) = self.messages()?;
+        let from_account = |message: &&Message| {
+            let sender = message.account.as_ref();
+            sender.is_some_and(|sender| sender.id == account)
+        };
+        let (own, others): (Vec<_>, Vec<_>) = messages.iter().partition(from_account);
+        let own: BTreeSet<u32> = own.iter().map(|message| message.case).collect();
+        for number in others.iter().map(|message| message.case) {
+            if own.contains(&number)
+                && let Some(mut case) = self.cases.read(number)?
+                && !case.notes.is_empty()
+                && !case.notes.ends_with(CHECK_NOTES)
+            {
+                case.notes.push_str(CHECK_NOTES);
+                self.cases.write(number, &case)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn forget_deleted_accounts(&self) -> io::Result<()> {
+        self.page().map(drop)
     }
 
     fn change(&self, number: u32, case: &Case) -> Result<(), ApiError> {

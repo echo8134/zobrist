@@ -407,7 +407,7 @@ select {
   color: var(--muted);
 }
 
-.notice button {
+.notice :is(a, button) {
   color: var(--accent);
 }
 .analysisRow {
@@ -751,6 +751,9 @@ pre {
   align-items: center;
   gap: var(--gap);
 }
+.accounts form {
+  flex-wrap: wrap;
+}
 :is(.accounts, .newAccount) .limit {
   width: 5.5rem;
 }
@@ -770,9 +773,6 @@ pre {
   }
   .accounts li > span:empty {
     display: none;
-  }
-  .accounts form {
-    flex-wrap: wrap;
   }
 }
 .parts,

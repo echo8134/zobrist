@@ -164,6 +164,10 @@ impl Remote {
         Some(TimeLeft { seconds_left })
     }
 
+    pub(super) fn forget(&self, account: &str) -> Result<(), Reason> {
+        self.0.hours.forget(account)
+    }
+
     fn issue(&self, account: String, sign_in: SignIn) -> Option<String> {
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).ok()?;

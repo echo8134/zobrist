@@ -3,11 +3,13 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use super::Preview;
 use super::mail::Resend;
+use super::storage::ONE;
 use crate::workos::now;
 
 const DAY: u64 = 24 * 60 * 60;
@@ -158,11 +160,19 @@ async fn the_messages_of_a_day_arrive_in_the_order_of_their_random_ids() {
 }
 
 #[tokio::test]
-async fn a_message_without_a_name_can_join_a_case() {
-    let mut preview = Preview::administered(&json!({}));
-    let unnamed = json!({"text":"Me too","app":"web","anonymous":true});
-    let request = Preview::with_body("POST", "/api/feedback", &preview.alice, &unnamed);
+async fn a_message_without_a_name_outlives_its_account_and_can_join_a_case() {
+    let settings = json!({"workos":{"clientId":"client_preview"},"signUp":"open"});
+    let mut preview = Preview::administered(&settings);
+    let mut request = preview.login("One").await.save("");
+    *request.uri_mut() = "/api/feedback".parse().unwrap();
+    *request.body_mut() = Body::from(r#"{"text":"Me too","app":"web","anonymous":true}"#);
     preview.api(request, StatusCode::OK).await;
+    let account = format!("/api/admin/accounts/{ONE}");
+    let block = json!({"state":"blocked","storageBytes":0});
+    for (method, body) in [("PUT", block), ("DELETE", Value::Null)] {
+        let request = Preview::with_body(method, &account, &preview.alice, &body);
+        preview.api(request, StatusCode::OK).await;
+    }
 
     let id = &preview.yesterday()[0];
     let named = json!({"text":"It flips.","app":"web"});

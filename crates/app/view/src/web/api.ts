@@ -65,7 +65,7 @@ export type LogEntry = {
       account: string;
       storageBytes: number;
     }
-  | { kind: "blocked"; account: string }
+  | { kind: "blocked" | "deleted"; account: string }
   | { kind: "tierChanged"; account: string; tier: Tier }
   | { kind: "invited"; email: string; storageBytes: number }
   | { kind: "uninvited"; email: string }
@@ -294,6 +294,10 @@ export function client(
       request<Register>(`admin/accounts/${encodeURIComponent(id)}/tier`, {
         method: "PUT",
         body: JSON.stringify({ tier }),
+      }),
+    deleteAccount: (id: string) =>
+      request<Register>(`admin/accounts/${encodeURIComponent(id)}`, {
+        method: "DELETE",
       }),
     invite: (invited: Invited) =>
       request<Register>("admin/accounts", {

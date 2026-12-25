@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import {
   type AccountFilter,
   AccountList,
+  LeftToDelete,
   NewAccounts,
   StorageBar,
   size,
@@ -56,7 +57,12 @@ test("sizes use the largest unit that keeps the number readable", () => {
 
 test("the accounts show their storage and plan, and nobody who still waits", () => {
   const page = renderToStaticMarkup(
-    <AccountList register={register} busy={false} decide={vi.fn()} />,
+    <AccountList
+      register={register}
+      busy={false}
+      decide={vi.fn()}
+      remove={vi.fn()}
+    />,
   );
   expect(page).toContain("1.5 GB of 10 GB given to accounts");
   const [first, second, ...others] = page.split("<li>").slice(1);
@@ -67,9 +73,11 @@ test("the accounts show their storage and plan, and nobody who still waits", () 
   expect(first).toContain("4 KB of 1 GB used");
   expect(first).toContain(">Save limit</button>");
   expect(first).not.toContain(">Block</button>");
+  expect(first).not.toContain(">Delete</button>");
   expect(second).toContain('<option value="plus" selected="">Plus</option>');
   expect(second).toContain(">Blocked<");
   expect(second).toContain(">Unblock</button>");
+  expect(second).toContain(">Delete</button>");
 });
 
 test("the filters combine state, plan and words of the name or address", () => {
@@ -87,6 +95,7 @@ test("the filters combine state, plan and words of the name or address", () => {
         register={{ ...register, accounts }}
         busy={false}
         decide={vi.fn()}
+        remove={vi.fn()}
         initial={initial}
       />,
     );
@@ -133,6 +142,7 @@ test("a saved limit shows the number that was entered", () => {
       }}
       busy={false}
       decide={vi.fn()}
+      remove={vi.fn()}
     />,
   );
   const [first, second] = page.split("<li>").slice(1);
@@ -161,6 +171,7 @@ test("a long list shows the first 100 accounts and how many there are", () => {
         }}
         busy={false}
         decide={vi.fn()}
+        remove={vi.fn()}
       />,
     );
   expect(list(100).split("<li>").length - 1).toBe(100);
@@ -169,6 +180,31 @@ test("a long list shows the first 100 accounts and how many there are", () => {
   expect(page.split("<li>").length - 1).toBe(100);
   expect(page).toContain('aria-label="Search accounts"');
   expect(page).toContain("100 of 10,000 matches shown");
+});
+
+test("after a deletion the page names what is left to delete by hand", () => {
+  const page = renderToStaticMarkup(
+    <LeftToDelete name="Cleo" email="cleo@example.test" />,
+  );
+  expect(page.split(/<[^>]*>/).join("")).toBe(
+    "Cleo is deleted here. Two steps are left for you: delete cleo@example.test in the WorkOS dashboard, and delete the feedback that arrived by email.",
+  );
+  expect(page).toContain('href="https://dashboard.workos.com"');
+});
+
+test("a deletion goes to the account with its colon escaped", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(register));
+  try {
+    const api = client("code", vi.fn());
+    expect(await api.deleteAccount("workos:1")).toEqual(register);
+    const [url, options] = request.mock.calls[0] ?? [];
+    expect(url).toBe("/api/admin/accounts/workos%3A1");
+    expect(options?.method).toBe("DELETE");
+  } finally {
+    request.mockRestore();
+  }
 });
 
 test("a decision goes to the account with its colon escaped", async () => {

@@ -4,16 +4,18 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempDir};
 
 use crate::log::{Event, Log};
 
 const RECORD: &str = "account.json";
 const INVITED: &str = "invited.json";
+/// Holds the folders of deleted accounts while their files go.
+const DELETED: &str = "deleted";
 const MAX_WAITING: usize = 10_000;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
 const BLOCK: u64 = 4096;
@@ -123,6 +125,8 @@ pub(super) struct Invited {
 struct Account {
     record: Record,
     used_bytes: u64,
+    /// The configuration grants access to this account at every start.
+    configured: bool,
 }
 
 /// Whose data something is. Only the account holds the name and address, so no copy gets old.
@@ -178,6 +182,10 @@ pub(super) enum Refusal {
     Taken,
     /// An account that was decided on cannot wait again.
     Decided,
+    /// Only a blocked account can be deleted.
+    NotBlocked,
+    /// The next start would give a deleted account access again.
+    Configured,
     /// The limits of all accounts would exceed the total.
     Total,
     Failed,
@@ -197,6 +205,9 @@ struct Shared {
     writing: Mutex<()>,
     accounts: Mutex<BTreeMap<String, Account>>,
     invited: Mutex<Vec<Invited>>,
+    /// Shared by everything that saves into the folder of an account. A deletion holds it alone,
+    /// so that no file appears in a folder that is gone.
+    saving: RwLock<()>,
 }
 
 impl Storage {
@@ -218,10 +229,13 @@ impl Storage {
             writing: Mutex::default(),
             accounts: Mutex::default(),
             invited: Mutex::default(),
+            saving: RwLock::default(),
         }));
         storage
             .read_records()
             .map_err(|error| format!("Cannot read the accounts: {error}"))?;
+        // The server can stop while it deletes an account. What stays now goes at the next start.
+        fs::remove_dir_all(storage.shared_file(DELETED)).unwrap_or_default();
         Ok(storage)
     }
 
@@ -249,7 +263,12 @@ impl Storage {
                 return Err(io::Error::other("A record lies in the wrong folder."));
             }
             let used_bytes = used(&folder)?;
-            accounts.insert(record.id.clone(), Account { record, used_bytes });
+            let account = Account {
+                record,
+                used_bytes,
+                configured: false,
+            };
+            accounts.insert(account.record.id.clone(), account);
         }
         // The server can stop between the two writes of a first sign-in.
         self.invited()
@@ -313,7 +332,12 @@ impl Storage {
             signed_up: None,
             standing,
         };
-        accounts.insert(id.to_owned(), Account { record, used_bytes });
+        let account = Account {
+            record,
+            used_bytes,
+            configured: true,
+        };
+        accounts.insert(id.to_owned(), account);
         Ok(())
     }
 
@@ -376,7 +400,14 @@ impl Storage {
         } else {
             Event::SignedUp
         };
+        let known = accounts
+            .get(id)
+            .and_then(|account| account.record.email.clone());
         drop(accounts);
+        // Only the address of now is known when the account is deleted.
+        if let Some(old) = known.filter(|known| !known.eq_ignore_ascii_case(email)) {
+            self.log().forget(&old, id)?;
+        }
         self.log().add(id, event)?;
         self.write(&record)?;
         let mut accounts = self.accounts();
@@ -384,7 +415,12 @@ impl Storage {
         let used_bytes = accounts
             .get(id)
             .map_or(counted, |account| account.used_bytes);
-        accounts.insert(id.to_owned(), Account { record, used_bytes });
+        let account = Account {
+            record,
+            used_bytes,
+            configured: false,
+        };
+        accounts.insert(id.to_owned(), account);
         drop(accounts);
         if invited.is_some() {
             // Should this fail, nobody is signed in, and the next attempt does the same again.
@@ -598,12 +634,71 @@ impl Storage {
         Ok(())
     }
 
-    /// Takes the space for a new file, so that two saves never share the last free space.
+    /// No account is deleted while this is held. One that is already gone stays unknown.
+    pub(super) fn saving(&self) -> RwLockReadGuard<'_, ()> {
+        self.0.saving.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Deletes a blocked account. `forget` deletes what lies outside its folder, before the account
+    /// itself, so that after a failure it is still there to be deleted again. The files in the
+    /// folder go once the answer is dropped or closed. That can take a while, so hold nothing then.
+    pub(super) fn remove(
+        &self,
+        by: &str,
+        id: &str,
+        forget: impl FnOnce() -> Result<(), Refusal>,
+    ) -> Result<TempDir, Refusal> {
+        let _writing = self.writing();
+        if self.is_administrator(id) {
+            return Err(Refusal::Administrator);
+        }
+        let Record {
+            email, standing, ..
+        } = self.record(id)?;
+        if !matches!(standing, Standing::Blocked { .. }) {
+            return Err(Refusal::NotBlocked);
+        }
+        if self
+            .accounts()
+            .get(id)
+            .is_some_and(|account| account.configured)
+        {
+            return Err(Refusal::Configured);
+        }
+        let event = Event::Deleted {
+            account: id.to_owned(),
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        if let Some(email) = email {
+            self.log().forget(&email, id).map_err(|_| Refusal::Failed)?;
+        }
+        forget()?;
+        self.take_out(id).map_err(|_| Refusal::Failed)
+    }
+
+    /// Moves the folder of an account away and forgets the account, in one step for everybody else.
+    fn take_out(&self, id: &str) -> io::Result<TempDir> {
+        let deleted = self.shared_file(DELETED);
+        fs::create_dir_all(&deleted)?;
+        let deleted = TempDir::new_in(deleted)?;
+        let _alone = self
+            .0
+            .saving
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        fs::rename(self.folder(id), deleted.path().join("account"))?;
+        self.accounts().remove(id);
+        Ok(deleted)
+    }
+
+    /// Takes the space for a new file, so that two saves never share the last free space. Call it
+    /// while `saving` is held.
     pub(super) fn reserve(&self, id: &str, length: u64) -> Option<Reservation> {
         self.reserve_growth(id, 0, length)
     }
 
-    /// Takes the space that a file needs to grow from one length to another.
+    /// Takes the space that a file needs to grow from one length to another. Call it while
+    /// `saving` is held.
     pub(super) fn reserve_growth(&self, id: &str, from: u64, to: u64) -> Option<Reservation> {
         let bytes = blocks(to).saturating_sub(blocks(from));
         let mut accounts = self.accounts();

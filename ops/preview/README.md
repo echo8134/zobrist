@@ -143,6 +143,16 @@ with `PUT /api/admin/accounts/ID`. The body is
 answer is the new list. A block takes effect at the next request and deletes
 nothing. Changes need no restart.
 
+`DELETE /api/admin/accounts/ID` removes a blocked account with its analyses, its
+training results, its feedback, its engine hours and the entries of what it used. The
+log then names only its ID. If a step fails, for example because `engine.json` is
+damaged, the account stays and can be deleted again. Its files lie in
+`preview.json.analyses/deleted` until they are gone, and what is left there after a
+stop goes at the next start. Older backups keep what they have, so if you put one
+back, delete the account again. An account in `users` has to leave the configuration
+first, because the next start would give it access again. The person stays known to
+the sign-in service, so they can sign up anew.
+
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
 changes with `{"tier":"plus"}`. It is only a label that the player sees.
 
@@ -157,7 +167,7 @@ account and does not count towards the storage limit.
 
 With `"anonymous":true` the message lies in `preview.json.analyses/anonymous` with a
 random name and its day, and nothing says which account sent it. It arrives on the next
-day, and each account can send five a day.
+day, and each account can send five a day. It stays when the account is deleted.
 
 Each message starts a case with the next number. An administrator reads all cases with
 `GET /api/admin/cases` and sends `{"state":"done","notes":"Fixed in 0.6.1"}` to
@@ -165,7 +175,9 @@ Each message starts a case with the next number. An administrator reads all case
 `done`. `PUT /api/admin/cases/1/messages/ID` moves a message into that case, and
 `POST /api/admin/cases` with `{"message":"ID"}` gives it a new one. The status and the
 notes lie in `preview.json.analyses/cases`. When a case loses its last message, its
-notes move along.
+notes move along, or go if the account was deleted. Notes in a case that others share
+stay, with a line that asks to remove what they say about the deleted player. While a
+message is damaged, all notes stay.
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
 about accounts and changes of the email settings. The entries lie in
@@ -238,8 +250,8 @@ The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server
 deletes days older than 90 days, the oldest days while the folder exceeds 1 GiB,
 and the entries and answers of blocked accounts. Your backups keep them as long as
-you keep the backups. Before you turn the setting off for good, delete the folder,
-because then nothing deletes old days anymore.
+you keep the backups. It goes on deleting after you turn the setting off, so the
+last entries go within 90 days.
 
 ## Downloads for offline use
 
@@ -340,8 +352,9 @@ The server keeps the granted and the used time in `preview.json.analyses/engine.
 If that file is damaged, nobody has the engine, and the server neither changes
 nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
-used before it, so check the hours after every restore. A deleted account
-leaves the file with the first change or start in the next month.
+used before it, so check the hours after every restore. A deleted account leaves
+the file at once. One that left the configuration leaves it with the first change
+or start in the next month.
 
 ## Guest layout and startup
 

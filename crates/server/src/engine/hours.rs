@@ -91,8 +91,8 @@ impl TryFrom<String> for Month {
 }
 
 impl Book {
-    /// Begins a new month. A clock that goes back gives no used time back. An account that no
-    /// longer exists keeps its entry until then, so that it cannot come back for its hours.
+    /// Begins a new month. A clock that goes back gives no used time back. An account that left
+    /// the configuration keeps its entry until then, so that it cannot come back for its hours.
     fn turn(&mut self, month: Month, storage: &Storage) {
         if month > self.month {
             self.month = month;
@@ -210,6 +210,22 @@ impl Hours {
     pub(super) fn allow(&self, account: String, seconds: u64) -> Result<(), Reason> {
         self.change(|book| {
             book.accounts.entry(account).or_default().seconds = seconds;
+            Ok(())
+        })
+    }
+
+    /// Whoever signs in again after a deletion has no hours until an administrator gives some.
+    pub(super) fn forget(&self, account: &str) -> Result<(), Reason> {
+        if !self
+            .book()
+            .ok_or(Reason::Unavailable)?
+            .accounts
+            .contains_key(account)
+        {
+            return Ok(());
+        }
+        self.change(|book| {
+            book.accounts.remove(account);
             Ok(())
         })
     }

@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::ops::Not;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -52,7 +52,6 @@ pub(super) struct Feedback {
     pub(super) storage: Storage,
     pub(super) cases: Cases,
     mail: Mail,
-    /// Held while messages are counted or changed, so that no request undoes another.
     writing: Arc<Mutex<()>>,
     unnamed: Arc<Mutex<Unnamed>>,
 }
@@ -134,8 +133,13 @@ impl Feedback {
         }
     }
 
-    pub(super) fn writing(&self) -> MutexGuard<'_, ()> {
-        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Held while messages are counted or changed, so that no request undoes another and no
+    /// account is deleted meanwhile.
+    pub(super) fn writing(&self) -> (RwLockReadGuard<'_, ()>, MutexGuard<'_, ()>) {
+        (
+            self.storage.saving(),
+            self.writing.lock().unwrap_or_else(PoisonError::into_inner),
+        )
     }
 }
 
