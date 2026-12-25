@@ -23,7 +23,6 @@ const failed = { type: "Refused", refusal: "Failed" } as const;
 export const cloudRefusals: Record<CloudRefusal, string> = {
   Unavailable: "Zobrist Cloud is not available here.",
   SignedOut: "Sign in to use Zobrist Cloud.",
-  SignInUnused: "Zobrist Cloud does not accept this sign-in yet.",
   Waiting: "Your Zobrist account is waiting for approval.",
   Blocked: "Your Zobrist account is blocked.",
   Offline: "Zobrist Cloud could not be reached. Check your connection.",
