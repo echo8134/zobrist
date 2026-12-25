@@ -20,9 +20,9 @@ You can also keep a warning in your lines. If you mark one of your own moves wit
 
 Click the open book above the board, **Repertoire moves**.
 
-![A board after 1. e4 c5 2. Nf3 Nc6. A violet arrow shows the move of the repertoire, the bishop from f1 to b5.](/images/repertoire.png)
+![A board after 1. e4 c5 2. Nf3 Nc6. The bishop on f1 is selected, and a violet frame on b5 shows the move of the repertoire.](/images/repertoire.png)
 
-A violet arrow shows each move that your repertoire has in this position. Zobrist does not save these arrows in your game. In the settings, **Highlight repertoire moves** turns them on for every new board.
+Then click a piece or drag it. A violet frame marks each square to which your repertoire moves this piece. Zobrist does not save these frames in your game. In the [settings](settings.md#change-the-board-and-the-pieces), **Highlight repertoire moves** turns them on for every new board.
 
 ## 3. Train your moves
 
@@ -44,6 +44,8 @@ Zobrist asks for at most 20 new positions a day, in all your repertoires togethe
 When positions are waiting, you see **Train your repertoire** on the page **Files**, under **For you today**.
 
 In a repertoire for both colors, choose the side under **Play**. If a line is for one side only, open the database and click the line. Then choose **White** or **Black** in the menu **Actions**.
+
+To go through a single line, for example before a game, open the database and right-click the line. Then choose **Train this line**. Zobrist asks for all its positions in their order, also for those that you know. Your right answers there do not change when a known position comes back, but a mistake brings it back soon. With several lines selected, the entry is called **Train selected lines**.
 
 ## 4. Change a line
 
