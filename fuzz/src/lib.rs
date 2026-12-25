@@ -320,7 +320,7 @@ pub fn seal_index(file: &mut [u8]) -> Option<()> {
     let values = u64_at(file, footer + 64)?;
     let directory = u64_at(file, footer + 72)?;
     let buckets = u64_at(file, footer + 80)?;
-    let blocks = games.div_ceil(128) + 1;
+    let blocks = games.div_ceil(32) + 1;
     let bucket_directory = directory.checked_add(blocks.checked_mul(8)?)?;
 
     for block in 1..blocks {

@@ -11,7 +11,7 @@
 //!
 //! | Region | Content |
 //! | --- | --- |
-//! | Cards | Blocks of 128 games, each followed by its checksum. A block starts with where its first game lies: the `u64` byte offset in Games, the index in Moves and the byte offset in Annotations. Its cards follow, packed as the blocks of a segment are. |
+//! | Cards | Blocks of 32 games, each followed by its checksum. A block starts with where its first game lies: the `u64` byte offset in Games, the index in Moves and the byte offset in Annotations. Its cards follow, packed as the blocks of a segment are. |
 //! | Years | A `u16` per game. Bits 0–13 are the year of its date or `0x3fff`, bits 14–15 its result as in the games. |
 //! | Lists | The tables of `list_tables.rs`. |
 //! | Tag values | The `u64` offset in Tag values of every 32nd string from the first that no earlier index covers, in groups of 512, each followed by its checksum. |
@@ -83,9 +83,9 @@ use crate::writer::Output;
 use crate::{Database, PendingWrite, PgnGameRow, StagingDirectory, pgn_year};
 
 const FOOTER: usize = 11 * 8 + 4 * 4 + ListTables::BYTES;
-const CARDS: usize = 128;
+const CARDS: usize = 32;
 pub(super) const BLOCK_GAMES: u64 = CARDS as u64;
-const SPAN_BLOCKS: usize = 128;
+const SPAN_BLOCKS: usize = 512;
 const SPAN_GAMES: u64 = SPAN_BLOCKS as u64 * BLOCK_GAMES;
 const COMMON_GAMES: usize = 32;
 const BUCKET_GAMES: u64 = 512;
@@ -102,7 +102,7 @@ const UNKNOWN_YEAR: u16 = 0x3fff;
 /// The bytes that say where the first game of a block of cards lies.
 const LOCATION: usize = 24;
 /// More than the texts of a block of cards can take, since each has at most a kibibyte.
-const MOST_CARDS: usize = 1 << 20;
+const MOST_CARDS: usize = 256 * 1024;
 /// How many bits of a key tell the rare positions of a bucket apart.
 const TAG_BITS: u32 = 12;
 // Holds the counts of any list and its first group, so that a common position takes one read.
@@ -798,7 +798,7 @@ impl Database {
         Ok((covered.values + values, part.position))
     }
 
-    /// Where every 128th game lies that these indexes leave, and the end of the last game.
+    /// Where every 32nd game lies that these indexes leave, and the end of the last game.
     fn block_locations(&self, covered: Covered) -> io::Result<(Vec<Location>, Location)> {
         let mut decoder = Decoder::for_few_games(self, covered.games, covered.location)?;
         let mut locations = Vec::new();

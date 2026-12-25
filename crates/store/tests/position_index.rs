@@ -1306,7 +1306,7 @@ fn a_collection_has_the_documented_layout() {
     // Raise the format version whenever this changes.
     assert_eq!(
         (bytes.len(), crc32fast::hash(&bytes)),
-        (16222, 2_626_312_212)
+        (16818, 2_560_345_339)
     );
 }
 
