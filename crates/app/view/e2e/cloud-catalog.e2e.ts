@@ -695,17 +695,20 @@ describe("the Cloud panel of a board", () => {
           await app.$("button=Sign in with Google").click();
           const opened = join(work, "browser-addresses");
           await app.waitUntil(() => existsSync(opened));
+          // The tile notices the end of the sign-in although User is not shown.
+          await app.$("header [data-board-tab]").click();
+          await expect(panel(app).$("button=Sign in")).toBeDisplayed();
           const { searchParams } = new URL(readFileSync(opened, "utf8").trim());
           await fetch(
             `${searchParams.get("redirect_uri")}?state=${searchParams.get("state")}&code=fixture`,
           );
-          await expect(
-            app.$('section[aria-labelledby="zobrist-account"] [role="status"]'),
-          ).toHaveText("Signed in as Alice");
-          await app.$("header [data-board-tab]").click();
           await expect(panel(app).$('[role="alert"]')).toHaveText(
             "You are signed in, but Zobrist Cloud does not accept sign-ins from the app yet.",
           );
+          await app.$("nav").$("aria/User").click();
+          await expect(
+            app.$('section[aria-labelledby="zobrist-account"] [role="status"]'),
+          ).toHaveText("Signed in as Alice");
         },
         {
           ZOBRIST_TEST_WORKOS_PORT: String(address.port),

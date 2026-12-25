@@ -54,20 +54,29 @@ const {
 const lichessAccount = {
   read: () => ask({ type: "LichessAccount", action: "State" }),
   change: (action: LichessAction) => ask({ type: "LichessAccount", action }),
+  // Files waits for the end of this sign-in on its own.
+  awaited: false,
   lastAction: Promise.resolve<unknown>(undefined),
   lastState: undefined as string | undefined,
 };
 const zobristAccount = {
   read: () => ask({ type: "ZobristAccount", action: "State" }),
   change: (action: ZobristAction) => ask({ type: "ZobristAccount", action }),
+  awaited: true,
   lastAction: Promise.resolve<unknown>(undefined),
   lastState: undefined as string | undefined,
 };
+
+/** Whether the state ends by itself, without another click of the player. */
+const passing = (state: string) =>
+  state === "Waiting" || state === "Finishing" || state === "SigningOut";
 
 function useAccount<Action, Row extends LichessRow | ZobristRow>(
   source: {
     read: () => Promise<{ row: Row }>;
     change: (action: Action) => Promise<{ row: Row }>;
+    /** Whether another page needs to hear when the browser ends a sign-in. */
+    awaited: boolean;
     lastAction: Promise<unknown>;
     /** The state that the rest of the app last heard of. */
     lastState: string | undefined;
@@ -80,6 +89,12 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
+
+  function hear(state: string) {
+    const known = source.lastState;
+    source.lastState = state;
+    if (known && known !== state) notify();
+  }
 
   useEffect(() => {
     if (!active) {
@@ -97,15 +112,8 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(
         const { row } = await source.read();
         if (generation.current !== current) return;
         setAccount(row);
-        // The browser ends a sign-in, and time ends a session, without a click on this page.
-        const known = source.lastState;
-        source.lastState = row.state;
-        if (known && known !== row.state) notify();
-        if (
-          row.state === "Waiting" ||
-          row.state === "Finishing" ||
-          row.state === "SigningOut"
-        ) {
+        hear(row.state);
+        if (passing(row.state)) {
           timer = setTimeout(read, 150);
         } else if (row.state === "SignedIn") {
           timer = setTimeout(read, row.checkAfter * 1000);
@@ -124,6 +132,19 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(
     };
   }, [active, busy, source, revision]);
 
+  /** Hears the end of an action also while User is not shown. */
+  async function follow(action: Promise<unknown>) {
+    while (
+      source.lastAction === action &&
+      source.lastState &&
+      passing(source.lastState)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (source.lastAction !== action) return;
+      hear((await source.read()).row.state);
+    }
+  }
+
   async function change(action: Action) {
     ++generation.current;
     setBusy(true);
@@ -133,6 +154,8 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(
       source.lastAction = result;
       const { row } = await result;
       source.lastState = row.state;
+      // A failed read shows on the next visit of User.
+      if (source.awaited) follow(result).catch(() => {});
       setAccount(row);
     } catch (reason) {
       setAccount(undefined);
