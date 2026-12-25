@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use shakmaty::{
     CastlingMode, Chess, Color, EnPassantMode, Position as _, fen::Fen, san::SanPlus, uci::UciMove,
 };
-use zobrist_core::game::Move;
+use zobrist_core::game::{Move, move_number};
 
 use exchange::{Analysis, Exchange, Report};
 use process::Process;
@@ -79,10 +79,10 @@ pub fn play_line(moves: &[String], root: &Chess) -> Option<Vec<Step>> {
             .ok()?
             .to_move(&position)
             .ok()?;
-        let number = match position.turn() {
-            Color::White => format!("{}. ", position.fullmoves()),
-            Color::Black if steps.is_empty() => format!("{}... ", position.fullmoves()),
-            Color::Black => String::new(),
+        let number = if position.turn().is_white() || steps.is_empty() {
+            format!("{} ", move_number(&position))
+        } else {
+            String::new()
         };
         let san = SanPlus::from_move_and_play_unchecked(&mut position, chess_move);
         steps.push(Step {

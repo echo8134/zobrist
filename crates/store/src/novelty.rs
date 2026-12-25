@@ -7,8 +7,8 @@ use std::num::NonZeroU64;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use shakmaty::{Chess, Position};
-use zobrist_core::game::Game;
+use shakmaty::Chess;
+use zobrist_core::game::{Game, move_number};
 
 use crate::index_file::Covered;
 use crate::{Database, OpenError, PgnGameRow, pgn_year};
@@ -157,13 +157,15 @@ impl Database {
             let Some(step) = game.steps().nth(ply) else {
                 return Ok(Novelty::Known);
             };
-            let before = step.position_before();
-            let dots = before.turn().fold_wb(".", "...");
             let number = NonZeroU64::new(number).ok_or(OpenError::Damaged)?;
             let latest = self.game(number)?.ok_or(OpenError::Damaged)?;
             return Ok(Novelty::Move {
                 ply,
-                notation: format!("{}{dots} {}", before.fullmoves(), step.notation()),
+                notation: format!(
+                    "{} {}",
+                    move_number(step.position_before()),
+                    step.notation()
+                ),
                 earlier: slots[index].games,
                 latest: Box::new(PgnGameRow::new(number.get(), &latest)),
             });
