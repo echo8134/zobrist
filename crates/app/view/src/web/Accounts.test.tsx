@@ -48,26 +48,22 @@ test("sizes use the largest unit that keeps the number readable", () => {
   expect(size(2048 * GB)).toBe("2,048 GB");
 });
 
-test("a waiting account stands first and offers the usual limit", () => {
+test("the accounts show their storage and plan, and nobody who still waits", () => {
   const page = renderToStaticMarkup(
     <AccountList register={register} busy={false} decide={vi.fn()} />,
   );
   expect(page).toContain("1.5 GB of 10 GB given to accounts");
-  const [first, second, third] = page.split("<li>").slice(1);
-  expect(first).toContain("bob@example.test");
-  expect(first).toContain(">Waiting<");
-  expect(first).toContain('value="2"');
-  expect(first).toContain(">Approve</button>");
-  expect(first).toContain(">Block</button>");
-  expect(first).toContain('<select aria-label="Plan of Bob">');
-  expect(first).toContain('<option value="plus" selected="">Plus</option>');
-  expect(second).toContain('<option value="free" selected="">Free</option>');
-  expect(second).toContain(">Administrator<");
-  expect(second).toContain("4 KB of 1 GB used");
-  expect(second).toContain(">Save limit</button>");
-  expect(second).not.toContain(">Block</button>");
-  expect(third).toContain(">Blocked<");
-  expect(third).toContain(">Unblock</button>");
+  const [first, second, ...others] = page.split("<li>").slice(1);
+  expect(others).toEqual([]);
+  expect(first).toContain('<select aria-label="Plan of Ada">');
+  expect(first).toContain('<option value="free" selected="">Free</option>');
+  expect(first).toContain(">Administrator<");
+  expect(first).toContain("4 KB of 1 GB used");
+  expect(first).toContain(">Save limit</button>");
+  expect(first).not.toContain(">Block</button>");
+  expect(second).toContain('<option value="plus" selected="">Plus</option>');
+  expect(second).toContain(">Blocked<");
+  expect(second).toContain(">Unblock</button>");
 });
 
 test("a saved limit shows the number that was entered", () => {
@@ -104,7 +100,7 @@ test("a long list shows 100 accounts and offers a search for the others", () => 
         register={{
           ...register,
           accounts: Array.from({ length: count }, (_, index) => ({
-            ...bob,
+            ...cleo,
             id: `workos:${index}`,
           })),
         }}
