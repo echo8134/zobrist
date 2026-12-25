@@ -541,7 +541,11 @@ appearance: BoardAppearance, } | { "type": "SetBoardAppearance",
 /**
  * The preferences to apply to every board.
  */
-appearance: BoardAppearance, } | { "type": "PickEnginePath", 
+appearance: BoardAppearance, } | { "type": "IsNewPlayer", 
+/**
+ * True from the first start on this device until the welcome ends.
+ */
+new: boolean, } | { "type": "EndWelcome" } | { "type": "PickEnginePath", 
 /**
  * Absent after cancellation.
  */

@@ -1,6 +1,7 @@
 import { strictEqual } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
@@ -73,12 +74,21 @@ export type Visit = (
   window: DesktopWindow,
 ) => Promise<void>;
 
+/** Makes the folder of the app, because the app welcomes a new player when it is missing. */
+export function makeProfile(data: string) {
+  mkdirSync(join(data, "io.github.echo8134.zobrist.nightly"), {
+    recursive: true,
+  });
+}
+
 export async function withDesktopApp(
   data: string,
   visit: Visit,
   env: Record<string, string> = {},
   exit: "close window" | "wait for exit" | "terminate process" = "close window",
+  player: "known" | "new" = "known",
 ) {
+  if (player === "known") makeProfile(data);
   const port = await freePort();
   const application = join(target, "debug", "zobrist-app");
   const stopSocket =

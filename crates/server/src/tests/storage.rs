@@ -71,7 +71,7 @@ async fn a_new_sign_in_waits_until_an_administrator_approves_it() {
     assert_eq!(
         preview.api(browser.get("/api/me"), StatusCode::OK).await,
         json!({"id":ONE,"name":"Alice","email":"same@example.test","state":"waiting",
-            "usedBytes":0,"administrator":false,"collections":[]})
+            "usedBytes":0,"administrator":false,"tier":"free","collections":[]})
     );
     for request in [
         browser.get(LIST),
@@ -93,7 +93,7 @@ async fn a_new_sign_in_waits_until_an_administrator_approves_it() {
     assert_eq!(
         profile,
         json!({"id":ONE,"name":"Alice","email":"same@example.test","state":"active",
-            "storageBytes":4096,"usedBytes":4096,"administrator":false,
+            "storageBytes":4096,"usedBytes":4096,"administrator":false,"tier":"free",
             "collections":[{"id":"archive","name":"Archive"}]})
     );
 
@@ -115,9 +115,9 @@ async fn an_administrator_sees_every_account_and_nobody_else_does() {
             "totalBytes":20480, "assignedBytes":16384, "accountBytes":8192,
             "accounts":[
                 {"id":"alice","name":"Alice","state":"active","storageBytes":8192,
-                 "usedBytes":4096,"administrator":true},
+                 "usedBytes":4096,"administrator":true,"tier":"free"},
                 {"id":"bob","name":"Bob","state":"active","storageBytes":8192,
-                 "usedBytes":0,"administrator":false}
+                 "usedBytes":0,"administrator":false,"tier":"free"}
             ]
         })
     );
@@ -252,7 +252,7 @@ async fn a_block_ends_access_at_once_and_survives_a_restart() {
         assert_eq!(
             preview.get("/api/me", &preview.bob, StatusCode::OK).await,
             json!({"id":"bob","name":"Bob","state":"blocked","storageBytes":8192,
-                "usedBytes":4096,"administrator":false,"collections":[]})
+                "usedBytes":4096,"administrator":false,"tier":"free","collections":[]})
         );
         preview.configure(&json!({}));
     }

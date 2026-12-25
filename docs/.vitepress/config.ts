@@ -17,6 +17,7 @@ export default defineConfig({
       { text: "Install", link: "/install" },
       { text: "First game", link: "/first-game" },
       { text: "Databases", link: "/databases" },
+      { text: "Engines", link: "/engines" },
     ],
     sidebar: [
       {
@@ -28,7 +29,10 @@ export default defineConfig({
       },
       {
         text: "Your games",
-        items: [{ text: "Keep games in a database", link: "/databases" }],
+        items: [
+          { text: "Keep games in a database", link: "/databases" },
+          { text: "Analyse with an engine", link: "/engines" },
+        ],
       },
     ],
     socialLinks: [

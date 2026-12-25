@@ -69,12 +69,23 @@ impl Standing {
     }
 }
 
+/// A label that players see. Nothing depends on it.
+#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Tier {
+    #[default]
+    Free,
+    Plus,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Record {
     id: String,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     email: Option<String>,
+    #[serde(default)]
+    tier: Tier,
     #[serde(flatten)]
     standing: Standing,
 }
@@ -237,6 +248,7 @@ impl Storage {
             id: id.to_owned(),
             name: name.to_owned(),
             email: None,
+            tier: tier(&accounts, id),
             standing,
         };
         accounts.insert(id.to_owned(), Account { record, used_bytes });
@@ -274,6 +286,7 @@ impl Storage {
             id: id.to_owned(),
             name: name.to_owned(),
             email: Some(email.to_owned()),
+            tier: tier(&accounts, id),
             standing,
         };
         let event = if accounts.contains_key(id) {
@@ -403,6 +416,26 @@ impl Storage {
         Ok(())
     }
 
+    pub(super) fn set_tier(&self, by: &str, id: &str, tier: Tier) -> Result<(), Refusal> {
+        let mut accounts = self.accounts();
+        let account = accounts.get_mut(id).ok_or(Refusal::Unknown)?;
+        if account.record.tier == tier {
+            return Ok(());
+        }
+        let record = Record {
+            tier,
+            ..account.record.clone()
+        };
+        let event = Event::TierChanged {
+            account: id.to_owned(),
+            tier,
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        self.write(&record).map_err(|_| Refusal::Failed)?;
+        account.record = record;
+        Ok(())
+    }
+
     /// Takes the space for a new file, so that two saves never share the last free space.
     pub(super) fn reserve(&self, id: &str, length: u64) -> Option<Reservation> {
         let bytes = blocks(length);
@@ -440,6 +473,12 @@ impl Drop for Reservation {
             account.used_bytes = account.used_bytes.saturating_sub(self.bytes);
         }
     }
+}
+
+fn tier(accounts: &BTreeMap<String, Account>, id: &str) -> Tier {
+    accounts
+        .get(id)
+        .map_or(Tier::default(), |account| account.record.tier)
 }
 
 /// What the log says about this decision, or nothing when it changes nothing.

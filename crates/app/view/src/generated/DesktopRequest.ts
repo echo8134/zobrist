@@ -9,8 +9,9 @@ import type { CollectionRequest } from "./CollectionRequest";
 import type { DatabaseRequest } from "./DatabaseRequest";
 import type { Request } from "./Request";
 import type { SessionRequest } from "./SessionRequest";
+import type { WelcomeRequest } from "./WelcomeRequest";
 
 /**
  * The request sent to the desktop command.
  */
-export type DesktopRequest = Request | SessionRequest | AnalysisRequest | CollectionRequest | AccountRequest | AppearanceRequest | BroadcastRequest | DatabaseRequest | CloudRequest | AssistantRequest;
+export type DesktopRequest = Request | SessionRequest | AnalysisRequest | CollectionRequest | AccountRequest | AppearanceRequest | BroadcastRequest | DatabaseRequest | CloudRequest | AssistantRequest | WelcomeRequest;

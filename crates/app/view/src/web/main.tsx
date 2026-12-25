@@ -18,7 +18,7 @@ import {
 import { RecordActivity } from "../controls/activityEvents";
 import { IconButton } from "../controls/IconButton";
 import { ActivitySettings } from "../frame/ActivitySettings";
-import { StorageUse } from "./Accounts";
+import { AccountDetails } from "./Accounts";
 import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { activityLog } from "./activityLog";
@@ -335,7 +335,7 @@ function Workspace({
                   }}
                 />
               </form>
-              <StorageUse api={api} />
+              <AccountDetails api={api} />
             </>
           }
           feedback={

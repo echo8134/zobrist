@@ -15,6 +15,7 @@ use super::file_collection::{
     file_dialog, lock_collection, parse_collection, pick_folder, picker_path, publish_collection,
     read_list, refresh_backup,
 };
+use super::welcome::expect_new_player;
 use super::{AccountConnection, CollectionEntry, Response};
 
 const NIGHTLY: &str = "io.github.echo8134.zobrist.nightly";
@@ -363,6 +364,7 @@ pub(super) fn plain(path: &Path, directory: bool) -> io::Result<bool> {
 
 /// Open the per-user desktop profile and hold its OS lock until the file drops.
 /// A running owner keeps exclusive access, including during an import.
+/// A folder that is not there yet belongs to a new player.
 pub fn lock_profile(directory: &Path) -> io::Result<Option<File>> {
     let path = directory.join("app.lock");
     // A personal profile may already be on a relocated volume. Previews and
@@ -377,6 +379,7 @@ pub fn lock_profile(directory: &Path) -> io::Result<Option<File>> {
         use std::os::unix::fs::DirBuilderExt as _;
         builder.mode(0o700);
     }
+    let new = !directory.try_exists()?;
     builder.recursive(true).create(directory)?;
     let lock = File::options()
         .write(true)
@@ -384,7 +387,12 @@ pub fn lock_profile(directory: &Path) -> io::Result<Option<File>> {
         .truncate(false)
         .open(path)?;
     match lock.try_lock() {
-        Ok(()) => Ok(Some(lock)),
+        Ok(()) => {
+            if new {
+                expect_new_player(directory)?;
+            }
+            Ok(Some(lock))
+        }
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(error)) => Err(error),
     }
