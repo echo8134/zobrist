@@ -38,7 +38,7 @@ export function importReport({
     added > 0 ? `Added ${games(added)} to ${title}.` : "No new games.",
     skipped > 0 && `Skipped ${games(skipped)} already in the collection.`,
     leftOut > 0 &&
-      `Left out ${games(leftOut)} that zobrist could not read, such as a chess variant.`,
+      `Left out ${games(leftOut)} that Zobrist could not read, such as a chess variant.`,
   ]
     .filter(Boolean)
     .join(" ");

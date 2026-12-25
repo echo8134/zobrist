@@ -162,8 +162,8 @@ export function useTiles(
     } catch {
       setNotice({
         message: layout
-          ? "Cannot save the default layout."
-          : "Cannot forget the default layout.",
+          ? "Could not save the default layout."
+          : "Could not forget the default layout.",
         error: true,
       });
       return;

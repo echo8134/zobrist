@@ -721,7 +721,7 @@ describe("My games", () => {
         await replyWithPlayerGames("games");
         // The batch holds one game twice, one ID that differs only in case, and one variant.
         await expect(panel(app).$("output")).toHaveText(
-          "Added 2 games to Lichess RookExample. Skipped 1 game already in the collection. Left out 1 game that zobrist could not read, such as a chess variant.",
+          "Added 2 games to Lichess RookExample. Skipped 1 game already in the collection. Left out 1 game that Zobrist could not read, such as a chess variant.",
         );
         expect(await exportPaths()).toEqual([march]);
         await expect(rows(app)).toBeElementsArrayOfSize(1);
@@ -747,7 +747,7 @@ describe("My games", () => {
         await openPanel(app, "RookExample");
         await start(app, "2026-03-01", "2026-03-03");
         await expect(panel(app).$("output")).toHaveText(
-          "No new games. Skipped 3 games already in the collection. Left out 1 game that zobrist could not read, such as a chess variant.",
+          "No new games. Skipped 3 games already in the collection. Left out 1 game that Zobrist could not read, such as a chess variant.",
         );
         expect(readFileSync(rook)).toEqual(first);
 
@@ -774,7 +774,7 @@ describe("My games", () => {
         await openPanel(app, "RookExample");
         await start(app, "2026-02-01", "2026-03-03");
         await expect(panel(app).$("output")).toHaveText(
-          "No new games. Skipped 4 games already in the collection. Left out 1 game that zobrist could not read, such as a chess variant.",
+          "No new games. Skipped 4 games already in the collection. Left out 1 game that Zobrist could not read, such as a chess variant.",
         );
         expect(readFileSync(rook)).toEqual(imported);
         expect(saved("databases.json")).toEqual([rook]);

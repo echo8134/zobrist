@@ -720,7 +720,7 @@ fn closing_names_the_import_until_it_finishes_or_is_abandoned() -> io::Result<()
         json!({"type":"ImportDatabase","source":"source.pgn","destination":"study.zobrist"}),
     )?;
     let ready = json!({"type":"PrepareToClose","message":null});
-    let waiting = json!({"type":"PrepareToClose","message":"An import is still running. zobrist closes when it finishes. Close again to stop it and quit."});
+    let waiting = json!({"type":"PrepareToClose","message":"An import is still running. Zobrist closes when it finishes. Close again to stop it and quit."});
     assert_eq!(close(false)?, ready);
     let running = games.start_write(&import)?;
     assert_eq!(close(false)?, waiting);
@@ -776,7 +776,7 @@ fn a_lichess_import_holds_the_account_and_the_window_like_a_download() -> io::Re
             Path::new("."),
             json!({"type":"PrepareToClose", "abandon":false}),
         )?,
-        json!({"type":"PrepareToClose","message":"A download is still running. zobrist closes when it finishes. Close again to stop it and quit."})
+        json!({"type":"PrepareToClose","message":"A download is still running. Zobrist closes when it finishes. Close again to stop it and quit."})
     );
     ask(
         &games,
@@ -810,7 +810,7 @@ fn closing_again_abandons_both_the_download_and_the_import() -> io::Result<()> {
     };
     assert_eq!(
         close(false)?,
-        json!({"type":"PrepareToClose","message":"A download is still running. zobrist closes when it finishes. Close again to stop it and quit."})
+        json!({"type":"PrepareToClose","message":"A download is still running. Zobrist closes when it finishes. Close again to stop it and quit."})
     );
     assert_eq!(
         close(true)?,

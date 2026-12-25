@@ -593,12 +593,12 @@ test("analyzing a game starts from the position on the board, also away from the
   await open(11, "Ada vs Ben", "Cup");
   await press("Previous move");
   expect(board()?.fen).toBe(e5.fen);
-  await press("Analyze game");
+  await press("Analyse game");
   expect(analyze).toHaveBeenCalledExactlyOnceWith(ada, 2);
 
   await key("Home");
   expect(board()?.fen).toBe(start.fen);
-  await press("Analyze game");
+  await press("Analyse game");
   expect(analyze).toHaveBeenLastCalledWith(ada, 0);
 });
 
@@ -623,7 +623,7 @@ test("a game that cannot open says so beside the game on screen and leaves its c
   expect(alerts()).toEqual([]);
   expect(listed()).toBe("Game 2 of 2");
   expect(all(view).map(text)).toContain("Cy – ?");
-  await press("Analyze game");
+  await press("Analyse game");
   expect(analyze).toHaveBeenCalledExactlyOnceWith(cy, 5);
 });
 
