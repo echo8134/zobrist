@@ -86,7 +86,7 @@ pub enum DatabaseRequest {
     ListLibraryStudies,
     /// How comments name the games in Reference Games.
     ListCitations,
-    /// Save a collection title, role and named views in this profile.
+    /// Save a collection title, uses and named views in this profile.
     SaveCollectionCard {
         /// A registered source.
         path: PathBuf,

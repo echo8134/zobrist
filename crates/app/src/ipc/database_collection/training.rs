@@ -643,19 +643,19 @@ mod tests {
     struct Club(tempfile::TempDir);
 
     impl Club {
-        fn new(pgn: &str, role: &str) -> io::Result<Self> {
+        fn new(pgn: &str, uses: &[&str]) -> io::Result<Self> {
             let club = Self(tempfile::tempdir()?);
             let source = club.0.path().join("Club.pgn");
             fs::write(&source, pgn)?;
             club.ask(json!({"type":"ImportDatabase","source":source,"destination":club.path()}))?;
-            club.use_as(role)?;
+            club.use_as(uses)?;
             Ok(club)
         }
 
-        fn use_as(&self, role: &str) -> io::Result<()> {
+        fn use_as(&self, uses: &[&str]) -> io::Result<()> {
             self.ask(json!({
                 "type":"SaveCollectionCard","path":self.path(),
-                "card":{"title":"","role":role,"favorite":false,"searches":[]}
+                "card":{"title":"","uses":uses,"favorite":false,"searches":[]}
             }))?;
             Ok(())
         }
@@ -712,7 +712,7 @@ mod tests {
 
     #[test]
     fn a_question_shows_the_position_and_not_the_move() -> io::Result<()> {
-        let club = Club::new(LINES, "WhiteRepertoire")?;
+        let club = Club::new(LINES, &["WhiteRepertoire"])?;
         let mut training = club.start(None, NOON)?;
         let moves = training["next"]["position"]["legalMoves"].take();
         assert_eq!(moves.as_array().unwrap().len(), 20);
@@ -735,7 +735,7 @@ mod tests {
 
     #[test]
     fn the_training_follows_each_line_and_asks_a_transposition_once() -> io::Result<()> {
-        let club = Club::new(LINES, "WhiteRepertoire")?;
+        let club = Club::new(LINES, &["WhiteRepertoire"])?;
         let bytes = fs::read(club.path())?;
         let training = club.right(&club.start(None, NOON)?, "e2", "e4", NOON)?;
         assert_eq!(stands(&training), json!([4, 5, "1. e4 e5"]));
@@ -769,7 +769,7 @@ mod tests {
 
     #[test]
     fn a_missed_position_comes_back_after_the_others_and_before_the_known_ones() -> io::Result<()> {
-        let club = Club::new("1. e4 e5 2. Nf3 *\n", "WhiteRepertoire")?;
+        let club = Club::new("1. e4 e5 2. Nf3 *\n", &["WhiteRepertoire"])?;
         let first = club.start(None, NOON)?;
         assert_eq!(
             club.answer(&first, &squares("d2", "d4"), false, NOON)?,
@@ -791,7 +791,7 @@ mod tests {
 
     #[test]
     fn giving_up_shows_the_move_and_counts_as_missed() -> io::Result<()> {
-        let club = Club::new("1. e4 *\n", "WhiteRepertoire")?;
+        let club = Club::new("1. e4 *\n", &["WhiteRepertoire"])?;
         let training = club.start(None, NOON)?;
         let answer = club.answer(&training, &Value::Null, false, NOON)?;
         assert_eq!(answer["notation"], "1. e4");
@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn a_known_position_comes_back_later_each_time_until_it_is_missed() -> io::Result<()> {
-        let club = Club::new("1. e4 *\n", "WhiteRepertoire")?;
+        let club = Club::new("1. e4 *\n", &["WhiteRepertoire"])?;
         let mut now = NOON;
         for days in [1, 3, 7, 14, 30, 90, 90] {
             let training = club.right(&club.start(None, now)?, "e2", "e4", now)?;
@@ -824,7 +824,7 @@ mod tests {
     fn positions_that_are_due_come_before_new_ones() -> io::Result<()> {
         let club = Club::new(
             "1. e4 *\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 *\n",
-            "WhiteRepertoire",
+            &["WhiteRepertoire"],
         )?;
         let training = club.right(&club.start(None, NOON)?, "e2", "e4", NOON)?;
         club.right(&training, "g1", "f3", NOON + HOUR)?;
@@ -838,7 +838,10 @@ mod tests {
 
     #[test]
     fn a_repertoire_for_both_colors_trains_each_side_or_both() -> io::Result<()> {
-        let club = Club::new("1. e4 e5 2. Nf3 Nc6 *\n", "BothRepertoire")?;
+        let club = Club::new(
+            "1. e4 e5 2. Nf3 Nc6 *\n",
+            &["WhiteRepertoire", "BlackRepertoire"],
+        )?;
         assert_eq!(stands(&club.start(Some("white"), NOON)?), json!([2, 2, ""]));
         assert_eq!(
             stands(&club.start(Some("black"), NOON)?),
@@ -853,7 +856,7 @@ mod tests {
         assert_eq!(stands(&training), json!([1, 4, "1. e4 e5 2. Nf3"]));
         assert_eq!(club.start(Some("white"), NOON)?["left"], 0);
 
-        club.use_as("BlackRepertoire")?;
+        club.use_as(&["BlackRepertoire"])?;
         assert_eq!(club.start(None, NOON)?["positions"], 2);
         assert_eq!(
             club.start(Some("white"), NOON).unwrap_err().to_string(),
@@ -865,7 +868,7 @@ mod tests {
     #[test]
     fn a_game_with_a_color_is_only_trained_from_that_side() -> io::Result<()> {
         let pgn = "1. e4 e5 2. Nf3 *\n\n1. d4 d5 2. c4 *\n\n1. e4 c5 *\n";
-        let club = Club::new(pgn, "BothRepertoire")?;
+        let club = Club::new(pgn, &["WhiteRepertoire", "BlackRepertoire"])?;
         let bytes = fs::read(club.path())?;
         let colors = |change: Value| {
             club.ask(json!({"type":"RepertoireColors","path":club.path(),"change":change}))
@@ -907,7 +910,7 @@ mod tests {
             answer(json!([]), json!([3]))
         );
         assert_eq!(positions("white")?, 3);
-        club.use_as("WhiteRepertoire")?;
+        club.use_as(&["WhiteRepertoire"])?;
         assert_eq!(club.start(None, NOON)?["positions"], 3);
         assert_eq!(fs::read(club.path())?, bytes);
         Ok(())
@@ -916,7 +919,7 @@ mod tests {
     #[test]
     fn marked_mistakes_are_never_right_but_those_of_the_opponent_are_answered() -> io::Result<()> {
         let pgn = "1. e4 (1. f3 $6 e5 2. g4 $4) 1... f6 $2 2. d4 *\n";
-        let club = Club::new(pgn, "WhiteRepertoire")?;
+        let club = Club::new(pgn, &["WhiteRepertoire"])?;
         let training = club.start(None, NOON)?;
         assert_eq!(training["positions"], 2);
         assert_eq!(
@@ -930,7 +933,7 @@ mod tests {
 
     #[test]
     fn a_database_without_moves_has_nothing_to_train() -> io::Result<()> {
-        let club = Club::new("[White \"Ada\"]\n\n*\n", "WhiteRepertoire")?;
+        let club = Club::new("[White \"Ada\"]\n\n*\n", &["WhiteRepertoire"])?;
         assert_eq!(
             club.start(None, NOON)?,
             json!({"positions":0,"left":0,"waiting":0,"next":{"type":"Done","due":null}})
@@ -940,7 +943,7 @@ mod tests {
 
     #[test]
     fn a_damaged_progress_file_is_named_and_kept() -> io::Result<()> {
-        let club = Club::new("1. e4 *\n", "WhiteRepertoire")?;
+        let club = Club::new("1. e4 *\n", &["WhiteRepertoire"])?;
         let training = club.start(None, NOON)?;
         let file = club.0.path().join("repertoire-training.json");
         fs::write(&file, "[")?;
@@ -997,7 +1000,7 @@ mod tests {
 
     #[test]
     fn a_day_asks_only_a_few_new_positions_and_the_next_day_more() -> io::Result<()> {
-        let club = Club::new(FIVE, "WhiteRepertoire")?;
+        let club = Club::new(FIVE, &["WhiteRepertoire"])?;
         let club = TwoADay(&club);
         let training = club.start(NOON)?;
         assert_eq!(day(&training), json!([2, 3, ""]));
@@ -1020,7 +1023,7 @@ mod tests {
 
     #[test]
     fn a_missed_new_position_counts_once_and_is_asked_again() -> io::Result<()> {
-        let club = Club::new(FIVE, "WhiteRepertoire")?;
+        let club = Club::new(FIVE, &["WhiteRepertoire"])?;
         let club = TwoADay(&club);
         let first = club.start(NOON)?;
         assert_eq!(club.play(&first, "d2", "d4", NOON)?["type"], "Wrong");
@@ -1035,7 +1038,7 @@ mod tests {
 
     #[test]
     fn the_new_positions_of_all_repertoires_count_together() -> io::Result<()> {
-        let club = Club::new(FIVE, "WhiteRepertoire")?;
+        let club = Club::new(FIVE, &["WhiteRepertoire"])?;
         fs::write(
             club.0.path().join(PROGRESS),
             json!({

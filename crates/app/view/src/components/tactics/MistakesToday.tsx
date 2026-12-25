@@ -36,7 +36,7 @@ export async function ownMistakes() {
     ask({ type: "LibraryCards" }),
   ]);
   for (const { path } of entries) {
-    if (cards[path]?.role !== "MyGames") continue;
+    if (!cards[path]?.uses.includes("MyGames")) continue;
     const answer = known.get(path) ?? mistakesOfOwner(path);
     known.set(path, answer);
     // A database that cannot be read says so where it is opened.

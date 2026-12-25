@@ -10,7 +10,7 @@ import { AccountDetails } from "./Accounts";
 import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { type Client, message, readSession, type User } from "./api";
-import { keeperOfBoards, leaveBoards, openBoards } from "./boards";
+import { leaveBoards, openBoards } from "./boards";
 import { type Draft, FeedbackForm } from "./Feedback";
 import {
   type LockedDraft,
@@ -128,8 +128,7 @@ function App() {
         <NoAccess
           user={user}
           nonce={api.nonce}
-          dirty={locked || !!keeperOfBoards()?.unsaved()}
-          forget={keeperOfBoards()?.signOut}
+          dirty={locked}
           check={async () => update(await api.me())}
           signOut={signOut}
         />
