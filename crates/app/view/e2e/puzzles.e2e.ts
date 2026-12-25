@@ -71,12 +71,13 @@ describe("puzzles on the page Tactics", () => {
           "30. Ra8+ is right. Find the next move.",
         );
         // The reply comes a moment later. Before it the rook has no move to d8.
-        const reply = main().$("cg-board piece.black.rook");
-        await app.waitUntil(
-          async () =>
-            (await reply.getLocation("y")) ===
-            (await main().$("cg-board piece.black.king").getLocation("y")),
-        );
+        const backRank = () =>
+          app.waitUntil(
+            async () =>
+              (await main().$("cg-board piece.black.rook").getLocation("y")) ===
+              (await main().$("cg-board piece.black.king").getLocation("y")),
+          );
+        await backRank();
         await playExercise(app, "white", "a8", "d8");
         await expect(verdict()).toHaveText(
           "31. Rxd8# is right. You solved it.",
@@ -101,7 +102,43 @@ describe("puzzles on the page Tactics", () => {
           ((await pawn.getLocation("y")) - (await king.getLocation("y"))) /
           (await king.getSize("height"));
         expect(Math.round(ranks)).toBe(2);
-        await expect(panel().$("button=Next position")).toBeDisabled();
+        // Black plays from the bottom, so the first rank is at the top.
+        const kingRank = async () => {
+          const square = await king.getSize("height");
+          const top = await main().$("cg-board").getLocation("y");
+          return Math.round(((await king.getLocation("y")) - top) / square);
+        };
+
+        // Both were missed, so both are left.
+        const last = (text: string) =>
+          expect(panel().$(`p=${text}`)).toBeDisplayed();
+        await panel().$("button=Start again").click();
+        await expect(pager()).toHaveText("1 of 2");
+        await last("You missed this one last time.");
+        await playExercise(app, "white", "a1", "a8");
+        await backRank();
+        await playExercise(app, "white", "a8", "d8");
+        await expect(verdict()).toHaveText(
+          "31. Rxd8# is right. You solved it.",
+        );
+        await panel().$("button=Next position").click();
+        await last("You missed this one last time.");
+        await app.saveScreenshot(join(screenshots, "puzzle-missed.png"));
+        await playExercise(app, "black", "d7", "d5");
+        await app.waitUntil(async () => (await kingRank()) === 1);
+        await playExercise(app, "black", "d5", "d4");
+        await expect(verdict()).toHaveText("41... d4 is right. You solved it.");
+        await panel().$("button=Start again").click();
+        await expect(
+          main().$(
+            "p*=You know all 2 puzzles for now. The next one comes back on",
+          ),
+        ).toBeDisplayed();
+        await app.saveScreenshot(join(screenshots, "puzzles-known.png"));
+        await choose("Show", "all");
+        await last("You solved this one last time.");
+        await panel().$('button[aria-label="Skip to next position"]').click();
+        await expect(panel().$("p=Endings · Game 3")).toBeDisplayed();
 
         await panel().$("button=Open game").click();
         await app.$("main[data-game]").waitForDisplayed();

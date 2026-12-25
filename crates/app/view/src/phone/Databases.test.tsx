@@ -20,6 +20,8 @@ const idle = {
   archive: undefined,
   importMember: async () => {},
   closeArchive: () => {},
+  searched: undefined,
+  search: () => {},
 };
 const listed = (state: Partial<Parameters<typeof DatabaseList>[0]["state"]>) =>
   renderToStaticMarkup(

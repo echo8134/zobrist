@@ -214,9 +214,11 @@ describe("the PGN files page", () => {
         await importing.click();
         await expect(importing).toHaveAttribute("aria-pressed", "true");
         await expect(start).not.toBeDisplayed();
+        // The page opens at Lichess first, and later where the player left it.
         await expect(places.$('[aria-current="true"]')).toHaveText(
-          expect.stringContaining("Lichess"),
+          expect.stringContaining(width === 1280 ? "Lichess" : "PGN file"),
         );
+        await places.$("button*=Lichess").click();
         await expect(main.$("button=Open User")).toBeDisplayed();
         await places.$("button*=PGN file").click();
         for (const name of ["Choose file…", "Change…", "Open folder"])
@@ -226,6 +228,11 @@ describe("the PGN files page", () => {
         await importing.click();
         await expect(places).not.toExist();
       }
+      // Files in the sidebar leads back to the files as well.
+      await importing.click();
+      await expect(main.$("button=Open folder")).toBeDisplayed();
+      await app.$("nav").$("aria/Files").click();
+      await expect(places).not.toExist();
       await importing.click();
       // The link form stands on Files, so its entry leads back there.
       await toolbar.$("button=Open").click();

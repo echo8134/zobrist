@@ -5,6 +5,7 @@ import {
   type Client,
   message,
   type Register,
+  type Tier,
 } from "./api";
 
 const KILOBYTE = 1024;
@@ -21,8 +22,10 @@ export function size(bytes: number) {
   return `${number.format(value)} ${units[0]}`;
 }
 
+export const tiers: Record<Tier, string> = { free: "Free", plus: "Plus" };
+
 /** Fetches again whenever the page opens, because each save changes the answer. */
-export function StorageUse({ api }: { api: Client }) {
+export function AccountDetails({ api }: { api: Client }) {
   const [account, setAccount] = useState<Account>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -42,7 +45,12 @@ export function StorageUse({ api }: { api: Client }) {
       </p>
     );
   if (!account || account.state === "waiting") return null;
-  return <StorageBar account={account} />;
+  return (
+    <>
+      <p>Plan: {tiers[account.tier]}</p>
+      <StorageBar account={account} />
+    </>
+  );
 }
 
 export function StorageBar({
@@ -80,7 +88,26 @@ export function Accounts({ api }: { api: Client }) {
     return () => request.abort();
   }, [api]);
 
-  async function decide(account: Account, decision: AccountDecision) {
+  async function change(answer: Promise<Register>) {
+    setBusy(true);
+    setError("");
+    try {
+      setRegister(await answer);
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function decide(
+    account: Account,
+    decision: AccountDecision | { tier: Tier },
+  ) {
+    if ("tier" in decision) {
+      void change(api.setTier(account.id, decision.tier));
+      return;
+    }
     if (
       decision.state === "blocked" &&
       !window.confirm(
@@ -88,15 +115,7 @@ export function Accounts({ api }: { api: Client }) {
       )
     )
       return;
-    setBusy(true);
-    setError("");
-    try {
-      setRegister(await api.decide(account.id, decision));
-    } catch (error) {
-      setError(message(error));
-    } finally {
-      setBusy(false);
-    }
+    void change(api.decide(account.id, decision));
   }
 
   return (
@@ -120,6 +139,9 @@ export function Accounts({ api }: { api: Client }) {
 
 const order = { waiting: 0, active: 1, blocked: 2 };
 
+/** The browser takes many seconds to show thousands of rows with their fields. */
+const SHOWN = 100;
+
 export function AccountList({
   register,
   busy,
@@ -127,22 +149,48 @@ export function AccountList({
 }: {
   register: Register;
   busy: boolean;
-  decide: (account: Account, decision: AccountDecision) => void;
+  decide: (
+    account: Account,
+    decision: AccountDecision | { tier: Tier },
+  ) => void;
 }) {
-  const accounts = register.accounts.toSorted(
-    (a, b) =>
-      order[a.state] - order[b.state] ||
-      a.name.localeCompare(b.name) ||
-      a.id.localeCompare(b.id),
-  );
+  const [search, setSearch] = useState("");
+  const wanted = search.trim().toLowerCase();
+  const accounts = register.accounts
+    .filter(({ name, email, id }) =>
+      `${name}\n${email ?? id}`.toLowerCase().includes(wanted),
+    )
+    .toSorted(
+      (a, b) =>
+        order[a.state] - order[b.state] ||
+        a.name.localeCompare(b.name) ||
+        a.id.localeCompare(b.id),
+    );
   return (
     <>
       <p className="notice">
         {size(register.assignedBytes)} of {size(register.totalBytes)} given to
         accounts
       </p>
+      {register.accounts.length > SHOWN && (
+        <div className="account">
+          <input
+            type="search"
+            aria-label="Search accounts"
+            placeholder="Search accounts"
+            autoComplete="off"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          <span role="status">
+            {accounts.length > SHOWN
+              ? `The first ${SHOWN} of ${number.format(accounts.length)} accounts.`
+              : `${accounts.length} found.`}
+          </span>
+        </div>
+      )}
       <ul className="accounts">
-        {accounts.map((account) => (
+        {accounts.slice(0, SHOWN).map((account) => (
           <AccountRow
             // A new answer of the server replaces what was typed.
             key={`${account.id} ${account.state} ${account.state !== "waiting" && account.storageBytes}`}
@@ -168,7 +216,7 @@ function AccountRow({
   account: Account;
   suggestion: number;
   busy: boolean;
-  decide: (decision: AccountDecision) => void;
+  decide: (decision: AccountDecision | { tier: Tier }) => void;
 }) {
   const waiting = account.state === "waiting";
   const limit = waiting ? suggestion : account.storageBytes;
@@ -180,6 +228,18 @@ function AccountRow({
       </div>
       <span className="state" data-state={account.state}>
         {account.administrator ? "Administrator" : states[account.state]}
+        <select
+          aria-label={`Plan of ${account.name}`}
+          value={account.tier}
+          disabled={busy}
+          onChange={(event) => decide({ tier: event.target.value as Tier })}
+        >
+          {Object.entries(tiers).map(([tier, label]) => (
+            <option key={tier} value={tier}>
+              {label}
+            </option>
+          ))}
+        </select>
       </span>
       {waiting ? <span /> : <StorageBar account={account} />}
       <form

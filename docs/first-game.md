@@ -4,7 +4,9 @@ This page takes one game from opening it to saving your own notes. If you have n
 
 ## 1. Get a game on the board
 
-The first time, Zobrist starts on the page **Files**. Its menu **Open** lists the ways to bring in a game. The icons on the left lead to the other pages. Point at one to see its name.
+The first time, Zobrist welcomes you and offers a guided tour. Click **Start the tour** or **Skip**. The tour stays in the Application menu under Help.
+
+Behind the welcome is the page **Files**. Its menu **Open** lists the ways to bring in a game. The icons on the left lead to the other pages. Point at one to see its name.
 
 ![The page Files with the menu Open. Its entries are Open file, Open folder, Paste PGN, Open Lichess link, and Recent files and boards.](/images/files.png)
 
@@ -56,7 +58,7 @@ To take back the last change, press <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
 
 In the position after 7... Nxe4, Stockfish finds a mate in two: 8. Bxf7+ and 9. Qe6#.
 
-Click the icon once more to stop the engine.
+Click the icon once more to stop the engine. [Analyse with an engine](engines.md) shows what else it can do.
 
 ## 5. Save it
 

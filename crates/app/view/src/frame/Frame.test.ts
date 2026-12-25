@@ -347,13 +347,19 @@ test.each([true, false])(
       );
       await close();
       expect(answersOnTheirWay.mock.calls).toEqual([[7]]);
-      expect(ask.mock.calls).toEqual([[{ type: "RestoreBoards" }]]);
+      expect(ask.mock.calls).toEqual([
+        [{ type: "RestoreBoards" }],
+        [{ type: "IsNewPlayer" }],
+      ]);
       expect(document.body.inert).toBe(true);
       hasDraft.mockReturnValue(!accepted);
       finish();
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (!accepted) {
-        expect(ask.mock.calls).toEqual([[{ type: "RestoreBoards" }]]);
+        expect(ask.mock.calls).toEqual([
+          [{ type: "RestoreBoards" }],
+          [{ type: "IsNewPlayer" }],
+        ]);
         expect(document.body.inert).toBe(false);
         hasDraft.mockReturnValue(false);
         await close();

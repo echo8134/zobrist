@@ -10,12 +10,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
+use crate::log::{Event, Log};
+
 const RECORD: &str = "account.json";
-const MAX_WAITING: usize = 100;
+const MAX_WAITING: usize = 10_000;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
 const BLOCK: u64 = 4096;
 /// The folder of an account that holds its feedback, which does not count as used storage.
 pub(super) const FEEDBACK: &str = "feedback";
+/// Whether the account shares what it uses. This does not count as used storage either.
+pub(super) const ACTIVITY: &str = "activity.json";
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,12 +69,23 @@ impl Standing {
     }
 }
 
+/// A label that players see. Nothing depends on it.
+#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Tier {
+    #[default]
+    Free,
+    Plus,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Record {
     id: String,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     email: Option<String>,
+    #[serde(default)]
+    tier: Tier,
     #[serde(flatten)]
     standing: Standing,
 }
@@ -143,6 +158,7 @@ struct Shared {
     limits: Limits,
     sign_up: SignUp,
     administrators: HashSet<String>,
+    log: Log,
     accounts: Mutex<BTreeMap<String, Account>>,
 }
 
@@ -157,6 +173,7 @@ impl Storage {
             return Err("One account cannot store more than all accounts together.".into());
         }
         let storage = Self(Arc::new(Shared {
+            log: Log::open(root.join("log")),
             root,
             limits,
             sign_up,
@@ -210,6 +227,10 @@ impl Storage {
         self.0.root.join(name)
     }
 
+    pub(super) fn log(&self) -> &Log {
+        &self.0.log
+    }
+
     pub(super) fn is_administrator(&self, id: &str) -> bool {
         self.0.administrators.contains(id)
     }
@@ -227,6 +248,7 @@ impl Storage {
             id: id.to_owned(),
             name: name.to_owned(),
             email: None,
+            tier: tier(&accounts, id),
             standing,
         };
         accounts.insert(id.to_owned(), Account { record, used_bytes });
@@ -264,8 +286,15 @@ impl Storage {
             id: id.to_owned(),
             name: name.to_owned(),
             email: Some(email.to_owned()),
+            tier: tier(&accounts, id),
             standing,
         };
+        let event = if accounts.contains_key(id) {
+            Event::SignedIn
+        } else {
+            Event::SignedUp
+        };
+        self.log().add(id, event)?;
         self.write(&record)?;
         // Another session of a known account can save meanwhile, so its own count stays.
         let used_bytes = accounts
@@ -335,6 +364,15 @@ impl Storage {
         self.accounts().values().map(Person::from).collect()
     }
 
+    /// The IDs of the blocked accounts.
+    pub(super) fn blocked(&self) -> Vec<String> {
+        self.accounts()
+            .values()
+            .filter(|account| matches!(account.record.standing, Standing::Blocked { .. }))
+            .map(|account| account.record.id.clone())
+            .collect()
+    }
+
     pub(super) fn register(&self) -> Register {
         let accounts = self.accounts();
         Register {
@@ -348,7 +386,7 @@ impl Storage {
         }
     }
 
-    pub(super) fn decide(&self, id: &str, standing: Standing) -> Result<(), Refusal> {
+    pub(super) fn decide(&self, by: &str, id: &str, standing: Standing) -> Result<(), Refusal> {
         let mut accounts = self.accounts();
         let free = self.free(&accounts);
         let account = accounts.get_mut(id).ok_or(Refusal::Unknown)?;
@@ -370,6 +408,29 @@ impl Storage {
             standing,
             ..account.record.clone()
         };
+        if let Some(event) = decision(&account.record, standing) {
+            self.log().add(by, event).map_err(|_| Refusal::Failed)?;
+        }
+        self.write(&record).map_err(|_| Refusal::Failed)?;
+        account.record = record;
+        Ok(())
+    }
+
+    pub(super) fn set_tier(&self, by: &str, id: &str, tier: Tier) -> Result<(), Refusal> {
+        let mut accounts = self.accounts();
+        let account = accounts.get_mut(id).ok_or(Refusal::Unknown)?;
+        if account.record.tier == tier {
+            return Ok(());
+        }
+        let record = Record {
+            tier,
+            ..account.record.clone()
+        };
+        let event = Event::TierChanged {
+            account: id.to_owned(),
+            tier,
+        };
+        self.log().add(by, event).map_err(|_| Refusal::Failed)?;
         self.write(&record).map_err(|_| Refusal::Failed)?;
         account.record = record;
         Ok(())
@@ -414,6 +475,32 @@ impl Drop for Reservation {
     }
 }
 
+fn tier(accounts: &BTreeMap<String, Account>, id: &str) -> Tier {
+    accounts
+        .get(id)
+        .map_or(Tier::default(), |account| account.record.tier)
+}
+
+/// What the log says about this decision, or nothing when it changes nothing.
+fn decision(Record { id, standing, .. }: &Record, decided: Standing) -> Option<Event> {
+    let account = id.clone();
+    let same_limit = standing.storage_bytes() == decided.storage_bytes();
+    match (standing, decided) {
+        (Standing::Active { .. }, Standing::Active { storage_bytes })
+        | (Standing::Blocked { .. }, Standing::Blocked { storage_bytes }) => (!same_limit)
+            .then_some(Event::StorageChanged {
+                account,
+                storage_bytes,
+            }),
+        (_, Standing::Active { storage_bytes }) => Some(Event::Activated {
+            account,
+            storage_bytes,
+        }),
+        (_, Standing::Blocked { .. }) => Some(Event::Blocked { account }),
+        (_, Standing::Waiting) => None,
+    }
+}
+
 fn assigned(accounts: &BTreeMap<String, Account>) -> u64 {
     accounts.values().fold(0, |sum, account| {
         sum.saturating_add(account.record.standing.storage_bytes())
@@ -424,7 +511,7 @@ fn blocks(length: u64) -> u64 {
     length.div_ceil(BLOCK).saturating_mul(BLOCK)
 }
 
-/// Everything in the folder of an account except its record and its feedback.
+/// Everything in the folder of an account that it saved itself.
 fn used(folder: &Path) -> io::Result<u64> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -437,7 +524,7 @@ fn used(folder: &Path) -> io::Result<u64> {
         let file = entry.metadata()?;
         bytes = bytes.saturating_add(if file.is_dir() && entry.file_name() != FEEDBACK {
             used(&entry.path())?
-        } else if file.is_dir() || entry.file_name() == RECORD {
+        } else if file.is_dir() || entry.file_name() == RECORD || entry.file_name() == ACTIVITY {
             0
         } else {
             blocks(file.len())

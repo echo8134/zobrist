@@ -29,6 +29,7 @@ mod session;
 mod tablebase;
 mod tablebase_download;
 mod tablebase_files;
+mod welcome;
 mod workos;
 
 pub use accounts::{AccountConnection, AccountRequest, LichessRow, LichessStudy};
@@ -50,8 +51,8 @@ pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
     DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
     ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer,
-    TrainingMove, TrainingQuery, TrainingStep,
+    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training,
+    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -80,6 +81,7 @@ pub use printing::{DatabaseGame, Diagram, Paper};
 pub use session::{BoardPicture, SessionRequest};
 pub use tablebase::{TablebaseAnswer, TablebaseMove, TablebaseSource};
 pub use tablebase_files::{TablebaseFiles, TablebaseFilesAction};
+pub use welcome::WelcomeRequest;
 pub use workos::{ZobristAccount, ZobristRow};
 
 use std::collections::BTreeMap;
@@ -135,6 +137,8 @@ pub enum DesktopRequest {
     Cloud(CloudRequest),
     /// Requests about the player's own language model.
     Assistant(AssistantRequest),
+    /// Requests about the welcome of a new player.
+    Welcome(WelcomeRequest),
 }
 
 /// What the view can ask for.
@@ -830,6 +834,11 @@ pub enum Response {
         /// The number of the last game looked at. Those without a puzzle are left out.
         #[ts(type = "number")]
         seen: u64,
+        /// The puzzles left out because the player knows them for now.
+        known: usize,
+        /// When the first of those comes back, in seconds since 1970.
+        #[ts(type = "number | null")]
+        due: Option<u64>,
         /// The game to continue from, unless this was the last one.
         #[ts(type = "number | null")]
         next: Option<NonZeroU64>,
@@ -1220,6 +1229,13 @@ pub enum Response {
         /// The preferences to apply to every board.
         appearance: BoardAppearance,
     },
+    /// Whether the player still has to be welcomed.
+    IsNewPlayer {
+        /// True from the first start on this device until the welcome ends.
+        new: bool,
+    },
+    /// The welcome will not show again.
+    EndWelcome,
     /// The executable path selected on this computer.
     PickEnginePath {
         /// Absent after cancellation.

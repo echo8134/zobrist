@@ -192,10 +192,12 @@ async function open() {
       const { x, y } = await until(`${text} on the page`, () =>
         read<{ x: number; y: number } | undefined>(`(() => {
           const text = ${JSON.stringify(text)};
-          const buttons = [...document.querySelectorAll("button:enabled")];
+          const buttons = [...document.querySelectorAll("button:enabled")]
+            .filter((button) => button.checkVisibility());
           const found =
             buttons.find(({ innerText }) => innerText.trim().split("\\n")[0].trim() === text) ??
             buttons.find(({ innerText }) => innerText.includes(text));
+          found?.scrollIntoView({ block: "nearest" });
           const box = found?.getBoundingClientRect();
           return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
         })()`),
@@ -394,6 +396,35 @@ await page.pressText("club");
 await says("the games after a restart", found, /Ada/);
 adb("shell", "input", "keyevent", "KEYCODE_BACK");
 await says("the list after the back key", list, /club 2/);
+await page.press("Back");
+
+const search = 'section[aria-label="Position search"]';
+await page.press("New game");
+await says("the start position", notation, /Play a move/);
+await page.press("Start engine");
+await until("a depth before the search", depth);
+await page.pressText("Position search");
+await says("the moves of three games", search, /3 games with a next move/);
+photograph("10-search");
+await page.pressText("d4");
+await until(
+  "one game with d4",
+  async () => (await page.count(`${search} li`)) === 1,
+);
+await page.pressText("Notation");
+await until(
+  "the engine that ran on",
+  async () => (await page.count('button[aria-label="Stop engine"]')) === 1,
+);
+await page.press("Stop engine");
+await page.pressText("Position search");
+await page.pressText("Ada Example");
+await page.pressText("Open game");
+await says("the whole found game", notation, /d4.*d5.*c4/s);
+await page.play("a7", "a6");
+await page.pressText("Position search");
+await says("no games", search, /No game reaches this position/);
+photograph("11-none");
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(

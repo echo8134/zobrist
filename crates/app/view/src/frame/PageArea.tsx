@@ -18,7 +18,7 @@ import {
   type TabKey,
   tabName,
 } from "../board/tabs";
-import type { Component, PageApp } from "../component";
+import type { Component, ImportChoice, PageApp } from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
 import { StartGame, Today } from "../controls/FilesStart";
@@ -96,6 +96,9 @@ export type Listed = {
   app: PageApp;
 };
 
+/** The files themselves, or one part of the Import page. */
+export type FilesRequest = "Overview" | ImportChoice;
+
 type Props = {
   page: PageName;
   onAccountChange?: () => void;
@@ -112,6 +115,9 @@ type Props = {
   lastBoard?: Tab | undefined;
   change: (change: Change) => void;
   pages: readonly Listed[];
+  /** What Files shows as soon as it is in view. */
+  filesRequest?: FilesRequest | undefined;
+  onFilesShown?: (() => void) | undefined;
 };
 
 type FormProps = Pick<Props, "change"> & {
@@ -242,11 +248,27 @@ function FilesOverview({
   lastBoard,
   pages,
   active,
-}: Pick<Props, "change" | "tabs" | "lastBoard" | "pages"> & {
+  filesRequest,
+  onFilesShown,
+}: Pick<
+  Props,
+  "change" | "tabs" | "lastBoard" | "pages" | "filesRequest" | "onFilesShown"
+> & {
   active: boolean;
 }) {
   const [current, show] = useState<Panel>();
   const [importing, setImporting] = useState(false);
+  const [source, setSource] = useState<ImportChoice>({
+    place: "Lichess",
+    part: "Studies",
+  });
+  // The sidebar and other pages ask before Files is in view.
+  useLayoutEffect(() => {
+    if (!active || !filesRequest) return;
+    if (filesRequest !== "Overview") setSource(filesRequest);
+    setImporting(filesRequest !== "Overview");
+    onFilesShown?.();
+  }, [active, filesRequest, onFilesShown]);
   const databases = pages.find(
     ({ component }) => component.name === "Databases",
   );
@@ -281,7 +303,12 @@ function FilesOverview({
                 />
               )}
               {importing && !database.picker && (
-                <ImportPage pages={pages} active={active} />
+                <ImportPage
+                  pages={pages}
+                  active={active}
+                  chosen={source}
+                  choose={setSource}
+                />
               )}
               <div className={overview} hidden={importing && !database.picker}>
                 {database.picker}
@@ -490,6 +517,8 @@ function RecentBoards({
 
 export function PageArea({
   page,
+  filesRequest,
+  onFilesShown,
   onAccountChange,
   onTablebaseFilesChange,
   change: dispatch,
@@ -596,6 +625,8 @@ export function PageArea({
           tabs={tabs}
           lastBoard={lastBoard}
           active={active}
+          filesRequest={filesRequest}
+          onFilesShown={onFilesShown}
         />
       ) : page === "Settings" ? (
         <Settings

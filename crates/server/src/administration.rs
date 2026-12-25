@@ -7,9 +7,10 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
+use serde::Deserialize;
 use tokio::task::spawn_blocking;
 
-use crate::storage::{Refusal, Register, Standing, Storage};
+use crate::storage::{Refusal, Register, Standing, Storage, Tier};
 use crate::{ApiError, User};
 
 const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Account not found.");
@@ -22,6 +23,7 @@ pub(super) fn routes(storage: Storage) -> Router {
     Router::new()
         .route("/admin/accounts", get(list))
         .route("/admin/accounts/{id}", put(decide))
+        .route("/admin/accounts/{id}/tier", put(set_tier))
         .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
         .with_state(storage)
 }
@@ -45,14 +47,46 @@ async fn list(State(storage): State<Storage>) -> Json<Register> {
 
 async fn decide(
     State(storage): State<Storage>,
+    Extension(user): Extension<User>,
     id: Result<Path<String>, PathRejection>,
     standing: Result<Json<Standing>, JsonRejection>,
 ) -> Result<Json<Register>, ApiError> {
     let Path(id) = id.map_err(|_| NOT_FOUND)?;
     let Json(standing) =
         standing.map_err(|error| ApiError(error.status(), "Invalid account state."))?;
+    change(storage, move |storage| {
+        storage.decide(&user.id, &id, standing)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    tier: Tier,
+}
+
+async fn set_tier(
+    State(storage): State<Storage>,
+    Extension(user): Extension<User>,
+    id: Result<Path<String>, PathRejection>,
+    choice: Result<Json<Choice>, JsonRejection>,
+) -> Result<Json<Register>, ApiError> {
+    let Path(id) = id.map_err(|_| NOT_FOUND)?;
+    let Json(Choice { tier }) =
+        choice.map_err(|error| ApiError(error.status(), "Invalid plan."))?;
+    change(storage, move |storage| {
+        storage.set_tier(&user.id, &id, tier)
+    })
+    .await
+}
+
+async fn change(
+    storage: Storage,
+    change: impl FnOnce(&Storage) -> Result<(), Refusal> + Send + 'static,
+) -> Result<Json<Register>, ApiError> {
     spawn_blocking(move || {
-        storage.decide(&id, standing)?;
+        change(&storage)?;
         Ok(Json(storage.register()))
     })
     .await

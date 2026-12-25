@@ -12,6 +12,7 @@ const ada: Account = {
   storageBytes: GB,
   usedBytes: 4096,
   administrator: true,
+  tier: "free",
 };
 const bob: Account = {
   id: "workos:1",
@@ -20,6 +21,7 @@ const bob: Account = {
   state: "waiting",
   usedBytes: 0,
   administrator: false,
+  tier: "plus",
 };
 const cleo: Account = {
   id: "cleo",
@@ -28,6 +30,7 @@ const cleo: Account = {
   storageBytes: 0.5 * GB,
   usedBytes: 0,
   administrator: false,
+  tier: "plus",
 };
 const register: Register = {
   totalBytes: 10 * GB,
@@ -55,6 +58,9 @@ test("a waiting account stands first and offers the usual limit", () => {
   expect(first).toContain('value="2"');
   expect(first).toContain(">Approve</button>");
   expect(first).toContain(">Block</button>");
+  expect(first).toContain('<select aria-label="Plan of Bob">');
+  expect(first).toContain('<option value="plus" selected="">Plus</option>');
+  expect(second).toContain('<option value="free" selected="">Free</option>');
   expect(second).toContain(">Administrator<");
   expect(second).toContain("4 KB of 1 GB used");
   expect(second).toContain(">Save limit</button>");
@@ -88,6 +94,29 @@ test("an account without a limit still shows its storage", () => {
   );
   expect(page).toContain('max="1"');
   expect(page).toContain("0 KB of 0 KB used");
+});
+
+test("a long list shows 100 accounts and offers a search for the others", () => {
+  const list = (count: number) =>
+    renderToStaticMarkup(
+      <AccountList
+        register={{
+          ...register,
+          accounts: Array.from({ length: count }, (_, index) => ({
+            ...bob,
+            id: `workos:${index}`,
+          })),
+        }}
+        busy={false}
+        decide={vi.fn()}
+      />,
+    );
+  expect(list(100).split("<li>").length - 1).toBe(100);
+  expect(list(100)).not.toContain("Search accounts");
+  const page = list(10_000);
+  expect(page.split("<li>").length - 1).toBe(100);
+  expect(page).toContain('aria-label="Search accounts"');
+  expect(page).toContain("The first 100 of 10,000 accounts.");
 });
 
 test("a decision goes to the account with its colon escaped", async () => {

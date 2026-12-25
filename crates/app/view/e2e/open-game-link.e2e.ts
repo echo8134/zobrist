@@ -157,7 +157,7 @@ describe("starting the app with a zobrist: link", () => {
     data: string,
     address: string,
     visit: (app: WebdriverIO.Browser) => Promise<void>,
-  ) => withDesktopApp(data, visit, {}, "close window", [address]);
+  ) => withDesktopApp(data, visit, {}, "close window", "known", [address]);
   const sent = (address: string) =>
     `zobrist://game?link=${encodeURIComponent(address)}`;
   const problem = (app: WebdriverIO.Browser) => app.$('[role="alert"]');

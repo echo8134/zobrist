@@ -20,4 +20,8 @@ found: Array<ExerciseMove>,
 /**
  * The next move on the board. Without one the player gives up.
  */
-played: ExerciseMove | null, };
+played: ExerciseMove | null, 
+/**
+ * Whether the player already missed this puzzle. Only the first try counts.
+ */
+missed: boolean, };
