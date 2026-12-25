@@ -6,6 +6,7 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Color, EnPassantMode, Position as _, fen::Epd};
 use ts_rs::TS;
@@ -53,7 +54,12 @@ impl NewPositions {
     fn left(self, progress: &Progress) -> usize {
         let asked = progress
             .values()
-            .filter(|recall| recall.first.is_some_and(|first| first >= self.since))
+            .filter(|learned| {
+                learned
+                    .recall
+                    .first
+                    .is_some_and(|first| first >= self.since)
+            })
             .count();
         self.limit.saturating_sub(asked)
     }
@@ -137,6 +143,13 @@ pub enum TrainingAnswer {
     },
 }
 
+/// An ID that no other result has, also not on another device.
+pub(super) fn random_id() -> io::Result<String> {
+    let mut id = [0; 12];
+    getrandom::fill(&mut id).map_err(io::Error::other)?;
+    Ok(URL_SAFE_NO_PAD.encode(id))
+}
+
 /// How well the player knows one position.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 struct Recall {
@@ -160,7 +173,40 @@ impl Recall {
 }
 
 /// By position, because the same position is the same question in every file and move order.
-type Progress = BTreeMap<String, Recall>;
+type Progress = BTreeMap<String, Learned>;
+
+/// One position in the file of the progress.
+#[derive(Debug, Deserialize, Serialize)]
+struct Learned {
+    /// What the answers come to. Older versions know only this and drop the rest.
+    #[serde(flatten)]
+    recall: Recall,
+    /// What was known when a device began to keep the answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    before: Vec<Before>,
+    /// In their order. They are never changed, so those of several devices can be put together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    answers: Vec<Answered>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Before {
+    /// Chosen at random.
+    id: String,
+    /// In seconds since 1970.
+    at: u64,
+    #[serde(flatten)]
+    recall: Recall,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Answered {
+    /// Chosen at random.
+    id: String,
+    /// In seconds since 1970.
+    at: u64,
+    right: bool,
+}
 
 /// The games that count for one side only. All others count for both.
 type Colors = BTreeMap<NonZeroU64, Side>;
@@ -203,10 +249,10 @@ impl Place {
     }
 
     fn standing(&self, progress: &Progress, now: u64) -> Standing {
-        match progress.get(&self.key()) {
+        match progress.get(&self.key()).map(|learned| learned.recall) {
             None => Standing::New,
             Some(recall) if recall.due <= now => Standing::Due(recall.due),
-            Some(Recall { streak: 0, due, .. }) => Standing::Missed(*due),
+            Some(Recall { streak: 0, due, .. }) => Standing::Missed(due),
             Some(recall) => Standing::Known(recall.due),
         }
     }
@@ -531,8 +577,36 @@ fn read_progress(directory: &Path) -> io::Result<Progress> {
 fn record(directory: &Path, key: String, right: bool, now: u64) -> io::Result<Progress> {
     let _lock = lock_collection(directory, "repertoire-training.lock")?;
     let mut progress = read_progress(directory)?;
-    let recall = Recall::after(progress.get(&key).copied(), right, now);
-    progress.insert(key, recall);
+    let earlier = progress.remove(&key);
+    let known = earlier.as_ref().map(|learned| learned.recall);
+    let (mut before, mut answers) =
+        earlier.map_or_default(|learned| (learned.before, learned.answers));
+    if let Some(recall) = known
+        && before.is_empty()
+        && answers.is_empty()
+    {
+        before.push(Before {
+            id: random_id()?,
+            at: now,
+            recall,
+        });
+    }
+    // Answers are ordered by their seconds, so two quick ones must not share one.
+    let mut at = now;
+    while answers.iter().any(|earlier| earlier.at == at) {
+        at += 1;
+    }
+    answers.push(Answered {
+        id: random_id()?,
+        at,
+        right,
+    });
+    let learned = Learned {
+        recall: Recall::after(known, right, at),
+        before,
+        answers,
+    };
+    progress.insert(key, learned);
     publish_collection(&directory.join(PROGRESS), &progress)?;
     Ok(progress)
 }
@@ -849,8 +923,9 @@ mod tests {
             now = due;
         }
         club.answer(&club.start(None, now)?, &Value::Null, false, now)?;
-        let training = club.right(&club.start(None, now)?, "e2", "e4", now)?;
-        assert_eq!(training["next"]["due"], now + 20 * HOUR);
+        let later = now + 1;
+        let training = club.right(&club.start(None, later)?, "e2", "e4", later)?;
+        assert_eq!(training["next"]["due"], later + 20 * HOUR);
         Ok(())
     }
 
@@ -1161,6 +1236,78 @@ mod tests {
         let shown = chosen.play(&training, &Value::Null, NOON)?;
         assert_eq!(stands(&shown["training"]), json!([1, 2, "1. e4 e5"]));
         assert_eq!(club.start(None, NOON)?["left"], 3);
+        Ok(())
+    }
+
+    fn saved(club: &Club) -> io::Result<Value> {
+        let file = fs::read(club.0.path().join(PROGRESS))?;
+        let mut saved: Value = serde_json::from_slice(&file)?;
+        Ok(saved["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"].take())
+    }
+
+    #[test]
+    fn each_answer_is_kept_with_an_id_and_its_time() -> io::Result<()> {
+        let club = Club::new(FIVE, &["WhiteRepertoire"])?;
+        let start = club.start(None, NOON)?;
+        club.right(&start, "e2", "e4", NOON)?;
+        let next_day = club.start(None, NOON + DAY)?;
+        club.answer(&next_day, &Value::Null, false, NOON + DAY)?;
+
+        let mut saved = saved(&club)?;
+        let mut ids = Vec::new();
+        for answer in saved["answers"].as_array_mut().into_iter().flatten() {
+            ids.push(answer["id"].take().as_str().map(str::len));
+        }
+        assert_eq!(ids, [Some(16), Some(16)]);
+        assert_eq!(
+            saved,
+            json!({
+                "streak":0,"due":NOON + DAY + 600,"first":NOON,
+                "answers":[
+                    {"id":null,"at":NOON,"right":true},
+                    {"id":null,"at":NOON + DAY,"right":false}
+                ]
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn two_answers_in_one_second_keep_their_order() -> io::Result<()> {
+        let club = Club::new("1. e4 *\n", &["WhiteRepertoire"])?;
+        club.answer(&club.start(None, NOON)?, &Value::Null, false, NOON)?;
+        club.right(&club.start(None, NOON)?, "e2", "e4", NOON)?;
+        let saved = saved(&club)?;
+        assert_eq!(saved["due"], NOON + 1 + 20 * HOUR);
+        assert_eq!(saved["answers"][0]["at"], NOON);
+        assert_eq!(saved["answers"][1]["at"], NOON + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn answers_go_on_from_what_an_older_version_saved() -> io::Result<()> {
+        let club = Club::new(FIVE, &["WhiteRepertoire"])?;
+        fs::write(
+            club.0.path().join(PROGRESS),
+            json!({
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -":{"streak":2,"due":NOON - 1}
+            })
+            .to_string(),
+        )?;
+        let start = club.start(None, NOON)?;
+        club.right(&start, "e2", "e4", NOON)?;
+        let mut saved = saved(&club)?;
+        assert_eq!(saved["answers"][0]["at"].take(), NOON);
+        assert_eq!(
+            saved["before"][0]["id"].take().as_str().map(str::len),
+            Some(16)
+        );
+        assert_eq!(
+            saved["before"],
+            json!([{"id":null,"at":NOON,"streak":2,"due":NOON - 1}])
+        );
+        assert_eq!(saved["streak"], 3);
+        assert_eq!(saved["due"], NOON + 7 * DAY - 4 * HOUR);
         Ok(())
     }
 }
