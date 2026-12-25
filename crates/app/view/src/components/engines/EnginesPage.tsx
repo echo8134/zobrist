@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   type KeyboardEvent,
+  type ReactNode,
   type SyntheticEvent,
   useEffect,
   useId,
@@ -83,7 +84,7 @@ const {
   engines,
   engine,
   toolbar,
-  install,
+  setup,
   empty,
   problem,
   ready,
@@ -274,10 +275,12 @@ export function EngineTools({
   targets,
   add,
   close,
+  showPage,
 }: {
   targets: readonly AnalysisTarget[];
   add: (() => object | undefined) | undefined;
   close: (tiles: readonly object[]) => void;
+  showPage: () => void;
 }) {
   const {
     state,
@@ -371,7 +374,7 @@ export function EngineTools({
         ]),
     { separator: "engines" },
     { name: "Add engine…", disabled: busy, run: () => change("Register") },
-    { name: "Install engine…", disabled: busy, run: () => change("Install") },
+    { name: "Install engine…", disabled: false, run: showPage },
   ];
   return (
     <ToolbarButton
@@ -408,22 +411,62 @@ export function EngineTools({
   );
 }
 
-export function EngineSetup({ busy }: { busy: boolean }) {
+/** Installs an engine from the catalog without leaving the board. */
+export function EngineSetup({
+  state,
+  busy,
+}: {
+  state: Inventory;
+  busy: boolean;
+}) {
+  const [choice, setChoice] = useState<EngineOffer["engine"]>();
+  const { pending, retry } = state;
+  const offers = byRating(
+    (state.offers ?? []).filter(({ builds }) => builds.length > 0),
+  );
+  const downloading =
+    typeof pending === "object" && pending.type === "Download"
+      ? pending.engine
+      : undefined;
+  const shown = downloading ?? choice ?? retry;
+  const project = offers.find(({ engine }) => engine === shown) ?? offers[0];
   return (
-    <div className={toolbar}>
+    <div className={`${toolbar} ${setup}`}>
+      {project ? (
+        <CatalogEntry
+          project={project}
+          state={state}
+          busy={busy}
+          picker={
+            <label className={`${buildChoice} ${projectName}`}>
+              <strong>{project.name}</strong> {project.version}
+              <ChevronDown aria-hidden="true" />
+              <select
+                aria-label="Engine to install"
+                disabled={busy}
+                value={project.engine}
+                onChange={(event) =>
+                  setChoice(
+                    offers.find(({ engine }) => engine === event.target.value)
+                      ?.engine,
+                  )
+                }
+              >
+                {offers.map(({ engine, name, version }) => (
+                  <option key={engine} value={engine}>
+                    {name} {version}
+                  </option>
+                ))}
+              </select>
+            </label>
+          }
+        />
+      ) : (
+        <p>There is no engine to download for this computer.</p>
+      )}
       <button
         type="button"
-        className={install}
-        title="Copy a standalone program into Zobrist"
-        disabled={busy}
-        onClick={() => change("Install")}
-      >
-        <FolderInput aria-hidden="true" />
-        Install engine…
-      </button>
-      <button
-        type="button"
-        title="Keep the program in its current folder"
+        title="Use a UCI program from this computer. It stays in its folder."
         disabled={busy}
         onClick={() => change("Register")}
       >
@@ -490,6 +533,17 @@ const projects: Record<
   Berserk: { license: "GPL v3" },
 };
 
+/** The engines with a card of their own come first, then the others from the strongest down. */
+function byRating(offers: EngineOffer[]) {
+  const rank = (offer: EngineOffer) =>
+    projects[offer.engine].featured
+      ? Number.POSITIVE_INFINITY
+      : (ratingOf(offer)?.elo ?? 0);
+  return offers.toSorted((a, b) =>
+    rank(a) === rank(b) ? 0 : rank(b) - rank(a),
+  );
+}
+
 function ProjectMark({ engine, name }: Pick<EngineOffer, "engine" | "name">) {
   const { logo } = projects[engine];
   return logo ? (
@@ -512,14 +566,18 @@ function CatalogEntry({
   project,
   state,
   busy,
+  picker,
 }: {
   project: EngineOffer;
   state: Inventory;
   busy: boolean;
+  /** Replaces the name where the entry stands alone and the player can turn to another engine. */
+  picker?: ReactNode;
 }) {
   const { engine, name, version, builds, installed, source } = project;
   const { license, featured } = projects[engine];
   const { pending, retry } = state;
+  const failure = retry === engine && state.error;
   const [choice, setChoice] = useState<EngineVariant>();
   const dialog = useRef<HTMLDialogElement>(null);
   const stockfish = engine === "Stockfish";
@@ -616,20 +674,30 @@ function CatalogEntry({
     <>
       <ProjectMark engine={engine} name={name} />
       <div>
-        <div className={projectName}>
-          <h3>
-            {name}
-            {leela && <span> (Lc0)</span>}
-          </h3>
-          <span>{version}</span>
-          {stockfish && build && <small>Recommended</small>}
-        </div>
-        {rated ? (
-          <span className={rating}>
-            ≈ <strong>{rated.elo}</strong> Elo · {ratingList.name}
-          </span>
+        {picker ?? (
+          <div className={projectName}>
+            <h3>
+              {name}
+              {leela && <span> (Lc0)</span>}
+            </h3>
+            <span>{version}</span>
+            {stockfish && build && <small>Recommended</small>}
+          </div>
+        )}
+        {picker && failure ? (
+          <span role="alert">{failure}</span>
         ) : (
-          <span className={rating}>Unrated</span>
+          <span className={rating}>
+            {rated ? (
+              <>
+                ≈ <strong>{rated.elo}</strong> Elo
+                {!picker && ` · ${ratingList.name}`}
+              </>
+            ) : (
+              "Unrated"
+            )}
+            {picker && ` · ${license}`}
+          </span>
         )}
       </div>
       <button
@@ -703,12 +771,18 @@ function CatalogEntry({
       </dialog>
     </>
   );
-  if (!featured) {
+  const needs = cuda && !installed && !download && (
+    <p className={requirement}>
+      Requires a compatible NVIDIA GPU and CUDA 12 driver.
+    </p>
+  );
+  if (picker || !featured) {
     return (
       <div className={extra} data-engine={engine}>
         {summary}
         {controls}
-        {retry === engine && state.error && <p role="alert">{state.error}</p>}
+        {needs}
+        {!picker && failure && <p role="alert">{failure}</p>}
       </div>
     );
   }
@@ -721,11 +795,7 @@ function CatalogEntry({
           : "Explore positions with neural search on your GPU or CPU. The required network is included."}
       </p>
       {controls}
-      {cuda && !installed && !download && (
-        <p className={requirement}>
-          Requires a compatible NVIDIA GPU and CUDA 12 driver.
-        </p>
-      )}
+      {needs}
     </article>
   );
 }
@@ -754,11 +824,11 @@ function EngineCatalog({ state, busy }: { state: Inventory; busy: boolean }) {
   };
   const { offers, pending } = state;
   if (!offers?.length) return null;
-  const more = offers
-    .filter(
+  const more = byRating(
+    offers.filter(
       ({ engine, builds }) => !projects[engine].featured && builds.length > 0,
-    )
-    .sort((a, b) => (ratingOf(b)?.elo ?? 0) - (ratingOf(a)?.elo ?? 0));
+    ),
+  );
   const downloading =
     typeof pending === "object" && pending.type === "Download"
       ? more.find((offer) => offer.engine === pending.engine)
