@@ -74,6 +74,26 @@ test("an administrator first sees the open cases with their messages and notes",
   expect(second).not.toContain(">To a new case<");
 });
 
+test("a message without a name shows only its day", () => {
+  const unnamed: Case = {
+    ...engine,
+    messages: [
+      {
+        id: "0123456789abcdef",
+        time: 20_447 * 86_400,
+        app: "web",
+        text: "Hello",
+      },
+    ],
+  };
+  const page = list([unnamed]);
+  expect(page).toContain(">Without a name</strong>");
+  expect(page).toContain(">Dec 25, 2025</time>");
+  const filter: Filter = { state: "all", app: "all", term: "hello" };
+  expect(filtered([unnamed], filter)).toEqual([unnamed]);
+  expect(filtered([unnamed], { ...filter, sender: ada })).toEqual([]);
+});
+
 test("without any feedback the page says so", () => {
   expect(list([])).toContain("No feedback yet.");
 });

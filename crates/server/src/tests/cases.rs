@@ -13,7 +13,7 @@ const CASES: &str = "/api/admin/cases";
 const OLD: &str = "1700000000-0123abcd";
 
 impl Preview {
-    fn data(&self) -> PathBuf {
+    pub(super) fn data(&self) -> PathBuf {
         self.directory.path().join("config.json.analyses")
     }
 
@@ -23,7 +23,7 @@ impl Preview {
         self.api(request, StatusCode::OK).await;
     }
 
-    fn with_body(method: &str, path: &str, code: &str, body: &Value) -> Request<Body> {
+    pub(super) fn with_body(method: &str, path: &str, code: &str, body: &Value) -> Request<Body> {
         Request::builder()
             .method(method)
             .uri(path)

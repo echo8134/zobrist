@@ -75,6 +75,11 @@ const states: Record<CaseState, string> = {
 };
 const stateNames = Object.entries(states) as [CaseState, string][];
 const apps = { web: "Web", desktop: "Desktop" };
+// The server counts its days in this zone.
+const calendar = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
 
 export type Filter = {
   state: CaseState | "open" | "all";
@@ -97,14 +102,14 @@ export function filtered(
       (`${item.number}` === wanted.replace(/^#/, "") ||
         searchText(item.notes).includes(wanted) ||
         item.messages.some(({ text, account }) =>
-          [text, account.name, account.email ?? account.id].some((text) =>
-            searchText(text).includes(wanted),
+          [text, account?.name, account?.email ?? account?.id].some(
+            (text) => text && searchText(text).includes(wanted),
           ),
         )) &&
       item.messages.some(
         (message) =>
           (app === "all" || message.app === app) &&
-          (!sender || message.account.id === sender.id),
+          (!sender || message.account?.id === sender.id),
       ),
   );
 }
@@ -250,20 +255,26 @@ function CaseEntry({
       {messages.map(({ id, account, time, app, version, text, notEmailed }) => (
         <article key={id}>
           <div className="sender">
-            <button
-              type="button"
-              title="Show everything from this player"
-              onClick={() => show(account)}
-            >
-              {account.name}
-            </button>
-            <span>{account.email ?? account.id}</span>
+            {account ? (
+              <>
+                <button
+                  type="button"
+                  title="Show everything from this player"
+                  onClick={() => show(account)}
+                >
+                  {account.name}
+                </button>
+                <span>{account.email ?? account.id}</span>
+              </>
+            ) : (
+              <strong>Without a name</strong>
+            )}
             <span>
               {apps[app]}
               {version && ` ${version}`}
             </span>
             <time dateTime={new Date(time * 1000).toISOString()}>
-              {clock.format(time * 1000)}
+              {(account ? clock : calendar).format(time * 1000)}
             </time>
             {notEmailed && <span className="missing">Not emailed</span>}
           </div>

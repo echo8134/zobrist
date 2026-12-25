@@ -42,13 +42,13 @@ test("a form opened again during a slow send stays locked until the answer", asy
     )
     .mockResolvedValueOnce(Response.json(null));
   try {
-    const refused = send(api, "First", setDraft);
+    const refused = send(api, { text: "First" }, setDraft);
     expect(reopened()).toMatch(/<textarea[^>]* readOnly=""[^>]*>First</);
     expect(reopened()).toMatch(/<button[^>]* disabled=""[^>]*>Sending…</);
     await refused;
     expect(reopened()).toMatch(/<textarea(?![^>]*readOnly)[^>]*>First</);
     expect(reopened()).toContain("Try again tomorrow.");
-    await send(api, "First", setDraft);
+    await send(api, draft, setDraft);
     expect(reopened()).toMatch(/<textarea(?![^>]*readOnly)[^>]*><\/textarea>/);
     expect(reopened()).toContain("Thank you. Your feedback is in.");
   } finally {
@@ -56,14 +56,37 @@ test("a form opened again during a slow send stays locked until the answer", asy
   }
 });
 
-test("the browser names its app", async () => {
+test("a message without a name says what that means, and so does the next one", async () => {
+  let draft: Draft = { text: "Hello", anonymous: true };
+  const api = client("code", vi.fn());
+  const page = () =>
+    renderToStaticMarkup(
+      <FeedbackForm api={api} draft={draft} setDraft={vi.fn()} />,
+    );
+  expect(page()).toContain("so nobody can answer you");
+  expect(page()).not.toContain("The name and email address");
   const request = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json(null));
   try {
-    await client("code", vi.fn()).sendFeedback("Hello");
+    await send(api, draft, (next) => {
+      draft = next;
+    });
+    expect(page()).toContain("Your feedback arrives on the next day.");
+    expect(page()).toMatch(/<input type="checkbox"[^>]* checked=""/);
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test("the browser names its app and hides the name on request", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(null));
+  try {
+    await client("code", vi.fn()).sendFeedback("Hello", true);
     expect(request.mock.calls.map(([, options]) => options?.body)).toEqual([
-      '{"text":"Hello","app":"web"}',
+      '{"text":"Hello","app":"web","anonymous":true}',
     ]);
   } finally {
     request.mockRestore();

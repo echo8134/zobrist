@@ -16,13 +16,13 @@ const KEY: &str = "re_test_key";
 
 /// Stands in for Resend. It accepts one key and records what it would send.
 #[derive(Clone, Default)]
-struct Resend {
+pub(super) struct Resend {
     sent: Arc<Mutex<Vec<Value>>>,
     unreachable: Arc<Mutex<bool>>,
 }
 
 impl Resend {
-    fn attach(&self, preview: &mut Preview) {
+    pub(super) fn attach(&self, preview: &mut Preview) {
         let path = preview.directory.path().join("config.json");
         let mut options = arguments(&path, &["--port", "8134"]);
         let resend = self.clone();
@@ -39,13 +39,13 @@ impl Resend {
         preview.app = crate::router(&options, Reports::default(), super::workos::exchange).unwrap();
     }
 
-    fn take(&self) -> Vec<Value> {
+    pub(super) fn take(&self) -> Vec<Value> {
         std::mem::take(&mut *self.sent.lock().unwrap())
     }
 }
 
 impl Preview {
-    fn with_email(resend: &Resend) -> Self {
+    pub(super) fn with_email(resend: &Resend) -> Self {
         let mut preview = Self::administered(&json!({
             "workos":{"clientId":"client_preview"}, "signUp":"open"
         }));
@@ -64,7 +64,7 @@ impl Preview {
         self.api(request, status).await
     }
 
-    async fn turn_on(&self) {
+    pub(super) async fn turn_on(&self) {
         let settings = json!({"to":"team@example.test","key":KEY});
         assert_eq!(
             self.email("PUT", &self.alice, &settings, StatusCode::OK)

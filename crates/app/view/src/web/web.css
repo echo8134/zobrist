@@ -932,6 +932,15 @@ pre {
   gap: var(--gap);
   width: 100%;
 }
+.feedback .choice {
+  display: flex;
+  align-items: center;
+}
+.feedback .choice input {
+  flex: none;
+  width: auto;
+  min-height: 0;
+}
 .feedback textarea {
   padding: var(--gap);
 }

@@ -119,8 +119,10 @@ struct Entry {
 #[serde(rename_all = "camelCase")]
 struct Said {
     id: String,
-    account: Person,
-    /// Seconds since 1970.
+    /// Missing in a message without a name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<Person>,
+    /// Seconds since 1970. Without a name it is the start of the day.
     time: u64,
     app: App,
     #[serde(skip_serializing_if = "Option::is_none")]

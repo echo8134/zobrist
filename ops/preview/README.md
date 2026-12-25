@@ -155,6 +155,10 @@ Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
 account and does not count towards the storage limit.
 
+With `"anonymous":true` the message lies in `preview.json.analyses/anonymous` with a
+random name and its day, and nothing says which account sent it. It arrives on the next
+day, and each account can send five a day.
+
 Each message starts a case with the next number. An administrator reads all cases with
 `GET /api/admin/cases` and sends `{"state":"done","notes":"Fixed in 0.6.1"}` to
 `PUT /api/admin/cases/1`. The state is `new`, `inProgress`, `waitingForPlayer` or

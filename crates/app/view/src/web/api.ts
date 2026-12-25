@@ -41,7 +41,8 @@ export type Case = {
   /** The oldest first. */
   messages: {
     id: string;
-    account: Person;
+    /** Missing when the player sent it without a name. Then `time` is the start of the day. */
+    account?: Person;
     /** Seconds since 1970. */
     time: number;
     app: "web" | "desktop";
@@ -303,10 +304,10 @@ export function client(
       request<Register>(`admin/accounts/invited/${encodeURIComponent(email)}`, {
         method: "DELETE",
       }),
-    sendFeedback: (text: string) =>
+    sendFeedback: (text: string, anonymous: boolean) =>
       request<null>("feedback", {
         method: "POST",
-        body: JSON.stringify({ text, app: "web" }),
+        body: JSON.stringify({ text, app: "web", anonymous }),
       }),
     log: (signal?: AbortSignal) =>
       request<LogPage>("admin/log", { signal: signal ?? null }),
