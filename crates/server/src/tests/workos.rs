@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,8 +12,10 @@ use tower::ServiceExt;
 use url::Url;
 
 use super::{Preview, arguments, router};
+use crate::origin::Origin;
 use crate::reports::Reports;
-use crate::workos::Failure;
+use crate::storage::{Limits, SignUp, Storage};
+use crate::workos::{Failure, WorkOs};
 
 const HOST: &str = "127.0.0.1:8134";
 const ORIGIN: &str = "http://127.0.0.1:8134";
@@ -66,6 +69,10 @@ pub(super) fn exchange(request: &Value) -> Result<Vec<u8>, Failure> {
                 .remove("authentication_method");
         }
         "One" | "Two" => (),
+        member
+            if member.strip_prefix("Member").is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            }) => {}
         _ => return Err(Failure::Denied),
     }
     let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
@@ -661,4 +668,99 @@ async fn https_sign_in_and_sign_out_use_the_configured_origin_only() {
             .contains("Max-Age=0")
     );
     preview.api(profile(), StatusCode::UNAUTHORIZED).await;
+}
+
+#[tokio::test]
+async fn a_fifth_sign_in_replaces_only_the_oldest_session_of_the_same_account() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let other = preview.login("Two").await;
+    let mut browsers = Vec::new();
+    for _ in 0..4 {
+        browsers.push(preview.login("One").await);
+    }
+    for browser in &browsers {
+        preview.api(browser.get("/api/me"), StatusCode::OK).await;
+    }
+    let fifth = preview.login("One").await;
+    preview
+        .api(browsers[0].get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
+    assert_eq!(
+        preview.metadata(&browsers[0].cookie).await,
+        json!({"google":true,"nonce":null,"expiresAt":null})
+    );
+    for browser in browsers[1..].iter().chain([&fifth, &other]) {
+        preview.api(browser.get("/api/me"), StatusCode::OK).await;
+    }
+}
+
+#[tokio::test]
+async fn waiting_accounts_count_apart_from_active_ones() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let mut waiting = Vec::new();
+    for member in 0..65 {
+        for _ in 0..2 {
+            waiting.push(preview.login(&format!("Member{member}")).await);
+        }
+    }
+    let active = preview.login("One").await;
+    let profile = preview.api(active.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(profile["state"], "active");
+    for browser in &waiting {
+        let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+        assert_eq!(profile["state"], "waiting");
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_finishes_however_many_begin_after_it() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let active = preview.login("One").await;
+    let first = preview.start().await;
+    for _ in 0..200 {
+        preview.start().await;
+    }
+    let last = preview.start().await;
+    for attempt in [&first, &last] {
+        let response = preview
+            .auth(attempt.callback("Two"), StatusCode::SEE_OTHER)
+            .await;
+        assert_eq!(response.headers()[header::LOCATION], "/");
+        assert!(response.headers().contains_key(header::SET_COOKIE));
+    }
+    preview.api(active.get("/api/me"), StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn an_attempt_ends_on_time_and_cannot_be_changed() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let mut extended = preview.start().await;
+    let parts: Vec<_> = extended.cookie.split('.').collect();
+    let expires: u64 = parts[1].parse().unwrap();
+    extended.cookie = format!("{}.{}.{}", parts[0], expires + 1, parts[2]);
+    // An attempt with the email page has rules of its own for who may sign in.
+    let mut switched = preview.start_with("/auth/email", "authkit").await;
+    switched.cookie = switched.cookie.replace("authkit", "GoogleOAuth");
+    for attempt in [extended, switched] {
+        preview
+            .reject(attempt.callback("One"), "/?login=failed")
+            .await;
+    }
+
+    let workos = WorkOs::new(
+        "client_preview".to_owned(),
+        Vec::new(),
+        Origin::Local,
+        Storage::open(
+            preview.directory.path().join("unused"),
+            Limits::default(),
+            SignUp::default(),
+            HashSet::new(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(workos.use_attempt("number.600.authkit", 600).is_err());
+    assert!(workos.use_attempt("number.600.authkit", 599).is_ok());
+    assert!(workos.use_attempt("number.600.authkit", 599).is_err());
 }

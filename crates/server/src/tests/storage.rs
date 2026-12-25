@@ -30,7 +30,7 @@ impl Preview {
         self.app = router(&path, None).unwrap();
     }
 
-    async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
+    pub(super) async fn decide(&self, id: &str, standing: &Value, status: StatusCode) -> Value {
         let request = Request::put(format!("{ACCOUNTS}/{id}"))
             .header(header::AUTHORIZATION, format!("Bearer {}", self.alice))
             .header(header::CONTENT_TYPE, "application/json")
@@ -344,9 +344,9 @@ async fn analyses_from_before_the_first_record_count() {
     let mut preview = Preview::google(settings);
     let browser = preview.login("One").await;
     let saved = preview.api(browser.save("English"), StatusCode::OK).await;
+    let account = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(ONE));
     let folder = preview.directory.path().join("config.json.analyses");
-    let account = fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
-    fs::remove_file(account.path().join("account.json")).unwrap();
+    fs::remove_file(folder.join(account).join("account.json")).unwrap();
 
     preview.configure(&json!({}));
     let browser = preview.login("One").await;

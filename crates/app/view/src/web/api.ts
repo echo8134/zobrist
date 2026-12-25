@@ -32,6 +32,29 @@ export type Feedback = {
   /** The server was to email this message, and the email did not leave. */
   notEmailed?: boolean;
 };
+/** What the account `by` did. Accounts are IDs, and the page brings their names along. */
+export type LogEntry = {
+  /** Seconds since 1970. */
+  time: number;
+  by: string;
+} & (
+  | { kind: "signedUp" | "signedIn" | "emailsOff" }
+  | {
+      kind: "activated" | "storageChanged";
+      account: string;
+      storageBytes: number;
+    }
+  | { kind: "blocked"; account: string }
+  | { kind: "emailsOn"; to: string }
+);
+export type LogPage = {
+  /** The newest first. */
+  entries: LogEntry[];
+  people: Feedback["account"][];
+  /** The server has older entries too. */
+  more: boolean;
+  warning?: string;
+};
 /** Where the server emails feedback, or nothing while it sends no emails. */
 export type Destination = { to: string } | null;
 export type User = Account & {
@@ -261,6 +284,8 @@ export function client(
         method: "POST",
         body: JSON.stringify({ text, app: "web" }),
       }),
+    log: (signal?: AbortSignal) =>
+      request<LogPage>("admin/log", { signal: signal ?? null }),
     feedback: (signal?: AbortSignal) =>
       request<{ items: Feedback[]; warning?: string }>("admin/feedback", {
         signal: signal ?? null,

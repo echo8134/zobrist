@@ -1,0 +1,44 @@
+import { defineConfig } from "vitepress";
+
+const description =
+  "How to install and use Zobrist, a chess database for Windows, Mac and Linux.";
+
+export default defineConfig({
+  title: "Zobrist",
+  description,
+  lang: "en",
+  outDir: "../target/docs",
+  cacheDir: "../target/docs-cache",
+  sitemap: { hostname: "https://docs.zobrist.app" },
+  head: [["link", { rel: "icon", type: "image/svg+xml", href: "/logo.svg" }]],
+  themeConfig: {
+    logo: "/logo.svg",
+    nav: [
+      { text: "Install", link: "/install" },
+      { text: "First game", link: "/first-game" },
+      { text: "Databases", link: "/databases" },
+    ],
+    sidebar: [
+      {
+        text: "Get started",
+        items: [
+          { text: "Install Zobrist", link: "/install" },
+          { text: "Open your first game", link: "/first-game" },
+        ],
+      },
+      {
+        text: "Your games",
+        items: [{ text: "Keep games in a database", link: "/databases" }],
+      },
+    ],
+    socialLinks: [
+      { icon: "github", link: "https://github.com/echo8134/zobrist" },
+    ],
+    footer: {
+      message:
+        'Zobrist is free software under the <a href="https://github.com/echo8134/zobrist/blob/main/LICENSE">GNU General Public License</a>.',
+    },
+    // The index lies on the site itself, so a search sends nothing to another service.
+    search: { provider: "local" },
+  },
+});

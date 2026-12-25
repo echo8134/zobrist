@@ -181,12 +181,13 @@ impl Accounts {
         }
         let workos = workos
             .map(|settings| {
-                Ok::<_, &str>(Arc::new(WorkOs::new(
+                let workos = WorkOs::new(
                     settings.client_id,
                     grants(settings.collections)?,
                     origin,
                     storage.clone(),
-                )))
+                );
+                workos.map(Arc::new).ok_or("Cannot create a sign-in key.")
             })
             .transpose()?;
         Ok(Self {

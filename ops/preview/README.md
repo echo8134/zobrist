@@ -148,6 +148,10 @@ account and does not count towards the storage limit. An administrator reads all
 of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
 `PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
 
+`GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
+about accounts and changes of the email settings. The entries lie in
+`preview.json.analyses/log`, one file per day, and go after 90 days.
+
 To get each feedback by email too, an administrator enters an address and a key
 from [Resend](https://resend.com) under Administration, Email. A key with sending
 access is enough. The server keeps both in `preview.json.analyses/email.json` and
@@ -177,11 +181,16 @@ with another name, says how many it skipped, and never stores a field that it do
 not know. `DELETE /api/activity` deletes the entries of the account and keeps its
 answer.
 
+The server answers 429 with the seconds to wait in `Retry-After` while it still
+stores another batch of the same account, and when the account has stored 1 MiB
+that day. The entries do not count towards its storage limit.
+
 The entries lie in `preview.json.analyses/activity/`, with a folder for each day
-and in it a file for each account. The server deletes a day after 90 days, but
-your backups keep it as long as you keep them. An account can store 1 MiB a day,
-which does not count towards its storage limit. Before you turn the setting off
-for good, delete the folder, because then nothing deletes old days anymore.
+and in it a file for each account. When it starts and once an hour, the server
+deletes days older than 90 days, the oldest days while the folder exceeds 1 GiB,
+and the entries of blocked accounts. Your backups keep them as long as you keep
+the backups. Before you turn the setting off for good, delete the folder, because
+then nothing deletes old days anymore.
 
 ## Guest layout and startup
 

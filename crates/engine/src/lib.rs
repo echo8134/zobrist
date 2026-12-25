@@ -6,6 +6,7 @@ mod move_grades;
 mod opponent;
 #[cfg_attr(any(target_os = "android", target_os = "ios"), path = "built_in.rs")]
 mod process;
+pub mod remote;
 
 pub use exchange::Conversation;
 pub use game_analysis::{AnalysedGame, Comparison, GameAnalyser, Mistake, Standing};
@@ -20,6 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use shakmaty::{
     CastlingMode, Chess, Color, EnPassantMode, Position as _, fen::Fen, san::SanPlus, uci::UciMove,
 };
@@ -29,7 +31,8 @@ use exchange::{Analysis, Exchange, Report};
 use process::Process;
 
 /// The evaluation in the root side-to-move's perspective.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Score {
     /// Hundredths of a pawn.
     Centipawns(i32),
@@ -115,7 +118,7 @@ pub fn ending(position: &Chess) -> Option<&'static str> {
 }
 
 /// A scored principal variation. The app replays the moves on its board.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Line {
     /// The engine's evaluation of this line.
     pub score: Score,
@@ -126,7 +129,7 @@ pub struct Line {
 }
 
 /// Expected results out of a thousand games, from the perspective of the side to move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Chances {
     /// Games won.
     pub wins: u16,
@@ -200,35 +203,57 @@ impl Position {
     /// engine needs the moves too, to see repetitions.
     #[must_use]
     pub fn after(start: &Chess, moves: &[Move], position: &Chess) -> Self {
-        let mode = start.castles().mode();
-        let from = |position| Fen::from_position(position, EnPassantMode::Always);
-        let fen = from(start);
-        let mut command = if fen == Fen::default() {
-            "position startpos".to_owned()
-        } else {
-            format!("position fen {fen}")
-        };
+        let History {
+            start,
+            moves,
+            chess960,
+        } = History::of(start, moves, position);
+        let mut command = start.map_or_else(
+            || "position startpos".to_owned(),
+            |fen| format!("position fen {fen}"),
+        );
         if !moves.is_empty() {
-            command.push_str(" moves");
+            command.push_str(" moves ");
+            command.push_str(&moves.join(" "));
         }
-        for played in moves {
-            let Move::Legal(chess_move) = *played else {
-                // PGN threat annotations can pass a turn. UCI game histories contain legal moves.
-                command = format!("position fen {}", from(position));
-                break;
-            };
-            command.push(' ');
-            command.push_str(&UciMove::from_move(chess_move, mode).to_string());
-        }
+        Self { command, chess960 }
+    }
+}
+
+/// How a game reached a position, in the notation of UCI.
+struct History {
+    /// The FEN of the start, unless the game began at the usual one.
+    start: Option<String>,
+    moves: Vec<String>,
+    chess960: bool,
+}
+
+impl History {
+    fn of(start: &Chess, moves: &[Move], position: &Chess) -> Self {
+        let mode = start.castles().mode();
+        let fen = |position| {
+            let fen = Fen::from_position(position, EnPassantMode::Always);
+            (fen != Fen::default()).then(|| fen.to_string())
+        };
+        let legal = moves.iter().map(|played| match *played {
+            Move::Legal(chess_move) => Some(UciMove::from_move(chess_move, mode).to_string()),
+            Move::Null => None,
+        });
+        // PGN threat annotations can pass a turn. UCI game histories contain legal moves.
+        let (start, moves) = legal
+            .collect::<Option<_>>()
+            .map_or_else(|| (fen(position), Vec::new()), |moves| (fen(start), moves));
         Self {
-            command,
+            start,
+            moves,
             chess960: mode == CastlingMode::Chess960,
         }
     }
 }
 
 /// Number of principal variations requested for a position. A player chooses one to five.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(try_from = "u8", into = "u8")]
 pub struct LineCount(u8);
 
 impl LineCount {

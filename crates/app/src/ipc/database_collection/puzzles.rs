@@ -1,11 +1,14 @@
-//! Stored games that start from a set position as puzzles, whose solution the player finds move by move.
+//! Stored games that start from a set position as puzzles, whose solution the player finds move by
+//! move, and how the player did on them.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::num::NonZeroU64;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, Position as _};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Epd};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::game::{Game, Move, Step};
@@ -13,8 +16,12 @@ use zobrist_core::game::{Game, Move, Step};
 use super::exercises::{
     EXERCISES, ExerciseMove, ExercisePosition, GAMES, judged_wrong, line_text, numbered_move,
 };
+use super::training::Recall;
 use super::{database_error, open_database};
+use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{MoveSquares, Response, comment_texts};
+
+const RESULTS: &str = "puzzle-training.json";
 
 /// Which puzzles to find.
 #[derive(Deserialize, TS)]
@@ -24,6 +31,8 @@ pub struct PuzzleQuery {
     /// The first game to look at.
     #[ts(type = "number")]
     from: NonZeroU64,
+    /// Whether to find also the puzzles that the player knows for now.
+    all: bool,
 }
 
 /// A move to judge in one puzzle.
@@ -38,6 +47,8 @@ pub struct PuzzleQuestion {
     found: Vec<ExerciseMove>,
     /// The next move on the board. Without one the player gives up.
     played: Option<ExerciseMove>,
+    /// Whether the player already missed this puzzle. Only the first try counts.
+    missed: bool,
 }
 
 /// A position whose solution the player looks for. It does not tell the solution.
@@ -50,7 +61,33 @@ pub struct Puzzle {
     /// What the collection says before the first move, or nothing.
     task: String,
     position: ExercisePosition,
+    /// What the last try came to, or nothing before the first one.
+    last: Option<PuzzleResult>,
 }
+
+/// What a try at a puzzle came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+pub enum PuzzleResult {
+    /// Without a wrong move and without a look at the solution.
+    Solved,
+    /// With a wrong move or a look at the solution.
+    Missed,
+}
+
+/// The first try of one visit to a puzzle. It is never changed, so the tries of several devices can
+/// be put together.
+#[derive(Debug, Deserialize, Serialize)]
+struct Try {
+    /// Chosen at random.
+    id: String,
+    /// In seconds since 1970.
+    at: u64,
+    solved: bool,
+}
+
+/// The tries in their order by puzzle. A puzzle is its position, because it is the same one in every
+/// collection.
+type Results = BTreeMap<String, Vec<Try>>;
 
 /// What became of a move in a puzzle.
 #[derive(Debug, PartialEq, Eq, Serialize, TS)]
@@ -158,25 +195,81 @@ fn position_after(step: &Step<'_>) -> ExercisePosition {
     ExercisePosition::new(&step.position_after(), last_move)
 }
 
+fn key(start: &Chess) -> String {
+    Epd::from_position(start, EnPassantMode::Legal).to_string()
+}
+
+fn read_results(directory: &Path) -> io::Result<Results> {
+    read_list(
+        &directory.join(RESULTS),
+        "your puzzle results",
+        "Your databases are untouched. Restore the file from a backup, or move it aside to start again.",
+        |bytes| Ok(serde_json::from_slice(bytes)?),
+    )
+}
+
+fn record(directory: &Path, key: String, solved: bool, now: u64) -> io::Result<()> {
+    let mut id = [0; 12];
+    getrandom::fill(&mut id).map_err(io::Error::other)?;
+    let _lock = lock_collection(directory, "puzzle-training.lock")?;
+    let mut results = read_results(directory)?;
+    results.entry(key).or_default().push(Try {
+        id: URL_SAFE_NO_PAD.encode(id),
+        at: now,
+        solved,
+    });
+    publish_collection(&directory.join(RESULTS), &results)
+}
+
+/// How well the player knows a puzzle. Solving it again before it comes back changes nothing.
+fn recall(tries: &[Try]) -> Option<Recall> {
+    tries.iter().fold(None, |earlier, Try { at, solved, .. }| {
+        let early =
+            earlier.filter(|recall: &Recall| *solved && recall.streak > 0 && *at < recall.due);
+        early.or_else(|| Some(Recall::after(earlier, *solved, *at)))
+    })
+}
+
 impl PuzzleQuery {
-    pub(super) fn list(self) -> io::Result<Response> {
-        let Self { path, from } = self;
+    pub(super) fn list(self, directory: &Path, now: u64) -> io::Result<Response> {
+        let Self { path, from, all } = self;
+        let results = read_results(directory)?;
         let database = open_database(&path)?;
         let mut puzzles = Vec::new();
+        let mut known = 0;
+        let mut due = None;
         let mut number = from;
         for game in database.games_starting_at(from).map_err(database_error)? {
             let game = game.map_err(database_error)?;
             if let Some(first) = puzzle_line(&game).as_deref().and_then(<[_]>::first) {
-                puzzles.push(Puzzle {
-                    number,
-                    name: name(&game),
-                    task: comment_texts(
-                        first.node().comments_before(),
-                        &mut MoveReadings::default(),
-                    )
-                    .join(" "),
-                    position: ExercisePosition::new(first.position_before(), None),
-                });
+                let tries = results.get(&key(first.position_before()));
+                let tries = tries.map_or(&[][..], Vec::as_slice);
+                // A missed puzzle is left at once, not only after the minutes until it is due.
+                let back = recall(tries)
+                    .filter(|recall| !all && recall.streak > 0 && recall.due > now)
+                    .map(|recall| recall.due);
+                if let Some(back) = back {
+                    known += 1;
+                    due = Some(due.map_or(back, |due: u64| due.min(back)));
+                } else {
+                    puzzles.push(Puzzle {
+                        number,
+                        name: name(&game),
+                        task: comment_texts(
+                            first.node().comments_before(),
+                            &mut MoveReadings::default(),
+                        )
+                        .join(" "),
+                        position: ExercisePosition::new(first.position_before(), None),
+                        last: tries.last().map(|last| {
+                            if last.solved {
+                                PuzzleResult::Solved
+                            } else {
+                                PuzzleResult::Missed
+                            }
+                        }),
+                    });
+                }
             }
             number = number.saturating_add(1);
             if puzzles.len() >= EXERCISES || number.get() - from.get() >= GAMES {
@@ -186,18 +279,21 @@ impl PuzzleQuery {
         Ok(Response::ListPuzzles {
             puzzles,
             seen: number.get() - 1,
+            known,
+            due,
             next: (number.get() <= database.game_count()).then_some(number),
         })
     }
 }
 
 impl PuzzleQuestion {
-    pub(super) fn answer(self) -> io::Result<Response> {
+    pub(super) fn answer(self, directory: &Path, now: u64) -> io::Result<Response> {
         let Self {
             path,
             number,
             found,
             played,
+            missed,
         } = self;
         let gone = || {
             io::Error::other("This puzzle is no longer in the database. Choose the database again.")
@@ -207,6 +303,7 @@ impl PuzzleQuestion {
             .map_err(database_error)?
             .ok_or_else(gone)?;
         let mut line = puzzle_line(&game).ok_or_else(gone)?;
+        let start = line.first().ok_or_else(gone)?.position_before().clone();
         let mut walked = Vec::new();
         for earlier in found {
             let right = right_line(&line, earlier).ok_or_else(gone)?;
@@ -251,7 +348,18 @@ impl PuzzleQuestion {
             let next = rest.first().and_then(legal).ok_or_else(gone)?;
             over(numbered_move(&before, next), rest, None)
         };
-        Ok(Response::AnswerPuzzle { answer: answer? })
+        let answer = answer?;
+        let solved = match answer {
+            PuzzleAnswer::Wrong { .. } => Some(false),
+            PuzzleAnswer::Reply { .. } => None,
+            PuzzleAnswer::Solved { .. } => Some(played.is_some()),
+        };
+        if let Some(solved) = solved
+            && !missed
+        {
+            record(directory, key(&start), solved, now)?;
+        }
+        Ok(Response::AnswerPuzzle { answer })
     }
 }
 
@@ -311,13 +419,13 @@ mod tests {
         }
 
         fn list(&self, from: u64) -> io::Result<Value> {
-            self.ask(json!({"type":"ListPuzzles","path":self.path(),"from":from}))
+            self.ask(json!({"type":"ListPuzzles","path":self.path(),"from":from,"all":true}))
         }
 
         fn answer(&self, number: u64, found: &[Value], played: &Value) -> io::Result<Value> {
             let mut answer = self.ask(json!({
                 "type":"AnswerPuzzle","path":self.path(),"number":number,"found":found,
-                "played":played
+                "played":played,"missed":false
             }))?;
             Ok(answer["answer"].take())
         }
@@ -355,7 +463,8 @@ mod tests {
                 "position":{
                     "fen":"6k1/3r1ppp/8/8/8/8/5PPP/RR4K1 w - - 0 30",
                     "turn":"white","inCheck":false,"legalMoves":null,"lastMove":null
-                }
+                },
+                "last":null
             })
         );
         Ok(())
@@ -488,6 +597,134 @@ mod tests {
         assert_eq!(last["puzzles"][0]["number"], 52);
         assert_eq!(last["puzzles"][0]["name"], Value::Null);
         assert_eq!(json!([last["seen"], last["next"]]), json!([52, null]));
+        Ok(())
+    }
+
+    const NOON: u64 = 1_800_000_000;
+    const HOUR: u64 = 60 * 60;
+    /// Two puzzles of one move after a game that is none.
+    const PAIR: &str = "\
+1. e4 *\n\n\
+[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/p7/4K3 b - - 0 40\"]\n\n40... a1=Q+ *\n\n\
+[SetUp \"1\"]\n[FEN \"6k1/5ppp/8/8/8/8/5PPP/RR4K1 w - - 0 30\"]\n\n30. Ra8# *\n";
+
+    impl Club {
+        /// The numbers of the puzzles left with their last results, those that are known, and when
+        /// the first of them comes back.
+        fn left(&self, all: bool, now: u64) -> io::Result<Value> {
+            let query: PuzzleQuery =
+                serde_json::from_value(json!({"path":self.path(),"from":1,"all":all}))?;
+            let list = json!(query.list(self.0.path(), now)?);
+            assert_eq!(list["seen"], 3);
+            let puzzles = list["puzzles"].as_array().unwrap().iter();
+            let puzzles: Value = puzzles
+                .map(|puzzle| json!([puzzle["number"], puzzle["last"]]))
+                .collect();
+            Ok(json!([puzzles, list["known"], list["due"]]))
+        }
+
+        fn mate(&self, from: &str, to: &str, missed: bool, now: u64) -> io::Result<Value> {
+            let question: PuzzleQuestion = serde_json::from_value(json!({
+                "path":self.path(),"number":3,"found":[],"played":squares(from, to),"missed":missed
+            }))?;
+            Ok(json!(question.answer(self.0.path(), now)?)["answer"]["type"].take())
+        }
+    }
+
+    #[test]
+    fn a_solved_puzzle_stays_away_longer_each_time() -> io::Result<()> {
+        let club = Club::new(PAIR)?;
+        assert_eq!(
+            club.left(false, NOON)?,
+            json!([[[2, null], [3, null]], 0, null])
+        );
+        let mut now = NOON;
+        for days in [1, 3, 7, 14, 30, 90, 90] {
+            assert_eq!(club.mate("a1", "a8", false, now)?, "Solved");
+            let due = now + days * 24 * HOUR - 4 * HOUR;
+            // Solving it again before that day does not send it further away.
+            club.mate("b1", "b8", false, due - 1)?;
+            assert_eq!(club.left(false, due - 1)?, json!([[[2, null]], 1, due]));
+            assert_eq!(
+                club.left(false, due)?,
+                json!([[[2, null], [3, "Solved"]], 0, null])
+            );
+            now = due;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_first_try_counts_and_a_missed_puzzle_stays() -> io::Result<()> {
+        let club = Club::new(PAIR)?;
+        let missed = json!([[[2, null], [3, "Missed"]], 0, null]);
+        assert_eq!(club.mate("g1", "f1", false, NOON)?, "Wrong");
+        assert_eq!(club.mate("a1", "a8", true, NOON)?, "Solved");
+        assert_eq!(club.left(false, NOON)?, missed);
+        assert_eq!(club.mate("a1", "a8", false, NOON + 1)?, "Solved");
+        let due = NOON + 1 + 20 * HOUR;
+        assert_eq!(club.left(false, NOON + 1)?, json!([[[2, null]], 1, due]));
+        // A miss counts also before the puzzle comes back.
+        club.mate("g1", "f1", false, NOON + 2)?;
+        assert_eq!(club.left(false, NOON + 2)?, missed);
+        // So does a look at the solution.
+        club.mate("a1", "a8", false, NOON + 3)?;
+        club.answer(3, &[], &Value::Null)?;
+        assert_eq!(club.left(false, NOON + 3)?, missed);
+        Ok(())
+    }
+
+    #[test]
+    fn a_right_move_before_the_last_one_is_no_result() -> io::Result<()> {
+        let club = Club::new(BOOK)?;
+        let first = squares("a1", "a8");
+        club.answer(1, &[], &first)?;
+        assert!(!club.0.path().join(RESULTS).try_exists()?);
+        club.answer(1, &[first], &squares("a8", "d8"))?;
+        assert_eq!(club.list(1)?["puzzles"][0]["last"], "Solved");
+        Ok(())
+    }
+
+    #[test]
+    fn all_puzzles_can_be_seen_and_know_their_results_in_every_collection() -> io::Result<()> {
+        let club = Club::new(PAIR)?;
+        club.mate("a1", "a8", false, NOON)?;
+        let all = json!([[[2, null], [3, "Solved"]], 0, null]);
+        assert_eq!(club.left(true, NOON)?, all);
+        let copy = club.0.path().join("Copy.zobrist");
+        fs::copy(club.path(), &copy)?;
+        let list = club.ask(json!({"type":"ListPuzzles","path":copy,"from":1,"all":true}))?;
+        assert_eq!(list["puzzles"][1]["last"], "Solved");
+        Ok(())
+    }
+
+    #[test]
+    fn each_try_is_kept_with_an_id_of_its_own() -> io::Result<()> {
+        let club = Club::new(PAIR)?;
+        club.mate("a1", "a8", false, NOON)?;
+        club.mate("g1", "f1", false, NOON + 1)?;
+        let file = club.0.path().join(RESULTS);
+        let mut saved: Value = serde_json::from_slice(&fs::read(&file)?)?;
+        let tries = &mut saved["6k1/5ppp/8/8/8/8/5PPP/RR4K1 w - -"];
+        let ids = [tries[0]["id"].take(), tries[1]["id"].take()];
+        assert!(ids.iter().all(|id| id.as_str().unwrap().len() == 16));
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(
+            *tries,
+            json!([
+                {"id":null,"at":NOON,"solved":true},
+                {"id":null,"at":NOON + 1,"solved":false}
+            ])
+        );
+        fs::write(&file, b"not json")?;
+        assert_eq!(
+            club.left(false, NOON).unwrap_err().to_string(),
+            format!(
+                "Could not read your puzzle results at {}. Your databases are untouched. Restore the file from a backup, or move it aside to start again.",
+                file.display()
+            )
+        );
+        assert_eq!(fs::read(&file)?, b"not json");
         Ok(())
     }
 }
