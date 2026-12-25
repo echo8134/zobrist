@@ -3,11 +3,11 @@
 use std::num::NonZeroU64;
 
 use serde::Serialize;
-use shakmaty::{Chess, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{GameEditor, Place, PlacedStep, split_comments};
 use zobrist_core::game::{Game, MainLine, Move};
+use zobrist_core::rules::ChessPosition;
 
 use crate::{BoardShapes, CurrentPlace, GameResult, MoveSquares, NotationMove, Tag, comment_texts};
 
@@ -84,8 +84,8 @@ impl DatabaseGame {
             number,
             tags: game.tags().iter().map(Tag::from).collect(),
             result: game.result().into(),
-            set_up: start != Chess::default(),
-            fen: fen(&start),
+            set_up: start != ChessPosition::default(),
+            fen: start.fen(),
             start_comments,
             notation,
             diagrams,
@@ -99,7 +99,7 @@ impl DatabaseGame {
         let (_, shapes) = editor.comment();
         let mut positions = vec![PreviewPosition {
             place: Vec::new(),
-            fen: Fen::from_position(editor.position(), EnPassantMode::Legal).to_string(),
+            fen: editor.position().fen(),
             last_move: None,
             shapes: BoardShapes::from(&shapes),
         }];
@@ -109,17 +109,13 @@ impl DatabaseGame {
 }
 
 impl Diagram {
-    fn new(place: &[usize], before: bool, position: &Chess) -> Self {
+    fn new(place: &[usize], before: bool, position: &ChessPosition) -> Self {
         Self {
             place: place.to_vec(),
             before,
-            fen: fen(position),
+            fen: position.fen(),
         }
     }
-}
-
-fn fen(position: &Chess) -> String {
-    Fen::from_position(position, EnPassantMode::Legal).to_string()
 }
 
 /// Moves the marks of a line and its variations from the notation to the list of diagrams.
@@ -172,13 +168,13 @@ fn collect_positions<'game>(
         let step = placed.step();
         let position = step.position_after();
         let last_move = match step.node().played() {
-            Move::Legal(played) => MoveSquares::from_move(played, step.position_before().turn()),
+            Move::Legal(played) => Some(MoveSquares::from_move(played)),
             Move::Null => None,
         };
         let (_, shapes) = split_comments(step.node().comments_after());
         positions.push(PreviewPosition {
             place: placed.place().0,
-            fen: Fen::from_position(&position, EnPassantMode::Legal).to_string(),
+            fen: position.fen(),
             last_move,
             shapes: BoardShapes::from(&shapes),
         });

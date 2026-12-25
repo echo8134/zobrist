@@ -8,10 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
-use shakmaty::fen::Fen;
-use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, Color, KnownOutcome, Outcome, PositionError, Role, Square};
-use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
+use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Outcome, Tag};
+use zobrist_core::rules::{
+    CastlingRules, ChessPosition, Coordinates, Fault, Piece, Square, WrittenPosition,
+};
 use zobrist_fuzz::{
     Collection, mutate_collection, random, scratch, version_1_file, version_1_parts, within_memory,
     write,
@@ -97,13 +97,17 @@ fn earlier_game(
     }
     let mut main_moves = read_number(rows)?;
     let start = if set_up {
-        let fen: Fen = text(rows)?.parse().ok()?;
-        fen.into_position(CastlingMode::from_chess960(chess960))
-            .or_else(PositionError::ignore_too_much_material)
-            .or_else(PositionError::ignore_impossible_check)
+        let written: WrittenPosition = text(rows)?.parse().ok()?;
+        let rules = if chess960 {
+            CastlingRules::Chess960
+        } else {
+            CastlingRules::Standard
+        };
+        written
+            .check(rules, &[Fault::TooManyPieces, Fault::ImpossibleCheck])
             .ok()?
     } else {
-        Chess::new()
+        ChessPosition::default()
     };
     let mut tags = Vec::new();
     for _ in 0..read_number(rows)? {
@@ -150,32 +154,28 @@ fn earlier_game(
     }
     Some(game.finish(match flags & 3 {
         0 => Outcome::Unknown,
-        1 => Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::White,
-        }),
-        2 => Outcome::Known(KnownOutcome::Decisive {
-            winner: Color::Black,
-        }),
-        _ => Outcome::Known(KnownOutcome::Draw),
+        1 => Outcome::WhiteWin,
+        2 => Outcome::BlackWin,
+        _ => Outcome::Draw,
     }))
 }
 
 /// Plays a move of two bytes: its squares and its promotion, or all bits for a null move.
 fn play(input: &mut &[u8], game: &mut GameBuilder) -> Option<()> {
     let word = u16::from_le_bytes(input.split_off(..2)?.try_into().ok()?);
-    let square = |shift: u32| Square::new(u32::from(word >> shift & 63));
+    let square = |shift: u32| Square::from_index((word >> shift & 63) as u8);
     let coordinates = if word == u16::MAX {
-        UciMove::Null
+        Coordinates::Pass
     } else {
-        UciMove::Normal {
-            from: square(0),
-            to: square(6),
+        Coordinates::Move {
+            from: square(0)?,
+            to: square(6)?,
             promotion: match word >> 12 {
                 0 => None,
-                2 => Some(Role::Knight),
-                3 => Some(Role::Bishop),
-                4 => Some(Role::Rook),
-                5 => Some(Role::Queen),
+                2 => Some(Piece::Knight),
+                3 => Some(Piece::Bishop),
+                4 => Some(Piece::Rook),
+                5 => Some(Piece::Queen),
                 _ => return None,
             },
         }

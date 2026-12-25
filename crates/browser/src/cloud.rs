@@ -1,11 +1,9 @@
 //! The chess rules behind the Cloud search of the web client. The page fetches the answers of the
 //! server and asks here what they mean on the board.
 
-use shakmaty::fen::Fen;
-use shakmaty::san::SanPlus;
-use shakmaty::{CastlingMode, Chess, Position as _};
 use wasm_bindgen::prelude::wasm_bindgen;
 use zobrist_core::editor::board_target;
+use zobrist_core::rules::{CastlingRules, ChessPosition, Piece, WrittenMove, WrittenPosition};
 
 use crate::games::read_game;
 
@@ -42,20 +40,28 @@ pub fn reaches_position(pgn: &str, ply: usize, fen: &str) -> Result<bool, String
     })
 }
 
-fn position(fen: &str) -> Result<Chess, String> {
-    fen.parse::<Fen>()
+fn position(fen: &str) -> Result<ChessPosition, String> {
+    fen.parse::<WrittenPosition>()
         .map_err(|error| error.to_string())?
-        .into_position(CastlingMode::Chess960)
-        .map_err(|error| error.to_string())
+        .check(CastlingRules::Chess960, &[])
+        .map_err(|_| "This position cannot come from a game.".to_owned())
 }
 
-fn squares(position: &Chess, san: &str) -> Option<CloudMove> {
-    let played = san.parse::<SanPlus>().ok()?.san.to_move(position).ok()?;
+fn squares(position: &ChessPosition, san: &str) -> Option<CloudMove> {
+    let played = san.parse::<WrittenMove>().ok()?.to_move(position).ok()?;
     Some(CloudMove {
-        from: played.from()?.to_string(),
-        to: board_target(played, position.turn()).to_string(),
-        promotion: played
-            .promotion()
-            .map(|role| format!("{role:?}").to_lowercase()),
+        from: played.from().to_string(),
+        to: board_target(played).to_string(),
+        promotion: played.promotion().map(|piece| {
+            let name = match piece {
+                Piece::Pawn => "pawn",
+                Piece::Knight => "knight",
+                Piece::Bishop => "bishop",
+                Piece::Rook => "rook",
+                Piece::Queen => "queen",
+                Piece::King => "king",
+            };
+            name.to_owned()
+        }),
     })
 }

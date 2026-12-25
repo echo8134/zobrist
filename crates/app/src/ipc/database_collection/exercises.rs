@@ -5,11 +5,11 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, Position as _};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::game::{Game, Move, Step, move_number};
 use zobrist_core::puzzle::{FirstMove, Puzzle, judged_wrong, line_text, numbered_step};
+use zobrist_core::rules::{ChessMove, ChessPosition};
 use zobrist_store::{NameColumn, NameKind, NameQuery};
 
 use super::{database_error, open_database};
@@ -100,16 +100,15 @@ struct MarkedMistake<'game> {
     /// The move before the mistake.
     last_move: Option<MoveSquares>,
     /// At least one line. Each starts with its better move.
-    better: Vec<(shakmaty::Move, Vec<Step<'game>>)>,
+    better: Vec<(ChessMove, Vec<Step<'game>>)>,
 }
 
 fn mistakes(game: &Game) -> impl Iterator<Item = MarkedMistake<'_>> {
     let mut last_move = None;
     game.steps().enumerate().filter_map(move |(ply, step)| {
-        let turn = step.position_before().turn();
         let played = step.node().played();
         let squares = match played {
-            Move::Legal(chess_move) => MoveSquares::from_move(chess_move, turn),
+            Move::Legal(chess_move) => Some(MoveSquares::from_move(chess_move)),
             Move::Null => None,
         };
         let last_move = std::mem::replace(&mut last_move, squares);
@@ -137,9 +136,8 @@ fn mistakes(game: &Game) -> impl Iterator<Item = MarkedMistake<'_>> {
 }
 
 /// A move with its number, like `9... Nc6`.
-pub(in crate::ipc) fn numbered_move(before: &Chess, played: shakmaty::Move) -> String {
-    let san = shakmaty::san::SanPlus::from_move(before.clone(), played);
-    format!("{} {san}", move_number(before))
+pub(in crate::ipc) fn numbered_move(before: &ChessPosition, played: ChessMove) -> String {
+    format!("{} {}", move_number(before), before.notation(played))
 }
 
 impl BetterLine {
@@ -203,7 +201,7 @@ impl ExerciseQuery {
                         let turn = mistake.step.position_before().turn();
                         player
                             .as_ref()
-                            .is_none_or(|player| player == turn.fold_wb(&white, &black))
+                            .is_none_or(|player| player == turn.choose(&white, &black))
                     })
                     .map(|mistake| Exercise {
                         number,
@@ -254,7 +252,6 @@ impl ExerciseQuestion {
             .find(|mistake| mistake.ply == ply)
             .ok_or_else(gone)?;
         let before = mistake.step.position_before();
-        let turn = before.turn();
         let choice = match played {
             Some(played) => played.find(before).ok_or_else(gone)?,
             None => mistake.better.first().ok_or_else(gone)?.0,
@@ -262,10 +259,10 @@ impl ExerciseQuestion {
         let notation = numbered_move(before, choice);
         let answer = if mistake.better.iter().any(|(better, _)| *better == choice) {
             let mut after = before.clone();
-            after.play_unchecked(choice);
+            after.play(choice);
             ExerciseAnswer::Solution {
                 notation,
-                position: ExercisePosition::new(&after, MoveSquares::from_move(choice, turn)),
+                position: ExercisePosition::new(&after, Some(MoveSquares::from_move(choice))),
                 lines: mistake
                     .better
                     .iter()

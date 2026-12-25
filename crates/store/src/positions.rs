@@ -1,12 +1,12 @@
-//! Finds positions by replaying games. Only Chess equality can produce a match.
+//! Finds positions by replaying games. Only equality of positions can produce a match.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::ops::{Range, RangeInclusive};
 use std::sync::PoisonError;
 
-use shakmaty::{Chess, Position};
 use zobrist_core::game::Move;
+use zobrist_core::rules::{ChessMove, ChessPosition, Color, Piece};
 
 use crate::codec::{Decoder, Location, Occurrence, PositionRecord, damaged};
 use crate::index_file::{BLOCK_GAMES, Covered, READERS, read_together};
@@ -18,20 +18,20 @@ const MAX_REPERTOIRE_POSITIONS: usize = 100_000;
 pub(super) enum Repertoire {
     #[default]
     Unread,
-    Indexed(HashMap<Chess, Vec<shakmaty::Move>>),
+    Indexed(HashMap<ChessPosition, Vec<ChessMove>>),
     Scan,
 }
 
-pub(super) fn home_pawns(position: &Chess) -> u16 {
+pub(super) fn home_pawns(position: &ChessPosition) -> u16 {
     let board = position.board();
-    let white = (board.pawns() & board.white()).0.to_le_bytes()[1];
-    let black = (board.pawns() & board.black()).0.to_le_bytes()[6];
+    let white = board.pieces(Color::White, Piece::Pawn).bits().to_le_bytes()[1];
+    let black = board.pieces(Color::Black, Piece::Pawn).bits().to_le_bytes()[6];
     u16::from_le_bytes([white, black])
 }
 
 impl Database {
     /// All continuations in the game trees, including variations and repeated positions.
-    pub fn repertoire_moves(&self, target: &Chess) -> Result<Vec<shakmaty::Move>, OpenError> {
+    pub fn repertoire_moves(&self, target: &ChessPosition) -> Result<Vec<ChessMove>, OpenError> {
         Ok(self
             .repertoire_lines([target])?
             .remove(target)
@@ -41,8 +41,8 @@ impl Database {
     /// Continuations for the matching positions, scanning a large collection only once.
     pub fn repertoire_lines<'a>(
         &self,
-        targets: impl IntoIterator<Item = &'a Chess>,
-    ) -> Result<HashMap<&'a Chess, Vec<shakmaty::Move>>, OpenError> {
+        targets: impl IntoIterator<Item = &'a ChessPosition>,
+    ) -> Result<HashMap<&'a ChessPosition, Vec<ChessMove>>, OpenError> {
         let mut lines = self.repertoire_entries(targets)?;
         lines.retain(|_, moves| !moves.is_empty());
         Ok(lines)
@@ -51,15 +51,15 @@ impl Database {
     /// Positions present in any repertoire line, including its final position.
     pub fn repertoire_positions<'a>(
         &self,
-        targets: impl IntoIterator<Item = &'a Chess>,
-    ) -> Result<impl Iterator<Item = &'a Chess>, OpenError> {
+        targets: impl IntoIterator<Item = &'a ChessPosition>,
+    ) -> Result<impl Iterator<Item = &'a ChessPosition>, OpenError> {
         Ok(self.repertoire_entries(targets)?.into_keys())
     }
 
     fn repertoire_entries<'a>(
         &self,
-        targets: impl IntoIterator<Item = &'a Chess>,
-    ) -> Result<HashMap<&'a Chess, Vec<shakmaty::Move>>, OpenError> {
+        targets: impl IntoIterator<Item = &'a ChessPosition>,
+    ) -> Result<HashMap<&'a ChessPosition, Vec<ChessMove>>, OpenError> {
         let mut index = self
             .indexes
             .repertoire
@@ -77,7 +77,7 @@ impl Database {
         };
         let targets: HashSet<_> = targets.into_iter().collect();
         let mut matches = HashMap::new();
-        let mut record = |position: &Chess, next: Option<shakmaty::Move>| {
+        let mut record = |position: &ChessPosition, next: Option<ChessMove>| {
             let add = |moves: &mut Vec<_>| {
                 if let Some(played) = next
                     && !moves.contains(&played)
@@ -119,7 +119,7 @@ impl Database {
     /// Visits the matching games after those that an index covers.
     pub(super) fn visit_positions(
         &self,
-        target: &Chess,
+        target: &ChessPosition,
         covered: Covered,
         tag_rows: Option<&Range<usize>>,
         years: Option<&RangeInclusive<u16>>,

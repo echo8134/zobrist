@@ -6,8 +6,7 @@ use std::num::NonZeroU64;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use shakmaty::Outcome;
-use zobrist_core::game::{Game, Tag};
+use zobrist_core::game::{Game, Outcome, Tag};
 use zobrist_core::pgn::{self, Entry};
 
 use std::sync::Arc;
@@ -132,7 +131,7 @@ impl PgnBatch {
                 });
                 let result = game.result().to_string();
                 if readable
-                    && !game.result().is_unknown()
+                    && game.result() != Outcome::Unknown
                     && marker == Some(result.as_str())
                     && game.tag("Result").is_none_or(|tag| tag == result)
                 {

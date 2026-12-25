@@ -7,10 +7,8 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::{env, process, thread};
 
-use shakmaty::fen::Fen;
-use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Outcome, Position as _, PositionError};
-use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
+use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Outcome, Tag};
+use zobrist_core::rules::{CastlingRules, ChessPosition, Coordinates, Fault, WrittenPosition};
 use zobrist_store::{
     Database, GameColumn, GameQuery, HeaderRanges, OpenError, PendingWrite, RatedPlayers,
     append_database_game, compose_collection, replace_database_game, upgrade_database,
@@ -60,15 +58,8 @@ fn word(played: Move) -> [u8; 2] {
     let word = match played {
         Move::Null => u16::MAX,
         Move::Legal(played) => {
-            let UciMove::Normal {
-                from,
-                to,
-                promotion,
-            } = UciMove::from_chess960(played)
-            else {
-                return [0; 2];
-            };
-            u16::from(from) | u16::from(to) << 6 | promotion.map_or(0, u16::from) << 12
+            let promotion = played.promotion().map_or(0, |piece| piece as u16);
+            u16::from(played.from().index()) | u16::from(played.to().index()) << 6 | promotion << 12
         }
     };
     word.to_le_bytes()
@@ -129,11 +120,11 @@ fn version_1(games: &[Game]) -> Vec<u8> {
             tags.extend(index(&mut values, value_part, &tag.value));
         }
         let start = game.start_position();
-        let chess_960 = start.castles().mode() == CastlingMode::Chess960;
-        let set_up = chess_960 || *start != Chess::new();
+        let chess_960 = start.castling_rules() == CastlingRules::Chess960;
+        let set_up = chess_960 || *start != ChessPosition::default();
         if set_up {
             starts.push(u8::from(chess_960));
-            let fen = Fen::from_position(start, EnPassantMode::Always);
+            let fen = start.written();
             put_string(starts, &fen.to_string());
         }
         records.extend((moves.len() as u64 / 2).to_le_bytes());
@@ -177,21 +168,17 @@ fn assemble(parts: &[Vec<u8>; 7]) -> Vec<u8> {
 }
 
 fn games() -> Result<Vec<Game>> {
-    let castling = "1rk1r3/pppppppp/8/8/8/8/PPPPPPPP/1RK1R3 w EBeb - 0 1".parse::<Fen>()?;
-    let passant = "4k3/8/8/3pP3/8/8/8/4K2R w K d6 0 2".parse::<Fen>()?;
+    let castling =
+        "1rk1r3/pppppppp/8/8/8/8/PPPPPPPP/1RK1R3 w EBeb - 0 1".parse::<WrittenPosition>()?;
+    let passant = "4k3/8/8/3pP3/8/8/8/4K2R w K d6 0 2".parse::<WrittenPosition>()?;
     let mut games = Vec::new();
     for number in 0..200 {
         let (start, first) = match number % 5 {
-            0 => (
-                passant.clone().into_position(CastlingMode::Standard)?,
-                "exd6",
-            ),
-            1 => (
-                castling.clone().into_position(CastlingMode::Chess960)?,
-                "O-O",
-            ),
-            _ => (Chess::new(), "e4"),
+            0 => (passant.check(CastlingRules::Standard, &[]), "exd6"),
+            1 => (castling.check(CastlingRules::Chess960, &[]), "O-O"),
+            _ => (Ok(ChessPosition::default()), "e4"),
         };
+        let start = start.map_err(|faults| format!("{faults:?}"))?;
         let mut tags = vec![Tag {
             name: "White".to_owned(),
             // The longer ones have a length of more than one byte.
@@ -209,12 +196,14 @@ fn games() -> Result<Vec<Game>> {
             game.annotate(AnnotationSymbol(6)).map_err(|_| "No move")?;
             game.comment(format!("Comment {}", "y".repeat(number)));
             game.begin_variation().map_err(|_| "No variation")?;
-            game.play_uci(UciMove::Null).map_err(|_| "Illegal move")?;
+            game.play_uci(Coordinates::Pass)
+                .map_err(|_| "Illegal move")?;
             game.comment("In the variation".to_owned());
             game.end_variation();
         }
         if number % 7 == 3 {
-            game.play_uci(UciMove::Null).map_err(|_| "Illegal move")?;
+            game.play_uci(Coordinates::Pass)
+                .map_err(|_| "Illegal move")?;
         }
         let result = ["*", "1-0", "0-1", "1/2-1/2"][number % 4];
         games.push(game.finish(result.parse::<Outcome>()?));
@@ -239,7 +228,7 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
     let mut database = Database::open(&path)?;
     let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
     assert_eq!(read, games);
-    let found = database.search_position(&Chess::new(), None, NonZeroUsize::MIN)?;
+    let found = database.search_position(&ChessPosition::default(), None, NonZeroUsize::MIN)?;
     assert_eq!(found.games.total, 120);
     assert_eq!(found.games.rows[0].number, 3);
     assert_eq!(directory.files()?, 1);
@@ -260,10 +249,10 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
 #[test]
 fn a_game_with_more_moves_than_a_byte_counts_can_be_upgraded_and_added() -> Result<()> {
     let directory = Directory::new("queens")?;
-    let fen: Fen = "knQ1QQQQ/pp5Q/QQ5Q/3Q3Q/Q6Q/Q6Q/Q6Q/QQQQQQQK w - - 0 1".parse()?;
-    let start: Chess = fen
-        .into_position(CastlingMode::Standard)
-        .or_else(PositionError::ignore_too_much_material)?;
+    let written: WrittenPosition =
+        "knQ1QQQQ/pp5Q/QQ5Q/3Q3Q/Q6Q/Q6Q/Q6Q/QQQQQQQK w - - 0 1".parse()?;
+    let start = written.check(CastlingRules::Standard, &[Fault::TooManyPieces]);
+    let start = start.unwrap();
     let game = |main: &str, variations: &[&str]| -> Result<Game> {
         let mut builder = GameBuilder::new(Vec::new(), start.clone());
         builder.play_uci(main.parse()?).unwrap();
@@ -289,7 +278,7 @@ fn a_game_with_more_moves_than_a_byte_counts_can_be_upgraded_and_added() -> Resu
     let stored: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
     assert_eq!(stored, [&games[..], &games[1..2]].concat());
     let mut after = start.clone();
-    after.play_unchecked("h8d4".parse::<UciMove>()?.to_move(&start)?);
+    after.play("h8d4".parse::<Coordinates>()?.to_move(&start).unwrap());
     for (position, expected) in [(&start, 4), (&after, 2)] {
         let found = database.search_position(position, None, NonZeroUsize::MIN)?;
         assert_eq!(found.games.total, expected);
@@ -322,7 +311,7 @@ fn a_collection_of_version_2_keeps_its_games_and_gets_a_new_index() -> Result<()
     assert_eq!(games.len(), 130);
     assert_eq!(games[3].tag("White"), Some("Gamma, C"));
     assert_eq!(games[3].tag("BlackElo"), Some("2497"));
-    let found = database.search_position(&Chess::new(), None, NonZeroUsize::MIN)?;
+    let found = database.search_position(&ChessPosition::default(), None, NonZeroUsize::MIN)?;
     assert_eq!(found.games.total, 130);
     let query = GameQuery {
         players: vec!["asa".to_owned()],
@@ -395,7 +384,7 @@ fn a_collection_that_takes_several_segments_can_be_upgraded() -> Result<()> {
             name: "White".to_owned(),
             value: format!("Commentator {number}"),
         }];
-        let mut long = GameBuilder::new(tags, Chess::new());
+        let mut long = GameBuilder::new(tags, ChessPosition::default());
         long.play_uci("e2e4".parse()?).unwrap();
         long.comment("0123456789abcdef".repeat(2 << 20));
         games.push(long.finish(Outcome::Unknown));
@@ -409,7 +398,7 @@ fn a_collection_that_takes_several_segments_can_be_upgraded() -> Result<()> {
 
     // The moves, comments and tag values of a game lie in other segments than the game.
     for place in [1, 201, 200, 0] {
-        let mut other = GameBuilder::new(games[place].tags().to_vec(), Chess::new());
+        let mut other = GameBuilder::new(games[place].tags().to_vec(), ChessPosition::default());
         other.play_uci("d2d4".parse()?).unwrap();
         other.comment(format!("Comment on game {place}"));
         let other = other.finish(Outcome::Unknown);
@@ -419,7 +408,7 @@ fn a_collection_that_takes_several_segments_can_be_upgraded() -> Result<()> {
         let mut database = Database::open(&path)?;
         let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
         assert!(read == games, "game {number}");
-        let found = database.search_position(&Chess::new(), None, NonZeroUsize::MIN)?;
+        let found = database.search_position(&ChessPosition::default(), None, NonZeroUsize::MIN)?;
         assert!(found.games.total >= 122);
     }
     Ok(())
@@ -486,7 +475,7 @@ fn an_old_collection_is_neither_copied_nor_extended_before_its_upgrade() -> Resu
     let path = directory.0.join("games.zobrist");
     let copy = directory.0.join("copy.zobrist");
     fs::write(&path, FIXTURE)?;
-    let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+    let game = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
     assert!(append_database_game(&path, &game).is_err());
     let sources = [path.clone()];
     assert!(compose_collection(&sources, &copy, &PendingWrite::default()).is_err());

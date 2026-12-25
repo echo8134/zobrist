@@ -21,7 +21,7 @@
 //!     if let Entry::Game { game, problem, .. } = entry {
 //!         assert_eq!(game.tag("White"), Some("Alpha"));
 //!         assert_eq!(problem, None);
-//!         moves.extend(game.steps().map(|step| step.notation().to_string()));
+//!         moves.extend(game.steps().map(|step| step.notation()));
 //!     }
 //! })?;
 //! assert_eq!(moves, ["f3", "e5", "g4", "Qh4#"]);

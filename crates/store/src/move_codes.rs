@@ -11,7 +11,7 @@
 
 use std::io::{self, Read};
 
-use shakmaty::{Bitboard, Chess, EnPassantMode, Position, Square};
+use zobrist_core::rules::{ChessPosition, Piece, Square, Squares};
 
 use crate::codec::damaged;
 use crate::read_bytes;
@@ -21,41 +21,26 @@ use crate::read_bytes;
 const ESCAPE: u8 = u8::MAX;
 const NULL_MOVE: u8 = u8::MAX;
 
-/// The squares that the piece on each square of the side to move can reach, without a look at
-/// checks. The order of the pieces and squares decides the codes of the moves.
-fn reach(position: &Chess) -> impl Iterator<Item = (Square, Bitboard, bool)> {
+/// The squares that the piece on each square of the side to move can reach, and whether a pawn
+/// promotes there. The order of the pieces and squares decides the codes of the moves.
+fn reach(position: &ChessPosition) -> impl Iterator<Item = (Square, u64, bool)> {
     let board = position.board();
     let color = position.turn();
-    let own = board.by_color(color);
-    let occupied = board.occupied();
-    let enemies = board.by_color(!color);
-    let en_passant = position
-        .ep_square(EnPassantMode::Always)
-        .map_or(Bitboard::EMPTY, Bitboard::from_square);
-    let rooks = position.castles().castling_rights() & own;
-    let pawns = board.pawns();
-    let kings = board.kings();
-    let last = color.fold_wb(0xff << 56, 0xff);
-    let double = color.fold_wb(0xff << 24, 0xff << 32);
-    own.into_iter().map(move |from| {
-        let attacked = board.attacks_from(from);
-        if pawns.contains(from) {
-            let bit = 1_u64 << u32::from(from);
-            let push = |from: u64| color.fold_wb(from << 8, from >> 8) & !occupied.0;
-            let once = push(bit);
-            let pushes = once | push(once) & double;
-            let to = attacked & (enemies | en_passant) | Bitboard(pushes);
-            (from, to, to.0 & last != 0)
-        } else if kings.contains(from) {
-            (from, attacked & !own | rooks, false)
-        } else {
-            (from, attacked & !own, false)
-        }
+    let pawns = board.all(Piece::Pawn);
+    let last = Squares::on_rank(color.other().home_rank());
+    board.of(color).into_iter().map(move |from| {
+        let reached = position.reached_from(from);
+        let promotes = pawns.contains(from) && reached.meets(last);
+        (from, reached.bits(), promotes)
     })
 }
 
 /// Writes a move, whose number is among those of the position.
-pub(super) fn write_word(output: &mut Vec<u8>, word: u16, position: &Chess) -> io::Result<()> {
+pub(super) fn write_word(
+    output: &mut Vec<u8>,
+    word: u16,
+    position: &ChessPosition,
+) -> io::Result<()> {
     if word == u16::MAX {
         output.push(ESCAPE);
         if count(position) > u32::from(ESCAPE) {
@@ -75,7 +60,7 @@ pub(super) fn write_word(output: &mut Vec<u8>, word: u16, position: &Chess) -> i
 }
 
 /// Reads a move that was written for this position.
-pub(super) fn read_word(input: &mut impl Read, position: &Chess) -> io::Result<u16> {
+pub(super) fn read_word(input: &mut impl Read, position: &ChessPosition) -> io::Result<u16> {
     let [code] = read_bytes(input)?;
     if code != ESCAPE {
         return word_of(u32::from(code), position);
@@ -91,26 +76,26 @@ pub(super) fn read_word(input: &mut impl Read, position: &Chess) -> io::Result<u
 }
 
 /// How many moves the pieces can reach.
-fn count(position: &Chess) -> u32 {
+fn count(position: &ChessPosition) -> u32 {
     let each = reach(position);
-    each.map(|(_, squares, promotes)| squares.0.count_ones() * if promotes { 4 } else { 1 })
+    each.map(|(_, squares, promotes)| squares.count_ones() * if promotes { 4 } else { 1 })
         .sum()
 }
 
 /// The number of a move among those of the position.
-fn number_of(word: u16, position: &Chess) -> io::Result<u32> {
-    let wanted = Square::new(u32::from(word & 63));
+fn number_of(word: u16, position: &ChessPosition) -> io::Result<u32> {
+    let wanted = word & 63;
     let to = 1_u64 << ((word >> 6) & 63);
     let mut number = 0;
     for (from, squares, promotes) in reach(position) {
-        if from != wanted {
-            number += squares.0.count_ones() * if promotes { 4 } else { 1 };
+        if u16::from(from.index()) != wanted {
+            number += squares.count_ones() * if promotes { 4 } else { 1 };
             continue;
         }
-        if squares.0 & to == 0 {
+        if squares & to == 0 {
             return Err(damaged());
         }
-        let before = (squares.0 & (to - 1)).count_ones();
+        let before = (squares & (to - 1)).count_ones();
         return Ok(number
             + if promotes {
                 before * 4 + u32::from(word >> 12) - 2
@@ -122,23 +107,23 @@ fn number_of(word: u16, position: &Chess) -> io::Result<u32> {
 }
 
 /// The squares and the promotion of the move with this number.
-fn word_of(number: u32, position: &Chess) -> io::Result<u16> {
+fn word_of(number: u32, position: &ChessPosition) -> io::Result<u16> {
     let mut left = number;
     for (from, squares, promotes) in reach(position) {
         let each = if promotes { 4 } else { 1 };
-        let count = squares.0.count_ones() * each;
+        let count = squares.count_ones() * each;
         if left >= count {
             left -= count;
             continue;
         }
-        let mut squares = squares.0;
+        let mut squares = squares;
         for _ in 0..left / each {
             squares &= squares - 1;
         }
         let to = u16::try_from(squares.trailing_zeros()).map_err(|_| damaged())?;
         let promotion = if promotes { left % 4 + 2 } else { 0 };
         let promotion = u16::try_from(promotion).map_err(|_| damaged())?;
-        return Ok(u16::from(from) | to << 6 | promotion << 12);
+        return Ok(u16::from(from.index()) | to << 6 | promotion << 12);
     }
     Err(damaged())
 }
@@ -147,8 +132,7 @@ fn word_of(number: u32, position: &Chess) -> io::Result<u16> {
 mod tests {
     use std::error::Error;
 
-    use shakmaty::fen::Fen;
-    use shakmaty::{CastlingMode, PositionError};
+    use zobrist_core::rules::{CastlingRules, Fault, WrittenPosition};
 
     use super::*;
     use crate::codec::{legal_move, write_move};
@@ -158,7 +142,7 @@ mod tests {
 
     #[test]
     fn every_legal_move_comes_back_from_its_own_code() -> Result<(), Box<dyn Error>> {
-        let standard = CastlingMode::Standard;
+        let standard = CastlingRules::Standard;
         for (fen, mode, moves) in [
             (
                 "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
@@ -180,10 +164,10 @@ mod tests {
             // In Chess960, the king may stand beside its rook or castle without moving.
             (
                 "1rk1r3/pppppppp/8/8/8/8/PPPPPPPP/1RK1R3 w EBeb - 0 1",
-                CastlingMode::Chess960,
+                CastlingRules::Chess960,
                 24,
             ),
-            ("k7/8/8/8/8/8/8/5K1R w H - 0 1", CastlingMode::Chess960, 14),
+            ("k7/8/8/8/8/8/8/5K1R w H - 0 1", CastlingRules::Chess960, 14),
             // The most moves that any known position has.
             (
                 "R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1",
@@ -191,7 +175,8 @@ mod tests {
                 218,
             ),
         ] {
-            let position: Chess = fen.parse::<Fen>()?.into_position(mode)?;
+            let written = fen.parse::<WrittenPosition>()?;
+            let position = written.check(mode, &[]).unwrap();
             let legal = position.legal_moves();
             assert_eq!(legal.len(), moves, "{fen}");
             let mut codes = Vec::new();
@@ -210,10 +195,10 @@ mod tests {
 
     #[test]
     fn moves_beyond_one_byte_take_a_second_one() -> Result<(), Box<dyn Error>> {
-        let fen: Fen = QUEENS.parse()?;
-        let position: Chess = fen
-            .into_position(CastlingMode::Standard)
-            .or_else(PositionError::ignore_too_much_material)?;
+        let written: WrittenPosition = QUEENS.parse()?;
+        let position = written
+            .check(CastlingRules::Standard, &[Fault::TooManyPieces])
+            .unwrap();
         let legal = position.legal_moves();
         assert_eq!(legal.len(), 259);
         let mut long = 0;
@@ -235,7 +220,7 @@ mod tests {
     #[test]
     fn a_code_beyond_the_moves_of_the_position_is_damage() {
         // The king reaches its two rooks, so there are two more codes than moves.
-        let start = Chess::new();
+        let start = ChessPosition::default();
         let read = |code: u8| read_word(&mut &[code][..], &start);
         assert_eq!(read(0).unwrap(), 1 | 16 << 6);
         assert_eq!(read(21).unwrap(), 15 | 31 << 6);

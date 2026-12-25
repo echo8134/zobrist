@@ -39,7 +39,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crc32fast::Hasher;
-use shakmaty::Chess;
+use zobrist_core::rules::{ChessMove, ChessPosition};
 
 use crate::codec::{
     self, ANNOTATED, CHESS_960, Encoder, Header, RESULT, START, damaged, read_number, write_number,
@@ -179,7 +179,7 @@ impl<Input: BufRead> OldMoves<'_, Input> {
     fn copy_moves(
         &mut self,
         header: &Header,
-        mut position: Chess,
+        mut position: ChessPosition,
         moves: &mut Vec<u8>,
         annotations: &mut Vec<u8>,
     ) -> io::Result<()> {
@@ -226,8 +226,8 @@ impl<Input: BufRead> OldMoves<'_, Input> {
 fn copy_move(
     input: &mut impl BufRead,
     output: &mut Vec<u8>,
-    position: &mut Chess,
-    write: fn(&mut Vec<u8>, Option<shakmaty::Move>, &Chess) -> io::Result<()>,
+    position: &mut ChessPosition,
+    write: fn(&mut Vec<u8>, Option<ChessMove>, &ChessPosition) -> io::Result<()>,
 ) -> io::Result<()> {
     let word = u16::from_le_bytes(read_bytes(input)?);
     let played = codec::legal_move(word, position)?;

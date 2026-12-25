@@ -2,15 +2,13 @@
 
 use std::{mem, ops::Deref};
 
-use shakmaty::{
-    Chess, Color, EnPassantMode, Outcome, Position, Role, Square, fen::Fen, uci::UciMove,
-};
+use crate::rules::{ChessMove, ChessPosition, Coordinates, Piece, Square, WrittenPosition};
 
 use crate::comment::Evaluation;
 use crate::ending::Ending;
 use crate::game::{
     AnnotationSymbol, Game, GameBuilder, Line, MAX_VARIATION_DEPTH, MainLine, Move, MoveError,
-    Node, Step, Steps, Tag,
+    Node, Outcome, Step, Steps, Tag,
 };
 use crate::openings::{Opening, opening_at};
 use crate::pgn::{escaped_tag_value, validate_comment};
@@ -85,14 +83,12 @@ fn walk_line(
 /// The square targeted on the board. For castling, use the king's destination when it moves
 /// two squares, and the rook's square for other starting arrangements.
 #[must_use]
-pub fn board_target(chess_move: shakmaty::Move, turn: Color) -> Square {
-    if let (Some(from), Some(side)) = (chess_move.from(), chess_move.castling_side()) {
-        let target = side.king_to(turn);
-        if from.distance(target) == 2 {
-            return target;
-        }
-    }
-    chess_move.to()
+pub fn board_target(chess_move: ChessMove) -> Square {
+    let from = chess_move.from();
+    chess_move
+        .king_target()
+        .filter(|target| from.file().abs_diff(target.file()) == 2)
+        .unwrap_or(chess_move.to())
 }
 
 /// The game has no move for at least one choice in the requested place.
@@ -290,7 +286,7 @@ fn replace_tag(tags: &mut Vec<Tag>, name: &str, value: &str, later_names: &[&str
 struct EditorState {
     game: Game,
     place: Place,
-    position: Chess,
+    position: ChessPosition,
     marked: Vec<MarkedMistake>,
 }
 
@@ -301,7 +297,7 @@ struct MarkedMistake {
     moves: Vec<Move>,
     /// Absent if the move already had a judgement.
     symbol: Option<MoveSymbol>,
-    better: Vec<shakmaty::Move>,
+    better: Vec<ChessMove>,
     /// How many moves of the better line the game already had.
     known: usize,
     evaluation: Option<Evaluation>,
@@ -417,7 +413,7 @@ impl GameEditor {
 
     /// The position after the moves in the current place.
     #[must_use]
-    pub fn position(&self) -> &Chess {
+    pub fn position(&self) -> &ChessPosition {
         &self.current.position
     }
 
@@ -512,32 +508,23 @@ impl GameEditor {
         &mut self,
         from: Square,
         to: Square,
-        promotion: Option<Role>,
+        promotion: Option<Piece>,
     ) -> Result<(), PlayError> {
         let chess_move = self
-            .current
-            .position
-            .legal_moves()
-            .into_iter()
-            .find(|candidate| {
-                candidate.from() == Some(from)
-                    && candidate.promotion() == promotion
-                    && (candidate.to() == to
-                        || board_target(*candidate, self.current.position.turn()) == to)
-            })
+            .position()
+            .legal_move(from, to, promotion)
             .ok_or(PlayError::IllegalMove)?;
-
         self.change(|state| state.play(chess_move))
     }
 
     /// Adds a line from the current place as one undoable edit, keeping the board at that place.
     /// Returns false if every move already exists. A refusal leaves the game and history intact.
-    pub fn add_variation(&mut self, moves: &[UciMove]) -> Result<bool, PlayError> {
+    pub fn add_variation(&mut self, moves: &[Coordinates]) -> Result<bool, PlayError> {
         let mut next = self.current.clone();
         for coordinates in moves {
             let chess_move = coordinates
                 .to_move(&next.position)
-                .map_err(|_| PlayError::IllegalMove)?;
+                .ok_or(PlayError::IllegalMove)?;
             next.play(chess_move)?;
         }
         next.place.clone_from(&self.current.place);
@@ -603,7 +590,7 @@ impl GameEditor {
 
     /// Starts a new line from a legal position with standard castling rules. Clears the moves
     /// and annotations and resets the result. Undo restores the game and its previous place.
-    pub fn set_start_position(&mut self, position: Chess) -> Result<(), TagError> {
+    pub fn set_start_position(&mut self, position: ChessPosition) -> Result<(), TagError> {
         let mut tags: Vec<_> = self
             .game()
             .tags()
@@ -615,8 +602,8 @@ impl GameEditor {
             replace_tag(&mut tags, "Result", "*", &[]);
         }
         check_first_tag(tags.iter())?;
-        let fen = Fen::from_position(&position, EnPassantMode::Always);
-        if fen != Fen::default() {
+        let fen = position.written();
+        if fen != WrittenPosition::start() {
             tags.push(Tag {
                 name: "SetUp".to_owned(),
                 value: "1".to_owned(),
@@ -773,7 +760,7 @@ impl GameEditor {
         &mut self,
         ply: usize,
         symbol: MoveSymbol,
-        better: &[UciMove],
+        better: &[Coordinates],
         evaluation: Option<Evaluation>,
     ) -> Result<(), PlayError> {
         let refused = |_| PlayError::IllegalMove;
@@ -801,7 +788,7 @@ impl GameEditor {
         for (index, coordinates) in better.iter().enumerate() {
             let chess_move = coordinates
                 .to_move(&next.position)
-                .map_err(|_| PlayError::IllegalMove)?;
+                .ok_or(PlayError::IllegalMove)?;
             if next.choice_of(&next.place, chess_move).is_some() {
                 marked.known += 1;
             }
@@ -1006,7 +993,7 @@ impl EditorState {
     }
 
     /// The choice that plays this move from a place, if the game has it there.
-    fn choice_of(&self, place: &Place, chess_move: shakmaty::Move) -> Option<usize> {
+    fn choice_of(&self, place: &Place, chess_move: ChessMove) -> Option<usize> {
         let MainLine::Moves(line) = &self.game.main_line else {
             return None;
         };
@@ -1079,7 +1066,7 @@ impl EditorState {
         })
     }
 
-    fn play(&mut self, chess_move: shakmaty::Move) -> Result<(), PlayError> {
+    fn play(&mut self, chess_move: ChessMove) -> Result<(), PlayError> {
         let choice = match &mut self.game.main_line {
             MainLine::Empty { comments } => {
                 let node = Node::legal(chess_move, mem::take(comments));
@@ -1107,7 +1094,7 @@ impl EditorState {
         };
 
         self.place.0.push(choice);
-        self.position.play_unchecked(chess_move);
+        self.position.play(chess_move);
         Ok(())
     }
 
@@ -1378,7 +1365,7 @@ impl<L: LineReference> Continuation<L> {
     }
 
     /// The choice that plays this move, or the number of choices if none does.
-    fn choice_of(&self, chess_move: shakmaty::Move) -> Result<usize, usize> {
+    fn choice_of(&self, chess_move: ChessMove) -> Result<usize, usize> {
         let mut choice = 0;
         self.find(|node, _| {
             let found = node.played() == Move::Legal(chess_move);
@@ -1448,7 +1435,7 @@ fn first_move_count(node: &Node) -> usize {
 mod tests {
     use std::io;
 
-    use shakmaty::{Color, Position, Square};
+    use crate::rules::{CastlingRules, WrittenPosition};
 
     use crate::game::Move;
     use crate::pgn::{self, Entry};
@@ -1469,20 +1456,12 @@ mod tests {
             let Move::Legal(played) = placed.step().node().played() else {
                 unreachable!("these fixtures have only legal board moves")
             };
-            let after = placed
-                .step()
-                .position_before()
-                .clone()
-                .play(played)
-                .unwrap();
+            let mut after = placed.step().position_before().clone();
+            after.play(played);
             assert_eq!(follower.position(), &after);
             assert!(follower.back());
             assert_eq!(follower.position(), placed.step().position_before());
-            moves.push((
-                variations.clone(),
-                place,
-                placed.step().notation().to_string(),
-            ));
+            moves.push((variations.clone(), place, placed.step().notation()));
             for (slot, variation) in placed.variations().enumerate() {
                 variations.push(slot);
                 collect_line(variation, variations, moves, follower);
@@ -1530,15 +1509,10 @@ mod tests {
 
     #[test]
     fn castling_targets_the_rook_when_the_king_moves_only_one_square() {
-        assert_eq!(
-            board_target(
-                shakmaty::Move::Castle {
-                    king: Square::F1,
-                    rook: Square::H1
-                },
-                Color::White,
-            ),
-            Square::H1
-        );
+        let written: WrittenPosition = "4k3/8/8/8/8/8/8/5K1R w H - 0 1".parse().unwrap();
+        let position = written.check(CastlingRules::Chess960, &[]).unwrap();
+        let castling = position.legal_moves();
+        let castling = castling.iter().find(|played| played.castling().is_some());
+        assert_eq!(board_target(*castling.unwrap()).to_string(), "h1");
     }
 }

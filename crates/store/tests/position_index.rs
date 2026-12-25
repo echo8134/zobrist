@@ -8,11 +8,10 @@ use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::{array, env, fs, io, process, slice, thread};
 
-use shakmaty::fen::Fen;
-use shakmaty::san::San;
-use shakmaty::uci::UciMove;
-use shakmaty::{Board, CastlingMode, Chess, Color, KnownOutcome, Outcome, Position};
-use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
+use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Outcome, Tag};
+use zobrist_core::rules::{
+    Board, CastlingRules, ChessPosition, Color, Coordinates, Piece, WrittenMove, WrittenPosition,
+};
 use zobrist_store::{
     AnnotationKind, AnnotationQuery, ComparisonGame, ComparisonMove, Database, DatabaseMove,
     DatabaseWriter, GameColumn, GameQuery, HeaderRanges, MaterialQuery, NameColumn, NameKind,
@@ -98,7 +97,7 @@ fn tag(name: &str, value: &str) -> Tag {
     }
 }
 
-fn after(moves: &str) -> Result<Chess> {
+fn after(moves: &str) -> Result<ChessPosition> {
     Ok(played(Vec::new(), moves)?.position().clone())
 }
 
@@ -108,7 +107,7 @@ fn play(tags: &[(&str, &str)], moves: &str, result: Outcome) -> Result<Game> {
 }
 
 fn played(tags: Vec<Tag>, moves: &str) -> Result<GameBuilder> {
-    let mut game = GameBuilder::new(tags, Chess::new());
+    let mut game = GameBuilder::new(tags, ChessPosition::default());
     for san in moves.split_whitespace() {
         game.play(san.parse()?)
             .map_err(|error| format!("{san}: {error:?}"))?;
@@ -116,13 +115,14 @@ fn played(tags: Vec<Tag>, moves: &str) -> Result<GameBuilder> {
     Ok(game)
 }
 
-fn position(fen: &str, mode: CastlingMode) -> Result<Chess> {
-    Ok(fen.parse::<Fen>()?.into_position(mode)?)
+fn position(fen: &str, rules: CastlingRules) -> Result<ChessPosition> {
+    let checked = fen.parse::<WrittenPosition>()?.check(rules, &[]);
+    Ok(checked.map_err(|faults| format!("{faults:?}"))?)
 }
 
 fn search(
     database: &Database,
-    target: &Chess,
+    target: &ChessPosition,
     san: Option<&str>,
     page: usize,
     years: Option<&RangeInclusive<u16>>,
@@ -137,13 +137,6 @@ fn search(
 fn numbers(found: &PositionComparison) -> Vec<u64> {
     found.rows.iter().map(|game| game.row.number).collect()
 }
-
-const WHITE: KnownOutcome = KnownOutcome::Decisive {
-    winner: Color::White,
-};
-const BLACK: KnownOutcome = KnownOutcome::Decisive {
-    winner: Color::Black,
-};
 
 /// The splitmix64 generator, so that every run searches the same games.
 struct Random(u64);
@@ -171,11 +164,14 @@ fn varied_games(count: usize) -> Result<Vec<Game>> {
 fn varied_game(index: usize, random: &mut Random) -> Result<Game> {
     const CASTLING: &str = "1rk1r3/pppppppp/8/8/8/8/PPPPPPPP/1RK1R3 w";
     let start = match index % 23 {
-        4 => position("4k3/8/8/3pP3/8/8/8/4K2R w K d6 0 2", CastlingMode::Standard)?,
-        9 | 17 => position(&format!("{CASTLING} EBeb - 0 1"), CastlingMode::Chess960)?,
+        4 => position(
+            "4k3/8/8/3pP3/8/8/8/4K2R w K d6 0 2",
+            CastlingRules::Standard,
+        )?,
+        9 | 17 => position(&format!("{CASTLING} EBeb - 0 1"), CastlingRules::Chess960)?,
         // The same squares, but other rights to castle.
-        13 => position(&format!("{CASTLING} Eeb - 0 1"), CastlingMode::Chess960)?,
-        _ => Chess::new(),
+        13 => position(&format!("{CASTLING} Eeb - 0 1"), CastlingRules::Chess960)?,
+        _ => ChessPosition::default(),
     };
     let mut game = GameBuilder::new(varied_tags(random), start);
     let annotated = index % 11 == 3;
@@ -188,10 +184,14 @@ fn varied_game(index: usize, random: &mut Random) -> Result<Game> {
         }
     }
     for ply in 0..random.below(40) {
-        if random.below(60) == 0 && game.play_uci(UciMove::Null).is_ok() {
+        if random.below(60) == 0 && game.play_uci(Coordinates::Pass).is_ok() {
             continue;
         }
-        let moves = game.position().legal_moves();
+        let mut moves = game.position().legal_moves();
+        // The choice must not depend on the order in which the rules list the moves.
+        moves.sort_by_cached_key(|played| {
+            Coordinates::of(*played, CastlingRules::Chess960).to_string()
+        });
         if moves.is_empty() {
             break;
         }
@@ -202,7 +202,7 @@ fn varied_game(index: usize, random: &mut Random) -> Result<Game> {
             choice = choice.min(random.below(count)).min(random.below(4));
         }
         let play = |game: &mut GameBuilder, played| {
-            game.play_uci(UciMove::from_chess960(played))
+            game.play_uci(Coordinates::of(played, CastlingRules::Chess960))
                 .map_err(|_| "Illegal move")
         };
         play(&mut game, moves[choice])?;
@@ -216,9 +216,9 @@ fn varied_game(index: usize, random: &mut Random) -> Result<Game> {
         }
     }
     Ok(game.finish(match random.below(4) {
-        0 => WHITE.into(),
-        1 => BLACK.into(),
-        2 => KnownOutcome::Draw.into(),
+        0 => Outcome::WhiteWin,
+        1 => Outcome::BlackWin,
+        2 => Outcome::Draw,
         _ => Outcome::Unknown,
     }))
 }
@@ -259,10 +259,10 @@ struct Occurrence {
 }
 
 /// Every first occurrence of every position, found by stepping through the games themselves.
-fn occurrences(games: &[Game]) -> HashMap<Chess, Vec<Occurrence>> {
-    let mut found: HashMap<Chess, Vec<Occurrence>> = HashMap::new();
+fn occurrences(games: &[Game]) -> HashMap<ChessPosition, Vec<Occurrence>> {
+    let mut found: HashMap<ChessPosition, Vec<Occurrence>> = HashMap::new();
     for (number, game) in (1..).zip(games) {
-        let mut add = |position: Chess, ply, next| {
+        let mut add = |position: ChessPosition, ply, next| {
             let games = found.entry(position).or_default();
             if games.last().is_none_or(|last| last.row.number != number) {
                 games.push(Occurrence {
@@ -277,7 +277,7 @@ fn occurrences(games: &[Game]) -> HashMap<Chess, Vec<Occurrence>> {
         let mut end = game.start_position().clone();
         let mut plies = 0;
         for step in game.steps() {
-            let next = (step.node().played(), step.notation().to_string());
+            let next = (step.node().played(), step.notation());
             add(step.position_before().clone(), plies, Some(next));
             end = step.position_after();
             plies += 1;
@@ -311,9 +311,9 @@ fn count_moves(games: &[&Occurrence]) -> Vec<ComparisonMove> {
         let counts = &mut moves[index].1;
         counts.games += 1;
         match game.result {
-            Outcome::Known(result) if result == WHITE => counts.white_wins += 1,
-            Outcome::Known(result) if result == BLACK => counts.black_wins += 1,
-            Outcome::Known(_) => counts.draws += 1,
+            Outcome::WhiteWin => counts.white_wins += 1,
+            Outcome::BlackWin => counts.black_wins += 1,
+            Outcome::Draw => counts.draws += 1,
             Outcome::Unknown => {}
         }
     }
@@ -327,7 +327,7 @@ fn count_moves(games: &[&Occurrence]) -> Vec<ComparisonMove> {
 
 fn assert_answer(
     database: &Database,
-    target: &Chess,
+    target: &ChessPosition,
     occurrences: &[Occurrence],
     san: Option<&str>,
     page: usize,
@@ -403,11 +403,11 @@ fn common_positions_page_across_many_groups_and_runs_of_games() {
     let path = directory.0.join("games");
     let old = [("White", "Ada"), ("Date", "1990.01.01")];
     let new = [("White", "Bob"), ("Date", "2020.01.01")];
-    let usual = play(&old, "e4 e5", WHITE.into()).unwrap();
-    let other = play(&new, "e4 c5", KnownOutcome::Draw.into()).unwrap();
+    let usual = play(&old, "e4 e5", Outcome::WhiteWin).unwrap();
+    let other = play(&new, "e4 c5", Outcome::Draw).unwrap();
     // It reaches the position after 1. e4 only after 256 knight moves.
     let late = "Nf3 Nf6 Ng1 Ng8 ".repeat(64) + "e4 a6";
-    let late = play(&new, &late, BLACK.into()).unwrap();
+    let late = play(&new, &late, Outcome::BlackWin).unwrap();
     let mut writer = DatabaseWriter::create(&path).unwrap();
     for number in 1..=GAMES {
         writer
@@ -512,10 +512,10 @@ fn a_line_gets_the_same_evidence_with_and_without_an_index() {
     let mut games = varied_games(400).unwrap();
     // The move after a repetition, which the first occurrence does not show.
     let repeated = "Nf3 Nf6 Ng1 Ng8 a4 a5 Nf3 Nf6 Ng1 Ng8 h4";
-    games.push(play(&[], repeated, WHITE.into()).unwrap());
+    games.push(play(&[], repeated, Outcome::WhiteWin).unwrap());
     games.extend(varied_games(140).unwrap());
     // No index lists the last games.
-    games.push(play(&[], "a4 a5 h4 h5", BLACK.into()).unwrap());
+    games.push(play(&[], "a4 a5 h4 h5", Outcome::BlackWin).unwrap());
     grow(&path, &games, 401).unwrap();
     assert_eq!(indexes(&fs::read(&path).unwrap()).len(), 2);
     let plain = without_index(&path).unwrap();
@@ -531,21 +531,25 @@ fn a_line_gets_the_same_evidence_with_and_without_an_index() {
         assert_eq!(database.reference_counts(&line).unwrap(), expected);
     }
 
-    let start = Chess::new();
-    let played = |san: &str| san.parse::<San>().unwrap().to_move(&start).unwrap();
+    let start = ChessPosition::default();
+    let played = |san: &str| san.parse::<WrittenMove>().unwrap().to_move(&start).unwrap();
     let line = ["a4", "Nf3", "Na3"].map(|san| (start.clone(), played(san)));
     let counts = database.reference_counts(&line).unwrap();
-    let first = |san: &str| {
-        let games = games.iter().filter(|game| game.start_position() == &start);
+    let games_with = |san: &str, visits: usize| {
         let chosen = |game: &&Game| {
-            let step = game.steps().next();
-            step.is_some_and(|step| step.notation().to_string() == san)
+            let mut visits = game
+                .steps()
+                .filter(|step| step.position_before() == &start)
+                .take(visits);
+            visits.any(|step| step.notation() == san)
         };
-        games.filter(chosen).count()
+        games.iter().filter(chosen).count()
     };
-    assert_eq!(counts[1].played, first("Nf3"));
-    // One game plays 1. a4 only after its repetition.
-    assert_eq!(counts[0].played, first("a4") + 1);
+    // Some games play 1. a4 only after a repetition.
+    assert!(games_with("a4", 1) < games_with("a4", usize::MAX));
+    for (count, san) in counts.iter().zip(["a4", "Nf3", "Na3"]) {
+        assert_eq!(count.played, games_with(san, usize::MAX), "{san}");
+    }
 }
 
 /// Copies have the same number. Games without both players are never copies.
@@ -850,7 +854,7 @@ fn every_page_agrees_with_and_without_an_index() {
             tag("Event", text(TEXTS)),
             tag("Date", text(DATES)),
         ];
-        games.push(GameBuilder::new(tags, Chess::new()).finish(Outcome::Unknown));
+        games.push(GameBuilder::new(tags, ChessPosition::default()).finish(Outcome::Unknown));
     }
     grow(&path, &games, 2000).unwrap();
     let mut plain = without_index(&path).unwrap();
@@ -899,7 +903,7 @@ fn ratings_and_codes_agree_with_and_without_an_index() {
             tag("WhiteElo", ["2500", " 2600 ", "0", "x"][index / 2 % 4]),
             tag("BlackElo", ["2700", "2400", "2600"][index % 3]),
         ];
-        *game = GameBuilder::new(tags, Chess::new()).finish(game.result());
+        *game = GameBuilder::new(tags, ChessPosition::default()).finish(game.result());
     }
     grow(&path, &games, 650).unwrap();
     let mut plain = without_index(&path).unwrap();
@@ -975,7 +979,7 @@ fn combined_filters_agree_with_and_without_an_index() {
             tag("Black", "Åsa"),
             tag("Date", dates[index / 8 % 8]),
         ];
-        *game = GameBuilder::new(tags, Chess::new()).finish(game.result());
+        *game = GameBuilder::new(tags, ChessPosition::default()).finish(game.result());
     }
     grow(&path, &games, 650).unwrap();
     let mut plain = without_index(&path).unwrap();
@@ -1170,7 +1174,7 @@ fn damage_never_changes_an_answer() {
             play(
                 &[("White", white.as_str()), ("Date", "2001.01.01")],
                 moves,
-                WHITE.into(),
+                Outcome::WhiteWin,
             )
             .unwrap()
         })
@@ -1220,7 +1224,7 @@ fn damage_never_joins_other_games_of_two_collections() {
             let moves = if number % 9 == 0 { "d4 d5" } else { "e4 e5" };
             let white = format!("Player {}", number % 11);
             let tags = [("White", white.as_str()), ("Black", "Bea")];
-            play(&tags, moves, WHITE.into()).unwrap()
+            play(&tags, moves, Outcome::WhiteWin).unwrap()
         })
         .collect();
     store(&paths[0], &games[..135]).unwrap();
@@ -1304,10 +1308,7 @@ fn a_collection_has_the_documented_layout() {
     bytes[state + 8..state + 16].fill(0);
     bytes[state + 24..state + 28].fill(0);
     // Raise the format version whenever this changes.
-    assert_eq!(
-        (bytes.len(), crc32fast::hash(&bytes)),
-        (16818, 2_560_345_339)
-    );
+    assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (16785, 901_047_621));
 }
 
 #[test]
@@ -1317,7 +1318,8 @@ fn annotated_games_are_found_with_and_without_an_index() {
     let mut games = varied_games(700).unwrap();
     for (index, game) in games.iter_mut().enumerate() {
         if index % 7 == 3 {
-            let mut annotated = GameBuilder::new(vec![tag("White", "Bo")], Chess::new());
+            let mut annotated =
+                GameBuilder::new(vec![tag("White", "Bo")], ChessPosition::default());
             annotated.play("e4".parse().unwrap()).unwrap();
             annotated.annotate(AnnotationSymbol(4)).unwrap();
             annotated.comment("[%cal Ge2e4] A rare\nblunder".to_owned());
@@ -1328,7 +1330,7 @@ fn annotated_games_are_found_with_and_without_an_index() {
             annotated.end_variation();
             // The file marks this comment, because it stands before its move.
             annotated.comment("[%zobrist literal] quoted".to_owned());
-            *game = annotated.finish(WHITE.into());
+            *game = annotated.finish(Outcome::WhiteWin);
         }
     }
     grow(&path, &games, 650).unwrap();
@@ -1431,9 +1433,8 @@ fn games_with_a_material_are_found_with_and_without_an_index() {
             let mut in_a_row = 0;
             std::iter::once(start).chain(after).any(|position| {
                 let count = |side: Color| {
-                    let own = position.board().by_color(side);
-                    let pawns = (position.board().pawns() & own).count();
-                    (pawns, (position.board().knights() & own).count())
+                    let count = |piece| position.board().pieces(side, piece).count();
+                    (count(Piece::Pawn), count(Piece::Knight))
                 };
                 let [white, black] = [count(Color::White), count(Color::Black)];
                 let fits = white.0 == 7 && black.1 < 2 || black.0 == 7 && white.1 < 2;
@@ -1475,31 +1476,32 @@ fn games_with_pieces_on_their_squares_are_found_with_and_without_an_index() {
             let after = game.steps().map(|step| step.position_after());
             std::iter::once(game.start_position().clone())
                 .chain(after)
-                .map(|position| position.board().clone())
+                .map(|position| *position.board())
                 .collect()
         })
         .collect();
-    let late = boards[99].last().unwrap().clone();
+    let late = *boards[99].last().unwrap();
     let few = {
         let mut pieces = Board::empty();
-        for (square, piece) in late.iter().step_by(5) {
-            pieces.set_piece_at(square, piece);
+        for square in late.occupied().into_iter().step_by(5) {
+            let (color, piece) = late.at(square).unwrap();
+            pieces.put(square, color, piece);
         }
         pieces
     };
     for (pieces, exact) in [(few, false), (late, true)] {
         for reversed in [false, true] {
-            let mut wanted = vec![pieces.clone()];
+            let mut wanted = vec![pieces];
             if reversed {
-                wanted.push(pieces.clone().into_mirrored());
+                wanted.push(pieces.mirrored());
             }
             let expected: Vec<bool> = boards
                 .iter()
                 .map(|boards| {
                     boards.iter().any(|board| {
                         wanted.iter().any(|wanted| {
-                            let stands = |(square, piece)| board.piece_at(square) == Some(piece);
-                            wanted.iter().all(stands) && (!exact || wanted == board)
+                            let stands = |square| board.at(square) == wanted.at(square);
+                            wanted.occupied().into_iter().all(stands) && (!exact || wanted == board)
                         })
                     })
                 })
@@ -1507,7 +1509,7 @@ fn games_with_pieces_on_their_squares_are_found_with_and_without_an_index() {
             assert!(expected[99]);
             assert!(expected.contains(&false));
             let query = PlacementQuery {
-                pieces: pieces.clone(),
+                pieces,
                 exact,
                 reversed,
             };

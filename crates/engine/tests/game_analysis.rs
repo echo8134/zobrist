@@ -10,11 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use shakmaty::{Color, uci::UciMove};
 use zobrist_core::comment::Evaluation;
 use zobrist_core::editor::{GameEditor, MoveSymbol, Place};
 use zobrist_core::game::Game;
 use zobrist_core::pgn::{Entry, read_games, write_game};
+use zobrist_core::rules::{Color, Coordinates};
 use zobrist_engine::{AnalysedGame, Comparison, GameAnalyser, GameConversation, Standing};
 
 // On Unix, another test forking as we write its sibling's script can inherit the
@@ -73,10 +73,10 @@ impl Fixture {
             .go_to(Place(vec![0; ply]))
             .map_err(|_| io::Error::other("the game is shorter"))?;
         let legal = |text: &str| {
-            let coordinates: UciMove = text.parse().map_err(io::Error::other)?;
+            let coordinates: Coordinates = text.parse().map_err(io::Error::other)?;
             coordinates
                 .to_move(editor.position())
-                .map_err(io::Error::other)
+                .ok_or_else(|| io::Error::other("the move is illegal"))
         };
         let (candidate, other) = (legal(candidate)?, legal(other)?);
         self.analyser
@@ -468,8 +468,8 @@ fn chooses_the_move_that_the_engine_announces_and_not_the_one_of_its_line() -> i
     let going = AtomicBool::new(false);
     let chosen = fixture.analyser.choose_move(&editor, &going)?;
     assert_eq!(
-        chosen.map(|played| played.to_string()),
-        Some("Bf1-c4".to_owned())
+        chosen.map(|played| (played.from().to_string(), played.to().to_string())),
+        Some(("f1".to_owned(), "c4".to_owned()))
     );
     let commands = fixture.commands()?;
     assert_eq!(
