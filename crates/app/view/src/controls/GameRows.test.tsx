@@ -176,12 +176,9 @@ test("the menu offers no action that nothing can answer", () => {
       />
     </Answered>,
   );
+  const entries = vi.mocked(Menu).mock.calls[0]?.[0].entries ?? [];
   expect(
-    vi
-      .mocked(Menu)
-      .mock.calls[0]?.[0].entries.map((entry) =>
-        "name" in entry ? entry.name : entry.group,
-      ),
+    entries.flatMap((entry) => ("run" in entry ? [entry.name] : [])),
   ).toEqual([
     "Preview game",
     "Open in new tab",
