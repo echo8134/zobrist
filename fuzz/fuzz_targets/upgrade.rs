@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
+use zobrist_core::game::Game;
 use zobrist_fuzz::{
     Collection, VERSION, mutate_collection, random, scratch, version_1_file, version_1_parts,
     within_memory, write,
@@ -18,39 +19,44 @@ use zobrist_store::{Database, PendingWrite, upgrade_database};
 const VERSION_1: &[u8] = include_bytes!("../../crates/store/tests/fixtures/version-1.zobrist");
 const VERSION_2: &[u8] = include_bytes!("../../crates/store/tests/fixtures/version-2.zobrist");
 
+const VERSION_OFFSET: usize = 8;
+
 thread_local! {
     static DIRECTORY: LazyCell<PathBuf> = LazyCell::new(scratch);
+}
+
+/// All games of a database, or nothing if any part of it is damaged.
+fn sound_games(path: &Path) -> Option<Vec<Game>> {
+    let mut database = Database::open(path).ok()?;
+    database.verify().ok()?;
+    let count = database.game_count();
+    let games: Vec<_> = database.games().ok()?.collect::<Result<_, _>>().ok()?;
+    (games.len() as u64 == count).then_some(games)
 }
 
 fn check(bytes: &[u8], directory: &Path) {
     let path = directory.join("games.zobrist");
     write(&path, bytes);
-    if upgrade_database(&path, &PendingWrite::default()).is_err() {
-        assert!(fs::read(&path).expect("the old file") == bytes);
-        return;
-    }
-    if fs::read(&path).expect("the new file") == bytes {
-        // The upgrade leaves a file of the current version alone, even a damaged one.
-        return;
-    }
-    let mut database = Database::open(&path).expect("an upgraded database");
-    database.verify().expect("sound checksums");
-    let count = database.game_count();
-    let games: Result<Vec<_>, _> = database.games().expect("its games").collect();
-    let games = games.expect("only sound games");
-    assert_eq!(games.len() as u64, count);
+    let result = upgrade_database(&path, &PendingWrite::default());
+    let upgraded = fs::read(&path).expect("the file");
+    // The upgrade leaves a file of the current version alone, even a damaged one.
+    let changed = upgraded != bytes;
+    assert!(result.is_ok() || !changed);
+    let games = changed.then(|| sound_games(&path).expect("an upgraded database"));
     if let Some([records, ..]) = version_1_parts(bytes) {
-        assert_eq!(count, records.len() as u64 / 18);
-    } else if let Some(mut earlier) = Collection::read(bytes)
+        assert!(games.is_none_or(|games| games.len() == records.len() / 18));
+    } else if let Some(earlier) = Collection::read(bytes)
         && earlier.version == 2
+        && earlier.indexes.is_empty()
     {
-        // Without its indexes it is a file of the current version, which holds the same games.
-        earlier.version = VERSION;
-        earlier.indexes.clear();
-        write(&path, &earlier.file());
-        let mut database = Database::open(&path).expect("the games of the earlier version");
-        let kept = database.games().expect("its games");
-        assert!(kept.map(|game| game.expect("a sound game")).eq(games));
+        // Without indexes nothing but the number tells this version from the current one.
+        let mut current = bytes.to_vec();
+        current[VERSION_OFFSET] = VERSION;
+        write(&path, &current);
+        // The upgrade also refuses a wrong number of tag values, which a reader never notices.
+        if games.is_some() || earlier.values == earlier.stored_values() {
+            assert!(games == sound_games(&path));
+        }
     }
 }
 
@@ -65,7 +71,7 @@ fuzz_mutator!(|data: &mut [u8], size: usize, max_size: usize, seed: u32| {
     if random(&mut seed).is_multiple_of(32) {
         return fuzzer_mutate(data, size, max_size);
     }
-    if data[..size].get(8) == Some(&2) || random(&mut seed).is_multiple_of(64) {
+    if data[..size].get(VERSION_OFFSET) == Some(&2) || random(&mut seed).is_multiple_of(64) {
         return mutate_collection(data, size, max_size, seed, 2, VERSION_2);
     }
     let Some(mut parts) = version_1_parts(&data[..size]).or_else(|| version_1_parts(VERSION_1))
