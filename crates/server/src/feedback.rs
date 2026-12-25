@@ -102,6 +102,10 @@ impl Feedback {
                 let Some(mut record) = read(&folder, &id)? else {
                     continue;
                 };
+                if record.case.is_none() && record.day == Some(today) {
+                    // The server may have stopped while it saved this one.
+                    keep_only_the_day(&folder, &id, today)?;
+                }
                 if record.case.is_none() && record.day.is_some_and(|day| day < today) {
                     let case = self.cases.create(Status::New)?;
                     record.case = Some(case);
@@ -285,7 +289,10 @@ fn store_unnamed(feedback: &Feedback, sender: &str, mut record: Record) -> Resul
     let id = random::<8>()?;
     write(&folder, &id, &record)
         .and_then(|()| keep_only_the_day(&folder, &id, today))
-        .map_err(|_| NOT_SAVED)?;
+        .map_err(|_| {
+            fs::remove_file(folder.join(format!("{id}.json"))).unwrap_or_default();
+            NOT_SAVED
+        })?;
     *sent += 1;
     Ok(())
 }

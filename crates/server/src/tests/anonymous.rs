@@ -126,6 +126,29 @@ async fn a_message_without_a_name_keeps_only_its_day_and_arrives_on_the_next_one
 }
 
 #[tokio::test]
+async fn the_next_start_finishes_a_message_that_the_server_was_saving() {
+    let mut preview = Preview::administered(&json!({}));
+    preview
+        .bob_sends_unnamed("I would rather not say.", StatusCode::OK)
+        .await;
+    let start = UNIX_EPOCH + Duration::from_secs(now() / DAY * DAY);
+    let folder = preview.data().join("anonymous");
+    let file = fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+    let path = file.path();
+    fs::write(&path, fs::read(&path).unwrap()).unwrap();
+    let time = || fs::metadata(&path).unwrap().modified().unwrap();
+    assert_ne!(time(), start);
+    preview.configure(&json!({}));
+    for _ in 0..100 {
+        if time() == start {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(time(), start);
+}
+
+#[tokio::test]
 async fn a_message_without_a_name_goes_a_year_after_its_day() {
     let mut preview = Preview::administered(&json!({}));
     preview
