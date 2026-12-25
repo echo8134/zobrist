@@ -49,10 +49,10 @@ pub use broadcasts::{
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
-    DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
-    ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    NewPositions, PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult,
-    Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
+    DatabaseImport, DatabaseMember, DatabaseRequest, Exercise, ExerciseAnswer, ExerciseMove,
+    ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, NewPositions,
+    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training,
+    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
