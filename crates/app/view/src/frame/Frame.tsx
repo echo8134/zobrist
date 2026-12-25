@@ -58,7 +58,7 @@ import { SplitPicker } from "./SplitPicker";
 import { copyTiles, useTiles } from "./TileLayer";
 import { type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
-import { samplePgn, steps } from "./tourSteps";
+import { samplePgn, steps, welcome } from "./tourSteps";
 
 declare global {
   interface WindowEventMap {
@@ -160,10 +160,12 @@ function BoardWorkspace({
 function Tour({
   now,
   change,
+  newPlayer,
   onClose,
 }: {
   now: () => Shown;
   change: (change: Change) => void;
+  newPlayer: boolean;
   onClose: () => void;
 }) {
   const [before] = useState(() => focusOf(now()));
@@ -218,7 +220,14 @@ function Tour({
       if (document) change({ type: "openDocument", document });
     }
   }
-  return <GuidedTour steps={steps} show={show} onClose={close} />;
+  return (
+    <GuidedTour
+      steps={steps}
+      show={show}
+      welcome={newPlayer ? welcome : undefined}
+      onClose={close}
+    />
+  );
 }
 
 export function Frame() {
@@ -238,7 +247,7 @@ export function Frame() {
   const [recording, setRecording] = useState(noSteps);
   // Absent until the first opening, so that the app reads no key before.
   const [assistantOpen, setAssistantOpen] = useState<boolean>();
-  const [tourOpen, setTourOpen] = useState(false);
+  const [tour, setTour] = useState<"For a new player" | "From the menu">();
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -441,6 +450,9 @@ export function Frame() {
       (answer) => {
         change(answer);
         setProblem(answer.warning);
+        void ask({ type: "IsNewPlayer" }).then(
+          (player) => player.new && setTour("For a new player"),
+        );
         return true;
       },
       (error: unknown) => {
@@ -822,11 +834,15 @@ export function Frame() {
           </p>
         </dialog>
       )}
-      {tourOpen && (
+      {tour && (
         <Tour
           now={() => newest.current}
           change={change}
-          onClose={() => setTourOpen(false)}
+          newPlayer={tour === "For a new player"}
+          onClose={() => {
+            setTour(undefined);
+            if (tour === "For a new player") void ask({ type: "EndWelcome" });
+          }}
         />
       )}
       {(problem || checkpointProblem) && (
@@ -856,7 +872,7 @@ export function Frame() {
             )
             ?.focus();
         }}
-        onShowTour={() => setTourOpen(true)}
+        onShowTour={() => setTour("From the menu")}
         onBeforeTabPress={rememberFocus}
       />
       <IconBar
