@@ -43,7 +43,7 @@ function described(entry: LogEntry, name: (id: string) => string) {
     case "deleted":
       return `deleted the account ${name(entry.account)}`;
     case "deletionsRepeated": {
-      const count = entry.accounts + entry.training;
+      const count = entry.accounts + entry.messages + entry.training;
       return `repeated ${count} ${count === 1 ? "deletion" : "deletions"} after a backup was restored`;
     }
     case "feedbackDeleted":

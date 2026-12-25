@@ -15,7 +15,7 @@ use crate::workos::now;
 const DAY: u64 = 24 * 60 * 60;
 
 impl Preview {
-    async fn bob_sends_unnamed(&self, text: &str, status: StatusCode) -> Value {
+    pub(super) async fn bob_sends_unnamed(&self, text: &str, status: StatusCode) -> Value {
         let body = json!({"text":text,"app":"web","version":"0.6.0","anonymous":true});
         let request = Self::with_body("POST", "/api/feedback", &self.bob, &body);
         self.api(request, status).await
@@ -40,7 +40,7 @@ impl Preview {
     }
 
     /// Makes all messages without a name one day older. Returns their IDs.
-    fn yesterday(&self) -> Vec<String> {
+    pub(super) fn yesterday(&self) -> Vec<String> {
         let mut ids = Vec::new();
         for entry in fs::read_dir(self.data().join("anonymous")).unwrap() {
             let path = entry.unwrap().path();

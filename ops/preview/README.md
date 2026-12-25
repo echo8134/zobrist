@@ -191,7 +191,8 @@ notes lie in `preview.json.analyses/cases`. When a case loses its last message, 
 notes move along, or go if the account was deleted. Notes in a case that others share
 stay, with a line that asks to remove what they say about the deleted player. While a
 message is damaged, all notes stay. `DELETE /api/admin/cases/1/messages/ID` deletes a
-message without a name, and the notes too if it was the last one of the case.
+message without a name, and the notes too if it was the last one of the case. A
+restored backup [does not bring it back](#deletions-after-a-restore).
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
 about accounts and changes of the email settings. The entries lie in
@@ -492,9 +493,10 @@ refuses to start with it. While it is stopped, repeat the deletions as its accou
   --repeat-deletions /mnt/backup/deletions.jsonl
 ```
 
-The call prints how many accounts and training results it deleted, such as
-`{"accounts":1,"training":0}`, puts the list in place and removes `restored`. If it
-stops before that, run it again. For a move, use the list in the backup itself.
+The call prints how many accounts, messages without a name and training results it
+deleted, such as `{"accounts":1,"messages":2,"training":0}`, puts the list in place and
+removes `restored`. If it stops before that, run it again. For a move, use the list in
+the backup itself.
 
 A copy older than 35 days can lack deletions that the list does not have any more. The
 call then changes nothing and names their numbers. What they deleted stays in the copy

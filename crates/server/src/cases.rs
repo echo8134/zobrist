@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 
 use crate::administration::authorize;
+use crate::deletions::Deletion;
 use crate::feedback::{App, BODY_BYTES, Feedback, Message, TEXT_CHARS, write};
 use crate::log::Event;
 use crate::storage::Person;
@@ -217,7 +218,7 @@ impl Feedback {
         Ok(())
     }
 
-    pub(super) fn forget_deleted_accounts(&self) -> io::Result<()> {
+    pub(super) fn forget_notes_without_messages(&self) -> io::Result<()> {
         self.page().map(drop)
     }
 
@@ -287,8 +288,19 @@ impl Feedback {
             .iter()
             .find(|message| message.id == id && message.case == number && message.account.is_none())
             .ok_or(NO_MESSAGE)?;
+        let mut message_id = [0; 8];
+        hex::decode_to_slice(id, &mut message_id).map_err(|_| NO_MESSAGE)?;
         let event = Event::FeedbackDeleted { case: number };
         self.storage.log().add(by, event).map_err(|_| FAILED)?;
+        self.storage
+            .deletions()
+            .add(
+                "",
+                Deletion::Message {
+                    message: message_id,
+                },
+            )
+            .map_err(|_| FAILED)?;
         message.delete().map_err(|_| FAILED)
     }
 }

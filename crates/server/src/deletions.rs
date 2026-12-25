@@ -33,6 +33,11 @@ pub(super) enum Deletion {
     Training {
         round: u64,
     },
+    /// A message without a name. It belongs to no account, so its entry has the hash of no ID.
+    Message {
+        #[serde(with = "hex::serde")]
+        message: [u8; 8],
+    },
     /// From a newer version. After a step back to this one, the list still has to keep it.
     #[serde(untagged)]
     Unknown(Map<String, Value>),
@@ -220,8 +225,9 @@ impl Deletions {
         let account = Sha256::digest(account).into();
         self.change(|list| {
             let own = list.entries.iter().filter(|entry| entry.account == account);
-            // An account must always be able to go as a whole.
-            if deletion != Deletion::Account && own.count() >= MOST_OF_ONE {
+            // An account must always be able to go as a whole. Only administrators delete messages.
+            let limited = !matches!(deletion, Deletion::Account | Deletion::Message { .. });
+            if limited && own.count() >= MOST_OF_ONE {
                 return Err(Failure::TooMany);
             }
             if list.entries.len() >= MOST {

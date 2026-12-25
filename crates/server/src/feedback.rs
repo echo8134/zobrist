@@ -86,6 +86,15 @@ impl Feedback {
         });
     }
 
+    /// Deletes a message without a name, if it is still there.
+    pub(super) fn forget_unnamed(&self, id: [u8; 8]) -> io::Result<()> {
+        let file = self.unnamed_folder().join(hex::encode(id) + ".json");
+        match fs::remove_file(file) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     fn unnamed_folder(&self) -> PathBuf {
         self.storage.shared_file("anonymous")
     }

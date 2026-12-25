@@ -2,7 +2,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -29,6 +30,11 @@ fn folder_name(account: &str) -> String {
 fn training(number: u64, time: u64, account: &str, round: u64) -> Value {
     json!({"number":number,"time":time,"account":folder_name(account),
         "kind":"training","round":round})
+}
+
+fn message(number: u64, time: u64, id: &str) -> Value {
+    let nobody = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    json!({"number":number,"time":time,"account":nobody,"kind":"message","message":id})
 }
 
 fn on_training(method: &str, code: &str, body: &Value) -> Request<Body> {
@@ -140,6 +146,25 @@ impl Preview {
         preview.decide(ONE, &active, StatusCode::OK).await;
         preview.api(browser.save("English"), StatusCode::OK).await;
         (preview, browser)
+    }
+
+    /// Gives a message without a name its case, as on the day after it was sent. Returns its ID.
+    async fn next_day(&mut self) -> String {
+        let id = self.yesterday().remove(0);
+        self.configure(&json!({}));
+        for _ in 0..100 {
+            if self.cases().await["cases"][0]["messages"][0]["id"] == id {
+                return id;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("The message has no case yet.");
+    }
+
+    async fn delete_message(&self, id: &str, status: StatusCode) -> Value {
+        let path = format!("/api/admin/cases/1/messages/{id}");
+        let request = Self::with_body("DELETE", &path, &self.alice, &Value::Null);
+        self.api(request, status).await
     }
 
     /// What a backup holds, put back beside the running server.
@@ -286,6 +311,22 @@ async fn one_account_has_at_most_1000_entries_and_can_still_go_as_a_whole() {
 }
 
 #[tokio::test]
+async fn an_administrator_can_delete_more_than_1000_messages() {
+    let mut preview = Preview::new();
+    preview.bob_sends_unnamed("Hello", StatusCode::OK).await;
+    let time = now();
+    let entries: Vec<_> = (1..=1000)
+        .map(|number| message(number, time, "0123456789abcdef"))
+        .collect();
+    fs::write(preview.list(), signed(1001, time, &entries)).unwrap();
+    let id = preview.next_day().await;
+    preview.delete_message(&id, StatusCode::OK).await;
+    let (_, entries) = read(&preview.list());
+    let last = entries.last().unwrap();
+    assert_eq!(last, &message(1001, last["time"].as_u64().unwrap(), &id));
+}
+
+#[tokio::test]
 async fn a_full_list_drops_its_oldest_entry() {
     let mut preview = Preview::new();
     let time = now();
@@ -326,6 +367,21 @@ async fn nothing_is_deleted_without_its_entry() {
         .api(request, StatusCode::INTERNAL_SERVER_ERROR)
         .await;
     assert!(preview.accounts().join(folder_name(ONE)).exists());
+}
+
+#[tokio::test]
+async fn a_message_without_a_name_stays_without_its_entry() {
+    let mut preview = Preview::new();
+    preview.bob_sends_unnamed("Hello", StatusCode::OK).await;
+    let id = preview.next_day().await;
+    let before = preview.cases().await;
+    // No file can take the place of a folder.
+    fs::remove_file(preview.list()).unwrap();
+    fs::create_dir(preview.list()).unwrap();
+    preview
+        .delete_message(&id, StatusCode::INTERNAL_SERVER_ERROR)
+        .await;
+    assert_eq!(preview.cases().await, before);
 }
 
 #[tokio::test]
@@ -374,7 +430,7 @@ async fn a_restored_copy_forgets_what_was_deleted_after_it() {
     assert!(account.contains("\"active\""));
     assert_eq!(
         repeat(&config, &preview.list(), &[]).await,
-        Ok(json!({"accounts":1,"training":1}))
+        Ok(json!({"accounts":1,"messages":0,"training":1}))
     );
     assert!(!folder.join(folder_name(ONE)).exists());
     assert!(!folder.join("restored").exists());
@@ -399,7 +455,7 @@ async fn a_restored_copy_forgets_what_was_deleted_after_it() {
     assert_eq!(
         entry,
         &json!({"time":entry["time"],"by":"The server","kind":"deletionsRepeated",
-            "accounts":1,"training":1})
+            "accounts":1,"messages":0,"training":1})
     );
     let stored: String = fs::read_dir(folder.join("log"))
         .unwrap()
@@ -445,6 +501,58 @@ async fn the_notes_of_a_copy_forget_a_deleted_player_too() {
 }
 
 #[tokio::test]
+async fn a_restored_copy_forgets_the_messages_without_a_name_that_were_deleted_after_it() {
+    for (from_the_same_day, notes) in [
+        (true, None),
+        (false, Some(r#"{"state":"done","notes":""}"#)),
+    ] {
+        let mut preview = Preview::new();
+        preview.bob_sends_unnamed("Hello", StatusCode::OK).await;
+        let mut config = preview.restored_copy();
+        let id = preview.next_day().await;
+        let case = json!({"state":"new","notes":"Is this Bob?"});
+        let case = Preview::with_body("PUT", "/api/admin/cases/1", &preview.alice, &case);
+        preview.api(case, StatusCode::OK).await;
+        if !from_the_same_day {
+            config = preview.restored_copy();
+        }
+        preview.delete_message(&id, StatusCode::OK).await;
+        assert_eq!(
+            repeat(&config, &preview.list(), &[]).await,
+            Ok(json!({"accounts":0,"messages":1,"training":0}))
+        );
+        let folder = config.with_added_extension("analyses");
+        let messages = fs::read_dir(folder.join("anonymous")).unwrap();
+        assert_eq!(messages.count(), 0);
+        let case = fs::read_to_string(folder.join("cases/1.json"));
+        assert_eq!(case.ok().as_deref(), notes);
+    }
+}
+
+#[tokio::test]
+async fn the_log_shows_a_repetition_from_before_messages_were_counted() {
+    let mut preview = Preview::administered(&json!({}));
+    let config = preview.restored_copy();
+    repeat(&config, &preview.list(), &[]).await.unwrap();
+    let folder = config.with_added_extension("analyses");
+    let day = fs::read_dir(folder.join("log")).unwrap().next().unwrap();
+    let day = day.unwrap().path();
+    let entries = fs::read_to_string(&day).unwrap();
+    assert!(entries.contains(r#","messages":0"#));
+    fs::write(&day, entries.replace(r#","messages":0"#, "")).unwrap();
+    preview.app = router(&config, None).unwrap();
+    let log = preview
+        .get("/api/admin/log", &preview.alice, StatusCode::OK)
+        .await;
+    let entry = &log["entries"][0];
+    assert_eq!(
+        entry,
+        &json!({"time":entry["time"],"by":"The server","kind":"deletionsRepeated",
+            "accounts":0,"messages":0,"training":0})
+    );
+}
+
+#[tokio::test]
 async fn a_repetition_that_stopped_can_run_again() {
     let (preview, _browser) = Preview::with_a_player().await;
     let config = preview.restored_copy();
@@ -462,7 +570,7 @@ async fn a_repetition_that_stopped_can_run_again() {
         fs::write(folder.join("restored"), "").unwrap();
         assert_eq!(
             repeat(&config, &preview.list(), &[]).await,
-            Ok(json!({"accounts":1,"training":0}))
+            Ok(json!({"accounts":1,"messages":0,"training":0}))
         );
         assert!(!account.exists());
     }
@@ -470,7 +578,7 @@ async fn a_repetition_that_stopped_can_run_again() {
     fs::write(folder.join("restored"), "").unwrap();
     assert_eq!(
         repeat(&config, &preview.list(), &[]).await,
-        Ok(json!({"accounts":0,"training":0}))
+        Ok(json!({"accounts":0,"messages":0,"training":0}))
     );
     assert!(router(&config, None).is_ok());
 }
@@ -492,7 +600,7 @@ async fn a_repetition_that_fails_leaves_the_list_of_the_copy() {
     fs::remove_file(folder.join("engine.json")).unwrap();
     assert_eq!(
         repeat(&config, &preview.list(), &[]).await,
-        Ok(json!({"accounts":1,"training":0}))
+        Ok(json!({"accounts":1,"messages":0,"training":0}))
     );
 }
 
@@ -520,7 +628,7 @@ async fn a_copy_that_is_too_old_needs_the_exact_numbers_that_are_missing() {
     assert!(folder.join("restored").exists());
     assert_eq!(
         repeat(&config, &newest, &["--without", "1-3"]).await,
-        Ok(json!({"accounts":0,"training":1}))
+        Ok(json!({"accounts":0,"messages":0,"training":1}))
     );
 
     // The results never reached the copy, but the device must not send them again.
@@ -608,7 +716,7 @@ async fn kinds_of_a_newer_version_are_kept_but_not_repeated() {
     let config = preview.restored_copy();
     assert_eq!(
         repeat(&config, &preview.list(), &[]).await,
-        Ok(json!({"accounts":0,"training":0}))
+        Ok(json!({"accounts":0,"messages":0,"training":0}))
     );
 
     let preview = Preview::new();
@@ -645,7 +753,7 @@ async fn a_folder_without_a_record_goes_too() {
     .unwrap();
     assert_eq!(
         repeat(&config, &newest, &[]).await,
-        Ok(json!({"accounts":2,"training":0}))
+        Ok(json!({"accounts":2,"messages":0,"training":0}))
     );
     assert!(!account.exists());
 }

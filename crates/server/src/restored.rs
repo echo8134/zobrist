@@ -26,6 +26,9 @@ const SERVER: &str = "The server";
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub(super) struct Repeated {
     accounts: u64,
+    /// An entry in the log from before messages were counted has none.
+    #[serde(default)]
+    messages: u64,
     training: u64,
 }
 
@@ -79,6 +82,7 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
     for entry in newest.since(known.next()) {
         match entry.deletion {
             Deletion::Account => repeated.accounts += 1,
+            Deletion::Message { .. } => repeated.messages += 1,
             Deletion::Training { .. } => repeated.training += 1,
             Deletion::Unknown(_) => {
                 return Err(
@@ -121,13 +125,14 @@ pub(super) fn repeat(arguments: &Arguments, newest: &Path) -> Result<Repeated, B
                 }
                 storage.remove_again(&name)?;
             }
+            Deletion::Message { message } => feedback.forget_unnamed(message)?,
             Deletion::Training { round } => training::forget(&folder.join(name), round)?,
             // Refused above.
             Deletion::Unknown(_) => {}
         }
     }
-    if repeated.accounts > 0 {
-        feedback.forget_deleted_accounts()?;
+    if repeated.accounts + repeated.messages > 0 {
+        feedback.forget_notes_without_messages()?;
     }
     // Ext4 and XFS keep the order of these changes, so a power cut never leaves the new list
     // without the deletions, or no marker without the new list.

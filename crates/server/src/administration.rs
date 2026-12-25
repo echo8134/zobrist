@@ -97,7 +97,7 @@ async fn remove(
         })?;
         drop(writing);
         // The account is gone, so a failure in one place does not keep the other from forgetting.
-        let notes = feedback.forget_deleted_accounts();
+        let notes = feedback.forget_notes_without_messages();
         deleted.close().and(notes).map_err(|_| Refusal::Failed)
     })
     .await
