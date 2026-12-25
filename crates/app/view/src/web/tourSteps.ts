@@ -64,8 +64,21 @@ export const steps: readonly Step[] = [
   ...shared("Play through a game"),
   ...shared("Moves, variations and comments"),
   {
+    title: "An engine in your browser",
+    text: "This button opens an engine beside the game. Stockfish runs in the browser on your own computer, and there is nothing to install.",
+    scene: "Sample game",
+    target: 'main[data-game] [aria-label="Start engine analysis"]',
+  },
+  {
+    title: "Games with this position",
+    text: "Zobrist Cloud searches a game collection for the position on the board and shows which moves were played. The position is sent only while Cloud is open.",
+    scene: "Sample game",
+    target: 'main[data-game] [aria-label="Zobrist Cloud"]',
+    highlight: true,
+  },
+  {
     title: "Arrange the page your way",
-    text: "Board, notation and comments are tiles. Drag a tile to move it and the gap between two tiles to resize them. View opens and closes them, and Layout saves your arrangement for new boards.",
+    text: "Board, notation, engine and Cloud are tiles. Drag a tile to move it and the gap between two tiles to resize them. View opens and closes them, and Layout saves your arrangement for new boards.",
     scene: "Sample game",
     target: 'main[data-game] [aria-label="Layout"]',
     highlight: true,

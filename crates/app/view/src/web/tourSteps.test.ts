@@ -5,6 +5,8 @@ import { steps } from "./tourSteps";
 const titles = (...known: Program[]) =>
   tourFor(steps, known).map(({ title }) => title);
 const forEveryone = [
+  "An engine in your browser",
+  "Games with this position",
   "Arrange the page your way",
   "Save when you are ready",
   "Take the tour again",
