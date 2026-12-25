@@ -21,8 +21,9 @@ use zobrist_online::{
     AssistantTool, AssistantUsage, ask_assistant, list_assistant_models,
 };
 
+use self::board::BoardOnScreen;
 pub use self::board::WrittenBoard;
-use self::board::{BoardOnScreen, write_notes};
+pub(super) use self::board::write_notes;
 use self::guide::Guide;
 use self::requests::{Answered, Requests};
 use self::setup::PlayerSetup;

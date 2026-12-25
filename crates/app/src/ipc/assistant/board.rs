@@ -3,7 +3,7 @@
 //! What `BoardOnScreen` holds leaves the computer. It names no file, no database and no folder.
 
 use serde::Serialize;
-use shakmaty::{EnPassantMode, fen::Fen};
+use shakmaty::{EnPassantMode, Outcome, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::editor::AddNotesError;
 use zobrist_core::pgn::{self, Entry};
@@ -76,7 +76,7 @@ pub struct WrittenBoard {
 
 /// Adds moves and comments to an open game, as one step for Undo. Nothing that the game has is
 /// lost. A refusal is a sentence for the model.
-pub(super) fn write_notes(
+pub(in crate::ipc) fn write_notes(
     games: &SharedGames,
     game: usize,
     notes: &str,
@@ -99,6 +99,14 @@ pub(super) fn write_notes(
         .open_games
         .get_mut(&game)
         .ok_or("Nothing changed. The player has closed the game.")?;
+    // The next move of the main line belongs to the player or the engine.
+    if open.analysis.has_opponent() && open.editor.game().result() == Outcome::Unknown {
+        return Err(
+            "Nothing changed. The player is playing this game against an engine. Notes can go into \
+             it once it is over."
+                .to_owned(),
+        );
+    }
     match open.edit(|editor| editor.add_notes(notes)) {
         Ok(true) => Ok(WrittenBoard {
             game,

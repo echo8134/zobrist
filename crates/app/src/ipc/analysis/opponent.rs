@@ -199,7 +199,7 @@ impl NewEngineGame {
 pub(super) struct OpponentSlot(Mutex<Option<Arc<Opponent>>>);
 
 impl OpponentSlot {
-    fn lock(&self) -> MutexGuard<'_, Option<Arc<Opponent>>> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, Option<Arc<Opponent>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -405,6 +405,7 @@ mod tests {
 
     use super::super::AnalysisRequest;
     use super::*;
+    use crate::ipc::assistant::write_notes;
     use crate::ipc::{EngineAction, Request, engines::ENGINE_START};
 
     /// Plays the move from the file `move` as soon as there is one, and keeps the commands.
@@ -639,6 +640,29 @@ done
         assert!(!board.engine_runs()?);
         assert_eq!(board.act(&json!({"type":"TakeBack"}))?["type"], "Playing");
         assert!(board.pgn()?.ends_with("\n1. f3 e5 *\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_assistant_writes_into_the_game_only_once_it_is_over() -> io::Result<()> {
+        let board = Board::against_engine("white")?;
+        let write = |notes| write_notes(&board.games, board.game, notes);
+        let refused = "Nothing changed. The player is playing this game against an engine. Notes \
+                       can go into it once it is over.";
+        board.play("f2", "f3")?;
+        board.reply("e7e5")?;
+        for notes in ["1. f3 e5 2. Nh3 *", "1. f3 {Weak} *"] {
+            assert_eq!(write(notes).unwrap_err(), refused);
+        }
+        assert!(board.pgn()?.ends_with("\n1. f3 e5 *\n"));
+        board.play("g2", "g4")?;
+        assert_eq!(board.reply("d8h4")?["type"], "Over");
+        write("1. f3 {Weak} *").unwrap();
+        assert!(
+            board
+                .pgn()?
+                .ends_with("\n1. f3 {Weak} 1... e5 2. g4 Qh4# 0-1\n")
+        );
         Ok(())
     }
 
