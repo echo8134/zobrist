@@ -312,6 +312,15 @@ impl ZobristAccount {
         }
     }
 
+    /// Asks the server what the sign-in still lacks.
+    fn check(&self, provider: &Provider, token: &str) {
+        match provider.second_step(token) {
+            Ok(second_step) => self.settle(token, second_step),
+            Err(CloudRefusal::SignedOut) => self.refused(token),
+            Err(_) => self.explain(token, UNREACHABLE),
+        }
+    }
+
     /// Says why a try to finish the sign-in failed.
     fn explain(&self, token: &str, message: &'static str) {
         if let Status::SignedIn(session) = &mut *self.status()
@@ -384,6 +393,8 @@ impl ZobristAccount {
                 if let Some(token) = self.unfinished() {
                     match provider.enter_code(&token, &code) {
                         Ok((200 | 204, _)) => self.settle(&token, None),
+                        // The step has changed since the server named it.
+                        Ok((409, _)) => self.check(provider, &token),
                         Ok((401, _)) => self.refused(&token),
                         Ok((422, _)) => self.explain(&token, WRONG_CODE),
                         Ok((429, _)) => self.explain(&token, PAUSED),
@@ -393,11 +404,7 @@ impl ZobristAccount {
             }
             ZobristAction::Check => {
                 if let Some(token) = self.unfinished() {
-                    match provider.second_step(&token) {
-                        Ok(second_step) => self.settle(&token, second_step),
-                        Err(CloudRefusal::SignedOut) => self.refused(&token),
-                        Err(_) => self.explain(&token, UNREACHABLE),
-                    }
+                    self.check(provider, &token);
                 }
             }
             ZobristAction::OpenWebsite => {
@@ -1178,6 +1185,24 @@ mod tests {
         let headers = request.to_lowercase();
         assert!(headers.contains(&format!("\r\norigin: {origin}\r\n")));
         assert!(headers.contains(&format!("\r\nauthorization: bearer {TOKEN}\r\n")));
+    }
+
+    #[test]
+    fn a_code_that_nothing_waits_for_any_more_lets_the_player_in() {
+        let (origin, _requests) = server(vec![
+            (409, json!({"error": "private"})),
+            (200, json!({"id": "workos:0a1b", "collections": []})),
+        ]);
+        let account = ZobristAccount::sample(&origin, Some(TOKEN));
+        account.settle(TOKEN, Some(SecondStep::Code));
+        let row = account.apply(
+            ZobristAction::EnterCode {
+                code: "123456".to_owned(),
+            },
+            |_| Err(io::Error::other("a browser opened")),
+            || {},
+        );
+        assert!(matches!(row, ZobristRow::SignedIn { .. }));
     }
 
     #[test]
