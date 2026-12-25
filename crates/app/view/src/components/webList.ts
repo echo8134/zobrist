@@ -1,4 +1,5 @@
 import type { Component } from "../component";
+import { watchDrafts } from "../web/drafts";
 import { comments } from "./comments";
 import { notation } from "./notation";
 
@@ -8,6 +9,6 @@ import { notation } from "./notation";
  * browser shows nowhere.
  */
 export const components = [
-  notation,
+  watchDrafts(notation),
   comments,
 ] as const satisfies readonly Component[];

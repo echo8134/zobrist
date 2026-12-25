@@ -1,0 +1,52 @@
+import type { Client } from "./api";
+import { type Games, openGames } from "./games";
+import { boardKeeper, browserShelf } from "./session";
+
+type Boards = { games: Games; keeper: ReturnType<typeof boardKeeper> };
+
+async function start(): Promise<Boards> {
+  // Before anything takes time, or another tab would take this one for closed.
+  const shelf = browserShelf();
+  const games = await openGames((reason) => tell(reason));
+  const keeper = boardKeeper(games, shelf);
+  keeper.watch(window);
+  running = { games, keeper };
+  return running;
+}
+
+let running: Boards | undefined;
+let starting: Promise<Boards> | undefined;
+let tell = (_: string) => {};
+
+/** The open games of this page, which outlast the frame that shows them. */
+export function openBoards() {
+  starting ??= start();
+  return starting;
+}
+
+/** Hears why a change to an open game was refused. The latest listener counts. */
+export function hearRefusals(listener: (reason: string) => void) {
+  tell = listener;
+}
+
+/** The session of this client is over. Call it while the frame still stands. */
+export function leaveBoards(api: Client) {
+  void running?.keeper.leave(api);
+}
+
+/** How many games of this account a sign-out would lose. */
+export async function unsavedGames(owner: string) {
+  const { keeper } = await openBoards();
+  return keeper.unsavedBeforeSignOut(owner);
+}
+
+/** Deletes the open games from the browser. Wait for this before the player signs out. */
+export async function forgetGames() {
+  const { keeper } = await openBoards();
+  await keeper.signOut();
+}
+
+/** The keeper once the boards have started, for the answers that a sign-out needs at once. */
+export function keeperOfBoards() {
+  return running?.keeper;
+}
