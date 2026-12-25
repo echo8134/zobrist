@@ -4,4 +4,8 @@ import type { SignInMethod } from "./SignInMethod";
 /**
  * Actions available on the Zobrist row.
  */
-export type ZobristAction = "State" | { "SignIn": SignInMethod } | "Cancel" | "SignOut";
+export type ZobristAction = "State" | { "SignIn": SignInMethod } | "Cancel" | "SignOut" | { "EnterCode": { 
+/**
+ * As the player typed it. It goes to the server only.
+ */
+code: string, } } | "Check" | "OpenWebsite";
