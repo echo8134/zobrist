@@ -1,4 +1,4 @@
-import { Database, Plus, Redo2, Undo2 } from "lucide-react";
+import { BookOpen, Database, Plus, Redo2, Undo2 } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -20,6 +20,7 @@ import {
 } from "../board/tabs";
 import {
   type App,
+  BesideEngine,
   BoardIdentity,
   ShowOnBoard,
   StartFaceTasks,
@@ -36,8 +37,7 @@ import { DatabaseList, GameList, useDatabases } from "./Databases";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
 
-const { phone, bar, board, engine, choice, notation, message, question } =
-  styles;
+const { phone, bar, board, engine, notation, message, question } = styles;
 
 /** The faces that a phone shows under the board, by the names of their components. */
 export const phoneFaces = ["Engines", "Notation"] as const;
@@ -92,9 +92,6 @@ export const wouldLose = (
   { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
   identity: object,
 ) => (unsaved && notation.length > 0) || hasDraft(identity, true);
-
-/** What the player can put under the board. */
-const belowBoard = ["Notation", "Position search"] as const;
 
 type Asked = { question: string; answer: string; run: () => void };
 
@@ -288,7 +285,7 @@ function PhoneBoard({
     [tab.game, picture, change],
   );
   const [bottomSide, setBottomSide] = useState(tab.bottomSide);
-  const [below, setBelow] = useState<(typeof belowBoard)[number]>("Notation");
+  const [bookOpen, setBookOpen] = useState(false);
   const [preview, setPreview] = useState<LineStep>();
   const turn = {
     name: "Turn the board",
@@ -339,33 +336,32 @@ function PhoneBoard({
         </GameBoard>
       </section>
       <ShowOnBoard value={setPreview}>
-        {/* Hidden, a running analysis goes on. The search needs the room on a small screen. */}
-        <div className={engine} hidden={below === "Position search"}>
-          <StartFaceTasks value={false}>
-            <EngineFace game={game} app={app} focused={false} />
-          </StartFaceTasks>
+        {/* With the book open, a running analysis goes on and leaves the room of its lines. */}
+        <div className={engine} data-book={bookOpen || undefined}>
+          <BesideEngine
+            value={
+              <IconButton
+                name="Opening book"
+                icon={BookOpen}
+                pressed={bookOpen}
+                onClick={() => {
+                  setBookOpen(!bookOpen);
+                  if (!bookOpen) void load();
+                }}
+              />
+            }
+          >
+            <StartFaceTasks value={false}>
+              <EngineFace game={game} app={app} focused={false} />
+            </StartFaceTasks>
+          </BesideEngine>
         </div>
       </ShowOnBoard>
-      <fieldset className={choice} aria-label="Below the board">
-        {belowBoard.map((name) => (
-          <button
-            key={name}
-            type="button"
-            aria-pressed={below === name}
-            onClick={() => {
-              setBelow(name);
-              if (name === "Position search") void load();
-            }}
-          >
-            {name}
-          </button>
-        ))}
-      </fieldset>
-      <section className={notation} aria-label={below}>
-        {below === "Notation" && (
-          <NotationFace game={game} app={app} focused={focused} />
-        )}
-        {below === "Position search" && (
+      <section
+        className={notation}
+        aria-label={bookOpen ? "Opening book" : "Notation"}
+      >
+        {bookOpen ? (
           <PositionSearch
             game={game}
             databases={databases}
@@ -373,6 +369,8 @@ function PhoneBoard({
             choose={search}
             open={openGame}
           />
+        ) : (
+          <NotationFace game={game} app={app} focused={focused} />
         )}
       </section>
     </BoardIdentity>

@@ -42,28 +42,13 @@
   flex: none;
 }
 
-.choice {
-  flex: none;
-  display: flex;
-  margin: 0;
-  padding: 0;
-  border: none;
-  border-top: 1px solid var(--analysis-line);
+.engine[data-book] :is(ol, p:not([role="alert"])) {
+  display: none;
 }
 
-.choice button {
-  flex: 1;
-  height: var(--button-height);
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: var(--analysis-muted);
-  font: inherit;
-}
-
-.choice button[aria-pressed="true"] {
-  border-color: var(--analysis-accent);
-  color: inherit;
+/* The book stands at the end of the row, away from the controls of the engine. */
+.engine header > button:last-child {
+  margin-left: auto;
 }
 
 .notation {

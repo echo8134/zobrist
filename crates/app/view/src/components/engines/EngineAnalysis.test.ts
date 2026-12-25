@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   AnalysisTile,
+  BesideEngine,
   BoardIdentity,
   FaceIdentity,
   PublishAnalysis,
@@ -716,6 +717,58 @@ test("the stopped tile identifies the selected program and its settings", () => 
   expect(markup).toContain('aria-label="Show Lichess line"');
   expect(markup).toContain('aria-pressed="false"');
   expect(ask).not.toHaveBeenCalled();
+});
+
+test("on a phone the engine keeps to one row beside the other controls", () => {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [engine],
+    error: "",
+  });
+  const row = renderToStaticMarkup(
+    createElement(
+      BesideEngine,
+      { value: "the book" },
+      createElement(EngineAnalysis, {
+        game: 7,
+        origin: { revision: 10, place: [] },
+        draw: vi.fn(),
+        inCheck: false,
+        focused: false,
+      }),
+    ),
+  );
+  expect(
+    [...row.matchAll(/<button[^>]* aria-label="([^"]+)"/g)].map(
+      ([, name]) => name,
+    ),
+  ).toEqual(["Start engine", "Engine tools"]);
+  expect(
+    row
+      .replace(/<[^>]+>/g, "|")
+      .split("|")
+      .filter(Boolean),
+  ).toEqual(["local-uci", "the book"]);
+});
+
+test("a phone keeps the other controls while its engine is not ready", () => {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: undefined,
+    error: "",
+  });
+  const row = renderToStaticMarkup(
+    createElement(
+      BesideEngine,
+      { value: "the book" },
+      createElement(EngineAnalysis, {
+        game: 7,
+        origin: { revision: 10, place: [] },
+        draw: vi.fn(),
+        inCheck: false,
+        focused: false,
+      }),
+    ),
+  );
+  expect(row).toContain("the book</header>");
 });
 
 test("the stopped tile uses the local default even when it is listed second", () => {

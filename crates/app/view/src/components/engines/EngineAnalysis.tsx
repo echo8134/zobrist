@@ -1,4 +1,13 @@
-import { Cloud, Minus, Play, Plus, Settings, Square } from "lucide-react";
+import {
+  Cloud,
+  Minus,
+  Play,
+  Plus,
+  Settings,
+  Square,
+  ToggleLeft,
+  ToggleRight,
+} from "lucide-react";
 import {
   Fragment,
   type MouseEvent,
@@ -13,6 +22,7 @@ import {
 import type { BoardPlace, Game } from "../../component";
 import {
   AnalysisTile,
+  BesideEngine,
   BoardIdentity,
   FaceIdentity,
   PublishAnalysis,
@@ -259,6 +269,8 @@ export function EngineAnalysis({
   const number = use(AnalysisTile);
   const board = use(BoardIdentity);
   const identity = use(FaceIdentity);
+  const beside = use(BesideEngine);
+  const inRow = beside !== undefined;
   const search = useRef<ReturnType<typeof followAnalysis> | undefined>(
     undefined,
   );
@@ -455,9 +467,10 @@ export function EngineAnalysis({
         !searching.ending &&
         searchMeasurements({
           depth: searching.depth,
-          nodes: display.nodes ? searching.nodes : null,
-          nodesPerSecond: display.speed ? searching.nodes_per_second : null,
-          threads: searching.threads,
+          nodes: display.nodes && !inRow ? searching.nodes : null,
+          nodesPerSecond:
+            display.speed && !inRow ? searching.nodes_per_second : null,
+          threads: inRow ? null : searching.threads,
         });
   const memory = searching?.hash && `${searching.hash} MB of memory`;
   const lineLimit = service ? cloudEngines[service].lines : maximumLines;
@@ -631,6 +644,7 @@ export function EngineAnalysis({
       <section className={panel} aria-label="Engine analysis">
         <header>
           <h2>{entries ? "Set up an engine" : "Engine analysis"}</h2>
+          {beside}
         </header>
         <div className={setup}>
           {/* The entry of an engine reports its own failed install. */}
@@ -653,6 +667,7 @@ export function EngineAnalysis({
     ) : (
       <section
         className={panel}
+        data-row={inRow || undefined}
         aria-label={service ? cloudEngines[service].name : "Engine analysis"}
         onContextMenu={openMenu}
         onPointerMove={({ clientX: x, clientY: y }) => {
@@ -664,7 +679,15 @@ export function EngineAnalysis({
         <header>
           <IconButton
             name={running ? "Stop engine" : "Start engine"}
-            icon={running ? Square : Play}
+            icon={
+              inRow
+                ? running
+                  ? ToggleRight
+                  : ToggleLeft
+                : running
+                  ? Square
+                  : Play
+            }
             {...(service && !running && { title: cloudDisclosure(service) })}
             disabled={!running && !service && startBlocked}
             onClick={running ? stop : () => start()}
@@ -674,7 +697,7 @@ export function EngineAnalysis({
               service ? cloudDisclosure(service) : `${label} · ${shown?.path}`
             }
           >
-            {label}
+            {(inRow && shownRows[0]?.evaluation) || label}
           </h2>
           {threat && <mark>Threat</mark>}
           {measurements && (
@@ -682,46 +705,57 @@ export function EngineAnalysis({
               {measurements}
             </small>
           )}
-          <div className={lineControls}>
-            {!service && lichessListed && (
+          {inRow ? (
+            <>
               <IconButton
-                name="Show Lichess line"
-                icon={Cloud}
-                pressed={showLine}
-                title={
-                  showLine
-                    ? "Turn off the Lichess line for this board"
-                    : "Show Lichess line. Automatically sends each position (FEN) to Lichess while this engine runs. Stays on for this board."
-                }
-                onClick={toggleLine}
-              />
-            )}
-            {!service && shown && (
-              <IconButton
-                name={`Settings for ${label}`}
+                name="Engine tools"
                 icon={Settings}
-                disabled={busy && reading !== shown.path}
-                onClick={() => inspect(shown.path, label)}
+                onClick={openMenu}
               />
-            )}
-            <IconButton
-              name="Fewer lines"
-              icon={Minus}
-              disabled={shownLines <= 1}
-              onClick={() => chooseLines(shownLines - 1)}
-            />
-            <output aria-label="Engine lines">{shownLines}</output>
-            <IconButton
-              name="More lines"
-              icon={Plus}
-              disabled={shownLines >= lineLimit}
-              onClick={() => chooseLines(shownLines + 1)}
-            />
-          </div>
+              {beside}
+            </>
+          ) : (
+            <div className={lineControls}>
+              {!service && lichessListed && (
+                <IconButton
+                  name="Show Lichess line"
+                  icon={Cloud}
+                  pressed={showLine}
+                  title={
+                    showLine
+                      ? "Turn off the Lichess line for this board"
+                      : "Show Lichess line. Automatically sends each position (FEN) to Lichess while this engine runs. Stays on for this board."
+                  }
+                  onClick={toggleLine}
+                />
+              )}
+              {!service && shown && (
+                <IconButton
+                  name={`Settings for ${label}`}
+                  icon={Settings}
+                  disabled={busy && reading !== shown.path}
+                  onClick={() => inspect(shown.path, label)}
+                />
+              )}
+              <IconButton
+                name="Fewer lines"
+                icon={Minus}
+                disabled={shownLines <= 1}
+                onClick={() => chooseLines(shownLines - 1)}
+              />
+              <output aria-label="Engine lines">{shownLines}</output>
+              <IconButton
+                name="More lines"
+                icon={Plus}
+                disabled={shownLines >= lineLimit}
+                onClick={() => chooseLines(shownLines + 1)}
+              />
+            </div>
+          )}
         </header>
         {!besideLine && message}
         {state?.type === "Failed" && <p role="alert">{state.message}</p>}
-        {!running && state?.type !== "Failed" && (
+        {!running && !inRow && state?.type !== "Failed" && (
           <p>
             {service
               ? cloudDisclosure(service)
@@ -785,14 +819,29 @@ export function EngineAnalysis({
             },
             ...(service
               ? []
-              : [{ separator: "display" }, ...shownParts(display)]),
+              : [
+                  { separator: "display" },
+                  // The row has no room for the counts, only a line has it for the chances.
+                  ...shownParts(display).slice(0, inRow ? 1 : undefined),
+                ]),
             { separator: "engine" },
+            ...(inRow && !service && lichessListed
+              ? [
+                  {
+                    name: "Show Lichess line",
+                    note: "Sends each position to Lichess while the engine runs",
+                    checked: showLine,
+                    disabled: false,
+                    run: toggleLine,
+                  },
+                ]
+              : []),
             ...(service
               ? []
               : [
                   {
                     name: "Analyse threat",
-                    shortcut: "X",
+                    ...(!inRow && { shortcut: "X" }),
                     checked: threat,
                     disabled: !mayShowThreat,
                     run: toggleThreat,
