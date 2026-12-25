@@ -7,6 +7,9 @@ use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_engine::{Conversation, LineCount, Position, ending, numbered_moves};
 
+mod stored;
+pub use stored::saved_game;
+
 /// One engine from its start until the page ends its worker.
 #[wasm_bindgen]
 pub struct BrowserEngine {

@@ -82,7 +82,18 @@ export type Game = Players & { pgn: string; positions: Position[] };
 export type Draft = { title: string; pgn: string };
 type Revision = { id: string; version: number };
 type Summary = Revision & { title: string };
-export type Library = { items: Summary[]; warning?: string };
+export type Library = {
+  items: Summary[];
+  /** The latest version of these cannot be read. */
+  damaged?: Revision[];
+  warning?: string;
+};
+export type SavedVersion = {
+  version: number;
+  /** Seconds since 1970. */
+  time: number;
+  bytes: number;
+};
 export type Analysis = Revision & Draft;
 export type AnalysisIntent = Extract<
   GameEdit,
@@ -304,6 +315,9 @@ export function client(
         `analyses/${id}${version ? `/versions/${version}` : ""}`,
         { signal: signal ?? null },
       ),
+    /** The newest 200, the newest first. */
+    versions: (id: string) =>
+      request<SavedVersion[]>(`analyses/${id}/versions`),
     editAnalysis(
       pgn: string,
       place: number[],
