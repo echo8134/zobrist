@@ -15,6 +15,7 @@ import {
   apply,
   type Change,
   canGoBack,
+  closeTab,
   documentKey,
   focusOf,
   gameOf,
@@ -42,6 +43,7 @@ import {
 } from "../component";
 import { components, type PageName } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
+import { GuidedTour } from "../controls/GuidedTour";
 import type { MenuAction } from "../controls/Menu";
 import { answersOnTheirWay, ask } from "../ipc";
 import { Assistant } from "./Assistant";
@@ -55,6 +57,7 @@ import { SplitPicker } from "./SplitPicker";
 import { copyTiles, useTiles } from "./TileLayer";
 import { type DropTarget, TopBar } from "./TopBar";
 import { faces, type Tile } from "./tiles";
+import { samplePgn, steps } from "./tourSteps";
 
 declare global {
   interface WindowEventMap {
@@ -152,6 +155,71 @@ function BoardWorkspace({
   );
 }
 
+/** The guided tour in tabs of its own, which are open only as long as the tour. */
+function Tour({
+  now,
+  change,
+  onClose,
+}: {
+  now: () => Shown;
+  change: (change: Change) => void;
+  onClose: () => void;
+}) {
+  const [before] = useState(() => focusOf(now()));
+  const files = useRef<number>(undefined);
+  const sample = useRef<Promise<number | undefined>>(undefined);
+  const shown = useRef<"Files" | "Sample game">(undefined);
+  async function openSample() {
+    const { opened } = await ask({ type: "OpenPgnText", text: samplePgn });
+    if (!opened) return;
+    const { game, picture } = opened;
+    change({ type: "openTab", game, picture, sample: true, background: true });
+    return game;
+  }
+  function showFiles() {
+    if (files.current !== undefined) {
+      change({ type: "showPageTab", id: files.current });
+      return;
+    }
+    // The page in view stays as it is, because it can hold an open list or a search.
+    change({ type: "openPage", page: "Home", foreground: true });
+    files.current = now().shownPage;
+  }
+  async function show({ scene }: (typeof steps)[number]) {
+    if (shown.current === scene) return;
+    shown.current = scene;
+    if (scene === "Files") {
+      showFiles();
+      return;
+    }
+    sample.current ??= openSample();
+    const game = await sample.current;
+    // The player can go back or leave while the game opens.
+    if (game !== undefined && shown.current === scene)
+      change({ type: "showTab", game });
+  }
+  async function close() {
+    shown.current = undefined;
+    onClose();
+    if (files.current === undefined) return;
+    // Closing the sample game in view would show the board beside it.
+    showFiles();
+    const game = await sample.current;
+    if (game !== undefined) closeTab(game, change);
+    change({ type: "closePage", id: files.current });
+    if (!before) return;
+    if ("board" in before) change({ type: "showTab", game: before.board });
+    else if ("page" in before) change({ type: "showPageTab", id: before.page });
+    else {
+      const document = now().documents?.find(
+        (each) => documentKey(each) === before.document,
+      );
+      if (document) change({ type: "openDocument", document });
+    }
+  }
+  return <GuidedTour steps={steps} show={show} onClose={close} />;
+}
+
 export function Frame() {
   const [shown, setShown] = useState<Shown>();
   const [accounts, updateAccounts] = useState(0);
@@ -169,6 +237,7 @@ export function Frame() {
   const [recording, setRecording] = useState(noSteps);
   // Absent until the first opening, so that the app reads no key before.
   const [assistantOpen, setAssistantOpen] = useState<boolean>();
+  const [tourOpen, setTourOpen] = useState(false);
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -743,6 +812,13 @@ export function Frame() {
           </p>
         </dialog>
       )}
+      {tourOpen && (
+        <Tour
+          now={() => newest.current}
+          change={change}
+          onClose={() => setTourOpen(false)}
+        />
+      )}
       {(problem || checkpointProblem) && (
         <p role="alert" className={problemLine}>
           {[problem, checkpointProblem].filter(Boolean).join(" ")}
@@ -770,6 +846,7 @@ export function Frame() {
             )
             ?.focus();
         }}
+        onShowTour={() => setTourOpen(true)}
         onBeforeTabPress={rememberFocus}
       />
       <IconBar

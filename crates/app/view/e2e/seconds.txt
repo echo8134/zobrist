@@ -25,6 +25,7 @@
 18 files-delete-game.e2e.ts
 17 game-data.e2e.ts
 9 guess-moves.e2e.ts
+20 guided-tour.e2e.ts
 21 home-recent-files.e2e.ts
 8 inline-comment-edit.e2e.ts
 93 lichess-cloud.e2e.ts
