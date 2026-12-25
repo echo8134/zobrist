@@ -1363,24 +1363,23 @@ fn refuses_a_compressed_pgn_that_is_far_larger_than_its_file_and_discards_the_st
     let directory = Directory::new("unpacked-size").unwrap();
     let destination = directory.0.join("Weekly.zobrist");
     let long_comment = |length: usize| {
-        let mut game = "1. e4 {".to_owned();
-        game.extend(std::iter::repeat_n('a', length - game.len()));
-        game
+        let start = "1. e4 {";
+        start.to_owned() + &"a".repeat(length - start.len())
     };
     let largest = long_comment(64 << 20);
     let larger = long_comment((64 << 20) + 1);
     let zip =
         |games: &str| zip_games(CompressionMethod::Deflated, &[("Weekly.pgn", games)]).unwrap();
-    let zstandard = |games: &str| compress_to_vec(games.as_bytes(), CompressionLevel::Fastest);
+    let small_file = compress_to_vec(larger.as_bytes(), CompressionLevel::Fastest);
     // The same PGN is in proportion to a larger file. The decoder skips the frame at its end.
-    let mut large_file = zstandard(&larger);
+    let mut large_file = small_file.clone();
     large_file.extend(0x184D_2A50_u32.to_le_bytes());
     large_file.extend((3_u32 << 20).to_le_bytes());
     large_file.resize(large_file.len() + (3 << 20), 0);
     for (name, archive, accepted) in [
         ("Weekly.zip", zip(&largest), true),
         ("Weekly.zip", zip(&larger), false),
-        ("Weekly.pgn.zst", zstandard(&larger), false),
+        ("Weekly.pgn.zst", small_file, false),
         ("Weekly.pgn.zst", large_file, true),
     ] {
         let source = directory.0.join(name);
