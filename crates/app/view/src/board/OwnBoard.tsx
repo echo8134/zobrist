@@ -104,11 +104,14 @@ export function OwnBoard({
   const turn = played.length % 2 ? otherSide(picture.turn) : picture.turn;
 
   const [dropped, setDropped] = useState<number>();
+  /** The square under the pointer. */
+  const [over, setOver] = useState<string>();
   const [shown, setShown] = useState(() => showPlacement(placement));
   const [shownFrom, setShownFrom] = useState(bottomSide);
   if (shown.placement !== placement) {
     setShown(followPieces(shown, placement, dropped));
     setDropped(undefined);
+    setOver(undefined);
   }
   // A turned board shows its pieces at their new places at once.
   if (shownFrom !== bottomSide) {
@@ -141,11 +144,10 @@ export function OwnBoard({
   const targets = held ? targetsOf(held.square) : [];
   // The marks belong to the moves of the picture, not to a move after one without an answer.
   const { marked, everyMoveRated } = marksOf(
-    played.length ? undefined : held?.square,
+    takesMoves && !played.length ? { held: held?.square, pointed: over } : {},
     picture.legalMoves,
     marks,
   );
-  const [over, setOver] = useState<string>();
   const overTarget = over !== undefined && targets.includes(over);
 
   const field = useRef<HTMLDivElement>(null);
@@ -344,7 +346,7 @@ export function OwnBoard({
         onPointerDown={pressDown}
         onPointerMove={(event) => {
           onReach?.();
-          if (!press.current && held && event.pointerType !== "touch")
+          if (!press.current && event.pointerType !== "touch")
             setOver(squareUnder(event));
         }}
         onPointerLeave={() => {

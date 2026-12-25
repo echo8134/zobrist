@@ -157,7 +157,7 @@ export type BoardProps = {
   picture: BoardPicture;
   /** Covers the board with another position while the player looks at it. */
   preview?: LineStep | undefined;
-  /** Marks the squares of a held piece by these moves. */
+  /** Marks the repertoire squares of the piece under the pointer and every rated square of a held one. */
   marks?: MoveMarks | undefined;
   /** Hears each movement of the pointer over the squares. */
   onReach?: () => void;
@@ -286,6 +286,7 @@ export function GroundBoard({
 
   const watching = !!marks && !setup && !waitingPromotion;
   const [held, setHeld] = useState<Key>();
+  const [pointed, setPointed] = useState<Key>();
   useLayoutEffect(() => {
     const element = groundElement.current;
     if (!watching || !element) return;
@@ -298,9 +299,19 @@ export function GroundBoard({
     element.addEventListener("touchstart", read, { signal });
     window.addEventListener("mouseup", read, { signal });
     window.addEventListener("touchend", read, { signal });
+    element.addEventListener(
+      "mousemove",
+      ({ clientX, clientY }) =>
+        setPointed(groundApi.current?.getKeyAtDomPos([clientX, clientY])),
+      { signal },
+    );
+    element.addEventListener("mouseleave", () => setPointed(undefined), {
+      signal,
+    });
     return () => {
       events.abort();
       setHeld(undefined);
+      setPointed(undefined);
     };
   }, [watching, picture.revision, groundApi]);
 
@@ -519,7 +530,7 @@ export function GroundBoard({
   }, [ahead, playLegal, onMove, groundApi]);
 
   const { marked, everyMoveRated } = marksOf(
-    watching ? held : undefined,
+    watching ? { held, pointed } : {},
     picture.legalMoves,
     marks,
   );

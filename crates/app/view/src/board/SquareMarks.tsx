@@ -12,7 +12,7 @@ export type SquareMark = {
   repertoire: boolean;
 };
 
-/** What the board knows about the moves of a held piece. */
+/** What the board knows about the moves of its pieces. */
 export type MoveMarks = {
   repertoire: MoveSquares[];
   graded: GradedMove[];
@@ -20,21 +20,26 @@ export type MoveMarks = {
   rateRepertoire: boolean;
 };
 
-/** The marks of the squares that a held piece can go to. */
+/** The repertoire squares of the piece under the pointer, or every marked square of a held one. */
 export function marksOf(
-  held: string | undefined,
+  {
+    held,
+    pointed,
+  }: { held?: string | undefined; pointed?: string | undefined },
   legalMoves: MoveSquares[],
   marks: MoveMarks | undefined,
 ) {
   const marked: SquareMark[] = [];
+  const origin = held ?? pointed;
   const targets = new Set(
-    legalMoves.filter(({ from }) => from === held).map(({ to }) => to),
+    legalMoves.filter(({ from }) => from === origin).map(({ to }) => to),
   );
   for (const square of targets) {
-    const same = ({ from, to }: MoveSquares) => from === held && to === square;
+    const same = ({ from, to }: MoveSquares) =>
+      from === origin && to === square;
     const repertoire = !!marks?.repertoire.some(same);
     const grade =
-      repertoire && !marks?.rateRepertoire
+      !held || (repertoire && !marks?.rateRepertoire)
         ? undefined
         : marks?.graded.find(same)?.grade;
     if (grade || repertoire) marked.push({ square, grade, repertoire });

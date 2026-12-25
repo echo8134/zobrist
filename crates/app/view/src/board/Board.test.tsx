@@ -80,6 +80,8 @@ type Part = ReactElement<{
   children?: ReactNode;
   ref?: { current: unknown };
   onPointerDown?: (event: object) => void;
+  onPointerMove?: (event: object) => void;
+  onPointerLeave?: () => void;
   "data-square"?: string;
   "data-piece"?: string;
   "data-leaving"?: boolean;
@@ -214,12 +216,28 @@ function show(picture: GamePicture, moves: Move[] = [], marks?: MoveMarks) {
   throw new Error("The board never comes to rest.");
 }
 
+const middleOf = (square: string) => ({
+  clientX: ("abcdefgh".indexOf(square.charAt(0)) + 0.5) * 100,
+  clientY: (8.5 - Number(square.charAt(1))) * 100,
+});
+
+/** Moves the mouse to a square, or off the board without one. */
+function pointAt(square?: string) {
+  if (own)
+    for (const { props } of shown)
+      if (square)
+        props.onPointerMove?.({ ...middleOf(square), pointerType: "mouse" });
+      else props.onPointerLeave?.();
+  else if (square) ground.hear("mousemove", middleOf(square));
+  else ground.hear("mouseleave", {});
+  redraw();
+}
+
 function click(square: string) {
   const event = {
     button: 0,
     buttons: 1,
-    clientX: ("abcdefgh".indexOf(square.charAt(0)) + 0.5) * 100,
-    clientY: (8.5 - Number(square.charAt(1))) * 100,
+    ...middleOf(square),
     preventDefault: nothing,
   };
   if (own) {
@@ -319,7 +337,7 @@ describe.each([
     expect(onMove).toHaveBeenLastCalledWith(move("b1", "c3"));
   });
 
-  test("a held piece shows the marks of its moves until it is played", () => {
+  test("a piece shows its repertoire moves under the pointer and all marks while held", () => {
     const marks: MoveMarks = {
       repertoire: [{ from: "e7", to: "e5" }],
       graded: [
@@ -332,6 +350,15 @@ describe.each([
     const marked = () =>
       shown.find(({ type }) => type === SquareMarks)?.props.marks;
     show(afterE4, [], marks);
+    expect(marked()).toEqual([]);
+    pointAt("e7");
+    expect(marked()).toEqual([
+      { square: "e5", grade: undefined, repertoire: true },
+    ]);
+    pointAt("d7");
+    expect(marked()).toEqual([]);
+    pointAt("e7");
+    pointAt();
     expect(marked()).toEqual([]);
     click("e7");
     show(afterE4, [], marks);
