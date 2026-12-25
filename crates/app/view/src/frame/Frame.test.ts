@@ -96,7 +96,7 @@ test("the first Files view can split without another tab and keeps its sidebar w
       );
       if (!isValidElement<Header>(header)) throw new Error("Missing tab strip");
       expect(header.props.splitAction.disabled).toBe(false);
-      expect(header.props.iconBarOpen).toBe(true);
+      expect(header.props.iconBarOpen).toBe(false);
       if (pair) {
         const area = children.at(-1);
         if (!isValidElement<{ style: { gridTemplateRows: string } }>(area))
@@ -125,7 +125,6 @@ test("the tab strip is the top row and takes the commands of the Application men
       onOpenTab: () => void;
       onOpenFiles: () => void;
       onToggleIconBar: () => void;
-      iconBarOpen: boolean;
       splitAction: { name: string };
     };
     const strip = children[0];
@@ -139,7 +138,6 @@ test("the tab strip is the top row and takes the commands of the Application men
     expect(strip.props.onOpenTab).toEqual(expect.any(Function));
     expect(strip.props.onOpenFiles).toEqual(expect.any(Function));
     expect(strip.props.onToggleIconBar).toEqual(expect.any(Function));
-    expect(strip.props.iconBarOpen).toBe(true);
     expect(strip.props.splitAction.name).toBe("Split view");
     return null;
   }
@@ -147,6 +145,33 @@ test("the tab strip is the top row and takes the commands of the Application men
     renderToStaticMarkup(createElement(Window));
   } finally {
     effects.length = 0;
+  }
+});
+
+test("the window starts with a collapsed sidebar unless the player chose an open one", () => {
+  for (const [stored, open] of [
+    [null, false],
+    ["unknown", false],
+    ["true", true],
+  ] as const) {
+    vi.stubGlobal("window", { localStorage: { getItem: () => stored } });
+    vi.mocked(useState).mockReturnValueOnce([
+      { tabs: [], page: "Home" },
+      vi.fn(),
+    ]);
+    function Window() {
+      const [strip] = Children.toArray(Frame().props.children);
+      if (!isValidElement<{ iconBarOpen: boolean }>(strip))
+        throw new Error("Missing tab strip");
+      expect(strip.props.iconBarOpen).toBe(open);
+      return null;
+    }
+    try {
+      renderToStaticMarkup(createElement(Window));
+    } finally {
+      effects.length = 0;
+      vi.unstubAllGlobals();
+    }
   }
 });
 

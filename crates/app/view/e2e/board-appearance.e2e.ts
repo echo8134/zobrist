@@ -469,6 +469,7 @@ describe("board appearance", () => {
       const controls = {
         "Board appearance": preview,
         Theme: page.$('section[aria-label="Theme"] fieldset'),
+        Sidebar: page.$('section[aria-label="Sidebar"] input'),
         "Keyboard shortcuts": shortcut,
         "Local library": page.$("summary=Import from a previous profile"),
         "Endgame tablebases": page
@@ -488,6 +489,7 @@ describe("board appearance", () => {
       await expectOnly("Board appearance");
       for (const name of [
         "Theme",
+        "Sidebar",
         "Keyboard shortcuts",
         "Local library",
         "Endgame tablebases",
@@ -538,6 +540,8 @@ describe("board appearance", () => {
       );
       nativeKey("tab");
       await expect(category("Theme")).toBeFocused();
+      nativeKey("tab");
+      await expect(category("Sidebar")).toBeFocused();
       nativeKey("tab");
       await expect(category("Keyboard shortcuts")).toBeFocused();
       nativeKey("enter");
