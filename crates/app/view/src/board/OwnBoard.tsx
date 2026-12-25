@@ -348,6 +348,7 @@ export function OwnBoard({
           // A long press of a finger asks for a menu too.
           if (press.current || rightButtonEndedDrag.current) {
             event.preventDefault();
+            event.stopPropagation();
             return;
           }
           if (!offersMenu || event.button !== 2) return;
