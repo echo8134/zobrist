@@ -754,6 +754,11 @@ pub enum Response {
         /// Every game with something to cite, in the order of the collection.
         games: Vec<CitedGame>,
     },
+    /// The Lichess studies in the library.
+    ListLibraryStudies {
+        /// The database of each study, by the ID of the study.
+        studies: BTreeMap<String, PathBuf>,
+    },
     /// Current profile metadata by path.
     LibraryCards {
         /// Personal collection settings.

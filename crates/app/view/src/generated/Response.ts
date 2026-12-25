@@ -129,7 +129,11 @@ path: string | null,
 /**
  * Every game with something to cite, in the order of the collection.
  */
-games: Array<CitedGame>, } | { "type": "LibraryCards", 
+games: Array<CitedGame>, } | { "type": "ListLibraryStudies", 
+/**
+ * The database of each study, by the ID of the study.
+ */
+studies: { [key in string]: string }, } | { "type": "LibraryCards", 
 /**
  * Personal collection settings.
  */

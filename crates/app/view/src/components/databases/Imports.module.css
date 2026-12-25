@@ -161,7 +161,15 @@
   height: 14px;
   stroke-width: var(--icon-button-icon-stroke);
 }
-.openStudy svg {
+.present {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  min-width: 0;
+  padding: var(--entry-padding);
+}
+:is(.openStudy, .present) svg {
   color: var(--analysis-accent);
 }
 .studyName {
