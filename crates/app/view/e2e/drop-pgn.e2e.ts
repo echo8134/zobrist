@@ -1,10 +1,4 @@
-import {
-  mkdirSync,
-  mkdtempDisposableSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
@@ -14,6 +8,7 @@ import { expectText } from "./expect-text";
 import { pick } from "./file-picker";
 import { documentTab } from "./library";
 import { expectRecent } from "./recent-files";
+import { temporaryFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -43,7 +38,7 @@ async function drop(
 
 describe("dropping files on the window", () => {
   it("opens a PGN from the board or Files and explains each refused drop", async () => {
-    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
+    using work = temporaryFolder();
     const club = join(work.path, "Club", "Final.PGN");
     const league = join(work.path, "League.pgn");
     const first = join(work.path, "A.pgn");
@@ -197,7 +192,7 @@ describe("dropping files on the window", () => {
   }).timeout(90_000);
 
   it("keeps the player name being edited when a PGN is dropped", async () => {
-    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
+    using work = temporaryFolder();
     const club = join(work.path, "Club.pgn");
     writeFileSync(club, game);
     await withDesktopApp(join(work.path, "data"), async (app) => {
@@ -219,7 +214,7 @@ describe("dropping files on the window", () => {
   });
 
   it("keeps opening the selected file when a drop is refused", async () => {
-    using work = mkdtempDisposableSync(join(tmpdir(), "zobrist-"));
+    using work = temporaryFolder();
     const club = join(work.path, "Club.pgn");
     const league = join(work.path, "League.pgn");
     writeFileSync(club, game);
