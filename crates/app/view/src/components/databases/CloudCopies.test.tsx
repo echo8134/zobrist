@@ -63,7 +63,7 @@ test("the place is only listed with something to download or with a copy", () =>
   const detail = (state: Partial<State>) => placeDetail({ ...blank, ...state });
   expect(detail({})).toBeUndefined();
   expect(detail({ offers: { type: "Offered", offers: [] } })).toBeUndefined();
-  for (const refusal of ["Unavailable", "SignedOut", "SignInUnused"] as const)
+  for (const refusal of ["Unavailable", "SignedOut"] as const)
     expect(detail({ offers: { type: "Refused", refusal } })).toBeUndefined();
   expect(detail({ offers: { type: "Offered", offers: [offer] } })).toBe(
     "For use without internet",

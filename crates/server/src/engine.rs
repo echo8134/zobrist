@@ -6,6 +6,7 @@ mod program;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use axum::extract::{Path as RoutePath, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post, put};
+use axum::routing::{any, get, post};
 use axum::{Extension, Json, Router};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, interval_at, sleep_until, timeout};
-use zobrist_engine::remote::{Answer, Follow, Progress, Reason, Request};
+use zobrist_engine::remote::{Answer, Follow, Program, Progress, Reason, Request};
 
 use crate::accounts::Accounts;
 use crate::administration::authorize;
@@ -32,7 +33,7 @@ use crate::origin::single;
 use crate::storage::{Standing, Storage};
 use crate::{ApiError, User, no_store};
 use hours::{Book, Hours, Meter, WRITING};
-use program::Mouth;
+use program::{Ears, Mouth};
 
 /// The version of the messages. A page that is older than the server can so be refused.
 const PROTOCOL: &str = "zobrist-engine-1";
@@ -58,6 +59,10 @@ const NOT_ALLOWED: ApiError = ApiError(
 );
 const NO_TICKET: ApiError = ApiError(StatusCode::UNAUTHORIZED, "Invalid or used ticket.");
 const INVALID: &str = "Expected a number of seconds.";
+const CHANGED: ApiError = ApiError(
+    StatusCode::CONFLICT,
+    "The engine time has changed. Load it again.",
+);
 const NO_BOOK: ApiError = ApiError(
     StatusCode::SERVICE_UNAVAILABLE,
     "Cannot read or change the hours of the engine.",
@@ -83,7 +88,8 @@ impl SignIn {
     }
 }
 
-#[derive(Serialize)]
+/// The balance of an account.
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TimeLeft {
     seconds_left: u64,
@@ -158,10 +164,9 @@ impl Remote {
         self.0.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What an account has left this month, if it has the engine.
+    /// What an account has left, if it has the engine.
     pub(super) fn time_left(&self, account: &str) -> Option<TimeLeft> {
-        let seconds_left = self.0.hours.left(account)?;
-        Some(TimeLeft { seconds_left })
+        self.0.hours.left(account)
     }
 
     fn issue(&self, account: String, sign_in: SignIn) -> Option<String> {
@@ -246,14 +251,33 @@ impl Remote {
             Ok(meter) => meter,
             Err(reason) => return Some(reason),
         };
+        let mut watch = pin!(self.watch(&account, sign_in));
+        // The start may outlast the time that is left, because only its end shows whether it counts.
+        let start = tokio::select! {
+            engine = program::call(&self.0.socket) => Ok(engine),
+            reason = &mut watch => Err(reason),
+            _ = &mut seat.replaced => Err(Reason::Replaced),
+        };
+        let engine = match start {
+            Ok(Some(engine)) => engine,
+            // Nothing that a player does can make a start fail, so nobody gets time for free here.
+            Ok(None) => {
+                meter.cancel();
+                return Some(Reason::Unavailable);
+            }
+            Err(reason) => {
+                meter.stop();
+                return Some(reason);
+            }
+        };
         let seconds = meter.seconds();
         // The limits run beside the conversation and beside each other, so neither a player who
         // accepts nothing nor a slow disk can hold them up.
         let reason = tokio::select! {
             reason = meter.run() => Some(reason),
-            reason = self.watch(&account, sign_in) => Some(reason),
+            reason = &mut watch => Some(reason),
             _ = &mut seat.replaced => Some(Reason::Replaced),
-            reason = self.converse(socket, seconds) => reason,
+            reason = converse(socket, engine, seconds) => reason,
         };
         meter.stop();
         reason
@@ -277,23 +301,23 @@ impl Remote {
             }
         }
     }
+}
 
-    async fn converse(&self, socket: &mut WebSocket, seconds: u64) -> Option<Reason> {
-        let start = Instant::now();
-        let Some((program, mut ears, mouth)) = program::call(&self.0.socket).await else {
-            return Some(Reason::Unavailable);
-        };
-        let started = Answer::Started {
-            program,
-            seconds_left: seconds.saturating_sub(start.elapsed().as_secs()),
-        };
-        send(socket, &started).await?;
-        // Only the newest lines count, however slowly a player takes them.
-        let (newest, lines) = watch::channel(None);
-        tokio::select! {
-            () = ears.listen(&newest) => Some(Reason::Unavailable),
-            reason = talk(socket, mouth, lines) => reason,
-        }
+async fn converse(
+    socket: &mut WebSocket,
+    (program, mut ears, mouth): (Program, Ears, Mouth),
+    seconds_left: u64,
+) -> Option<Reason> {
+    let started = Answer::Started {
+        program,
+        seconds_left,
+    };
+    send(socket, &started).await?;
+    // Only the newest lines count, however slowly a player takes them.
+    let (newest, lines) = watch::channel(None);
+    tokio::select! {
+        () = ears.listen(&newest) => Some(Reason::Unavailable),
+        reason = talk(socket, mouth, lines) => reason,
     }
 }
 
@@ -373,7 +397,7 @@ async fn send(socket: &mut WebSocket, answer: &Answer) -> Option<()> {
 pub(super) fn routes(remote: Remote, storage: Storage) -> Router {
     Router::new()
         .route("/admin/engine", get(overview).put(share))
-        .route("/admin/engine/accounts/{id}", put(allow))
+        .route("/admin/engine/accounts/{id}", post(credit))
         .route_layer(middleware::from_fn_with_state(storage.clone(), authorize))
         .route("/engine", post(ticket))
         .with_state(remote)
@@ -430,8 +454,11 @@ struct Share {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Allow {
-    seconds: u64,
+struct Credit {
+    /// Below zero to take time back.
+    seconds: i64,
+    /// The state that the administrator saw, so that a request that arrives twice counts once.
+    revision: u64,
 }
 
 async fn overview(State(remote): State<Remote>) -> Result<Json<Book>, ApiError> {
@@ -440,43 +467,51 @@ async fn overview(State(remote): State<Remote>) -> Result<Json<Book>, ApiError> 
 
 async fn share(
     State(remote): State<Remote>,
+    Extension(user): Extension<User>,
     share: Result<Json<Share>, JsonRejection>,
 ) -> Result<Json<Book>, ApiError> {
     let Json(share) = share.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
-        .change(move |hours| hours.share(share.shared_seconds))
+        .change(move |hours| {
+            let shared = hours.share(&user.id, share.shared_seconds);
+            shared.map_err(|_| NO_BOOK)
+        })
         .await
 }
 
-async fn allow(
+async fn credit(
     State(remote): State<Remote>,
     Extension(storage): Extension<Storage>,
+    Extension(user): Extension<User>,
     id: Result<RoutePath<String>, PathRejection>,
-    allow: Result<Json<Allow>, JsonRejection>,
+    credit: Result<Json<Credit>, JsonRejection>,
 ) -> Result<Json<Book>, ApiError> {
     let account = id
         .ok()
         .and_then(|RoutePath(id)| storage.account(&id).map(|_| id))
         .ok_or(ApiError(StatusCode::NOT_FOUND, "Account not found."))?;
-    let Json(allow) = allow.map_err(|error| ApiError(error.status(), INVALID))?;
+    let Json(credit) = credit.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
-        .change(move |hours| hours.allow(account, allow.seconds))
+        .change(move |hours| {
+            match hours.credit(&user.id, account, credit.revision, credit.seconds) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(CHANGED),
+                Err(_) => Err(NO_BOOK),
+            }
+        })
         .await
 }
 
 impl Remote {
     async fn change(
         self,
-        change: impl FnOnce(&Hours) -> Result<(), Reason> + Send + 'static,
+        change: impl FnOnce(&Hours) -> Result<(), ApiError> + Send + 'static,
     ) -> Result<Json<Book>, ApiError> {
         spawn_blocking(move || {
-            change(&self.0.hours).ok()?;
-            self.0.hours.book()
+            change(&self.0.hours)?;
+            self.0.hours.book().map(Json).ok_or(NO_BOOK)
         })
         .await
-        .ok()
-        .flatten()
-        .map(Json)
-        .ok_or(NO_BOOK)
+        .map_err(|_| NO_BOOK)?
     }
 }

@@ -112,12 +112,13 @@ async fn an_administrator_sees_every_account_and_nobody_else_does() {
     assert_eq!(
         preview.get(ACCOUNTS, &preview.alice, StatusCode::OK).await,
         json!({
-            "totalBytes":20480, "assignedBytes":16384, "accountBytes":8192, "invited":[],
+            "totalBytes":20480, "assignedBytes":16384, "freeBytes":8192, "plusBytes":8192,
+            "invited":[],
             "accounts":[
                 {"id":"alice","name":"Alice","state":"active","storageBytes":8192,
-                 "usedBytes":4096,"administrator":true,"tier":"free"},
+                 "byPlan":true,"usedBytes":4096,"administrator":true,"tier":"free"},
                 {"id":"bob","name":"Bob","state":"active","storageBytes":8192,
-                 "usedBytes":0,"administrator":false,"tier":"free"}
+                 "byPlan":true,"usedBytes":0,"administrator":false,"tier":"free"}
             ]
         })
     );
@@ -271,7 +272,7 @@ async fn invalid_decisions_change_nothing() {
         ("bob", json!({"state":"waiting"}), StatusCode::BAD_REQUEST),
         (
             "bob",
-            json!({"state":"active"}),
+            json!({"storageBytes":4096}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (

@@ -23,6 +23,7 @@ import {
   type PointerEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  use,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -41,6 +42,7 @@ import {
   type TabKey,
   tabName,
 } from "../board/tabs";
+import { Answered } from "../component";
 import { IconButton } from "../controls/IconButton";
 import {
   Menu,
@@ -257,6 +259,7 @@ export function TopBar({
   onBeforeTabPress,
 }: Props) {
   const { asksToClose, preview } = shown;
+  const onDisk = use(Answered)("PickPgnPath");
   const focus = focusOf(shown);
   const pairInView = activePair(shown);
   const firstActive = sameTab(pairInView?.left, focus);
@@ -432,7 +435,7 @@ export function TopBar({
         <>
           <button
             {...common}
-            title={document.path}
+            title={onDisk ? document.path : document.title}
             {...gestures(key, pair)}
             onClick={() => change({ type: "openDocument", document })}
           >

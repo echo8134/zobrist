@@ -1,5 +1,6 @@
 import { Minus, Play, Plus, Square } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { use, useLayoutEffect, useRef, useState } from "react";
+import { RecordActivity } from "../controls/activityEvents";
 import styles from "../controls/EngineAnalysis.module.css";
 import { IconButton } from "../controls/IconButton";
 import { searchMeasurements } from "../controls/searchMeasurements";
@@ -9,6 +10,7 @@ const { panel, lineControls } = styles;
 
 /** Stockfish on the player's own device, for the position on the board. */
 export function EnginePanel({ pgn, place }: EnginePlace) {
+  const record = use(RecordActivity);
   const engine = useRef<ReturnType<typeof runEngine>>(undefined);
   const [state, setState] = useState<EngineState>();
   const [askedLines, setAskedLines] = useState(2);
@@ -35,13 +37,13 @@ export function EnginePanel({ pgn, place }: EnginePlace) {
     picture &&
     !ending &&
     searchMeasurements({
-      depth: picture.depth ?? null,
+      depth: picture.depth,
       nodes: null,
-      nodesPerSecond: picture.nodesPerSecond ?? null,
+      nodesPerSecond: picture.nodes_per_second,
       threads: null,
     });
-  const lineCount = picture?.lineCount ?? askedLines;
-  const maximumLines = picture?.maximumLines ?? 5;
+  const lineCount = picture?.line_count ?? askedLines;
+  const maximumLines = picture?.maximum_lines ?? 5;
   return (
     <section className={panel} aria-label="Engine analysis">
       <header>
@@ -65,14 +67,20 @@ export function EnginePanel({ pgn, place }: EnginePlace) {
             name="Fewer lines"
             icon={Minus}
             disabled={lineCount <= 1}
-            onClick={() => setAskedLines(lineCount - 1)}
+            onClick={() => {
+              record({ kind: "clicked", button: "fewer-lines" });
+              setAskedLines(lineCount - 1);
+            }}
           />
           <output aria-label="Engine lines">{lineCount}</output>
           <IconButton
             name="More lines"
             icon={Plus}
             disabled={lineCount >= maximumLines}
-            onClick={() => setAskedLines(lineCount + 1)}
+            onClick={() => {
+              record({ kind: "clicked", button: "more-lines" });
+              setAskedLines(lineCount + 1);
+            }}
           />
         </div>
       </header>
