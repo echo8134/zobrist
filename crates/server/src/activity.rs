@@ -34,6 +34,8 @@ const KEPT_DAYS: u64 = 90;
 /// How long an app may keep a batch and send it again.
 const RESENT_DAYS: u64 = 7;
 const ANSWER_BYTES: usize = 1024;
+/// More than anybody gives by hand.
+const KEPT_ANSWERS: usize = 100;
 const BATCH_BYTES: usize = 64 * 1024;
 const BATCH_ENTRIES: usize = 500;
 /// Entries do not count towards the storage limit, so their number is limited instead.
@@ -72,7 +74,7 @@ impl IntoResponse for Refusal {
 }
 
 /// The answer of a player. Only a yes to the log can also share topics.
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "log", rename_all = "lowercase", deny_unknown_fields)]
 enum Answer {
     Yes {
@@ -86,6 +88,7 @@ enum Answer {
     },
 }
 
+/// The file of an account holds one for each change, oldest first, as proof of what it agreed to.
 #[derive(Deserialize, Serialize)]
 struct Answered {
     /// Seconds since 1970.
@@ -378,9 +381,14 @@ impl Activity {
                 fs::remove_dir_all(folder)?;
             }
         }
-        // Their players cannot reach the settings, where a no would delete the entries.
+        // Their players cannot reach the settings to say no. An old yes must not count again when
+        // the account is active again, so the player is asked anew.
         for account in self.0.storage.blocked() {
             self.forget(&account)?;
+            let answers = self.0.storage.folder(&account).join(ACTIVITY);
+            if answers.exists() {
+                fs::remove_file(answers)?;
+            }
         }
         Ok(())
     }
@@ -396,34 +404,44 @@ impl Activity {
         Ok(files)
     }
 
-    fn answer(&self, account: &str) -> io::Result<Option<Answer>> {
+    fn answers(&self, account: &str) -> io::Result<Vec<Answered>> {
         match fs::read(self.0.storage.folder(account).join(ACTIVITY)) {
-            Ok(bytes) => {
-                let Answered { answer, .. } = serde_json::from_slice(&bytes)?;
-                Ok(Some(answer))
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
             Err(error) => Err(error),
         }
+    }
+
+    fn answer(&self, account: &str) -> io::Result<Option<Answer>> {
+        Ok(self.answers(account)?.last().map(|last| last.answer))
     }
 
     /// Call it while `writing` is held.
     fn set_answer(&self, account: &str, answer: Answer) -> io::Result<()> {
         // First the entries, so that a stop in between never leaves them behind a no.
-        match answer {
-            Answer::Yes { topics: true, .. } => (),
-            Answer::Yes { topics: false, .. } => self.forget_topics(account)?,
-            Answer::No { .. } => self.forget(account)?,
+        if matches!(answer, Answer::No { .. }) {
+            self.forget(account)?;
         }
-        let folder = self.0.storage.folder(account);
-        fs::create_dir_all(&folder)?;
-        let answered = Answered {
+        let mut answers = self.answers(account)?;
+        let last = answers.last().map(|last| last.answer);
+        if last == Some(answer) {
+            return Ok(());
+        }
+        if matches!(last, Some(Answer::Yes { topics: true, .. }))
+            && matches!(answer, Answer::Yes { topics: false, .. })
+        {
+            self.forget_topics(account)?;
+        }
+        answers.push(Answered {
             time: now()?,
             answer,
-        };
+        });
+        let kept = &answers[answers.len().saturating_sub(KEPT_ANSWERS)..];
+        let folder = self.0.storage.folder(account);
+        fs::create_dir_all(&folder)?;
         replace(
             &folder.join(ACTIVITY),
-            serde_json::to_string(&answered)?.as_bytes(),
+            serde_json::to_string(kept)?.as_bytes(),
         )
     }
 
