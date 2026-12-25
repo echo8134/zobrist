@@ -51,6 +51,12 @@ jobs:
           linker=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/"$TARGET"-linux-android29-clang)
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$linker CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$linker
           cd ../viridithas
+          for link in fat fat thin off; do
+            rm -rf target
+            CARGO_PROFILE_RELEASE_LTO=$link cargo test --release --features probe --target "$TARGET-linux-android" --test conversation --no-run >"$link.log" 2>&1 && result=compiled || result=failed
+            echo "LTO $link $result $(grep -o -m1 'SIGSEGV' "$link.log" || true)"
+          done
+          export CARGO_PROFILE_RELEASE_LTO=off
           cargo test --release --features probe --target "$TARGET-linux-android" --test conversation --no-run 2>&1 | tee build.log | grep -E '^error|Finished|Executable' -A12
           test=$(sed -n 's/.*Executable.*(\(.*\))/\1/p' build.log)
           file "$test"
@@ -104,53 +110,3 @@ jobs:
         run: |
           grep -aE ' F DEBUG | F libc |AndroidRuntime: |RustStdoutStderr|ActivityManager: (Killing|Process|ANR)' logcat.txt | tail -60 || true
 
-  ios:
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Compile the engine for an iPhone and the simulator
-        run: |
-          probe/prepare.sh
-          cd ../viridithas
-          rustup toolchain install stable --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
-          rustup default stable
-          rustc --version
-          cargo rustc --release --lib --crate-type staticlib --target aarch64-apple-ios 2>&1 | grep -E '^error|Finished' -A12
-          find target/aarch64-apple-ios -name 'libviridithas*.a' -exec ls -l {} + -exec lipo -info {} +
-          cargo test --release --features probe --target aarch64-apple-ios --test conversation --no-run 2>&1 | tee device.log | grep -E '^error|Finished|Executable' -A12
-          test=$(sed -n 's/.*Executable.*(\(.*\))/\1/p' device.log)
-          ls -l "$test"
-          xcrun vtool -show-build "$test"
-          cargo test --release --features probe --target aarch64-apple-ios-sim --test conversation --no-run 2>&1 | tee simulator.log | grep -E '^error|Finished|Executable' -A12
-      - name: Talk to the engine in the simulator
-        timeout-minutes: 10
-        run: |
-          cd ../viridithas
-          test=$PWD/$(sed -n 's/.*Executable.*(\(.*\))/\1/p' simulator.log)
-          phone=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone.*\([0-9A-F-]{36}\)' | grep -oE '[0-9A-F-]{36}')
-          xcrun simctl boot "$phone"
-          xcrun simctl bootstatus "$phone" >/dev/null
-          xcrun simctl spawn "$phone" "$test" --nocapture
-
-  arm:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        flags: ["", "-C target-feature=+dotprod"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Talk to the engine on an ARM processor
-        env:
-          RUSTFLAGS: ${{ matrix.flags }}
-        run: |
-          probe/prepare.sh
-          cp rust-toolchain.toml ../viridithas/
-          cd ../viridithas
-          cargo test --release --features probe --test conversation -- --nocapture
