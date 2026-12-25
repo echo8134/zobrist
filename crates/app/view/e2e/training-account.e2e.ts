@@ -28,6 +28,8 @@ function trainingServer() {
   let origin = "";
   let round = 0;
   let saving = true;
+  let updated = false;
+  let refused = 0;
   const entries: Entry[] = [];
   const server = createServer(async (request, response) => {
     if (await account.handle(request, response)) return;
@@ -49,6 +51,11 @@ function trainingServer() {
       return;
     }
     const body = await text(request);
+    if (!updated && url?.startsWith("/api/sync")) {
+      refused += 1;
+      response.writeHead(404).end();
+      return;
+    }
     switch (`${method} ${url}`) {
       case "GET /api/me":
         return answer({ id: "workos:alice", collections: [] });
@@ -84,6 +91,12 @@ function trainingServer() {
   return {
     entries,
     account,
+    /** How often an earlier server was asked for what it does not know. */
+    refused: () => refused,
+    /** Until then the server is one from before the training results. */
+    update() {
+      updated = true;
+    },
     async listen() {
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
@@ -168,6 +181,13 @@ describe("training results in the Zobrist account", () => {
         ).toHaveText("30. Ra8# is right. You solved it.");
         expect(server.entries).toEqual([]);
         await signIn(app, "one");
+        await app.waitUntil(() => server.refused() > 1);
+        await expect(account(app).$("p=Training results")).not.toBeDisplayed();
+        await expect(app.$('[role="alert"]')).not.toExist();
+
+        server.update();
+        await app.$("nav").$("aria/User").click();
+        await app.$("nav").$("button=Tactics").click();
         await app.waitUntil(() => server.entries.length === 1);
         expect(server.entries[0]?.body).toEqual({
           version: 1,
@@ -184,6 +204,7 @@ describe("training results in the Zobrist account", () => {
         await expect(known(app)).toBeDisplayed();
 
         await app.$("nav").$("aria/User").click();
+        await expect(account(app).$("p=Training results")).toBeDisplayed();
         const saving = account(app).$("label*=Save training results");
         await expect(saving.$("input")).toBeChecked();
         await expect(remove(app)).toBeDisplayed();
