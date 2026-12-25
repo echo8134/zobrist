@@ -24,17 +24,23 @@ function buttons(importing: boolean, answers?: readonly string[]) {
     count: 0,
     content: null,
   };
+  const toolbar = (
+    <FilesToolbar
+      databases={listing}
+      pgn={listing}
+      show={vi.fn()}
+      setup={vi.fn()}
+      importing={importing}
+      setImporting={vi.fn()}
+    />
+  );
+  // The desktop app sets no value, so there every entry has to show without one.
   const markup = renderToStaticMarkup(
-    <Answered value={(type) => answers?.includes(type) ?? true}>
-      <FilesToolbar
-        databases={listing}
-        pgn={listing}
-        show={vi.fn()}
-        setup={vi.fn()}
-        importing={importing}
-        setImporting={vi.fn()}
-      />
-    </Answered>,
+    answers ? (
+      <Answered value={(type) => answers.includes(type)}>{toolbar}</Answered>
+    ) : (
+      toolbar
+    ),
   );
   return [...markup.matchAll(/<button ([^>]*)>(.*?)<\/button>/g)].map(
     ([, attributes, content]) => ({
@@ -53,7 +59,7 @@ test("Files offers Open, New and Import, and Import stays marked on its page", (
   expect(buttons(true)[2]).toEqual({ name: "Import", pressed: "true" });
 });
 
-test("the menus of Files leave out what nothing can answer", () => {
+test("the menus of Files show every entry in the app and leave out what the web cannot answer", () => {
   const entries = (menu: string, answers?: readonly string[]) => {
     shown.menu = menu;
     vi.mocked(Menu).mockClear();
