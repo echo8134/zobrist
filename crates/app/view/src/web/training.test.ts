@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { trainingResults } from "./training";
+import { forgetResults, trainingResults } from "./training";
 
 /** Collects what Rust would count. */
 class BrowserResults {
@@ -16,6 +16,9 @@ function storage(full = false): Storage {
     setItem: (key: string, value: string) => {
       if (full) throw new Error("No room");
       kept[key] = value;
+    },
+    removeItem: (key: string) => {
+      delete kept[key];
     },
   };
   for (const [name, value] of Object.entries(methods))
@@ -61,4 +64,13 @@ test("without room a result lasts until the page is closed", () => {
   here.add('{"at":1}');
   expect(here.counted()).toEqual(['{"at":1}']);
   expect(page(kept).counted()).toEqual([]);
+});
+
+test("a deleted account leaves nothing here, and other accounts keep theirs", () => {
+  const kept = storage();
+  page(kept).add('{"at":1}');
+  kept.setItem("zobrist.training.ada.broken", '{"at":');
+  kept.setItem("zobrist.training.ben.1", '{"at":2}');
+  forgetResults("ada", () => kept);
+  expect(Object.keys(kept)).toEqual(["zobrist.training.ben.1"]);
 });

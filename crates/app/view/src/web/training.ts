@@ -7,6 +7,22 @@ function newId() {
     .replaceAll("/", "_");
 }
 
+const prefixOf = (owner: string) => `zobrist.training.${owner}.`;
+
+/** Deletes the results of an account that the player has deleted. A sign-out keeps them. */
+export function forgetResults(
+  owner: string,
+  storage: () => Storage = () => window.localStorage,
+) {
+  try {
+    const kept = storage();
+    for (const key of Object.keys(kept))
+      if (key.startsWith(prefixOf(owner))) kept.removeItem(key);
+  } catch {
+    // A browser that denies its storage has kept none.
+  }
+}
+
 /**
  * The results of this account at puzzles. They stay in this browser, each under a key of its own,
  * so that two tabs never write over each other.
@@ -17,7 +33,7 @@ export function trainingResults(
   // A browser that denies its storage throws already when a page asks for it.
   storage: () => Storage,
 ) {
-  const prefix = `zobrist.training.${owner}.`;
+  const prefix = prefixOf(owner);
   const results = new rust.BrowserResults();
   const known = new Set<string>();
 

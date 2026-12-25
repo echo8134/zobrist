@@ -3,6 +3,7 @@ import styles from "../frame/Frame.module.css";
 import { ApiError, type Client, message, type User } from "./api";
 import { forgetGames } from "./boards";
 import pageStyles from "./pages.module.css";
+import { forgetResults } from "./training";
 
 const { closeQuestion, closeAnswers } = styles;
 const { answers } = pageStyles;
@@ -24,9 +25,14 @@ export function takeDeleted() {
  * Deletes the account on the server, then all that the browser keeps for it, and leaves the page.
  * Nothing in the browser goes before the server has confirmed.
  */
-export async function deleteAccount(api: Client, forget: () => void) {
+export async function deleteAccount(
+  api: Client,
+  account: string,
+  forget: () => void,
+) {
   const { signOut } = await api.deleteAccount();
   forget();
+  forgetResults(account);
   await forgetGames().catch(() => {});
   try {
     window.sessionStorage.setItem(deletedKey, "");
@@ -65,7 +71,7 @@ export function useAccountDeletion({
     askToDelete: mayDelete(api, user) ? () => setAsked(true) : undefined,
     question: asked && (
       <DeleteAccountQuestion
-        run={() => deleteAccount(api, forget)}
+        run={() => deleteAccount(api, user.id, forget)}
         signInAgain={() => {
           setAsked(false);
           signInAgain();
@@ -119,8 +125,8 @@ export function DeleteAccountQuestion({
       <h2 id="delete-account-message">Delete your account?</h2>
       <p id="delete-account-reason">
         This deletes your saved games, your feedback, your name and your email
-        address from Zobrist, and your open games from this browser. It cannot
-        be undone.
+        address from Zobrist, and your open games and puzzle results from this
+        browser. It cannot be undone.
       </p>
       {problem && <p role="alert">{problem}</p>}
       <div className={`${closeAnswers} ${answers}`}>
