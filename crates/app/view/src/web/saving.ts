@@ -224,11 +224,12 @@ export function gameSaving(games: OpenGames, saved: () => void) {
       running += 1;
       try {
         for (const [index, { title, pgn }] of pasted.entries()) {
-          // The line about the others goes with the game on the board.
-          if (ended.aborted || !games.text(board)) return undefined;
           if (index < from) continue;
           let path: string | undefined;
           const answer = await inTurn(async () => {
+            // Another save can have taken a while. The line about the pasted games goes with the
+            // game on the board.
+            if (ended.aborted || !games.text(board)) return null;
             if (index === 0) {
               const held = games.text(board)?.held;
               return !held || games.picture(board)?.unsaved
@@ -246,6 +247,7 @@ export function gameSaving(games: OpenGames, saved: () => void) {
             return `${title} was not saved. ${refusedSaveLine(answer)}`;
           const picture = index === 0 ? games.picture(board) : undefined;
           path ??= picture?.file?.path;
+          // Stopped before this game.
           if (path === undefined) return undefined;
           report({ saved: index + 1, path, ...(picture && { picture }) });
         }

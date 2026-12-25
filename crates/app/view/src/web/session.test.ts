@@ -1102,6 +1102,35 @@ test("saving pasted games brings an analysis on the board up to date instead of 
   expect(keeper.unsaved()).toBe(0);
 });
 
+test("a pasted game that waits for another save is not sent after the player stops", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const { opened } = await games.answers.OpenPgnText({
+    type: "OpenPgnText",
+    text: pasted,
+  });
+  const board = opened?.game ?? 0;
+  const other = games.open(fresh("1. d4")).game;
+  const slow = later();
+  save.mockReturnValueOnce(slow.promise);
+  const running = ask({
+    type: "SaveGameAs",
+    game: other,
+    path: newAnalysisPath,
+  });
+  const stopping = new AbortController();
+  const report = vi.fn();
+  const all = keeper.savePasted(board, pasted, 0, stopping.signal, report);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  stopping.abort();
+  slow.resolve(analysis(1, "1. d4"));
+  await running;
+  expect((await all).refused).toBeUndefined();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(report).not.toHaveBeenCalled();
+});
+
 test("saving pasted games stops at a refusal, at the player's word and with the session", async () => {
   const { page } = browser();
   const { games, keeper } = await page("one");
