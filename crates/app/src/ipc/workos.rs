@@ -155,7 +155,7 @@ pub(super) struct Details {
         deserialize_with = "known_tier",
         skip_serializing_if = "Option::is_none"
     )]
-    tier: Option<Tier>,
+    pub(super) tier: Option<Tier>,
 }
 
 /// The plan of an account. It is shown to the player and decides nothing.
