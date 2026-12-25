@@ -218,6 +218,14 @@ impl Position {
         }
         Self { command, chess960 }
     }
+
+    /// The search for what the opponent threatens, with the position that its lines start from.
+    /// Nothing while the side to move is in check, because it cannot pass then.
+    #[must_use]
+    pub fn threat(position: &Chess) -> Option<(Self, Chess)> {
+        let passed = position.clone().swap_turn().ok()?;
+        Some((Self::after(&passed, &[], &passed), passed))
+    }
 }
 
 /// How a game reached a position, in the notation of UCI.
@@ -443,6 +451,16 @@ pub fn engine_options(path: &Path) -> io::Result<Vec<EngineOption>> {
     handshake(path, |line| options.observe(line))?;
     options.keep_built_in();
     Ok(options.into_list())
+}
+
+/// Reads the controls from what a program said up to `uciok`.
+#[must_use]
+pub fn read_options<'line>(output: impl IntoIterator<Item = &'line str>) -> Vec<EngineOption> {
+    let mut options = Options::default();
+    for line in output {
+        options.observe(line);
+    }
+    options.into_list()
 }
 
 fn handshake(path: &Path, mut observe: impl FnMut(&str)) -> io::Result<(Program, Identity)> {
