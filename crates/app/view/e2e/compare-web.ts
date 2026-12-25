@@ -492,8 +492,13 @@ const intended: {
   },
   {
     difference:
-      / (control|text): ((Engines?|menu Engine options) › (engine|Engine A|Stockfish\b.*)|Engine analysis › ((Settings for )?(engine|Engine A|Stockfish\b.*)|license and source|It runs on your device\. Its|are open\.|Analysing…|depth \d.*|[+-]\d.*))$|^other place: Engine analysis /,
+      / (control|text): ((Engines?|menu Engine options) › (engine|Engine A|Stockfish\b.*)|Engine analysis › ((Settings for )?(engine|Engine A|Stockfish\b.*)|Analysing…|depth \d.*|[+-]\d.*))$/,
     why: "The website has one engine of its own, and the app has the engine of this test.",
+  },
+  {
+    difference:
+      / control: (Engine analysis › Show Lichess line|menu Engine options › (Lichess Engine|ChessDB))$/,
+    why: "The app itself asks the engines of Lichess and ChessDB. Nothing on the website does that yet, see #899.",
   },
 ];
 
