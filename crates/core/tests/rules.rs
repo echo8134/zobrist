@@ -212,6 +212,13 @@ fn a_castling_right_names_a_rook() {
             CastlingRules::Chess960,
             "KQ",
         ),
+        // One side castles as in ordinary chess and the other does not.
+        (
+            "r3k2r/8/8/8/8/8/8/R2K3R w KQkq - 0 1",
+            "a1 h1 a8 h8",
+            CastlingRules::Chess960,
+            "KQkq",
+        ),
     ] {
         let position = position(fen);
         let names: Vec<_> = position
