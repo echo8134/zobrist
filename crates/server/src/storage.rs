@@ -187,7 +187,7 @@ pub(super) struct SignedUp {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-struct Record {
+pub(super) struct Record {
     id: String,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -283,7 +283,7 @@ pub(super) enum Refusal {
     Taken,
     /// An account that was decided on cannot wait again.
     Decided,
-    /// Only a blocked account can be deleted.
+    /// An administrator deletes only a blocked account.
     NotBlocked,
     /// The next start would give a deleted account access again.
     Configured,
@@ -887,23 +887,13 @@ impl Storage {
         self.0.saving.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Deletes a blocked account. `forget` deletes what lies outside its folder, before the account
-    /// itself, so that after a failure it is still there to be deleted again. The files in the
-    /// folder go once the answer is dropped or closed. That can take a while, so hold nothing then.
-    pub(super) fn remove(
-        &self,
-        by: &str,
-        id: &str,
-        forget: impl FnOnce() -> Result<(), Refusal>,
-    ) -> Result<TempDir, Refusal> {
-        let _writing = self.writing();
+    /// Whether `by` can delete the account. Players delete their own without a block.
+    pub(super) fn deletable(&self, by: &str, id: &str) -> Result<Record, Refusal> {
         if self.is_administrator(id) {
             return Err(Refusal::Administrator);
         }
-        let Record {
-            email, standing, ..
-        } = self.record(id)?;
-        if !matches!(standing, Standing::Blocked { .. }) {
+        let record = self.record(id)?;
+        if by != id && !matches!(record.standing, Standing::Blocked { .. }) {
             return Err(Refusal::NotBlocked);
         }
         if self
@@ -913,6 +903,20 @@ impl Storage {
         {
             return Err(Refusal::Configured);
         }
+        Ok(record)
+    }
+
+    /// Deletes an account. `forget` deletes what lies outside its folder, before the account
+    /// itself, so that after a failure it is still there to be deleted again. The files in the
+    /// folder go once the answer is dropped or closed. That can take a while, so hold nothing then.
+    pub(super) fn remove(
+        &self,
+        by: &str,
+        id: &str,
+        forget: impl FnOnce() -> Result<(), Refusal>,
+    ) -> Result<TempDir, Refusal> {
+        let _writing = self.writing();
+        let Record { email, .. } = self.deletable(by, id)?;
         let event = Event::Deleted {
             account: id.to_owned(),
         };

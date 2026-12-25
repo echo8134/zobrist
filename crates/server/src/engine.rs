@@ -82,6 +82,14 @@ impl SignIn {
         let account = self.accounts.storage.account(&user.id)?;
         matches!(account.standing(), Standing::Active { .. }).then_some(user.id)
     }
+
+    /// Where the browser ends its session at the sign-in service, if it signed in a short time ago.
+    pub(super) fn recent(&self, now: u64) -> Option<String> {
+        if self.headers.contains_key(header::AUTHORIZATION) {
+            return None;
+        }
+        self.accounts.workos.as_ref()?.recent(&self.headers, now)
+    }
 }
 
 #[derive(Serialize)]

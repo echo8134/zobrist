@@ -5,6 +5,7 @@ mod activity;
 mod administration;
 mod analyses;
 mod cases;
+mod deletion;
 mod diagnostics;
 mod downloads;
 mod editor;
@@ -44,6 +45,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use accounts::{Accounts, Collection, User};
 use activity::Activity;
+use deletion::Deletion;
 use diagnostics::SaveDiagnostics;
 use downloads::Bucket;
 use engine::{SignIn, TimeLeft};
@@ -117,6 +119,12 @@ fn router(
     let activity = Activity::open(storage.clone());
     let web_errors = reports.web.is_some();
     let engine = engine::Remote::open(storage.clone(), arguments.engine_socket.clone());
+    let deletion = Deletion {
+        storage: storage.clone(),
+        activity: activity.clone(),
+        engine: engine.clone(),
+        feedback: feedback.clone(),
+    };
     let hours = engine.clone();
     let me = move |Extension(user): Extension<User>, Extension(profile): Extension<Profile>| async move {
         let active = matches!(profile.account.standing(), Standing::Active { .. });
@@ -140,12 +148,12 @@ fn router(
         .merge(editor::routes())
         .merge(training::routes(storage.clone()))
         .merge(feedback::routes(feedback.clone()))
-        .merge(cases::routes(feedback.clone()))
+        .merge(cases::routes(feedback))
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
         .merge(engine::routes(engine.clone(), storage.clone()))
         .merge(if accounts.activity {
-            activity::routes(activity.clone())
+            activity::routes(activity)
         } else {
             Router::new()
         })
@@ -153,12 +161,8 @@ fn router(
             Some(directory) => puzzles::routes(directory)?,
             None => Router::new(),
         })
-        .merge(administration::routes(
-            storage,
-            activity,
-            engine.clone(),
-            feedback,
-        ))
+        .merge(deletion::routes(deletion.clone()))
+        .merge(administration::routes(storage, deletion))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
         .attach(api)

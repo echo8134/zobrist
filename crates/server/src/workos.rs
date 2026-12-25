@@ -28,6 +28,7 @@ const COOKIE: &str = "zobrist_session";
 pub(super) const NONCE: &str = "x-zobrist-session";
 
 const ATTEMPT_SECONDS: u64 = 600;
+const RECENT_SECONDS: u64 = 600;
 const USED_ATTEMPT_LIMIT: usize = 1024;
 const ACTIVE_SESSION_LIMIT: usize = 128;
 const ACCOUNT_SESSION_LIMIT: usize = 4;
@@ -98,6 +99,8 @@ struct Session {
     user: User,
     nonce: String,
     sid: String,
+    /// Seconds since 1970.
+    started: u64,
     expires: u64,
     opened: u64,
 }
@@ -133,12 +136,41 @@ impl WorkOs {
     }
 
     pub(super) fn identify(&self, headers: &HeaderMap) -> Option<User> {
+        let browsers = self.browsers().ok()?;
+        Some(self.session(&browsers, headers)?.user.clone())
+    }
+
+    fn session<'browsers>(
+        &self,
+        browsers: &'browsers Browsers,
+        headers: &HeaderMap,
+    ) -> Option<&'browsers Session> {
         if !self.origin.matches_host(headers) {
             return None;
         }
-        let browsers = self.browsers().ok()?;
         let session = browsers.sessions.get(cookie(headers)?)?;
-        (single(headers, NONCE)? == session.nonce).then(|| session.user.clone())
+        (single(headers, NONCE)? == session.nonce).then_some(session)
+    }
+
+    /// Where the browser ends its session at the service, if it signed in a short time ago.
+    pub(super) fn recent(&self, headers: &HeaderMap, now: u64) -> Option<String> {
+        let browsers = self.browsers().ok()?;
+        let session = self.session(&browsers, headers)?;
+        if now >= session.started + RECENT_SECONDS {
+            return None;
+        }
+        self.sign_out_address(session)
+    }
+
+    fn sign_out_address(&self, session: &Session) -> Option<String> {
+        let mut url = Url::parse("https://api.workos.com/user_management/sessions/logout").ok()?;
+        url.query_pairs_mut()
+            .append_pair("session_id", &session.sid);
+        if let Origin::Https(origin) = &self.origin {
+            url.query_pairs_mut()
+                .append_pair("return_to", origin.as_str());
+        }
+        Some(url.into())
     }
 
     /// The browser alone carries a sign-in under way, as a random number, the time it ends
@@ -486,6 +518,7 @@ impl WorkOs {
             .sign_in(&user.id, &user.name, &profile.email, signed_in)
             .map_err(|_| Failure::Failed)?;
         Ok(Session {
+            started: signed_in.time,
             user,
             nonce: random()?,
             sid: claims.sid,
@@ -524,14 +557,7 @@ async fn logout(
     if session.nonce != form.nonce {
         return Err(Failure::Failed);
     }
-    let mut url = Url::parse("https://api.workos.com/user_management/sessions/logout")
-        .map_err(|_| Failure::Failed)?;
-    url.query_pairs_mut()
-        .append_pair("session_id", &session.sid);
-    if let Origin::Https(origin) = &workos.origin {
-        url.query_pairs_mut()
-            .append_pair("return_to", origin.as_str());
-    }
+    let address = workos.sign_out_address(session).ok_or(Failure::Failed)?;
     browsers.sessions.remove(id);
-    Ok(workos.redirect(url.as_str(), "", 0))
+    Ok(workos.redirect(&address, "", 0))
 }

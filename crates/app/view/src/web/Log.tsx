@@ -40,7 +40,9 @@ function described(entry: LogEntry, name: (id: string) => string) {
     case "limitsChanged":
       return `changed the storage to ${size(entry.freeBytes)} for ${tiers.free}, ${size(entry.plusBytes)} for ${tiers.plus} and ${size(entry.totalBytes)} for all accounts`;
     case "deleted":
-      return `deleted the account ${name(entry.account)}`;
+      return entry.account === entry.by
+        ? "deleted their own account"
+        : `deleted the account ${name(entry.account)}`;
     case "feedbackDeleted":
       return `deleted a message without a name from case ${entry.case}`;
     case "emailsOn":

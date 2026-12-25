@@ -154,6 +154,12 @@ back, delete the account again. An account in `users` has to leave the configura
 first, because the next start would give it access again. The person stays known to
 the sign-in service, so they can sign up anew.
 
+Players delete their own active account with `DELETE /api/me`. The answer
+`{"signOut":"https://api.workos.com/…"}` says where the browser ends its session at the
+sign-in service. If the last sign-in is more than ten minutes old, the answer is 403
+with `"code":"signInAgain"`, and nothing is deleted. Administrators and accounts in
+`users` get 409.
+
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
 changes with `{"tier":"plus"}`. An administrator sets what the plans include, and
 the total for all accounts, on the page Accounts or with `PUT /api/admin/limits`:

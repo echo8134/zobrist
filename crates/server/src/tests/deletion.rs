@@ -3,12 +3,14 @@ use std::fs;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use axum::Extension;
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
+use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -20,10 +22,17 @@ use tower::ServiceExt;
 use super::Preview;
 use super::analyses::LIST;
 use super::storage::ONE;
+use super::workos::exchange;
 use crate::User;
-use crate::engine::{self, Remote};
+use crate::accounts::Accounts;
+use crate::activity::Activity;
+use crate::deletion::Deletion;
+use crate::engine::{self, Remote, SignIn};
+use crate::feedback::Feedback;
+use crate::mail::{self, Mail};
+use crate::origin::Origin;
 use crate::storage::{Decision, Limits, SignUp, SignUpMethod, SignedUp, Storage};
-use crate::workos::now;
+use crate::workos::{self, now};
 
 const ACCOUNTS: &str = "/api/admin/accounts";
 
@@ -498,4 +507,115 @@ async fn nobody_gives_engine_hours_to_an_account_that_is_being_deleted() {
     let hours = to_bytes(hours, usize::MAX).await.unwrap();
     let hours: Value = serde_json::from_slice(&hours).unwrap();
     assert_eq!(hours["accounts"], json!({}));
+}
+
+#[tokio::test]
+async fn players_delete_their_own_account_and_all_their_sessions_end() {
+    let preview = with_sign_in();
+    let phone = preview.login("One").await;
+    preview
+        .on_account("PUT", ONE, &active(), StatusCode::OK)
+        .await;
+    preview.api(phone.save("English"), StatusCode::OK).await;
+    preview.allow_an_hour().await;
+    let computer = preview.login("One").await;
+    let delete = computer.change(Method::DELETE, "/api/me", &Value::Null);
+    assert_eq!(
+        preview.api(delete, StatusCode::OK).await,
+        json!({"signOut":
+            "https://api.workos.com/user_management/sessions/logout?session_id=session_Example"})
+    );
+    assert!(!preview.folder_of(ONE).exists());
+    for browser in [phone, computer] {
+        preview
+            .api(browser.get("/api/me"), StatusCode::UNAUTHORIZED)
+            .await;
+    }
+    let hours = preview
+        .get("/api/admin/engine", &preview.alice, StatusCode::OK)
+        .await;
+    assert_eq!(hours["accounts"], json!({}));
+    let log = preview
+        .get("/api/admin/log", &preview.alice, StatusCode::OK)
+        .await;
+    let newest = &log["entries"][0];
+    assert_eq!(
+        newest,
+        &json!({"time":newest["time"],"by":ONE,"kind":"deleted","account":ONE})
+    );
+    assert!(!log.to_string().contains("example.test"));
+
+    let new = preview.login("One").await;
+    let profile = preview.api(new.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(profile["state"], "waiting");
+}
+
+#[tokio::test]
+async fn who_cannot_delete_their_own_account_learns_why() {
+    let preview = with_sign_in();
+    let own = |code: &str| Preview::with_body("DELETE", "/api/me", code, &Value::Null);
+    assert_eq!(
+        preview.api(own(&preview.alice), StatusCode::CONFLICT).await,
+        json!({"error":"An administrator cannot be deleted here."})
+    );
+    assert_eq!(
+        preview.api(own(&preview.bob), StatusCode::CONFLICT).await,
+        json!({"error":
+            "The configuration of the server names this account, so it cannot be deleted here."})
+    );
+
+    let browser = preview.login("One").await;
+    for state in [None, Some(blocked())] {
+        if let Some(state) = state {
+            preview.on_account("PUT", ONE, &state, StatusCode::OK).await;
+        }
+        let delete = browser.change(Method::DELETE, "/api/me", &Value::Null);
+        preview.api(delete, StatusCode::FORBIDDEN).await;
+    }
+    assert!(preview.folder_of(ONE).exists());
+}
+
+#[tokio::test]
+async fn an_account_is_deleted_only_within_ten_minutes_of_the_sign_in() {
+    let mut preview = with_sign_in();
+    let config = preview.directory.path().join("config.json");
+    let accounts = Arc::new(Accounts::load(&config, Origin::Local).unwrap());
+    let storage = accounts.storage.clone();
+    preview.app = workos::routes(accounts.workos.clone(), 8134, exchange).unwrap();
+    let before = now();
+    let browser = preview.login("One").await;
+    let active = Decision::Active {
+        storage_bytes: Some(8192),
+    };
+    assert!(storage.decide("alice", ONE, active).is_ok());
+    let sign_in = SignIn::new(accounts, browser.get("/api/me").headers().clone());
+    let log = storage.log().clone();
+    let mail = Mail::open(
+        storage.shared_file("email.json"),
+        Arc::new(mail::resend),
+        log,
+    );
+    let deletion = Deletion {
+        storage: storage.clone(),
+        activity: Activity::open(storage.clone()),
+        engine: Remote::open(storage.clone(), preview.directory.path().join("socket")),
+        feedback: Feedback::open(storage.clone(), mail),
+    };
+
+    let run = |now| {
+        let (deletion, sign_in) = (deletion.clone(), sign_in.clone());
+        spawn_blocking(move || deletion.run_own(ONE, &sign_in, now).into_response())
+    };
+    let late = run(now() + 600).await.unwrap();
+    assert_eq!(late.status(), StatusCode::FORBIDDEN);
+    let body = to_bytes(late.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"error":"Sign in again to delete your account.","code":"signInAgain"})
+    );
+    assert!(storage.account(ONE).is_some());
+
+    let soon = run(before + 599).await.unwrap();
+    assert_eq!(soon.status(), StatusCode::OK);
+    assert!(storage.account(ONE).is_none());
 }

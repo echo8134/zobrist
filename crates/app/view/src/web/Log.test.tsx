@@ -159,6 +159,17 @@ test("the log says when the plans change and who follows them", () => {
   ]);
 });
 
+test("the log says when players deleted their own account", () => {
+  const id = `workos:${"3f4a9c01".repeat(8)}`;
+  const entries: LogPage["entries"] = [
+    { time, by: id, kind: "deleted", account: id },
+  ];
+  const { texts } = lines({ kind: "Accounts", term: "" }, { ...page, entries });
+  expect(texts[0]).toContain(
+    `workos:3f4a9c01… | deleted their own account | ${id}`,
+  );
+});
+
 test("the log names the case of a deleted message", () => {
   const entries: LogPage["entries"] = [
     { time, by: "falk", kind: "feedbackDeleted", case: 12 },
