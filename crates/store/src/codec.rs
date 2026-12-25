@@ -1002,7 +1002,7 @@ pub(super) fn legal_move(word: u16, position: &Chess) -> io::Result<Option<shakm
     }
 }
 
-fn advance(position: &mut Chess, played: Option<shakmaty::Move>) -> io::Result<()> {
+pub(super) fn advance(position: &mut Chess, played: Option<shakmaty::Move>) -> io::Result<()> {
     match played {
         Some(legal) => position.play_unchecked(legal),
         None => *position = position.clone().swap_turn().map_err(|_| damaged())?,

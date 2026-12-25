@@ -303,6 +303,8 @@ export type App = {
     databaseTarget?: DatabaseGameTarget;
     /** The reference face that should seed the comparison on the new board. */
     source?: object;
+    /** The side that the player prepares to play. Without it White stands at the bottom. */
+    bottomSide?: Side;
     /** Do not interrupt a field the player started editing while this game was loading. */
     background?: boolean;
   }): void;

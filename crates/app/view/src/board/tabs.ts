@@ -1,4 +1,5 @@
 import {
+  type App,
   type BoardPlace,
   type Game,
   type GameSequence,
@@ -17,6 +18,8 @@ import type { Response } from "../generated/Response";
 import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
 import type { Side } from "../generated/Side";
 import { answersOnTheirWay, ask } from "../ipc";
+import type { Opponent } from "./EnginePlay";
+import type { GuessTraining } from "./GuessMoves";
 import type { PositionSetup } from "./positionSetup";
 
 /** The value of a tag of the game, or the empty text when the game has no such tag. */
@@ -38,6 +41,7 @@ export type PositionPanelState = (
   | { type: "openingSetup" }
   | { type: "setup"; draft: PositionSetup }
   | { type: "paste"; text: string; combined?: boolean; problem?: string }
+  | { type: "guess"; training: GuessTraining }
 ) & { status?: "pending" | "refused" };
 
 export type RecentGame = {
@@ -62,6 +66,8 @@ export type Tab = {
   /** Without a choice for this board it follows the board settings. */
   repertoireHints?: boolean;
   panel?: PositionPanelState | undefined;
+  /** The engine that this board plays against. */
+  opponent?: Opponent | undefined;
   openingProblem?: string | null | undefined;
   gameData: "closed" | "open" | "openToSave";
   /** The last save, when it was refused and the game has not changed since. */
@@ -169,9 +175,13 @@ export type Change =
       replace?: number;
       fromDocument?: string;
       openingProblem?: string | null;
+      bottomSide?: Side;
+      opponent?: Opponent;
     }
   | ({ type: "deletedGame" } & GameFile)
   | { type: "setPanel"; game: number; panel: PositionPanelState | undefined }
+  /** Without a state the board plays against the engine no more. */
+  | { type: "setOpponent"; game: number; state: Opponent["state"] | undefined }
   | { type: "showTab"; game: number }
   | { type: "showPageTab"; id: number }
   | { type: "toggleSplit" }
@@ -702,6 +712,11 @@ function withChange(shown: Shown, change: Change): Shown {
       const opened = {
         ...newTab(change),
         ...(change.fresh && { fresh: true }),
+        ...(change.bottomSide && { bottomSide: change.bottomSide }),
+        ...(change.opponent && {
+          opponent: change.opponent,
+          bottomSide: change.opponent.side,
+        }),
         openingProblem: change.openingProblem,
         sequence: change.sequence,
         sourceView:
@@ -736,7 +751,7 @@ function withChange(shown: Shown, change: Change): Shown {
             tab === replaced
               ? {
                   ...opened,
-                  bottomSide: tab.bottomSide,
+                  bottomSide: change.opponent?.side ?? tab.bottomSide,
                   ...(tab.repertoireHints !== undefined && {
                     repertoireHints: tab.repertoireHints,
                   }),
@@ -758,6 +773,12 @@ function withChange(shown: Shown, change: Change): Shown {
           !change.panel && {
             pasteDraft: tab.panel.status === "pending" ? "" : tab.panel.text,
           }),
+      }));
+    case "setOpponent":
+      return withChangedTab(shown, change.game, (tab) => ({
+        ...tab,
+        opponent: change.state &&
+          tab.opponent && { ...tab.opponent, state: change.state },
       }));
     case "showTab":
       return focusOn(shown, { board: change.game });
@@ -1207,16 +1228,30 @@ export type SaveTool =
   | "ConfirmSave"
   | "ConfirmDatabase";
 
+/** Whether the game has a place in a PGN file or a database, which Save writes again. */
+export function savesInPlace(picture: GamePicture) {
+  return picture.file !== null || picture.databaseNumber !== undefined;
+}
+
 export function canSave(picture: GamePicture, tool: SaveTool) {
   return (
     picture.unsaved ||
-    picture.canSaveCopy ||
-    (tool !== "Save" && picture.file !== null)
+    (tool === "Save"
+      ? !!picture.canSaveCopy && !savesInPlace(picture)
+      : picture.canSaveCopy || picture.file !== null)
   );
 }
 
+/** Tells the other pages where a save has written the game. */
+export function tellSaved(app: App, picture: GamePicture, picked?: string) {
+  const { file, database } = picture;
+  if (file)
+    app.tell("gamesWritten", { path: file.path, ...(picked && { picked }) });
+  else if (database) app.tell("databaseWritten", { path: database });
+}
+
 /**
- * Save updates a PGN game in place. Appending a copy always requires a confirmed destination.
+ * Save updates a game in its place. Appending a copy always requires a confirmed destination.
  */
 export async function save(
   game: number,
@@ -1251,7 +1286,7 @@ export async function save(
     return false;
   }
   let answer: SaveGameAnswer | null;
-  if (tool === "Save" && picture.file !== null) {
+  if (tool === "Save" && savesInPlace(picture)) {
     ({ answer } = await ask({ type: "SaveGame", game }));
   } else if (!confirming) {
     change({ type: "setGameData", game, gameData: "openToSave" });

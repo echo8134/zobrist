@@ -16,6 +16,12 @@ on:
 
 permissions: {}
 
+# Each merge to main updates the release PR and makes its earlier builds useless. A run on main can
+# publish a release, so none is cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 

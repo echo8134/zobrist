@@ -32,7 +32,7 @@ import {
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
-import { tile } from "./tiles";
+import { boardAction, tile } from "./tiles";
 
 function field(app: WebdriverIO.Browser, label: string) {
   return app.$(
@@ -118,6 +118,79 @@ describe("games in a collection", () => {
       );
     });
   });
+
+  it("saves a game back into its place in the database and asks only for a new one", async () => {
+    await onCollection(async (app) => {
+      const tabs = () => app.$$('header [role="tab"][data-board-tab]');
+      const shown = () =>
+        app.$('header [role="tab"][data-board-tab][aria-selected="true"]');
+      const dot = () => shown().$("span:empty");
+      const cell = (row: number, column: number) =>
+        app.$(`${table} tbody tr:nth-child(${row}) td:nth-child(${column})`);
+      const openRow = async (row: number) => {
+        const open = await tabs().length;
+        await documentTab(app, browse).click();
+        await nativeClick(app, cell(row, 2), "double");
+        await expect(tabs()).toBeElementsArrayOfSize(open + 1);
+        await expect(shown()).toExist();
+      };
+      const dialog = () => app.$("dialog:modal");
+      const rename = async (white: string) => {
+        await chooseBoardTool("Game", "Edit game data…", app);
+        await dialog().$("aria/White").setValue(white);
+        await dialog().$("button=Close").click();
+        await expect(dialog()).not.toExist();
+        await expect(dot()).toExist();
+      };
+      const notSaved = () => app.$('main:not([hidden]) > [role="alert"]');
+
+      // Two boards with the same game.
+      await openRow(2);
+      await openRow(2);
+      await expect(boardAction("Save", app)).toBeDisabled();
+      await rename("Renamed");
+      await app.keys(["Control", "s"]);
+      await expect(dot()).not.toExist();
+      await expect(dialog()).not.toExist();
+      await expect(notSaved()).not.toExist();
+      await expect(boardAction("Save", app)).toBeDisabled();
+      await documentTab(app, browse).click();
+      await expect(cell(2, 2)).toHaveText("Renamed");
+      await expectNumbers(app, [1, 2, 3, 4]);
+
+      // The other board still has the game as it was before.
+      const saved = readFileSync(browse);
+      await app.$('header [role="tab"][data-board-tab]').click();
+      await rename("Too late");
+      await boardAction("Save", app).click();
+      await expect(notSaved()).toHaveText(
+        "The file changed since this game was opened. Save it as a new game.",
+      );
+      await expect(dot()).toExist();
+      expect(readFileSync(browse)).toEqual(saved);
+
+      const copy = join(directory, "copy.pgn");
+      await chooseBoardTool("Game", "Save as new game", app);
+      await expect(dialog().$("h2")).toHaveText("Save game");
+      await answerNextPicker("PickPgnPath", copy, app);
+      await dialog().$("button=New PGN…").click();
+      await dialog().$("aria/Save").click();
+      await expect(dialog()).not.toExist();
+      expect(readFileSync(copy, "utf8")).toContain('[White "Too late"]');
+      expect(readFileSync(browse)).toEqual(saved);
+
+      // Save in the question before a board closes needs no destination either.
+      await openRow(3);
+      await rename("Closed");
+      await shown().$("..").$('[aria-label^="Close "]').click();
+      await dialog().$("button=Save").click();
+      await expect(tabs()).toBeElementsArrayOfSize(2);
+      await expect(dialog()).not.toExist();
+      await documentTab(app, browse).click();
+      await expect(cell(3, 2)).toHaveText("Closed");
+      await expectNumbers(app, [1, 2, 3, 4]);
+    });
+  }).timeout(60_000);
 
   it("puts a starred database first in its group and remembers it after quitting", async () => {
     const profile = join(

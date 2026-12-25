@@ -35,9 +35,16 @@ import {
   useHighlightedRepertoire,
   useLiveAnalysis,
 } from "./BoardSettings";
+import {
+  EnginePlayBar,
+  engineToMove,
+  letEngineMove,
+  PlayEngineDialog,
+} from "./EnginePlay";
 import { takesKeys, useLeaveField } from "./fields";
 import { GameBoard } from "./GameBoard";
 import { GameDataForm } from "./GameDataForm";
+import { GuessMoves } from "./GuessMoves";
 import { MiniSelection } from "./MiniSelection";
 import { placeToAskFor } from "./moveNavigation";
 import { GameNavigation } from "./PlayerBoard";
@@ -55,6 +62,7 @@ import {
   save,
   setTag,
   type Tab,
+  tellSaved,
   toolForKey,
 } from "./tabs";
 
@@ -146,14 +154,25 @@ export function BoardPage({
 }) {
   const { change, now, app } = boards;
   const { panel, picture } = tab;
+  const guessing = panel?.type === "guess" ? panel.training : undefined;
   const { game, onMove, onShapes } = useMemo(() => {
     const game = gameOf({ game: tab.game, picture }, change);
     return {
       game,
-      onMove: (move: Move) => game.edit({ type: "PlayMove", ...move }),
+      onMove: async (move: Move) => {
+        const played = await game.edit({ type: "PlayMove", ...move });
+        const moved = now(game.id);
+        if (played && moved && engineToMove({ ...moved, picture: played }))
+          void letEngineMove(game.id, played.revision, { change, now });
+      },
       onShapes: (shapes: Shapes) => game.edit({ type: "SetShapes", ...shapes }),
     };
-  }, [tab.game, picture, change]);
+  }, [tab.game, picture, change, now]);
+  const waits = engineToMove(tab);
+  const playable = useMemo(
+    () => (waits ? { ...picture, legalMoves: [] } : picture),
+    [waits, picture],
+  );
   const focus = () => {
     if (boards.selected() !== tab.game)
       change({ type: "showTab", game: tab.game });
@@ -218,27 +237,21 @@ export function BoardPage({
     picked = false,
   ) => {
     if (await save(tab.game, tool, destination, now, change, fields)) {
-      if (tool === "ConfirmDatabase" && destination) {
-        app.tell("databaseWritten", { path: destination });
+      const saved = now(tab.game)?.picture;
+      if (saved) tellSaved(app, saved, picked ? destination : undefined);
+      if (tool === "ConfirmSave" || tool === "ConfirmDatabase")
         boards.afterSave?.();
-        return;
-      }
-      const path = now(tab.game)?.picture.file?.path;
-      if (path !== undefined)
-        app.tell("gamesWritten", {
-          path,
-          ...(picked && destination && { picked: destination }),
-        });
-      if (tool === "ConfirmSave") boards.afterSave?.();
     }
   };
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [playEngineOpen, setPlayEngineOpen] = useState(false);
   const tools = useBoardMenus(
     tab,
     change,
     (tool) => game.edit({ type: tool }),
     saveGame,
     () => setAppearanceOpen(true),
+    () => setPlayEngineOpen(true),
     tiles,
   );
   const [controls, setControls] = useState(new Map<object, AnalysisControl>());
@@ -260,7 +273,9 @@ export function BoardPage({
   const [repertoireMoves, setRepertoireMoves] = useState<MoveSquares[]>([]);
   const highlighted = useHighlightedRepertoire();
   const showsRepertoire = tab.repertoireHints ?? highlighted;
-  const live = useLiveAnalysis() && !panel;
+  // In a game against the engine the colors would tell the best moves.
+  const playing = tab.opponent && tab.opponent.state.type !== "over";
+  const live = useLiveAnalysis() && !panel && !playing;
   const LiveAnalysis = faces.find(({ beside }) => beside.liveAnalysis)?.beside
     .liveAnalysis;
   const [gradedMoves, setGradedMoves] = useState<GradedMove[]>([]);
@@ -319,7 +334,7 @@ export function BoardPage({
             }
           : undefined
       }
-      picture={picture}
+      picture={playable}
       preview={panel ? undefined : preview}
       bottomSide={tab.bottomSide}
       onFlip={tools.turn.run}
@@ -447,7 +462,7 @@ export function BoardPage({
   return (
     <PublishAnalysis value={publish}>
       <main
-        className={panel ? area : tiled}
+        className={panel && !guessing ? area : tiled}
         data-game={tab.game}
         tabIndex={-1}
         aria-label={side && `${side[0]?.toUpperCase()}${side.slice(1)} pane`}
@@ -518,6 +533,14 @@ export function BoardPage({
             {tab.gameData === "closed" && saveMessage}
             {openingMessage}
             {liveMessage}
+            {tab.opponent && (
+              <EnginePlayBar
+                tab={tab}
+                opponent={tab.opponent}
+                boards={boards}
+                analyse={tiles.showEvaluation}
+              />
+            )}
           </>
         )}
         {live && LiveAnalysis && (
@@ -531,7 +554,26 @@ export function BoardPage({
         <ShowOnBoard value={setPreview}>
           {tiles.layer(tileContents, panel !== undefined)}
         </ShowOnBoard>
-        {panel && (
+        {guessing && (
+          <GuessMoves
+            game={tab.game}
+            bottomSide={tab.bottomSide}
+            turnBoard={tools.turn.run}
+            training={guessing}
+            change={(training) =>
+              change({
+                type: "setPanel",
+                game: tab.game,
+                panel: { type: "guess", training },
+              })
+            }
+            close={(place) => {
+              if (place) game.edit({ type: "GoTo", place });
+              change({ type: "setPanel", game: tab.game, panel: undefined });
+            }}
+          />
+        )}
+        {panel && !guessing && (
           <>
             <div className={boardPart}>
               <div className={boardColumn}>
@@ -562,6 +604,13 @@ export function BoardPage({
         )}
         {appearanceOpen && (
           <BoardAppearanceDialog onClose={() => setAppearanceOpen(false)} />
+        )}
+        {playEngineOpen && (
+          <PlayEngineDialog
+            tab={tab}
+            boards={boards}
+            onClose={() => setPlayEngineOpen(false)}
+          />
         )}
         {tab.gameData !== "closed" && (
           <GameDataForm

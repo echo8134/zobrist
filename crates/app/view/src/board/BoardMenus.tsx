@@ -36,11 +36,12 @@ type BoardMenu = {
 };
 
 export function useBoardMenus(
-  { game, panel, picture }: Tab,
+  { game, panel, picture, bottomSide }: Tab,
   change: (change: Change) => void,
   useTool: (tool: NotationTool) => void,
   save: (tool: SaveTool) => void,
   openAppearance: () => void,
+  playEngine: () => void,
   tiles: Tiles,
 ) {
   const [result, setResult] = useState<
@@ -227,6 +228,28 @@ export function useBoardMenus(
                 ...notationView,
                 training: !training,
               }),
+          },
+          {
+            name: "Guess the moves…",
+            disabled: !picture.notation.length,
+            run: () =>
+              change({
+                type: "setPanel",
+                game,
+                panel: {
+                  type: "guess",
+                  training: {
+                    from: picture.place,
+                    side: bottomSide,
+                    guesses: [],
+                  },
+                },
+              }),
+          },
+          {
+            name: "Play against the engine…",
+            disabled: !picture.legalMoves.length,
+            run: playEngine,
           },
         ],
       },

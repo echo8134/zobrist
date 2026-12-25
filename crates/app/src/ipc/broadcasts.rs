@@ -8,7 +8,7 @@ use shakmaty::{Chess, Color, EnPassantMode, Position, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{GameEditor, Place};
-use zobrist_core::game::{Game, Move};
+use zobrist_core::game::{Game, Move, move_number};
 use zobrist_online::FetchError;
 use zobrist_store::{AddedGames, GameKey, PgnBatch};
 
@@ -422,10 +422,9 @@ impl Board {
             }
             position = step.position_after();
             if index + 1 >= FIRST_REPERTOIRE_PLY && known.contains(&position) {
-                let dots = if side == Color::White { "." } else { "..." };
                 matched = Some((
                     index + 1,
-                    format!("{}{dots}{}", before.fullmoves(), step.notation()),
+                    format!("{}{}", move_number(before), step.notation()),
                 ));
             }
         }

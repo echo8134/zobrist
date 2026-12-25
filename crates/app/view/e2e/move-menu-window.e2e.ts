@@ -7,7 +7,7 @@ import {
   rightClick,
 } from "./board";
 import { nativeKey } from "./native-key";
-import { choose, tile } from "./tiles";
+import { boardAction, choose, tile } from "./tiles";
 
 const move = (text: string) =>
   browser.$("main section[aria-label=Notation] ol").$(`button=${text}`);
@@ -70,6 +70,35 @@ describe("the move menu in the desktop window", () => {
       return focused.tagName === "BUTTON" ? focused.textContent : focused.localName;
     `),
     ).toBe("e4");
+  });
+
+  it("gives the keys to the board after a move on it, not to the button pressed before", async () => {
+    const tabs = await browser.$$("header [data-board-tab]").length;
+    const entry = (name: string) =>
+      browser.$(`[role^="menuitem"][aria-label="${name}"]`);
+
+    await browser.keys("!");
+    await expect(entry("! Good move")).toBeFocused();
+    nativeKey("escape");
+    await expect(menu()).not.toExist();
+
+    await boardAction("Undo").click();
+    await play(browser, "c7", "c5", "c5");
+    await browser.keys("?");
+    await expect(entry("? Mistake")).toBeFocused();
+    nativeKey("escape");
+    await expect(menu()).not.toExist();
+
+    await browser.$("header").$("aria/New board").click();
+    await play(browser, "d2", "d4", "d4");
+    nativeKey("enter");
+    await browser.keys(["Control", "a"]);
+    await expect(
+      browser.$('textarea[aria-label="Comment after 1. d4"]'),
+    ).toBeFocused();
+    await expect(browser.$$("header [data-board-tab]")).toBeElementsArrayOfSize(
+      tabs + 1,
+    );
   });
 
   it("opens the app menu and suppresses the native menu on a real right-click", async () => {

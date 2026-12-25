@@ -1,10 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { AnalysisTarget } from "../../component";
 import type { MenuAction, MenuEntries } from "../../controls/Menu";
 import { chosenEngines, EngineTools } from "./EnginesPage";
-import { preferCloud } from "./LichessCloud";
 
 const ask = vi.hoisted(() => vi.fn());
 vi.mock("../../ipc", () => ({ ask }));
@@ -15,7 +14,7 @@ const leela = "/programs/lc0";
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useSyncExternalStore: (_: unknown, current: () => object) =>
-    "removed" in current()
+    Array.isArray(current())
       ? current()
       : {
           entries: [
@@ -30,7 +29,6 @@ vi.mock("react", async (original) => ({
         },
 }));
 
-beforeEach(() => preferCloud(undefined));
 afterEach(() => {
   vi.resetAllMocks();
 });
@@ -135,6 +133,5 @@ test("a full board can still close engines but opens no other", () => {
   expect(entry("ChessDB").disabled).toBe(true);
   expect(run).toBeDefined();
   expect(names).not.toContain("Add engine tile");
-  preferCloud("ChessDB");
-  expect(board([running]).run).toBeUndefined();
+  expect(board([target("ChessDB", true)]).run).toBeUndefined();
 });

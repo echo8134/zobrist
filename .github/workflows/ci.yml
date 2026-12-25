@@ -116,4 +116,8 @@ jobs:
       # zobrist-app embeds the built view when it compiles.
       - run: pnpm --dir crates/app/view install --frozen-lockfile
       - run: pnpm --dir crates/app/view build
+      # Test engines are PowerShell scripts. The first start on a new runner can outlast the five
+      # seconds that an engine has to answer.
+      - if: runner.os == 'Windows'
+        run: powershell.exe -NoProfile -NonInteractive -Command "Start-Sleep -Milliseconds 1"
       - run: cargo nextest run --workspace --all-targets --locked

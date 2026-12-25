@@ -393,7 +393,7 @@ mod tests {
             json!(games.prepare_to_close(false)),
             json!({
                 "type":"PrepareToClose",
-                "message":"An import is still running. zobrist closes when it finishes. Close again to stop it and quit."
+                "message":"An import is still running. Zobrist closes when it finishes. Close again to stop it and quit."
             })
         );
         assert_eq!(

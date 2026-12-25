@@ -276,13 +276,12 @@ export function EngineAnalysis({
   } = useEngineSettings(true);
   const [program, setProgram] =
     useState<Pick<EngineEntry, "name" | "path" | "test">>();
-  const { preferred, available } = useCloudEngines();
+  const { available } = useCloudEngines();
   const display = useEngineDisplay();
   // Without a choice, or when the chosen engine is gone, the tile follows the default.
   const [chosen, setChosen] = useState(() => chosenEngines.get(identity));
-  const chosenCloud = available.find((engine) => engine === chosen);
+  const cloudChoice = available.find((engine) => engine === chosen);
   const chosenLocal = entries?.find(({ path }) => path === chosen);
-  const cloudChoice = chosenCloud ?? (chosenLocal ? undefined : preferred);
   const selected = chosenLocal ?? localDefault;
   const opening = use(StartFaceTasks);
   const [run, setRun] = useState<Run | undefined>(

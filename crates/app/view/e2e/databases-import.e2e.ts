@@ -136,7 +136,7 @@ describe("import a PGN into a local collection", () => {
         await window.close();
         await expect(
           app.$(
-            "p=An import is still running. zobrist closes when it finishes. Close again to stop it and quit.",
+            "p=An import is still running. Zobrist closes when it finishes. Close again to stop it and quit.",
           ),
         ).toBeDisplayed();
         await check(app, window, release);

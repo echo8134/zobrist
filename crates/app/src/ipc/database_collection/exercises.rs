@@ -9,7 +9,7 @@ use shakmaty::{Chess, Color, EnPassantMode, Position as _, Square, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{MoveSymbol, board_target};
-use zobrist_core::game::{Game, Move, Step};
+use zobrist_core::game::{Game, Move, Step, move_number};
 use zobrist_store::{NameColumn, NameKind, NameQuery};
 
 use super::{database_error, open_database};
@@ -74,7 +74,7 @@ pub struct ExercisePosition {
 }
 
 impl ExercisePosition {
-    pub(super) fn new(position: &Chess, last_move: Option<MoveSquares>) -> Self {
+    pub(in crate::ipc) fn new(position: &Chess, last_move: Option<MoveSquares>) -> Self {
         Self {
             fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
             turn: position.turn().into(),
@@ -100,7 +100,7 @@ pub struct ExerciseMove {
 
 impl ExerciseMove {
     /// The legal move that the player made on the board.
-    pub(super) fn find(self, position: &Chess) -> Option<shakmaty::Move> {
+    pub(in crate::ipc) fn find(self, position: &Chess) -> Option<shakmaty::Move> {
         position.legal_moves().into_iter().find(|candidate| {
             candidate.from() == Some(self.from)
                 && candidate.promotion() == self.promotion.map(Into::into)
@@ -199,16 +199,17 @@ fn mistakes(game: &Game) -> impl Iterator<Item = MarkedMistake<'_>> {
 }
 
 fn numbered(step: &Step<'_>) -> String {
-    let before = step.position_before();
-    let dots = before.turn().fold_wb(".", "...");
-    format!("{}{dots} {}", before.fullmoves(), step.notation())
+    format!(
+        "{} {}",
+        move_number(step.position_before()),
+        step.notation()
+    )
 }
 
 /// A move with its number, like `9... Nc6`.
-pub(super) fn numbered_move(before: &Chess, played: shakmaty::Move) -> String {
-    let dots = before.turn().fold_wb(".", "...");
+pub(in crate::ipc) fn numbered_move(before: &Chess, played: shakmaty::Move) -> String {
     let san = shakmaty::san::SanPlus::from_move(before.clone(), played);
-    format!("{}{dots} {san}", before.fullmoves())
+    format!("{} {san}", move_number(before))
 }
 
 impl BetterLine {

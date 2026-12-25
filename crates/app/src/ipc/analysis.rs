@@ -3,9 +3,17 @@
 mod cloud;
 use cloud::CloudEngine;
 pub use cloud::{CloudAnswer, CloudLookup, CloudVariation};
+mod guess;
+use guess::GuessEngine;
+pub use guess::{
+    GuessAction, GuessAnswer, GuessPlace, GuessRefusal, GuessRequest, GuessStep, GuessVerdict,
+};
 mod live;
 use live::LiveSlot;
 pub use live::{LiveAnalysis, LiveQuery};
+mod opponent;
+use opponent::OpponentSlot;
+pub use opponent::{EngineGameAction, EngineGameAnswer, NewEngineGame};
 mod review;
 use review::ReviewSlot;
 pub use review::{GameReview, ReviewAction};
@@ -62,6 +70,22 @@ pub enum AnalysisRequest {
         game: usize,
         /// The operation for its run.
         action: ReviewAction,
+    },
+    /// Let the player guess the moves of an open game, which stays as it is.
+    GuessMove(GuessRequest),
+    /// Ask a registered engine at which strengths it can play.
+    EngineStrengths {
+        /// The registered program.
+        engine: PathBuf,
+    },
+    /// Begin a game against an engine on a new board.
+    PlayEngine(NewEngineGame),
+    /// Go on with the game against an engine on this board.
+    EngineGame {
+        /// The open game's number.
+        game: usize,
+        /// What the player does.
+        action: EngineGameAction,
     },
     /// Grade the moves of the current position for a piece in the player's hand.
     LiveAnalysis(LiveQuery),
@@ -271,7 +295,9 @@ pub(super) struct BoardAnalysis {
     // Match the page's ten-tile limit. A slow handshake must not block a neighbouring search.
     tiles: [Mutex<TileAnalysis>; 10],
     review: ReviewSlot,
+    guesses: GuessEngine,
     live: LiveSlot,
+    opponent: OpponentSlot,
 }
 
 impl BoardAnalysis {
@@ -328,7 +354,9 @@ pub(super) fn close(board: &BoardAnalysis) {
         analysis.stop(usize::MAX);
     }
     board.review.close();
+    board.guesses.close();
     board.live.close();
+    board.opponent.close();
 }
 
 impl AnalysisRequest {
@@ -348,6 +376,12 @@ impl AnalysisRequest {
             Self::ReviewGame { game, action } => {
                 return review::answer(action, game, games, directory).await;
             }
+            Self::GuessMove(request) => return request.answer(games, directory).await,
+            Self::EngineStrengths { engine } => {
+                return opponent::strengths(engine, directory).await;
+            }
+            Self::PlayEngine(new) => return new.answer(games, directory).await,
+            Self::EngineGame { game, action } => return action.answer(game, games).await,
             Self::LiveAnalysis(query) => return query.answer(games, directory).await,
         };
         let target = games.games.lock().await.open_games.get(&game).map(|open| {

@@ -97,8 +97,6 @@
   border-top: 1px solid var(--list-line-color);
 }
 
-/* The web client has no menu for a line, so there the row itself holds the text. */
-.panel li:not(:has(> button)),
 .panel li button {
   display: flex;
   align-items: center;
@@ -123,6 +121,12 @@
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The web client has no menu that shows a whole line, so there a long line wraps. */
+.panel li:not(:has(> button)) {
+  display: flex;
+  gap: var(--position-button-gap);
 }
 
 .panel ol {

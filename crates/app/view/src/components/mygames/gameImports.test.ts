@@ -43,7 +43,7 @@ beforeEach(() => {
 test("the report names what was added, what was known and what was left out", () => {
   const rook = "/data/Lichess RookExample.zobrist";
   expect(importReport({ added: 2, skipped: 1, leftOut: 1, path: rook })).toBe(
-    "Added 2 games to Lichess RookExample. Skipped 1 game already in the collection. Left out 1 game that zobrist could not read, such as a chess variant.",
+    "Added 2 games to Lichess RookExample. Skipped 1 game already in the collection. Left out 1 game that Zobrist could not read, such as a chess variant.",
   );
   expect(
     importReport({

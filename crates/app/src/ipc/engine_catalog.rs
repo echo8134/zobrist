@@ -1505,7 +1505,7 @@ mod tests {
         assert!(games.start_write(&disconnect)?.is_none());
         assert_eq!(
             json!(games.prepare_to_close(false))["message"],
-            "A download is still running. zobrist closes when it finishes. Close again to stop it and quit."
+            "A download is still running. Zobrist closes when it finishes. Close again to stop it and quit."
         );
         assert_eq!(json!(games.prepare_to_close(true))["message"], json!(null));
         assert_eq!(

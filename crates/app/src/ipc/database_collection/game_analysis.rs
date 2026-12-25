@@ -25,8 +25,11 @@ use crate::ipc::{
 /// The games the player selected, and what to find out about them.
 #[derive(Deserialize, TS)]
 pub struct GamesToAnalyse {
-    /// Collection containing the games. It stays unchanged.
+    /// Collection or PGN file containing the games. It stays unchanged.
     path: PathBuf,
+    /// Present for a PGN file: the version its list was read from.
+    #[ts(optional)]
+    pgn_version: Option<String>,
     /// Distinct original game numbers, in the order the player sees them.
     #[ts(type = "Array<number>")]
     numbers: Vec<NonZeroU64>,
@@ -372,7 +375,7 @@ impl GamesToAnalyse {
         if task.stop.load(Ordering::Acquire) {
             return Ok(AnalysisEnd::Stopped);
         }
-        let games = selection::selected(&self.path, &self.numbers)?;
+        let games = selection::chosen(&self.path, self.pgn_version.as_deref(), &self.numbers)?;
         let engine = match self.engine {
             Some(work) => Some((program_to_start(directory, None)?, work)),
             None if self.reference.is_some() => None,
@@ -680,6 +683,38 @@ done
     }
 
     #[test]
+    fn analyses_games_of_a_pgn_file_until_the_file_changes() -> io::Result<()> {
+        let club = Club::new()?.with_engine()?;
+        let pgn = club.file("Club.pgn");
+        let (_, _, version) = zobrist_store::list_pgn_games(&pgn)?;
+        let analyse = |destination: &str| {
+            let request = json!({
+                "type":"AnalyseDatabaseGames","path":pgn,"pgn_version":version,"numbers":[2, 1],
+                "destination":club.file(destination),"reference":null,
+                "engine":{"thinking_time":20,"mark_mistakes":false}
+            });
+            club.run_after(&request, || ())
+        };
+        let source = fs::read(&pgn)?;
+        let analysis = analyse("Analysed.zobrist")?;
+        assert_eq!(analysis["end"], json!({"type":"Saved","failure":null}));
+        assert_eq!(analysis["finished"][0]["white"], "Cora");
+        assert_eq!(analysis["finished"][1]["white"], "Ada");
+        assert_eq!(fs::read(&pgn)?, source);
+
+        fs::write(&pgn, "1. b4 *\n")?;
+        assert_eq!(
+            analyse("Late.zobrist")?["end"],
+            json!({
+                "type":"Failed",
+                "message":"This file changed since the list was read. Reopen the file and choose the game again."
+            })
+        );
+        assert!(!club.file("Late.zobrist").exists());
+        Ok(())
+    }
+
+    #[test]
     fn marks_mistakes_and_counts_them_for_each_side() -> io::Result<()> {
         let club = Club::new()?;
         let club = club.with_engine()?;
@@ -801,6 +836,7 @@ done
         let path = club.file("Club.zobrist");
         let request = GamesToAnalyse {
             path: path.clone(),
+            pgn_version: None,
             numbers: vec![NonZeroU64::MIN],
             destination: club.file("New.zobrist"),
             engine: None,
@@ -1006,7 +1042,7 @@ done
         let (analysis, ()) = club.during_second_game(&[1, 2], || {
             assert_eq!(
                 json!(club.games.prepare_to_close(false))["message"],
-                "An analysis is still running. zobrist closes when it finishes. Close again to stop it and quit."
+                "An analysis is still running. Zobrist closes when it finishes. Close again to stop it and quit."
             );
             club.games.prepare_to_close(true);
         })?;
