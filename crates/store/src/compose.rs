@@ -13,7 +13,7 @@ use zobrist_core::pgn::Entry;
 
 use crate::codec::{self, Decoder, Dictionary, Location};
 use crate::storage::{Source, VALUES};
-use crate::writer::{Exchange, Growth, STAGED, stage};
+use crate::writer::{Exchange, Growth, STAGED, publish_new, stage};
 use crate::{Database, DatabaseWriter, PendingWrite, PgnBatch, PgnWriteConflict, StagingDirectory};
 
 impl Database {
@@ -581,7 +581,7 @@ impl PgnBatch {
                 let prepared = writer.complete(&task)?;
                 task.begin_publication()?;
                 remember(&mut Database::open(&prepared).map_err(io::Error::other)?)?;
-                fs::hard_link(prepared, path)?;
+                publish_new(&prepared, &path)?;
                 drop(writer);
                 parent.sync_all()?;
                 Ok(report)
@@ -750,7 +750,7 @@ fn copy_verified(source: &Path, destination: &Path, task: &PendingWrite) -> io::
     drop(copy);
     let parent = crate::open_directory(target.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     task.begin_publication()?;
-    fs::hard_link(&path, &target)?;
+    publish_new(&path, &target)?;
     drop(staging);
     parent.sync_all()?;
     Ok(games)
