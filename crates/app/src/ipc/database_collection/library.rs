@@ -17,7 +17,7 @@ use zobrist_store::{
     compose_collection, import_pgn_export_for_task, read_pgn_game,
 };
 
-use crate::ipc::drawing::BoardShapes;
+use crate::ipc::BoardShapes;
 use crate::ipc::file_collection::new_database_name;
 use crate::ipc::local_library::{self, LibraryFolder, plain};
 use crate::ipc::{DatabaseGame, MoveSquares};
