@@ -1,8 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { answer } from "./answers";
 import type { Client, Library } from "./api";
+import { openBoards } from "./boards";
 import { openGames } from "./games";
 import program from "./rust/zobrist_browser_bg.wasm?url&inline";
+import { browserShelf, type TabRecord } from "./session";
 import { samplePgn } from "./tourSteps";
 import { welcomeAnswers, withoutSample } from "./welcome";
 
@@ -15,6 +17,11 @@ vi.mock("./rust/zobrist_browser", async (original) => {
   const module = await WebAssembly.compile(await file.arrayBuffer());
   return { ...rust, default: async () => rust.initSync({ module }) };
 });
+
+vi.mock("./session", async (original) => ({
+  ...(await original<typeof import("./session")>()),
+  browserShelf: vi.fn(),
+}));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -79,6 +86,21 @@ test("no welcome when the server or the storage gives no answer", async () => {
   expect(await closed.isNew()).toBe(false);
 });
 
+test("the welcome ends for this visit even if the browser cannot store it", async () => {
+  const visitor = visit(async () => nothing);
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("The storage is full.");
+      },
+    },
+  });
+  expect(await visitor.isNew()).toBe(true);
+  expect(await visitor.end()).toEqual({ type: "EndWelcome" });
+  expect(await visitor.isNew()).toBe(false);
+});
+
 test("the page keeps every open game but the sample of the tour", async () => {
   const { games, kept } = withoutSample(await openGames(vi.fn()));
   const paste = (text: string) =>
@@ -88,4 +110,26 @@ test("the page keeps every open game but the sample of the tour", async () => {
   expect(sample?.picture.notation).toHaveLength(33);
   expect(games.numbers()).toEqual([own?.game, sample?.game]);
   expect(kept.numbers()).toEqual([own?.game]);
+});
+
+test("the boards of the page leave the sample out of what they store", async () => {
+  vi.stubGlobal("window", new EventTarget());
+  const stored: TabRecord[] = [];
+  vi.mocked(browserShelf).mockReturnValue({
+    tab: async () => "tab",
+    claim: async () => true,
+    records: async () => [],
+    put: async (record) => void stored.push(structuredClone(record)),
+    remove: async () => {},
+    announce: () => {},
+    hear: () => {},
+  });
+  const { games, keeper } = await openBoards();
+  await keeper.signIn({} as Client, "falk");
+  const paste = (text: string) =>
+    answer(games.answers, { type: "OpenPgnText", text });
+  const own = (await paste("1. e4 *")).opened;
+  await paste(samplePgn);
+  await keeper.select(own?.game ?? 0);
+  expect(stored.at(-1)?.boards.map(({ pgn }) => pgn)).toEqual(["1. e4 *\n"]);
 });

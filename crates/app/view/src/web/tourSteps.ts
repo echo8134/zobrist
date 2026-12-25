@@ -24,7 +24,7 @@ export const phoneWelcome = {
     "Play moves on the board, and Zobrist writes them down. Go back and play another move to start a variation.",
     "To bring in a game, choose Paste PGN under More.",
     "Save keeps the game in your account. Files opens it again.",
-    "A wide window also has a guided tour, under Application.",
+    "A wide window has a guided tour in its Application menu.",
   ],
 };
 
