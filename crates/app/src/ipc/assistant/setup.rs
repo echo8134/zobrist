@@ -145,7 +145,7 @@ mod tests {
                     "Zobrist shows the reason on its page.", "The engine disconnected."
                 ],
                 "databases": [{
-                    "file": "lines.zobrist", "title": "Caro-Kann", "used_as": "BlackRepertoire",
+                    "file": "lines.zobrist", "title": "Caro-Kann", "used_as": ["BlackRepertoire"],
                     "favourite": true, "games": null
                 }],
                 "pgn_files_and_folders": [{"kind": "File", "name": "club.pgn"}],
@@ -156,7 +156,7 @@ mod tests {
                 "connected_sites": {"lichess": true, "chess_com": false},
                 "board_settings": {
                     "piece_set": "cburnett", "board_palette": "azure", "show_coordinates": true,
-                    "piece_size": 100, "highlight_repertoire": false, "live_analysis": false
+                    "piece_size": 100, "highlight_repertoire": false, "rated_moves": "none"
                 }
             })
         );
