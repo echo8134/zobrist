@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { App, DatabaseControls, Game } from "../../component";
 import type { GameLine } from "../../controls/GameRows";
 import type { MenuEntries } from "../../controls/Menu";
+import type { DesktopRequest } from "../../generated/DesktopRequest";
 
 const ask = vi.hoisted(() => vi.fn());
 const toolbar = vi.hoisted(() =>
@@ -227,48 +228,68 @@ test("refusals have fixed messages and cloud keys stay apart from other sources"
   expect(ask).not.toHaveBeenCalled();
 });
 
+type Answers = (type: DesktopRequest["type"]) => boolean;
+const everything: Answers = () => true;
+/** The web app answers for the Cloud, and for no database on a device or at Lichess. */
+const cloudOnly: Answers = (type) => type.includes("Cloud");
+
 /** Draws the database tools of one board and returns its Cloud button. */
 async function drawTools(
   controls: Pick<DatabaseControls, "addReference" | "references">,
   board: object = {},
+  answered: Answers = everything,
 ) {
-  const { BoardIdentity } = await import("../../component");
+  const { Answered, BoardIdentity } = await import("../../component");
   const { DatabaseTools } = await import("./DatabasePane");
   renderToStaticMarkup(
-    <BoardIdentity value={board}>
-      <DatabaseTools
-        comparisonTarget={undefined}
-        showComparison={undefined}
-        closeComparison={undefined}
-        {...controls}
-      />
-    </BoardIdentity>,
+    <Answered value={answered}>
+      <BoardIdentity value={board}>
+        <DatabaseTools
+          comparisonTarget={undefined}
+          showComparison={undefined}
+          closeComparison={undefined}
+          {...controls}
+        />
+      </BoardIdentity>
+    </Answered>,
   );
   const button = cloudButton.mock.lastCall?.[0];
   if (!button) throw new Error("Cloud button");
   return button;
 }
 
-async function drawPane(face: object, board: object = {}) {
-  const { BoardIdentity, FaceIdentity } = await import("../../component");
+async function drawPane(
+  face: object,
+  board: object = {},
+  answered: Answers = everything,
+) {
+  const { Answered, BoardIdentity, FaceIdentity } = await import(
+    "../../component"
+  );
   const { DatabasePane } = await import("./DatabasePane");
   return renderToStaticMarkup(
-    <BoardIdentity value={board}>
-      <FaceIdentity value={face}>
-        <DatabasePane
-          game={{ id: 1, picture: { revision: 4 } } as Game}
-          app={{} as App}
-        />
-      </FaceIdentity>
-    </BoardIdentity>,
+    <Answered value={answered}>
+      <BoardIdentity value={board}>
+        <FaceIdentity value={face}>
+          <DatabasePane
+            game={{ id: 1, picture: { revision: 4 } } as Game}
+            app={{} as App}
+          />
+        </FaceIdentity>
+      </BoardIdentity>
+    </Answered>,
   );
 }
 
 /** Draws the panel and runs its effects, as the browser does for a panel on screen. */
-async function showPane(face: object, board: object = {}) {
+async function showPane(
+  face: object,
+  board: object = {},
+  answered: Answers = everything,
+) {
   remembered.marker = { closest: () => null };
   effects.length = 0;
-  const pane = await drawPane(face, board);
+  const pane = await drawPane(face, board, answered);
   for (const run of effects.splice(0)) run();
   return pane;
 }
@@ -900,6 +921,42 @@ test.each([
   },
 );
 
+test("without databases on a device the tools offer only the Cloud and its open tile", async () => {
+  await connectedSearch();
+  const tile = { tile: {}, reveal: vi.fn(), close: vi.fn() };
+  const tools = await drawTools(
+    { addReference: undefined, references: [tile] },
+    {},
+    cloudOnly,
+  );
+  expect(toolbar).not.toHaveBeenCalled();
+  expect(listed(tools).map(({ name }) => name)).toEqual([
+    "Alpha Games",
+    "Beta Games",
+  ]);
+  expect(tools.active).toBe(false);
+  expect(tools.disabled).toBe(false);
+  pick(tools, "Beta Games");
+  expect(tile.reveal).toHaveBeenCalledOnce();
+});
+
+test("without databases on a device the tile starts at the collections and sends no position", async () => {
+  const search = await connectedSearch();
+  const face = {};
+  expect(await showPane(face, {}, cloudOnly)).toBe("");
+  expect(search.positionSearch(face).cloud()).toEqual({
+    collection: undefined,
+    page: 1,
+  });
+  const catalog = await showPane(face, {}, cloudOnly);
+  expect(catalog).toContain("Choose a collection.");
+  expect(catalog).not.toContain("Compare");
+  expect(await showPane(face)).toContain("Compare");
+  await wait(1000);
+  expect(asked("SearchCloudPosition")).toEqual([]);
+  expect(asked("SearchDatabasePosition")).toEqual([]);
+});
+
 test("a signed-out player gets a sign-in and no error", async () => {
   const search = await connectedSearch({
     type: "Refused",
@@ -1035,6 +1092,29 @@ test("concurrent tiles share one connection request", async () => {
   next("ConnectCloud").reject(new Error("https://private-host.invalid"));
   await wait();
   expect(search.cloudSession.current()).toEqual(failed);
+});
+
+test("another account gets its own collections and never those of the last one", async () => {
+  const search = await import("./positionSearch");
+  search.cloudSession.accountChanged();
+  expect(ask).not.toHaveBeenCalled();
+
+  search.cloudSession.connect();
+  await wait();
+  search.cloudSession.accountChanged();
+  expect(asked("ConnectCloud")).toHaveLength(2);
+  await answer("ConnectCloud", granted);
+  expect(search.cloudSession.current()).toEqual({ type: "Connecting" });
+  await answer("ConnectCloud", connected);
+  expect(search.cloudSession.current()).toEqual(connected);
+
+  const board = {};
+  search.pickCloud(board, "alpha");
+  expect(search.cloudDestination(board)?.id).toBe("alpha");
+  search.cloudSession.accountChanged();
+  expect(search.cloudSession.current()).toEqual({ type: "Connecting" });
+  await answer("ConnectCloud", connected);
+  expect(search.cloudDestination(board)).toBeUndefined();
 });
 
 test("cloud searches are debounced, serialized across tiles and latest wins", async () => {

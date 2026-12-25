@@ -1,16 +1,21 @@
-import { useEffect, useState } from "react";
+import { type ComponentProps, use, useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
-import { Answered, ExerciseBoard, PreviewBoard } from "../component";
+import { Answered, ExerciseBoard, PreviewBoard, Site } from "../component";
+import { RecordActivity } from "../controls/activityEvents";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
+import { Phone } from "../phone/Phone";
 import styles from "./AppFrame.module.css";
+import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
+import { cloudAccountChanged } from "./cloudAccount";
 import { cloudAnswers } from "./cloudAnswers";
 import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
+import { usePhoneView } from "./phone";
 import { takeSentGame } from "./sentGame";
 
 const { problem: problemLine } = styles;
@@ -40,12 +45,16 @@ async function openSent({ pgn }: Draft) {
 export default function AppFrame({
   api,
   account,
+  site,
 }: {
   api: Client;
   account: string;
+  site: ComponentProps<typeof Site>["value"];
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
+  const phone = usePhoneView();
+  const record = use(RecordActivity);
   useEffect(() => {
     let left = false;
     let stop = () => {};
@@ -64,7 +73,12 @@ export default function AppFrame({
         ...start,
         ...games.answers,
         ...engine.answers,
-        ...cloudAnswers({ api, boards: games, searched: () => {} }),
+        ...cloudAnswers({
+          api,
+          boards: games,
+          searched: (found) =>
+            record({ kind: "searched", place: "position", found }),
+        }),
         ...filesAnswers(api, account),
         ...answers,
       });
@@ -72,6 +86,7 @@ export default function AppFrame({
         leave();
         engine.stop();
       };
+      cloudAccountChanged();
       setReady(true);
     }
     begin().catch(() =>
@@ -81,7 +96,7 @@ export default function AppFrame({
       left = true;
       stop();
     };
-  }, [api, account]);
+  }, [api, account, record]);
 
   return (
     <div className="desktop appFrame">
@@ -95,11 +110,13 @@ export default function AppFrame({
       )}
       {ready && (
         <Answered value={answered}>
-          <PreviewBoard value={ReadOnlyBoard}>
-            <ExerciseBoard value={MoveBoard}>
-              <Frame />
-            </ExerciseBoard>
-          </PreviewBoard>
+          <Site value={site}>
+            <PreviewBoard value={ReadOnlyBoard}>
+              <ExerciseBoard value={MoveBoard}>
+                {phone ? <Phone inBrowser /> : <Frame />}
+              </ExerciseBoard>
+            </PreviewBoard>
+          </Site>
         </Answered>
       )}
     </div>
