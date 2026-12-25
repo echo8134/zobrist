@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter";
 import "./web.css";
 import { LogOut } from "lucide-react";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BoardSettingsProvider } from "../board/BoardSettings";
@@ -25,6 +25,9 @@ import { startWebTheme } from "./theme";
 
 const address = new URLSearchParams(location.search);
 const codeRequested = address.has("access-code");
+/** The frame of the desktop app, until it can take the place of this page. */
+const frameRequested = address.has("frame");
+const AppFrame = lazy(() => import("./AppFrame"));
 const initialError = loginMessage(address.get("login"));
 keepSentGame();
 if (initialError) history.replaceState(null, "", location.pathname);
@@ -249,16 +252,26 @@ function Workspace({
   }, [api, retry, signOut, update]);
   useUnloadWarning(dirty || saving);
 
+  const offline = status === "offline" && (
+    <p className="notice" role="alert">
+      Could not verify your session.{" "}
+      <button type="button" onClick={() => setRetry(retry + 1)}>
+        Try again
+      </button>
+    </p>
+  );
+  if (frameRequested)
+    return (
+      <>
+        {offline}
+        <div hidden={status !== "ready"}>
+          <AppFrame />
+        </div>
+      </>
+    );
   return (
     <>
-      {status === "offline" && (
-        <p className="notice" role="alert">
-          Could not verify your session.{" "}
-          <button type="button" onClick={() => setRetry(retry + 1)}>
-            Try again
-          </button>
-        </p>
-      )}
+      {offline}
       <div hidden={status !== "ready"}>
         {expiring && dirty && !saving && (
           <p className="notice" role="alert">
