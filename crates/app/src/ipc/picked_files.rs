@@ -6,9 +6,12 @@
 //! A PGN on its way out is complete in the cache before anyone else gets it. For another app it
 //! stays there until the next export or start, because nobody says when that app has read it.
 
+use std::collections::VecDeque;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use tauri::Url;
 
 use super::file_collection::{allowed_name, check_database_source};
 
@@ -56,14 +59,37 @@ fn emptied(cache: &Path, folder: &str) -> io::Result<PathBuf> {
     Ok(folder)
 }
 
+/// The files that other apps gave to this one, until the page asks for them.
+#[derive(Default)]
+struct Received(Mutex<VecDeque<Url>>);
+
+impl Received {
+    /// Any app can send any address. One of a path could name a private file of this app.
+    fn add(&self, addresses: Vec<Url>) {
+        let content = addresses
+            .into_iter()
+            .filter(|address| address.scheme() == "content");
+        self.files().extend(content);
+    }
+
+    fn next(&self) -> Option<Url> {
+        self.files().pop_front()
+    }
+
+    fn files(&self) -> MutexGuard<'_, VecDeque<Url>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 #[cfg(target_os = "android")]
 mod android {
     use serde::Deserialize;
     use serde_json::json;
     use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
-    use tauri::{Manager as _, Url, Window, Wry};
+    use tauri::{AppHandle, Manager as _, Url, Window, Wry};
 
-    use super::{EXPORTED, Path, PathBuf, clear, delete, io, place, place_for_export};
+    use super::{EXPORTED, Path, PathBuf, Received, clear, delete, io, place, place_for_export};
+    use crate::ipc::Response;
     use crate::ipc::database_collection::{PgnReceiver, write_pgn};
     use crate::ipc::file_collection::file_dialog;
 
@@ -84,9 +110,26 @@ mod android {
                 let class = api
                     .register_android_plugin("io.github.echo8134.zobrist.nightly", "PickedFiles")?;
                 app.manage(PickedFiles(class));
+                app.manage(Received::default());
                 Ok(())
             })
             .build()
+    }
+
+    /// Keeps what another app gave to this one and tells the page, which may not be there yet.
+    pub(crate) fn receive(app: &AppHandle, addresses: Vec<Url>) {
+        app.state::<Received>().add(addresses);
+        if let Some(window) = app.get_webview_window("main") {
+            // A page that is not there asks when it starts.
+            window.eval("dispatchEvent(new Event('filereceived'))").ok();
+        }
+    }
+
+    /// Answers with a copy of the next file that another app gave to this one.
+    pub(crate) fn take_received(window: &Window) -> io::Result<Response> {
+        let address = window.state::<Received>().next();
+        let path = address.map(|address| copy(window, &address)).transpose()?;
+        Ok(Response::TakeReceivedFile { path })
     }
 
     /// Copies the picked file if a database can be made from it.
@@ -111,7 +154,7 @@ mod android {
         window: &Window,
         database: &Path,
         receiver: PgnReceiver,
-    ) -> io::Result<Option<u64>> {
+    ) -> io::Result<Response> {
         let files = window.state::<PickedFiles>();
         let cache = window.path().app_cache_dir().map_err(io::Error::other)?;
         let (_turn, path) = place_for_export(&cache, database)?;
@@ -136,18 +179,18 @@ mod android {
                 // The file is at its place or nowhere, and the next start deletes a copy that stayed.
                 delete(&cache.join(EXPORTED)).ok();
                 match saved {
-                    None => return Ok(None),
+                    None => return Ok(Response::ExportDatabase { games: None }),
                     Some(saved) => saved.map_err(|error| {
                         io::Error::other(format!("Could not save the PGN file. {error}"))
                     })?,
                 }
             }
         }
-        Ok(Some(games))
+        Ok(Response::ExportDatabase { games: Some(games) })
     }
 }
 #[cfg(target_os = "android")]
-pub(crate) use android::{copy, export, plugin};
+pub(crate) use android::{copy, export, plugin, receive, take_received};
 
 #[cfg(test)]
 mod tests {
@@ -203,6 +246,25 @@ mod tests {
         assert!(next.join().unwrap()?.ends_with("Team.pgn"));
         assert!(!first.exists());
         Ok(())
+    }
+
+    #[test]
+    fn each_received_file_is_taken_once_and_no_path_is_accepted() {
+        let received = Received::default();
+        assert_eq!(received.next(), None);
+        let addresses = [
+            "content://mail/1",
+            "file:///data/user/0/zobrist/databases.json",
+            "https://example.org/club.pgn",
+            "content://files/club.pgn",
+        ];
+        received.add(addresses.map(|address| address.parse().unwrap()).into());
+        assert_eq!(received.next().unwrap().as_str(), "content://mail/1");
+        assert_eq!(
+            received.next().unwrap().as_str(),
+            "content://files/club.pgn"
+        );
+        assert_eq!(received.next(), None);
     }
 
     #[test]

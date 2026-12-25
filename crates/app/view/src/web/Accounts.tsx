@@ -3,6 +3,7 @@ import {
   type Account,
   type AccountDecision,
   type Client,
+  type Invited,
   message,
   type Register,
   type Tier,
@@ -131,7 +132,18 @@ export function Accounts({ api }: { api: Client }) {
         </p>
       )}
       {register && (
-        <AccountList register={register} busy={busy} decide={decide} />
+        <>
+          <NewAccounts
+            // A new entry on the list empties the form.
+            key={register.invited.length}
+            register={register}
+            site={window.location.origin}
+            busy={busy}
+            invite={(invited) => void change(api.invite(invited))}
+            uninvite={(email) => void change(api.uninvite(email))}
+          />
+          <AccountList register={register} busy={busy} decide={decide} />
+        </>
       )}
     </>
   );
@@ -293,3 +305,102 @@ function AccountRow({
     </li>
   );
 }
+
+/** Accounts that an administrator creates by address, before anybody has signed up with it. */
+export function NewAccounts({
+  register: { invited, accountBytes },
+  site,
+  busy,
+  invite,
+  uninvite,
+}: {
+  register: Register;
+  site: string;
+  busy: boolean;
+  invite: (invited: Invited) => void;
+  uninvite: (email: string) => void;
+}) {
+  return (
+    <>
+      <form
+        className="newAccount"
+        autoComplete="off"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const entered = new FormData(event.currentTarget);
+          invite({
+            email: String(entered.get("email")).trim(),
+            storageBytes: Math.round(Number(entered.get("limit")) * GIGABYTE),
+          });
+        }}
+      >
+        <label>
+          New account for
+          <input
+            name="email"
+            type="email"
+            placeholder="Email address"
+            required
+            disabled={busy}
+          />
+        </label>
+        <label>
+          Limit in GB
+          <input
+            name="limit"
+            className="limit"
+            type="number"
+            min="0"
+            step="any"
+            required
+            defaultValue={Number((accountBytes / GIGABYTE).toFixed(9))}
+            disabled={busy}
+          />
+        </label>
+        <button type="submit" className="primary" disabled={busy}>
+          Create account
+        </button>
+      </form>
+      {invited.length > 0 && (
+        <ul className="accounts" aria-label="Not signed up yet">
+          {invited.map(({ email, storageBytes }) => (
+            <li key={email}>
+              <strong className="truncate">{email}</strong>
+              <span className="state">Not signed up yet</span>
+              <span className="contact">{size(storageBytes)}</span>
+              <div className="choices">
+                <a
+                  className="actionButton decision"
+                  href={mailTo(
+                    email,
+                    "Your Zobrist account",
+                    welcome(site, email),
+                  )}
+                >
+                  Write email
+                </a>
+                <button
+                  type="button"
+                  className="actionButton decision"
+                  disabled={busy}
+                  onClick={() => uninvite(email)}
+                >
+                  Remove
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** The "@" stays as it is, because not every mail program understands its encoded form. */
+const mailTo = (email: string, subject: string, body: string) =>
+  `mailto:${email.split("@").map(encodeURIComponent).join("@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+const welcome = (site: string, email: string) => `Hello,
+
+I created an account for you on Zobrist. Open ${site} and sign up with the address ${email}, by email or with Google. You choose your own password.
+`;
