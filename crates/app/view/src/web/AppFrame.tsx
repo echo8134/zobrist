@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
@@ -8,11 +8,9 @@ import styles from "./AppFrame.module.css";
 import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
-import { hearRefusals, openBoards } from "./boards";
-import { finishComments } from "./drafts";
+import { hearRefusals, keeperOfBoards, openBoards } from "./boards";
 import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
-import type { Games } from "./games";
 import { answered } from "./invoke";
 import { usePhoneView } from "./phone";
 import { puzzleAnswers } from "./puzzles";
@@ -51,17 +49,13 @@ export default function AppFrame({
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
-  const open = useRef<Games>(undefined);
-  const phone = usePhoneView(() => {
-    if (open.current) finishComments(open.current);
-  });
+  const phone = usePhoneView(() => void keeperOfBoards()?.changeView());
   useEffect(() => {
     let left = false;
     let stop = () => {};
     async function begin() {
       const { games, keeper } = await openBoards();
       if (left) return;
-      open.current = games;
       hearRefusals(setProblem);
       const answers = await keeper.signIn(api, account);
       const rust = await import("./rust/zobrist_browser");
