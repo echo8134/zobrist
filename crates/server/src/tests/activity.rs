@@ -50,7 +50,7 @@ impl Preview {
         preview
     }
 
-    async fn log(
+    async fn activity(
         &self,
         method: Method,
         path: &str,
@@ -70,14 +70,14 @@ impl Preview {
 
     async fn answer(&self, code: &str, answer: &Value) {
         assert_eq!(
-            self.log(Method::PUT, SETTINGS, code, answer, StatusCode::OK)
+            self.activity(Method::PUT, SETTINGS, code, answer, StatusCode::OK)
                 .await,
             *answer
         );
     }
 
     async fn send(&self, code: &str, batch: &Value, status: StatusCode) -> Value {
-        self.log(Method::POST, LOG, code, batch, status).await
+        self.activity(Method::POST, LOG, code, batch, status).await
     }
 
     /// A refused batch, with the seconds after which the app may try again.
@@ -251,13 +251,13 @@ async fn topics_need_a_yes_of_their_own_and_go_without_the_rest() {
     ] {
         let status = StatusCode::UNPROCESSABLE_ENTITY;
         preview
-            .log(Method::PUT, SETTINGS, &preview.bob, &invalid, status)
+            .activity(Method::PUT, SETTINGS, &preview.bob, &invalid, status)
             .await;
     }
     let long = json!({"log":"no","text":1,"note":"a".repeat(1024)});
     let status = StatusCode::PAYLOAD_TOO_LARGE;
     preview
-        .log(Method::PUT, SETTINGS, &preview.bob, &long, status)
+        .activity(Method::PUT, SETTINGS, &preview.bob, &long, status)
         .await;
 }
 
@@ -318,7 +318,7 @@ async fn entries_go_after_90_days_and_when_the_player_asks() {
     assert_eq!(preview.stored("bob").len(), 2);
     assert_eq!(
         preview
-            .log(
+            .activity(
                 Method::DELETE,
                 LOG,
                 &preview.bob,
@@ -505,7 +505,7 @@ async fn the_log_exists_only_when_the_configuration_turns_it_on() {
         (Method::DELETE, LOG),
     ] {
         preview
-            .log(
+            .activity(
                 method,
                 path,
                 &preview.bob,
