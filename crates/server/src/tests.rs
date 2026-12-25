@@ -1,5 +1,6 @@
 mod analyses;
 mod diagnostics;
+mod downloads;
 mod editor;
 mod feedback;
 mod log;
@@ -154,6 +155,7 @@ async fn every_api_route_requires_one_valid_bearer_header() {
         "/api/me",
         "/api/collections/club/position?page=0",
         "/api/collections/club/games/1",
+        "/api/collections/club/download",
         &format!("/api/me?code={}", preview.alice),
     ] {
         let request = Request::get(uri).body(Body::empty()).unwrap();
