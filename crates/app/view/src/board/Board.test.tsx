@@ -283,6 +283,18 @@ test("moves that are dropped go back on the board", () => {
   expect(onMove).toHaveBeenLastCalledWith(move("e7", "e6"));
 });
 
+test("a refused move goes back on the board with the moves after it", () => {
+  show(start);
+  play("e2", "e4");
+  show(start, [e4, e5]);
+  show({ ...start });
+  expect(pieceOn("e2")).toBe("white pawn");
+  expect(pieceOn("e4")).toBeUndefined();
+  expect(pieceOn("e7")).toBe("black pawn");
+  play("e2", "e4");
+  expect(onMove.mock.calls).toEqual([[e4], [e4]]);
+});
+
 test("before the answer a click on another piece of the same side chooses that piece", () => {
   show(start, [e4]);
   click("f8");
