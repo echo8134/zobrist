@@ -53,7 +53,7 @@ describe("the databases in Files", () => {
 
       await nativeClick(app, main(app).$("aria/Club.zobrist"), "right");
       await expect(
-        app.$('[role="menu"][aria-label="Manage collection"]'),
+        app.$('[role="menu"][aria-label="Manage database"]'),
       ).toBeDisplayed();
       await app.keys("Escape");
 
@@ -113,7 +113,7 @@ describe("the databases in Files", () => {
         join(root, "target/e2e/files-databases-narrow.png"),
       );
       expect(picture.readUInt32BE(16)).toBe(620);
-      const heading = section(app, "Collections").$("h2=Databases");
+      const heading = section(app, "Databases").$("h2=Databases");
       const above = await heading.getLocation("y");
       const tile = await main(app).$("aria/Lines.zobrist").getLocation("y");
       expect(await heading.getSize("height")).toBeGreaterThan(0);

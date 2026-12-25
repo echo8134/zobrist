@@ -32,6 +32,7 @@
   [data-section="Tactics"],
   [data-section="Events"],
   [data-section="Engines"],
+  [data-section="Feedback"],
   [data-section="Assistant"],
   [data-section="User"],
   [data-section="Settings"]
@@ -51,6 +52,7 @@
     [data-section="Engines"],
     [data-section="Opening repertoire"],
     [data-section="Tactics"],
+    [data-section="Feedback"],
     [data-section="Assistant"],
     [data-section="User"],
     [data-section="Settings"]
@@ -562,6 +564,20 @@ body:has(.themeEditor:modal) .area {
   margin: 4px 0 8px;
   line-height: 1.45;
   color: var(--analysis-muted);
+}
+.sidebarChoice {
+  display: flex;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  width: fit-content;
+}
+.sidebarChoice input {
+  margin: 0;
+  accent-color: var(--analysis-accent);
+}
+.sidebarChoice input:focus-visible {
+  outline: 2px solid var(--analysis-accent);
+  outline-offset: 2px;
 }
 .library fieldset {
   margin: 0;

@@ -25,12 +25,13 @@ import { StartGame, Today } from "../controls/FilesStart";
 import { opensGameInBackground } from "../controls/GameRows";
 import { IconButton } from "../controls/IconButton";
 import { ask } from "../ipc";
-import { Assistant } from "./Assistant";
+import { Feedback } from "./Feedback";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { LibrarySettings } from "./LibrarySettings";
 import styles from "./PageArea.module.css";
 import { SettingsCategories } from "./SettingsCategories";
+import { SidebarSettings } from "./SidebarSettings";
 import { TablebaseSettings } from "./TablebaseSettings";
 import { ThemeSettings } from "./Theme";
 
@@ -69,6 +70,7 @@ function Settings({
   const controls = {
     "Board appearance": <BoardSettingsForm />,
     Theme: <ThemeSettings />,
+    Sidebar: <SidebarSettings />,
     "Keyboard shortcuts": <KeyboardShortcuts />,
     "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
     "Endgame tablebases": (
@@ -597,8 +599,15 @@ export function PageArea({
           onAccountChange={() => onAccountChange?.()}
           onTablebaseFilesChange={() => onTablebaseFilesChange?.()}
         />
+      ) : page === "Feedback" ? (
+        <Feedback version={version} />
       ) : page === "Assistant" ? (
-        <Assistant version={version} />
+        <div className={overview}>
+          <p className={empty}>
+            Assistant is coming later. To write feedback, choose Feedback just
+            above it in the sidebar.
+          </p>
+        </div>
       ) : repertoire && shown ? (
         <shown.component.page.view
           app={{

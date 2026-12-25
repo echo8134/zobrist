@@ -6,9 +6,11 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BoardSettingsProvider } from "../board/BoardSettings";
 import { IconButton } from "../controls/IconButton";
-import { Accounts, StorageUse } from "./Accounts";
+import { StorageUse } from "./Accounts";
+import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
 import { type Client, message, readSession, type User } from "./api";
+import { type Draft, FeedbackForm } from "./Feedback";
 import {
   type LockedDraft,
   Login,
@@ -20,9 +22,9 @@ import {
 import { References } from "./References";
 import { startWebTheme } from "./theme";
 
-const initialError = loginMessage(
-  new URLSearchParams(location.search).get("login"),
-);
+const address = new URLSearchParams(location.search);
+const codeRequested = address.has("access-code");
+const initialError = loginMessage(address.get("login"));
 if (initialError) history.replaceState(null, "", location.pathname);
 
 function App() {
@@ -34,7 +36,7 @@ function App() {
         draft?: LockedDraft & { method: "google" | "code" };
       }
   >();
-  const [google, setGoogle] = useState(false);
+  const [google, setGoogle] = useState<boolean>();
   const api = session && "api" in session ? session.api : undefined;
   const draft = session && "draft" in session ? session.draft : undefined;
   const signOut = useCallback(() => setSession({ error: "" }), []);
@@ -129,6 +131,7 @@ function App() {
   return (
     <Login
       google={google}
+      code={codeRequested}
       resume={session.resume ?? false}
       error={session.error}
       recovery={draft?.method}
@@ -178,6 +181,7 @@ function Workspace({
   );
   const [retry, setRetry] = useState(0);
   const [collections, setCollections] = useState(user.collections);
+  const [feedback, setFeedback] = useState<Draft>({ text: "" });
   const dirty = hasChanges(editor);
   useEffect(() => api.watchErrors(window), [api]);
   useEffect(
@@ -292,7 +296,10 @@ function Workspace({
               <StorageUse api={api} />
             </>
           }
-          accounts={user.administrator && <Accounts api={api} />}
+          feedback={
+            <FeedbackForm api={api} draft={feedback} setDraft={setFeedback} />
+          }
+          administration={user.administrator && <Administration api={api} />}
           collections={collections}
           cloud={(panel) => (
             <References

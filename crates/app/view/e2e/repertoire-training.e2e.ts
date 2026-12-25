@@ -231,7 +231,7 @@ describe("the training of an opening repertoire", () => {
       // The column stays hidden in a narrow pane, so read it without asking what is displayed.
       const second = (pane: ReturnType<typeof app.$>) =>
         pane.$(
-          'table[aria-label="Collection games"] tbody tr:nth-child(2) td:last-child',
+          'table[aria-label="Database games"] tbody tr:nth-child(2) td:last-child',
         );
       await expect(second(right)).toHaveElementProperty("textContent", "Both");
 

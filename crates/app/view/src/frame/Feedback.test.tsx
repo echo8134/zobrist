@@ -7,7 +7,7 @@ import {
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Assistant } from "./Assistant";
+import { Feedback } from "./Feedback";
 import { FeedbackSteps, noSteps, type Recording } from "./FeedbackSteps";
 
 // Static rendering keeps no state, so the page finds its state and refs here on the next render.
@@ -80,7 +80,7 @@ function show() {
     for (const child of Children.toArray(props.children)) collect(child);
   };
   function Page() {
-    const page = Assistant({ version: versionAnswer });
+    const page = Feedback({ version: versionAnswer });
     collect(page);
     return page;
   }
@@ -392,7 +392,7 @@ test.each([
   ["clearing", { active: false, steps: [] }],
   ["starting again", { active: true, steps: [] }],
 ])(
-  "%s in another Assistant tab takes the steps out of the draft and removes the last result",
+  "%s in another Feedback tab takes the steps out of the draft and removes the last result",
   async (_, next) => {
     recording = { active: false, steps: ["Opened Settings"] };
     includeSteps(true);

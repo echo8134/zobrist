@@ -26,7 +26,7 @@ pub(super) fn routes(storage: Storage) -> Router {
         .with_state(storage)
 }
 
-async fn authorize(
+pub(super) async fn authorize(
     State(storage): State<Storage>,
     Extension(user): Extension<User>,
     request: Request,

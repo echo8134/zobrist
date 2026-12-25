@@ -2,7 +2,7 @@
 
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -61,7 +61,8 @@ pub enum ZobristRow {
     },
 }
 
-/// The optional Zobrist account for this app instance.
+/// The optional Zobrist account for this app instance. Clones share one session.
+#[derive(Clone)]
 pub struct ZobristAccount {
     provider: Option<Provider>,
     status: Arc<Mutex<Status>>,
@@ -142,6 +143,14 @@ impl ZobristAccount {
             provider,
             status: Arc::new(Mutex::new(Status::SignedOut(None))),
         }
+    }
+
+    /// Whether the player is signed in, or nothing when this copy cannot sign in.
+    pub(super) fn signed_in(&self) -> Option<bool> {
+        self.provider.as_ref()?;
+        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        status.expire(now());
+        Some(matches!(*status, Status::SignedIn(_)))
     }
 
     pub(super) fn apply(
@@ -546,6 +555,30 @@ impl Provider {
             sid: claims.sid,
             expires: claims.exp,
         })
+    }
+}
+
+#[cfg(test)]
+impl ZobristAccount {
+    /// An account for tests: without a way to sign in, signed out or signed in.
+    pub(super) fn sample(signed_in: Option<bool>) -> Self {
+        let status = if signed_in == Some(true) {
+            Status::SignedIn(Session {
+                _user_id: "workos:sample".to_owned(),
+                name: "Alice".to_owned(),
+                sid: "session_Example".to_owned(),
+                expires: u64::MAX,
+            })
+        } else {
+            Status::SignedOut(None)
+        };
+        Self {
+            provider: signed_in.map(|_| Provider {
+                client_id: "client_preview".to_owned(),
+                origin: "https://api.workos.com".to_owned(),
+            }),
+            status: Arc::new(Mutex::new(status)),
+        }
     }
 }
 

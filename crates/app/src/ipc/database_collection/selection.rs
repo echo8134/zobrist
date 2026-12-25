@@ -69,7 +69,7 @@ pub(super) fn read(
 }
 
 /// The games with these numbers in a collection or, with a version, in a PGN file.
-pub(super) fn chosen(
+pub(in crate::ipc) fn chosen(
     source: &Path,
     pgn_version: Option<&str>,
     numbers: &[NonZeroU64],
@@ -119,7 +119,7 @@ pub(super) fn selected(source: &Path, numbers: &[NonZeroU64]) -> io::Result<Vec<
                 .map_err(database_error)?
                 .ok_or_else(|| {
                     invalid(&format!(
-                        "This collection has no game {number}. Reopen it and select the games again."
+                        "This database has no game {number}. Reopen it and select the games again."
                     ))
                 })
         })
@@ -215,7 +215,7 @@ pub(super) fn save_new(
             io::Error::new(
                 error.kind(),
                 format!(
-                    "The collection was saved at {}. {error} Use “Open file…” to register the saved file.",
+                    "The database was saved at {}. {error} Use “Open file…” to register the saved file.",
                     destination.display()
                 ),
             )
@@ -517,7 +517,7 @@ mod tests {
             (&[2, 5, 2], "Select each game only once."),
             (
                 &[5, 6],
-                "This collection has no game 6. Reopen it and select the games again.",
+                "This database has no game 6. Reopen it and select the games again.",
             ),
         ];
         for action in [

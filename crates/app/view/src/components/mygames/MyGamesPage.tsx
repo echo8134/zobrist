@@ -111,7 +111,7 @@ export function MyGamesList({
         <UserRoundCheck aria-hidden="true" />
         <h2>Bring your own games together</h2>
         <p role="status">
-          No collections here yet. Import your games, or open the menu of a
+          No databases here yet. Import your games, or open the menu of a
           database in Files and choose Use as, then My games, or add a tag that
           shows in My games.
         </p>
@@ -135,7 +135,7 @@ export function MyGamesList({
       </div>
     );
   return (
-    <ul className={rowList} aria-label="My games collections">
+    <ul className={rowList} aria-label="My games databases">
       {rows.map((row) => (
         <li key={row.path}>
           <button
@@ -237,9 +237,9 @@ export function LichessImport({
           >
             <p>
               Choose the first and the last day in UTC. Import adds the new
-              games to the collection of this account in Files. Download adds
-              the games to a PGN file you choose, and overlapping downloads can
-              add the same game twice.
+              games to the database of this account in Files. Download adds the
+              games to a PGN file you choose, and overlapping downloads can add
+              the same game twice.
             </p>
             <DateRange
               from={from}

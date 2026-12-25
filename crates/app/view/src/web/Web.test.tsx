@@ -22,7 +22,33 @@ test("sign-in with Google or email is optional and never submits a personal code
   expect(both).toMatch(
     /<form action="\/auth\/email" method="post"><button type="submit"[^>]*>Continue with email<\/button><\/form>/,
   );
-  expect(both).toContain("Use an access code</button>");
+  expect(both).not.toContain("access code");
+});
+
+test("the address for access codes shows the field beside Google and email", () => {
+  const page = renderToStaticMarkup(
+    <Login google code error="" signIn={vi.fn()} />,
+  );
+  expect(page).toContain("Sign in with Google");
+  expect(page).toContain("Continue with email</button>");
+  expect(page).toMatch(
+    /<label>Personal access code<input[^>]*type="password"[^>]*\/><\/label>/,
+  );
+  expect(page).not.toContain("Use an access code");
+});
+
+test("a server that does not answer is not taken for one with only access codes", () => {
+  const page = renderToStaticMarkup(
+    <Login
+      google={undefined}
+      error="Could not reach Zobrist. Try again."
+      signIn={vi.fn()}
+    />,
+  );
+  expect(page).toContain(
+    '<p role="alert">Could not reach Zobrist. Try again.</p>',
+  );
+  expect(page).not.toContain("<button");
 });
 
 test("the signed-out card names Zobrist and asks for a code only on request", () => {
@@ -33,7 +59,7 @@ test("the signed-out card names Zobrist and asks for a code only on request", ()
     expect(card).toContain('<h1 class="brand">Zobrist</h1>');
     expect(card).not.toContain("<input");
     expect(card).not.toContain("Personal access code");
-    expect(card.match(/<button/g)).toHaveLength(google ? 3 : 1);
+    expect(card.match(/<button/g)).toHaveLength(google ? 2 : 1);
   }
 });
 
@@ -274,6 +300,7 @@ test("a conflict keeps the draft on screen without offering another stale update
       editor={afterConflict({ current, title: "New title", pgn: "1. d4 *" })}
       edit={vi.fn()}
       account="Ada"
+      feedback="Form"
     />,
   );
   expect(view).toContain('value="New title"');
@@ -456,6 +483,7 @@ test("a fresh board starts clean without claiming a saved version", () => {
       editor={blank}
       edit={vi.fn()}
       account="Ada"
+      feedback="Form"
     />,
   );
   expect(view).toContain("New game");
@@ -469,5 +497,5 @@ test("a fresh board starts clean without claiming a saved version", () => {
     groups.map((group) =>
       [...group.matchAll(/aria-label="([^"]*)"/g)].map(([, label]) => label),
     ),
-  ).toEqual([["My analyses"], ["User", "Settings"]]);
+  ).toEqual([["My analyses"], ["Feedback", "User", "Settings"]]);
 });
