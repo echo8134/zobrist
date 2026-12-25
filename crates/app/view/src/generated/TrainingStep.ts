@@ -18,6 +18,6 @@ line: string,
  */
 position: ExercisePosition, } | { "type": "Done", 
 /**
- * When the first one comes back, in seconds since 1970. None if there is no position.
+ * When the first known one comes back, in seconds since 1970. None if none is known.
  */
 due: number | null, };
