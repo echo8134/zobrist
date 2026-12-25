@@ -55,11 +55,13 @@ const lichessAccount = {
   read: () => ask({ type: "LichessAccount", action: "State" }),
   change: (action: LichessAction) => ask({ type: "LichessAccount", action }),
   lastAction: Promise.resolve<unknown>(undefined),
+  lastState: undefined as string | undefined,
 };
 const zobristAccount = {
   read: () => ask({ type: "ZobristAccount", action: "State" }),
   change: (action: ZobristAction) => ask({ type: "ZobristAccount", action }),
   lastAction: Promise.resolve<unknown>(undefined),
+  lastState: undefined as string | undefined,
 };
 
 function useAccount<Action, Row extends LichessRow | ZobristRow>(
@@ -67,6 +69,8 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(
     read: () => Promise<{ row: Row }>;
     change: (action: Action) => Promise<{ row: Row }>;
     lastAction: Promise<unknown>;
+    /** The state that the rest of the app last heard of. */
+    lastState: string | undefined;
   },
   active: boolean,
   notify: () => void,
@@ -93,6 +97,10 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(
         const { row } = await source.read();
         if (generation.current !== current) return;
         setAccount(row);
+        // The browser ends a sign-in, and time ends a session, without a click on this page.
+        const known = source.lastState;
+        source.lastState = row.state;
+        if (known && known !== row.state) notify();
         if (
           row.state === "Waiting" ||
           row.state === "Finishing" ||
@@ -123,7 +131,9 @@ function useAccount<Action, Row extends LichessRow | ZobristRow>(
     try {
       const result = source.change(action);
       source.lastAction = result;
-      setAccount((await result).row);
+      const { row } = await result;
+      source.lastState = row.state;
+      setAccount(row);
     } catch (reason) {
       setAccount(undefined);
       setError(errorText(reason));
