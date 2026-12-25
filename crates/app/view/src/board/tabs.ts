@@ -58,9 +58,11 @@ export type RecentGame = {
 export type PastedText = {
   /** All games of the text, also the one on the board. */
   games: number;
+  /** How many of them are in the account already. Only the web app saves them one by one. */
+  saved?: number;
 } & (
   | { kind: "Offered"; text: string; problem?: string }
-  | { kind: "Saving" }
+  | { kind: "Saving"; stop?: () => void }
   | { kind: "Saved"; path: string; problem: string | null }
 );
 

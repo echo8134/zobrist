@@ -1,4 +1,5 @@
 import { refusedSaveLine, tabName, tagValue, unnamedGame } from "../board/tabs";
+import type { EditableTag } from "../generated/EditableTag";
 import type { GameFileRefusal } from "../generated/GameFileRefusal";
 import type { GamePicture } from "../generated/GamePicture";
 import type { SaveGameAnswer } from "../generated/SaveGameAnswer";
@@ -56,27 +57,59 @@ export function analysisId(path: string) {
   return /^\/([0-9a-f]{32})\//.exec(path)?.[1];
 }
 
-/**
- * The title for an analysis of these players. A missing one has the name of the side, as in the
- * notation. The server takes up to 200 characters and no control characters.
- */
-function titleOf(white: string, black: string) {
-  const name =
-    white || black ? `${white || "White"} - ${black || "Black"}` : unnamedGame;
+/** The server takes up to 200 characters and no control characters. */
+function asTitle(name: string) {
   return Array.from(name.replace(/\p{Cc}/gu, " "))
     .slice(0, 200)
     .join("");
 }
 
+/**
+ * The title for an analysis of these players. A missing one has the name of the side, as in the
+ * notation.
+ */
+function titleOf(white: string, black: string) {
+  return asTitle(
+    white || black ? `${white || "White"} - ${black || "Black"}` : unnamedGame,
+  );
+}
+
+/** PGN writes a question mark for a value that nobody knows. */
+function known(picture: GamePicture, name: EditableTag) {
+  const value = tagValue(picture, name);
+  return value === "?" ? "" : value;
+}
+
 /** Keeps the title of a held analysis, unless it only says which player was missing. */
 function titleFor(picture: GamePicture, held: Held | null) {
-  const white = tagValue(picture, "White");
-  const black = tagValue(picture, "Black");
+  const white = known(picture, "White");
+  const black = known(picture, "Black");
   const incomplete = [titleOf("", ""), titleOf(white, ""), titleOf("", black)];
   return held && !incomplete.includes(held.title)
     ? held.title
     : titleOf(white, black);
 }
+
+/** The chapters of a study have no players, but an event. */
+export function pastedTitle(picture: GamePicture, number: number) {
+  const players = titleFor(picture, null);
+  return players === unnamedGame
+    ? asTitle(known(picture, "Event") || `Pasted game ${number}`)
+    : players;
+}
+
+/** One game of a pasted text, as the server stores it. */
+export type PastedGame = { title: string; pgn: string };
+
+/** What the player learns after each game of a pasted text. */
+export type PastedProgress = {
+  /** How many games of the text are in the account. */
+  saved: number;
+  /** The path of the latest one. */
+  path: string;
+  /** How the game on the board looks now, if it was the one. */
+  picture?: GamePicture;
+};
 
 export function openText(games: OpenGames, text: GameText): OpenedGame {
   const opened = games.open(text);
@@ -128,13 +161,15 @@ export function gameSaving(games: OpenGames, saved: () => void) {
     api: Client,
     game: number,
     asNew: boolean,
+    name?: string,
   ): Promise<SaveGameAnswer | null> {
     const text = games.text(game);
     const before = games.picture(game);
     if (!text || !before) return null;
     const { pgn, held } = text;
     if (!held && !asNew) return refusal("noFile");
-    const title = titleFor(before, held);
+    const own = titleFor(before, held);
+    const title = own === unnamedGame ? (name ?? own) : own;
     const current = asNew || !held ? undefined : held;
     let analysis: Analysis;
     try {
@@ -172,6 +207,54 @@ export function gameSaving(games: OpenGames, saved: () => void) {
           return `${tabName(picture)} was not saved. ${refusedSaveLine(answer)}`;
       }
       return undefined;
+    },
+    /**
+     * Saves the games of a pasted text one after another as new analyses, from this index on.
+     * The first one is the game on the board. Resolves to the reason when the server refused one.
+     */
+    async savePasted(
+      api: Client,
+      ended: AbortSignal,
+      board: number,
+      pasted: readonly PastedGame[],
+      from: number,
+      report: (progress: PastedProgress) => void,
+    ) {
+      // Between two games a save is still on its way, so leaving the page has to warn.
+      running += 1;
+      try {
+        for (const [index, { title, pgn }] of pasted.entries()) {
+          if (index < from) continue;
+          let path: string | undefined;
+          const answer = await inTurn(async () => {
+            // Another save can have taken a while. The line about the pasted games goes with the
+            // game on the board.
+            if (ended.aborted || !games.text(board)) return null;
+            if (index === 0) {
+              const held = games.text(board)?.held;
+              return !held || games.picture(board)?.unsaved
+                ? save(api, board, !held, title)
+                : null;
+            }
+            try {
+              path = analysisPath(await api.save({ title, pgn }));
+              return null;
+            } catch (error) {
+              return refusedSave(error, false);
+            }
+          });
+          if (answer?.type === "Refusal")
+            return `${title} was not saved. ${refusedSaveLine(answer)}`;
+          const picture = index === 0 ? games.picture(board) : undefined;
+          path ??= picture?.file?.path;
+          // Stopped before this game.
+          if (path === undefined) return undefined;
+          report({ saved: index + 1, path, ...(picture && { picture }) });
+        }
+        return undefined;
+      } finally {
+        running -= 1;
+      }
     },
     /** The answers of one session. Nothing opens any more once its signal has aborted. */
     answers(api: Client, session: AbortSignal): Answers {
