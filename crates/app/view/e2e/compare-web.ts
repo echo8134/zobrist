@@ -623,10 +623,12 @@ async function visitWebsite(
       .waitFor();
     await visit({
       name: "website",
-      run: (body, ...values) =>
-        page.evaluate(
-          `(function () {${body}}).apply(null, ${JSON.stringify(values)})`,
-        ),
+      run: async (body, ...values) => {
+        const script = await page.evaluateHandle<
+          (...values: unknown[]) => never
+        >(`(function () {${body}})`);
+        return script.evaluate((run, values) => run(...values), values);
+      },
       click: ({ x, y }, button = "left") => page.mouse.click(x, y, { button }),
       press: (key) => page.keyboard.press(key),
       fill: (field, text) =>
