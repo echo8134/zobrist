@@ -70,6 +70,7 @@ import { samplePgn, steps, welcome } from "./tourSteps";
 declare global {
   interface WindowEventMap {
     "zobrist-file-drop": CustomEvent<Notices["pathsDropped"]>;
+    "zobrist-game-link": Event;
   }
 }
 
@@ -491,6 +492,29 @@ export function Frame() {
       change({ type: "showPage", page: "Home" });
       tell("pathsDropped", event.detail);
     };
+    const openSentGames = async () => {
+      while ((await restoring.current) && !document.body.inert) {
+        const { link } = await ask({ type: "TakeGameLink" });
+        if (link === null) return;
+        setProblem(undefined);
+        const { answer } = await ask({ type: "OpenGameLink", link });
+        if (answer.type === "Refused") {
+          setProblem(`Could not open the game from the link. ${answer.reason}`);
+          continue;
+        }
+        leaveFocusedField();
+        change({
+          type: "openTab",
+          game: answer.game,
+          picture: answer.picture,
+        });
+      }
+    };
+    // One download at a time, or an older game that arrives late would cover the newest.
+    let sentGames = Promise.resolve();
+    const onGameLink = () => {
+      sentGames = sentGames.then(openSentGames, openSentGames);
+    };
     const close = async (discard: boolean) => {
       if (closing) {
         closing.abort();
@@ -550,10 +574,13 @@ export function Frame() {
     };
     window.addEventListener("zobrist-close-requested", requestQuit);
     window.addEventListener("zobrist-file-drop", onDrop);
+    window.addEventListener("zobrist-game-link", onGameLink);
     restore();
+    onGameLink();
     return () => {
       window.removeEventListener("zobrist-close-requested", requestQuit);
       window.removeEventListener("zobrist-file-drop", onDrop);
+      window.removeEventListener("zobrist-game-link", onGameLink);
       session.cancel();
     };
   }, [change, hasDraft, restore, session, tell]);

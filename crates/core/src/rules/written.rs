@@ -86,12 +86,17 @@ impl WrittenPosition {
         }
     }
 
-    /// The rules under which the castling rights make sense. They are those of ordinary chess
-    /// unless a king or a rook that may castle stands on another file.
+    /// Ordinary chess as long as every rook that may castle stands in a corner and its king on the
+    /// e-file, which is where castling starts there. Any other place needs the rules of Chess960.
     #[must_use]
     pub fn castling_rules(&self) -> CastlingRules {
-        let possible = |rules| self.possible_castling(rules);
-        if possible(CastlingRules::Chess960) == possible(CastlingRules::Standard) {
+        let starts_as_usual = |rook: Square| {
+            let king = self.board.at(rook.on_file(4));
+            let own_king = self.board.at(rook).map(|(color, _)| (color, Piece::King));
+            matches!(rook.file(), 0 | 7) && king == own_king
+        };
+        let mut rooks = self.possible_castling(CastlingRules::Chess960).into_iter();
+        if rooks.all(starts_as_usual) {
             CastlingRules::Standard
         } else {
             CastlingRules::Chess960
@@ -242,11 +247,13 @@ impl ChessPosition {
         let checkers = self.checkers();
         if let Some(square) = self.passed_square {
             // The last move was a double step. The pawn itself gives check, or it left the line
-            // of the piece that does.
-            let DoubleStep { from, to, .. } = DoubleStep::on_file_of(square, self.turn.other());
-            return checkers
-                .into_iter()
-                .all(|checker| checker == to || reach::between(king, checker).contains(from));
+            // of the piece that does. Then no other piece can have given check before the step.
+            let opponent = self.turn.other();
+            let DoubleStep { from, to, .. } = DoubleStep::on_file_of(square, opponent);
+            let pawn = Squares::only(to);
+            let before = self.board.occupied().without(pawn) | Squares::only(from);
+            let earlier_checkers = self.board.attackers(opponent, king, before);
+            return checkers.without(pawn).is_empty() || earlier_checkers.without(pawn).is_empty();
         }
         let mut pair = checkers.into_iter();
         match (pair.next(), pair.next(), pair.next()) {

@@ -161,6 +161,15 @@ impl Squares {
         }
     }
 
+    /// The eight squares of a file from 0 to 7. No square for a higher number.
+    pub(super) const fn on_file(file: u8) -> Self {
+        if file < 8 {
+            Self(0x0101_0101_0101_0101 << file)
+        } else {
+            Self::NONE
+        }
+    }
+
     /// The squares of a rank from one square to another, with both.
     pub(super) fn from_to(one: Square, other: Square) -> Self {
         let (low, high) = (one.min(other), one.max(other));

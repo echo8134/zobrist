@@ -69,13 +69,8 @@ describe("the board's position in a collection", () => {
     await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
   }
 
-  /** Presses the button on the first square, checks each other square under the pointer and releases it on the last. */
-  async function dragThrough(
-    app: WebdriverIO.Browser,
-    squares: [string, ...string[]],
-    check: (square: string) => Promise<unknown>,
-    button = "1",
-  ) {
+  /** Where the middle of each square is on the screen. */
+  async function places(app: WebdriverIO.Browser, squares: string[]) {
     const points = String(
       await app.execute(
         `
@@ -87,13 +82,28 @@ describe("the board's position in a collection", () => {
     `,
         squares,
       ),
-    ).split(",");
-    const pointOf = (index: number) => (points[index] ?? "").split(" ");
-    nativePointer("move", ...pointOf(0), "press", button);
+    );
+    return points.split(",").map((point) => point.split(" "));
+  }
+
+  async function pointAt(app: WebdriverIO.Browser, square: string) {
+    const [place = []] = await places(app, [square]);
+    nativePointer("move", ...place);
+  }
+
+  /** Presses the button on the first square, checks each other square under the pointer and releases it on the last. */
+  async function dragThrough(
+    app: WebdriverIO.Browser,
+    squares: [string, ...string[]],
+    check: (square: string) => Promise<unknown>,
+    button = "1",
+  ) {
+    const points = await places(app, squares);
+    nativePointer("move", ...(points[0] ?? []), "press", button);
     try {
       for (const [index, square] of squares.entries()) {
         if (index === 0) continue;
-        nativePointer("move", ...pointOf(index));
+        nativePointer("move", ...(points[index] ?? []));
         await check(square);
       }
     } finally {
@@ -116,7 +126,7 @@ describe("the board's position in a collection", () => {
       { timeoutMsg: `Expected the marks ${expected.join() || "to go"}` },
     );
 
-  it("lists the assigned repertoire and marks only the matching destination while dragging", async () => {
+  it("lists the assigned repertoire and marks only the matching destination while pointing and dragging", async () => {
     await onCollection(async (app) => {
       await useAs(app, "White repertoire");
       await app.$("nav").$("aria/Opening repertoire").click();
@@ -129,9 +139,11 @@ describe("the board's position in a collection", () => {
       await expectSelectedCollection(app, browse);
       await app.$("header").$("aria/New board").click();
       const toggle = app.$('button[aria-label="Repertoire moves"]');
-      await expect(toggle).toHaveAttribute("aria-pressed", "false");
-      await toggle.click();
       await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await marked(app);
+      await pointAt(app, "e2");
+      await marked(app, "e4 repertoire");
+      await pointAt(app, "e5");
       await marked(app);
       await dragThrough(app, ["e2", "e4", "e3", "e4"], () =>
         marked(app, "e4 repertoire"),
@@ -140,11 +152,15 @@ describe("the board's position in a collection", () => {
       await marked(app);
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await app.keys("ArrowLeft");
+      await pointAt(app, "d2");
+      await pointAt(app, "e2");
+      await marked(app);
     });
   });
 
   it("gives hints for both sides from one repertoire for both colors", async () => {
-    const role = "Repertoire for both colors";
+    const role = "Repertoire for both colours";
     await onCollection(async (app) => {
       await useAs(app, role);
       await app.$("nav").$("aria/Opening repertoire").click();
@@ -154,7 +170,9 @@ describe("the board's position in a collection", () => {
       ).toBeDisplayed();
       await expect(page.$("p*=Use as")).not.toExist();
       await app.$("header").$("aria/New board").click();
-      await app.$('button[aria-label="Repertoire moves"]').click();
+      await expect(
+        app.$('button[aria-label="Repertoire moves"]'),
+      ).toHaveAttribute("aria-pressed", "true");
       const hinted = (square: string) => marked(app, `${square} repertoire`);
       await dragThrough(app, ["e2", "e4"], hinted);
       await expectMove(app, "e4");
@@ -193,11 +211,9 @@ describe("the board's position in a collection", () => {
       );
     };
     await onCollection(async (app) => {
-      await useAs(app, "Repertoire for both colors");
+      await useAs(app, "Repertoire for both colours");
       await newBoard(app);
-      await expect(toggle(app)).toHaveAttribute("aria-pressed", "false");
-      await shown(app, none);
-      await toggle(app).click();
+      await expect(toggle(app)).toHaveAttribute("aria-pressed", "true");
       await shown(app, openings);
       await play(app, "d2", "d4", "d4");
       await shown(app, replies);
@@ -223,21 +239,20 @@ describe("the board's position in a collection", () => {
       await shown(app, { a7: [], d7: [], g8: [] });
 
       const highlight = await setting(app);
-      await expect(highlight).not.toBeChecked();
-      await highlight.click();
       await expect(highlight).toBeChecked();
+      await highlight.click();
+      await expect(highlight).not.toBeChecked();
       await newBoard(app);
-      await expect(toggle(app)).toHaveAttribute("aria-pressed", "true");
-      await shown(app, openings);
-      await app.$("header [role=tab][data-board-tab]").click();
       await expect(toggle(app)).toHaveAttribute("aria-pressed", "false");
-      await shown(app, { d7: [], g8: [] });
+      await shown(app, none);
+      await toggle(app).click();
+      await shown(app, openings);
     });
     await visitPage(directory, "Files", async (app) => {
-      await expect(await setting(app)).toBeChecked();
+      await expect(await setting(app)).not.toBeChecked();
       await newBoard(app);
-      await expect(toggle(app)).toHaveAttribute("aria-pressed", "true");
-      await shown(app, openings);
+      await expect(toggle(app)).toHaveAttribute("aria-pressed", "false");
+      await shown(app, none);
     });
   });
 
@@ -260,9 +275,10 @@ describe("the board's position in a collection", () => {
       };
       const liveAnalysis = "Colour the squares of a held piece";
       await useAs(app, "White repertoire");
-      await toggle(liveAnalysis);
       await app.$("header").$("aria/New board").click();
       await expect(app.$('button[aria-label="Repertoire moves"]')).toExist();
+      await pointAt(app, "e2");
+      await marked(app, "e4 repertoire");
       await dragThrough(app, ["e2", "e3", "e2"], () =>
         marked(app, "e3 dubious", "e4 repertoire"),
       );

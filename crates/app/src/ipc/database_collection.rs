@@ -14,18 +14,15 @@ pub(super) use open_files::with_position_source;
 pub(super) use upgrades::{resume as resume_upgrades, stop as stop_upgrades};
 
 pub(super) use exercises::numbered_move;
-pub use exercises::{
-    BetterLine, Exercise, ExerciseAnswer, ExerciseMove, ExercisePosition, ExerciseQuery,
-    ExerciseQuestion,
-};
-pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
-pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
-pub use library::{CitedGame, CollectionCard, CollectionTag, PreviewPosition, TagEdit};
-pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult};
-pub(super) use selection::chosen;
+pub use exercises::{BetterLine, Exercise, ExerciseAnswer, ExerciseQuery, ExerciseQuestion};
+pub use game_analysis::{GameAnalysis, GamesToAnalyse};
+pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination};
+pub use library::{CitedGame, CollectionCard, CollectionTag, TagEdit};
+pub use puzzles::{Puzzle, PuzzleQuery, PuzzleQuestion};
 #[cfg(target_os = "android")]
 pub(super) use selection::write_pgn;
 pub use selection::{PgnReceiver, SelectionAction};
+pub(super) use selection::{check_new_collection, chosen, publish_listed};
 pub use training::{
     ColorChoice, NewPositions, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
@@ -41,7 +38,7 @@ use tauri::{Manager as _, Window};
 use ts_rs::TS;
 use zobrist_store::{
     Database, ImportError, OpenError, PendingWrite, import_pgn_export_for_task,
-    import_pgn_for_task, zip_pgns,
+    import_pgn_for_task, import_pgn_text_for_task, zip_pgns,
 };
 
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
@@ -70,6 +67,7 @@ pub struct DatabaseImport {
 pub(super) enum ImportSource<'a> {
     File(&'a Path, Option<&'a DatabaseMember>),
     Study(&'a [u8]),
+    Text(&'a str),
 }
 
 /// One full path in a ZIP and the checksum to check again at import time.
@@ -224,6 +222,13 @@ pub enum DatabaseRequest {
         /// The new native database path.
         destination: PathBuf,
     },
+    /// Create a new native collection from the games of a pasted text and register its path.
+    ImportPgnText {
+        /// The PGN text as the player pasted it.
+        text: String,
+        /// The new native database path.
+        destination: PathBuf,
+    },
     /// Choose a free path in the library for a new database, without asking the player.
     PlaceNewDatabase {
         /// The name for the database, without an ending.
@@ -364,6 +369,10 @@ impl DatabaseRequest {
                 write,
             )
             .map(Response::ImportDatabase),
+            Self::ImportPgnText { text, destination } => {
+                import_database(directory, ImportSource::Text(&text), destination, write)
+                    .map(Response::ImportPgnText)
+            }
             Self::PlaceNewDatabase { name } => library::place(directory, &name),
             Self::ImportChessBase {
                 source,
@@ -469,13 +478,23 @@ pub(super) fn import_database(
                 member.map(|file| (file.name.as_str(), file.crc32)),
                 &destination,
                 task,
-                |_| Ok(()),
+                |problem| {
+                    // The call without a problem comes last, before the database gets its name.
+                    if problem.is_none() && task.pgn_progress().0 == 0 {
+                        return Err(io::Error::new(
+                            ErrorKind::InvalidData,
+                            "There are no games in this file, so no database was created.",
+                        ));
+                    }
+                    Ok(())
+                },
                 register,
             )
         }
         ImportSource::Study(bytes) => {
             import_pgn_export_for_task(bytes, &destination, task, |_| Ok(()), register)
         }
+        ImportSource::Text(text) => import_pgn_text_for_task(text, &destination, task, register),
     }
     .map_err(|error| match error {
         ImportError::Read(error) => match source {
@@ -486,6 +505,10 @@ pub(super) fn import_database(
             ImportSource::Study(_) => io::Error::new(
                 error.kind(),
                 format!("Could not import this Lichess study. {error}"),
+            ),
+            ImportSource::Text(_) => io::Error::new(
+                error.kind(),
+                format!("Could not read the pasted games. {error}"),
             ),
         },
         ImportError::Create(error) if error.kind() == ErrorKind::Interrupted => {
@@ -498,6 +521,11 @@ pub(super) fn import_database(
                 destination.display()
             ),
         ),
+        ImportError::Create(error)
+            if error.kind() == ErrorKind::InvalidData && task.pgn_progress().0 == 0 =>
+        {
+            error
+        }
         ImportError::Create(error) => io::Error::new(
             error.kind(),
             format!("Could not create {}: {error}", destination.display()),
@@ -986,6 +1014,38 @@ mod tests {
     }
 
     #[test]
+    fn pasted_games_become_a_database_and_damage_is_reported() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let directory = folder.path();
+        let destination = directory.join("Pasted games.zobrist");
+        let import = || {
+            DatabaseRequest::ImportPgnText {
+                text: "[White \"Ada\"]\n\n1. e4 e5 *\n\n[White \"Cara\"]\n\n1. d4 Ke3 *\n"
+                    .to_owned(),
+                destination: destination.clone(),
+            }
+            .apply(directory, None)
+        };
+        assert_eq!(
+            json!(import()?),
+            json!({
+                "type":"ImportPgnText", "games":2, "path":destination, "problems":1,
+                "firstProblem":"game 2 (Cara - ?): illegal move \"Ke3\" at Black's move 1, 1 move kept",
+                "entries":[{"name":"Pasted games.zobrist", "path":destination}]
+            })
+        );
+        let mut database = Database::open(&destination).map_err(database_error)?;
+        let whites: Vec<_> = database
+            .games()
+            .map_err(database_error)?
+            .map(|game| game.unwrap().tag("White").map(str::to_owned))
+            .collect();
+        assert_eq!(whites, [Some("Ada".to_owned()), Some("Cara".to_owned())]);
+        assert_eq!(import().unwrap_err().kind(), ErrorKind::AlreadyExists);
+        Ok(())
+    }
+
+    #[test]
     fn pgn_import_counts_and_cancellation_belong_to_one_destination() -> io::Result<()> {
         let directory = env::temp_dir().join(format!("zobrist-progress-{}", process::id()));
         fs::create_dir(&directory)?;
@@ -1146,6 +1206,34 @@ mod tests {
                 "firstProblem":"game 1 (A - B): illegal move \"Ke3\" at White's move 1, 0 moves kept"
             })
         );
+        fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn a_file_without_games_is_refused_and_creates_no_database() -> io::Result<()> {
+        let directory = env::temp_dir().join(format!("zobrist-no-games-{}", process::id()));
+        fs::create_dir(&directory)?;
+        let source = directory.join("Notes.pgn");
+        for text in ["", "Dear Ann, this is a letter and no game at all.\n"] {
+            fs::write(&source, text)?;
+            let error = DatabaseRequest::ImportDatabase {
+                source: source.clone(),
+                member: None,
+                destination: directory.join("Notes.zobrist"),
+            }
+            .apply(&directory, None)
+            .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "There are no games in this file, so no database was created."
+            );
+            assert_eq!(fs::read_to_string(&source)?, text);
+            let left = directory
+                .read_dir()?
+                .map(|entry| Ok(entry?.file_name()))
+                .collect::<io::Result<Vec<_>>>()?;
+            assert_eq!(left, ["Notes.pgn"]);
+        }
         fs::remove_dir_all(directory)
     }
 

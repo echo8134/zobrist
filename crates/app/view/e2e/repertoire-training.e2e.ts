@@ -120,7 +120,7 @@ describe("the training of an opening repertoire", () => {
     });
     // The progress outlasts the app, and the other color has its own.
     await visitPage(work, "Files", async (app) => {
-      await train(app, "Repertoire for both colors");
+      await train(app, "Repertoire for both colours");
       await asks(app, "Black", "1. e4", "2 of 4");
       const play = (value: string) => pick(app, "Play", value);
       await play("white");
@@ -181,6 +181,48 @@ describe("the training of an opening repertoire", () => {
     });
   }).timeout(60_000);
 
+  it("goes through a chosen line again and again", async () => {
+    await visitPage(work, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await importPgn(app, source, database);
+      await documentTab(app, database).click();
+      await main(app).$("aria/Preview game 1").click();
+      await main(app).$("button=Actions").click();
+      await expect(
+        app.$('[role="menu"]').$("button=Print selected games…"),
+      ).toBeDisplayed();
+      await expect(
+        app.$('[role="menu"]').$("button=Train this line"),
+      ).not.toExist();
+      await app.keys("Escape");
+      await train(app, "White repertoire");
+      await asks(app, "White", start, "2 of 2");
+
+      await documentTab(app, database).click();
+      await main(app).$("aria/Preview game 1").click();
+      await main(app).$("button=Actions").click();
+      await app.$('[role="menu"]').$("button=Train this line").click();
+      await expect(main(app).$("span=1 line")).toBeDisplayed();
+      await expect(main(app).$("select")).not.toExist();
+      const again = main(app).$("button=Start again");
+      for (const _ of ["new", "known"]) {
+        await asks(app, "White", start, "2 of 2");
+        await playExercise(app, "white", "e2", "e4");
+        await asks(app, "White", "1. e4 e5", "1 of 2");
+        await playExercise(app, "white", "g1", "f3");
+        await expect(main(app).$('[role="status"]')).toHaveText(
+          "You went through all 2 positions.",
+        );
+        await again.click();
+      }
+      await asks(app, "White", start, "2 of 2");
+      // The daily training knows the line by now.
+      await main(app).$("aria/Back to the repertoires").click();
+      await main(app).$("aria/Train Lines.zobrist").click();
+      await known(app, "You know all 2 positions");
+    });
+  }).timeout(60_000);
+
   it("starts afresh when Files asks for another repertoire during a training", async () => {
     const other = join(work, "Other.pgn");
     writeFileSync(other, "1. c4 e5 2. Nc3 *\n");
@@ -220,7 +262,7 @@ describe("the training of an opening repertoire", () => {
       await expectFilePickerReady(app);
       await importPgn(app, source, database);
       const bytes = readFileSync(database);
-      await train(app, "Repertoire for both colors");
+      await train(app, "Repertoire for both colours");
       await asks(app, "White", start, "4 of 4");
 
       await documentTab(app, database).click();
@@ -233,7 +275,7 @@ describe("the training of an opening repertoire", () => {
       };
       await choose(1, "White");
       await trainedAs(app, "White", "Both");
-      await choose(1, "Both colors");
+      await choose(1, "Both colours");
       await trainedAs(app, "Both", "Both");
       await choose(1, "White");
       await choose(2, "Black");
@@ -241,7 +283,7 @@ describe("the training of an opening repertoire", () => {
       expect(readFileSync(database).equals(bytes)).toBe(true);
     });
     await visitPage(work, "Files", async (app) => {
-      await train(app, "Repertoire for both colors");
+      await train(app, "Repertoire for both colours");
       await asks(app, "White", start, "3 of 3");
       await playExercise(app, "white", "d2", "d4");
       await says(app, "1. d4 is not in your repertoire. Try another move.");
@@ -262,7 +304,7 @@ describe("the training of an opening repertoire", () => {
       await expectFilePickerReady(app);
       await importPgn(app, source, join(work, "Other.zobrist"));
       await importPgn(app, source, database);
-      await train(app, "Repertoire for both colors");
+      await train(app, "Repertoire for both colours");
 
       await documentTab(app, database).click();
       await app.$("header").$("aria/Open in split view").click();

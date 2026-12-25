@@ -405,8 +405,9 @@ fn source_profile(directory: &Path, identifier: &str) -> io::Result<(PathBuf, Fi
             "Choose a previous profile from this installation.",
         ));
     }
-    let lock = lock_profile(&source)?
-        .ok_or_else(|| io::Error::other("Close the previous build before importing."))?;
+    let lock = lock_profile(&source)?.ok_or_else(|| {
+        io::Error::other("Another Zobrist is using that profile. Close it before importing.")
+    })?;
     Ok((source, lock))
 }
 

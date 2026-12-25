@@ -68,8 +68,8 @@ export const databases = {
     { place: "PGN file", part: "File", view: PgnImport },
   ],
   hears: {
-    accountsChanged: () => cloudSession.accountsChanged(),
-    trainRepertoire: ({ path }) => trainRepertoire(path),
+    zobristAccountChanged: () => cloudSession.accountChanged(),
+    trainRepertoire: (detail) => trainRepertoire(detail),
     convertPgn: ({ path }, app) => convertPgn(path, app),
     databaseWritten: ({ path }) => databaseWritten(path),
     openDatabase: (detail, app) => openDatabase(detail, app),

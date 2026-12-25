@@ -4,6 +4,8 @@ git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 release_always = false
+# A draft starts no expensive checks. release.yml starts them when the draft is marked as ready.
+pr_draft = true
 semver_check = false
 features_always_increment_minor = true
 release_commits = "^(feat|fix|perf)[(:!]"
@@ -40,6 +42,10 @@ git_only = false
 
 [[package]]
 name = "zobrist-browser"
+git_only = false
+
+[[package]]
+name = "zobrist-board"
 git_only = false
 
 [[package]]

@@ -7,6 +7,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 # Every crate that the workspace may contain. A crate may be listed before it exists.
 workspace_crates="
 zobrist-core
+zobrist-board
 zobrist-store
 zobrist-online
 zobrist-engine
@@ -19,18 +20,22 @@ zobrist-server
 "
 # Allowed edges, one per line: a crate, then a workspace crate that it may depend on.
 internal_edges="
+zobrist-board zobrist-core
+zobrist-board zobrist-engine
 zobrist-store zobrist-core
 zobrist-online zobrist-core
 zobrist-online zobrist-store
 zobrist-engine zobrist-core
 zobrist-engine zobrist-stockfish
 zobrist-engine-server zobrist-engine
+zobrist-browser zobrist-board
 zobrist-browser zobrist-core
 zobrist-browser zobrist-engine
 zobrist-cli zobrist-core
 zobrist-cli zobrist-store
 zobrist-cli zobrist-online
 zobrist-cli zobrist-engine
+zobrist-app zobrist-board
 zobrist-app zobrist-core
 zobrist-app zobrist-store
 zobrist-app zobrist-online
