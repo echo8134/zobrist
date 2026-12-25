@@ -134,3 +134,23 @@ jobs:
           xcrun simctl boot "$phone"
           xcrun simctl bootstatus "$phone" >/dev/null
           xcrun simctl spawn "$phone" "$test" --nocapture
+
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        flags: ["", "-C target-feature=+dotprod"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Talk to the engine on an ARM processor
+        env:
+          RUSTFLAGS: ${{ matrix.flags }}
+        run: |
+          probe/prepare.sh
+          cp rust-toolchain.toml ../viridithas/
+          cd ../viridithas
+          cargo test --release --features probe --test conversation -- --nocapture

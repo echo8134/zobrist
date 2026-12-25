@@ -488,6 +488,28 @@ index 642d76a..01abc49 100644
      }
  
      fn zeroed() -> Box<Self> {
+diff --git a/src/nnue/simd.rs b/src/nnue/simd.rs
+index 2c23521..01333b4 100644
+--- a/src/nnue/simd.rs
++++ b/src/nnue/simd.rs
+@@ -983,6 +983,17 @@ mod neon {
+         // Assembly implementation of vdotq_s32 very generously provided by
+         // sp00ph (https://github.com/Sp00ph), tysm <3.
+         #[inline(always)]
++        #[cfg(not(target_feature = "dotprod"))]
++        unsafe fn vdotq_s32(a: int32x4_t, b: int8x16_t, c: int8x16_t) -> int32x4_t {
++            // Older processors multiply to 16 bits, which holds the sum of two products here.
++            unsafe {
++                let low = vmull_s8(vget_low_s8(b), vget_low_s8(c));
++                let high = vmull_high_s8(b, c);
++                vpadalq_s16(a, vpaddq_s16(low, high))
++            }
++        }
++        #[inline(always)]
++        #[cfg(target_feature = "dotprod")]
+         unsafe fn vdotq_s32(a: int32x4_t, b: int8x16_t, c: int8x16_t) -> int32x4_t {
+             let r: int32x4_t;
+             unsafe {
 diff --git a/src/search.rs b/src/search.rs
 index 543d52a..9797aad 100644
 --- a/src/search.rs
