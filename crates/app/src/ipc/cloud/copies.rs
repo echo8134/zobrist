@@ -349,6 +349,15 @@ fn room(folder: &Path) -> Option<(u64, bool)> {
         .iter()
         .filter(|disk| folder.starts_with(disk.mount_point()))
         .max_by_key(|disk| disk.mount_point().components().count())?;
+    // Linux lists neither tmpfs nor most network folders. The disk around one is not its disk.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let device = |path: &Path| fs::metadata(path).ok().map(|found| found.dev());
+        if device(&folder) != device(disk.mount_point()) {
+            return None;
+        }
+    }
     let system = disk.file_system().to_string_lossy().to_ascii_lowercase();
     let small = matches!(system.as_str(), "vfat" | "msdos" | "fat" | "fat32");
     Some((disk.available_space(), small))

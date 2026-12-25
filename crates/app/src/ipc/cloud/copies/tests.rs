@@ -563,6 +563,13 @@ fn a_disk_has_to_hold_the_whole_file() {
     assert!(check_room(None, whole, whole).is_ok());
 }
 
+/// The list of the disks leaves out this one, as it does many network folders.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_disk_that_the_system_does_not_list_is_not_taken_for_the_one_around_it() {
+    assert_eq!(room(Path::new("/proc")), None);
+}
+
 #[test]
 fn a_file_that_takes_the_name_at_the_last_moment_stays() {
     let bytes = database("First");
