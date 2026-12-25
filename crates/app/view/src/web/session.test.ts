@@ -782,6 +782,23 @@ test("a comment whose game went on is told instead of landing on another move", 
   });
 });
 
+test("a view that takes over tells the comment that no game could take", async () => {
+  const { page } = browser();
+  const { games, keeper } = await page("one");
+  signIn(await keeper.signIn(api, "ann"));
+  const { game } = games.open(fresh("1. e4"));
+  const other = games.open(fresh("1. d4")).game;
+  writeComment({}, game, "Best by test");
+  writeComment({}, other, "Solid");
+  play(games, game, "e7", "e5");
+  await keeper.changeView();
+  expect(games.text(game)?.pgn).toBe(pgn("1. e4 e5"));
+  expect(games.text(other)?.pgn).toBe(pgn("1. d4 {Solid}"));
+  expect(await restore()).toMatchObject({
+    warning: "This comment could not be added to its game: “Best by test”",
+  });
+});
+
 test("a comment that is still open counts as unsaved and is saved with its game", async () => {
   const { page } = browser();
   const { games, keeper } = await page("one");

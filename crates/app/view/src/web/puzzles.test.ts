@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { Response } from "../generated/Response";
 import { answer } from "./answers";
@@ -25,10 +25,6 @@ vi.mock("./rust/zobrist_browser", async (original) => {
   const file = await fetch(program);
   const module = await WebAssembly.compile(await file.arrayBuffer());
   return { ...rust, default: async () => rust.initSync({ module }) };
-});
-
-beforeEach(() => {
-  vi.stubGlobal("window", new EventTarget());
 });
 
 /** White takes the back rank in two moves, after a move of Black. */
@@ -79,7 +75,7 @@ const middle = await offer(
   puzzle("00008", 1866) + puzzle("0000D", 1902),
 );
 
-async function setUp(served = [middle]) {
+async function setUp(served = [middle], denied = false) {
   const kept = new Map<string, ArrayBuffer>();
   const files: PackageFiles = {
     names: async () => [...kept.keys()],
@@ -138,14 +134,14 @@ async function setUp(served = [middle]) {
   const storage = new Proxy(results, {
     get: (_, name) => methods[name as keyof typeof methods],
   }) as unknown as Storage;
-  const { answers, leave } = puzzleAnswers(
-    api,
-    "ada",
-    rust,
-    games,
-    files,
-    storage,
-  );
+  const window = Object.defineProperty(new EventTarget(), "localStorage", {
+    get() {
+      if (denied) throw new Error("The operation is insecure.");
+      return storage;
+    },
+  });
+  vi.stubGlobal("window", window);
+  const { answers, leave } = puzzleAnswers(api, "ada", rust, games, files);
   const ask = <Asked extends DesktopRequest>(request: Asked) =>
     answer({ ...games.answers, ...answers }, request) as Promise<
       Extract<Response, { type: Asked["type"] }>
@@ -222,6 +218,26 @@ test("a downloaded package is solved, and its first try reaches the account", as
   });
   expect(left.known).toBe(1);
   expect(left.puzzles.map(({ number }) => number)).toEqual([2]);
+});
+
+test("a browser that denies its storage counts the results until the page is closed", async () => {
+  const { ask } = await setUp([middle], true);
+  await ask({ type: "DownloadPuzzlePackage", id });
+  await ask({
+    type: "AnswerPackagePuzzle",
+    id,
+    number: 1,
+    found: [{ from: "b1", to: "b8", promotion: null }],
+    played: { from: "b8", to: "d8", promotion: null },
+    missed: false,
+  });
+  const left = await ask({
+    type: "ListPackagePuzzles",
+    id,
+    from: 1,
+    all: false,
+  });
+  expect(left.known).toBe(1);
 });
 
 test("a puzzle opens on a board after the move of the opponent", async () => {

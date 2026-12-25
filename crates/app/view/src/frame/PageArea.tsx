@@ -14,17 +14,25 @@ import { openSetup } from "../board/positionSetup";
 import {
   type Change,
   openTab,
+  pastedText,
   type Tab,
   type TabKey,
   tabName,
 } from "../board/tabs";
-import type { Component, ImportChoice, PageApp } from "../component";
+import {
+  Answered,
+  type Component,
+  type FileOptions,
+  type ImportChoice,
+  type PageApp,
+  Site,
+} from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
 import { StartGame, Today } from "../controls/FilesStart";
 import { opensGameInBackground } from "../controls/GameRows";
 import { IconButton } from "../controls/IconButton";
-import { ask } from "../ipc";
+import { ask, errorText } from "../ipc";
 import { Feedback } from "./Feedback";
 import { FilesToolbar, type Panel } from "./FilesToolbar";
 import { ImportPage } from "./ImportPage";
@@ -68,15 +76,21 @@ function Settings({
   onAccountChange: () => void;
   onTablebaseFilesChange: () => void;
 }) {
+  const answered = use(Answered);
   const controls = {
     "Board appearance": <BoardSettingsForm />,
     Theme: <ThemeSettings />,
     Sidebar: <SidebarSettings />,
     "Keyboard shortcuts": <KeyboardShortcuts />,
-    "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
-    "Endgame tablebases": (
-      <TablebaseSettings onChange={onTablebaseFilesChange} />
-    ),
+    ...(answered("LocalLibrary") && {
+      "Local library": <LibrarySettings onAccountChange={onAccountChange} />,
+    }),
+    ...(answered("TablebaseFiles") && {
+      "Endgame tablebases": (
+        <TablebaseSettings onChange={onTablebaseFilesChange} />
+      ),
+    }),
+    ...use(Site)?.settings,
     About: (
       <section className={about} aria-label="About">
         <h2>About</h2>
@@ -187,23 +201,26 @@ function GameLinkForm({ change, close, visible }: FormProps) {
   );
 }
 
-function PasteForm({ change, close, visible }: FormProps) {
+export function PasteForm({ change, close, visible }: FormProps) {
   const [text, setText] = useState("");
   const foreground = useForeground(visible);
-  const [refused, submit, pending] = useActionState(async () => {
+  const [reason, submit, pending] = useActionState(async () => {
     foreground.current = true;
-    const { opened } = await ask({ type: "OpenPgnText", text });
-    if (opened === null) return true;
+    const answer = await ask({ type: "OpenPgnText", text }).catch(errorText);
+    if (typeof answer === "string") return answer;
+    const { opened, further } = answer;
+    if (opened === null) return "This text holds no game.";
     change({
       type: "openTab",
       game: opened.game,
       picture: opened.picture,
       openingProblem: opened.problem,
+      pasted: pastedText(text, further),
       background: !foreground.current,
     });
     if (foreground.current) close();
-    return false;
-  }, false);
+    return undefined;
+  }, undefined);
 
   return (
     <form action={submit} className={pasteForm}>
@@ -216,9 +233,9 @@ function PasteForm({ change, close, visible }: FormProps) {
         disabled={pending}
         onChange={(event) => setText(event.target.value)}
       />
-      {refused && (
+      {reason !== undefined && (
         <p className={`${line} ${refusal}`} role="alert">
-          This text holds no game.
+          {reason}
         </p>
       )}
       <div className={toolbar}>
@@ -240,6 +257,18 @@ function PasteForm({ change, close, visible }: FormProps) {
 
 function focusField(field: HTMLElement | null) {
   field?.focus();
+}
+
+/** Stands in for the databases of the web app, which has no page for them yet. */
+function NoDatabases({ renderFiles }: FileOptions) {
+  return renderFiles?.({
+    open: () => {},
+    create: () => {},
+    busy: false,
+    ready: true,
+    count: 0,
+    content: null,
+  });
 }
 
 function FilesOverview({
@@ -273,8 +302,8 @@ function FilesOverview({
     ({ component }) => component.name === "Databases",
   );
   const files = pages.find(({ component }) => component.name === "Files");
-  if (!databases || !files) return null;
-  const Databases = databases.component.page.view;
+  if (!files) return null;
+  const Databases = databases?.component.page.view ?? NoDatabases;
   const Files = files.component.page.view;
   const close = () => show(undefined);
   const setup = async () => {
@@ -285,7 +314,7 @@ function FilesOverview({
   return (
     <Databases
       active={active}
-      app={databases.app}
+      app={databases?.app ?? files.app}
       renderFiles={(database) => (
         <Files
           active={active}
@@ -472,6 +501,7 @@ function RecentBoards({
   tabs,
   pages,
 }: Pick<Props, "change" | "tabs" | "pages">) {
+  const onDisk = use(Answered)("PickPgnPath");
   return (
     <div className={home}>
       {tabs.length > 0 && (
@@ -492,7 +522,7 @@ function RecentBoards({
                         <span className={unsaved}>Unsaved</span>
                       )}
                       <small>
-                        {picture.file
+                        {picture.file && onDisk
                           ? `${picture.file.path} · #${picture.file.number}`
                           : picture.turn === "white"
                             ? "White to move"
@@ -533,6 +563,7 @@ export function PageArea({
   onActivate,
   documentPath,
 }: Props) {
+  const site = use(Site);
   const side =
     column &&
     (stacked
@@ -634,7 +665,7 @@ export function PageArea({
           onTablebaseFilesChange={() => onTablebaseFilesChange?.()}
         />
       ) : page === "Feedback" ? (
-        <Feedback version={version} />
+        (site?.pages.Feedback ?? <Feedback version={version} />)
       ) : repertoire && shown ? (
         <shown.component.page.view
           app={{

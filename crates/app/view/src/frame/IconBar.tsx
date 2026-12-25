@@ -9,7 +9,7 @@ import {
   UserRoundCheck,
 } from "lucide-react";
 import { type PointerEvent, use } from "react";
-import { Answered } from "../component";
+import { Answered, Site } from "../component";
 import { components, type PageName } from "../components/list";
 import styles from "./IconBar.module.css";
 import { useTabDrag } from "./tabDrag";
@@ -93,6 +93,7 @@ export function IconBar({
   onCancelDrag,
 }: Props) {
   const answered = use(Answered);
+  const site = use(Site);
   const drag = useTabDrag(onDrag, onDrop, onCancelDrag);
   const assistant = (
     <button
@@ -114,7 +115,9 @@ export function IconBar({
       {pages
         .filter(
           ({ page }) =>
-            lowerGroup.has(page) === lower && hasPage(page, answered),
+            lowerGroup.has(page) === lower &&
+            hasPage(page, answered) &&
+            site?.pages[page] !== null,
         )
         .flatMap(({ page, icon: Icon }) => [
           <button

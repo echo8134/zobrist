@@ -1,14 +1,17 @@
 import type { Client } from "./api";
 import { type Games, openGames } from "./games";
 import { boardKeeper, browserShelf } from "./session";
+import { withoutSample } from "./welcome";
 
 type Boards = { games: Games; keeper: ReturnType<typeof boardKeeper> };
 
 async function start(): Promise<Boards> {
   // Before anything takes time, or another tab would take this one for closed.
   const shelf = browserShelf();
-  const games = await openGames((reason) => tell(reason));
-  const keeper = boardKeeper(games, shelf);
+  const { games, kept } = withoutSample(
+    await openGames((reason) => tell(reason)),
+  );
+  const keeper = boardKeeper(kept, shelf);
   keeper.watch(window);
   running = { games, keeper };
   return running;
@@ -44,6 +47,22 @@ export async function unsavedGames(owner: string) {
 export async function forgetGames() {
   const { keeper } = await openBoards();
   await keeper.signOut();
+}
+
+/**
+ * Asks before a sign-out loses changes, then deletes the games that the frame has kept in the
+ * browser. Resolves to whether the player signs out.
+ */
+export async function discardGames(owner: string, dirty: boolean) {
+  // A browser that cannot keep games must not hold the player here.
+  const kept = await unsavedGames(owner).catch(() => 0);
+  if (
+    (dirty || kept) &&
+    !window.confirm("Discard unsaved changes and sign out?")
+  )
+    return false;
+  await forgetGames().catch(() => {});
+  return true;
 }
 
 /** The keeper once the boards have started, for the answers that a sign-out needs at once. */

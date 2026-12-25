@@ -81,7 +81,7 @@ function storage(): Storage {
 
 type Api = ReturnType<typeof account>["api"];
 function browser(api: Api, kept = storage()) {
-  const waiting = waitingResults("ada", kept);
+  const waiting = waitingResults("ada", () => kept);
   const training = trainingResults(
     api,
     { BrowserResults: BrowserResults as never },
@@ -195,7 +195,7 @@ test("results wait in the browser while the account does not save", async () => 
 test("a refused result stays in the browser and is not sent again on this visit", async () => {
   const { server, api } = account();
   const kept = storage();
-  waitingResults("ada", kept).add(first);
+  waitingResults("ada", () => kept).add(first);
   server.refuses = [first.id];
   const { training, waits } = browser(api, kept);
   await training.sync();
@@ -207,15 +207,15 @@ test("a refused result stays in the browser and is not sent again on this visit"
 
 test("another account does not get the results that wait here", async () => {
   const kept = storage();
-  waitingResults("ada", kept).add(first);
-  expect(waitingResults("ben", kept).entries()).toEqual([]);
-  expect(waitingResults("ada", kept).entries()).toEqual([first]);
+  waitingResults("ada", () => kept).add(first);
+  expect(waitingResults("ben", () => kept).entries()).toEqual([]);
+  expect(waitingResults("ada", () => kept).entries()).toEqual([first]);
 });
 
 test("a damaged result does not stop the others", async () => {
   const { server, api } = account();
   const kept = storage();
-  waitingResults("ada", kept).add(first);
+  waitingResults("ada", () => kept).add(first);
   kept.setItem(`zobrist.training.ada.${second.id}`, '{"at":');
   kept.setItem(`zobrist.training.ada.${third.id}`, "7");
   kept.setItem("zobrist.training.ada.short", "{}");

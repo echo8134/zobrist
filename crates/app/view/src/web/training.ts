@@ -26,26 +26,40 @@ function read(text: string | null): object | undefined {
 }
 
 /** Each result has a key of its own, so that two tabs never write over each other. */
-export function waitingResults(owner: string, storage: Storage): Waiting {
+export function waitingResults(
+  owner: string,
+  // A browser that denies its storage throws already when a page asks for it.
+  storage: () => Storage,
+): Waiting {
   const prefix = `zobrist.training.${owner}.`;
   return {
-    entries: () =>
-      Object.keys(storage)
-        .filter((key) => key.startsWith(prefix))
-        .flatMap((key) => {
-          const id = key.slice(prefix.length);
-          const body = read(storage.getItem(key));
-          return body && idForm.test(id) ? { id, body } : [];
-        }),
+    entries() {
+      try {
+        const kept = storage();
+        return Object.keys(kept)
+          .filter((key) => key.startsWith(prefix))
+          .flatMap((key) => {
+            const id = key.slice(prefix.length);
+            const body = read(kept.getItem(key));
+            return body && idForm.test(id) ? { id, body } : [];
+          });
+      } catch {
+        return [];
+      }
+    },
     add({ id, body }) {
       try {
-        storage.setItem(prefix + id, JSON.stringify(body));
+        storage().setItem(prefix + id, JSON.stringify(body));
       } catch {
         // When storage is unavailable the result lasts until the page is closed or the account has it.
       }
     },
     remove(ids) {
-      for (const id of ids) storage.removeItem(prefix + id);
+      try {
+        for (const id of ids) storage().removeItem(prefix + id);
+      } catch {
+        // Then nothing is kept there either.
+      }
     },
   };
 }

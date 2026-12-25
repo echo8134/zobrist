@@ -465,7 +465,7 @@ mod tests {
     /// dialog, reach an account, or tell a website about the player. A few only read but would add
     /// nothing to the ones that the Assistant can send. A new request belongs here until somebody
     /// has checked that it only reads.
-    const WITHHELD: [&str; 136] = [
+    const WITHHELD: [&str; 143] = [
         "CiteGame",
         "ListCitations",
         "Version",
@@ -474,6 +474,7 @@ mod tests {
         "SetStartPosition",
         "OpenPgnText",
         "OpenGameLink",
+        "TakeGameLink",
         "OpenDatabaseGame",
         "AddDatabaseVariation",
         "InsertGame",
@@ -586,6 +587,7 @@ mod tests {
         "ListDatabaseMembers",
         "AddDatabase",
         "ImportDatabase",
+        "ImportPgnText",
         "PlaceNewDatabase",
         "ImportChessBase",
         "InspectDatabase",
@@ -599,6 +601,11 @@ mod tests {
         "PrepareCloudGame",
         "AcceptCloudGame",
         "OpenCloudCredit",
+        "ListCloudCopies",
+        "OfferCloudCopies",
+        "DownloadCloudCopy",
+        "PauseCloudCopy",
+        "CancelCloudCopy",
         "Assistant",
         "IsNewPlayer",
         "EndWelcome",
