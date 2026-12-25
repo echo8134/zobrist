@@ -761,6 +761,9 @@ export function Comparison({
                 openDatabase={(path, title) =>
                   app.tell("openDatabase", { path, title, background: false })
                 }
+                train={(games) =>
+                  app.tell("trainRepertoire", { path: collection, games })
+                }
                 busy={busy || activity !== "Ready"}
                 open={(number, order, position, total, background) =>
                   void open(

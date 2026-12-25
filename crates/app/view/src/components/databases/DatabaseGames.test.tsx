@@ -71,13 +71,14 @@ function render() {
   return renderToStaticMarkup(
     <DatabaseGames
       path={path}
-      card={{ title: "Club", role: "General", favorite: false, searches: [] }}
+      card={{ title: "Club", uses: [], favorite: false, searches: [] }}
       busy={false}
       saveCard={vi.fn()}
       open={vi.fn()}
       openLine={vi.fn()}
       created={created}
       openDatabase={vi.fn()}
+      train={vi.fn()}
     />,
   );
 }

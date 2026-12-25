@@ -6599,10 +6599,22 @@ dependencies = [
  "webkit2gtk",
  "windows-native-keyring-store",
  "zip",
+ "zobrist-board",
  "zobrist-core",
  "zobrist-engine",
  "zobrist-online",
  "zobrist-store",
+]
+
+[[package]]
+name = "zobrist-board"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shakmaty",
+ "ts-rs",
+ "zobrist-core",
 ]
 
 [[package]]
