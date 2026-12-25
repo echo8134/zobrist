@@ -169,8 +169,15 @@ await until("the settings while the engine runs", async () =>
 );
 photograph("3-settings");
 await page.press("Close settings");
+await until(
+  "the board without the settings over it",
+  async () => (await page.count("dialog[open]")) === 0,
+);
 
 await page.play("e7", "e5");
+await until("1...e5 in the notation", async () =>
+  (await page.text(notation)).includes("e5"),
+);
 await until("a line for White after 1...e5", async () =>
   /^2\. /m.test(
     (await page.text(`${engine} ol`)).replace(/^[+\-#\d.]+\s+(?=\d+\.)/gm, ""),
