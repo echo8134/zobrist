@@ -29,6 +29,9 @@ function photographFailure() {
   }
 }
 
+/** Reads the whole page of the app once it is open. */
+let pageText: (() => Promise<string>) | undefined;
+
 async function until<T>(
   what: string,
   read: () => Promise<T | undefined | false>,
@@ -44,6 +47,11 @@ async function until<T>(
     await sleep(500);
   }
   photographFailure();
+  const text = await Promise.race([
+    pageText?.().catch(String),
+    sleep(5000, "no answer"),
+  ]);
+  console.error(`The page says:\n${text}`);
   throw new Error(`Waited in vain: ${what}`, { cause: problem });
 }
 
@@ -102,6 +110,7 @@ async function open() {
     })) as { result: { value: T } };
     return answer.result.value;
   };
+  pageText = () => read<string>("document.body.innerText");
   const touch = async (x: number, y: number) => {
     await send("Input.dispatchTouchEvent", {
       type: "touchStart",
