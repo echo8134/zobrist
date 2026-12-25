@@ -42,6 +42,30 @@
   flex: none;
 }
 
+.choice {
+  flex: none;
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-top: 1px solid var(--analysis-line);
+}
+
+.choice button {
+  flex: 1;
+  height: var(--button-height);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--analysis-muted);
+  font: inherit;
+}
+
+.choice button[aria-pressed="true"] {
+  border-color: var(--analysis-accent);
+  color: inherit;
+}
+
 .notation {
   flex: 1;
   min-height: 0;
@@ -170,4 +194,27 @@
   justify-content: space-between;
   padding: 8px 12px;
   border-top: 1px solid var(--analysis-line);
+}
+
+/* The moves and the games scroll as one, because little room is left under the board. */
+.found {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.found .rows {
+  overflow: visible;
+}
+
+.source {
+  width: calc(100% - 24px);
+  height: var(--button-height);
+  margin: 8px 12px;
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+  font: inherit;
 }

@@ -32,6 +32,7 @@ const {
   provider: providerRow,
   key: keyRow,
   composer,
+  board: boardRow,
   send,
 } = styles;
 
@@ -53,7 +54,7 @@ function nameOf(provider: AssistantProvider) {
 }
 
 function Exchange({ exchange }: { exchange: AssistantExchange }) {
-  const { question, model, answer, state } = exchange;
+  const { question, model, lookups, answer, state } = exchange;
   return (
     <li className={exchangeRow}>
       <p className={questionText}>{question}</p>
@@ -61,6 +62,9 @@ function Exchange({ exchange }: { exchange: AssistantExchange }) {
       {answer && <p className={answerText}>{answer}</p>}
       {state.type === "Answering" && !answer && (
         <p className={note}>Thinking…</p>
+      )}
+      {lookups.length > 0 && (
+        <p className={note}>Looked up: {lookups.join(", ")}.</p>
       )}
       {state.type === "Stopped" && <p className={note}>Stopped.</p>}
       {state.type === "Failed" && (
@@ -145,14 +149,18 @@ function Provider({
 /** The pop-up window over the page. It stays in place while closed, so a draft survives. */
 export function Assistant({
   open,
+  board,
   onClose,
 }: {
   open: boolean;
+  /** The game on the board that the player sees. */
+  board: { game: number; name: string } | undefined;
   onClose: () => void;
 }) {
   const [assistant, setAssistant] = useState<AssistantSnapshot>();
   const [showsKeys, setShowsKeys] = useState(false);
   const [question, setQuestion] = useState("");
+  const [leftOut, setLeftOut] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const latest = useRef(0);
@@ -237,7 +245,8 @@ export function Assistant({
   async function submit() {
     if (busy || answering || !chosen || !question.trim()) return;
     follows.current = true;
-    if (await act({ type: "Ask", question })) setQuestion("");
+    const seen = board && board.game !== leftOut ? { board: board.game } : {};
+    if (await act({ type: "Ask", question, ...seen })) setQuestion("");
   }
 
   return (
@@ -357,7 +366,10 @@ export function Assistant({
                 <p className={note}>
                   Your questions and this conversation go to{" "}
                   {nameOf(chosen.provider)}, who charges you for them. The
-                  Assistant cannot see your boards, games or databases yet.
+                  Assistant knows this version of Zobrist and can look up your
+                  setup: your settings and the names of your databases, files
+                  and engines. It can also read the game on your board, unless
+                  you leave it out. It cannot see other games yet.
                 </p>
               )
             )}
@@ -377,6 +389,25 @@ export function Assistant({
               void submit();
             }}
           >
+            {board &&
+              (board.game === leftOut ? (
+                <button
+                  type="button"
+                  className="actionButton"
+                  onClick={() => setLeftOut(undefined)}
+                >
+                  Let it read the game on the board
+                </button>
+              ) : (
+                <div className={boardRow}>
+                  <p className={note}>Can read: {board.name}</p>
+                  <IconButton
+                    name="Leave the game out"
+                    icon={X}
+                    onClick={() => setLeftOut(board.game)}
+                  />
+                </div>
+              ))}
             <textarea
               aria-label="Question"
               placeholder="Ask the Assistant"

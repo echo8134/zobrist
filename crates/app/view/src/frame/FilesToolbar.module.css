@@ -40,15 +40,12 @@
 }
 .primary,
 .trigger:hover,
-.trigger[aria-expanded="true"] {
+.trigger:is([aria-expanded="true"], [aria-pressed="true"]) {
   color: var(--analysis-accent);
 }
 .trigger:hover,
-.trigger[aria-expanded="true"] {
+.trigger:is([aria-expanded="true"], [aria-pressed="true"]) {
   background: var(--analysis-tint);
-}
-.folder {
-  margin-left: auto;
 }
 .popup [role="menu"] {
   top: calc(100% + 3px);
@@ -65,43 +62,4 @@
 .popup [role="menu"] svg {
   width: 14px;
   height: 14px;
-}
-
-.folderError {
-  position: absolute;
-  top: 100%;
-  right: 4px;
-  max-width: min(390px, 96%);
-  padding: 8px;
-  border: 1px solid var(--button-line-color);
-  border-radius: var(--button-corner-radius);
-  background: var(--background-color);
-  box-shadow: var(--popover-shadow);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.downloads {
-  width: min(var(--dialog-width), 90vw);
-  padding: var(--collection-gap);
-  font-size: var(--text-size);
-  font-weight: normal;
-}
-.downloads h2 {
-  margin: 0;
-  font-size: var(--collection-heading-size);
-  font-weight: var(--top-bar-name-weight);
-}
-.downloads p {
-  margin: var(--files-toolbar-gap) 0 0;
-  color: var(--file-line-color);
-}
-.downloads form {
-  display: flex;
-  justify-content: end;
-  margin-top: var(--list-gap-above);
-}
-.close {
-  composes: actionButton from global;
 }

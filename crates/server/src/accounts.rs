@@ -24,6 +24,9 @@ struct Config {
     sign_up: SignUp,
     #[serde(default)]
     storage: Limits,
+    /// Whether players can agree to share what they use.
+    #[serde(default)]
+    activity: bool,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +64,7 @@ pub(super) struct Accounts {
     codes: Vec<([u8; 32], User)>,
     pub(super) workos: Option<Arc<WorkOs>>,
     pub(super) storage: Storage,
+    pub(super) activity: bool,
 }
 
 #[derive(Clone)]
@@ -177,18 +181,20 @@ impl Accounts {
         }
         let workos = workos
             .map(|settings| {
-                Ok::<_, &str>(Arc::new(WorkOs::new(
+                let workos = WorkOs::new(
                     settings.client_id,
                     grants(settings.collections)?,
                     origin,
                     storage.clone(),
-                )))
+                );
+                workos.map(Arc::new).ok_or("Cannot create a sign-in key.")
             })
             .transpose()?;
         Ok(Self {
             codes,
             workos,
             storage,
+            activity: config.activity,
         })
     }
 

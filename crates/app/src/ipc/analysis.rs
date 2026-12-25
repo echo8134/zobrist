@@ -27,7 +27,8 @@ use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_engine::{
-    Engine, Line, LineCount, Position as EnginePosition, Snapshot, Step, ending, play_line,
+    Engine, Line, LineCount, Position as EnginePosition, Snapshot, Step, ending, numbered_moves,
+    play_line,
 };
 
 use super::{
@@ -310,6 +311,39 @@ impl BoardAnalysis {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
     }
+
+    /// What the engines beside the board have found for this position, for the Assistant.
+    pub(super) fn running_lines(&self, revision: usize, position: &Chess) -> Vec<EngineLines> {
+        self.tiles
+            .iter()
+            // A tile whose engine is just starting holds its lock and has no lines yet.
+            .filter_map(|tile| tile.try_lock().ok())
+            // The lines of a threat begin with a move of the other side.
+            .filter(|tile| tile.threat != Some(revision))
+            .filter_map(|tile| tile.run.as_ref()?.as_ref().ok()?.snapshot().ok())
+            .filter(|snapshot| snapshot.revision == revision && !snapshot.lines.is_empty())
+            .map(|snapshot| EngineLines {
+                engine: snapshot.name,
+                depth: snapshot.depth,
+                lines: snapshot
+                    .lines
+                    .iter()
+                    .filter_map(|line| {
+                        let moves = numbered_moves(&line.moves, position)?;
+                        Some(format!("{} {moves}", line.score.for_white(position.turn())))
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+/// The lines of one engine tile, best first, each with its evaluation from White's side.
+#[derive(Serialize)]
+pub(super) struct EngineLines {
+    engine: String,
+    depth: Option<u32>,
+    lines: Vec<String>,
 }
 
 #[derive(Default)]
@@ -529,6 +563,27 @@ impl VariationAnswer {
 }
 
 impl SharedGames {
+    /// What the engine tiles of the open boards say about engines that failed.
+    pub(super) fn engine_failures(&self) -> Vec<String> {
+        let searches: Vec<_> = self
+            .games
+            .blocking_lock()
+            .open_games
+            .values()
+            .map(|open| open.analysis.clone())
+            .collect();
+        let mut failures: Vec<_> = searches
+            .iter()
+            .flat_map(|search| &search.tiles)
+            // A tile whose engine is just starting holds its lock and has not failed.
+            .filter_map(|tile| tile.try_lock().ok())
+            .filter_map(|tile| tile.run.as_ref()?.as_ref().err().cloned())
+            .collect();
+        failures.sort();
+        failures.dedup();
+        failures
+    }
+
     /// Stop and reap any active engines before the desktop event loop exits the process.
     pub fn stop_engines(&self) {
         let searches: Vec<_> = self
@@ -906,6 +961,23 @@ mod tests {
         fs::remove_dir_all(work)
     }
 
+    fn expect_lines_for_the_assistant(games: &SharedGames, game: usize) {
+        let analysis = games.games.blocking_lock().open_games[&game]
+            .analysis
+            .clone();
+        assert_eq!(
+            json!(analysis.running_lines(0, &Chess::default())),
+            json!([{
+                "engine": "Engine A", "depth": 30,
+                "lines": ["+0.34 1. e4 e5", "+0.12 1. d4 d5", "+0.10 1. Nf3"]
+            }])
+        );
+        assert_eq!(
+            json!(analysis.running_lines(1, &Chess::default())),
+            json!([])
+        );
+    }
+
     #[test]
     fn the_registered_engine_reports_its_search_and_adds_the_displayed_branch() -> io::Result<()> {
         let _starting = ENGINE_START.lock();
@@ -930,14 +1002,13 @@ mod tests {
         let games = SharedGames::default();
         let edit = |request| block_on(games.answer(request)).map_err(io::Error::other);
         let Response::OpenPgnText {
-            opened: Some(opened),
+            opened: Some(super::super::OpenedGame { game, .. }),
         } = edit(Request::OpenPgnText {
             text: "1. e4 e5 *".into(),
         })?
         else {
             unreachable!()
         };
-        let game = opened.game;
         let ask = |value| -> io::Result<Response> {
             let request: AnalysisRequest = serde_json::from_value(value)?;
             block_on(request.answer(&games, directory.clone())).map_err(io::Error::other)
@@ -973,6 +1044,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(10));
         };
+        expect_lines_for_the_assistant(&games, game);
         let add = json!({"type":"AddEngineVariation", "game":game, "revision":0,
             "generation":1, "place":[], "moves":moves});
         let commands = fs::read_to_string(log)?;

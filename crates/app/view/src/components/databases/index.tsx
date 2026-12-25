@@ -9,6 +9,8 @@ import {
   openDatabase,
   trainRepertoire,
 } from "./DatabasesPage";
+import { LichessStudies } from "./LichessStudies";
+import { PgnImport } from "./PgnImport";
 import {
   cloudAt,
   cloudSession,
@@ -61,6 +63,10 @@ export const databases = {
       ),
   },
   today: TrainingToday,
+  imports: [
+    { place: "Lichess", part: "Studies", view: LichessStudies },
+    { place: "PGN file", part: "File", view: PgnImport },
+  ],
   hears: {
     accountsChanged: () => cloudSession.accountsChanged(),
     trainRepertoire: ({ path }) => trainRepertoire(path),

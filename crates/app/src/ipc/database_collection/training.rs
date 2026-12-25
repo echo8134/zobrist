@@ -114,11 +114,33 @@ pub enum TrainingAnswer {
 
 /// How well the player knows one position.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-struct Recall {
+pub(super) struct Recall {
     /// Right answers in a row. After a miss there are none.
-    streak: u32,
+    pub(super) streak: u32,
     /// In seconds since 1970.
-    due: u64,
+    pub(super) due: u64,
+}
+
+impl Recall {
+    /// What an answer makes of the earlier ones.
+    pub(super) fn after(earlier: Option<Self>, right: bool, now: u64) -> Self {
+        if !right {
+            return Self {
+                streak: 0,
+                due: now + MISSED_AGAIN,
+            };
+        }
+        let earlier = earlier.map_or(0, |recall| recall.streak);
+        let longest = DAYS[DAYS.len() - 1];
+        let days = usize::try_from(earlier)
+            .ok()
+            .and_then(|streak| DAYS.get(streak))
+            .unwrap_or(&longest);
+        Self {
+            streak: earlier.saturating_add(1),
+            due: now + days * DAY - EARLIER,
+        }
+    }
 }
 
 /// By position, because the same position is the same question in every file and move order.
@@ -479,23 +501,7 @@ fn read_progress(directory: &Path) -> io::Result<Progress> {
 fn record(directory: &Path, key: String, right: bool, now: u64) -> io::Result<Progress> {
     let _lock = lock_collection(directory, "repertoire-training.lock")?;
     let mut progress = read_progress(directory)?;
-    let recall = if right {
-        let earlier = progress.get(&key).map_or(0, |recall| recall.streak);
-        let longest = DAYS[DAYS.len() - 1];
-        let days = usize::try_from(earlier)
-            .ok()
-            .and_then(|streak| DAYS.get(streak))
-            .unwrap_or(&longest);
-        Recall {
-            streak: earlier.saturating_add(1),
-            due: now + days * DAY - EARLIER,
-        }
-    } else {
-        Recall {
-            streak: 0,
-            due: now + MISSED_AGAIN,
-        }
-    };
+    let recall = Recall::after(progress.get(&key).copied(), right, now);
     progress.insert(key, recall);
     publish_collection(&directory.join(PROGRESS), &progress)?;
     Ok(progress)

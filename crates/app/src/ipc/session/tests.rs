@@ -26,6 +26,7 @@ fn ask(games: &SharedGames, directory: &Path, request: Value) -> io::Result<Valu
         DesktopRequest::Collection(_)
         | DesktopRequest::Account(_)
         | DesktopRequest::Appearance(_)
+        | DesktopRequest::Welcome(_)
         | DesktopRequest::Databases(_)
         | DesktopRequest::Broadcast(_)
         | DesktopRequest::Cloud(_)

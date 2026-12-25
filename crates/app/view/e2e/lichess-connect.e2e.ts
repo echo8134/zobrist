@@ -17,7 +17,7 @@ import { expect } from "@wdio/globals";
 import { visitPage } from "./desktop-session";
 import { answerNextPicker } from "./file-picker";
 import { exportOrigin, exportPaths, replyWith, signInAs } from "./game-export";
-import { expectSelectedCollection, showFiles } from "./library";
+import { expectSelectedCollection, showFiles, showImport } from "./library";
 import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { choose } from "./tiles";
@@ -329,15 +329,14 @@ describe("connecting a Lichess account", () => {
       "User",
       async (app) => {
         const url = await openBrowser(app, work);
-        await showFiles(app);
-        await expect(app.$(studies)).not.toExist();
+        await showImport(app, "Lichess");
+        await expect(app.$(studies)).toHaveText(
+          expect.stringContaining("Connect your Lichess account in User"),
+        );
         await fetch(
           `${url.searchParams.get("redirect_uri")}?code=fixture-code&state=${url.searchParams.get("state")}`,
         );
         const group = app.$(studies);
-        await expect(group).toBeDisplayed();
-        expect(await exportPaths()).toEqual([]);
-        await group.$("h2 button").click();
         const choose = group.$('button[aria-label="Import My blitz games"]');
         await expect(choose).toBeEnabled();
         await expect(group).toHaveText(expect.stringContaining("Endgames"));
@@ -388,7 +387,8 @@ describe("connecting a Lichess account", () => {
         await expect(app.$('section[aria-label="General"]')).toHaveText(
           expect.stringContaining("My blitz games"),
         );
-        await expect(app.$(studies)).not.toExist();
+        await showImport(app, "Lichess");
+        await expect(app.$(studies).$("button=Open User")).toBeDisplayed();
         expect(await exportPaths()).toEqual([
           list,
           "/api/study/Study002.pgn?orientation=true",
@@ -426,7 +426,7 @@ describe("connecting a Lichess account", () => {
           await expect(app.$("main summary")).toHaveText(
             expect.stringContaining("Connected as BishopExample"),
           );
-          await showFiles(app);
+          await showImport(app, "Lichess");
           const main = app.$("main:not([hidden])");
           const group = main.$('section[aria-label="My Lichess Studies"]');
           const imports = () =>
@@ -438,14 +438,13 @@ describe("connecting a Lichess account", () => {
           const last = group.$(
             'button[aria-label="Import Zwischenzug puzzles"]',
           );
-          await group.$("h2 button").click();
           await expect(count).toHaveText("200");
           expect(await imports()).toHaveLength(200);
-          // The list scrolls by itself, so the whole group stays within the window.
-          expect(await group.getSize("height")).toBeLessThan(500);
           await expect(last).not.toBeDisplayed({ withinViewport: true });
           await last.scrollIntoView();
           await expect(last).toBeDisplayed({ withinViewport: true });
+          // The search stays in reach above a long list.
+          await expect(title).toBeDisplayed({ withinViewport: true });
 
           await title.setValue("ROOK endings");
           await expect(count).toHaveText("2");
@@ -488,6 +487,8 @@ describe("connecting a Lichess account", () => {
           expect(await exportPaths()).toEqual([list]);
           await answerNextPicker("PickNewDatabasePath", destination, app);
           await choose.click();
+          await expect(group.$("bdi")).toHaveText(destination);
+          await group.$("button=Open database").click();
           await expectSelectedCollection(app, destination);
           expect(await app.execute("return window.pickerRequest")).toEqual({
             type: "PickNewDatabasePath",

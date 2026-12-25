@@ -14,6 +14,10 @@ import type { Response } from "./generated/Response";
 import type { Side } from "./generated/Side";
 
 /** One topic of the app. It offers faces. The frame decides where a face stands and whether it shows. */
+export type ImportPlace = "Lichess" | "Chess.com" | "PGN file";
+/** One kind of games of a place, such as the studies on Lichess. */
+export type ImportChoice = { place: ImportPlace; part: string };
+
 export type Component = {
   /** Unique. The label in the icon bar, the heading of the page, and the key of the layout. */
   name: string;
@@ -26,6 +30,7 @@ export type Component = {
       home?: undefined;
       today?: undefined;
       startGame?: undefined;
+      imports?: undefined;
       hears?: undefined;
     }
   | {
@@ -44,6 +49,10 @@ export type Component = {
         active: boolean;
         otherwise: ReactNode;
       }) => ReactNode;
+      /** What the component brings in on the Import page. */
+      imports?: readonly (ImportChoice & {
+        view: (props: { app: PageApp; active: boolean }) => ReactNode;
+      })[];
       /** What the component does when a fact is told. It runs also while no face of the component is shown. */
       hears?: {
         [Notice in keyof Notices]?: (
@@ -198,7 +207,6 @@ export type FileListing = {
   ready: boolean;
   count: number;
   content: ReactNode;
-  online?: ReactNode;
   status?: ReactNode;
   picker?: ReactNode;
 };
@@ -342,6 +350,8 @@ export type Notices = {
   openDatabase: { path: string; title: string; background: boolean };
   /** The player wants to train this repertoire. */
   trainRepertoire: { path: string };
+  /** The player asked for this part of the Import page. */
+  openImport: ImportChoice;
   /** The player needs the accounts in User to go on. */
   connectAccount: { service: "Lichess" | "Zobrist" };
   /** A game of a file moved in its file or left it. */

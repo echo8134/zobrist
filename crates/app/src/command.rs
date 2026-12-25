@@ -6,7 +6,7 @@ use tauri::async_runtime::spawn_blocking;
 use tauri::{Manager as _, State, Window};
 
 use crate::ipc::{
-    AssistantState, CloudState, DesktopRequest, Response, SessionRequest, SharedGames,
+    AssistantState, CloudState, DesktopRequest, Knowledge, Response, SessionRequest, SharedGames,
 };
 
 #[tauri::command]
@@ -78,6 +78,9 @@ pub(crate) async fn answer(
         DesktopRequest::Appearance(request) => {
             spawn_blocking(move || request.answer(&data_directory(&window)?))
         }
+        DesktopRequest::Welcome(request) => {
+            spawn_blocking(move || request.answer(&data_directory(&window)?))
+        }
         DesktopRequest::Cloud(request) => spawn_blocking(move || {
             Ok(window
                 .state::<CloudState>()
@@ -89,6 +92,7 @@ pub(crate) async fn answer(
                 request,
                 &directory,
                 &window.config().identifier,
+                |board| Knowledge::of(window.clone(), directory.clone(), board),
             )
         }),
         DesktopRequest::CloudCopies(request) => spawn_blocking(move || {
