@@ -888,7 +888,9 @@ describe("split tabs and the sidebar preview", function () {
           ).toBeDisplayed();
         if (name === "Tactics") {
           await expect(
-            shown().$("p=Open or create a database in Files first."),
+            shown().$(
+              "p=For puzzles of your own, open or create a database in Files first.",
+            ),
           ).toBeDisplayed();
           await expect(shown().$("button=Open")).toBeDisabled();
         }

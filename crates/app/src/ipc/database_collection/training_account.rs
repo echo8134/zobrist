@@ -827,4 +827,25 @@ mod tests {
         assert!(computer.sync("alice", &mut server)?);
         Ok(())
     }
+
+    #[test]
+    fn a_puzzle_of_lichess_keeps_its_name_and_rating() -> io::Result<()> {
+        let body = json!({
+            "version":1,"type":"puzzle","position":MATE,"at":NOON,"solved":true,
+            "lichess":{"id":"00008","rating":1866,"deviation":76}
+        });
+        let received = Received {
+            id: "aaaaaaaaaaaaaaaA".into(),
+            body: body.clone(),
+        };
+        let computer = tempfile::tempdir()?;
+        let entries: Vec<_> = received.read().into_iter().collect();
+        assert!(take::<PuzzleResults>(computer.path(), &entries, NOON)?);
+        let listed = list::<PuzzleResults>(computer.path(), NOON)?;
+        assert_eq!(
+            serde_json::to_value(listed)?,
+            json!([{"id":"aaaaaaaaaaaaaaaA","body":body}])
+        );
+        Ok(())
+    }
 }

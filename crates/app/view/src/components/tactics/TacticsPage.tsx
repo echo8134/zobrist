@@ -214,7 +214,9 @@ export function TacticsPage({
           <p>There are no puzzles to download at the moment.</p>
         )}
         {databases?.length === 0 && (
-          <p>Open or create a database in Files first.</p>
+          <p>
+            For puzzles of your own, open or create a database in Files first.
+          </p>
         )}
         {listed.length > 0 && (
           <>

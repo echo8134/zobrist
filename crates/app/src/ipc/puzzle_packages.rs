@@ -387,7 +387,7 @@ mod tests {
 
     /// White takes the back rank in two moves, after a move of Black.
     fn package(ids: &[&str]) -> Vec<u8> {
-        let puzzles: String = ids
+        let puzzles: Vec<_> = ids
             .iter()
             .map(|id| {
                 format!(
@@ -398,7 +398,7 @@ mod tests {
                 )
             })
             .collect();
-        compress_to_vec(puzzles.as_bytes(), CompressionLevel::Fastest)
+        compress_to_vec(puzzles.concat().as_bytes(), CompressionLevel::Fastest)
     }
 
     fn offer(id: &str, bytes: &[u8]) -> Value {
