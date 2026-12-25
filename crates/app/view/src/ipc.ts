@@ -80,6 +80,7 @@ export function ask<Asked extends Request>(
   if (request.type === "PrepareToClose") return answer;
   // A read-only lookup can outlive a save or the board that requested it.
   if (
+    request.type === "Assistant" ||
     request.type === "LookupCloud" ||
     request.type === "CheckEngineUpdates" ||
     request.type === "LookupTablebase" ||

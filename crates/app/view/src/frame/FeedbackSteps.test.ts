@@ -124,6 +124,8 @@ test("the Feedback entry describes an active recording at either width and keeps
           open,
           recording,
           currentPage: "Settings",
+          assistantOpen: false,
+          onAssistant: vi.fn(),
           onChoose: vi.fn(),
           onOpen: vi.fn(),
           onDrag: vi.fn(),
