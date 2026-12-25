@@ -4,43 +4,47 @@ import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
 import styles from "./AppFrame.module.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
-import { openGames } from "./games";
+import type { Client } from "./api";
+import { hearRefusals, openBoards } from "./boards";
 import { answered } from "./invoke";
 
 const { problem: problemLine } = styles;
 
-/** What the frame asks when it starts. The browser has no boards to bring back yet. */
 const start: Answers = {
-  RestoreBoards: ({ type }) => ({ type, boards: [], selected: null }),
-  CheckpointBoards: ({ type }) => ({ type }),
   // The guided tour shows pages that the web app does not have.
   IsNewPlayer: ({ type }) => ({ type, new: false }),
 };
 
 /** The frame of the desktop app with the games that are open in this browser. */
-export default function AppFrame() {
+export default function AppFrame({
+  api,
+  account,
+}: {
+  api: Client;
+  account: string;
+}) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     let left = false;
-    let leave = () => {};
-    openGames(setProblem).then(
-      (games) => {
-        if (left) return;
-        const stop = answerWhileSignedIn({ ...start, ...games.answers });
-        leave = () => {
-          stop();
-          games.clear();
-        };
-        setReady(true);
-      },
-      () => setProblem("Zobrist could not start. Reload the page to go on."),
+    let stop = () => {};
+    async function begin() {
+      const { games, keeper } = await openBoards();
+      if (left) return;
+      hearRefusals(setProblem);
+      const answers = await keeper.signIn(api, account);
+      if (left) return;
+      stop = answerWhileSignedIn({ ...start, ...games.answers, ...answers });
+      setReady(true);
+    }
+    begin().catch(() =>
+      setProblem("Zobrist could not start. Reload the page to go on."),
     );
     return () => {
       left = true;
-      leave();
+      stop();
     };
-  }, []);
+  }, [api, account]);
 
   return (
     <div className="desktop">
