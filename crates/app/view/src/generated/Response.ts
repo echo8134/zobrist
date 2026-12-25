@@ -38,6 +38,7 @@ import type { GamePicture } from "./GamePicture";
 import type { GameReview } from "./GameReview";
 import type { GameRow } from "./GameRow";
 import type { GuessAnswer } from "./GuessAnswer";
+import type { InsertGameAnswer } from "./InsertGameAnswer";
 import type { LibraryResult } from "./LibraryResult";
 import type { LichessRow } from "./LichessRow";
 import type { LichessStudy } from "./LichessStudy";
@@ -412,7 +413,11 @@ answer: OpenGameAnswer, } | { "type": "AddDatabaseVariation",
 /**
  * Whether the notation changed.
  */
-answer: VariationAnswer, } | { "type": "SearchDatabasePosition", 
+answer: VariationAnswer, } | { "type": "InsertGame", 
+/**
+ * Whether the notation changed.
+ */
+answer: InsertGameAnswer, } | { "type": "SearchDatabasePosition", 
 /**
  * Matches in the selected collection.
  */

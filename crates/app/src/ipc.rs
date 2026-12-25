@@ -16,6 +16,7 @@ mod engines;
 mod explorer;
 mod file_collection;
 mod game_file;
+mod insert_game;
 mod key_store;
 mod local_library;
 mod long_tasks;
@@ -67,6 +68,7 @@ pub use game_file::{
     DeletePgnGameAnswer, GameFile, GameFileRefusal, ListedPgnGame, OpenGameAnswer, SaveGameAnswer,
 };
 use game_file::{GameSource, OpenGame, SaveHistory, SavedState, save_as};
+pub use insert_game::{InsertGameAnswer, InsertedGame};
 pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
@@ -169,6 +171,8 @@ pub enum Request {
     OpenDatabaseGame(DatabaseGameTarget),
     /// Add the previewed moves of a stored game to the notation as one variation.
     AddDatabaseVariation(DatabaseVariation),
+    /// Add a whole stored game to the notation of an open board as one variation.
+    InsertGame(InsertedGame),
     /// Find main-line moves and games at the displayed board position.
     SearchDatabasePosition(DatabasePositionQuery),
     /// Compare main-line continuations in several native collections.
@@ -1066,6 +1070,11 @@ pub enum Response {
     AddDatabaseVariation {
         /// Whether the notation changed.
         answer: VariationAnswer,
+    },
+    /// The result of inserting a whole stored game.
+    InsertGame {
+        /// Whether the notation changed.
+        answer: InsertGameAnswer,
     },
     /// Continuations and games at the requested position, or a refusal.
     SearchDatabasePosition {
@@ -1976,6 +1985,12 @@ impl Games {
         }
     }
 
+    fn new_game(&mut self) -> Response {
+        let new = GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown);
+        let (game, picture) = self.open(new, GameSource::New);
+        Response::NewGame { game, picture }
+    }
+
     fn set_start_position(&mut self, game: usize, fen: Option<Chess>) -> Response {
         Response::SetStartPosition {
             change: self.open_games.get_mut(&game).map(|open| {
@@ -2007,11 +2022,7 @@ impl Games {
             Request::Version => Response::Version {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             },
-            Request::NewGame => {
-                let new = GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown);
-                let (game, picture) = self.open(new, GameSource::New);
-                Response::NewGame { game, picture }
-            }
+            Request::NewGame => self.new_game(),
             Request::DescribePosition { input } => Response::DescribePosition {
                 draft: input.describe(),
             },
@@ -2022,6 +2033,7 @@ impl Games {
             Request::OpenGameLink { link } => return open_game_link(link),
             Request::OpenDatabaseGame(target) => return target.open(),
             Request::AddDatabaseVariation(line) => return line.insert(self),
+            Request::InsertGame(inserted) => return inserted.insert(),
             Request::SearchDatabasePosition(query) => return query.search(self),
             Request::CompareDatabasePosition(query) => return query.search(self),
             Request::RepertoireMoves(query) => return query.search(self),

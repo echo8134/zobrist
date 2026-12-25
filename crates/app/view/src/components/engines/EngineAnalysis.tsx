@@ -15,7 +15,6 @@ import type { BoardPlace, Game } from "../../component";
 import {
   AnalysisTile,
   BoardIdentity,
-  CloseTile,
   FaceIdentity,
   PublishAnalysis,
   ShowOnBoard,
@@ -472,7 +471,6 @@ export function EngineAnalysis({
     message: string;
   }>();
   const lastClick = useRef(0);
-  const closeTile = use(CloseTile);
   const [menu, setMenu] = useState<{
     point: MenuPoint;
     trigger: HTMLElement;
@@ -619,9 +617,10 @@ export function EngineAnalysis({
           <h2>{entries ? "Set up an engine" : "Engine analysis"}</h2>
         </header>
         <div className={setup}>
-          {error && <p role="alert">{error}</p>}
+          {/* The entry of an engine reports its own failed install. */}
+          {error && !inventory.retry && <p role="alert">{error}</p>}
           {entries ? (
-            <EngineSetup busy={busy} />
+            <EngineSetup state={inventory} busy={busy} />
           ) : busy ? (
             "Loading engines…"
           ) : (
@@ -793,12 +792,6 @@ export function EngineAnalysis({
                     run: () =>
                       inspect(shown.path, engineLabel(shown, inventory.offers)),
                   },
-                ]
-              : []),
-            ...(closeTile
-              ? [
-                  { separator: "tile" },
-                  { name: "Close tile", disabled: false, run: closeTile },
                 ]
               : []),
           ]}

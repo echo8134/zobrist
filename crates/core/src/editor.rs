@@ -108,6 +108,17 @@ pub enum PlayError {
     TooDeep,
 }
 
+/// Why [`GameEditor::insert_game`] refused a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InsertGameError {
+    /// The game starts from another position and never reaches the current one.
+    NeverMeets,
+    /// The game passes a turn, which no played game does.
+    NullMove,
+    /// A new variation would exceed [`MAX_VARIATION_DEPTH`].
+    TooDeep,
+}
+
 /// Why promoting or deleting the current variation was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditVariationError {
@@ -511,6 +522,49 @@ impl GameEditor {
         next.place.clone_from(&self.current.place);
         next.position.clone_from(&self.current.position);
         Ok(self.replace_state(next))
+    }
+
+    /// Adds the main line of another game as one undoable edit, keeping the board at its place.
+    /// The moves go on from the current position if the game reaches it, and otherwise from the
+    /// start that both games share. A comment after the last move cites the game. Returns the
+    /// place that the first new move follows, or nothing if every move already exists. A refusal
+    /// leaves the game and history intact.
+    pub fn insert_game(&mut self, inserted: &Game) -> Result<Option<Place>, InsertGameError> {
+        let mut next = self.current.clone();
+        let reached = inserted
+            .steps()
+            .position(|step| *step.position_before() == next.position);
+        if reached.is_none() {
+            if inserted.start_position() != self.game().start_position() {
+                return Err(InsertGameError::NeverMeets);
+            }
+            next.place = Place::default();
+            next.position = inserted.start_position().clone();
+        }
+        let mut origin = None;
+        for step in inserted.steps().skip(reached.unwrap_or_default()) {
+            let Move::Legal(chess_move) = step.node().played() else {
+                return Err(InsertGameError::NullMove);
+            };
+            if origin.is_none() && next.choice_of(&next.place, chess_move).is_none() {
+                origin = Some(next.place.clone());
+            }
+            next.play(chess_move)
+                .map_err(|_| InsertGameError::TooDeep)?;
+        }
+        if origin.is_none() {
+            return Ok(None);
+        }
+        let citation = inserted.citation();
+        if !citation.is_empty()
+            && let Ok(last) = EditorState::node_at(&mut next.game, &next.place)
+        {
+            last.comments_after.push(citation);
+        }
+        next.place.clone_from(&self.current.place);
+        next.position.clone_from(&self.current.position);
+        self.replace_state(next);
+        Ok(origin)
     }
 
     /// Starts a new line from a legal position with standard castling rules. Clears the moves

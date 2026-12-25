@@ -5,6 +5,7 @@ import type { GamePicture } from "../generated/GamePicture";
 import type { NotationMove } from "../generated/NotationMove";
 import { answersOnTheirWay, ask, finishRequests, prepareToClose } from "../ipc";
 import { boardSession } from "./boardSession";
+import type { Opponent } from "./EnginePlay";
 import { continuations, placeToAskFor } from "./moveNavigation";
 import { PositionPanel } from "./PositionPanel";
 import {
@@ -22,6 +23,7 @@ import {
   gameOf,
   lastBoard,
   openTab,
+  receivingBoards,
   refusedSaveLine,
   reopenRecent,
   type Shown,
@@ -3280,4 +3282,40 @@ test("Files continues the board used last and passes over one without a move", (
   // After a restart no board has been left yet.
   expect(lastBoard(shown)).toBe(shown.tabs[1]);
   expect(lastBoard({ ...shown, tabs: [board(3, [])] })).toBeUndefined();
+});
+
+test("a list offers the board used last first and leaves out a busy one", () => {
+  const board = (game: number, white: string, more: Partial<Tab> = {}) =>
+    ({
+      game,
+      picture: {
+        ...picture,
+        tags: [
+          { name: "White", value: white },
+          { name: "Black", value: "Ben" },
+        ],
+      },
+      ...more,
+    }) as Tab;
+  const shown: Shown = {
+    tabs: [
+      board(1, "Ada"),
+      board(2, "Cora"),
+      board(3, "Ada"),
+      board(4, "Dan", { panel: { type: "openingSetup" } }),
+      board(5, "Eve", {
+        opponent: { state: { type: "playing" } } as Opponent,
+      }),
+    ],
+    page: "Home",
+    shownTab: undefined,
+    usedBoards: [4, 2],
+  };
+  expect(
+    receivingBoards(shown).map(({ tab, name }) => [tab.game, name]),
+  ).toEqual([
+    [2, "Cora - Ben"],
+    [3, "Ada - Ben (2)"],
+    [1, "Ada - Ben"],
+  ]);
 });
