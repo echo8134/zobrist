@@ -11,7 +11,9 @@ mod engine_option;
 mod evaluated;
 mod picture;
 mod position;
+mod puzzle;
 mod stored;
+mod training;
 
 pub use analysis::{AnalysisLine, AnalysisState, LineStep};
 pub use drawing::{BoardShapes, ShapeEdit, ShapeEditFields};
@@ -20,8 +22,13 @@ pub use engine_option::{Comfortable, EngineOption};
 pub use evaluated::Evaluated;
 pub use picture::{
     CurrentPlace, EditorPicture, GameResult, LegalMove, MoveEvaluation, MoveSquares, MoveSymbol,
-    NotationMove, OpeningName, PositionSymbol, RecordedClock, Side, Tag, comment_texts, first_game,
-    pgn_text,
+    NotationMove, OpeningName, PastedGame, PositionSymbol, RecordedClock, Side, Tag, comment_texts,
+    first_game, pgn_text,
 };
 pub use position::{PositionDraft, PositionFields, PositionInput, square, start_position};
+pub use puzzle::{
+    ExerciseMove, ExercisePosition, PackagePuzzle, PackageQuestion, PuzzleAnswer, PuzzleDownload,
+    PuzzlePackage, PuzzlePackageRequest, PuzzleResult, PuzzleStart,
+};
 pub use stored::{DatabaseGame, Diagram, PreviewPosition};
+pub use training::{LichessPuzzle, PuzzleTry, TrainingEntry};

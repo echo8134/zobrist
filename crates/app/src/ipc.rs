@@ -25,6 +25,7 @@ mod pgn_file;
 pub(crate) mod picked_files;
 mod preparation;
 mod printing;
+pub(crate) mod puzzle_packages;
 mod session;
 mod tablebase;
 mod tablebase_download;
@@ -49,10 +50,9 @@ pub use broadcasts::{
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
     BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
-    DatabaseImport, DatabaseMember, DatabaseRequest, Exercise, ExerciseAnswer, ExerciseMove,
-    ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse, NewPositions,
-    Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training, TrainingAnswer,
-    TrainingMove, TrainingQuery, TrainingStep,
+    DatabaseImport, DatabaseMember, DatabaseRequest, Exercise, ExerciseAnswer, ExerciseQuery,
+    ExerciseQuestion, GameAnalysis, GamesToAnalyse, NewPositions, Puzzle, PuzzleQuery,
+    PuzzleQuestion, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -97,18 +97,20 @@ use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, GameBuilder};
 
 pub use zobrist_board::{
-    DatabaseGame, Diagram, EditableTag, GameResult, MoveAction, MoveEdit, MoveSymbol,
-    PositionDraft, PositionFields, PositionInput, PositionSymbol, PreviewPosition, Promotion,
-    ShapeEdit,
+    DatabaseGame, Diagram, EditableTag, ExerciseMove, ExercisePosition, GameResult, MoveAction,
+    MoveEdit, MoveSymbol, PackagePuzzle, PackageQuestion, PositionDraft, PositionFields,
+    PositionInput, PositionSymbol, PreviewPosition, Promotion, PuzzleAnswer, PuzzleDownload,
+    PuzzlePackage, PuzzlePackageRequest, PuzzleResult, PuzzleStart, ShapeEdit,
 };
 use zobrist_board::{
-    EditorPicture, LegalMove, MoveSquares, Side, comment_texts, first_game, pgn_text, square,
+    EditorPicture, MoveSquares, PastedGame, Side, comment_texts, first_game, pgn_text, square,
     start_position,
 };
 
 mod cloud;
 pub use cloud::{
-    CloudAccess, CloudConnection, CloudOpenAnswer, CloudPrepareAnswer, CloudRequest,
+    CloudAccess, CloudConnection, CloudCopy, CloudCopyDownload, CloudCopyRequest, CloudCopyStage,
+    CloudFile, CloudOffer, CloudOffers, CloudOpenAnswer, CloudPrepareAnswer, CloudRequest,
     CloudSearchAnswer, CloudState,
 };
 
@@ -137,8 +139,12 @@ pub enum DesktopRequest {
     Cloud(CloudRequest),
     /// Requests about the player's own language model.
     Assistant(AssistantRequest),
+    /// Requests about copies of those collections on this device.
+    CloudCopies(CloudCopyRequest),
     /// Requests about the welcome of a new player.
     Welcome(WelcomeRequest),
+    /// Requests about the packages of ready-made puzzles.
+    PuzzlePackages(PuzzlePackageRequest),
 }
 
 /// What the view can ask for.
@@ -665,6 +671,31 @@ pub enum Response {
         /// Whether the system took the address.
         opened: bool,
     },
+    /// The copies of cloud collections on this device and their downloads.
+    ListCloudCopies {
+        /// In the order of their collections.
+        copies: Vec<CloudCopy>,
+    },
+    /// The cloud collections that the player can download.
+    OfferCloudCopies {
+        /// Files with their sizes or a refusal.
+        answer: CloudOffers,
+    },
+    /// A download has ended or stopped.
+    DownloadCloudCopy {
+        /// All copies afterwards.
+        copies: Vec<CloudCopy>,
+    },
+    /// A download has lost its permission to go on.
+    PauseCloudCopy {
+        /// All copies afterwards.
+        copies: Vec<CloudCopy>,
+    },
+    /// An unfinished download was deleted.
+    CancelCloudCopy {
+        /// All copies afterwards.
+        copies: Vec<CloudCopy>,
+    },
     /// Public games added to the chosen PGN.
     DownloadLichessGames {
         /// Number published, including zero for an empty export.
@@ -751,11 +782,18 @@ pub enum Response {
     OpenPgnText {
         /// Absent when the text contains no game.
         opened: Option<OpenedGame>,
+        /// How many games the text holds after the opened one.
+        further: usize,
     },
     /// The fetched game or the reason it could not be opened.
     OpenGameLink {
         /// The outcome of the fetch.
         answer: OpenGameLinkAnswer,
+    },
+    /// A link for [`Request::OpenGameLink`]. Each one is handed out once.
+    TakeGameLink {
+        /// Absent when no link is left.
+        link: Option<String>,
     },
     /// The new board tab, or the reason the collection game could not open.
     OpenDatabaseGame {
@@ -888,6 +926,52 @@ pub enum Response {
     },
     /// The welcome will not show again.
     EndWelcome,
+    /// The packages of ready-made puzzles.
+    ListPuzzlePackages {
+        /// In the order of their ratings. None where Zobrist cannot use packages.
+        packages: Option<Vec<PuzzlePackage>>,
+    },
+    /// The download of a package is over.
+    DownloadPuzzlePackage {
+        /// Whether the package is on this device. It is not after the player stopped the download.
+        downloaded: bool,
+    },
+    /// How far the download is.
+    PollPuzzleDownload {
+        /// Absent while no download runs.
+        download: Option<PuzzleDownload>,
+    },
+    /// The download was stopped, or none ran.
+    CancelPuzzleDownload,
+    /// The package is no longer on this device.
+    RemovePuzzlePackage,
+    /// A package is open.
+    OpenPuzzlePackage {
+        /// Where the player can start, from the lowest rating up.
+        starts: Vec<PuzzleStart>,
+    },
+    /// The next puzzles of a package.
+    ListPackagePuzzles {
+        /// In the order of their ratings. They do not tell the solutions.
+        puzzles: Vec<PackagePuzzle>,
+        /// The puzzles left out because the player knows them for now.
+        known: u32,
+        /// When the first of those comes back, in seconds since 1970.
+        #[ts(type = "number | null")]
+        due: Option<u64>,
+        /// The puzzle to continue from, unless this was the last one.
+        next: Option<u32>,
+    },
+    /// What a move in a puzzle of a package is worth, or its solution.
+    AnswerPackagePuzzle {
+        /// Holds the solution only once the puzzle is over.
+        answer: PuzzleAnswer,
+    },
+    /// The new board tab with a puzzle of a package.
+    OpenPackagePuzzle {
+        /// The game is a copy that belongs to no file.
+        answer: OpenGameAnswer,
+    },
     /// The executable path selected on this computer.
     PickEnginePath {
         /// Absent after cancellation.
@@ -1043,6 +1127,8 @@ pub enum Response {
     },
     /// The published and registered PGN import.
     ImportDatabase(DatabaseImport),
+    /// The published and registered games of a pasted text.
+    ImportPgnText(DatabaseImport),
     /// A verified CBH or 2CBH import and its audit report.
     ImportChessBase {
         /// The registered collections after the import.
@@ -1306,15 +1392,29 @@ impl Games {
         number
     }
 
-    fn open_pgn(&mut self, text: &str) -> Option<OpenedGame> {
-        let (game, problem) = first_game(text)?;
+    fn open_pgn_text(&mut self, text: &str) -> Response {
+        let (opened, further) = self.open_pgn(text);
+        Response::OpenPgnText { opened, further }
+    }
+
+    /// Opens the first game of the text and counts the games after it.
+    fn open_pgn(&mut self, text: &str) -> (Option<OpenedGame>, usize) {
+        let Some(PastedGame {
+            game,
+            problem,
+            further,
+        }) = first_game(text)
+        else {
+            return (None, 0);
+        };
         let source = GameSource::copy_of(&game);
         let (game, picture) = self.open(game, source);
-        Some(OpenedGame {
+        let opened = OpenedGame {
             game,
             picture,
             problem,
-        })
+        };
+        (Some(opened), further)
     }
 
     fn edit_move(&mut self, edit: MoveEdit) -> Option<GamePicture> {
@@ -1399,9 +1499,7 @@ impl Games {
                 draft: input.describe(),
             },
             Request::SetStartPosition { game, fen } => self.set_start_position(game, fen),
-            Request::OpenPgnText { text } => Response::OpenPgnText {
-                opened: self.open_pgn(&text),
-            },
+            Request::OpenPgnText { text } => self.open_pgn_text(&text),
             Request::OpenGameLink { link } => return open_game_link(link),
             Request::OpenDatabaseGame(target) => return target.open(),
             Request::AddDatabaseVariation(line) => return line.insert(self),
@@ -1542,6 +1640,7 @@ pub struct SharedGames {
     restored_selection: OnceLock<Option<usize>>,
     file_rows: RwLock<()>,
     history: SaveHistory,
+    game_links: session::GameLinks,
 }
 
 impl SharedGames {

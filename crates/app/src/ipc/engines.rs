@@ -222,6 +222,11 @@ pub(super) fn setup(directory: &Path) -> io::Result<Vec<EngineSetup>> {
 
 type Overrides = BTreeMap<String, String>;
 
+/// Whether an engine is there to start without a choice of the player.
+pub(super) fn has_default(directory: &Path) -> io::Result<bool> {
+    Ok(read(directory)?.iter().any(|entry| entry.is_default))
+}
+
 /// Read the chosen or default program and its overrides together only when starting an analysis.
 pub(super) fn program_to_start(
     directory: &Path,

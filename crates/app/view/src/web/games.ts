@@ -5,7 +5,13 @@ import type { OpenedGame } from "../generated/OpenedGame";
 import type { VariationAnswer } from "../generated/VariationAnswer";
 import type { Answers } from "./answers";
 import type { BrowserGame, BrowserReview } from "./rust/zobrist_browser";
-import { analysisPath, type GameText, type Held } from "./saving";
+import {
+  analysisPath,
+  type GameText,
+  type Held,
+  isUnsaved,
+  newGame,
+} from "./saving";
 
 type OpenGame = {
   rust: BrowserGame;
@@ -39,7 +45,12 @@ type AddedReview =
   | Omit<Extract<GameReview, { type: "Added" }>, "picture">
   | Extract<GameReview, { type: "Failed" }>;
 
-const newGame = "*\n";
+/** Reading a much larger text keeps the page from answering for a long time. */
+const pasteLimit = 5_000_000;
+const tooLarge =
+  "This text is too large. Zobrist in the browser opens up to 5 MB at once.";
+const crashed =
+  "Zobrist could not finish your last change. The game is as it was before, but earlier changes can no longer be undone.";
 const stopped =
   "Zobrist could not finish your last change. Reload the page to go on.";
 
@@ -50,7 +61,7 @@ function draw(rust: BrowserGame, text: GameText): GamePicture {
     tablebaseUnavailableReason: null,
     ...(text.copyOf !== null && { canSaveCopy: true }),
     file: text.held && { path: analysisPath(text.held), number: 1 },
-    unsaved: text.pgn !== (text.held?.pgn ?? text.copyOf ?? newGame),
+    unsaved: isUnsaved(text),
   };
 }
 
@@ -63,6 +74,7 @@ export async function openGames(tell: (reason: string) => void) {
   await rust.default();
   const games = new Map<number, OpenGame>();
   let last = 0;
+  let refusals = 0;
 
   function add(opened: BrowserGame, from: Pick<GameText, "held" | "copyOf">) {
     const text = { ...from, pgn: opened.pgn, place: [...opened.place] };
@@ -76,7 +88,10 @@ export async function openGames(tell: (reason: string) => void) {
     return new rust.BrowserGame(pgn, Uint32Array.from(place));
   }
 
-  /** Carries out one change. After a crash the texts still hold every game as it was before. */
+  /**
+   * Carries out one change. After a crash the texts still hold every game as it was before, and
+   * this one goes on from its text.
+   */
   function change<Result>(
     open: OpenGame,
     carry: (game: BrowserGame) => Result,
@@ -87,6 +102,7 @@ export async function openGames(tell: (reason: string) => void) {
         result = carry(open.rust);
       } catch (reason) {
         if (typeof reason !== "string") throw reason;
+        refusals += 1;
         tell(reason);
       }
       const { pgn, place } = open.rust;
@@ -95,7 +111,19 @@ export async function openGames(tell: (reason: string) => void) {
       open.text = text;
       return result;
     } catch {
-      tell(stopped);
+      try {
+        const { revision, editRevision } = open.picture;
+        open.rust = rust.BrowserGame.reopen(
+          open.text.pgn,
+          Uint32Array.from(open.text.place),
+          revision,
+          editRevision,
+        );
+        open.picture = draw(open.rust, open.text);
+        tell(crashed);
+      } catch {
+        tell(stopped);
+      }
       return undefined;
     }
   }
@@ -125,14 +153,15 @@ export async function openGames(tell: (reason: string) => void) {
       ...add(read(newGame, []), { held: null, copyOf: null }),
     }),
     OpenPgnText: ({ type, text }) => {
+      if (text.length > pasteLimit) throw tooLarge;
       const pasted = rust.BrowserGame.paste(text);
-      if (!pasted) return { type, opened: null };
-      const { problem = null } = pasted;
+      if (!pasted) return { type, opened: null, further: 0 };
+      const { problem = null, further } = pasted;
       const opened: OpenedGame = {
         ...add(pasted, { held: null, copyOf: pasted.pgn }),
         problem,
       };
-      return { type, opened };
+      return { type, opened, further };
     },
     CloseGame: ({ type, game }) => {
       close(game);
@@ -218,6 +247,8 @@ export async function openGames(tell: (reason: string) => void) {
         ? { ...answer, picture: open.picture }
         : answer;
     },
+    /** How many changes were refused so far with a reason for the player. */
+    refusals: () => refusals,
     numbers: () => [...games.keys()],
     clear() {
       for (const game of games.keys()) close(game);

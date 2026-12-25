@@ -43,6 +43,12 @@ const REFUSAL_LIMIT: u64 = 1024;
 const GAME_MISSING: &[u8] = b"Game not found.";
 const NULL_MOVE: &str = "--";
 
+mod copies;
+pub use copies::{
+    CloudCopy, CloudCopyDownload, CloudCopyRequest, CloudCopyStage, CloudFile, CloudOffer,
+    CloudOffers,
+};
+
 /// Where Zobrist Cloud is and the preview code that opens it. Neither is shown or stored.
 pub struct CloudAccess {
     origin: Url,
@@ -527,6 +533,7 @@ pub struct CloudState {
     desk: Mutex<Desk>,
     /// One slow scan at a time keeps a burst of position changes from piling up on the server.
     lane: Mutex<()>,
+    copies: copies::Copies,
 }
 
 impl CloudState {
@@ -538,6 +545,7 @@ impl CloudState {
             account,
             desk: Mutex::default(),
             lane: Mutex::default(),
+            copies: copies::Copies::default(),
         }
     }
 
@@ -585,15 +593,20 @@ impl CloudState {
         CloudRefusal::CollectionMissing
     }
 
+    fn access(&self) -> Result<&CloudAccess, CloudRefusal> {
+        self.access
+            .as_ref()
+            .ok_or_else(|| match self.account.signed_in() {
+                None => CloudRefusal::Unavailable,
+                Some(false) => CloudRefusal::SignedOut,
+                Some(true) => CloudRefusal::SignInUnused,
+            })
+    }
+
     fn connect(&self) -> CloudConnection {
-        let Some(access) = &self.access else {
-            return CloudConnection::Refused {
-                refusal: match self.account.signed_in() {
-                    None => CloudRefusal::Unavailable,
-                    Some(false) => CloudRefusal::SignedOut,
-                    Some(true) => CloudRefusal::SignInUnused,
-                },
-            };
+        let access = match self.access() {
+            Ok(access) => access,
+            Err(refusal) => return CloudConnection::Refused { refusal },
         };
         let shared = {
             let mut desk = self.desk();

@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  Answered,
   type App,
   BoardIdentity,
   FaceIdentity,
@@ -125,6 +126,7 @@ function useCloudSearch<Marker extends HTMLElement>(
 
 export function CloudPane({ game, app }: { game: Game; app: App }) {
   const board = use(BoardIdentity);
+  const compares = use(Answered)("CompareDatabasePosition");
   const view = positionSearch(use(FaceIdentity));
   const session = useSyncExternalStore(
     cloudSession.subscribe,
@@ -221,7 +223,7 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
               <ChevronLeft size={15} aria-hidden="true" />
               <span>Compare</span>
             </button>
-          ) : (
+          ) : compares ? (
             <button
               type="button"
               aria-label="Compare databases in this tile"
@@ -234,7 +236,7 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
               <Columns2 size={15} aria-hidden="true" />
               <span>Compare</span>
             </button>
-          )}
+          ) : null}
         </div>
       </div>
       {linkFailed && (

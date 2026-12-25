@@ -1,6 +1,8 @@
 import type { GameEdit } from "../component";
+import type { ActivityAnswer, ActivityEvent } from "../controls/activityEvents";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveAction } from "../generated/MoveAction";
+import type { PuzzlePackage } from "../generated/PuzzlePackage";
 
 export type AccountDecision = {
   state: "active" | "blocked";
@@ -122,10 +124,25 @@ export type AnalysisPicture = Omit<
   | "database"
 >;
 
+export type OfferedPuzzles = Omit<PuzzlePackage, "downloaded"> & {
+  formatVersion: number;
+  sha256: string;
+};
+export type PuzzleList = { packages: OfferedPuzzles[] };
+
+/** An event as the server takes it. The time is in seconds since 1970. */
+export type ActivityEntry = { time: number } & (
+  | Exclude<ActivityEvent, { kind: "clicked" }>
+  /** The count says how many times in a row. */
+  | (Extract<ActivityEvent, { kind: "clicked" }> & { count: number })
+);
+
 const promotionLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
 
 export class ApiError extends Error {
   readonly reference?: string;
+  /** The seconds that the server wants to pass before the same request comes again. */
+  retryAfter?: number;
 
   constructor(
     readonly status: number,
@@ -190,7 +207,7 @@ export function client(
     };
   }
 
-  async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  async function send(path: string, options?: RequestInit) {
     const response = await fetch(`/api/${path}`, {
       ...options,
       headers: {
@@ -211,9 +228,19 @@ export function client(
       throw new ApiError(401, ended);
     }
     if (response.status === 403 && path !== "me") refused?.();
+    if (!response.ok) {
+      const { error, reference } = await response.json();
+      const problem = new ApiError(response.status, error, reference);
+      const wait = Number(response.headers.get("Retry-After"));
+      if (wait > 0) problem.retryAfter = wait;
+      throw problem;
+    }
+    return response;
+  }
+
+  async function request<T>(path: string, options?: RequestInit): Promise<T> {
+    const response = await send(path, options);
     const data = await response.json();
-    if (!response.ok)
-      throw new ApiError(response.status, data.error, data.reference);
     if (path === "me")
       webErrors = response.headers.get("X-Zobrist-Web-Errors") === "1";
     return data;
@@ -329,6 +356,26 @@ export function client(
         body: JSON.stringify({ to, key }),
       }),
     stopEmails: () => request<Destination>("admin/email", { method: "DELETE" }),
+    /** The answer of the account, null before the first one, or 404 from a server without a log. */
+    activity: () => request<ActivityAnswer | null>("activity/settings"),
+    answerActivity: (answer: ActivityAnswer) =>
+      request<ActivityAnswer>("activity/settings", {
+        method: "PUT",
+        body: JSON.stringify(answer),
+      }),
+    /** The last batch of a page outlives it. */
+    sendActivity: (batch: string, entries: ActivityEntry[], last: boolean) =>
+      request<{ skipped: number }>("activity", {
+        method: "POST",
+        keepalive: last,
+        body: JSON.stringify({
+          batch,
+          app: "web",
+          sent: Math.floor(Date.now() / 1000),
+          entries,
+        }),
+      }),
+    forgetActivity: () => request<null>("activity", { method: "DELETE" }),
     analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>
       request<Analysis>(
@@ -371,6 +418,25 @@ export function client(
           signal: signal ?? null,
         },
       );
+    },
+    puzzlePackages: () => request<PuzzleList>("puzzles/packages"),
+    /** Reads a package to its end and tells how many bytes have come so far. */
+    async puzzlePackage(
+      sha256: string,
+      received: (bytes: number) => void,
+      signal: AbortSignal,
+    ) {
+      const response = await send(`puzzles/packages/${sha256}`, { signal });
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      let bytes = 0;
+      const reader = response.body?.getReader();
+      for (;;) {
+        const part = await reader?.read();
+        if (!part || part.done) return new Blob(parts).arrayBuffer();
+        parts.push(part.value);
+        bytes += part.value.length;
+        received(bytes);
+      }
     },
     save({ title, pgn }: Draft, current?: Revision) {
       return request<Analysis>(

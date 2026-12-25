@@ -253,6 +253,17 @@ export const Answered = createContext<
   (type: DesktopRequest["type"]) => boolean
 >(() => true);
 
+/** What the website brings for the account that is signed in there. The desktop app has none. */
+export const Site = createContext<
+  | {
+      /** Its own pages by their names in the icon bar. Null hides a page from this account. */
+      pages: { Feedback: ReactNode } & Readonly<Record<string, ReactNode>>;
+      /** More categories of Settings by their names. */
+      settings: Readonly<Record<string, ReactNode>>;
+    }
+  | undefined
+>(undefined);
+
 /** The open boards that can take a game from a list, the last used one first. */
 export const ReceivingBoards = createContext<{
   boards: readonly (Pick<Game, "id" | "draw"> & { name: string })[];
@@ -348,6 +359,8 @@ export type PageApp = App & {
 /** The facts that cross components. A component never calls another one. */
 export type Notices = {
   accountsChanged: undefined;
+  /** The player signed in to Zobrist or out again. */
+  zobristAccountChanged: undefined;
   libraryChanged: undefined;
   openPgn: { path: string };
   convertPgn: { path: string };
@@ -356,8 +369,8 @@ export type Notices = {
   databaseWritten: { path: string };
   /** The player chose a collection of Files on another page. */
   openDatabase: { path: string; title: string; background: boolean };
-  /** The player wants to train this repertoire. */
-  trainRepertoire: { path: string };
+  /** The player wants to train this repertoire, or go through the chosen games of it once. */
+  trainRepertoire: { path: string; games: number[] };
   /** The player asked for this part of the Import page. */
   openImport: ImportChoice;
   /** The player needs the accounts in User to go on. */

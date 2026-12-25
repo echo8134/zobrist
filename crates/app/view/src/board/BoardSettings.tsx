@@ -15,6 +15,7 @@ import type { PieceSet } from "../generated/PieceSet";
 import { ask } from "../ipc";
 import board from "./Board.module.css";
 import styles from "./BoardSettings.module.css";
+import { chooseOwnBoard, useOwnBoard } from "./ownBoard";
 
 const { squares } = board;
 const {
@@ -89,7 +90,7 @@ const BoardSettings = createContext<
 
 /** Whether a board without a choice of its own shows the repertoire moves. */
 export function useHighlightedRepertoire() {
-  return use(BoardSettings)?.selection?.highlightRepertoire ?? false;
+  return use(BoardSettings)?.selection?.markRepertoire ?? false;
 }
 
 /** The moves of a held piece that show how good they are. */
@@ -208,6 +209,8 @@ export function BoardSettingsForm({
   const displayLegend = useId();
   const repertoireLegend = useId();
   const liveLegend = useId();
+  const ownLegend = useId();
+  const own = useOwnBoard();
   if (!settings) throw new Error("Board settings need a window.");
   const { selection: appearance, save, flushSize, error } = settings;
 
@@ -362,15 +365,16 @@ export function BoardSettingsForm({
                 <label className={checkbox}>
                   <input
                     type="checkbox"
-                    checked={appearance.highlightRepertoire}
+                    checked={appearance.markRepertoire}
                     onChange={({ currentTarget: { checked } }) =>
-                      save({ ...appearance, highlightRepertoire: checked })
+                      save({ ...appearance, markRepertoire: checked })
                     }
                   />
                   Highlight repertoire moves
                 </label>
                 <p className={note}>
-                  Each board has a button to show or hide them there.
+                  Point at a piece to see its moves. Each board has a button to
+                  show or hide them there.
                 </p>
               </fieldset>
             )}
@@ -411,6 +415,23 @@ export function BoardSettingsForm({
                 </p>
               </fieldset>
             )}
+            <fieldset aria-labelledby={ownLegend}>
+              <legend id={ownLegend}>Zobrist's own board</legend>
+              <label className={checkbox}>
+                <input
+                  type="checkbox"
+                  checked={own}
+                  onChange={({ currentTarget: { checked } }) =>
+                    chooseOwnBoard(checked)
+                  }
+                />
+                Try the new board
+              </label>
+              <p className={note}>
+                So far it draws the previews of games and lines. The board you
+                play on follows. You can switch back at any time.
+              </p>
+            </fieldset>
             <details className={drawingGuide}>
               <summary>Arrows and circles</summary>
               <p>

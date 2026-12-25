@@ -895,14 +895,8 @@ mod tests {
         fs::remove_file(&log)?;
         let games = SharedGames::default();
         let edit = |request| block_on(games.answer(request)).map_err(io::Error::other);
-        let Response::OpenPgnText {
-            opened: Some(super::super::OpenedGame { game, .. }),
-        } = edit(Request::OpenPgnText {
-            text: "1. e4 e5 *".into(),
-        })?
-        else {
-            unreachable!()
-        };
+        let opened = games.games.blocking_lock().open_pgn("1. e4 e5 *").0;
+        let game = opened.unwrap().game;
         let ask = |value| -> io::Result<Response> {
             let request: AnalysisRequest = serde_json::from_value(value)?;
             block_on(request.answer(&games, directory.clone())).map_err(io::Error::other)
@@ -1001,6 +995,7 @@ mod tests {
             let edit = |request| block_on(games.answer(request)).map_err(io::Error::other);
             let Response::OpenPgnText {
                 opened: Some(opened),
+                ..
             } = edit(Request::OpenPgnText { text: pgn.into() })?
             else {
                 unreachable!()
@@ -1101,7 +1096,7 @@ mod tests {
     #[test]
     fn a_variation_supplies_its_own_history_and_a_revisit_gets_a_new_revision() {
         let mut games = Games::default();
-        let opened = games.open_pgn("1. e4 (1. d4 d5) e5 *").unwrap();
+        let opened = games.open_pgn("1. e4 (1. d4 d5) e5 *").0.unwrap();
         let game = opened.game;
         assert_eq!(opened.picture.revision, 0);
         for (place, revision, command) in [

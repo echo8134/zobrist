@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Square};
 use wasm_bindgen::prelude::wasm_bindgen;
 use zobrist_board::{
-    EditableTag, EditorPicture, Evaluated, GameResult, MoveEdit, MoveSymbol, PositionInput,
-    PositionSymbol, Promotion, ShapeEdit, first_game, pgn_text, square, start_position,
+    EditableTag, EditorPicture, Evaluated, GameResult, MoveEdit, MoveSymbol, PastedGame,
+    PositionInput, PositionSymbol, Promotion, ShapeEdit, first_game, pgn_text, square,
+    start_position,
 };
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, MainLine};
@@ -17,7 +18,7 @@ use crate::engine::json;
 use crate::review::BrowserReview;
 
 const UNREADABLE: &str = "This text is not one complete PGN game.";
-const TOO_LARGE: &str = "This game is too large for Zobrist in the browser.";
+pub(crate) const TOO_LARGE: &str = "This game is too large for Zobrist in the browser.";
 const TAKEN_BACK: &str = "Your last change would make this game too large to save. It was undone.";
 const COMMENT_WITH_BRACE: &str =
     "Your comment contains }, which PGN cannot store. Remove it to go on.";
@@ -42,6 +43,7 @@ pub struct BrowserGame {
     search: Position,
     revision: usize,
     problem: Option<String>,
+    further: usize,
 }
 
 /// The edits and walks of `DesktopRequest` that need nothing but the game.
@@ -107,20 +109,39 @@ impl BrowserGame {
     /// Opens one complete game at this place.
     #[wasm_bindgen(constructor)]
     pub fn new(pgn: &str, place: Vec<usize>) -> Result<Self, String> {
-        let mut game = Self::open(read_game(pgn)?, None)?;
+        Self::reopen(pgn, place, 0, 0)
+    }
+
+    /// Opens the text of a game that a crash broke. The view keeps what it knows by the two
+    /// revisions, so they go on from the last picture.
+    pub fn reopen(
+        pgn: &str,
+        place: Vec<usize>,
+        revision: usize,
+        edit_revision: usize,
+    ) -> Result<Self, String> {
+        let mut game = Self::open(read_game(pgn)?, None, edit_revision)?;
         game.editor
             .go_to(Place(place))
             .map_err(|_| "This move is not in the game.")?;
         game.place.clone_from(game.editor.place());
         game.search = search(&game.editor);
+        game.revision = revision;
         Ok(game)
     }
 
     /// Opens the first game of a pasted text, or nothing if the text holds none.
     pub fn paste(text: &str) -> Result<Option<Self>, String> {
-        first_game(text)
-            .map(|(game, problem)| Self::open(game, problem))
-            .transpose()
+        let Some(PastedGame {
+            game,
+            problem,
+            further,
+        }) = first_game(text)
+        else {
+            return Ok(None);
+        };
+        let opened = Self::open(game, problem, 0)?;
+        Ok(Some(Self { further, ..opened }))
     }
 
     /// What the reader of a pasted text left out.
@@ -128,6 +149,13 @@ impl BrowserGame {
     #[wasm_bindgen(getter)]
     pub fn problem(&self) -> Option<String> {
         self.problem.clone()
+    }
+
+    /// How many games a pasted text holds after this one.
+    #[must_use]
+    #[wasm_bindgen(getter)]
+    pub fn further(&self) -> usize {
+        self.further
     }
 
     /// The game as the server would store it.
@@ -232,7 +260,7 @@ fn storable(game: &Game) -> Option<String> {
 }
 
 /// Estimates the size of the picture before any of it is built.
-fn picture_fits(game: &Game) -> bool {
+pub(crate) fn picture_fits(game: &Game) -> bool {
     let MainLine::Moves(main_line) = game.main_line() else {
         return true;
     };
@@ -251,16 +279,17 @@ fn picture_fits(game: &Game) -> bool {
 }
 
 impl BrowserGame {
-    fn open(game: Game, problem: Option<String>) -> Result<Self, String> {
+    fn open(game: Game, problem: Option<String>, edit_revision: usize) -> Result<Self, String> {
         let pgn = storable(&game).ok_or(TOO_LARGE)?;
-        let editor = GameEditor::new(game);
+        let editor = GameEditor::counting_from(game, edit_revision);
         Ok(Self {
             pgn,
-            edit_revision: editor.edit_revision(),
+            edit_revision,
             place: editor.place().clone(),
             search: search(&editor),
             revision: 0,
             problem,
+            further: 0,
             editor,
         })
     }
@@ -271,7 +300,7 @@ impl BrowserGame {
         if self.edit_revision != self.editor.edit_revision() {
             match storable(self.editor.game()) {
                 Some(pgn) => self.pgn = pgn,
-                None => taken_back = self.editor.undo(),
+                None => taken_back = self.editor.forget_last_change(),
             }
             self.edit_revision = self.editor.edit_revision();
         }
@@ -481,8 +510,10 @@ mod tests {
             .unwrap();
         assert_eq!(pasted.pgn(), "1. e4 e5 *\n");
         assert!(pasted.problem().unwrap().ends_with(", 2 moves kept"));
+        assert_eq!(pasted.further(), 1);
         let whole = BrowserGame::paste(NOTES).unwrap().unwrap();
         assert_eq!(whole.problem(), None);
+        assert_eq!(whole.further(), 0);
         assert!(BrowserGame::paste("no game here").unwrap().is_none());
     }
 

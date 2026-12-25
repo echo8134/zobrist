@@ -109,8 +109,13 @@ function runWorker<Side extends Conversation>(
   function stop() {
     active = false;
     endWorker();
-    side?.free();
+    const last = side;
     side = undefined;
+    try {
+      last?.free();
+    } catch {
+      // Rust does not let go of an engine that it was using when it crashed.
+    }
   }
 
   function fail(message: string) {

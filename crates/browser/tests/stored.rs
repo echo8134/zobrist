@@ -45,3 +45,12 @@ fn a_text_that_is_not_one_complete_game_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_game_that_no_board_can_open_is_refused_before_it_fills_the_memory() {
+    let line = "Nf3 Nf6 Ng1 Ng8 ".repeat(1_250);
+    assert_eq!(
+        saved_game(&format!("{line}*")).map(|answer| answer.len()),
+        Err("This game is too large for Zobrist in the browser.".to_owned())
+    );
+}
