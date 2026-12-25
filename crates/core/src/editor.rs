@@ -590,6 +590,12 @@ impl GameEditor {
         next.place = Place::default();
         next.position = notes.start_position().clone();
         next.add_line(notes.steps())?;
+        // Without a move there is no node that holds the comments at the start.
+        if let MainLine::Empty { comments } = notes.main_line()
+            && let Ok(at_start) = next.comments_here()
+        {
+            add_comments(at_start, comments);
+        }
         next.place.clone_from(&self.current.place);
         next.position.clone_from(&self.current.position);
         Ok(self.replace_state(next))
@@ -1300,11 +1306,7 @@ impl Node {
             (&mut self.comments_before, &other.comments_before),
             (&mut self.comments_after, &other.comments_after),
         ] {
-            for comment in others {
-                if !comments.contains(comment) {
-                    comments.push(comment.clone());
-                }
-            }
+            add_comments(comments, others);
         }
         let glyphs = &mut self.annotation_symbols;
         let judged = glyphs
@@ -1327,6 +1329,15 @@ impl Node {
                 glyphs.len()
             };
             glyphs.insert(place, glyph);
+        }
+    }
+}
+
+/// Puts the comments that are new behind the ones that are there.
+fn add_comments(comments: &mut Vec<String>, others: &[String]) {
+    for comment in others {
+        if !comments.contains(comment) {
+            comments.push(comment.clone());
         }
     }
 }

@@ -276,6 +276,26 @@ fn notes_add_to_a_game_and_take_nothing_from_it() -> io::Result<()> {
 }
 
 #[test]
+fn notes_without_a_move_go_to_the_start_of_the_game() -> io::Result<()> {
+    let notes = game("", "{Round one} {White moves first} *")?;
+    for (before, after) in [
+        ("{Round one} *\n", "{Round one} {White moves first} *\n"),
+        (
+            "{Round one} 1. e4 {Best} *\n",
+            "{Round one} {White moves first} 1. e4 {Best} *\n",
+        ),
+    ] {
+        let mut editor = open(before)?;
+        assert_eq!(editor.add_notes(&notes), Ok(true));
+        assert_state(&editor, &[], after)?;
+        assert_eq!(editor.add_notes(&notes), Ok(false));
+        assert!(editor.undo());
+        assert_state(&editor, &[], before)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn notes_that_do_not_fit_leave_the_game_as_it_was() -> io::Result<()> {
     let before = "1. e4 e5 *\n";
     let mut editor = open(before)?;
