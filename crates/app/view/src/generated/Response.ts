@@ -637,6 +637,10 @@ file: CollectionFile | null, } | { "type": "PickDatabasePath",
 /**
  * The absolute path returned by the system.
  */
+path: string | null, } | { "type": "TakeReceivedFile", 
+/**
+ * The copy to import, or none if no app sent one since the last request.
+ */
 path: string | null, } | { "type": "PickDatabaseSource", 
 /**
  * The absolute path returned by the system.

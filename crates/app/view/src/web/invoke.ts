@@ -13,7 +13,7 @@ const start: BoardAppearance = {
   showCoordinates: true,
   pieceSize: 100,
   highlightRepertoire: false,
-  liveAnalysis: false,
+  ratedMoves: "none",
 };
 const pieceSets: Record<PieceSet, true> = {
   cburnett: true,

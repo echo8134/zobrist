@@ -84,7 +84,8 @@ export function TacticsPage({
   active: boolean;
 }) {
   const library = use(LibraryRevision);
-  const hasDatabases = use(Answered)("ListDatabases");
+  // The web app lists databases for other pages and cannot look for puzzles in them.
+  const hasDatabases = use(Answered)("ListExercisePlayers");
   const [databases, setDatabases] = useState<
     { path: string; name: string }[] | string
   >();
