@@ -60,7 +60,9 @@ use crate::codec::{
 };
 use crate::storage::{Source, VALUES};
 use crate::writer::Output;
-use crate::{Database, PendingWrite, PgnGameRow, SearchText, StagingDirectory, pgn_year};
+use crate::{
+    Database, HeaderRanges, PendingWrite, PgnGameRow, SearchText, StagingDirectory, pgn_year,
+};
 
 const FOOTER: usize = 11 * 8 + 4 * 4;
 const LOCATION: usize = 3 * 8;
@@ -350,6 +352,7 @@ pub(super) struct Narrowing {
     pub players: Vec<SearchText>,
     /// Each is in the event.
     pub events: Vec<SearchText>,
+    pub ranges: HeaderRanges,
 }
 
 impl Narrowing {
@@ -1104,6 +1107,7 @@ impl IndexPiece {
             Some(wanted) => Some((wanted, self.years()?)),
             None => None,
         };
+        let ranges = Some(&narrowing.ranges).filter(|ranges| **ranges != HeaderRanges::default());
         let blocks = self.blocks.len() - 1;
         let admitted: Vec<bool> = match wanted {
             Some((wanted, years)) => {
@@ -1165,7 +1169,12 @@ impl IndexPiece {
                             let packed =
                                 usize::try_from(game).ok().and_then(|game| years.get(game));
                             packed.is_some_and(|packed| wanted.admits(*packed))
-                        }) && narrowing.may_name(stored.names())
+                        }) && match ranges {
+                            Some(ranges) => {
+                                ranges.admit(stored.text(4)?, stored.text(5)?, stored.text(6)?)
+                            }
+                            None => true,
+                        } && narrowing.may_name(stored.names())
                         {
                             select(&mut selected, &stored, &mut row)?;
                         }
@@ -1509,6 +1518,12 @@ impl<'a> StoredCards<'a> {
     pub(super) fn names(&self) -> [&'a [u8]; 4] {
         let [white, black, date, event, ..] = self.texts;
         [white, black, date, event]
+    }
+
+    fn text(&self, index: usize) -> io::Result<Option<&'a str>> {
+        let text = self.has_text(index).then_some(self.texts[index]);
+        let text = text.map(str::from_utf8).transpose();
+        text.map_err(|_| damaged())
     }
 
     fn has_text(&self, index: usize) -> bool {

@@ -130,8 +130,8 @@ pub use preparation::{
     OpeningLine, PlayerRecord, Preparation, PreparedOpening, PreparedSide, PreparedVariation,
 };
 pub use query::{
-    ComparisonGame, ComparisonMove, DatabaseMove, GameColumn, GameList, GameQuery,
-    PositionComparison, PositionMatches, pgn_rating, pgn_year,
+    ComparisonGame, ComparisonMove, DatabaseMove, GameColumn, GameList, GameQuery, HeaderRanges,
+    PositionComparison, PositionMatches, RatedPlayers, pgn_eco, pgn_rating, pgn_year,
 };
 pub use reference::ReferenceCount;
 pub use search_text::SearchText;
