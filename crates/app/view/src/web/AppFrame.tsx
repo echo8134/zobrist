@@ -2,10 +2,13 @@ import { useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
+import { Phone } from "../phone/Phone";
 import styles from "./AppFrame.module.css";
+import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import { openGames } from "./games";
 import { answered } from "./invoke";
+import { usePhoneView } from "./phone";
 
 const { problem: problemLine } = styles;
 
@@ -21,6 +24,7 @@ const start: Answers = {
 export default function AppFrame() {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
+  const phone = usePhoneView();
   useEffect(() => {
     let left = false;
     let leave = () => {};
@@ -56,7 +60,7 @@ export default function AppFrame() {
         <Answered value={answered}>
           <PreviewBoard value={ReadOnlyBoard}>
             <ExerciseBoard value={MoveBoard}>
-              <Frame />
+              {phone ? <Phone saves={answered("SaveGameAs")} /> : <Frame />}
             </ExerciseBoard>
           </PreviewBoard>
         </Answered>
