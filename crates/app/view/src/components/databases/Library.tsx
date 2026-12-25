@@ -101,7 +101,7 @@ type Active = {
 type Edit = { entry: DatabaseEntry; kind: "Rename" | "Merge" | "Tag" };
 const editTitles = {
   Rename: "Rename in Files",
-  Merge: "Merge into a new collection",
+  Merge: "Merge into a new database",
   Tag: "New tag",
 };
 const editActions = {
@@ -226,7 +226,7 @@ export function Library({
   return (
     <section
       className={`${pageLibrary} ${repertoire ? "" : pageOverview}`}
-      aria-label="Collections"
+      aria-label="Databases"
     >
       {!repertoire && (
         <div className={pageHeading}>
@@ -337,13 +337,13 @@ export function Library({
                     {openButton}
                     <button
                       type="button"
-                      aria-label={`Favorite ${name}`}
+                      aria-label={`Favourite ${name}`}
                       aria-description={subtitle || undefined}
                       aria-pressed={card.favorite}
                       title={
                         card.favorite
-                          ? "Remove from favorites"
-                          : "Add to favorites"
+                          ? "Remove from favourites"
+                          : "Add to favourites"
                       }
                       disabled={busy}
                       onClick={favorite}
@@ -356,7 +356,7 @@ export function Library({
                       aria-description={subtitle || undefined}
                       aria-haspopup="menu"
                       aria-expanded={menu?.entry.path === path}
-                      title="Manage collection"
+                      title="Manage database"
                       disabled={busy}
                       onClick={(event) => show(entry, event)}
                     >
@@ -387,7 +387,7 @@ export function Library({
       </div>
       {menu && selected && (
         <Menu
-          name="Manage collection"
+          name="Manage database"
           placement={{
             point: menu.point,
             submenu: menu.submenu ?? null,
@@ -478,7 +478,7 @@ export function Library({
               run: () => compose([selected.path], `${selectedName} copy`),
             },
             {
-              name: "Merge into a new collection…",
+              name: "Merge into a new database…",
               disabled: busy || entries.length < 2,
               run: () => {
                 setHasSources(false);
@@ -586,7 +586,7 @@ export function Library({
             ) : (
               <>
                 <p>
-                  Append games from these collections in the order shown.
+                  Append games from these databases in the order shown.
                   Duplicate games are kept. Originals stay unchanged.
                 </p>
                 <fieldset

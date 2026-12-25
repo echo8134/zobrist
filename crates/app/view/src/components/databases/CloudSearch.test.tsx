@@ -294,7 +294,7 @@ test("the toolbar adds a cloud tile without contacting anything", async () => {
   );
   expect(names).toEqual([
     "Choose comparison sources…",
-    "Add a collection in Files",
+    "Add a database in Files",
   ]);
   expect(button.active).toBe(false);
   expect(button.disabled).toBe(false);

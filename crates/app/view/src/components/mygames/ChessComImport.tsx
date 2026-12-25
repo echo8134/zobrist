@@ -129,7 +129,7 @@ function MonthForm({
       }}
     >
       <p>
-        Choose one month. New games go to the collection of this username in
+        Choose one month. New games go to the database of this username in
         Files.
       </p>
       <div className={monthChoice}>
