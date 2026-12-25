@@ -1,6 +1,8 @@
 import type { Component } from "../component";
+import { watchDrafts } from "../web/drafts";
 import { comments } from "./comments";
 import { notation } from "./notation";
+import { tactics } from "./tactics";
 
 /**
  * The components of the web app, in the order of the list of the desktop app. The build of the
@@ -8,6 +10,7 @@ import { notation } from "./notation";
  * browser shows nowhere.
  */
 export const components = [
-  notation,
+  watchDrafts(notation),
   comments,
+  tactics,
 ] as const satisfies readonly Component[];

@@ -75,6 +75,11 @@ const page: Answers = {
     }
     return { type, appearance };
   },
+  Version: async ({ type }) => {
+    const rust = await import("./rust/zobrist_browser");
+    await rust.default();
+    return { type, version: rust.version() };
+  },
 };
 
 /** Takes the place of the Tauri command in the build of the web app, so shared parts ask alike. */

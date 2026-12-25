@@ -11,23 +11,19 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Color, EnPassantMode, Position as _, fen::Epd};
 use ts_rs::TS;
 use zobrist_core::game::{Game, Move};
+use zobrist_core::puzzle::judged_wrong;
+use zobrist_core::recall;
 
-use super::exercises::{ExerciseMove, ExercisePosition, judged_wrong, numbered_move};
+use super::exercises::numbered_move;
 use super::training_account::{Entry, Results, Saved};
 use super::{database_error, library, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
-use crate::ipc::{MoveSquares, Response, Side};
+use crate::ipc::{ExerciseMove, ExercisePosition, MoveSquares, Response, Side};
 
 const PROGRESS: &str = "repertoire-training.json";
 const COLORS: &str = "repertoire-colors.json";
 /// Each question reads all lines again, so a collection of whole games would answer too slowly.
 const POSITIONS: usize = 100_000;
-const MISSED_AGAIN: u64 = 10 * 60;
-const DAY: u64 = 24 * 60 * 60;
-/// The days until a position comes back, by its right answers in a row.
-const DAYS: [u64; 6] = [1, 3, 7, 14, 30, 90];
-/// Someone who trains a little earlier than the day before still gets the positions of the day.
-const EARLIER: u64 = 4 * 60 * 60;
 
 /// Which repertoire to train.
 #[derive(Deserialize, TS)]
@@ -159,9 +155,9 @@ pub(super) fn random_id() -> io::Result<String> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct Recall {
     /// Right answers in a row. After a miss there are none.
-    pub(super) streak: u32,
+    streak: u32,
     /// In seconds since 1970.
-    pub(super) due: u64,
+    due: u64,
     /// When it was first asked. Older files do not know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     first: Option<u64>,
@@ -170,7 +166,7 @@ pub(super) struct Recall {
 impl Recall {
     /// What one more answer makes of the earlier ones. A right one before the position comes back
     /// changes nothing.
-    pub(super) fn tried(earlier: Option<Self>, right: bool, at: u64) -> Self {
+    fn tried(earlier: Option<Self>, right: bool, at: u64) -> Self {
         match earlier {
             Some(recall) if right && recall.streak > 0 && at < recall.due => recall,
             _ => Self::after(earlier, right, at),
@@ -190,26 +186,12 @@ impl Recall {
         }
     }
 
+    /// What an answer makes of the earlier ones.
     fn after(earlier: Option<Self>, right: bool, now: u64) -> Self {
         let first = earlier.map_or(Some(now), |recall| recall.first);
-        if !right {
-            return Self {
-                streak: 0,
-                due: now.saturating_add(MISSED_AGAIN),
-                first,
-            };
-        }
-        let earlier = earlier.map_or(0, |recall| recall.streak);
-        let longest = DAYS[DAYS.len() - 1];
-        let days = usize::try_from(earlier)
-            .ok()
-            .and_then(|streak| DAYS.get(streak))
-            .unwrap_or(&longest);
-        Self {
-            streak: earlier.saturating_add(1),
-            due: now.saturating_add(days * DAY - EARLIER),
-            first,
-        }
+        let streak = earlier.map_or(0, |recall| recall.streak);
+        let recall::Recall { streak, due } = recall::Recall::after(streak, right, now);
+        Self { streak, due, first }
     }
 }
 
@@ -881,6 +863,7 @@ mod tests {
     use super::*;
     use crate::ipc::DatabaseRequest;
 
+    const DAY: u64 = 24 * 60 * 60;
     const NOON: u64 = 1_800_000_000;
     const HOUR: u64 = 60 * 60;
     /// Two games for White, whose second line comes to a position of the first by another order.

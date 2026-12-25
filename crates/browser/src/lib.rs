@@ -1,11 +1,24 @@
-//! Board analysis for the web client. The page runs the engine in a worker and only carries its
+//! The open games and the board analysis of the web client. The page runs the engine in a worker and only carries its
 //! lines here and the commands back.
+
+mod games;
+mod puzzles;
+
+pub use games::{BrowserGame, describe_position};
+pub use puzzles::{BrowserPuzzles, BrowserResults, Judged};
 
 use shakmaty::{Chess, Position as _};
 use wasm_bindgen::prelude::wasm_bindgen;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_engine::{Conversation, LineCount, Position, ending, numbered_moves};
+
+/// The version that the page shows, the same as that of the desktop app.
+#[must_use]
+#[wasm_bindgen]
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
 
 /// One engine from its start until the page ends its worker.
 #[wasm_bindgen]
