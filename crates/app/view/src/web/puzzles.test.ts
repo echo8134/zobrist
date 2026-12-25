@@ -70,7 +70,7 @@ const middle = await offer(
   puzzle("00008", 1866) + puzzle("0000D", 1902),
 );
 
-async function setUp(served = [middle]) {
+async function setUp(served = [middle], denied = false) {
   const kept = new Map<string, ArrayBuffer>();
   const files: PackageFiles = {
     names: async () => [...kept.keys()],
@@ -109,14 +109,13 @@ async function setUp(served = [middle]) {
             kept[key] = value;
           },
   }) as unknown as Storage;
-  const { answers, leave } = puzzleAnswers(
-    api,
-    "ada",
-    rust,
-    games,
-    files,
-    storage,
-  );
+  vi.stubGlobal("window", {
+    get localStorage() {
+      if (denied) throw new Error("The operation is insecure.");
+      return storage;
+    },
+  });
+  const { answers, leave } = puzzleAnswers(api, "ada", rust, games, files);
   const ask = <Asked extends DesktopRequest>(request: Asked) =>
     answer({ ...games.answers, ...answers }, request) as Promise<
       Extract<Response, { type: Asked["type"] }>
@@ -193,6 +192,26 @@ test("a downloaded package is solved, and the browser keeps its first try", asyn
   });
   expect(left.known).toBe(1);
   expect(left.puzzles.map(({ number }) => number)).toEqual([2]);
+});
+
+test("a browser that denies its storage counts the results until the page is closed", async () => {
+  const { ask } = await setUp([middle], true);
+  await ask({ type: "DownloadPuzzlePackage", id });
+  await ask({
+    type: "AnswerPackagePuzzle",
+    id,
+    number: 1,
+    found: [{ from: "b1", to: "b8", promotion: null }],
+    played: { from: "b8", to: "d8", promotion: null },
+    missed: false,
+  });
+  const left = await ask({
+    type: "ListPackagePuzzles",
+    id,
+    from: 1,
+    all: false,
+  });
+  expect(left.known).toBe(1);
 });
 
 test("a puzzle opens on a board after the move of the opponent", async () => {
