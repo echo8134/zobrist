@@ -124,7 +124,7 @@
 
 .panel {
   display: grid;
-  gap: var(--game-data-name-gap);
+  gap: 10px;
   max-width: var(--user-content-width);
   padding: var(--page-content-gap) 0;
 }
@@ -138,7 +138,7 @@
 }
 .panel form {
   display: grid;
-  gap: var(--game-data-name-gap);
+  gap: 10px;
 }
 .panel p {
   overflow-wrap: anywhere;

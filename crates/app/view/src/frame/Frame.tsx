@@ -791,11 +791,11 @@ export function Frame() {
         }
         assistantOpen={!!assistantOpen}
         onAssistant={() => setAssistantOpen(!assistantOpen)}
-        onChoose={showPage}
-        onOpen={(chosen) => {
+        onChoose={(chosen) => {
           if (chosen === "Home") setFilesRequest("Overview");
-          change({ type: "openPage", page: chosen });
+          showPage(chosen);
         }}
+        onOpen={(chosen) => change({ type: "openPage", page: chosen })}
         onDrag={(dragged, event) =>
           dragOver({ type: "placePage", page: dragged }, event)
         }

@@ -95,7 +95,11 @@ function UsernameForm({
         </label>
       </div>
       <div className={actions}>
-        <button type="submit" className={action} disabled={disabled || !name}>
+        <button
+          type="submit"
+          className="actionButton mainButton"
+          disabled={disabled || !name}
+        >
           Save username
         </button>
       </div>
@@ -171,7 +175,7 @@ function MonthForm({
       <div className={actions}>
         <button
           type="submit"
-          className={action}
+          className="actionButton mainButton"
           disabled={!chosen || future || busy || changing}
         >
           Import games

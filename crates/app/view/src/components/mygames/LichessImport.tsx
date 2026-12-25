@@ -98,7 +98,11 @@ export function LichessPanel({
               </span>
             )}
             <div className={actions}>
-              <button type="submit" className={action} disabled={disabled}>
+              <button
+                type="submit"
+                className="actionButton mainButton"
+                disabled={disabled}
+              >
                 Import games
               </button>
               <button
