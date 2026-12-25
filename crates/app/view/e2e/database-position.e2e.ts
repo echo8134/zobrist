@@ -21,9 +21,17 @@ import {
   expectFilePickerReady,
   expectSelectedCollection,
 } from "./library";
+import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
-import { boardAction, choose, inWindow, tile, tiles } from "./tiles";
+import {
+  boardAction,
+  choose,
+  inWindow,
+  type Rectangle,
+  tile,
+  tiles,
+} from "./tiles";
 
 /** Rates 1. e4 best and 1. e3 as dubious. */
 const engine = `#!/bin/sh
@@ -704,8 +712,8 @@ describe("the board's position in a collection", () => {
         pane.$$('table[aria-label="Moves played"] tbody tr'),
       ).toBeElementsArrayOfSize(20);
       const games = pane.$('table[aria-label="Matching games"]');
-      await expect(games.$$("tbody tr")).toBeElementsArrayOfSize(5);
-      await expect(pane.$("span=1–5 of 20 games")).toBeDisplayed();
+      await expect(games.$$("tbody tr")).toBeElementsArrayOfSize(20);
+      await expect(pane.$("span=20 games")).toBeDisplayed();
       for (const [width, height] of [
         [1280, 800],
         [640, 720],
@@ -740,6 +748,123 @@ describe("the board's position in a collection", () => {
       );
     });
   });
+
+  it("puts the games beside the moves in a wide, low tile and keeps the border that the player drags", async () => {
+    const border = 'hr[aria-label="Resize moves and games"]';
+    type Box = Rectangle & Record<"left" | "top" | "right" | "bottom", number>;
+    const layout = (tree: unknown) =>
+      JSON.stringify({
+        layout: "Custom",
+        tiles: ["Board", "Notation", "Database"].map((name) => ({
+          name,
+          kind: name,
+        })),
+        tree,
+      });
+    const belowTheBoard = layout({
+      direction: "column",
+      parts: [
+        {
+          share: 0.6,
+          tree: {
+            direction: "row",
+            parts: [
+              { share: 0.5, tree: "Board" },
+              { share: 0.5, tree: "Notation" },
+            ],
+          },
+        },
+        { share: 0.4, tree: "Database" },
+      ],
+    });
+    const besideTheBoard = layout({
+      direction: "row",
+      parts: [
+        { share: 0.4, tree: "Board" },
+        { share: 0.3, tree: "Notation" },
+        { share: 0.3, tree: "Database" },
+      ],
+    });
+    /** Opens a board with the layout and waits until its database tile shows games. */
+    async function openBoard(app: WebdriverIO.Browser, saved: string) {
+      await app.execute(
+        'localStorage.setItem("zobrist.nightly.defaultLayout.v1", arguments[0]);',
+        saved,
+      );
+      await app.$("header").$("aria/New board").click();
+      await expect(
+        tile("Database", app).$('table[aria-label="Matching games"]'),
+      ).toBeDisplayed();
+    }
+    const boxes = (app: WebdriverIO.Browser) =>
+      inWindow<Record<"moves" | "line" | "games", Box>>(
+        app,
+        `const line = document.querySelector('main:not([hidden]) ' + arguments[0]);
+        return Object.fromEntries([
+          ["moves", line.previousElementSibling], ["line", line], ["games", line.nextElementSibling],
+        ].map(([name, element]) => [name, element.getBoundingClientRect().toJSON()]));`,
+        border,
+      );
+    async function drag(app: WebdriverIO.Browser, x: number, y: number) {
+      const { line } = await boxes(app);
+      const [left, top] = String(
+        await app.execute('return screenX + " " + screenY;'),
+      )
+        .split(" ")
+        .map(Number);
+      const from = [
+        (left ?? 0) + line.x + line.width / 2,
+        (top ?? 0) + line.y + line.height / 2,
+      ].map(Math.round);
+      nativePointer("move", ...from.map(String), "press", "1");
+      nativePointer(
+        "move",
+        String((from[0] ?? 0) + x),
+        String((from[1] ?? 0) + y),
+        "release",
+        "1",
+      );
+    }
+    await onCollection(async (app) => {
+      await app.setWindowSize(1280, 800);
+      await openBoard(app, belowTheBoard);
+      const wide = await boxes(app);
+      expect(wide.games.left).toBeGreaterThanOrEqual(wide.moves.right);
+      expect(wide.games.top).toBe(wide.moves.top);
+      expect(wide.games.height).toBe(wide.moves.height);
+      await drag(app, -120, 0);
+      await app.waitUntil(async () => {
+        const { games } = await boxes(app);
+        return Math.abs(games.width - wide.games.width - 120) < 12;
+      });
+      await expect(tile("Database", app).$(border)).toHaveAttribute(
+        "aria-valuenow",
+        "30",
+      );
+
+      await openBoard(app, besideTheBoard);
+      const narrow = await boxes(app);
+      expect(narrow.games.top).toBeGreaterThanOrEqual(narrow.moves.bottom);
+      expect(narrow.games.left).toBe(narrow.moves.left);
+      await drag(app, 0, 100);
+      await app.waitUntil(
+        async () => (await boxes(app)).moves.height > narrow.moves.height + 50,
+      );
+      await nativeClick(app, tile("Database", app).$(border), "double");
+      await app.waitUntil(
+        async () => (await boxes(app)).moves.height === narrow.moves.height,
+      );
+    });
+    await visitPage(directory, "Files", async (app) => {
+      await app.setWindowSize(1280, 800);
+      await openBoard(app, belowTheBoard);
+      const line = tile("Database", app).$(border);
+      await expect(line).toHaveAttribute("aria-valuenow", "30");
+      await app.execute("arguments[0].focus();", await line.getElement());
+      nativeKey("home");
+      await expect(line).toHaveAttribute("aria-valuenow", "20");
+    });
+  }).timeout(60000);
 
   it("offers a named database and a separate comparison beside the engine", async () => {
     await onSharedCollection(async (app, browse) => {

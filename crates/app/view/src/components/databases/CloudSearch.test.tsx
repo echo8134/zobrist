@@ -793,7 +793,7 @@ test("the panel shows the granted catalog, then the credit beside the results, a
   expect(await drawPane(face)).toContain("Choose a collection.");
 });
 
-test("Moves shows a few games from the same Cloud answer and opens one at its ply", async () => {
+test("Moves shows the games from the same Cloud answer and opens one at its ply", async () => {
   const search = await connectedSearch();
   const face = {};
   search.positionSearch(face).setCloud();
@@ -826,9 +826,8 @@ test("Moves shows a few games from the same Cloud answer and opens one at its pl
   expect(pane.indexOf('aria-label="Zobrist Cloud"')).toBeLessThan(
     pane.indexOf('aria-label="Zobrist Cloud games"'),
   );
-  expect(pane).toContain("5 of 120 games · Page 1 of 2");
-  expect(pane).toContain("Ada 5");
-  expect(pane).not.toContain("Ada 6");
+  expect(pane).toContain("100 of 120 games · Page 1 of 2");
+  expect(pane).toContain("Ada 100");
   expect(pane).not.toContain("Next</button>");
   expect(ask.mock.calls).toEqual([[{ type: "ConnectCloud" }]]);
 
