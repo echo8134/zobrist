@@ -243,8 +243,8 @@ export function LibrarySettings({
                   <p>
                     Use the Lichess connection for{" "}
                     <strong>{confirmation}</strong> in this profile? Both
-                    profiles will share this grant. Disconnecting either one
-                    revokes it for both.
+                    profiles will use the same connection. Disconnecting either
+                    one disconnects both.
                   </p>
                   <div className={folderRow}>
                     <button
