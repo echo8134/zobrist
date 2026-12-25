@@ -149,7 +149,13 @@ describe("the databases in Files", () => {
       await expectTicked(app, "General");
       await choices.$("aria/White repertoire").click();
       await expectTicked(app, "White repertoire");
-      await choices.$("aria/My games").click();
+      // The second click comes before the first is saved.
+      await app.execute(`
+        for (const name of ["Reference", "My games"])
+          document.querySelector('[role="menu"] [aria-label="' + name + '"]').click();
+      `);
+      await expectTicked(app, "My games", "White repertoire", "Reference");
+      await choices.$("aria/Reference").click();
       await expectTicked(app, "My games", "White repertoire");
       await closeUses(app);
       await expect(facts(app, "Club")).toHaveText(

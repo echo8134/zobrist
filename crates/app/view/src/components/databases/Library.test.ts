@@ -1,5 +1,11 @@
 import { expect, test } from "vitest";
-import { blankCard, type Cards, choicesFor, groupCollections } from "./Library";
+import {
+  blankCard,
+  type Cards,
+  chooseUse,
+  chosenUses,
+  groupCollections,
+} from "./Library";
 
 const club = { name: "Club.zobrist", path: "/games/Club.zobrist" };
 const archive = { name: "Archive.zobrist", path: "/opening/Archive.zobrist" };
@@ -66,14 +72,11 @@ test("a database with several uses stands in the group of each and counts once",
 
 test("each entry of Use as is ticked for itself, both colors stand for each and General for none", () => {
   let card = blankCard;
-  const ticked = () =>
-    choicesFor(card).flatMap(({ name, checked }) => (checked ? [name] : []));
   const click = (name: string) => {
-    const choice = choicesFor(card).find((entry) => entry.name === name);
-    card = { ...card, uses: choice?.next ?? card.uses };
-    return ticked();
+    card = chooseUse(card, name);
+    return chosenUses(card);
   };
-  expect(ticked()).toEqual(["General"]);
+  expect(chosenUses(card)).toEqual(["General"]);
   expect(click("White repertoire")).toEqual(["White repertoire"]);
   expect(click("My games")).toEqual(["My games", "White repertoire"]);
   const both = [

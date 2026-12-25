@@ -33,6 +33,7 @@ export const blankCard: CollectionCard = {
   searches: [],
 };
 export type Cards = Record<string, CollectionCard>;
+export type CardChange = (card: CollectionCard) => CollectionCard;
 
 const repertoires = {
   white: "WhiteRepertoire",
@@ -85,23 +86,27 @@ const choices: readonly [string, LucideIcon, readonly CollectionUse[]][] = [
   ["General", Database, []],
 ];
 
-/** The entries of Use as in the menu of a database, each with the uses after a click on it. */
-export function choicesFor({ uses }: CollectionCard) {
-  return choices.map(([name, , own]) => {
-    const checked = own.length
-      ? own.every((use) => uses.includes(use))
-      : !uses.length;
-    const others = uses.filter((use) => !own.includes(use));
-    const next = !own.length ? [] : checked ? others : [...others, ...own];
-    return { name, checked, next };
-  });
+const isChosen = ({ uses }: CollectionCard, own: readonly CollectionUse[]) =>
+  own.length ? own.every((use) => uses.includes(use)) : !uses.length;
+
+/** The ticked entries of Use as. */
+export function chosenUses(card: CollectionCard) {
+  return choices.flatMap(([name, , own]) =>
+    isChosen(card, own) ? [name] : [],
+  );
+}
+
+/** The card after a click on an entry of Use as. */
+export function chooseUse(card: CollectionCard, name: string): CollectionCard {
+  const own = choices.find(([choice]) => choice === name)?.[2] ?? [];
+  if (!own.length) return { ...card, uses: [] };
+  const others = card.uses.filter((use) => !own.includes(use));
+  return { ...card, uses: isChosen(card, own) ? others : [...others, ...own] };
 }
 
 /** The groups of a database. A repertoire for both colors is not listed for each color too. */
 function groupNames(card: CollectionCard) {
-  const names = choicesFor(card).flatMap(({ name, checked }) =>
-    checked ? [name] : [],
-  );
+  const names = chosenUses(card);
   return isRepertoireForBoth(card)
     ? names.filter((name) => !oneColor.includes(name))
     : names;
@@ -115,7 +120,7 @@ type Props = {
   tags: readonly CollectionTag[];
   busy: boolean;
   inspect: (path: string, background?: boolean) => void;
-  save: (path: string, card: CollectionCard) => void;
+  change: (path: string, change: CardChange) => void;
   editTags: (edit: TagEdit) => void;
   remove: (path: string) => void;
   compose: (paths: string[], name?: string, backup?: boolean) => void;
@@ -222,7 +227,7 @@ export function Library({
   tags,
   busy,
   inspect,
-  save,
+  change,
   editTags,
   remove,
   compose,
@@ -367,7 +372,10 @@ export function Library({
                     </li>
                   );
                 const favorite = () =>
-                  save(path, { ...card, favorite: !card.favorite });
+                  change(path, (card) => ({
+                    ...card,
+                    favorite: !card.favorite,
+                  }));
                 return (
                   <li key={path} onContextMenu={(event) => show(entry, event)}>
                     {openButton}
@@ -453,17 +461,15 @@ export function Library({
             },
             {
               name: "Use as",
-              entries: choicesFor(selectedCard).map(
-                ({ name, checked, next }) => ({
-                  name,
-                  checked,
-                  // While a choice is saved, a disabled entry would lose the focus.
-                  disabled: false,
-                  staysOpen: true,
-                  run: () =>
-                    save(selected.path, { ...selectedCard, uses: next }),
-                }),
-              ),
+              entries: choices.map(([name, , own]) => ({
+                name,
+                checked: isChosen(selectedCard, own),
+                // While a choice is saved, a disabled entry would lose the focus.
+                disabled: false,
+                staysOpen: true,
+                run: () =>
+                  change(selected.path, (card) => chooseUse(card, name)),
+              })),
             },
             {
               name: "Tags",
@@ -568,10 +574,10 @@ export function Library({
               const form = new FormData(event.currentTarget);
               const path = edit.entry.path;
               if (edit.kind === "Rename")
-                save(path, {
-                  ...(cards[path] ?? blankCard),
+                change(path, (card) => ({
+                  ...card,
                   title: String(form.get("title") ?? ""),
-                });
+                }));
               else if (edit.kind === "Tag")
                 editTags({
                   Create: {
