@@ -22,7 +22,7 @@ Click the open book above the board, **Repertoire moves**.
 
 ![A board after 1. e4 c5 2. Nf3 Nc6. A violet arrow shows the move of the repertoire, the bishop from f1 to b5.](/images/repertoire.png)
 
-A violet arrow shows each move that your repertoire has in this position. Zobrist does not save these arrows in your game. In the settings, **Highlight repertoire moves** turns them on for every new board.
+A violet arrow shows each move that your repertoire has in this position. Zobrist does not save these arrows in your game. In the [settings](settings.md#change-the-board-and-the-pieces), **Highlight repertoire moves** turns them on for every new board.
 
 ## 3. Train your moves
 
