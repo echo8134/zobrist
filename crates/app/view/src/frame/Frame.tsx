@@ -961,31 +961,31 @@ export function Frame() {
                   page={document.page}
                 />
               ))}
+              <TablebaseFilesRevision value={tablebaseFiles}>
+                {panes.map((pane, index) => {
+                  if (!("board" in pane)) return null;
+                  const board = tabs.find((item) => item.game === pane.board);
+                  const workspace = workspaces.get(pane.board);
+                  return (
+                    board &&
+                    workspace && (
+                      <BoardWorkspace
+                        key={pane.board}
+                        tab={board}
+                        workspace={workspace}
+                        side={pair ? sides[index] : undefined}
+                        onBack={backFor(pane)}
+                        afterSave={afterSave(board.game)}
+                        focused={pane.board === shownTab}
+                        boards={boards}
+                        splitAction={splitAction}
+                        onCompare={() => setIconBarOpen(false)}
+                      />
+                    )
+                  );
+                })}
+              </TablebaseFilesRevision>
             </ReceivingBoards>
-            <TablebaseFilesRevision value={tablebaseFiles}>
-              {panes.map((pane, index) => {
-                if (!("board" in pane)) return null;
-                const board = tabs.find((item) => item.game === pane.board);
-                const workspace = workspaces.get(pane.board);
-                return (
-                  board &&
-                  workspace && (
-                    <BoardWorkspace
-                      key={pane.board}
-                      tab={board}
-                      workspace={workspace}
-                      side={pair ? sides[index] : undefined}
-                      onBack={backFor(pane)}
-                      afterSave={afterSave(board.game)}
-                      focused={pane.board === shownTab}
-                      boards={boards}
-                      splitAction={splitAction}
-                      onCompare={() => setIconBarOpen(false)}
-                    />
-                  )
-                );
-              })}
-            </TablebaseFilesRevision>
           </LibraryRevision>
         </AccountRevision>
         {pair &&
