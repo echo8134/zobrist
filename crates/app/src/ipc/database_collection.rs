@@ -5,6 +5,7 @@ mod exercises;
 mod game_analysis;
 pub(super) mod library;
 mod open_files;
+mod puzzles;
 mod selection;
 mod training;
 mod upgrades;
@@ -20,6 +21,7 @@ pub use exercises::{
 pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
+pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion};
 pub use selection::SelectionAction;
 pub(super) use selection::chosen;
 pub use training::{
@@ -149,6 +151,10 @@ pub enum DatabaseRequest {
     ListExercises(ExerciseQuery),
     /// Judge a move in an exercise, or tell the solution without one.
     AnswerExercise(ExerciseQuestion),
+    /// Find games that start from a set position and hold its solution.
+    ListPuzzles(PuzzleQuery),
+    /// Judge a move in a puzzle, or tell the solution without one.
+    AnswerPuzzle(PuzzleQuestion),
     /// Ask for the next move in a repertoire.
     TrainRepertoire(TrainingQuery),
     /// Judge a move in a training, or tell the move without one, and keep the progress.
@@ -282,6 +288,8 @@ impl DatabaseRequest {
             Self::ListExercisePlayers { path } => exercises::players(&path),
             Self::ListExercises(query) => query.list(),
             Self::AnswerExercise(question) => question.answer(),
+            Self::ListPuzzles(query) => query.list(),
+            Self::AnswerPuzzle(question) => question.answer(),
             Self::TrainRepertoire(query) => query.start(directory, training::now()?),
             Self::RepertoireColors { path, change } => training::colors(directory, path, change),
             Self::AnswerTraining(played) => played.answer(directory, training::now()?),

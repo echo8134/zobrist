@@ -51,6 +51,8 @@ import type { PositionChange } from "./PositionChange";
 import type { PositionDraft } from "./PositionDraft";
 import type { PreparedSide } from "./PreparedSide";
 import type { PreviewPosition } from "./PreviewPosition";
+import type { Puzzle } from "./Puzzle";
+import type { PuzzleAnswer } from "./PuzzleAnswer";
 import type { ReleaseCheck } from "./ReleaseCheck";
 import type { RepertoireHints } from "./RepertoireHints";
 import type { SaveGameAnswer } from "./SaveGameAnswer";
@@ -172,7 +174,11 @@ players: Array<string>,
 /**
  * The one with more games than anybody else, whose own collection this probably is.
  */
-owner: string | null, } | { "type": "ListExercises", 
+owner: string | null, 
+/**
+ * Whether the first game is a puzzle, and the others probably are too.
+ */
+puzzles: boolean, } | { "type": "ListExercises", 
 /**
  * In the order of the games. They do not tell the better moves.
  */
@@ -184,7 +190,23 @@ next: number | null, } | { "type": "AnswerExercise",
 /**
  * Holds the better lines only once the exercise is over.
  */
-answer: ExerciseAnswer, } | { "type": "TrainRepertoire", 
+answer: ExerciseAnswer, } | { "type": "ListPuzzles", 
+/**
+ * In the order of the games. They do not tell the solutions.
+ */
+puzzles: Array<Puzzle>, 
+/**
+ * The number of the last game looked at. Those without a puzzle are left out.
+ */
+seen: number, 
+/**
+ * The game to continue from, unless this was the last one.
+ */
+next: number | null, } | { "type": "AnswerPuzzle", 
+/**
+ * Holds the solution only once the puzzle is over.
+ */
+answer: PuzzleAnswer, } | { "type": "TrainRepertoire", 
 /**
  * With the next question, if one is left.
  */

@@ -39,6 +39,7 @@
 7 open-game-link.e2e.ts
 35 pgn-history.e2e.ts
 6 prepare-player.e2e.ts
+9 puzzles.e2e.ts
 16 recover-file-list.e2e.ts
 27 repertoire-training.e2e.ts
 55 restored-boards.e2e.ts
