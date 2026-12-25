@@ -22,7 +22,7 @@ export type MenuAction = {
 };
 
 type MenuLeaf = MenuAction | { separator: string };
-type Submenu = {
+export type Submenu = {
   name: string;
   /** Shown in place of the name, which stays the label for a screen reader. */
   text?: string;

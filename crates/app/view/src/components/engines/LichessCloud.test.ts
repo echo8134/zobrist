@@ -55,6 +55,7 @@ function profile(saved: Record<string, string> = {}) {
               targets: [],
               add: vi.fn(),
               close: vi.fn(),
+              showPage: vi.fn(),
             }),
           );
           const entries: MenuEntries = toolbar.mock.lastCall?.[0].entries;

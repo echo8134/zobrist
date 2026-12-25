@@ -83,20 +83,43 @@ export type DocumentTab = {
   key?: string;
 };
 
-/** The board the player used last, unless nothing was ever done on it. */
-export function lastBoard({ tabs, shownTab, usedBoards = [] }: Shown) {
-  const latest = [
+/** All boards, the last used one first. */
+function boardsByUse({ tabs, shownTab, usedBoards = [] }: Shown) {
+  const latest = new Set([
     shownTab,
     ...usedBoards,
     ...tabs.map(({ game }) => game).reverse(),
-  ];
-  const used = tabs.filter(
+  ]);
+  return [...latest].flatMap(
+    (game) => tabs.find((tab) => tab.game === game) ?? [],
+  );
+}
+
+/** The board the player used last, unless nothing was ever done on it. */
+export function lastBoard(shown: Shown) {
+  return boardsByUse(shown).find(
     ({ picture }) =>
       picture.notation.length > 0 || picture.unsaved || picture.file,
   );
-  return latest
-    .map((game) => used.find((tab) => tab.game === game))
-    .find((tab) => tab !== undefined);
+}
+
+/**
+ * The boards that can take a game from a list, the last used one first. Boards of the same name
+ * are numbered in the order of their tabs. A board that is set up, trains or plays takes none.
+ */
+export function receivingBoards(shown: Shown) {
+  return boardsByUse(shown)
+    .filter(
+      ({ panel, opponent }) =>
+        !panel && (!opponent || opponent.state.type === "over"),
+    )
+    .map((tab) => {
+      const name = tabName(tab.picture);
+      const place = shown.tabs
+        .filter(({ picture }) => tabName(picture) === name)
+        .indexOf(tab);
+      return { tab, name: place > 0 ? `${name} (${place + 1})` : name };
+    });
 }
 
 export function documentKey(document: DocumentTab) {

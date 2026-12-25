@@ -21,6 +21,7 @@ pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use selection::SelectionAction;
+pub(super) use selection::chosen;
 pub use training::{
     ColorChoice, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
