@@ -14,7 +14,7 @@ use crate::codec::{self, Decoder, Location};
 use crate::index_file::{self, Card, Covered, Games, IndexPiece, List, PositionIndex, Wanted};
 use crate::list_tables::{BLACK, DATE, EVENT, PageSearch, Selection, WHITE};
 use crate::shared_games::SharedGames;
-use crate::{Database, OpenError, PgnGameRow, SearchText};
+use crate::{Database, OpenError, PgnGameRow, PlayerSearch, SearchText};
 
 pub(super) const PAGE_SIZE: usize = 100;
 /// The four-digit year of a PGN date, even if its month or day is unknown.
@@ -115,8 +115,8 @@ const RESULTS: [&str; 4] = ["*", "1-0", "0-1", "1/2-1/2"];
 #[derive(Default)]
 pub(super) struct Filter {
     pub wanted: Option<Wanted>,
-    /// Each is in the name of White or Black.
-    pub players: Vec<SearchText>,
+    /// Each finds White or Black.
+    pub players: Vec<PlayerSearch>,
     /// Each is in the event.
     pub events: Vec<SearchText>,
     pub ranges: HeaderRanges,
@@ -161,7 +161,7 @@ impl FromStr for GameColumn {
 /// All supplied filters must match the same game.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct GameQuery {
-    /// Parts of names, matched as a [`SearchText`]. Each is in either player's name.
+    /// Each finds one of the two players as a [`PlayerSearch`].
     pub players: Vec<String>,
     /// Parts of the event, matched as a [`SearchText`].
     pub events: Vec<String>,
@@ -988,14 +988,14 @@ impl Database {
     ) -> Result<GameList, OpenError> {
         let offset = page.map_or(0, |page| (page.get() - 1).saturating_mul(PAGE_SIZE));
         let end = page.map_or(usize::MAX, |_| offset.saturating_add(PAGE_SIZE));
-        let [players, events] = [&query.players, &query.events].map(|parts| {
-            let parts = parts.iter().map(|part| SearchText::new(part));
-            parts.collect::<Vec<_>>()
-        });
+        let players = query.players.iter().map(|text| PlayerSearch::new(text));
+        let players: Vec<_> = players.collect();
+        let events = query.events.iter().map(|part| SearchText::new(part));
+        let events: Vec<_> = events.collect();
         let matches = |row: &PgnGameRow| {
             players
                 .iter()
-                .all(|name| name.is_in(&row.white) || name.is_in(&row.black))
+                .all(|player| player.finds(&row.white) || player.finds(&row.black))
                 && events.iter().all(|part| part.is_in(&row.event))
                 && query.years.as_ref().is_none_or(|years| {
                     pgn_year(&row.date).is_some_and(|year| years.contains(&year))

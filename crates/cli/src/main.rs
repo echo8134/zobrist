@@ -106,7 +106,8 @@ enum DatabaseCommand {
     List {
         /// The database file to search.
         database: PathBuf,
-        /// Part of either player's name. Capitals and accents make no difference.
+        /// Part of either player's name. Capitals, accents, commas and the order of the words make
+        /// no difference.
         #[arg(long)]
         player: Option<String>,
         /// Part of the event name. Capitals and accents make no difference.

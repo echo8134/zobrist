@@ -107,6 +107,23 @@ test("search keeps original game indices and groups openings and players across 
   expect(searchBroadcasts([pointed], [], "محمد")).toHaveLength(1);
 });
 
+test("search finds a player whatever the order of the words, but takes an opening as written", () => {
+  const games = [
+    { ...match, white: "Yılmaz, Işıl" },
+    { ...game, white: "Carlsen, Tom" },
+  ];
+  const { round } = memorial;
+  const loaded = [{ eventId: memorial.id, round, snapshot: "A", games }];
+  const found = (text: string) =>
+    searchBroadcasts([memorial], loaded, text).flatMap(({ matches }) =>
+      matches.map(({ game }) => game.white),
+    );
+  expect(found("isil yilmaz")).toEqual(["Yılmaz, Işıl"]);
+  expect(found("t carlsen")).toEqual(["Carlsen, Tom"]);
+  expect(found("french def")).toEqual(["Yılmaz, Işıl"]);
+  expect(found("defense french")).toEqual([]);
+});
+
 test("a late result cannot replace another round or restart its refresh", async () => {
   vi.useFakeTimers();
   try {

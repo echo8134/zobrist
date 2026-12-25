@@ -24,7 +24,7 @@ use crate::codec::{damaged, read_number, write_number};
 use crate::index_file::{IndexPiece, in_order, seal, too_large, unseal, write_table};
 use crate::query::{Filter, HeaderRanges, pgn_eco, pgn_rating};
 use crate::writer::Output;
-use crate::{PgnGameRow, SearchText, read_bytes};
+use crate::{PgnGameRow, read_bytes};
 
 /// White, Black, the date and the event.
 pub(super) const COLUMNS: usize = 4;
@@ -348,17 +348,19 @@ impl IndexPiece {
                 filter.ranges.admit_code(code)
             })?;
         }
-        for (names, columns) in [
-            (&filter.players, &[WHITE, BLACK][..]),
-            (&filter.events, &[EVENT][..]),
-        ] {
-            for name in names {
-                let mut named = Selection::none(games);
-                for column in columns {
-                    self.add_named(&mut named, *column, name)?;
-                }
-                selection.keep(&named);
-            }
+        for player in &filter.players {
+            let may_be_in = |name: &[u8]| player.may_be_in_name(name);
+            let finds = |name: &str| player.finds(name);
+            let mut named = Selection::none(games);
+            self.add_named(&mut named, WHITE, may_be_in, finds)?;
+            self.add_named(&mut named, BLACK, may_be_in, finds)?;
+            selection.keep(&named);
+        }
+        for event in &filter.events {
+            let may_be_in = |name: &[u8]| event.may_be_in_name(name);
+            let mut named = Selection::none(games);
+            self.add_named(&mut named, EVENT, may_be_in, |name| event.is_in(name))?;
+            selection.keep(&named);
         }
         Ok(selection.counted())
     }
@@ -435,17 +437,19 @@ impl IndexPiece {
         )
     }
 
-    /// Adds the games with this name in a column.
+    /// Adds the games whose name in a column passes both tests. The first saves most names the
+    /// work of the second.
     fn add_named(
         &self,
         selection: &mut Selection,
         column: usize,
-        name: &SearchText,
+        may_match: impl Fn(&[u8]) -> bool,
+        matches: impl Fn(&str) -> bool,
     ) -> io::Result<()> {
         let mut texts = self.ordered(column)?;
         while texts.advance()? {
-            if name.may_be_in_name(&texts.text)
-                && name.is_in(str::from_utf8(&texts.text).map_err(|_| damaged())?)
+            if may_match(&texts.text)
+                && matches(str::from_utf8(&texts.text).map_err(|_| damaged())?)
             {
                 texts.visit(|game| selection.insert(game))?;
             }

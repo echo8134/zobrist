@@ -135,7 +135,7 @@ pub use query::{
     PositionComparison, PositionMatches, RatedPlayers, pgn_eco, pgn_rating, pgn_year,
 };
 pub use reference::ReferenceCount;
-pub use search_text::SearchText;
+pub use search_text::{PlayerSearch, SearchText};
 
 pub use upgrade::upgrade_database;
 pub use writer::DatabaseWriter;
