@@ -260,8 +260,12 @@ the key ID, but not the key, is part of every link. In the bucket:
 - Each version is a file named after its SHA-256 in lowercase hex. Never change one.
 
 `GET /api/collections/ID/download` answers an account that may read the collection
-with the first entry, a link in `url` and its end in `expiresAt`. `?sha256=` asks for
-another version of the list. A link works for one hour and for anyone who has it.
+with the first entry. `?sha256=` asks for one version of the list and adds a link in
+`url` and its end in `expiresAt`. A link works for one hour and for anyone who has it,
+as often as they like. So an account gets 20 links in 24 hours. Beyond that the server
+answers 429 and names the seconds to wait in `Retry-After`. The count starts again with
+the server. The server cannot see how much is downloaded, so set a limit for that at the
+storage service too.
 
 To offer a new version, upload its file first and then the list. Keep the earlier
 version for 7 days, so that a paused download can go on. To withdraw a download,
