@@ -303,10 +303,9 @@ impl Copies {
 /// Why a download stops for something that Zobrist Cloud said.
 const fn explain(refusal: CloudRefusal) -> &'static str {
     match refusal {
-        CloudRefusal::Unavailable
-        | CloudRefusal::SignedOut
-        | CloudRefusal::SignInUnused
-        | CloudRefusal::Expired => "Sign in to Zobrist to go on with the download.",
+        CloudRefusal::Unavailable | CloudRefusal::SignedOut | CloudRefusal::Expired => {
+            "Sign in to Zobrist to go on with the download."
+        }
         CloudRefusal::Waiting => "Your Zobrist account is waiting for approval.",
         CloudRefusal::Blocked => "Your Zobrist account is blocked.",
         CloudRefusal::Offline => LOST,
@@ -491,7 +490,7 @@ impl CloudState {
                         && digest.is_none_or(|digest| digest == described.file.sha256)
                 })
                 .ok_or(CloudRefusal::Failed),
-            (401, _) => Err(self.expire(epoch)),
+            (401, _) => Err(self.expire(&access, epoch)),
             (403, _) => Err(match self.connect() {
                 CloudConnection::Refused { refusal } => refusal,
                 CloudConnection::Connected { .. } => CloudRefusal::Failed,
@@ -569,7 +568,9 @@ impl CloudState {
         };
         task.check()?;
         // Bytes of a forgotten download must not become part of this one.
-        File::create(copy.part()).map_err(|error| written(&error, &copy.part()))?;
+        remove(&copy.part())
+            .and_then(|()| File::create_new(copy.part()))
+            .map_err(|error| written(&error, &copy.part()))?;
         edit(directory, |copies| {
             copies.insert(collection.to_owned(), copy);
         })
@@ -595,7 +596,7 @@ impl CloudState {
                 }
             }),
         };
-        let result = begun.map(|()| {
+        let result = begun.and_then(|()| {
             // A pause needs no explanation. Any other reason to stop stays with the download, since
             // the page that asked may be closed.
             let failure = match self.load(directory, collection, task) {
@@ -605,9 +606,18 @@ impl CloudState {
                 Ok(None) => None,
                 Err(error) => task.check().is_ok().then_some(error),
             };
-            if let Some(failure) = failure {
-                copies.say(collection, Some(failure.to_string()));
+            let Some(failure) = failure else {
+                return Ok(());
+            };
+            let finished = read(directory)?
+                .get(collection)
+                .is_some_and(|copy| copy.download.is_none());
+            if finished {
+                // The file has its name, but Files does not list it. No download can say so.
+                return Err(failure);
             }
+            copies.say(collection, Some(failure.to_string()));
+            Ok(())
         });
         *copies
             .running
@@ -843,10 +853,15 @@ impl CloudState {
             }
             Some(part)
         })?;
-        match part.map_or(Ok(()), fs::remove_file) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        part.map_or(Ok(()), |part| remove(&part))
+    }
+}
+
+/// Removes a file that may be gone already.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 

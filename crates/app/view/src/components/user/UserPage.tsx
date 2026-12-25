@@ -1,6 +1,5 @@
 import { ChessKnight, Globe, Mail, Monitor, User } from "lucide-react";
 import {
-  type ReactNode,
   useContext,
   useEffect,
   useId,
@@ -9,6 +8,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AccountRevision } from "../../component";
+import { Entry } from "../../controls/Cards";
+import cardStyles from "../../controls/Cards.module.css";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
 import type { ZobristAction } from "../../generated/ZobristAction";
@@ -21,21 +22,8 @@ import {
 } from "../../ipc";
 import styles from "./UserPage.module.css";
 
-const {
-  content,
-  title,
-  card,
-  entry,
-  piece,
-  words,
-  name,
-  description,
-  refusal,
-  action,
-  methods,
-  google: googleArtwork,
-  badge,
-} = styles;
+const { content, title, card, name, description, refusal, action } = cardStyles;
+const { methods, google: googleArtwork, badge } = styles;
 
 // On returning to User, the first read must follow the player's last action.
 const lichessAccount = {
@@ -165,25 +153,6 @@ function AppleLogo() {
   );
 }
 
-/** One row of a card, with what the player can do about it at its end. */
-function Entry({
-  icon,
-  children,
-  end,
-}: {
-  icon: ReactNode;
-  children: ReactNode;
-  end?: ReactNode;
-}) {
-  return (
-    <div className={entry}>
-      <span className={piece}>{icon}</span>
-      <div className={words}>{children}</div>
-      {end}
-    </div>
-  );
-}
-
 function ZobristProfile({ active, onAccountChange }: AccountProps) {
   const { account, busy, error, change } = useAccount(
     zobristAccount,
@@ -294,7 +263,11 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
 
 type AccountProps = { active: boolean; onAccountChange: () => void };
 
-export function UserPage({ active, onAccountChange }: AccountProps) {
+export function UserPage({
+  active,
+  onAccountChange,
+  onZobristChange,
+}: AccountProps & { onZobristChange: () => void }) {
   const { account, busy, error, change } = useAccount(
     lichessAccount,
     active,
@@ -308,7 +281,7 @@ export function UserPage({ active, onAccountChange }: AccountProps) {
   const message = error || (account?.state === "Refused" && account.message);
   return (
     <div className={content}>
-      <ZobristProfile active={active} onAccountChange={onAccountChange} />
+      <ZobristProfile active={active} onAccountChange={onZobristChange} />
       <section aria-labelledby="chess-accounts">
         <h2 className={title} id="chess-accounts">
           Connected accounts

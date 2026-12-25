@@ -386,7 +386,8 @@ function comparisonTree(tiles: readonly Tile[], page?: Size, gap = 0) {
 
 /** Reapplying Compare restores its proportions, keeping other open references and tasks. */
 export function compareTiles(tiling: Tiling): Tiling | undefined {
-  if (!kindOrder.includes("Database")) return undefined;
+  if (!faces.some(({ beside }) => "startComparison" in beside))
+    return undefined;
   const tiles = [...tiling.tiles];
   for (const kind of ["Board", "Notation"] as const)
     if (!tiles.some((tile) => tile.kind === kind))
