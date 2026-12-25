@@ -69,6 +69,15 @@ export type LogPage = {
   more: boolean;
   warning?: string;
 };
+export type ServerStatus = {
+  version: string;
+  /** Seconds since 1970. */
+  started: number;
+  /** Only Linux tells it. */
+  memoryBytes?: number;
+  /** The disk that holds the accounts, or nothing when the server cannot read its size. */
+  disk?: { totalBytes: number; freeBytes: number };
+};
 /** Where the server emails feedback, or nothing while it sends no emails. */
 export type Destination = { to: string } | null;
 export type User = Account & {
@@ -299,6 +308,8 @@ export function client(
         method: "POST",
         body: JSON.stringify({ text, app: "web" }),
       }),
+    serverStatus: (signal?: AbortSignal) =>
+      request<ServerStatus>("admin/server", { signal: signal ?? null }),
     log: (signal?: AbortSignal) =>
       request<LogPage>("admin/log", { signal: signal ?? null }),
     feedback: (signal?: AbortSignal) =>

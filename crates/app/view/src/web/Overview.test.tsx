@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { clock } from "./Accounts";
-import type { Account, Feedback, Register } from "./api";
+import type { Account, Feedback, Register, ServerStatus } from "./api";
 import { type FeedbackPage, OverviewCards } from "./Overview";
 
 const first = 1_766_584_800;
@@ -40,11 +40,16 @@ const message = (id: string, time: number, done: boolean): Feedback => ({
   done,
 });
 
-function cards(accounts: Account[], feedback: FeedbackPage | undefined) {
+function cards(
+  accounts: Account[],
+  feedback: FeedbackPage | undefined,
+  status?: ServerStatus,
+) {
   const html = renderToStaticMarkup(
     <OverviewCards
       register={{ ...register, accounts }}
       feedback={feedback}
+      status={status}
       open={vi.fn()}
     />,
   );
@@ -110,5 +115,22 @@ test("the overview leaves out what the server did not answer", () => {
   expect(cards([ada], undefined).map(([name]) => name)).toEqual([
     "Sign-ups",
     "Storage",
+  ]);
+});
+
+test("the card of the server warns when the disk cannot hold what accounts may store", () => {
+  const disk = { totalBytes: 200 * 1024 ** 3, freeBytes: 9.5 * 1024 ** 3 };
+  const status = { version: "0.5.0", started: first, disk };
+  // Ada uses 0.5 GB of the 10 GB that all accounts may store.
+  expect(cards([ada], undefined, status).at(-1)).toEqual([
+    "Server",
+    `Version 0.5.0, running since ${clock.format(first * 1000)}`,
+    "9.5 GB of 200 GB free on the disk",
+  ]);
+  const full = { ...status, disk: { ...disk, freeBytes: 9.4 * 1024 ** 3 } };
+  expect(cards([ada], undefined, full).at(-1)).toEqual([
+    "Server",
+    "The disk is too small for the 10 GB that accounts may store",
+    "9.4 GB of 200 GB free on the disk",
   ]);
 });

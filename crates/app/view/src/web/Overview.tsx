@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { clock, size } from "./Accounts";
-import { type Client, message, type Register } from "./api";
+import { type Client, message, type Register, type ServerStatus } from "./api";
+import { freeSpace } from "./Server";
 
 export type FeedbackPage = Awaited<ReturnType<Client["feedback"]>>;
-type Part = "Sign-ups" | "Feedback" | "Accounts";
+type Part = "Sign-ups" | "Feedback" | "Accounts" | "Server";
 
 /** The first part of the administration. It says what needs a decision, and the other parts hold the lists. */
 export function Overview({
@@ -15,6 +16,7 @@ export function Overview({
 }) {
   const [register, setRegister] = useState<Register>();
   const [feedback, setFeedback] = useState<FeedbackPage>();
+  const [status, setStatus] = useState<ServerStatus>();
   const [errors, setErrors] = useState<string[]>([]);
   useEffect(() => {
     const request = new AbortController();
@@ -24,6 +26,7 @@ export function Overview({
     };
     api.accounts(request.signal).then(setRegister).catch(failed);
     api.feedback(request.signal).then(setFeedback).catch(failed);
+    api.serverStatus(request.signal).then(setStatus).catch(failed);
     return () => request.abort();
   }, [api]);
   return (
@@ -33,12 +36,17 @@ export function Overview({
           {error}
         </p>
       ))}
-      {!register && !feedback && errors.length === 0 && (
+      {!register && !feedback && !status && errors.length === 0 && (
         <p className="notice" role="status">
           Loading the overview…
         </p>
       )}
-      <OverviewCards register={register} feedback={feedback} open={open} />
+      <OverviewCards
+        register={register}
+        feedback={feedback}
+        status={status}
+        open={open}
+      />
     </>
   );
 }
@@ -46,10 +54,12 @@ export function Overview({
 export function OverviewCards({
   register,
   feedback,
+  status,
   open,
 }: {
   register: Register | undefined;
   feedback: FeedbackPage | undefined;
+  status: ServerStatus | undefined;
   open: (part: Part) => void;
 }) {
   return (
@@ -62,6 +72,13 @@ export function OverviewCards({
       )}
       {register && (
         <StorageCard register={register} open={() => open("Accounts")} />
+      )}
+      {status && (
+        <ServerCard
+          status={status}
+          register={register}
+          open={() => open("Server")}
+        />
       )}
     </div>
   );
@@ -132,6 +149,9 @@ function FeedbackCard({
   );
 }
 
+const usedBy = (accounts: Register["accounts"]) =>
+  accounts.reduce((sum, { usedBytes }) => sum + usedBytes, 0);
+
 function StorageCard({
   register: { accounts, assignedBytes, totalBytes },
   open,
@@ -140,12 +160,44 @@ function StorageCard({
   open: () => void;
 }) {
   const decided = accounts.filter(({ state }) => state !== "waiting").length;
-  const used = accounts.reduce((sum, { usedBytes }) => sum + usedBytes, 0);
+  const used = usedBy(accounts);
   return (
     <button type="button" className="card" onClick={open}>
       <strong>Storage</strong>
       <span>{`${size(assignedBytes)} of ${size(totalBytes)} given to accounts`}</span>
       <span>{`${size(used)} used by ${decided} ${decided === 1 ? "account" : "accounts"}`}</span>
+    </button>
+  );
+}
+
+function ServerCard({
+  status: { version, started, disk },
+  register,
+  open,
+}: {
+  status: ServerStatus;
+  register: Register | undefined;
+  open: () => void;
+}) {
+  // The server gives out storage up to its total without a look at the disk.
+  const short =
+    disk &&
+    register &&
+    disk.freeBytes < register.totalBytes - usedBy(register.accounts);
+  return (
+    <button
+      type="button"
+      className="card"
+      onClick={open}
+      data-waiting={short === true}
+    >
+      <strong>Server</strong>
+      <span>
+        {short
+          ? `The disk is too small for the ${size(register.totalBytes)} that accounts may store`
+          : `Version ${version}, running since ${day(started)}`}
+      </span>
+      {disk && <span>{`${freeSpace(disk)} on the disk`}</span>}
     </button>
   );
 }

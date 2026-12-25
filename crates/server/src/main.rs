@@ -15,6 +15,7 @@ mod origin;
 mod puzzles;
 mod references;
 mod reports;
+mod status;
 mod storage;
 mod training;
 mod web;
@@ -146,6 +147,7 @@ fn router(
             Some(directory) => puzzles::routes(directory)?,
             None => Router::new(),
         })
+        .merge(status::routes(storage.clone()))
         .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports

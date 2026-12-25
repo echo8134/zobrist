@@ -11,6 +11,7 @@ mod log;
 mod mail;
 mod puzzles;
 mod reports;
+mod status;
 mod storage;
 mod tiers;
 mod training;

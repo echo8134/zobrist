@@ -135,7 +135,8 @@ accounts start:
 Accounts in `users` and administrators start active. Every version of an
 analysis counts towards the limit, in blocks of 4,096 bytes. An account over its
 limit can still open everything. The free disk space is not checked, so choose a
-total that the disk and its backups can hold.
+total that the disk and its backups can hold. The administration warns when the
+disk no longer can.
 
 An administrator lists all accounts with `GET /api/admin/accounts` and decides
 with `PUT /api/admin/accounts/ID`. The body is
@@ -160,6 +161,9 @@ of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
 about accounts and changes of the email settings. The entries lie in
 `preview.json.analyses/log`, one file per day, and go after 90 days.
+
+`GET /api/admin/server` tells the version, the time of the last start, the memory in
+use and the free space of the disk that holds the accounts.
 
 To get each feedback by email too, an administrator enters an address and a key
 from [Resend](https://resend.com) under Administration, Email. A key with sending
