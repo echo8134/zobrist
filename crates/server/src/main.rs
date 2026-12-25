@@ -1,6 +1,7 @@
 //! Shared reference searches and private, versioned analyses for the web client.
 
 mod accounts;
+mod activity;
 mod administration;
 mod analyses;
 mod diagnostics;
@@ -103,7 +104,7 @@ fn router(
         storage.log().clone(),
     );
     let web_errors = reports.web.is_some();
-    let mut api = Router::new()
+    let api = Router::new()
         .route(
             "/me",
             get(move |Extension(profile): Extension<Profile>| async move {
@@ -126,12 +127,19 @@ fn router(
         .merge(feedback::routes(storage.clone(), mail.clone()))
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
-        .merge(administration::routes(storage));
-    if let Some(directory) = &arguments.puzzles {
-        api = api.merge(puzzles::routes(directory)?);
-    }
+        .merge(if accounts.activity {
+            activity::routes(storage.clone())
+        } else {
+            Router::new()
+        })
+        .merge(match &arguments.puzzles {
+            Some(directory) => puzzles::routes(directory)?,
+            None => Router::new(),
+        })
+        .merge(administration::routes(storage))
+        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports
-        .attach(api.fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") }))
+        .attach(api)
         .method_not_allowed_fallback(|| async {
             ApiError(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.")
         })

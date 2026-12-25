@@ -78,6 +78,9 @@ pub(crate) async fn answer(
         DesktopRequest::Appearance(request) => {
             spawn_blocking(move || request.answer(&data_directory(&window)?))
         }
+        DesktopRequest::Welcome(request) => {
+            spawn_blocking(move || request.answer(&data_directory(&window)?))
+        }
         DesktopRequest::Cloud(request) => spawn_blocking(move || {
             Ok(window
                 .state::<CloudState>()

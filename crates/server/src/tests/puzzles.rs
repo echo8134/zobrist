@@ -89,12 +89,12 @@ impl Preview {
         preview
     }
 
-    async fn send(&self, request: Request<Body>) -> Response {
+    async fn answer(&self, request: Request<Body>) -> Response {
         self.app.clone().oneshot(request).await.unwrap()
     }
 
     async fn download(&self, request: Request<Body>, status: StatusCode) -> (Response, String) {
-        let (parts, body) = self.send(request).await.into_parts();
+        let (parts, body) = self.answer(request).await.into_parts();
         assert_eq!(parts.status, status);
         assert_eq!(
             parts.headers[header::CONTENT_TYPE],
@@ -174,10 +174,10 @@ async fn an_account_that_waits_gets_no_puzzles() {
 #[tokio::test]
 async fn an_account_downloads_two_packages_at_a_time() {
     let preview = Preview::with_puzzles(&json!({}));
-    let first = preview.send(request(EASY, &preview.bob)).await;
-    let second = preview.send(request(HARD, &preview.bob)).await;
+    let first = preview.answer(request(EASY, &preview.bob)).await;
+    let second = preview.answer(request(HARD, &preview.bob)).await;
     assert_eq!(second.status(), StatusCode::OK);
-    let third = preview.send(request(EASY, &preview.bob)).await;
+    let third = preview.answer(request(EASY, &preview.bob)).await;
     assert_eq!(wait(&third), 5);
     let other = request(EASY, &preview.alice);
     preview.download(other, StatusCode::OK).await;
@@ -191,8 +191,8 @@ async fn an_account_downloads_two_packages_at_a_time() {
         .api(missing, StatusCode::RANGE_NOT_SATISFIABLE)
         .await;
     let both = [
-        preview.send(request(EASY, &preview.bob)).await,
-        preview.send(request(HARD, &preview.bob)).await,
+        preview.answer(request(EASY, &preview.bob)).await,
+        preview.answer(request(HARD, &preview.bob)).await,
     ];
     assert!(both.iter().all(|answer| answer.status() == StatusCode::OK));
 }
@@ -200,15 +200,15 @@ async fn an_account_downloads_two_packages_at_a_time() {
 #[tokio::test]
 async fn an_account_downloads_one_gigabyte_a_day() {
     let preview = Preview::with_one_gigabyte();
-    let running = preview.send(request("large", &preview.bob)).await;
+    let running = preview.answer(request("large", &preview.bob)).await;
     assert_eq!(running.status(), StatusCode::OK);
-    wait(&preview.send(request("large", &preview.bob)).await);
+    wait(&preview.answer(request("large", &preview.bob)).await);
     drop(running);
     let small = request(EASY, &preview.bob);
     preview.download(small, StatusCode::OK).await;
-    let whole = preview.send(request("large", &preview.bob)).await;
+    let whole = preview.answer(request("large", &preview.bob)).await;
     to_bytes(whole.into_body(), 1_000_000_000).await.unwrap();
-    let refused = preview.send(request(EASY, &preview.bob)).await;
+    let refused = preview.answer(request(EASY, &preview.bob)).await;
     let seconds = wait(&refused);
     assert!((86_000..=86_400).contains(&seconds), "{seconds}");
     let other = request(EASY, &preview.alice);
@@ -218,12 +218,12 @@ async fn an_account_downloads_one_gigabyte_a_day() {
 #[tokio::test(start_paused = true)]
 async fn a_download_from_yesterday_frees_nothing_of_today() {
     let preview = Preview::with_one_gigabyte();
-    let yesterday = preview.send(request("large", &preview.bob)).await;
+    let yesterday = preview.answer(request("large", &preview.bob)).await;
     tokio::time::advance(Duration::from_hours(24)).await;
-    let today = preview.send(request("large", &preview.bob)).await;
+    let today = preview.answer(request("large", &preview.bob)).await;
     assert_eq!(today.status(), StatusCode::OK);
     drop(yesterday);
-    let another = preview.send(request("large", &preview.bob)).await;
+    let another = preview.answer(request("large", &preview.bob)).await;
     assert_eq!(wait(&another), 86_400);
 }
 
