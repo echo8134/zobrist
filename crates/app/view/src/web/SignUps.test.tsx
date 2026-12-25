@@ -58,7 +58,8 @@ function shown(accounts: Account[], initial?: SignUpFilter) {
   const register: Register = {
     totalBytes: 10 * GB,
     assignedBytes: GB,
-    accountBytes: 2 * GB,
+    freeBytes: 0.25 * GB,
+    plusBytes: 2 * GB,
     accounts,
     invited: [],
   };
@@ -85,7 +86,8 @@ test("whoever waits stands there with date and way, the newest first", () => {
   expect(first).toContain(">Waiting<");
   expect(first).toContain('dateTime="2025-12-25T14:01:40.000Z"');
   expect(first).toContain("</time>, Email<");
-  expect(first).toContain('value="2"');
+  expect(first).toContain('placeholder="256 MB by plan"');
+  expect(first).toContain('value=""');
   expect(first).toContain(">Approve</button>");
   expect(first).toContain(">Decline</button>");
   expect(second).toContain("</time>, Google<");
@@ -103,9 +105,13 @@ test("the filters combine the state and words of the name or address", () => {
   expect(shown(everybody, { state: "waiting", term: "DORA" }).rows).toEqual([]);
 });
 
-test("a declined account can still be approved with the usual limit", () => {
-  const { rows } = shown([declined], { state: "blocked", term: "" });
-  expect(rows[0]).toContain('value="2"');
+test("a declined account can still be approved with the limit of its plan", () => {
+  const { rows } = shown([{ ...declined, tier: "plus" }], {
+    state: "blocked",
+    term: "",
+  });
+  expect(rows[0]).toContain('placeholder="2 GB by plan"');
+  expect(rows[0]).toContain('value=""');
   expect(rows[0]).toContain(">Approve</button>");
   expect(rows[0]).not.toContain(">Decline</button>");
 });

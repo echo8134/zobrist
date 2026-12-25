@@ -206,8 +206,6 @@ test("refusals have fixed messages and cloud keys stay apart from other sources"
   expect(search.cloudMessages).toEqual({
     Unavailable: "Zobrist Cloud is not set up on this device.",
     SignedOut: "Sign in to Zobrist to use the Cloud databases.",
-    SignInUnused:
-      "You are signed in, but Zobrist Cloud does not accept sign-ins from the app yet.",
     Waiting: "Your Zobrist account is waiting for approval.",
     Blocked: "Your Zobrist account is blocked.",
     Offline:
@@ -904,7 +902,6 @@ test("a device without Cloud access gets an explanation and keeps its local tool
 });
 
 test.each([
-  ["SignInUnused", "You are signed in, but Zobrist Cloud does not", undefined],
   ["Waiting", "Your Zobrist account is waiting for approval.", "Check again"],
   ["Blocked", "Your Zobrist account is blocked.", undefined],
 ])(
@@ -971,7 +968,7 @@ test("a signed-out player gets a sign-in and no error", async () => {
   expect(pane).not.toContain('role="alert"');
 });
 
-test("signing in continues the click on Cloud, and an open session keeps its choice", async () => {
+test("signing in continues the click on Cloud, and signing out ends the choice", async () => {
   const search = await import("./positionSearch");
   const board = {};
   const view = search.positionSearch({});
@@ -981,14 +978,57 @@ test("signing in continues the click on Cloud, and an open session keeps its cho
   await answer("ConnectCloud", { type: "Refused", refusal: "SignedOut" });
   expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
 
-  search.cloudSession.accountsChanged();
+  search.cloudSession.accountChanged();
   await answer("ConnectCloud", granted);
   expect(view.cloud()).toEqual({ collection: "archive", page: 1 });
 
-  search.cloudSession.accountsChanged();
+  search.cloudSession.accountChanged();
+  await answer("ConnectCloud", { type: "Refused", refusal: "SignedOut" });
+  expect(view.cloud()).toEqual({ collection: undefined, page: 1 });
+});
+
+test("an account that changes during a connection is asked again, and the earlier answer counts for nothing", async () => {
+  const search = await import("./positionSearch");
+  search.cloudSession.connect();
+  const earlier = next("ConnectCloud");
+  search.cloudSession.accountChanged();
   await wait();
   expect(asked("ConnectCloud")).toHaveLength(2);
+  const refused = { type: "Refused", refusal: "SignedOut" } as const;
+  await answer("ConnectCloud", refused);
+  expect(search.cloudSession.current()).toEqual(refused);
+  earlier.resolve(granted);
+  await wait();
+  expect(search.cloudSession.current()).toEqual(refused);
+});
+
+test("the click on Cloud waits while the player signs in on another page", async () => {
+  const search = await import("./positionSearch");
+  const view = search.positionSearch({});
+  const hide = view.subscribe(() => {});
+  view.startCloud({});
+  search.cloudSession.connect();
+  await answer("ConnectCloud", { type: "Refused", refusal: "SignedOut" });
+  hide();
+  search.cloudSession.accountChanged();
+  await answer("ConnectCloud", granted);
   expect(view.cloud()).toEqual({ collection: "archive", page: 1 });
+});
+
+test("a session that ends during a search asks every tile to sign in again", async () => {
+  const search = await connectedSearch(granted);
+  const face = {};
+  search.positionSearch(face).setCloud("archive");
+  await showPane(face);
+  await wait(350);
+  await answer("SearchCloudPosition", {
+    type: "Refused",
+    refusal: "SignedOut",
+  });
+  expect(search.cloudSession.current()).toEqual({
+    type: "Refused",
+    refusal: "SignedOut",
+  });
 });
 
 test("a comparison offers granted cloud sources and holds back planned ones", async () => {
