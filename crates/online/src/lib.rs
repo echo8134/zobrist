@@ -17,8 +17,8 @@ pub use account::{
     revoke_grant,
 };
 pub use assistant::{
-    AnsweredQuestion, ApiKey, AssistantError, AssistantModel, AssistantProvider, ask_assistant,
-    list_assistant_models,
+    AnsweredQuestion, ApiKey, AssistantError, AssistantLookup, AssistantModel, AssistantProvider,
+    AssistantQuestion, AssistantTool, ask_assistant, list_assistant_models,
 };
 pub use broadcasts::{
     BroadcastEvent, BroadcastRound, broadcast_events, broadcast_games, broadcast_rounds,

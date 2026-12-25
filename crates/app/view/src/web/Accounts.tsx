@@ -120,6 +120,9 @@ export function Accounts({ api }: { api: Client }) {
 
 const order = { waiting: 0, active: 1, blocked: 2 };
 
+/** The browser takes many seconds to show thousands of rows with their fields. */
+const SHOWN = 100;
+
 export function AccountList({
   register,
   busy,
@@ -129,20 +132,43 @@ export function AccountList({
   busy: boolean;
   decide: (account: Account, decision: AccountDecision) => void;
 }) {
-  const accounts = register.accounts.toSorted(
-    (a, b) =>
-      order[a.state] - order[b.state] ||
-      a.name.localeCompare(b.name) ||
-      a.id.localeCompare(b.id),
-  );
+  const [search, setSearch] = useState("");
+  const wanted = search.trim().toLowerCase();
+  const accounts = register.accounts
+    .filter(({ name, email, id }) =>
+      `${name}\n${email ?? id}`.toLowerCase().includes(wanted),
+    )
+    .toSorted(
+      (a, b) =>
+        order[a.state] - order[b.state] ||
+        a.name.localeCompare(b.name) ||
+        a.id.localeCompare(b.id),
+    );
   return (
     <>
       <p className="notice">
         {size(register.assignedBytes)} of {size(register.totalBytes)} given to
         accounts
       </p>
+      {register.accounts.length > SHOWN && (
+        <div className="account">
+          <input
+            type="search"
+            aria-label="Search accounts"
+            placeholder="Search accounts"
+            autoComplete="off"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          <span role="status">
+            {accounts.length > SHOWN
+              ? `The first ${SHOWN} of ${number.format(accounts.length)} accounts.`
+              : `${accounts.length} found.`}
+          </span>
+        </div>
+      )}
       <ul className="accounts">
-        {accounts.map((account) => (
+        {accounts.slice(0, SHOWN).map((account) => (
           <AccountRow
             // A new answer of the server replaces what was typed.
             key={`${account.id} ${account.state} ${account.state !== "waiting" && account.storageBytes}`}

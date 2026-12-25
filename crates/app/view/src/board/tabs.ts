@@ -52,6 +52,8 @@ export type RecentGame = {
 };
 
 export type Tab = {
+  /** The sample game of the guided tour, which a restart must not bring back. */
+  sample?: boolean;
   /** Only a board started blank can return to its initial state through Undo. */
   fresh?: boolean;
   pasteDraft?: string;
@@ -186,6 +188,7 @@ export type Change =
   | {
       type: "openTab";
       fresh?: boolean;
+      sample?: boolean;
       databaseTarget?: DatabaseGameTarget | undefined;
       game: number;
       picture: GamePicture;
@@ -735,6 +738,7 @@ function withChange(shown: Shown, change: Change): Shown {
       const opened = {
         ...newTab(change),
         ...(change.fresh && { fresh: true }),
+        ...(change.sample && { sample: true }),
         ...(change.bottomSide && { bottomSide: change.bottomSide }),
         ...(change.opponent && {
           opponent: change.opponent,

@@ -539,17 +539,45 @@ fn add_online_games(
     Ok((collection, report))
 }
 
+const REFERENCE_GAMES: &str = "Reference Games.zobrist";
+
+fn reference_games(catalog: &Path) -> io::Result<Option<PathBuf>> {
+    Ok(paths(catalog)?
+        .into_iter()
+        .find(|path| path.file_name() == Some(REFERENCE_GAMES.as_ref()) && path.is_file()))
+}
+
+/// How a comment names one of the games in Reference Games.
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+pub struct CitedGame {
+    citation: String,
+    #[ts(type = "number")]
+    number: NonZeroU64,
+}
+
+pub(super) fn citations(directory: &Path) -> io::Result<Response> {
+    let path = reference_games(&directory.join("databases.json"))?;
+    let mut games = Vec::new();
+    if let Some(path) = &path {
+        let mut database = open_database(path)?;
+        let numbers = (1..).filter_map(NonZeroU64::new);
+        for (number, game) in numbers.zip(database.games().map_err(database_error)?) {
+            let citation = game.map_err(database_error)?.citation();
+            if !citation.is_empty() {
+                games.push(CitedGame { citation, number });
+            }
+        }
+    }
+    Ok(Response::ListCitations { path, games })
+}
+
 /// Copies a cited game into the player's collection Reference Games, unless it has the game.
 /// The first game creates the collection. Returns its path.
 pub(in crate::ipc) fn keep_reference(directory: &Path, game: Game) -> io::Result<PathBuf> {
-    const NAME: &str = "Reference Games.zobrist";
     let catalog = directory.join("databases.json");
-    let listed = paths(&catalog)?
-        .into_iter()
-        .find(|path| path.file_name() == Some(NAME.as_ref()) && path.is_file());
-    let path = match listed {
+    let path = match reference_games(&catalog)? {
         Some(path) => path,
-        None => own_folder(directory)?.join(NAME),
+        None => own_folder(directory)?.join(REFERENCE_GAMES),
     };
     if !path.try_exists()? {
         let card = Some(CollectionCard::reference());
@@ -622,6 +650,38 @@ pub(in crate::ipc) fn publish(directory: &Path, cards: &Cards) -> io::Result<()>
         })
         .collect();
     publish_collection(&directory.join("library.json"), &saved)
+}
+
+/// What the Assistant learns about a database in Files.
+#[derive(Serialize)]
+pub(in crate::ipc) struct DatabaseSetup {
+    file: String,
+    /// The name that the player gave it in Files. Empty without one.
+    title: String,
+    used_as: CollectionRole,
+    favourite: bool,
+    /// Absent when the file cannot be opened.
+    games: Option<u64>,
+}
+
+pub(in crate::ipc) fn setup(directory: &Path) -> io::Result<Vec<DatabaseSetup>> {
+    let mut cards = read(directory)?;
+    paths(&directory.join("databases.json"))?
+        .into_iter()
+        .map(|path| {
+            let (title, used_as, favourite) = match cards.remove(&path) {
+                Some(card) => (card.title, card.role, card.favorite),
+                None => (String::new(), CollectionRole::General, false),
+            };
+            Ok(DatabaseSetup {
+                file: file_name(&path)?.to_owned(),
+                title,
+                used_as,
+                favourite,
+                games: super::listed_games(&path),
+            })
+        })
+        .collect()
 }
 
 pub(super) fn list(directory: &Path) -> io::Result<Response> {
@@ -862,6 +922,39 @@ mod tests {
         assert_eq!(
             reopened["cards"][path.to_string_lossy().as_ref()]["title"],
             "Club nights"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn citations_name_the_games_of_reference_games() -> io::Result<()> {
+        let profile = tempfile::tempdir()?;
+        let directory = profile.path();
+        let list = || -> io::Result<_> {
+            Ok(json!(
+                DatabaseRequest::ListCitations.apply(directory, None)?
+            ))
+        };
+        assert_eq!(
+            list()?,
+            json!({"type": "ListCitations", "path": null, "games": []})
+        );
+        let source = directory.join("Model.pgn");
+        fs::write(
+            &source,
+            "[White \"Ada\"]\n\n1. e4 *\n\n1. d4 *\n\n[Black \"Ben\"]\n\n*\n",
+        )?;
+        let mut path = PathBuf::new();
+        for number in 1..=3 {
+            let game = read_pgn_game(&source, NonZeroU64::new(number).unwrap())?.unwrap();
+            path = keep_reference(directory, game)?;
+        }
+        assert_eq!(
+            list()?,
+            json!({"type": "ListCitations", "path": path, "games": [
+                {"citation": "Ada – ?", "number": 1},
+                {"citation": "? – Ben", "number": 3}
+            ]})
         );
         Ok(())
     }

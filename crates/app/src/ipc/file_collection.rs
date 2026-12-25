@@ -298,6 +298,23 @@ impl FileCollection {
     }
 }
 
+/// What the Assistant learns about an entry of Files that is no database.
+#[derive(Serialize)]
+pub(super) struct FileSetup {
+    kind: EntryKind,
+    name: String,
+}
+
+pub(super) fn setup(directory: &Path) -> io::Result<Vec<FileSetup>> {
+    match FileCollection::load(directory, false) {
+        FileCollection::Ready { entries } => Ok(entries
+            .into_iter()
+            .map(|CollectionEntry { kind, name, .. }| FileSetup { kind, name })
+            .collect()),
+        FileCollection::Unavailable { message, .. } => Err(io::Error::other(message)),
+    }
+}
+
 impl CollectionEntry {
     fn new(kind: EntryKind, path: PathBuf) -> io::Result<Self> {
         if !path.is_absolute() {

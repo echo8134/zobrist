@@ -8,7 +8,7 @@ import { play } from "./board";
 import { visitPage } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { refuseTournamentList } from "./game-export";
-import { documentTab } from "./library";
+import { documentTab, showGamesImport } from "./library";
 import { removeFolder } from "./remove-folder";
 
 const archive = "GET /pub/player/rookexample/games/2024/02/pgn";
@@ -56,17 +56,10 @@ async function saveName(app: WebdriverIO.Browser) {
   );
 }
 
-async function openImport(app: WebdriverIO.Browser) {
+async function expectCollections(app: WebdriverIO.Browser, count: number) {
   await app.$("nav").$("aria/My games").click();
   await expect(main(app).$("h1")).toHaveText("My games");
-  if (!(await panel(app).isExisting())) {
-    const toolbar = main(app).$('[role="toolbar"][aria-label="My games"]');
-    await toolbar.$("button=Import").click();
-    await toolbar
-      .$('[role="menuitem"][aria-label="Import from Chess.com"]')
-      .click();
-  }
-  await expect(panel(app)).toBeDisplayed();
+  await expect(collections(app)).toBeElementsArrayOfSize(count);
 }
 
 async function chooseFebruary(app: WebdriverIO.Browser) {
@@ -141,7 +134,7 @@ describe("public Chess.com games", () => {
 
   it("imports a chosen month once and keeps the games after a restart and after the name is removed", async () => {
     await visit("My games", async (app) => {
-      await openImport(app);
+      await showGamesImport(app, "Chess.com");
       await nameField(app).setValue("rook/example");
       await saveButton(app).click();
       await expect(panel(app).$('[role="alert"]')).toBeDisplayed();
@@ -157,7 +150,12 @@ describe("public Chess.com games", () => {
         "Added 2 games to Chess.com rookexample.",
       );
       expect(requests).toEqual([archive]);
-      await expect(collections(app)).toBeElementsArrayOfSize(1);
+      await panel(app).$("button=Open database").click();
+      await expect(documentTab(app, collection)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expectCollections(app, 1);
     });
 
     const imported = readFileSync(collection);
@@ -189,7 +187,7 @@ describe("public Chess.com games", () => {
       }
       expect(requests).toEqual([archive]);
 
-      await openImport(app);
+      await showGamesImport(app, "Chess.com");
       await chooseFebruary(app);
       await startImport(app);
       await expect(panel(app).$("output")).toHaveText(
@@ -203,7 +201,7 @@ describe("public Chess.com games", () => {
       await expect(nameField(app)).toHaveValue("");
       await expect(nameField(app)).toBeFocused();
       await expect(panel(app).$("button=Import games")).not.toExist();
-      await expect(collections(app)).toBeElementsArrayOfSize(1);
+      await expectCollections(app, 1);
       expect(readFileSync(collection)).toEqual(imported);
       expect(requests).toEqual([archive, archive]);
     });
@@ -211,7 +209,7 @@ describe("public Chess.com games", () => {
 
   it("adds nothing when the import is cancelled or refused, then allows a retry", async () => {
     await visit("My games", async (app) => {
-      await openImport(app);
+      await showGamesImport(app, "Chess.com");
       await saveName(app);
       await chooseFebruary(app);
       const output = () => panel(app).$("output");
@@ -236,7 +234,8 @@ describe("public Chess.com games", () => {
         "Chess.com could not find this player or month.",
       );
       expect(existsSync(collection)).toBe(false);
-      await expect(collections(app)).toBeElementsArrayOfSize(0);
+      await expectCollections(app, 0);
+      await showGamesImport(app, "Chess.com");
 
       // A game kept from the cancelled import would count as skipped here.
       status = 200;
@@ -244,7 +243,7 @@ describe("public Chess.com games", () => {
       await expect(output()).toHaveText(
         "Added 2 games to Chess.com rookexample.",
       );
-      await expect(collections(app)).toBeElementsArrayOfSize(1);
+      await expectCollections(app, 1);
       expect(requests).toEqual([archive, archive, archive]);
     });
   }).timeout(120_000);

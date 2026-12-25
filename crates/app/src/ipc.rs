@@ -39,7 +39,7 @@ pub use analysis::{
 };
 pub use assistant::{
     AnswerState, AssistantAction, AssistantConnection, AssistantExchange, AssistantModel,
-    AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel,
+    AssistantProvider, AssistantRequest, AssistantSnapshot, AssistantState, ChosenModel, Knowledge,
 };
 pub use board_appearance::{AppearanceRequest, BoardAppearance};
 pub use broadcasts::{
@@ -47,11 +47,11 @@ pub use broadcasts::{
 };
 pub use database_collection::library::prepare_demo;
 pub use database_collection::{
-    BetterLine, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry, DatabaseImport,
-    DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer, ExerciseMove,
-    ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
-    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, Training, TrainingAnswer,
-    TrainingMove, TrainingQuery, TrainingStep,
+    BetterLine, CitedGame, CollectionCard, CollectionTag, ColorChoice, DatabaseEntry,
+    DatabaseImport, DatabaseMember, DatabaseRequest, Evaluated, Exercise, ExerciseAnswer,
+    ExerciseMove, ExercisePosition, ExerciseQuery, ExerciseQuestion, GameAnalysis, GamesToAnalyse,
+    PreviewPosition, Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResult, Training,
+    TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };
 pub use database_games::{
     ComparisonGame, ComparisonMove, DatabaseComparisonAnswer, DatabaseComparisonQuery,
@@ -743,6 +743,13 @@ pub enum Response {
         /// Why the games could not be saved.
         error: Option<String>,
     },
+    /// How comments name the games in Reference Games.
+    ListCitations {
+        /// Absent before the first citation.
+        path: Option<PathBuf>,
+        /// Every game with something to cite, in the order of the collection.
+        games: Vec<CitedGame>,
+    },
     /// Current profile metadata by path.
     LibraryCards {
         /// Personal collection settings.
@@ -823,6 +830,11 @@ pub enum Response {
         /// The number of the last game looked at. Those without a puzzle are left out.
         #[ts(type = "number")]
         seen: u64,
+        /// The puzzles left out because the player knows them for now.
+        known: usize,
+        /// When the first of those comes back, in seconds since 1970.
+        #[ts(type = "number | null")]
+        due: Option<u64>,
         /// The game to continue from, unless this was the last one.
         #[ts(type = "number | null")]
         next: Option<NonZeroU64>,

@@ -1,5 +1,7 @@
 use std::ffi::OsString;
 use std::fs;
+use std::thread;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -8,6 +10,7 @@ use tower::ServiceExt as _;
 
 use super::analyses::{LIST, save};
 use super::{NF3, Preview, START, access_code, router};
+use crate::analyses::GAMES;
 
 const EDITOR: &str = "/api/analysis-editor";
 const REFERENCE: &str = "1. e4 e5 2. Nf3 Nc6 *";
@@ -362,4 +365,47 @@ async fn edits_leave_room_for_the_analysis_title_without_blocking_selection() {
             StatusCode::PAYLOAD_TOO_LARGE,
         )
         .await;
+}
+
+#[tokio::test]
+async fn the_editor_refuses_a_game_that_is_too_long_to_save() {
+    let preview = Preview::new();
+    let body = |plies: usize| {
+        json!({"pgn":format!("{}*", "-- ".repeat(plies)), "place":[], "action":{"type":"Select"}})
+            .to_string()
+    };
+    // A game within the limit can still have an answer that is too large.
+    for (plies, status) in [
+        (50_000, StatusCode::PAYLOAD_TOO_LARGE),
+        (50_001, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        preview
+            .api(request(&preview.alice, body(plies)), status)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn at_most_four_games_are_read_at_a_time() {
+    let preview = Preview::new();
+    let edit = json!({"pgn":REFERENCE, "place":[], "action":{"type":"Select"}}).to_string();
+    let draft = json!({"title":"Open game", "pgn":REFERENCE});
+    let places = GAMES.acquire_many(4).await.unwrap();
+    assert_eq!(GAMES.available_permits(), 0);
+    let waiting = [
+        request(&preview.alice, edit),
+        save(LIST, &preview.alice, &draft),
+    ]
+    .map(|request| tokio::spawn(preview.app.clone().oneshot(request)));
+    // Without the limit both answers take a few milliseconds.
+    tokio::task::spawn_blocking(|| thread::sleep(Duration::from_millis(300)))
+        .await
+        .unwrap();
+    for answer in &waiting {
+        assert!(!answer.is_finished());
+    }
+    drop(places);
+    for answer in waiting {
+        assert_eq!(answer.await.unwrap().unwrap().status(), StatusCode::OK);
+    }
 }

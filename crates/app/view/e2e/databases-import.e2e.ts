@@ -34,6 +34,7 @@ import {
   expectFilePickerReady,
   expectSelectedCollection,
   filesAction,
+  showImport,
 } from "./library";
 import { removeFolder } from "./remove-folder";
 
@@ -265,6 +266,59 @@ describe("import a PGN into a local collection", () => {
         ).not.toExist();
         expect(readFileSync(source)).toEqual(contents);
       }
+    });
+  });
+
+  it("saves a chosen file in the library under its own name, or where the player wants it", async () => {
+    await onFiles(async (app) => {
+      await showImport(app, "PGN file");
+      const page = app.$('main:not([hidden]) section[aria-label="PGN file"]');
+      const chooseFile = async (path: string | null) => {
+        await answerNextPicker("PickDatabaseSource", path, app);
+        await page.$("button=Choose file…").click();
+        await app.waitUntil(() =>
+          app.execute<boolean, []>("return Boolean(window.pickerRequest)"),
+        );
+      };
+      await chooseFile(null);
+      await expect(page.$("button=Import")).not.toExist();
+
+      const archive = join(directory, "Season.zip");
+      writeFileSync(
+        archive,
+        Buffer.concat([
+          ...createZipArchiveSync([
+            ZipEntry.createSync("spring/Club night.pgn", readFileSync(clean)),
+            ZipEntry.createSync("Autumn.pgn", readFileSync(damaged)),
+          ]),
+        ]),
+      );
+      await chooseFile(archive);
+      await expect(page.$("button=Import")).toBeDisabled();
+      await page.$("bdi=spring/Club night.pgn").click();
+      await expect(page).toHaveText(
+        expect.stringContaining("Becomes the database “Club night”"),
+      );
+      await page.$("button=Import").click();
+      // Without a library folder a test build saves beside its own data.
+      const saved = join(
+        directory,
+        "data/io.github.echo8134.zobrist.nightly/Databases/Club night.zobrist",
+      );
+      await expect(page.$('[role="status"] bdi')).toHaveText(saved);
+
+      const elsewhere = join(collections, "Autumn 2026.zobrist");
+      await page.$("bdi=Autumn.pgn").click();
+      await answerNextPicker("PickNewDatabasePath", elsewhere, app);
+      await page.$("button=Choose place…").click();
+      await expect(page.$('[role="status"] bdi')).toHaveText(elsewhere);
+      expect(await app.execute("return window.pickerRequest")).toEqual({
+        type: "PickNewDatabasePath",
+        name: "Autumn",
+      });
+      await expect(page).toHaveText(expect.stringContaining("problem"));
+      await page.$("button=Open database").click();
+      await expectSelectedCollection(app, elsewhere);
     });
   });
 
