@@ -62,6 +62,10 @@ export type LogEntry = {
   | { kind: "invited"; email: string; storageBytes: number }
   | { kind: "uninvited"; email: string }
   | { kind: "emailsOn"; to: string }
+  /** In seconds. An account whose time was taken back to zero no longer has the engine. */
+  | { kind: "engineTimeChanged"; account: string; from: number; to: number }
+  /** What all accounts together may use in a month. */
+  | { kind: "engineLimitChanged"; seconds: number }
 );
 export type LogPage = {
   /** The newest first. */
