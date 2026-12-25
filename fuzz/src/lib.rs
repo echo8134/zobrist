@@ -110,6 +110,7 @@ fn seal(bytes: &mut [u8], content: Range<usize>) -> Option<()> {
 }
 
 const MAGIC: &[u8] = b"ZOBRIST\0";
+const VERSION: u8 = 3;
 const DATABASE_HEADER: usize = 28;
 const STATE_START: usize = 44;
 const SEGMENT_ENTRY: usize = 60;
@@ -127,7 +128,7 @@ pub struct Collection {
 
 impl Collection {
     pub fn read(file: &[u8]) -> Option<Self> {
-        if !file.starts_with(MAGIC) || *file.get(MAGIC.len())? != 2 {
+        if !file.starts_with(MAGIC) || *file.get(MAGIC.len())? != VERSION {
             return None;
         }
         let state = u64_at(file, 12)?;
@@ -188,7 +189,7 @@ impl Collection {
     pub fn file(&self) -> Vec<u8> {
         let mut file = MAGIC.to_vec();
         file.resize(DATABASE_HEADER, 0);
-        file[MAGIC.len()] = 2;
+        file[MAGIC.len()] = VERSION;
         let mut entries = Vec::new();
         for (games, parts) in &self.segments {
             let start = file.len();
