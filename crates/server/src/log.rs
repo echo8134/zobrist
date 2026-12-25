@@ -21,7 +21,7 @@ use tokio::task::spawn_blocking;
 
 use crate::ApiError;
 use crate::administration::authorize;
-use crate::storage::{Person, Storage, Tier};
+use crate::storage::{Person, PlanLimits, Storage, Tier, is_false};
 
 const DAY: u64 = 24 * 60 * 60;
 const KEPT_DAYS: u64 = 90;
@@ -57,6 +57,9 @@ pub(super) enum Event {
     StorageChanged {
         account: String,
         storage_bytes: u64,
+        /// Whether the account follows its plan from here on.
+        #[serde(default, skip_serializing_if = "is_false")]
+        by_plan: bool,
     },
     TierChanged {
         account: String,
@@ -65,6 +68,7 @@ pub(super) enum Event {
     Deleted {
         account: String,
     },
+    LimitsChanged(PlanLimits),
     EmailsOn {
         to: String,
     },
@@ -91,7 +95,11 @@ impl Entry {
             | Event::Deleted { account } => Some(account.as_str()),
             // An ID can have replaced the address.
             Event::Invited { email, .. } | Event::Uninvited { email } => Some(email.as_str()),
-            Event::SignedUp | Event::SignedIn | Event::EmailsOn { .. } | Event::EmailsOff => None,
+            Event::SignedUp
+            | Event::SignedIn
+            | Event::LimitsChanged(_)
+            | Event::EmailsOn { .. }
+            | Event::EmailsOff => None,
         };
         about.into_iter().chain([self.by.as_str()])
     }

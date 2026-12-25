@@ -252,6 +252,23 @@ fn send(app: &Router, request: Request<Body>) -> Receiver<StatusCode> {
 #[cfg(unix)]
 #[test]
 fn everyone_else_goes_on_while_a_decision_waits_for_the_disk() {
+    everyone_else_goes_on_during(
+        "/api/admin/accounts/bob",
+        &json!({"state":"active","storageBytes":8192}),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn everyone_else_goes_on_while_new_limits_wait_for_the_disk() {
+    everyone_else_goes_on_during(
+        "/api/admin/limits",
+        &json!({"freeBytes":4096,"plusBytes":8192,"totalBytes":1_000_000}),
+    );
+}
+
+#[cfg(unix)]
+fn everyone_else_goes_on_during(path: &str, change: &Value) {
     const PATIENCE: Duration = Duration::from_secs(10);
     let preview = with_sign_in();
     let folder = preview.log_folder();
@@ -267,7 +284,7 @@ fn everyone_else_goes_on_while_a_decision_waits_for_the_disk() {
             .unwrap()
             .success()
     );
-    let request = |method: &str, path: &str, code: &str, body: Value| {
+    let request = |method: &str, path: &str, code: &str, body: &Value| {
         Request::builder()
             .method(method)
             .uri(path)
@@ -277,25 +294,17 @@ fn everyone_else_goes_on_while_a_decision_waits_for_the_disk() {
             .unwrap()
     };
 
-    let decision = send(
-        &preview.app,
-        request(
-            "PUT",
-            "/api/admin/accounts/bob",
-            &preview.alice,
-            json!({"state":"active","storageBytes":8192}),
-        ),
-    );
+    let decision = send(&preview.app, request("PUT", path, &preview.alice, change));
     for _ in 0..20 {
         thread::sleep(Duration::from_millis(10));
-        let profile = request("GET", "/api/me", &preview.bob, json!(null));
+        let profile = request("GET", "/api/me", &preview.bob, &Value::Null);
         assert_eq!(
             send(&preview.app, profile).recv_timeout(PATIENCE),
             Ok(StatusCode::OK)
         );
     }
     let game = json!({"title":"English","pgn":"1. c4 *"});
-    let save = request("POST", "/api/analyses", &preview.bob, game);
+    let save = request("POST", "/api/analyses", &preview.bob, &game);
     assert_eq!(
         send(&preview.app, save).recv_timeout(PATIENCE),
         Ok(StatusCode::OK)

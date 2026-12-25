@@ -16,7 +16,7 @@ use tokio::task::spawn_blocking;
 use super::Preview;
 use super::analyses::LIST;
 use super::storage::ONE;
-use crate::storage::{Limits, SignUp, SignUpMethod, SignedUp, Standing, Storage};
+use crate::storage::{Decision, Limits, SignUp, SignUpMethod, SignedUp, Storage};
 use crate::workos::now;
 
 const ACCOUNTS: &str = "/api/admin/accounts";
@@ -43,7 +43,7 @@ fn with_sign_in() -> Preview {
 }
 
 impl Preview {
-    async fn change(&self, method: &str, id: &str, body: &Value, status: StatusCode) -> Value {
+    async fn on_account(&self, method: &str, id: &str, body: &Value, status: StatusCode) -> Value {
         let path = format!("{ACCOUNTS}/{id}");
         let request = Self::with_body(method, &path, &self.alice, body);
         self.api(request, status).await
@@ -57,7 +57,7 @@ impl Preview {
     }
 
     async fn delete(&self, id: &str, status: StatusCode) -> Value {
-        self.change("DELETE", id, &Value::Null, status).await
+        self.on_account("DELETE", id, &Value::Null, status).await
     }
 
     fn folder_of(&self, id: &str) -> PathBuf {
@@ -91,7 +91,9 @@ async fn a_deleted_account_leaves_nothing_but_its_id_in_the_log() {
     let mut preview = with_sign_in();
     let before = preview.get(ACCOUNTS, &preview.alice, StatusCode::OK).await;
     let browser = preview.login("One").await;
-    preview.change("PUT", ONE, &active(), StatusCode::OK).await;
+    preview
+        .on_account("PUT", ONE, &active(), StatusCode::OK)
+        .await;
     preview.api(browser.save("English"), StatusCode::OK).await;
     let entry = json!({"time":1000,"kind":"clicked","button":"flip-board","count":1});
     let batch = "5b0c7a52-3f5e-4c1b-9a53-0f6f0f3f8f11";
@@ -123,7 +125,9 @@ async fn a_deleted_account_leaves_nothing_but_its_id_in_the_log() {
             .sum()
     };
     assert_eq!(used(&preview), 1);
-    preview.change("PUT", ONE, &blocked(), StatusCode::OK).await;
+    preview
+        .on_account("PUT", ONE, &blocked(), StatusCode::OK)
+        .await;
 
     assert_eq!(preview.delete(ONE, StatusCode::OK).await, before);
     assert!(!preview.folder_of(ONE).exists());
@@ -163,7 +167,9 @@ async fn the_log_forgets_the_address_that_an_administrator_entered() {
     damaged.push_str("\n{\"time\":");
     fs::write(&day, &damaged).unwrap();
     preview.login("One").await;
-    preview.change("PUT", ONE, &blocked(), StatusCode::OK).await;
+    preview
+        .on_account("PUT", ONE, &blocked(), StatusCode::OK)
+        .await;
     preview.delete(ONE, StatusCode::OK).await;
 
     assert_eq!(
@@ -214,10 +220,14 @@ async fn the_log_forgets_an_address_once_its_account_has_another() {
 async fn whoever_signs_in_after_the_deletion_starts_anew() {
     let preview = with_sign_in();
     let old = preview.login("One").await;
-    preview.change("PUT", ONE, &active(), StatusCode::OK).await;
+    preview
+        .on_account("PUT", ONE, &active(), StatusCode::OK)
+        .await;
     preview.api(old.save("English"), StatusCode::OK).await;
     preview.allow_an_hour().await;
-    preview.change("PUT", ONE, &blocked(), StatusCode::OK).await;
+    preview
+        .on_account("PUT", ONE, &blocked(), StatusCode::OK)
+        .await;
     preview.delete(ONE, StatusCode::OK).await;
     let hours = preview
         .get("/api/admin/engine", &preview.alice, StatusCode::OK)
@@ -231,7 +241,9 @@ async fn whoever_signs_in_after_the_deletion_starts_anew() {
     preview
         .api(old.get("/api/me"), StatusCode::UNAUTHORIZED)
         .await;
-    preview.change("PUT", ONE, &active(), StatusCode::OK).await;
+    preview
+        .on_account("PUT", ONE, &active(), StatusCode::OK)
+        .await;
     let library = preview.api(new.get(LIST), StatusCode::OK).await;
     assert_eq!(library, json!({"items":[]}));
 }
@@ -241,7 +253,9 @@ async fn an_account_stays_until_everything_else_about_it_is_gone() {
     let mut preview = with_sign_in();
     preview.login("One").await;
     preview.allow_an_hour().await;
-    preview.change("PUT", ONE, &blocked(), StatusCode::OK).await;
+    preview
+        .on_account("PUT", ONE, &blocked(), StatusCode::OK)
+        .await;
     let register = preview.get(ACCOUNTS, &preview.alice, StatusCode::OK).await;
     let hours = preview.data().join("engine.json");
     let intact = fs::read(&hours).unwrap();
@@ -275,7 +289,9 @@ async fn files_that_a_stopped_deletion_left_go_at_the_next_start() {
 async fn an_account_that_was_blocked_before_it_became_an_administrator_stays() {
     let mut preview = with_sign_in();
     preview.login("One").await;
-    preview.change("PUT", ONE, &blocked(), StatusCode::OK).await;
+    preview
+        .on_account("PUT", ONE, &blocked(), StatusCode::OK)
+        .await;
     preview.configure(&json!({
         "workos":{"clientId":"client_preview","administrators":["user_One"]}
     }));
@@ -299,7 +315,7 @@ async fn only_an_administrator_deletes_and_only_a_blocked_account_that_no_config
         json!({"error":"Only for administrators."})
     );
     preview
-        .change("PUT", "bob", &blocked(), StatusCode::OK)
+        .on_account("PUT", "bob", &blocked(), StatusCode::OK)
         .await;
     let block = "Block the account before you delete it.";
     for (id, status, error) in [
@@ -335,7 +351,9 @@ async fn a_request_that_was_on_its_way_leaves_nothing_behind() {
         ("PUT", "/api/sync/training", json!({"saving":false})),
     ] {
         let browser = preview.login("One").await;
-        preview.change("PUT", ONE, &active(), StatusCode::OK).await;
+        preview
+            .on_account("PUT", ONE, &active(), StatusCode::OK)
+            .await;
         let body = body.to_string();
         let headers: String = browser
             .get(path)
@@ -359,7 +377,9 @@ async fn a_request_that_was_on_its_way_leaves_nothing_behind() {
         })
         .await
         .unwrap();
-        preview.change("PUT", ONE, &blocked(), StatusCode::OK).await;
+        preview
+            .on_account("PUT", ONE, &blocked(), StatusCode::OK)
+            .await;
         preview.delete(ONE, StatusCode::OK).await;
         let answer = spawn_blocking(move || {
             stream.write_all(body.as_bytes()).unwrap();
@@ -391,8 +411,8 @@ fn a_deletion_waits_for_a_save_that_has_begun() {
     storage
         .sign_in("one", "One", "one@example.test", signed_up)
         .unwrap();
-    let blocked = Standing::Blocked {
-        storage_bytes: 8192,
+    let blocked = Decision::Blocked {
+        storage_bytes: Some(8192),
     };
     assert!(storage.decide("alice", "one", blocked).is_ok());
 

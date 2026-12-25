@@ -4,10 +4,17 @@ import type { MoveAction } from "../generated/MoveAction";
 
 export type AccountDecision = {
   state: "active" | "blocked";
-  storageBytes: number;
+  /** Without a limit of its own the account follows its plan. */
+  storageBytes: number | undefined;
 };
-/** A label without any effect. */
+/** The plan decides how much an account can store. */
 export type Tier = "free" | "plus";
+/** What the plans include, and the most that all accounts together may be given. */
+export type PlanLimits = {
+  freeBytes: number;
+  plusBytes: number;
+  totalBytes: number;
+};
 export type Account = {
   id: string;
   name: string;
@@ -21,16 +28,25 @@ export type Account = {
     time: number;
     method: "google" | "email";
   };
-} & ({ state: "waiting" } | AccountDecision);
-export type Register = {
-  totalBytes: number;
+} & (
+  | { state: "waiting" }
+  | {
+      state: AccountDecision["state"];
+      storageBytes: number;
+      /** Only in the register, and only while the limit is the one of the plan. */
+      byPlan?: boolean;
+    }
+);
+export type Register = PlanLimits & {
   assignedBytes: number;
-  accountBytes: number;
   accounts: Account[];
   invited: Invited[];
 };
 /** The account is active as soon as somebody signs up with this address. */
 export type Invited = { email: string; storageBytes: number };
+export type Invitation = Pick<AccountDecision, "storageBytes"> & {
+  email: string;
+};
 export type Person = { id: string; name: string; email?: string };
 export type CaseState = "new" | "inProgress" | "waitingForPlayer" | "done";
 /** What players sent about one thing, and what the administrators make of it. */
@@ -60,11 +76,14 @@ export type LogEntry = {
   by: string;
 } & (
   | { kind: "signedUp" | "signedIn" | "emailsOff" }
+  | { kind: "activated"; account: string; storageBytes: number }
   | {
-      kind: "activated" | "storageChanged";
+      kind: "storageChanged";
       account: string;
       storageBytes: number;
+      byPlan?: boolean;
     }
+  | ({ kind: "limitsChanged" } & PlanLimits)
   | { kind: "blocked" | "deleted"; account: string }
   | { kind: "tierChanged"; account: string; tier: Tier }
   | { kind: "invited"; email: string; storageBytes: number }
@@ -299,10 +318,15 @@ export function client(
       request<Register>(`admin/accounts/${encodeURIComponent(id)}`, {
         method: "DELETE",
       }),
-    invite: (invited: Invited) =>
+    setLimits: ({ freeBytes, plusBytes, totalBytes }: PlanLimits) =>
+      request<Register>("admin/limits", {
+        method: "PUT",
+        body: JSON.stringify({ freeBytes, plusBytes, totalBytes }),
+      }),
+    invite: (invitation: Invitation) =>
       request<Register>("admin/accounts", {
         method: "POST",
-        body: JSON.stringify(invited),
+        body: JSON.stringify(invitation),
       }),
     uninvite: (email: string) =>
       request<Register>(`admin/accounts/invited/${encodeURIComponent(email)}`, {

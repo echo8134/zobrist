@@ -12,6 +12,7 @@ const kinds = {
     "blocked",
     "storageChanged",
     "tierChanged",
+    "limitsChanged",
     "deleted",
   ],
   Email: ["emailsOn", "emailsOff"],
@@ -32,9 +33,11 @@ function described(entry: LogEntry, name: (id: string) => string) {
     case "blocked":
       return `blocked ${name(entry.account)}`;
     case "storageChanged":
-      return `changed the storage of ${name(entry.account)} to ${size(entry.storageBytes)}`;
+      return `changed the storage of ${name(entry.account)} to ${entry.byPlan ? "the limit of the plan, " : ""}${size(entry.storageBytes)}`;
     case "tierChanged":
       return `changed the plan of ${name(entry.account)} to ${tiers[entry.tier]}`;
+    case "limitsChanged":
+      return `changed the storage to ${size(entry.freeBytes)} for ${tiers.free}, ${size(entry.plusBytes)} for ${tiers.plus} and ${size(entry.totalBytes)} for all accounts`;
     case "deleted":
       return `deleted the account ${name(entry.account)}`;
     case "emailsOn":

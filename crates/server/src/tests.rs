@@ -12,6 +12,7 @@ mod feedback;
 mod invitations;
 mod log;
 mod mail;
+mod plans;
 mod puzzles;
 mod reports;
 mod storage;

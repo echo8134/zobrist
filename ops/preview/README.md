@@ -129,7 +129,7 @@ accounts start:
 | `administrator` in an entry of `users` | This account may use `/api/admin/accounts` | `false` |
 | `administrators` in `workos` | List of WorkOS user IDs with the same right | nobody |
 | `signUp` | `approval` lets a new Google or email account wait for an administrator. `open` starts it at once while the server has room | `approval` |
-| `storage` | `totalBytes` for all accounts together and `accountBytes` for a new one | 10 GiB and 1 GiB |
+| `storage` | `totalBytes` for all accounts together and `accountBytes` for each plan, until an administrator changes them | 10 GiB and 1 GiB |
 | `activity` | `true` lets players agree to share [what they use](#what-players-use) | `false` |
 
 Accounts in `users` and administrators start active. Every version of an
@@ -141,7 +141,8 @@ An administrator lists all accounts with `GET /api/admin/accounts` and decides
 with `PUT /api/admin/accounts/ID`. The body is
 `{"state":"active","storageBytes":1073741824}`, or the same with `blocked`. The
 answer is the new list. A block takes effect at the next request and deletes
-nothing. Changes need no restart.
+nothing. Without `storageBytes` the account follows its plan. Changes need no
+restart.
 
 `DELETE /api/admin/accounts/ID` removes a blocked account with its analyses, its
 training results, its feedback, its engine hours and the entries of what it used. The
@@ -154,12 +155,24 @@ first, because the next start would give it access again. The person stays known
 the sign-in service, so they can sign up anew.
 
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
-changes with `{"tier":"plus"}`. It is only a label that the player sees.
+changes with `{"tier":"plus"}`. An administrator sets what the plans include, and
+the total for all accounts, on the page Accounts or with `PUT /api/admin/limits`:
+
+```json
+{"freeBytes":1073741824,"plusBytes":2147483648,"totalBytes":10737418240}
+```
+
+The server keeps the three numbers in `preview.json.analyses/limits.json`, which
+replaces `storage` in `preview.json` as a whole. Every account without a limit of
+its own changes with them at once and has `"byPlan":true` in the list. A limit
+entered for one account stays until an administrator takes it off again. The
+server refuses limits that would give all accounts together more than the total.
 
 `POST /api/admin/accounts` with `{"email":"new@example.org","storageBytes":1073741824}`
-creates an account for somebody who has not signed up yet. It is active as soon as
-they sign up with this address. Until then, `DELETE
-/api/admin/accounts/invited/new@example.org` removes it again.
+creates an account for somebody who has not signed up yet. Without `storageBytes`
+it follows the plan `free`. It is active as soon as they sign up with this
+address. Until then, `DELETE /api/admin/accounts/invited/new@example.org` removes
+it again.
 
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
