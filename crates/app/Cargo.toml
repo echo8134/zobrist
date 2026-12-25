@@ -63,6 +63,11 @@ apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1.0", default-features = false }
 
+# A phone gets no links from other programs yet.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-deep-link = "2.6.3"
+tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+
 # Android offers no TLS library to native code, so the app brings one.
 [target.'cfg(target_os = "android")'.dependencies]
 native-tls = { version = "0.2", features = ["vendored"] }

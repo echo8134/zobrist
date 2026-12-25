@@ -8,7 +8,8 @@ use std::{
     process::ExitCode,
 };
 
-use tauri::{DragDropEvent, Manager as _, RunEvent, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, Manager as _, RunEvent, WindowEvent};
+use tauri_plugin_deep_link::DeepLinkExt as _;
 use tauri_plugin_dialog::DialogExt as _;
 use zobrist_app::answer_requests;
 use zobrist_app::ipc::{
@@ -48,6 +49,58 @@ fn isolated_driver(
             && data.is_some_and(|path| std::path::Path::new(path).is_absolute()))
 }
 
+/// Lets a second start hand its link to the running app and end. Window tests run many apps with
+/// one identifier side by side, so a driver build leaves this out.
+fn one_app(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    if cfg!(feature = "webdriver") {
+        return builder;
+    }
+    builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _shown = window.unminimize().and_then(|()| window.set_focus());
+        }
+    }))
+}
+
+/// Ends a second start, which leaves the profile to the running app.
+fn give_way(context: tauri::Context) -> tauri::Result<ExitCode> {
+    if cfg!(not(feature = "webdriver")) {
+        // This ends the process once the running app has answered.
+        drop(one_app(tauri::Builder::default()).build(context)?);
+    }
+    writeln!(io::stderr().lock(), "zobrist is already running.")?;
+    Ok(ExitCode::FAILURE)
+}
+
+/// Opens games from the `zobrist:` links that started this app or reach it later.
+fn follow_links(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let links = app.deep_link();
+    // The installers for Windows and macOS register the links. An AppImage has no installer.
+    #[cfg(target_os = "linux")]
+    if app.env().appimage.is_some()
+        && let Err(error) = links.register_all()
+    {
+        writeln!(
+            io::stderr().lock(),
+            "Could not register zobrist: links. {error}"
+        )?;
+    }
+    for link in links.get_current()?.unwrap_or_default() {
+        app.state::<SharedGames>().receive_link(link.as_str());
+    }
+    let running = app.clone();
+    links.on_open_url(move |event| {
+        for link in event.urls() {
+            running.state::<SharedGames>().receive_link(link.as_str());
+        }
+        if let Some(view) = running.get_webview_window("main") {
+            // A view that is still loading asks for the links itself.
+            drop(view.eval("window.dispatchEvent(new Event('zobrist-game-link'))"));
+        }
+    });
+    Ok(())
+}
+
 fn main() -> tauri::Result<ExitCode> {
     let context = tauri::generate_context!();
     let identifier = &context.config().identifier;
@@ -65,14 +118,15 @@ fn main() -> tauri::Result<ExitCode> {
     }
     let directory = local_data_directory(context.config())?;
     let Some(_lock) = lock_profile(&directory)? else {
-        writeln!(io::stderr().lock(), "zobrist is already running.")?;
-        return Ok(ExitCode::FAILURE);
+        return give_way(context);
     };
     prepare_demo(&directory, std::path::Path::new("demo"))?;
 
     let account = ZobristAccount::open(directory.clone());
-    let builder = tauri::Builder::default()
+    let builder = one_app(tauri::Builder::default())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| follow_links(app.handle()))
         .manage(AccountConnection::default())
         .manage(account.clone())
         .manage(AssistantState::default())

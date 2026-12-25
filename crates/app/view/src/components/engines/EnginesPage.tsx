@@ -21,13 +21,14 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type SyntheticEvent,
+  use,
   useEffect,
   useId,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import type { AnalysisTarget } from "../../component";
+import { type AnalysisTarget, Answered } from "../../component";
 import collection from "../../controls/CollectionPage.module.css";
 import { DownloadProgress } from "../../controls/DownloadProgress";
 import { Menu, type MenuEntries, type MenuPoint } from "../../controls/Menu";
@@ -294,6 +295,7 @@ export function EngineTools({
     dialog,
   } = useEngineSettings();
   const { available } = useCloudEngines();
+  const answered = use(Answered);
   const defaultKey = selected?.path;
   const runs = (engine: string | undefined) =>
     targets.filter(
@@ -372,9 +374,17 @@ export function EngineTools({
             run: () => inspect(selected.path),
           },
         ]),
-    { separator: "engines" },
-    { name: "Add engine…", disabled: busy, run: () => change("Register") },
-    { name: "Install engine…", disabled: false, run: showPage },
+    ...(answered("PickEnginePath")
+      ? [
+          { separator: "engines" },
+          {
+            name: "Add engine…",
+            disabled: busy,
+            run: () => change("Register"),
+          },
+          { name: "Install engine…", disabled: false, run: showPage },
+        ]
+      : []),
   ];
   return (
     <ToolbarButton

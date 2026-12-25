@@ -20,8 +20,8 @@ pub struct BoardAppearance {
     #[serde(default = "original_piece_size")]
     piece_size: u8,
     /// Whether each board shows the repertoire moves until the player decides otherwise there.
-    #[serde(default)]
-    highlight_repertoire: bool,
+    #[serde(default = "marked_from_the_start")]
+    mark_repertoire: bool,
     /// Which moves of a held piece show on their squares how good they are.
     #[serde(default)]
     rated_moves: RatedMoves,
@@ -29,6 +29,10 @@ pub struct BoardAppearance {
 
 fn original_piece_size() -> u8 {
     100
+}
+
+fn marked_from_the_start() -> bool {
+    true
 }
 
 impl BoardAppearance {
@@ -45,8 +49,8 @@ impl Default for BoardAppearance {
             board_palette: BoardPalette::Azure,
             show_coordinates: true,
             piece_size: original_piece_size(),
-            highlight_repertoire: false,
-            rated_moves: RatedMoves::None,
+            mark_repertoire: marked_from_the_start(),
+            rated_moves: RatedMoves::default(),
         }
     }
 }
@@ -54,9 +58,9 @@ impl Default for BoardAppearance {
 #[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 enum RatedMoves {
-    #[default]
     None,
     /// The player chose the repertoire moves already, so these need no grade.
+    #[default]
     OutsideRepertoire,
     All,
 }
@@ -121,7 +125,7 @@ pub(super) struct BoardSetup {
     board_palette: BoardPalette,
     show_coordinates: bool,
     piece_size: u8,
-    highlight_repertoire: bool,
+    mark_repertoire: bool,
     rated_moves: RatedMoves,
 }
 
@@ -132,7 +136,7 @@ pub(super) fn setup(directory: &Path) -> io::Result<BoardSetup> {
         board_palette: settings.board_palette,
         show_coordinates: settings.show_coordinates,
         piece_size: settings.piece_size,
-        highlight_repertoire: settings.highlight_repertoire,
+        mark_repertoire: settings.mark_repertoire,
         rated_moves: settings.rated_moves,
     })
 }
@@ -196,7 +200,7 @@ mod tests {
         ] {
             let choice = json!({
                 "pieceSet":"studio","boardPalette":palette,"showCoordinates":true,"pieceSize":105,
-                "highlightRepertoire":true,"ratedMoves":"outsideRepertoire"
+                "markRepertoire":true,"ratedMoves":"outsideRepertoire"
             });
             assert_eq!(
                 ask(
@@ -219,7 +223,7 @@ mod tests {
         for set in ["merida", "mpchess", "firi"] {
             let choice = json!({
                 "pieceSet":set,"boardPalette":"fjord","showCoordinates":false,"pieceSize":75,
-                "highlightRepertoire":false,"ratedMoves":"none"
+                "markRepertoire":false,"ratedMoves":"none"
             });
             assert_eq!(
                 ask(
@@ -244,8 +248,8 @@ mod tests {
         fs::write(directory.join("settings.json"), saved.to_string())?;
         saved["pieceSet"] = json!("cburnett");
         saved["pieceSize"] = json!(100);
-        saved["highlightRepertoire"] = json!(false);
-        saved["ratedMoves"] = json!("none");
+        saved["markRepertoire"] = json!(true);
+        saved["ratedMoves"] = json!("outsideRepertoire");
         assert_eq!(
             ask(json!({"type":"GetBoardAppearance"}), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":saved})
@@ -259,10 +263,13 @@ mod tests {
         fs::create_dir(&directory)?;
         let mut saved =
             json!({"pieceSet":"cburnett","boardPalette":"brown","showCoordinates":false});
-        fs::write(directory.join("settings.json"), saved.to_string())?;
+        let mut earlier = saved.clone();
+        earlier["highlightRepertoire"] = json!(false);
+        earlier["liveAnalysis"] = json!(false);
+        fs::write(directory.join("settings.json"), earlier.to_string())?;
         saved["pieceSize"] = json!(100);
-        saved["highlightRepertoire"] = json!(false);
-        saved["ratedMoves"] = json!("none");
+        saved["markRepertoire"] = json!(true);
+        saved["ratedMoves"] = json!("outsideRepertoire");
         assert_eq!(
             ask(json!({"type":"GetBoardAppearance"}), &directory)?,
             json!({"type":"GetBoardAppearance","appearance":saved})
@@ -277,7 +284,7 @@ mod tests {
         for (requested, expected) in [(0, 75), (94, 94), (255, 105)] {
             let mut choice = json!({
                 "pieceSet":"merida","boardPalette":"ocean","showCoordinates":false,
-                "pieceSize":requested,"highlightRepertoire":true,"ratedMoves":"outsideRepertoire"
+                "pieceSize":requested,"markRepertoire":true,"ratedMoves":"outsideRepertoire"
             });
             fs::write(directory.join("settings.json"), choice.to_string())?;
             let request = json!({"type":"SetBoardAppearance","appearance":choice});
@@ -304,11 +311,11 @@ mod tests {
         let get = json!({"type":"GetBoardAppearance"});
         let defaults = json!({
             "pieceSet":"cburnett","boardPalette":"azure","showCoordinates":true,"pieceSize":100,
-            "highlightRepertoire":false,"ratedMoves":"none"
+            "markRepertoire":true,"ratedMoves":"outsideRepertoire"
         });
         let chosen = json!({
             "pieceSet":"chessnut","boardPalette":"green","showCoordinates":false,"pieceSize":92,
-            "highlightRepertoire":true,"ratedMoves":"all"
+            "markRepertoire":false,"ratedMoves":"all"
         });
         assert_eq!(
             ask(get.clone(), &directory)?,
