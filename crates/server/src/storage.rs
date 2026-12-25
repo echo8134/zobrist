@@ -291,7 +291,7 @@ impl Storage {
         let counted = used(&self.folder(id))?;
         let mut accounts = self.accounts();
         let free = self.free(&accounts);
-        let email_key = email.to_lowercase();
+        let email_key = email.to_ascii_lowercase();
         let invited = self
             .invited()
             .iter()
@@ -337,15 +337,15 @@ impl Storage {
         };
         self.log().add(id, event)?;
         self.write(&record)?;
-        if invited.is_some() {
-            // Should this fail, nobody is signed in, and the next attempt does the same again.
-            self.keep_invited(|invited| invited.email != email_key)?;
-        }
         // Another session of a known account can save meanwhile, so its own count stays.
         let used_bytes = accounts
             .get(id)
             .map_or(counted, |account| account.used_bytes);
         accounts.insert(id.to_owned(), Account { record, used_bytes });
+        if invited.is_some() {
+            // Should this fail, nobody is signed in, and the next attempt does the same again.
+            self.keep_invited(|invited| invited.email != email_key)?;
+        }
         Ok(())
     }
 
@@ -447,7 +447,7 @@ impl Storage {
     pub(super) fn invite(&self, by: &str, invited: &Invited) -> Result<(), Refusal> {
         let accounts = self.accounts();
         let invited = Invited {
-            email: invited.email.to_lowercase(),
+            email: invited.email.to_ascii_lowercase(),
             storage_bytes: invited.storage_bytes,
         };
         let mut all = self.invited().clone();
@@ -633,7 +633,7 @@ fn has_address(accounts: &BTreeMap<String, Account>, address: &str) -> bool {
     accounts
         .values()
         .filter_map(|account| account.record.email.as_ref())
-        .any(|email| email.to_lowercase() == address)
+        .any(|email| email.to_ascii_lowercase() == address)
 }
 
 fn assigned(accounts: &BTreeMap<String, Account>) -> u64 {
