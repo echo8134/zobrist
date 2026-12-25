@@ -62,7 +62,7 @@ pub use game_file::{
     DeletePgnGameAnswer, GameFile, GameFileRefusal, ListedPgnGame, OpenGameAnswer, SaveGameAnswer,
 };
 use game_file::{GameSource, OpenGame, SaveHistory, SavedState, save_as};
-pub use insert_game::{InsertGameAnswer, InsertedGame};
+pub use insert_game::{CiteGameAnswer, InsertGameAnswer, InsertedGame};
 pub use local_library::{LibraryAction, LibraryResult, lock_profile};
 pub use long_tasks::RunningWrite;
 pub use pgn_file::{GameRow, PgnFile, PgnFileAnswer, RefusalReason};
@@ -165,6 +165,8 @@ pub enum Request {
     AddDatabaseVariation(DatabaseVariation),
     /// Add a whole stored game to the notation of an open board as one variation.
     InsertGame(InsertedGame),
+    /// Name a stored game at the current place of an open board and keep a copy of the game.
+    CiteGame(InsertedGame),
     /// Find main-line moves and games at the displayed board position.
     SearchDatabasePosition(DatabasePositionQuery),
     /// Compare main-line continuations in several native collections.
@@ -1062,6 +1064,11 @@ pub enum Response {
     InsertGame {
         /// Whether the notation changed.
         answer: InsertGameAnswer,
+    },
+    /// The result of citing a stored game.
+    CiteGame {
+        /// Whether the board and the collection Reference Games name the game.
+        answer: CiteGameAnswer,
     },
     /// Continuations and games at the requested position, or a refusal.
     SearchDatabasePosition {
@@ -2021,6 +2028,7 @@ impl Games {
             Request::OpenDatabaseGame(target) => return target.open(),
             Request::AddDatabaseVariation(line) => return line.insert(self),
             Request::InsertGame(inserted) => return inserted.insert(),
+            Request::CiteGame(cited) => return cited.cite(self, history),
             Request::SearchDatabasePosition(query) => return query.search(self),
             Request::CompareDatabasePosition(query) => return query.search(self),
             Request::RepertoireMoves(query) => return query.search(self),
@@ -2191,6 +2199,7 @@ impl SharedGames {
             Request::SaveGame { .. }
                 | Request::SaveGameAs { .. }
                 | Request::AppendDatabaseGame { .. }
+                | Request::CiteGame(_)
                 | Request::DeletePgnGame(_)
         );
         let _one_save = if saves {

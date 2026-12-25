@@ -237,10 +237,11 @@ export type Game = {
   draw(picture: GamePicture, from?: BoardPlace): void;
 };
 
-/** The open boards that can take a whole game from a list, the last used one first. */
-export const ReceivingBoards = createContext<
-  readonly (Pick<Game, "id" | "draw"> & { name: string })[]
->([]);
+/** The open boards that can take a game from a list, the last used one first. */
+export const ReceivingBoards = createContext<{
+  boards: readonly (Pick<Game, "id" | "draw"> & { name: string })[];
+  databaseWritten: (path: string) => void;
+}>({ boards: [], databaseWritten: () => {} });
 
 type AskedOfGame = Extract<DesktopRequest, { game: number }>;
 /** Every request about one game that Rust answers with the new picture, without the game. */

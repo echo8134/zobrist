@@ -587,10 +587,13 @@ export function Frame() {
     onTablebaseFilesChange: () =>
       updateTablebaseFiles((revision) => revision + 1),
   } as const;
-  const receiving = receivingBoards(shown).map(({ tab, name }) => ({
-    ...gameOf(tab, change),
-    name,
-  }));
+  const receiving = {
+    boards: receivingBoards(shown).map(({ tab, name }) => ({
+      ...gameOf(tab, change),
+      name,
+    })),
+    databaseWritten: (path: string) => tell("databaseWritten", { path }),
+  };
   const filesTab = pageTabs.find((tab) => tab.id === shown.startPage);
   /** The page takes the open picker of the pair in view, or else a tab of its own. */
   const showPage = (chosen: PageName) => {

@@ -13,14 +13,15 @@ use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, PlacedStep, split_comments};
 use zobrist_core::game::{Game, Move};
 use zobrist_store::{
-    AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, compose_collection,
-    import_pgn_export_for_task, read_pgn_game,
+    AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, append_database_game,
+    compose_collection, import_pgn_export_for_task, read_pgn_game,
 };
 
 use crate::ipc::drawing::BoardShapes;
 use crate::ipc::local_library::{self, LibraryFolder, plain};
 use crate::ipc::{DatabaseGame, MoveSquares};
 
+use super::selection::save_new;
 use super::{
     CatalogEdit, DatabaseGameQuery, Response, RunningWrite, database_error, file_name,
     lock_collection, open_database, open_source, paths, publish_collection, read_list,
@@ -61,6 +62,13 @@ impl CollectionCard {
             role: CollectionRole::Training,
             favorite: false,
             searches: Vec::new(),
+        }
+    }
+
+    fn reference() -> Self {
+        Self {
+            role: CollectionRole::Reference,
+            ..Self::training()
         }
     }
 
@@ -455,13 +463,7 @@ fn add_online_games(
     {
         (entry.path.clone(), entry.registering)
     } else {
-        let folder = if let Some(folder) = LibraryFolder::Databases.destination(directory) {
-            folder
-        } else {
-            let folder = directory.join("Databases");
-            fs::create_dir_all(&folder)?;
-            folder
-        };
+        let folder = new_databases(directory)?;
         let free = (1..100)
             .map(|number| match number {
                 1 => folder.join(format!("{provider} {username}.zobrist")),
@@ -517,6 +519,48 @@ fn add_online_games(
         publish_collection(&owned_file, &owned)?;
     }
     Ok((collection, report))
+}
+
+/// The folder for a collection that the app creates by itself.
+fn new_databases(directory: &Path) -> io::Result<PathBuf> {
+    if let Some(folder) = LibraryFolder::Databases.destination(directory) {
+        return Ok(folder);
+    }
+    let folder = directory.join("Databases");
+    fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
+/// Copies a cited game into the player's collection Reference Games, unless it has the game.
+/// The first game creates the collection. Returns its path.
+pub(in crate::ipc) fn keep_reference(directory: &Path, game: Game) -> io::Result<PathBuf> {
+    const NAME: &str = "Reference Games.zobrist";
+    let catalog = directory.join("databases.json");
+    let listed = paths(&catalog)?
+        .into_iter()
+        .find(|path| path.file_name() == Some(NAME.as_ref()) && path.is_file());
+    let path = match listed {
+        Some(path) => path,
+        None => new_databases(directory)?.join(NAME),
+    };
+    if !path.try_exists()? {
+        let card = Some(CollectionCard::reference());
+        save_new(directory, &[game], &path, card, &PendingWrite::default())?;
+        return Ok(path);
+    }
+    // The player may have removed the collection from Files.
+    CatalogEdit::open(directory, &catalog)?.update(|paths| paths.insert(path.clone()))?;
+    let mut database = open_database(&path)?;
+    for stored in database.games().map_err(database_error)? {
+        if stored.map_err(database_error)? == game {
+            return Ok(path);
+        }
+    }
+    drop(database);
+    match append_database_game(&path, &game)?.sync_error {
+        Some(error) => Err(error),
+        None => Ok(path),
+    }
 }
 
 pub(in crate::ipc) fn read(directory: &Path) -> io::Result<Cards> {

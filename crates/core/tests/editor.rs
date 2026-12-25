@@ -262,6 +262,30 @@ fn an_inserted_game_goes_on_from_the_board_that_it_reaches_in_another_order() ->
 }
 
 #[test]
+fn a_cited_game_is_named_once_at_the_current_place() -> io::Result<()> {
+    let cited = game("[White \"Ada\"]\n[Black \"Ben\"]\n", "1. d4 *")?;
+    for (before, place, after) in [
+        ("*\n", vec![], "{Ada – Ben} *\n"),
+        ("1. e4 *\n", vec![], "{Ada – Ben} 1. e4 *\n"),
+        (
+            "1. e4 {Solid} 1... e5 *\n",
+            vec![0],
+            "1. e4 {Solid} {Ada – Ben} 1... e5 *\n",
+        ),
+    ] {
+        let mut editor = open(before)?;
+        editor.go_to(Place(place.clone())).unwrap();
+        assert!(editor.cite_game(&cited));
+        assert_state(&editor, &place, after)?;
+        assert!(!editor.cite_game(&cited));
+        assert!(editor.undo());
+        assert_state(&editor, &place, before)?;
+        assert!(!editor.can_undo());
+    }
+    Ok(())
+}
+
+#[test]
 fn a_refused_game_leaves_the_board_as_it_was() -> io::Result<()> {
     let before = "1. e4 *\n";
     let mut editor = open(before)?;

@@ -567,6 +567,19 @@ impl GameEditor {
         Ok(origin)
     }
 
+    /// Names another game in a comment of its own at the current place. Returns whether that is
+    /// new there.
+    pub fn cite_game(&mut self, cited: &Game) -> bool {
+        let citation = cited.citation();
+        self.change(|state| match state.comments_here() {
+            Ok(comments) if !comments.iter().any(|earlier| earlier.contains(&citation)) => {
+                comments.push(citation);
+                true
+            }
+            _ => false,
+        })
+    }
+
     /// Starts a new line from a legal position with standard castling rules. Clears the moves
     /// and annotations and resets the result. Undo restores the game and its previous place.
     pub fn set_start_position(&mut self, position: Chess) -> Result<(), TagError> {
@@ -1077,18 +1090,22 @@ impl EditorState {
         Ok(())
     }
 
+    /// The comments at the current place.
+    fn comments_here(&mut self) -> Result<&mut Vec<String>, AnnotationError> {
+        if !self.place.0.is_empty() {
+            return Ok(&mut Self::node_at(&mut self.game, &self.place)?.comments_after);
+        }
+        Ok(match &mut self.game.main_line {
+            MainLine::Empty { comments } => comments,
+            MainLine::Moves(line) => &mut line.first.comments_before,
+        })
+    }
+
     fn edit_comment(
         &mut self,
         edit: impl FnOnce(String, Shapes) -> String,
     ) -> Result<(), AnnotationError> {
-        let comments = if self.place.0.is_empty() {
-            match &mut self.game.main_line {
-                MainLine::Empty { comments } => comments,
-                MainLine::Moves(line) => &mut line.first.comments_before,
-            }
-        } else {
-            &mut Self::node_at(&mut self.game, &self.place)?.comments_after
-        };
+        let comments = self.comments_here()?;
         let (text, shapes) = split_comments(comments);
         let comment = edit(text, shapes);
         validate_comment(&comment).map_err(|_| AnnotationError::InvalidComment)?;

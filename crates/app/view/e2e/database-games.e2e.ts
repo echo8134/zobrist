@@ -892,6 +892,58 @@ describe("games in a collection", () => {
     });
   }).timeout(90_000);
 
+  it("cites a game on the open board and keeps a copy in Reference Games", async () => {
+    const source = join(directory, "Cited.pgn");
+    writeFileSync(
+      source,
+      `[Event "Harbor Open"]
+[Date "1990.05.01"]
+[Round "3"]
+[White "Ada"]
+[Black "Ben"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 1-0
+`,
+    );
+    await visitPage(directory, "Files", async (app) => {
+      await expectFilePickerReady(app);
+      await app.$("header").$("aria/New board").click();
+      await play(app, "e2", "e4", "e4");
+      await app.$("nav").$("button=Files").click();
+      await importPgn(app, source, browse);
+      await expectSelectedCollection(app, browse);
+      await expectNumbers(app, [1]);
+
+      const cite = async () => {
+        await nativeClick(app, app.$(table).$("aria/Preview game 1"), "right");
+        await app
+          .$('[role="menu"][aria-label="Game actions"]')
+          .$('[role="menuitem"][aria-label="Cite in New game"]')
+          .click();
+      };
+      const status = app.$('main:not([hidden]) span[role="status"]');
+      await cite();
+      await expect(status).toHaveText(
+        "Cited after 1. e4. Reference Games has a copy.",
+      );
+      await cite();
+      await expect(status).toHaveText("Already cited after 1. e4");
+
+      await app.$("header [data-board-tab]").click();
+      const notation = () => tile("Notation", app);
+      const citation = () =>
+        notation().$("span=Ada – Ben, Harbor Open 1990 (3), 1-0");
+      await expect(citation()).toBeDisplayed();
+      await boardAction("Undo", app).click();
+      await expect(citation()).not.toExist();
+
+      await app.$("nav").$("button=Files").click();
+      await app.$("main:not([hidden])").$("button*=Reference Games").click();
+      await expectNumbers(app, [1]);
+    });
+  });
+
   it("inserts a whole game into the open board that the player chooses", async () => {
     const source = join(directory, "Model.pgn");
     writeFileSync(
