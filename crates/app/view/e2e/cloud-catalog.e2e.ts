@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@wdio/globals";
 import { cleanupWdioSession, startWdioSession } from "@wdio/tauri-service";
 import { expectMove, play, showBoardTile } from "./board";
-import { freePort, withDesktopApp } from "./desktop-session";
+import { freePort, makeProfile, withDesktopApp } from "./desktop-session";
 import { expectText } from "./expect-text";
 import { nativeKey } from "./native-key";
 import { nativeClick, resizeUnderPointer } from "./native-pointer";
@@ -141,6 +141,7 @@ async function withCloudApp(
     { mode: 0o755 },
   );
   const data = join(work, "data");
+  makeProfile(data);
   const session = await startWdioSession(
     {
       browserName: "tauri",

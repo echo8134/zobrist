@@ -40,7 +40,7 @@ fn long_result(number: u32, bytes: usize) -> Value {
 }
 
 impl Preview {
-    async fn send(&self, code: &str, marker: &Value, entries: Value) -> Value {
+    async fn exchange(&self, code: &str, marker: &Value, entries: Value) -> Value {
         let data = json!({"marker":marker,"entries":entries});
         let response = self
             .app
@@ -55,7 +55,7 @@ impl Preview {
 
     /// Signs a new device in, which gets everything and has nothing to add.
     async fn device(&self, code: &str) -> Value {
-        let answer = self.send(code, &Value::Null, json!([])).await;
+        let answer = self.exchange(code, &Value::Null, json!([])).await;
         assert_eq!(answer["restart"], "merge");
         answer
     }
@@ -89,7 +89,9 @@ async fn every_device_gets_the_results_of_the_others_in_one_order() {
     );
     let second = preview.device(&preview.alice).await;
 
-    let sent = preview.send(&preview.alice, marker, results([2, 1])).await;
+    let sent = preview
+        .exchange(&preview.alice, marker, results([2, 1]))
+        .await;
     let marker = &sent["marker"];
     // Whoever sent a result has it already.
     assert_eq!(
@@ -97,13 +99,13 @@ async fn every_device_gets_the_results_of_the_others_in_one_order() {
         json!({"saving":true,"entries":[],"marker":marker,"more":false,"refused":[]})
     );
     let answer = preview
-        .send(&preview.alice, &second["marker"], results([3]))
+        .exchange(&preview.alice, &second["marker"], results([3]))
         .await;
     assert_eq!(answer["entries"], results([2, 1]));
-    let answer = preview.send(&preview.alice, marker, json!([])).await;
+    let answer = preview.exchange(&preview.alice, marker, json!([])).await;
     assert_eq!(answer["entries"], results([3]));
     let answer = preview
-        .send(&preview.alice, &answer["marker"], json!([]))
+        .exchange(&preview.alice, &answer["marker"], json!([]))
         .await;
     assert_eq!(answer["entries"], json!([]));
 
@@ -119,7 +121,7 @@ async fn a_request_that_is_sent_again_saves_each_result_once() {
     let marker = preview.device(&preview.alice).await["marker"].clone();
     for _ in 0..2 {
         let answer = preview
-            .send(&preview.alice, &marker, results([1, 2, 1]))
+            .exchange(&preview.alice, &marker, results([1, 2, 1]))
             .await;
         assert_eq!(answer["entries"], json!([]));
         assert_eq!(answer["refused"], json!([]));
@@ -127,7 +129,7 @@ async fn a_request_that_is_sent_again_saves_each_result_once() {
     let mut changed = result(1);
     changed["body"] = json!({"version":2});
     let answer = preview
-        .send(&preview.alice, &marker, json!([changed, result(3)]))
+        .exchange(&preview.alice, &marker, json!([changed, result(3)]))
         .await;
     assert_eq!(answer["entries"], results([2]));
     let all = preview.device(&preview.alice).await;
@@ -138,9 +140,13 @@ async fn a_request_that_is_sent_again_saves_each_result_once() {
 async fn a_new_device_gets_the_list_before_it_may_add_to_it() {
     let preview = Preview::new();
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    preview.send(&preview.alice, &marker, results([1])).await;
+    preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     for unknown in [Value::Null, json!(""), json!("a.b.c.d"), json!("1.2.3.4.5")] {
-        let answer = preview.send(&preview.alice, &unknown, results([2])).await;
+        let answer = preview
+            .exchange(&preview.alice, &unknown, results([2]))
+            .await;
         assert_eq!(answer["restart"], "merge");
         assert_eq!(answer["entries"], results([1]));
     }
@@ -152,9 +158,11 @@ async fn a_new_device_gets_the_list_before_it_may_add_to_it() {
 async fn results_and_markers_survive_a_restart_of_the_server() {
     let mut preview = Preview::new();
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    let sent = preview.send(&preview.alice, &marker, results([1])).await;
+    let sent = preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     let later = preview
-        .send(&preview.alice, &sent["marker"], results([2]))
+        .exchange(&preview.alice, &sent["marker"], results([2]))
         .await;
     preview.app = router(&preview.directory.path().join("config.json"), None).unwrap();
     for (marker, missing) in [
@@ -162,7 +170,7 @@ async fn results_and_markers_survive_a_restart_of_the_server() {
         (&sent["marker"], results([2])),
         (&later["marker"], json!([])),
     ] {
-        let answer = preview.send(&preview.alice, marker, json!([])).await;
+        let answer = preview.exchange(&preview.alice, marker, json!([])).await;
         assert_eq!(answer.get("restart"), None);
         assert_eq!(answer["entries"], missing);
     }
@@ -234,21 +242,23 @@ async fn saving_can_be_turned_off_for_the_whole_account() {
     );
     preview.switch(&preview.alice, true).await;
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    let sent = preview.send(&preview.alice, &marker, results([1])).await;
+    let sent = preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     // {"id":"result-000000001","stamp":"01234567","body":{"version":1,"puzzle":1}} and a line end
     let one = json!({"training":{"saving":false,"bytes":77}});
     assert_eq!(preview.switch(&preview.alice, false).await, one);
 
     preview.app = router(&preview.directory.path().join("config.json"), None).unwrap();
     let off = preview
-        .send(&preview.alice, &sent["marker"], results([2]))
+        .exchange(&preview.alice, &sent["marker"], results([2]))
         .await;
     assert_eq!(
         off,
         json!({"saving":false,"entries":[],"marker":sent["marker"],"more":false,"refused":[]})
     );
     // Other devices still get what was saved before.
-    let other = preview.send(&preview.alice, &marker, json!([])).await;
+    let other = preview.exchange(&preview.alice, &marker, json!([])).await;
     assert_eq!(other["entries"], results([1]));
     assert_eq!(preview.get(SYNC, &preview.alice, StatusCode::OK).await, one);
     let bob = preview.get(SYNC, &preview.bob, StatusCode::OK).await;
@@ -256,7 +266,7 @@ async fn saving_can_be_turned_off_for_the_whole_account() {
 
     preview.switch(&preview.alice, true).await;
     let on = preview
-        .send(&preview.alice, &off["marker"], results([2]))
+        .exchange(&preview.alice, &off["marker"], results([2]))
         .await;
     assert_eq!(on["saving"], true);
     let all = preview.device(&preview.alice).await;
@@ -267,7 +277,9 @@ async fn saving_can_be_turned_off_for_the_whole_account() {
 async fn delete_everything_reaches_every_device() {
     let preview = Preview::new();
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    let sent = preview.send(&preview.alice, &marker, results([1])).await;
+    let sent = preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     let sent = &sent["marker"];
     let mut deleted = Vec::new();
     for _ in 0..2 {
@@ -279,17 +291,17 @@ async fn delete_everything_reaches_every_device() {
             if old == deleted.last().unwrap() {
                 continue;
             }
-            let answer = preview.send(&preview.alice, old, results([2])).await;
+            let answer = preview.exchange(&preview.alice, old, results([2])).await;
             assert_eq!(answer["restart"], "forget");
             assert_eq!(answer["entries"], json!([]));
             assert_eq!(answer["marker"], *deleted.last().unwrap());
         }
     }
     let answer = preview
-        .send(&preview.alice, &deleted[1], results([3]))
+        .exchange(&preview.alice, &deleted[1], results([3]))
         .await;
     assert_eq!(answer.get("restart"), None);
-    let old = preview.send(&preview.alice, sent, json!([])).await;
+    let old = preview.exchange(&preview.alice, sent, json!([])).await;
     assert_eq!(old["restart"], "forget");
     assert_eq!(old["entries"], results([3]));
 
@@ -300,13 +312,15 @@ async fn delete_everything_reaches_every_device() {
     fs::write(&file, format!("{{\"round\":4102444800000,{rest}")).unwrap();
     let marker = preview.device(&preview.alice).await["marker"].clone();
     preview.delete_everything(&preview.alice).await;
-    let answer = preview.send(&preview.alice, &marker, json!([])).await;
+    let answer = preview.exchange(&preview.alice, &marker, json!([])).await;
     assert_eq!(answer["restart"], "forget");
 
     // The switch belongs to the account and not to its results.
     preview.switch(&preview.alice, false).await;
     let marker = preview.delete_everything(&preview.alice).await;
-    let answer = preview.send(&preview.alice, &marker, results([4])).await;
+    let answer = preview
+        .exchange(&preview.alice, &marker, results([4]))
+        .await;
     assert_eq!(answer["saving"], false);
     assert_eq!(answer["entries"], json!([]));
 }
@@ -316,55 +330,59 @@ async fn an_older_copy_of_the_file_loses_and_revives_nothing() {
     let preview = Preview::new();
     let file = preview.alice_training();
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    let first = preview.send(&preview.alice, &marker, results([1])).await;
+    let first = preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     let copy = fs::read(&file).unwrap();
     let second = preview
-        .send(&preview.alice, &first["marker"], results([2]))
+        .exchange(&preview.alice, &first["marker"], results([2]))
         .await;
 
     // The next result takes the place that the lost one had.
     fs::write(&file, &copy).unwrap();
     let other = preview
-        .send(&preview.alice, &first["marker"], results([3]))
+        .exchange(&preview.alice, &first["marker"], results([3]))
         .await;
     assert_eq!(other.get("restart"), None);
     let answer = preview
-        .send(&preview.alice, &second["marker"], results([4]))
+        .exchange(&preview.alice, &second["marker"], results([4]))
         .await;
     assert_eq!(answer["restart"], "merge");
     assert_eq!(answer["entries"], results([1, 3]));
 
     let deleted = preview.delete_everything(&preview.alice).await;
     fs::write(&file, &copy).unwrap();
-    let answer = preview.send(&preview.alice, &deleted, results([5])).await;
+    let answer = preview
+        .exchange(&preview.alice, &deleted, results([5]))
+        .await;
     assert_eq!(answer["restart"], "merge");
     assert_eq!(answer["entries"], json!([]));
     let left = fs::read_to_string(&file).unwrap();
     assert!(!left.contains("result-"), "{left}");
     let answer = preview
-        .send(&preview.alice, &second["marker"], json!([]))
+        .exchange(&preview.alice, &second["marker"], json!([]))
         .await;
     assert_eq!(answer["restart"], "forget");
 
     // A device can delete everything before the server learns of the deletion after the copy.
     let sent = preview
-        .send(&preview.alice, &answer["marker"], results([6]))
+        .exchange(&preview.alice, &answer["marker"], results([6]))
         .await;
     fs::write(&file, &copy).unwrap();
     preview.delete_everything(&preview.alice).await;
     let answer = preview
-        .send(&preview.alice, &sent["marker"], json!([]))
+        .exchange(&preview.alice, &sent["marker"], json!([]))
         .await;
     assert_eq!(answer["restart"], "forget");
 
     // A copy from before the first result has no file.
     fs::remove_file(&file).unwrap();
     let answer = preview
-        .send(&preview.alice, &second["marker"], json!([]))
+        .exchange(&preview.alice, &second["marker"], json!([]))
         .await;
     assert_eq!(answer["restart"], "merge");
     let sent = preview
-        .send(&preview.alice, &answer["marker"], results([1, 2]))
+        .exchange(&preview.alice, &answer["marker"], results([1, 2]))
         .await;
     assert_eq!(sent.get("restart"), None);
 }
@@ -373,11 +391,13 @@ async fn an_older_copy_of_the_file_loses_and_revives_nothing() {
 async fn the_marker_of_another_account_deletes_and_reveals_nothing() {
     let preview = Preview::new();
     let marker = preview.device(&preview.bob).await["marker"].clone();
-    preview.send(&preview.bob, &marker, results([1])).await;
+    preview.exchange(&preview.bob, &marker, results([1])).await;
     let marker = preview.delete_everything(&preview.alice).await;
-    let sent = preview.send(&preview.alice, &marker, results([2])).await;
+    let sent = preview
+        .exchange(&preview.alice, &marker, results([2]))
+        .await;
     for foreign in [&marker, &sent["marker"]] {
-        let answer = preview.send(&preview.bob, foreign, results([3])).await;
+        let answer = preview.exchange(&preview.bob, foreign, results([3])).await;
         assert_eq!(answer["restart"], "merge");
         assert_eq!(answer["entries"], results([1]));
     }
@@ -388,18 +408,22 @@ async fn a_deletion_stays_known_after_the_clock_was_set_back() {
     let preview = Preview::new();
     let file = preview.alice_training();
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    preview.send(&preview.alice, &marker, results([1])).await;
+    preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     let copy = fs::read(&file).unwrap();
     // Everything was deleted in the year 2100, as far as the server knew.
     fs::write(&file, "{\"round\":4102444800000,\"saving\":true }\n").unwrap();
     let deleted = preview.device(&preview.alice).await["marker"].clone();
 
     fs::write(&file, &copy).unwrap();
-    let answer = preview.send(&preview.alice, &deleted, json!([])).await;
+    let answer = preview.exchange(&preview.alice, &deleted, json!([])).await;
     assert_eq!(answer["restart"], "merge");
     assert_eq!(answer["entries"], json!([]));
     assert_eq!(answer["marker"], deleted);
-    let answer = preview.send(&preview.alice, &marker, results([2])).await;
+    let answer = preview
+        .exchange(&preview.alice, &marker, results([2]))
+        .await;
     assert_eq!(answer["restart"], "forget");
 }
 
@@ -410,18 +434,18 @@ async fn a_long_list_comes_in_parts() {
     // Eight entries of 262,144 bytes are exactly the 2 MB that one answer holds.
     for number in 1..=9 {
         let sent = json!([long_result(number, 262_144)]);
-        marker = preview.send(&preview.alice, &marker, sent).await["marker"].clone();
+        marker = preview.exchange(&preview.alice, &marker, sent).await["marker"].clone();
     }
     let first = preview.device(&preview.alice).await;
     assert_eq!(first["entries"].as_array().unwrap().len(), 8);
     assert_eq!(first["more"], true);
     let second = preview
-        .send(&preview.alice, &first["marker"], results([10]))
+        .exchange(&preview.alice, &first["marker"], results([10]))
         .await;
     assert_eq!(second["entries"], json!([long_result(9, 262_144)]));
     assert_eq!(second["more"], false);
     let third = preview
-        .send(&preview.alice, &second["marker"], json!([]))
+        .exchange(&preview.alice, &second["marker"], json!([]))
         .await;
     assert_eq!(third["entries"], json!([]));
 }
@@ -436,7 +460,7 @@ async fn results_count_towards_the_storage_of_the_account() {
     };
     assert_eq!(used(&preview).await, 0);
     let entries = json!([long_result(1, 5000), long_result(2, 5000), result(3)]);
-    let answer = preview.send(&preview.alice, &marker, entries).await;
+    let answer = preview.exchange(&preview.alice, &marker, entries).await;
     assert_eq!(
         answer["refused"],
         json!([{"id":"result-000000002","reason":"storageFull"}])
@@ -460,7 +484,9 @@ async fn a_full_account_can_still_turn_saving_off_and_delete() {
     let none = json!({"storage":{"totalBytes":0,"accountBytes":0}});
     let preview = Preview::administered(&none);
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    let answer = preview.send(&preview.alice, &marker, results([1])).await;
+    let answer = preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     assert_eq!(answer["refused"][0]["reason"], "storageFull");
     assert!(!preview.alice_training().exists());
     assert_eq!(
@@ -468,7 +494,7 @@ async fn a_full_account_can_still_turn_saving_off_and_delete() {
         false
     );
     preview.delete_everything(&preview.alice).await;
-    let answer = preview.send(&preview.alice, &marker, json!([])).await;
+    let answer = preview.exchange(&preview.alice, &marker, json!([])).await;
     assert_eq!(answer["restart"], "forget");
 }
 
@@ -476,7 +502,9 @@ async fn a_full_account_can_still_turn_saving_off_and_delete() {
 async fn all_results_of_an_account_stay_below_one_hundred_megabytes() {
     let preview = Preview::new();
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    preview.send(&preview.alice, &marker, results([1])).await;
+    preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     let file = preview.alice_training();
     let mut list = fs::read_to_string(&file).unwrap();
     let header = list.lines().next().unwrap().len() + 1;
@@ -488,9 +516,9 @@ async fn all_results_of_an_account_stay_below_one_hundred_megabytes() {
     list.push('\n');
     fs::write(&file, list).unwrap();
 
-    let marker = preview.send(&preview.alice, &marker, json!([])).await["marker"].clone();
+    let marker = preview.exchange(&preview.alice, &marker, json!([])).await["marker"].clone();
     let entries = json!([long_result(3, 1001), long_result(4, 1000), result(5)]);
-    let answer = preview.send(&preview.alice, &marker, entries).await;
+    let answer = preview.exchange(&preview.alice, &marker, entries).await;
     assert_eq!(
         answer["refused"],
         json!([
@@ -508,18 +536,20 @@ async fn all_results_of_an_account_stay_below_one_hundred_megabytes() {
 async fn an_interrupted_write_leaves_the_results_before_it() {
     let mut preview = Preview::administered(&json!({}));
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    let sent = preview.send(&preview.alice, &marker, results([1])).await;
+    let sent = preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     let file = preview.alice_training();
     let whole = fs::read_to_string(&file).unwrap();
     let rest = format!("{}{}", r#"{"id":"result-000000002","#, " ".repeat(5000));
     fs::write(&file, format!("{whole}{rest}")).unwrap();
     preview.configure(&json!({}));
 
-    let answer = preview.send(&preview.alice, &marker, json!([])).await;
+    let answer = preview.exchange(&preview.alice, &marker, json!([])).await;
     assert_eq!(answer["entries"], results([1]));
     assert_eq!(answer["more"], false);
     let answer = preview
-        .send(&preview.alice, &sent["marker"], results([2]))
+        .exchange(&preview.alice, &sent["marker"], results([2]))
         .await;
     assert_eq!(answer["refused"], json!([]));
     let all = preview.device(&preview.alice).await;
@@ -532,7 +562,9 @@ async fn an_interrupted_write_leaves_the_results_before_it() {
 async fn a_damaged_file_is_never_taken_for_an_empty_one() {
     let preview = Preview::new();
     let marker = preview.device(&preview.alice).await["marker"].clone();
-    preview.send(&preview.alice, &marker, results([1])).await;
+    preview
+        .exchange(&preview.alice, &marker, results([1]))
+        .await;
     let whole = fs::read_to_string(preview.alice_training()).unwrap();
     for damaged in [
         String::new(),
@@ -619,7 +651,7 @@ async fn invalid_requests_save_nothing() {
     }
     assert!(!preview.alice_training().exists());
     let answer = preview
-        .send(
+        .exchange(
             &preview.alice,
             &marker,
             json!([{"id":id,"body":long(262_144)}]),
@@ -632,7 +664,7 @@ async fn invalid_requests_save_nothing() {
 async fn only_an_active_account_can_use_its_results() {
     let preview = Preview::administered(&json!({}));
     let marker = preview.device(&preview.bob).await["marker"].clone();
-    preview.send(&preview.bob, &marker, results([1])).await;
+    preview.exchange(&preview.bob, &marker, results([1])).await;
     let blocked = json!({"state":"blocked","storageBytes":8192});
     preview
         .api(
