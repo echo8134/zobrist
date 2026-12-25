@@ -102,20 +102,6 @@
   grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 110px);
 }
 
-/* The tile controls only need space in the row when they reach the board column. */
-.tileBoard .playerRow:first-child {
-  --above: calc((100cqh - var(--board-size)) / 2 - var(--player-height));
-  --beside: calc((100cqw - var(--board-size)) / 2);
-  --overlap: sign(
-    max(0px, var(--tile-close-inset) + var(--close-button-size) - var(--above))
-  );
-  padding-right: max(
-    var(--board-label-padding),
-    (var(--board-top-room) - var(--beside)) *
-    var(--overlap)
-  );
-}
-
 .playerLabel {
   flex: 1;
   min-width: 0;

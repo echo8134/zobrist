@@ -8,6 +8,8 @@ import type { ExerciseQuery } from "./ExerciseQuery";
 import type { ExerciseQuestion } from "./ExerciseQuestion";
 import type { GamesToAnalyse } from "./GamesToAnalyse";
 import type { PreparationQuery } from "./PreparationQuery";
+import type { PuzzleQuery } from "./PuzzleQuery";
+import type { PuzzleQuestion } from "./PuzzleQuestion";
 import type { SelectionAction } from "./SelectionAction";
 import type { TagEdit } from "./TagEdit";
 import type { TrainingMove } from "./TrainingMove";
@@ -80,7 +82,7 @@ destination: string, } | { "type": "ListExercisePlayers",
 /**
  * Collection containing the games.
  */
-path: string, } | { "type": "ListExercises" } & ExerciseQuery | { "type": "AnswerExercise" } & ExerciseQuestion | { "type": "TrainRepertoire" } & TrainingQuery | { "type": "AnswerTraining" } & TrainingMove | { "type": "RepertoireColors", 
+path: string, } | { "type": "ListExercises" } & ExerciseQuery | { "type": "AnswerExercise" } & ExerciseQuestion | { "type": "ListPuzzles" } & PuzzleQuery | { "type": "AnswerPuzzle" } & PuzzleQuestion | { "type": "TrainRepertoire" } & TrainingQuery | { "type": "AnswerTraining" } & TrainingMove | { "type": "RepertoireColors", 
 /**
  * Collection containing the games.
  */
@@ -144,7 +146,11 @@ member?: DatabaseMember,
 /**
  * The new native database path.
  */
-destination: string, } | { "type": "ImportChessBase", 
+destination: string, } | { "type": "PlaceNewDatabase", 
+/**
+ * The name for the database, without an ending.
+ */
+name: string, } | { "type": "ImportChessBase", 
 /**
  * The chosen CBH or 2CBH header, beside its companions.
  */

@@ -44,6 +44,7 @@ import { components, type PageName } from "../components/list";
 import { opensGameInBackground } from "../controls/GameRows";
 import type { MenuAction } from "../controls/Menu";
 import { answersOnTheirWay, ask } from "../ipc";
+import { Assistant } from "./Assistant";
 import { addStep, FeedbackSteps, noSteps, visitOf } from "./FeedbackSteps";
 import styles from "./Frame.module.css";
 import { IconBar } from "./IconBar";
@@ -166,6 +167,8 @@ export function Frame() {
   }>();
   const [iconBarOpen, setIconBarOpen] = useState(sidebarOpensAtStart);
   const [recording, setRecording] = useState(noSteps);
+  // Absent until the first opening, so that the app reads no key before.
+  const [assistantOpen, setAssistantOpen] = useState<boolean>();
   const workspaces = useMemo(() => new Map<number, Workspace>(), []);
   // A page tab keeps every page it showed, so a page that returns to it keeps its place.
   const visited = useMemo(() => new Map<number, Set<PageName>>(), []);
@@ -588,10 +591,13 @@ export function Frame() {
     onTablebaseFilesChange: () =>
       updateTablebaseFiles((revision) => revision + 1),
   } as const;
-  const receiving = receivingBoards(shown).map(({ tab, name }) => ({
-    ...gameOf(tab, change),
-    name,
-  }));
+  const receiving = {
+    boards: receivingBoards(shown).map(({ tab, name }) => ({
+      ...gameOf(tab, change),
+      name,
+    })),
+    databaseWritten: (path: string) => tell("databaseWritten", { path }),
+  };
   const filesTab = pageTabs.find((tab) => tab.id === shown.startPage);
   /** The page takes the open picker of the pair in view, or else a tab of its own. */
   const showPage = (chosen: PageName) => {
@@ -775,6 +781,8 @@ export function Frame() {
             ? page
             : undefined
         }
+        assistantOpen={!!assistantOpen}
+        onAssistant={() => setAssistantOpen(!assistantOpen)}
         onChoose={showPage}
         onOpen={(chosen) => change({ type: "openPage", page: chosen })}
         onDrag={(dragged, event) =>
@@ -961,6 +969,17 @@ export function Frame() {
           </div>
         )}
       </div>
+      {assistantOpen !== undefined && (
+        <Assistant
+          open={assistantOpen}
+          onClose={() => {
+            setAssistantOpen(false);
+            document
+              .querySelector<HTMLElement>('nav [aria-haspopup="dialog"]')
+              ?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

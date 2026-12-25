@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { useContext, useRef, useState } from "react";
 import { ReceivingBoards } from "../component";
+import type { GamePicture } from "../generated/GamePicture";
 import type { InsertedGame } from "../generated/InsertedGame";
 import type { NotationMove } from "../generated/NotationMove";
 import { ask } from "../ipc";
@@ -86,40 +87,59 @@ function moveAt(
   return undefined;
 }
 
+/** Where a new variation or citation stands, like `after 1. e4`. */
+function placeText({ notation }: GamePicture, place: readonly number[]) {
+  const move = moveAt(notation, place);
+  return move
+    ? `after ${move.number}${move.side === "white" ? "." : "..."} ${move.text}`
+    : "at the start";
+}
+
 /**
- * Makes the menu entry that puts a whole game on one of the open boards. There is none without
- * such a board. `run` shows what happened or why nothing did.
+ * Makes the menu entries that insert or cite a game on one of the open boards. There are none
+ * without such a board. `run` shows what happened or why nothing did.
  */
-export function useInsertEntry(run: (work: () => Promise<string>) => void) {
-  const boards = useContext(ReceivingBoards);
-  return (
-    source: Omit<InsertedGame, "game">,
-  ): MenuAction | Submenu | undefined => {
-    const entries = boards.map(({ id, draw, name }) => ({
-      name,
-      disabled: false,
-      run: () =>
-        run(async () => {
-          const { answer } = await ask({
-            type: "InsertGame",
-            game: id,
-            ...source,
-          });
-          if (answer.type === "Refused") throw new Error(answer.reason);
-          if (answer.type === "Present")
-            return `${name} already has all moves of this game`;
-          draw(answer.picture);
-          const move = moveAt(answer.picture.notation, answer.after);
-          return move
-            ? `Inserted after ${move.number}${move.side === "white" ? "." : "..."} ${move.text}`
-            : "Inserted at the start";
-        }),
-    }));
-    const [only] = entries;
-    if (only && entries.length === 1)
-      return { ...only, name: `Insert into ${only.name}` };
-    return only && { name: "Insert into", entries };
-  };
+export function useBoardEntries(run: (work: () => Promise<string>) => void) {
+  const { boards, databaseWritten } = useContext(ReceivingBoards);
+  type Receiving = (typeof boards)[number];
+  type Source = Omit<InsertedGame, "game">;
+  async function insert({ id, draw, name }: Receiving, source: Source) {
+    const { answer } = await ask({ type: "InsertGame", game: id, ...source });
+    if (answer.type === "Refused") throw new Error(answer.reason);
+    if (answer.type === "Present")
+      return `${name} already has all moves of this game`;
+    draw(answer.picture);
+    return `Inserted ${placeText(answer.picture, answer.after)}`;
+  }
+  async function cite({ id, draw }: Receiving, source: Source) {
+    const { answer } = await ask({ type: "CiteGame", game: id, ...source });
+    if (answer.type === "Refused") throw new Error(answer.reason);
+    const { picture, database } = answer;
+    databaseWritten(database);
+    draw(picture);
+    const place = placeText(picture, picture.place);
+    return answer.new
+      ? `Cited ${place}. Reference Games has a copy.`
+      : `Already cited ${place}`;
+  }
+  return (source: Source): (MenuAction | Submenu)[] =>
+    (
+      [
+        ["Insert into", insert],
+        ["Cite in", cite],
+      ] as const
+    ).flatMap(([label, work]) => {
+      const entries = boards.map((board) => ({
+        name: board.name,
+        disabled: false,
+        run: () => run(() => work(board, source)),
+      }));
+      const [only] = entries;
+      if (!only) return [];
+      return entries.length === 1
+        ? { ...only, name: `${label} ${only.name}` }
+        : { name: label, entries };
+    });
 }
 
 /** The button in the bar with everything that the menu of a selected game offers. */

@@ -23,7 +23,6 @@ const home = { page: "Home", icon: Folder } as const;
 const pages: readonly { page: PageName; icon: LucideIcon }[] = [
   home,
   { page: "Feedback", icon: Info },
-  { page: "Assistant", icon: Bot },
   ...components.flatMap((entry) =>
     "page" in entry &&
     entry.name !== "Databases" &&
@@ -49,7 +48,6 @@ export function pageEntry(shown: PageName) {
 /** The pages whose entries stand at the bottom of the icon bar. */
 const lowerGroup: ReadonlySet<PageName> = new Set([
   "Feedback",
-  "Assistant",
   "User",
   "Settings",
 ]);
@@ -59,6 +57,8 @@ type Props = {
   /** Marks Feedback while the window records feedback steps. */
   recording?: boolean;
   currentPage: PageName | undefined;
+  assistantOpen: boolean;
+  onAssistant: () => void;
   onChoose: (page: PageName) => void;
   /** Ctrl+click asks for a tab of its own that stays. */
   onOpen: (page: PageName) => void;
@@ -71,6 +71,8 @@ export function IconBar({
   open,
   recording,
   currentPage,
+  assistantOpen,
+  onAssistant,
   onChoose,
   onOpen,
   onDrag,
@@ -78,11 +80,26 @@ export function IconBar({
   onCancelDrag,
 }: Props) {
   const drag = useTabDrag(onDrag, onDrop, onCancelDrag);
+  const assistant = (
+    <button
+      type="button"
+      key="Assistant"
+      className={entry}
+      aria-label="Assistant"
+      title={open ? undefined : "Assistant"}
+      aria-haspopup="dialog"
+      aria-expanded={assistantOpen}
+      onClick={onAssistant}
+    >
+      <Bot />
+      <span className={name}>Assistant</span>
+    </button>
+  );
   const entries = (lower: boolean) => (
     <div className={group}>
       {pages
         .filter(({ page }) => lowerGroup.has(page) === lower)
-        .map(({ page, icon: Icon }) => (
+        .flatMap(({ page, icon: Icon }) => [
           <button
             key={page}
             type="button"
@@ -107,8 +124,10 @@ export function IconBar({
           >
             <Icon />
             <span className={name}>{label(page)}</span>
-          </button>
-        ))}
+          </button>,
+          // The Assistant is a window over the page, not a page.
+          ...(page === "Feedback" ? [assistant] : []),
+        ])}
     </div>
   );
   return (

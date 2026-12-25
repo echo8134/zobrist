@@ -1,4 +1,3 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   use,
   useCallback,
@@ -10,16 +9,17 @@ import {
 } from "react";
 import { ExerciseBoard, LibraryRevision, type PageApp } from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
-import { IconButton } from "../../controls/IconButton";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { Exercise } from "../../generated/Exercise";
 import type { ExerciseAnswer } from "../../generated/ExerciseAnswer";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
 import { ask, errorText } from "../../ipc";
+import { openGame, Positions } from "./Positions";
+import { Puzzles } from "./Puzzles";
 import styles from "./TacticsPage.module.css";
 
 const { page, choices, exercise, board, panel, actions } = exercisePage;
-const { game, lines, pager } = styles;
+const { game, lines } = styles;
 
 /** The names from Files, or paths where two databases have the same name. */
 export function databaseChoices(
@@ -74,11 +74,13 @@ export function TacticsPage({
   const [databases, setDatabases] = useState<
     { path: string; name: string }[] | string
   >();
-  const [path, choose] = useState("");
+  const [path, setPath] = useState("");
+  const [kind, setKind] = useState<Kind>();
   const asked = useSyncExternalStore(subscribe, () => toSolve);
   useEffect(() => {
     if (!active || !asked) return;
-    choose(asked);
+    setPath(asked);
+    setKind("mistakes");
     solveMistakes(undefined);
   }, [active, asked]);
 
@@ -114,7 +116,13 @@ export function TacticsPage({
   const select = (
     <label>
       Database
-      <select value={chosen} onChange={(event) => choose(event.target.value)}>
+      <select
+        value={chosen}
+        onChange={(event) => {
+          setPath(event.target.value);
+          setKind(undefined);
+        }}
+      >
         <option value="" disabled>
           Choose database
         </option>
@@ -129,9 +137,16 @@ export function TacticsPage({
   return (
     <div className={page}>
       {chosen ? (
-        <Players key={chosen} path={chosen} app={app} active={active}>
+        <Contents
+          key={chosen}
+          path={chosen}
+          kind={kind}
+          setKind={setKind}
+          app={app}
+          active={active}
+        >
           {select}
-        </Players>
+        </Contents>
       ) : (
         <>
           <div className={choices}>{select}</div>
@@ -139,20 +154,34 @@ export function TacticsPage({
             Choose a database with analysed games. You get the positions in
             which a move was marked as a mistake, and you look for a better one.
           </p>
+          <p>
+            Or choose a database of puzzles. Each of its games starts from a set
+            position and has the solution as its moves.
+          </p>
         </>
       )}
     </div>
   );
 }
 
-/** Asks whose mistakes to show. The owner of the database is chosen at the start. */
-function Players({
+type Kind = "puzzles" | "mistakes";
+
+/**
+ * Asks what to solve and whose mistakes to show. A database that starts with a puzzle shows
+ * puzzles first, and any other the mistakes of its owner.
+ */
+function Contents({
   path,
+  kind,
+  setKind,
   app,
   active,
   children,
 }: {
   path: string;
+  /** The choice of the player, if there is one. */
+  kind: Kind | undefined;
+  setKind: (kind: Kind) => void;
   app: PageApp;
   active: boolean;
   children: React.ReactNode;
@@ -160,6 +189,7 @@ function Players({
   const library = use(LibraryRevision);
   const [players, setPlayers] = useState<string[]>();
   const [player, choose] = useState<string | null>(null);
+  const [startsWithPuzzle, setStartsWithPuzzle] = useState(false);
   const [problem, report] = useState<string>();
 
   const receive = useEffectEvent((names: string[], owner: string | null) => {
@@ -174,8 +204,10 @@ function Players({
     if (!active) return;
     let current = true;
     ask({ type: "ListExercisePlayers", path }).then(
-      ({ players, owner }) => {
-        if (current) receive(players, owner);
+      ({ players, owner, puzzles }) => {
+        if (!current) return;
+        receive(players, owner);
+        setStartsWithPuzzle(puzzles);
       },
       (cause) => {
         if (current) report(errorText(cause));
@@ -186,11 +218,26 @@ function Players({
     };
   }, [path, active, library]);
 
+  const solving = kind ?? (startsWithPuzzle ? "puzzles" : "mistakes");
   return (
     <>
       <div className={choices}>
         {children}
         {players && (
+          <label>
+            Solve
+            <select
+              value={solving}
+              onChange={({ target: { value } }) =>
+                setKind(value === "puzzles" ? value : "mistakes")
+              }
+            >
+              <option value="puzzles">Puzzles</option>
+              <option value="mistakes">Marked mistakes</option>
+            </select>
+          </label>
+        )}
+        {players && solving === "mistakes" && (
           <label>
             Mistakes by
             <select
@@ -206,7 +253,10 @@ function Players({
         )}
       </div>
       {problem && <p role="alert">{problem}</p>}
-      {players && (
+      {players && solving === "puzzles" && (
+        <Puzzles path={path} app={app} active={active} />
+      )}
+      {players && solving === "mistakes" && (
         <Exercises
           key={player}
           path={path}
@@ -230,95 +280,34 @@ function Exercises({
   app: PageApp;
   active: boolean;
 }) {
-  const library = use(LibraryRevision);
-  const [found, setFound] = useState<Exercise[]>([]);
-  const [next, setNext] = useState<number | null>(1);
-  const [index, goTo] = useState(0);
-  const [problem, report] = useState<string>();
-  const shown = found[index];
-  // The next games are read while the player still solves the last known position.
-  const wanted = active && problem === undefined && index >= found.length - 1;
-
-  const lookAgain = useEffectEvent(() => {
-    if (next === null) setNext((found.at(-1)?.number ?? 0) + 1);
-  });
-  // A database only grows at its end, so the positions found so far stay.
-  useEffect(() => {
-    if (active) lookAgain();
-  }, [active, library]);
-
-  useEffect(() => {
-    if (!wanted || next === null) return;
-    let current = true;
-    ask({ type: "ListExercises", path, player, from: next }).then(
-      (answer) => {
-        if (!current) return;
-        setFound((earlier) => [...earlier, ...answer.exercises]);
-        setNext(answer.next);
-      },
-      (cause) => {
-        if (current) report(errorText(cause));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [wanted, next, path, player, library]);
-
-  const alert = problem && (
-    <p role="alert">
-      {problem}{" "}
-      <button
-        type="button"
-        className="actionButton"
-        onClick={() => report(undefined)}
-      >
-        Try again
-      </button>
-    </p>
+  const look = useCallback(
+    async (from: number) => {
+      const answer = await ask({ type: "ListExercises", path, player, from });
+      return { found: answer.exercises, next: answer.next };
+    },
+    [path, player],
   );
-  if (!shown)
-    return (
-      alert ||
-      (next === null ? (
-        <NoMistakes player={player} />
-      ) : (
-        <p role="status">
-          Looking for mistakes from game {next.toLocaleString("en")} on…
-        </p>
-      ))
-    );
   return (
-    <>
-      {alert}
-      <OneExercise
-        key={`${shown.number}-${shown.ply}`}
-        path={path}
-        exercise={shown}
-        app={app}
-        next={index + 1 < found.length ? () => goTo(index + 1) : undefined}
-      >
-        <nav className={pager} aria-label="Positions">
-          <IconButton
-            name="Previous position"
-            icon={ChevronLeft}
-            disabled={index === 0}
-            onClick={() => goTo(index - 1)}
-          />
-          <span>
-            {(index + 1).toLocaleString("en")} of{" "}
-            {found.length.toLocaleString("en")}
-            {next !== null && "+"}
-          </span>
-          <IconButton
-            name="Skip to next position"
-            icon={ChevronRight}
-            disabled={index + 1 >= found.length}
-            onClick={() => goTo(index + 1)}
-          />
-        </nav>
-      </OneExercise>
-    </>
+    <Positions
+      active={active}
+      look={look}
+      waiting={(from) =>
+        `Looking for mistakes from game ${from.toLocaleString("en")} on…`
+      }
+      none={<NoMistakes player={player} />}
+    >
+      {({ shown, next, pager }) => (
+        <OneExercise
+          key={`${shown.number}-${shown.ply}`}
+          path={path}
+          exercise={shown}
+          app={app}
+          next={next}
+        >
+          {pager}
+        </OneExercise>
+      )}
+    </Positions>
   );
 }
 
@@ -387,23 +376,8 @@ function OneExercise({
   );
 
   async function open() {
-    const stillHere = app.followSelection();
-    const target = { path, number, ply };
     report(undefined);
-    try {
-      const { answer } = await ask({ type: "OpenDatabaseGame", ...target });
-      if (answer.type === "Refusal")
-        report(answer.system ?? `Game ${number} could not be opened.`);
-      else
-        app.openOnBoard({
-          game: answer.game,
-          picture: answer.picture,
-          databaseTarget: target,
-          background: !stillHere(),
-        });
-    } catch (cause) {
-      report(errorText(cause));
-    }
+    report(await openGame(app, { path, number, ply }));
   }
 
   return (

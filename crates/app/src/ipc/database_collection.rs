@@ -5,6 +5,7 @@ mod exercises;
 mod game_analysis;
 pub(super) mod library;
 mod open_files;
+mod puzzles;
 mod selection;
 mod training;
 mod upgrades;
@@ -20,6 +21,7 @@ pub use exercises::{
 pub use game_analysis::{Evaluated, GameAnalysis, GamesToAnalyse};
 pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mark_mistakes};
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
+pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion};
 pub use selection::SelectionAction;
 pub(super) use selection::chosen;
 pub use training::{
@@ -149,6 +151,10 @@ pub enum DatabaseRequest {
     ListExercises(ExerciseQuery),
     /// Judge a move in an exercise, or tell the solution without one.
     AnswerExercise(ExerciseQuestion),
+    /// Find games that start from a set position and hold its solution.
+    ListPuzzles(PuzzleQuery),
+    /// Judge a move in a puzzle, or tell the solution without one.
+    AnswerPuzzle(PuzzleQuestion),
     /// Ask for the next move in a repertoire.
     TrainRepertoire(TrainingQuery),
     /// Judge a move in a training, or tell the move without one, and keep the progress.
@@ -212,6 +218,11 @@ pub enum DatabaseRequest {
         /// The new native database path.
         destination: PathBuf,
     },
+    /// Choose a free path in the library for a new database, without asking the player.
+    PlaceNewDatabase {
+        /// The name for the database, without an ending.
+        name: String,
+    },
     /// Convert a CBH or 2CBH collection to a new native database and register it.
     ImportChessBase {
         /// The chosen CBH or 2CBH header, beside its companions.
@@ -250,7 +261,15 @@ impl DatabaseRequest {
             .path()
             .app_local_data_dir()
             .map_err(io::Error::other)?;
-        self.apply(&directory, write)
+        #[cfg(target_os = "android")]
+        let imports = matches!(self, Self::ImportDatabase { .. });
+        let answer = self.apply(&directory, write);
+        #[cfg(target_os = "android")]
+        if imports && let Ok(cache) = window.path().app_cache_dir() {
+            // The import is over either way, and the next start deletes a copy that stayed.
+            super::picked_files::clear(&cache).ok();
+        }
+        answer
     }
 
     fn apply(self, directory: &Path, write: Option<&RunningWrite>) -> io::Result<Response> {
@@ -282,6 +301,8 @@ impl DatabaseRequest {
             Self::ListExercisePlayers { path } => exercises::players(&path),
             Self::ListExercises(query) => query.list(),
             Self::AnswerExercise(question) => question.answer(),
+            Self::ListPuzzles(query) => query.list(),
+            Self::AnswerPuzzle(question) => question.answer(),
             Self::TrainRepertoire(query) => query.start(directory, training::now()?),
             Self::RepertoireColors { path, change } => training::colors(directory, path, change),
             Self::AnswerTraining(played) => played.answer(directory, training::now()?),
@@ -321,6 +342,7 @@ impl DatabaseRequest {
                 write,
             )
             .map(Response::ImportDatabase),
+            Self::PlaceNewDatabase { name } => library::place(directory, &name),
             Self::ImportChessBase {
                 source,
                 destination,
@@ -407,12 +429,7 @@ pub(super) fn import_database(
     let (report, catalog) = match source {
         ImportSource::File(source, member) => {
             file_name(source)?;
-            if !super::file_collection::is_database_source(source) {
-                return Err(io::Error::new(
-                    ErrorKind::InvalidInput,
-                    "Choose a .pgn, .zip or .pgn.zst file.",
-                ));
-            }
+            super::file_collection::check_database_source(source)?;
             import_pgn_for_task(
                 source,
                 member.map(|file| (file.name.as_str(), file.crc32)),
@@ -686,6 +703,36 @@ mod tests {
         DatabaseRequest::RemoveDatabase { path: path.clone() }.apply(&directory, None)?;
         drop(fs::File::options().write(true).open(&path)?);
         fs::remove_dir_all(directory)
+    }
+
+    #[test]
+    fn a_new_database_gets_a_free_place_in_the_library_without_a_question() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let directory = folder.path().join("data");
+        fs::create_dir(&directory)?;
+        let place = |name| {
+            let request: DatabaseRequest =
+                serde_json::from_value(json!({"type":"PlaceNewDatabase", "name":name}))?;
+            request
+                .apply(&directory, None)
+                .map(|answer| json!(answer)["path"].clone())
+        };
+        let own = directory.join("Databases");
+        assert_eq!(
+            place("Caro-Kann: Advance")?,
+            json!(own.join("Caro-Kann - Advance.zobrist"))
+        );
+        fs::write(own.join("Endgames.zobrist"), "")?;
+        assert_eq!(place("Endgames")?, json!(own.join("Endgames 2.zobrist")));
+
+        let library = folder.path().join("Chess");
+        fs::create_dir(&library)?;
+        crate::ipc::local_library::choose(&directory, Some(&library))?;
+        assert_eq!(
+            place("Endgames")?,
+            json!(library.join("Databases").join("Endgames.zobrist"))
+        );
+        Ok(())
     }
 
     #[test]

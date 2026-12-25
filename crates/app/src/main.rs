@@ -12,8 +12,8 @@ use tauri::{DragDropEvent, Manager as _, RunEvent, WindowEvent};
 use tauri_plugin_dialog::DialogExt as _;
 use zobrist_app::answer_requests;
 use zobrist_app::ipc::{
-    AccountConnection, CloudAccess, CloudState, SharedGames, ZobristAccount, lock_profile,
-    prepare_demo,
+    AccountConnection, AssistantState, CloudAccess, CloudState, SharedGames, ZobristAccount,
+    lock_profile, prepare_demo,
 };
 
 /// Reads Zobrist Cloud preview access. Standard input is touched only when the origin variable
@@ -75,6 +75,7 @@ fn main() -> tauri::Result<ExitCode> {
         .plugin(tauri_plugin_dialog::init())
         .manage(AccountConnection::default())
         .manage(account.clone())
+        .manage(AssistantState::default())
         // Read here, before the WebView or an engine exists, so no child process can take it.
         .manage(CloudState::new(cloud_access(), account))
         .manage(SharedGames::with_history(Ok(directory)))

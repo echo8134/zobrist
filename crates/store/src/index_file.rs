@@ -60,6 +60,7 @@ use crate::codec::{
     write_number,
 };
 use crate::list_tables::{ListFields, ListTables, Selection};
+use crate::query::Filter;
 use crate::storage::{Source, VALUES};
 use crate::writer::Output;
 use crate::{Database, PendingWrite, PgnGameRow, StagingDirectory, pgn_year};
@@ -159,6 +160,20 @@ impl Key {
 
 fn number_bytes(games: u64) -> usize {
     if games <= 1 << 24 { 3 } else { 4 }
+}
+
+/// The bytes of this many offsets of tag values with their checksums.
+fn sealed_offsets(offsets: u64) -> u64 {
+    offsets * 8 + offsets.div_ceil(GROUP as u64) * 4
+}
+
+/// The bytes before the games of a list, with their checksum.
+fn head_length(list: &[u8]) -> io::Result<usize> {
+    let moves = list
+        .get(14..16)
+        .and_then(<[u8]>::first_chunk)
+        .ok_or_else(damaged)?;
+    Ok(16 + usize::from(u16::from_le_bytes(*moves)) * LIST_COUNTS + 4)
 }
 
 fn read_fixed(bytes: &[u8]) -> u64 {
@@ -951,7 +966,7 @@ impl IndexPiece {
             .checked_sub(before.values)
             .ok_or_else(damaged)?
             .div_ceil(VALUE_STRIDE);
-        let offsets = offsets * 8 + offsets.div_ceil(GROUP as u64) * 4;
+        let offsets = sealed_offsets(offsets);
         if first != before.games
             || games == 0
             || u32::try_from(games).is_err()
@@ -998,6 +1013,71 @@ impl IndexPiece {
             lists,
             values_offset,
         })
+    }
+
+    /// Reads every region and finds damage. The directories were verified when it was opened.
+    pub(super) fn verify(&self) -> io::Result<()> {
+        let mut every_game = self.select(&Filter::default())?;
+        self.visit_rows(&every_game, &|(), _| (), &mut |()| ())?;
+        self.years()?;
+        self.verify_lists(&mut every_game)?;
+        let blocks = self.values().div_ceil(VALUE_STRIDE);
+        for block in (0..blocks).step_by(GROUP) {
+            self.value_offset(block)?;
+        }
+        self.verify_positions(self.values_offset + sealed_offsets(blocks))
+    }
+
+    /// Reads the lists and buckets, which start at this offset, in their order in the file.
+    fn verify_positions(&self, start: u64) -> io::Result<()> {
+        const BUCKETS: usize = 512;
+        let end = |place: u64| (place >> 24).checked_add(place & 0xff_ffff);
+        let runs: Vec<_> = self.buckets.chunks(BUCKETS).collect();
+        in_order(
+            runs.len(),
+            |run| {
+                let mut offset = match run.checked_sub(1) {
+                    Some(before) => end(runs[before][BUCKETS - 1]).ok_or_else(damaged)?,
+                    None => start,
+                };
+                for &place in runs[run] {
+                    let end = end(place).ok_or_else(damaged)?;
+                    let length = end.checked_sub(offset).ok_or_else(damaged)?;
+                    let length = usize::try_from(length).map_err(|_| damaged())?;
+                    let bytes = self.bytes(offset, length)?;
+                    let lists = (place >> 24).checked_sub(offset).ok_or_else(damaged)?;
+                    let lists = usize::try_from(lists).map_err(|_| damaged())?;
+                    let (lists, bucket) = bytes.split_at_checked(lists).ok_or_else(damaged)?;
+                    self.verify_stored_lists(lists)?;
+                    unseal(bucket)?;
+                    offset = end;
+                }
+                if run + 1 == runs.len() && offset != self.length {
+                    return Err(damaged());
+                }
+                Ok(())
+            },
+            Ok,
+        )
+    }
+
+    fn verify_stored_lists(&self, mut lists: &[u8]) -> io::Result<()> {
+        let width = number_bytes(self.games()) + 2;
+        while !lists.is_empty() {
+            let (head, after) = lists
+                .split_at_checked(head_length(lists)?)
+                .ok_or_else(damaged)?;
+            let mut counted = &unseal(head)?[10..];
+            let count = u32::from_le_bytes(crate::read_bytes(&mut counted)?);
+            let count = usize::try_from(count).map_err(|_| damaged())?;
+            let length = count * width + count.div_ceil(GROUP) * 4;
+            let (games, rest) = after.split_at_checked(length).ok_or_else(damaged)?;
+            for group in games.chunks(GROUP * width + 4) {
+                unseal(group)?;
+            }
+            lists = rest;
+        }
+        Ok(())
     }
 
     /// The number of games that this index covers.
@@ -1241,12 +1321,8 @@ impl IndexPiece {
     fn list(&self, key: Key, offset: u64) -> io::Result<Option<List>> {
         let available = usize::try_from(self.length.saturating_sub(offset)).unwrap_or(usize::MAX);
         let mut start = self.bytes(offset, available.min(LIST_START))?;
-        let moves = start
-            .get(14..16)
-            .and_then(<[u8]>::first_chunk)
-            .ok_or_else(damaged)?;
-        let moves = usize::from(u16::from_le_bytes(*moves));
-        let length = 16 + moves * LIST_COUNTS + 4;
+        let length = head_length(&start)?;
+        let moves = (length - 20) / LIST_COUNTS;
         let mut head = unseal(start.get(..length).ok_or_else(damaged)?)?;
         if crate::read_bytes(&mut head)? != key.bytes() {
             return Ok(None);

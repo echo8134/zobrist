@@ -1,6 +1,8 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { BoardSettingsForm } from "../board/BoardSettings";
 import { CloudButton } from "../controls/CloudCatalog";
+import { ThemeSettings } from "../frame/Theme";
 import { Analyses, type Editor } from "./Analyses";
 import {
   type Analysis,
@@ -68,6 +70,7 @@ type Part = ReactElement<{
   name?: string;
   label?: string;
   title?: string;
+  href?: string;
   value?: string;
   checked?: boolean;
   disabled?: boolean;
@@ -84,6 +87,7 @@ type Part = ReactElement<{
   edit?: (intent: object) => void;
   focused?: boolean;
   panel?: { content: ReactNode };
+  controls?: Record<string, ReactNode>;
   active?: boolean;
   split?: Parameters<typeof CloudButton>[0]["split"];
   "aria-label"?: string;
@@ -110,7 +114,6 @@ const editAnalysis = vi.fn(async (pgn: string, place: number[]) => ({
 }));
 const save = vi.fn<() => Promise<Analysis>>();
 const api = { analyses, analysis, editAnalysis, save } as unknown as Client;
-const setTheme = vi.fn();
 const confirm = vi.fn<() => boolean>();
 const onPending = () => {};
 const keys = new Set<(event: object) => void>();
@@ -165,8 +168,6 @@ function draw() {
       },
       account: <button type="submit">Sign out</button>,
       feedback: null,
-      theme: "System",
-      setTheme,
     });
     for (const { props } of parts(page)) {
       const { ref, children } = props;
@@ -294,7 +295,6 @@ beforeEach(() => {
   analyses.mockReset().mockResolvedValue({ items: [saved] });
   analysis.mockReset().mockResolvedValue(saved);
   editAnalysis.mockClear();
-  setTheme.mockClear();
   confirm.mockReset().mockReturnValue(true);
   openWindow(1280);
   vi.stubGlobal("document", {
@@ -581,22 +581,36 @@ test("a search result replaces a changed draft only after the player agrees", as
   expect(workspace()?.focused).toBe(true);
 });
 
-test("User holds the account controls and Settings switches the theme", async () => {
+test("User holds the account controls and Settings the themes of the desktop app", async () => {
   await settle();
+  await press("View");
+  const view = parts(page).find(({ props }) => props.entries);
+  expect(view?.props.entries?.map(({ name }) => name)).toEqual([
+    "My analyses",
+    "Refresh analyses",
+    "Cloud",
+  ]);
   const signOut = () =>
     parts(page).filter((part) => nameOf(part) === "Sign out");
   expect(signOut()).toHaveLength(0);
   await press("User");
   expect(signOut()).not.toHaveLength(0);
   await press("Settings");
-  const choices = parts(page).filter(({ type }) => type === "input");
-  expect(choices.map(({ props }) => [props.value, props.checked])).toEqual([
-    ["System", true],
-    ["Light", false],
-    ["Dark", false],
+  const controls =
+    parts(page).find(({ props }) => props.controls)?.props.controls ?? {};
+  expect(Object.keys(controls)).toEqual(["Board appearance", "Theme"]);
+  const board = parts(controls["Board appearance"]);
+  expect(board).toContainEqual(<BoardSettingsForm moveHints={false} />);
+  expect(controls["Theme"]).toEqual(<ThemeSettings />);
+  const licenses = board.filter(({ type }) => type === "a");
+  expect(licenses.map(({ props }) => [props.children, props.href])).toEqual([
+    ["Cburnett", "/pieces/cburnett/LICENSE.txt"],
+    ["Merida", "/pieces/merida/LICENSE.txt"],
+    ["MPChess", "/pieces/mpchess/LICENSE.txt"],
+    ["Chessnut", "/pieces/chessnut/LICENSE.txt"],
+    ["Studio", "/pieces/studio/LICENSE.txt"],
+    ["Firi", "/pieces/firi/LICENSE.txt"],
   ]);
-  choices[2]?.props.onChange?.({});
-  expect(setTheme.mock.calls).toEqual([["Dark"]]);
 });
 
 test("Databases and the View menu still reach the saved analyses", async () => {
