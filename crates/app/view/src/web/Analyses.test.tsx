@@ -1,5 +1,6 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { BoardSettingsForm } from "../board/BoardSettings";
 import { CloudButton } from "../controls/CloudCatalog";
 import { ThemeSettings } from "../frame/Theme";
 import { Analyses, type Editor } from "./Analyses";
@@ -85,6 +86,7 @@ type Part = ReactElement<{
   edit?: (intent: object) => void;
   focused?: boolean;
   panel?: { content: ReactNode };
+  controls?: Record<string, ReactNode>;
   active?: boolean;
   split?: Parameters<typeof CloudButton>[0]["split"];
   "aria-label"?: string;
@@ -592,7 +594,12 @@ test("User holds the account controls and Settings the themes of the desktop app
   await press("User");
   expect(signOut()).not.toHaveLength(0);
   await press("Settings");
-  expect(parts(page).map(({ type }) => type)).toContain(ThemeSettings);
+  const { controls } =
+    parts(page).find(({ props }) => props.controls)?.props ?? {};
+  expect(controls).toEqual({
+    "Board appearance": <BoardSettingsForm moveHints={false} />,
+    Theme: <ThemeSettings />,
+  });
 });
 
 test("Databases and the View menu still reach the saved analyses", async () => {

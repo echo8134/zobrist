@@ -24,6 +24,7 @@ import {
 } from "react";
 import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
 import menuStyles from "../board/BoardMenus.module.css";
+import { BoardSettingsForm } from "../board/BoardSettings";
 import type { GameEdit } from "../component";
 import {
   CloudButton,
@@ -36,6 +37,7 @@ import { Menu } from "../controls/Menu";
 import { searchText } from "../controls/searchText";
 import { ToolbarButton } from "../controls/ToolbarButton";
 import iconBarStyles from "../frame/IconBar.module.css";
+import { SettingsCategories } from "../frame/SettingsCategories";
 import { ThemeSettings } from "../frame/Theme";
 import tabs from "../frame/TopBar.module.css";
 import type { GamePicture } from "../generated/GamePicture";
@@ -901,8 +903,13 @@ export function Analyses({
           {page === "Accounts" && accounts}
           {page === "User" && <div className="account">{account}</div>}
           {page === "Settings" && (
-            <div className="desktop settings">
-              <ThemeSettings />
+            <div className="desktop">
+              <SettingsCategories
+                controls={{
+                  "Board appearance": <BoardSettingsForm moveHints={false} />,
+                  Theme: <ThemeSettings />,
+                }}
+              />
             </div>
           )}
         </section>

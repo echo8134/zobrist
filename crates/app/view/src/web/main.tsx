@@ -1,9 +1,10 @@
 import "@fontsource-variable/inter";
 import "./web.css";
 import { LogOut } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { BoardSettingsProvider } from "../board/BoardSettings";
 import { IconButton } from "../controls/IconButton";
 import { Accounts, StorageUse } from "./Accounts";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
@@ -331,4 +332,10 @@ function Workspace({
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing root in web.html");
 startWebTheme();
-createRoot(root).render(<App />);
+createRoot(root).render(
+  <Suspense>
+    <BoardSettingsProvider>
+      <App />
+    </BoardSettingsProvider>
+  </Suspense>,
+);

@@ -221,11 +221,7 @@ export function AnalysisWorkspace({
   return (
     <BoardIdentity value={identity}>
       <FaceIdentity value={identity}>
-        <div
-          className={workspace}
-          data-piece-set="cburnett"
-          data-board-palette="fjord"
-        >
+        <div className={workspace}>
           <div
             className={tiles}
             data-panel={panel?.shown || undefined}
