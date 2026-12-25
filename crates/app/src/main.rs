@@ -101,6 +101,16 @@ fn follow_links(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn tell_dropped_files(window: &tauri::Window, paths: &[std::path::PathBuf]) {
+    if let Some(view) = window.get_webview_window(window.label()) {
+        let paths: Vec<_> = paths.iter().map(|path| path.to_str()).collect();
+        let detail = serde_json::json!({ "paths": paths });
+        drop(view.eval(format!(
+            "window.dispatchEvent(new CustomEvent('zobrist-file-drop', {{detail: {detail}}}));"
+        )));
+    }
+}
+
 fn main() -> tauri::Result<ExitCode> {
     let context = tauri::generate_context!();
     let identifier = &context.config().identifier;
@@ -151,14 +161,8 @@ fn main() -> tauri::Result<ExitCode> {
                         .show(|_| {});
                 }
             }
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event
-                && let Some(view) = window.get_webview_window(window.label())
-            {
-                let paths: Vec<_> = paths.iter().map(|path| path.to_str()).collect();
-                let detail = serde_json::json!({ "paths": paths });
-                drop(view.eval(format!(
-                    "window.dispatchEvent(new CustomEvent('zobrist-file-drop', {{detail: {detail}}}));"
-                )));
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                tell_dropped_files(window, paths);
             }
         })
         .invoke_handler(answer_requests());
