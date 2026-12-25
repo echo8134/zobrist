@@ -260,7 +260,17 @@ export async function gamesWritten({
   const open = [...documents.values()].filter(
     ({ selection: { kind } }) => kind === "File" || kind === "Folder",
   );
-  await Promise.all(open.map((tab) => readDocument(tab)));
+  await Promise.all(
+    open.map(async (tab) => {
+      const { selection } = tab;
+      await readDocument(tab);
+      // The player did not ask for this read, so its failure takes no list away.
+      if (selection.kind === "Folder" && tab.selection.kind === "Unreadable") {
+        tab.selection = selection;
+        keep({});
+      }
+    }),
+  );
 }
 
 export async function openListed(
@@ -359,10 +369,14 @@ export function collectionEntries(
   entries: CollectionEntry[],
   search: string,
   order: string,
+  /** Without a disk, a path holds parts that the player never sees. */
+  onDisk = true,
 ) {
   const term = searchText(search.trim());
   const visible = term
-    ? entries.filter(({ path }) => searchText(path).includes(term))
+    ? entries.filter(({ path, name }) =>
+        searchText(onDisk ? path : name).includes(term),
+      )
     : entries;
   return order
     ? visible.toSorted((left, right) =>
@@ -432,7 +446,9 @@ export function Collection({
   }
   const entries = (items: CollectionEntry[], nested = false): ReactNode => {
     const visible =
-      folder || nested ? collectionEntries(items, search, order) : items;
+      folder || nested
+        ? collectionEntries(items, search, order, onDisk)
+        : items;
     if (!visible.length)
       return nested ? null : (
         <p className={line}>No matching files or folders.</p>

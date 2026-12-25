@@ -201,6 +201,49 @@ test("a version that another device saved meanwhile is never replaced", async ()
   expect(created).toEqual([]);
 });
 
+test("a version that another device saves during the restore is never replaced", async () => {
+  const request = signIn();
+  const { stamp } = await ask({ type: "PreparePgnRestore", path, number: 1 });
+  request.mockImplementation((url, options) => {
+    if (options?.method === "PUT")
+      saved.push({ title: "Alapin", pgn: "1. e4 c5 2. Nf3 *" });
+    return serve(String(url), options ?? {});
+  });
+  await expect(
+    ask({ type: "RestorePgnState", path, number: 1, stamp }),
+  ).rejects.toThrow(
+    "A newer version was saved in the meantime. Nothing was restored. Refresh to see it.",
+  );
+  expect(saved).toHaveLength(3);
+});
+
+test("a late answer never brings back the preview of an older version", async () => {
+  const request = signIn();
+  let answerLate = (_response: Response) => {};
+  request.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answerLate = resolve;
+    }),
+  );
+  const late = ask({ type: "OpenPgnFile", path });
+  const old = await serve(`/api/analyses/${alapin}`, {});
+  saved.push({ title: "Alapin", pgn: "1. e4 c5 2. Nf3 *" });
+  await ask({ type: "OpenPgnFile", path });
+  answerLate(old);
+  await late;
+  const { game } = await ask({ type: "PreviewPgnGame", path, number: 1 });
+  expect(game.tags).toContainEqual({
+    name: "Event",
+    value: "1. e4 c5 2. Nf3 *",
+  });
+});
+
+test("reading a file again leaves the order of the recent files", async () => {
+  signIn();
+  await ask({ type: "OpenPgnFile", path });
+  expect((await ask({ type: "GetRecentFiles" })).entries).toEqual([]);
+});
+
 test("a state of a damaged analysis becomes an analysis of its own", async () => {
   signIn();
   await expect(

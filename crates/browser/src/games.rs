@@ -14,7 +14,7 @@ use zobrist_core::pgn;
 use zobrist_engine::Position;
 
 const UNREADABLE: &str = "This text is not one complete PGN game.";
-const TOO_LARGE: &str = "This game is too large for Zobrist in the browser.";
+pub(crate) const TOO_LARGE: &str = "This game is too large for Zobrist in the browser.";
 const TAKEN_BACK: &str = "Your last change would make this game too large to save. It was undone.";
 const COMMENT_WITH_BRACE: &str =
     "Your comment contains }, which PGN cannot store. Remove it to go on.";
@@ -205,7 +205,7 @@ fn storable(game: &Game) -> Option<String> {
 }
 
 /// Estimates the size of the picture before any of it is built.
-fn picture_fits(game: &Game) -> bool {
+pub(crate) fn picture_fits(game: &Game) -> bool {
     let MainLine::Moves(main_line) = game.main_line() else {
         return true;
     };
