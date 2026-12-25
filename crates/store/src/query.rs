@@ -12,13 +12,15 @@ use zobrist_core::game::{Game, Move};
 
 use crate::codec::{self, Decoder, Location};
 use crate::index_file::{
-    self, Card, Covered, Games, IndexPiece, List, Narrowing, PositionIndex, Wanted, known_year,
-    packed_year,
+    self, Card, Covered, Games, IndexPiece, List, Narrowing, PositionIndex, StoredCards, Wanted,
+    known_year, packed_year,
 };
 use crate::shared_games::SharedGames;
 use crate::{Database, OpenError, PgnGameRow, SearchText};
 
 pub(super) const PAGE_SIZE: usize = 100;
+/// Up to this many rows, finding the best ones in one pass is faster than counting first.
+const EARLY_ROWS: usize = 200;
 
 /// The four-digit year of a PGN date, even if its month or day is unknown.
 #[must_use]
@@ -119,6 +121,19 @@ impl GameQuery {
             && self.results.is_empty()
     }
 
+    /// Where White, Black, the date or the event of a game puts it in this order, or nothing if
+    /// the order is by something else.
+    fn group(&self, texts: [&[u8]; 4]) -> Option<u16> {
+        let [white, black, date, event] = texts;
+        match self.sort {
+            GameColumn::Number | GameColumn::Result => None,
+            GameColumn::White => Some(name_group(white)),
+            GameColumn::Black => Some(name_group(black)),
+            GameColumn::Date => Some(date_group(date)),
+            GameColumn::Event => Some(name_group(event)),
+        }
+    }
+
     fn compare(&self, left: &PgnGameRow, right: &PgnGameRow) -> Ordering {
         let order = match self.sort {
             GameColumn::Number => left.number.cmp(&right.number),
@@ -134,6 +149,92 @@ impl GameQuery {
             order
         };
         order.then_with(|| left.number.cmp(&right.number))
+    }
+}
+
+/// Texts in ascending order have ascending groups, which most names share with few others.
+fn name_group(name: &[u8]) -> u16 {
+    let byte = |index| name.get(index).copied().unwrap_or_default();
+    u16::from_be_bytes([byte(0), byte(1)])
+}
+
+/// Like [`name_group`] for dates, most of which begin with the same digits. Counts the years from
+/// 0000 to 9999 that do not come after the text.
+fn date_group(date: &[u8]) -> u16 {
+    let mut group = 0;
+    for (index, years) in [1000, 100, 10, 1].into_iter().enumerate() {
+        match date.get(index) {
+            Some(digit @ b'0'..=b'9') => group += u16::from(digit - b'0') * years,
+            Some(b':'..) => return group + 10 * years,
+            Some(_) | None => return group,
+        }
+    }
+    group + 1
+}
+
+fn row_names(row: &PgnGameRow) -> [&[u8]; 4] {
+    [&row.white, &row.black, &row.date, &row.event].map(String::as_bytes)
+}
+
+/// What the index tells about a list before its rows are read.
+struct Outline {
+    /// The groups with the rows of the wanted page.
+    groups: RangeInclusive<u16>,
+    /// The matches in the groups before them.
+    before: usize,
+}
+
+impl Outline {
+    /// Finds the groups of a late page by counting the games of each group, which copies no row.
+    fn read(
+        index: &PositionIndex,
+        query: &GameQuery,
+        page: &Range<usize>,
+        narrowing: &Narrowing,
+        total: usize,
+        later: &[PgnGameRow],
+    ) -> io::Result<Self> {
+        let mut games = vec![0; usize::from(u16::MAX) + 1];
+        let count = |counts: &mut Vec<usize>, texts: [&[u8]; 4]| {
+            if let Some(group) = query.group(texts) {
+                counts.resize(usize::from(u16::MAX) + 1, 0);
+                counts[usize::from(group)] += 1;
+            }
+        };
+        let select = |counts: &mut Vec<usize>, card: &StoredCards<'_>, _: &mut PgnGameRow| {
+            count(counts, card.names());
+            Ok(())
+        };
+        let take = |counts: Vec<usize>| {
+            for (all, more) in games.iter_mut().zip(counts) {
+                *all += more;
+            }
+        };
+        index.select_rows(narrowing, select, take)?;
+        for row in later {
+            count(&mut games, row_names(row));
+        }
+        let mut groups = (0..=u16::MAX).collect::<Vec<_>>();
+        if query.descending {
+            groups.reverse();
+        }
+        let last_row = page.end.min(total) - 1;
+        let mut seen = 0;
+        let mut wanted = None;
+        for group in groups {
+            let before = seen;
+            seen += games[usize::from(group)];
+            if seen > page.start {
+                let (first, before) = *wanted.get_or_insert((group, before));
+                if seen > last_row {
+                    return Ok(Self {
+                        groups: first.min(group)..=first.max(group),
+                        before,
+                    });
+                }
+            }
+        }
+        Err(codec::damaged())
     }
 }
 
@@ -905,7 +1006,15 @@ impl Database {
             let mut indexed = T::default();
             let take = |part| join(&mut indexed, part);
             if index
-                .select_rows(&Narrowing::default(), |_, _| true, &select, take)
+                .select_rows(
+                    &Narrowing::default(),
+                    |part, card, row| {
+                        card.copy_to(row)?;
+                        select(part, row);
+                        Ok(())
+                    },
+                    take,
+                )
                 .is_ok()
             {
                 all = indexed;
@@ -994,22 +1103,38 @@ impl Database {
         total: Option<usize>,
         matches: impl Fn(&PgnGameRow) -> bool + Sync,
     ) -> io::Result<GameList> {
-        let end = page.end;
-        let mut found = MatchingRows::default();
-        let select = |rows: &mut MatchingRows, row: &PgnGameRow| {
-            if matches(row) {
-                rows.add(row, query, 0..end);
-            }
+        let mut later = self.rows_after(index.covered)?;
+        later.retain(|row| matches(row));
+        let outline = match total {
+            Some(total) if page.end > EARLY_ROWS && page.end < usize::MAX => Some(Outline::read(
+                index, query, &page, narrowing, total, &later,
+            )?),
+            _ => None,
         };
-        let worth = |rows: &MatchingRows, texts: [&[u8]; 4]| {
-            total.is_none() || !rows.excludes(texts, query, end)
+        let before = outline.as_ref().map_or(0, |outline| outline.before);
+        let page = page.start - before..page.end - before;
+        let end = page.end;
+        let has_place = |texts: [&[u8]; 4]| {
+            outline.as_ref().is_none_or(|outline| {
+                let group = query.group(texts);
+                group.is_none_or(|group| outline.groups.contains(&group))
+            })
+        };
+        let mut found = MatchingRows::default();
+        let select = |rows: &mut MatchingRows, card: &StoredCards<'_>, row: &mut PgnGameRow| {
+            let texts = card.names();
+            if total.is_none() || !rows.excludes(texts, query, end) && has_place(texts) {
+                card.copy_to(row)?;
+                if matches(row) {
+                    rows.add(row, query, 0..end);
+                }
+            }
+            Ok(())
         };
         let take = |rows| found.append(rows, query, page.clone());
-        index.select_rows(narrowing, worth, select, take)?;
-        for row in self.rows_after(index.covered)? {
-            if matches(&row) {
-                found.add(&row, query, page.clone());
-            }
+        index.select_rows(narrowing, select, take)?;
+        for row in later.iter().filter(|row| has_place(row_names(row))) {
+            found.add(row, query, page.clone());
         }
         found.total = total.unwrap_or(found.total);
         Ok(found.finish(query, page))
@@ -1045,6 +1170,12 @@ impl Database {
         };
         let mut wanted = narrowing.wanted.clone().unwrap_or(EVERY_GAME);
         let total = numbers(wanted.clone()).count();
+        if page.start >= total {
+            return Ok(GameList {
+                rows: Vec::new(),
+                total,
+            });
+        }
         let every_page = page.end == usize::MAX;
         let mut numbers: Vec<_> = match query.sort {
             GameColumn::Number if !every_page => {
@@ -1202,7 +1333,43 @@ mod tests {
 
     use shakmaty::{Chess, Position};
 
-    use super::{Database, PositionComparison};
+    use super::{Database, PositionComparison, date_group, name_group};
+
+    #[test]
+    fn groups_follow_the_order_of_the_texts() {
+        let dates = [
+            ("", 0),
+            ("1", 1000),
+            ("1.1", 1000),
+            ("18??.??.??", 1900),
+            ("1999", 2000),
+            ("1999.12.31", 2000),
+            ("19999", 2000),
+            ("199?.??.??", 2000),
+            ("2", 2000),
+            ("2000-01-01", 2001),
+            ("????.??.??", 10_000),
+            ("x", 10_000),
+        ];
+        assert_eq!(
+            dates.map(|(date, _)| date_group(date.as_bytes())),
+            dates.map(|(_, group)| group)
+        );
+        let names = [
+            ("", 0),
+            ("A", 0x4100),
+            ("Aa", 0x4161),
+            ("Aab", 0x4161),
+            ("Åsa", 0xc385),
+        ];
+        assert_eq!(
+            names.map(|(name, _)| name_group(name.as_bytes())),
+            names.map(|(_, group)| group)
+        );
+        for texts in [&dates[..], &names[..]] {
+            assert!(texts.is_sorted());
+        }
+    }
 
     fn fixture() -> Database {
         Database::open(Path::new("tests/fixtures/clean.zobrist")).unwrap()

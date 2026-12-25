@@ -802,6 +802,84 @@ fn game_lists_agree_with_and_without_an_index() {
 }
 
 #[test]
+fn every_page_agrees_with_and_without_an_index() {
+    const TEXTS: [&str; 12] = [
+        "",
+        "?",
+        "A",
+        "Aa, B",
+        "Aab",
+        "Åsa",
+        "Open 1",
+        "Open 12",
+        "Open 2",
+        "Zoë",
+        "a",
+        "\u{10ffff}",
+    ];
+    const DATES: [&str; 12] = [
+        "",
+        "1",
+        "18??.??.??",
+        "199?.??.??",
+        "1999",
+        "1999.12.31",
+        "2000-01-01",
+        "2000.01.01",
+        "2000.??.??",
+        "2001.02.03",
+        "????.??.??",
+        "x",
+    ];
+    let directory = Directory::new("pages").unwrap();
+    let path = directory.0.join("games");
+    let mut random = Random(77);
+    let mut games = Vec::new();
+    for _ in 0..2050 {
+        let mut text = |texts: [&'static str; 12]| texts[random.below(12)];
+        let tags = vec![
+            tag("White", text(TEXTS)),
+            tag("Black", text(TEXTS)),
+            tag("Event", text(TEXTS)),
+            tag("Date", text(DATES)),
+        ];
+        games.push(GameBuilder::new(tags, Chess::new()).finish(Outcome::Unknown));
+    }
+    grow(&path, &games, 2000).unwrap();
+    let mut plain = without_index(&path).unwrap();
+    let mut database = Database::open(&path).unwrap();
+    for sort in [
+        GameColumn::White,
+        GameColumn::Black,
+        GameColumn::Date,
+        GameColumn::Event,
+    ] {
+        for (descending, years) in [
+            (false, None),
+            (true, None),
+            (false, Some(1999..=2000)),
+            (true, Some(1999..=2000)),
+        ] {
+            let query = GameQuery {
+                years,
+                sort,
+                descending,
+                ..GameQuery::default()
+            };
+            let every_row = plain.query(&query, None).unwrap().rows;
+            assert!(every_row.len() > 600, "{}", every_row.len());
+            for page in 1..=22 {
+                let list = database.query(&query, NonZeroUsize::new(page)).unwrap();
+                let start = every_row.len().min((page - 1) * 100);
+                let end = every_row.len().min(page * 100);
+                assert_eq!(list.total, every_row.len(), "{query:?} {page}");
+                assert_eq!(list.rows, every_row[start..end], "{query:?} {page}");
+            }
+        }
+    }
+}
+
+#[test]
 fn combined_filters_agree_with_and_without_an_index() {
     let directory = Directory::new("filters").unwrap();
     let path = directory.0.join("games");
