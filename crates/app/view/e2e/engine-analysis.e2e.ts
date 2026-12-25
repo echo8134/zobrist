@@ -147,7 +147,7 @@ describe("the default engine on the board", () => {
         session.$('[role="menu"]').$("aria/Install engine…"),
       );
       await expect(
-        session.$('main:not([hidden]) section[aria-label="Public engines"]'),
+        session.$('main:not([hidden]) section[aria-label="Local engines"]'),
       ).toBeDisplayed();
     });
   }).timeout(60_000);

@@ -879,7 +879,7 @@ describe("split tabs and the sidebar preview", function () {
         await expect(heading(app)).toHaveText(name);
         if (name === "Engines")
           await expect(
-            shown().$('section[aria-label="Public engines"]'),
+            shown().$('section[aria-label="Local engines"]'),
           ).toBeDisplayed();
         expect(await firstRow(app, shown(), name)).toEqual(atFilesToolbar);
         if (name === "Opening repertoire")
