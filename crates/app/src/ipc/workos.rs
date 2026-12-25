@@ -16,8 +16,7 @@ use url::Url;
 
 use super::cloud::{CloudAccess, CloudRefusal, agent, is_code, secure_origin};
 
-const SIGN_IN: &str = "/desktop/callback";
-const SIGN_OUT: &str = "/desktop/signed-out";
+const ZOBRIST_APP: &str = "https://zobrist.app";
 const FAILED: &str = "Could not sign in to Zobrist. Try again.";
 const DENIED: &str = "Google sign-in was refused. Try again.";
 const CANCELLED: &str = "Sign-in cancelled.";
@@ -150,12 +149,10 @@ impl ZobristAccount {
         #[cfg(not(feature = "webdriver"))]
         let provider = {
             let origin = std::env::var("ZOBRIST_CLOUD_ORIGIN");
-            secure_origin(origin.as_deref().unwrap_or("https://zobrist.app")).map(|origin| {
-                Provider {
-                    agent: agent(&origin),
-                    origin,
-                    workos: "https://api.workos.com".to_owned(),
-                }
+            secure_origin(origin.as_deref().unwrap_or(ZOBRIST_APP)).map(|origin| Provider {
+                agent: agent(&origin),
+                origin,
+                workos: "https://api.workos.com".to_owned(),
             })
         };
         // A driver build must never record a real browser address or contact a real server.
@@ -377,6 +374,8 @@ enum Visit<'a> {
 struct Attempt {
     listener: TcpListener,
     host: String,
+    /// The only path of this app that the browser may return to.
+    path: String,
     address: Url,
     proof: Option<Proof>,
     deadline: Instant,
@@ -405,14 +404,15 @@ impl Attempt {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let host = listener.local_addr()?.to_string();
+        let path = provider.return_path(visit);
+        let back = format!("http://{host}{path}");
         let mut address = Url::parse(&provider.workos).map_err(io::Error::other)?;
         let proof = match visit {
             Visit::SignOut(sid) => {
                 address.set_path("/user_management/sessions/logout");
-                address.query_pairs_mut().extend_pairs([
-                    ("session_id", *sid),
-                    ("return_to", &format!("http://{host}{SIGN_OUT}")),
-                ]);
+                address
+                    .query_pairs_mut()
+                    .extend_pairs([("session_id", *sid), ("return_to", &back)]);
                 None
             }
             Visit::SignIn(client) => {
@@ -422,7 +422,7 @@ impl Attempt {
                 address.set_path("/user_management/authorize");
                 address.query_pairs_mut().extend_pairs([
                     ("client_id", *client),
-                    ("redirect_uri", &format!("http://{host}{SIGN_IN}")),
+                    ("redirect_uri", &back),
                     ("provider", "GoogleOAuth"),
                     ("response_type", "code"),
                     ("state", &state),
@@ -436,6 +436,7 @@ impl Attempt {
         Ok(Self {
             listener,
             host,
+            path,
             address,
             proof,
             deadline: Instant::now() + Duration::from_secs(seconds),
@@ -457,10 +458,10 @@ impl Attempt {
         }
         let target = request.path?;
         let Some(proof) = &self.proof else {
-            return (target == SIGN_OUT).then_some(Return::SignOut);
+            return (target == self.path).then_some(Return::SignOut);
         };
         let (path, query) = target.split_once('?')?;
-        if path != SIGN_IN {
+        if path != self.path {
             return None;
         }
         let callback: Callback = serde_urlencoded::from_str(query).ok()?;
@@ -629,6 +630,21 @@ impl Session {
 }
 
 impl Provider {
+    /// Where the browser returns to in this app. Each server has a return address of its own,
+    /// which comes from the origin that this app was started with.
+    fn return_path(&self, visit: &Visit<'_>) -> String {
+        let end = match visit {
+            Visit::SignIn(_) => "callback",
+            Visit::SignOut(_) => "signed-out",
+        };
+        let origin = self.origin.origin().ascii_serialization();
+        if origin == ZOBRIST_APP {
+            return format!("/desktop/{end}");
+        }
+        let (_, server) = origin.split_once("://").unwrap_or(("", &origin));
+        format!("/desktop/{server}/{end}")
+    }
+
     /// Sends one request to the server and reads at most 64 KiB of a good answer.
     fn ask(
         &self,
@@ -1003,15 +1019,64 @@ mod tests {
         let callback = |path: &str, host: &str| {
             attempt.callback(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
         };
-        let path = format!("/desktop/callback?state={state}&code=example");
+        let path = format!("/desktop/127.0.0.1:9/callback?state={state}&code=example");
         assert!(callback(&path, "localhost").is_none());
         assert!(callback(&path, &format!("{host}\r\nHost: {host}")).is_none());
-        assert!(callback("/desktop/callback?state=wrong&code=example", host).is_none());
+        assert!(callback(&path.replace(state.as_str(), "wrong"), host).is_none());
         assert!(callback(&path.replace("desktop", "auth"), host).is_none());
         assert!(callback(&format!("{path}&state={state}"), host).is_none());
         assert!(callback(&format!("{path}&code=again"), host).is_none());
         assert!(callback(&format!("{path}&error=denied"), host).is_none());
         assert!(matches!(callback(&path, host), Some(Return::SignIn(code)) if code == "example"));
+    }
+
+    #[test]
+    fn each_server_gets_its_own_return_address() {
+        for (origin, folder) in [
+            ("https://zobrist.app", "/desktop"),
+            ("https://zobrist.app:443/", "/desktop"),
+            ("https://zobrist.app:8443", "/desktop/zobrist.app:8443"),
+            ("https://zobrist.app.", "/desktop/zobrist.app."),
+            ("https://www.zobrist.app", "/desktop/www.zobrist.app"),
+            (
+                "https://zobrist.app.example.org",
+                "/desktop/zobrist.app.example.org",
+            ),
+            ("http://127.0.0.1:4000", "/desktop/127.0.0.1:4000"),
+            ("http://[::1]:4000", "/desktop/[::1]:4000"),
+        ] {
+            let provider = provider(origin);
+            for (visit, name, end) in [
+                (Visit::SignIn("client_preview"), "redirect_uri", "callback"),
+                (Visit::SignOut("session_Example"), "return_to", "signed-out"),
+            ] {
+                let attempt = Attempt::listen(&provider, &visit).unwrap();
+                let path = format!("{folder}/{end}");
+                let (_, sent) = attempt
+                    .address
+                    .query_pairs()
+                    .find(|(key, _)| key == name)
+                    .unwrap();
+                assert_eq!(sent, format!("http://{}{path}", attempt.host));
+                let query = attempt
+                    .proof
+                    .as_ref()
+                    .map_or_default(|proof| format!("?state={}&code=example", proof.state));
+                let accepted = |path: &str| {
+                    let host = &attempt.host;
+                    let request = format!("GET {path}{query} HTTP/1.1\r\nHost: {host}\r\n\r\n");
+                    attempt.callback(request.as_bytes()).is_some()
+                };
+                assert!(accepted(&path), "{origin}");
+                for other in [
+                    format!("/desktop/{end}"),
+                    format!("/desktop/./{end}"),
+                    format!("/desktop/example.org/{end}"),
+                ] {
+                    assert_eq!(accepted(&other), other == path, "{origin} {other}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1022,7 +1087,7 @@ mod tests {
         let mut browser = TcpStream::connect(&attempt.host).unwrap();
         write!(
             browser,
-            "GET /desktop/callback?state={state}&code=example HTTP/1.1\r\n"
+            "GET /desktop/127.0.0.1:9/callback?state={state}&code=example HTTP/1.1\r\n"
         )
         .unwrap();
         let host = attempt.host.clone();

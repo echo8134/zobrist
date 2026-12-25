@@ -72,6 +72,8 @@ pub(super) fn secure_origin(origin: &str) -> Option<Url> {
     let loopback = match origin.host()? {
         Host::Ipv4(address) => address.is_loopback(),
         Host::Ipv6(address) => address.is_loopback(),
+        // Dots alone name no server.
+        Host::Domain(name) if name.bytes().all(|byte| byte == b'.') => return None,
         Host::Domain(_) => false,
     };
     let secure = match origin.scheme() {
