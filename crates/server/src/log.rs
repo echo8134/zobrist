@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -64,6 +65,13 @@ impl Entry {
     }
 }
 
+fn now() -> io::Result<u64> {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    Ok(time.as_secs())
+}
+
 #[derive(Clone)]
 pub(super) struct Log(Arc<Shared>);
 
@@ -82,34 +90,46 @@ struct Newest {
 
 impl Log {
     pub(super) fn open(folder: PathBuf) -> Self {
-        Self(Arc::new(Shared {
+        let log = Self(Arc::new(Shared {
             folder,
             writing: Mutex::default(),
-        }))
+        }));
+        let shared = Arc::downgrade(&log.0);
+        // Old days have to go on a server that nobody uses too. The next request that needs the
+        // log tries again after an error here.
+        thread::spawn(move || {
+            while let Some(shared) = shared.upgrade() {
+                let log = Self(shared);
+                let writing = log.writing();
+                log.days().unwrap_or_default();
+                drop(writing);
+                drop(log);
+                thread::sleep(Duration::from_secs(DAY));
+            }
+        });
+        log
+    }
+
+    /// Held while files change, so that nobody reads one that goes.
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.0
+            .writing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Call this before the change itself. Then a stop in between can leave an entry without its
     /// change, but never a change without its entry.
     pub(super) fn add(&self, by: &str, event: Event) -> io::Result<()> {
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_secs();
+        let time = now()?;
         let entry = serde_json::to_string(&Entry {
             time,
             by: by.to_owned(),
             event,
         })?;
         let today = time / DAY;
-        let _writing = self
-            .0
-            .writing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let days = self.days()?;
-        for (_, old) in days.range(..today.saturating_sub(KEPT_DAYS)) {
-            fs::remove_file(old)?;
-        }
+        let _writing = self.writing();
+        self.days()?;
         fs::create_dir_all(&self.0.folder)?;
         let mut file = OpenOptions::new()
             .append(true)
@@ -120,6 +140,7 @@ impl Log {
         file.sync_data()
     }
 
+    /// Removes the days that are too old and returns the others. Call it while `writing` is held.
     fn days(&self) -> io::Result<BTreeMap<u64, PathBuf>> {
         let files = match fs::read_dir(&self.0.folder) {
             Ok(files) => files,
@@ -137,11 +158,16 @@ impl Log {
                 days.insert(day, path);
             }
         }
-        Ok(days)
+        let kept = days.split_off(&(now()? / DAY).saturating_sub(KEPT_DAYS));
+        for old in days.values() {
+            fs::remove_file(old)?;
+        }
+        Ok(kept)
     }
 
     fn newest(&self) -> io::Result<Newest> {
         let mut newest = Newest::default();
+        let _writing = self.writing();
         for path in self.days()?.values().rev() {
             for line in fs::read_to_string(path)?.lines().rev() {
                 if line.is_empty() {

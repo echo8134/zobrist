@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -159,6 +160,28 @@ async fn entries_stay_for_ninety_days_and_a_cut_off_entry_hides_only_itself() {
         "Some entries are hidden because they are damaged."
     );
     assert!(!folder.join(format!("{}.jsonl", today - 91)).exists());
+}
+
+#[tokio::test]
+async fn old_entries_go_without_a_new_one() {
+    let mut preview = with_sign_in();
+    let folder = preview.log_folder();
+    fs::create_dir_all(&folder).unwrap();
+    let day = now() / 86_400 - 91;
+    let old = folder.join(format!("{day}.jsonl"));
+    let entry = json!({"time":day * 86_400,"by":"bob","kind":"signedIn"});
+    fs::write(&old, format!("\n{entry}")).unwrap();
+    assert_eq!(preview.logged().await, Vec::<Value>::new());
+    assert!(!old.exists());
+
+    fs::write(&old, format!("\n{entry}")).unwrap();
+    preview.configure(&json!({}));
+    for _ in 0..100 {
+        if old.exists() {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    assert!(!old.exists());
 }
 
 #[tokio::test]
