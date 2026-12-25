@@ -16,7 +16,14 @@ const pages = [
   page("My games", [
     { place: "Lichess", part: "Your games", view: () => <p>From and To</p> },
   ]),
-  page("Engines", []),
+  page("Engines", [
+    {
+      place: "Zobrist databases",
+      part: "Databases",
+      view: () => <p>A copy</p>,
+      offer: () => null,
+    },
+  ]),
 ];
 const show = (chosen: ImportChoice) =>
   renderToStaticMarkup(
@@ -38,4 +45,11 @@ test("a place with one part has nothing to switch", () => {
   const markup = show({ place: "PGN file", part: "File" });
   expect(markup).toContain("<div><p>Choose a file</p></div>");
   expect(markup).not.toContain("aria-pressed");
+});
+
+test("a place that nothing offers is not listed and gives way to the first one", () => {
+  const markup = show({ place: "Zobrist databases", part: "Databases" });
+  expect(markup).not.toContain("Zobrist databases");
+  expect(markup).not.toContain("A copy");
+  expect(markup).toContain("<div><p>A study</p></div>");
 });

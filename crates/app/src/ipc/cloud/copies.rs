@@ -382,8 +382,8 @@ fn check_room(room: Option<(u64, bool)>, bytes: u64, missing: u64) -> io::Result
     Ok(())
 }
 
-fn check_readable(file: &CloudFile) -> io::Result<()> {
-    if file.format_version > FORMAT_VERSION {
+fn check_readable(format_version: u32) -> io::Result<()> {
+    if format_version > FORMAT_VERSION {
         return Err(io::Error::other(
             "This database needs a newer version of Zobrist. Update the app first.",
         ));
@@ -506,7 +506,7 @@ impl CloudState {
         for collection in collections {
             match self.describe(&collection.id, None) {
                 Ok(Described { file, .. }) => offers.push(CloudOffer {
-                    readable: check_readable(&file).is_ok(),
+                    readable: check_readable(file.format_version).is_ok(),
                     collection: collection.id,
                     name: collection.name,
                     file,
@@ -543,7 +543,7 @@ impl CloudState {
             }
         }
         let Described { file, .. } = self.describe(collection, None).map_err(refused)?;
-        check_readable(&file)?;
+        check_readable(file.format_version)?;
         check_room(room(folder(&path)?), file.bytes, file.bytes)?;
         let name = self.desk().session.as_ref().and_then(|session| {
             let listed = session
@@ -643,7 +643,7 @@ impl CloudState {
                 return Ok(Some(copy));
             }
             let Described { file, .. } = self.describe(collection, None).map_err(refused)?;
-            check_readable(&file)?;
+            check_readable(file.format_version)?;
             part.set_len(0)?;
             self.copies.say(
                 collection,
@@ -781,7 +781,7 @@ impl CloudState {
         match Database::open(path) {
             // The app converts an earlier version when it first opens the database.
             Ok(_) => Ok(()),
-            Err(OpenError::Version { found, expected }) if found < expected => Ok(()),
+            Err(OpenError::Version { found, .. }) => check_readable(found),
             Err(error) => Err(io::Error::other(format!(
                 "Zobrist cannot open the downloaded database: {error}."
             ))),

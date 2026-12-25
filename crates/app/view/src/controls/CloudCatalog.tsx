@@ -5,7 +5,8 @@ import styles from "./CloudCatalog.module.css";
 import type { MenuEntries } from "./Menu";
 import { ToolbarButton } from "./ToolbarButton";
 
-const { cloudButton, infoButton, information, catalog, credit, empty } = styles;
+const { cloudButton, infoButton, information, catalog, credit, notice, empty } =
+  styles;
 
 type Collection = { id: string; name: string; description?: string };
 
@@ -75,12 +76,14 @@ export function CloudButton({
 
 function CreditLink({
   link,
+  label = creditLinks[link].label,
   onOpenLink,
 }: {
   link: CloudCreditLink;
+  label?: string;
   onOpenLink: OpenCreditLink | undefined;
 }) {
-  const { address, label } = creditLinks[link];
+  const { address } = creditLinks[link];
   return (
     <a
       href={address}
@@ -97,6 +100,34 @@ function CreditLink({
     >
       {label}
     </a>
+  );
+}
+
+/** The credit that comes with a file. The known addresses in it are links. */
+export function CreditNotice({
+  text,
+  onOpenLink,
+}: {
+  text: string;
+  onOpenLink: OpenCreditLink;
+}) {
+  const links = Object.keys(creditLinks) as CloudCreditLink[];
+  return (
+    <p className={`${credit} ${notice}`}>
+      {text.split(/(https:\/\/\S+)/).map((part, index) => {
+        const link = links.find((link) => creditLinks[link].address === part);
+        return link ? (
+          <CreditLink
+            key={index}
+            link={link}
+            label={part}
+            onOpenLink={onOpenLink}
+          />
+        ) : (
+          part
+        );
+      })}
+    </p>
   );
 }
 

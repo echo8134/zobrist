@@ -14,7 +14,11 @@ import type { Response } from "./generated/Response";
 import type { Side } from "./generated/Side";
 
 /** One topic of the app. It offers faces. The frame decides where a face stands and whether it shows. */
-export type ImportPlace = "Lichess" | "Chess.com" | "PGN file";
+export type ImportPlace =
+  | "Lichess"
+  | "Chess.com"
+  | "PGN file"
+  | "Zobrist databases";
 /** One kind of games of a place, such as the studies on Lichess. */
 export type ImportChoice = { place: ImportPlace; part: string };
 
@@ -52,6 +56,14 @@ export type Component = {
       /** What the component brings in on the Import page. */
       imports?: readonly (ImportChoice & {
         view: (props: { app: PageApp; active: boolean }) => ReactNode;
+        /**
+         * For a place that is not always of use. This runs without a look at the place, which is
+         * listed with the told line below its name, and not listed without one.
+         */
+        offer?: (props: {
+          active: boolean;
+          tell: (detail: string | undefined) => void;
+        }) => ReactNode;
       })[];
       /** What the component does when a fact is told. It runs also while no face of the component is shown. */
       hears?: {
