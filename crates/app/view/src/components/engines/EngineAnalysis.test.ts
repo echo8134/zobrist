@@ -94,7 +94,12 @@ test("a download leaves analysis available on the board and toolbar", () => {
   );
   expect(tile).toContain('aria-label="Start engine" title="Start engine">');
   const toolbar = renderToStaticMarkup(
-    createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
+    createElement(EngineTools, {
+      targets: [],
+      add: vi.fn(),
+      close: vi.fn(),
+      showPage: vi.fn(),
+    }),
   );
   expect(toolbar).toContain('aria-pressed="false">');
 });
@@ -561,12 +566,81 @@ test("the extra engines sit in a collapsed list below the featured cards and sha
   expect(ask).not.toHaveBeenCalled();
 });
 
-test("an empty tile offers both setup actions in place of a failed start", () => {
-  const markup = stoppedTile([]);
+const offeredStockfish: EngineOffer = {
+  engine: "Stockfish",
+  name: "Stockfish",
+  version: "19",
+  platform: "Linux x64",
+  source: "https://github.com/official-stockfish/Stockfish/releases/tag/sf_19",
+  builds: [{ variant: "Universal", bytes: 81431614 }],
+  installed: null,
+};
+const offeredReckless: EngineOffer = {
+  engine: "Reckless",
+  name: "Reckless",
+  version: "0.9.0",
+  platform: "Linux x64",
+  source: "https://github.com/codedeliveryservice/Reckless/releases/tag/v0.9.0",
+  builds: [{ variant: "Cpu", bytes: 65000000 }],
+  installed: null,
+};
+
+function setupTile(extra: object = {}) {
+  vi.mocked(useSyncExternalStore).mockReturnValueOnce({
+    entries: [],
+    offers: [offeredReckless, offeredStockfish],
+    error: "",
+    ...extra,
+  });
+  return renderToStaticMarkup(
+    createElement(EngineAnalysis, {
+      game: 7,
+      origin: { revision: 10, place: [] },
+      draw: vi.fn(),
+      inCheck: false,
+      focused: false,
+    }),
+  );
+}
+
+test("an empty tile installs an engine from the catalog and names its size and license", () => {
+  const markup = setupTile();
+  expect(markup).toContain('aria-label="Install Stockfish"');
+  expect(markup).toContain("81.4 MB");
+  expect(markup).toContain("3628");
+  expect(markup).toContain("GPL v3");
+  expect(markup).toContain('<option value="Reckless">Reckless 0.9.0</option>');
   expect(markup).toContain("Add engine…");
-  expect(markup).toContain("Install engine…");
+  expect(markup).not.toContain("Install engine…");
   expect(markup).not.toContain('role="alert"');
   expect(markup).not.toContain('aria-label="Start engine"');
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("an empty tile follows the engine that is downloading", () => {
+  const markup = setupTile({
+    pending: { type: "Download", engine: "Reckless", variant: "Cpu" },
+  });
+  expect(markup).toContain("<strong>Reckless</strong> 0.9.0");
+  expect(markup).toContain('<progress aria-label="Download"');
+  expect(markup).toContain('aria-label="Cancel download"');
+  expect(markup).not.toContain('aria-label="Install');
+});
+
+test("an empty tile tells once why an install failed and offers Retry", () => {
+  const markup = setupTile({ error: "Download failed.", retry: "Reckless" });
+  expect(markup.match(/Download failed\./g)).toHaveLength(1);
+  expect(markup).toContain('role="alert"');
+  expect(markup).toContain('aria-label="Retry Reckless"');
+});
+
+test("an empty tile without a package for the computer still adds a program", () => {
+  const markup = setupTile({
+    offers: [{ ...offeredStockfish, builds: [] }],
+  });
+  expect(markup).toContain("There is no engine to download for this computer.");
+  expect(markup).toContain("Add engine…");
+  expect(markup).not.toContain("<select");
 });
 
 test("the empty engine tile has no dormant lookup controls", () => {
@@ -581,7 +655,12 @@ test("the toolbar keeps its CPU icon beside the cloud engines", () => {
     .mockReturnValueOnce({ entries: [], error: "" })
     .mockReturnValueOnce([]);
   const toolbar = renderToStaticMarkup(
-    createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
+    createElement(EngineTools, {
+      targets: [],
+      add: vi.fn(),
+      close: vi.fn(),
+      showPage: vi.fn(),
+    }),
   );
   expect(toolbar).toContain("lucide-cpu");
   expect(toolbar).not.toContain("lucide-cloud");
@@ -1010,7 +1089,12 @@ test("the main button can reopen the tile while the first inventory read is pend
     error: "",
   });
   const button = renderToStaticMarkup(
-    createElement(EngineTools, { targets: [], add: vi.fn(), close: vi.fn() }),
+    createElement(EngineTools, {
+      targets: [],
+      add: vi.fn(),
+      close: vi.fn(),
+      showPage: vi.fn(),
+    }),
   );
   expect(button).toContain('aria-pressed="false">');
   expect(ask).not.toHaveBeenCalled();

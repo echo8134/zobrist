@@ -500,6 +500,7 @@ export function BoardPage({
                 }))}
                 add={add}
                 close={close}
+                showPage={() => change({ type: "showPage", page: "Engines" })}
               />
             )
           }

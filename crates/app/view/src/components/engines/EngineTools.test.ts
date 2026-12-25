@@ -34,6 +34,7 @@ afterEach(() => {
 });
 
 const close = vi.fn();
+const showPage = vi.fn();
 
 function target(engine: string, running: boolean) {
   return {
@@ -44,7 +45,9 @@ function target(engine: string, running: boolean) {
 }
 
 function board(targets: AnalysisTarget[], add?: () => object) {
-  renderToStaticMarkup(createElement(EngineTools, { targets, add, close }));
+  renderToStaticMarkup(
+    createElement(EngineTools, { targets, add, close, showPage }),
+  );
   const [properties] = toolbar.mock.lastCall ?? [];
   const { active, run, entries } = properties as {
     active: boolean;
@@ -134,4 +137,12 @@ test("a full board can still close engines but opens no other", () => {
   expect(run).toBeDefined();
   expect(names).not.toContain("Add engine tile");
   expect(board([target("ChessDB", true)]).run).toBeUndefined();
+});
+
+test("Install engine… opens the page Engines and no file dialog", () => {
+  board([target(stockfish, true)])
+    .entry("Install engine…")
+    .run();
+  expect(showPage).toHaveBeenCalledOnce();
+  expect(ask).not.toHaveBeenCalled();
 });

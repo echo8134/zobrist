@@ -198,6 +198,39 @@ impl Game {
         &self.main_line
     }
 
+    /// Names the game in one line, like `Ada – Ben, Harbor Open 1990, 1-0`, from what its tags
+    /// tell. It is empty for a game without such tags and can stand in a PGN comment.
+    #[must_use]
+    pub fn citation(&self) -> String {
+        let known = |name| {
+            // These characters would end the comment or start a command in it.
+            let value = self.tag(name)?.replace(['{', '}', '[', ']'], " ");
+            let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!matches!(value.as_str(), "" | "?" | "-")).then_some(value)
+        };
+        let players = match (known("White"), known("Black")) {
+            (None, None) => None,
+            (white, black) => {
+                let name = |player: Option<String>| player.unwrap_or_else(|| "?".to_owned());
+                Some(format!("{} – {}", name(white), name(black)))
+            }
+        };
+        let event = known("Event").or_else(|| known("Site").filter(|site| !site.contains("://")));
+        let year = known("Date")
+            .and_then(|date| date.split('.').next().map(str::to_owned))
+            .filter(|year| year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()));
+        let tournament = match (event, year) {
+            (Some(event), Some(year)) if !event.contains(&year) => Some(format!("{event} {year}")),
+            (event, year) => event.or(year),
+        };
+        let result = match self.result {
+            Outcome::Known(result) => Some(result.to_string()),
+            Outcome::Unknown => None,
+        };
+        let parts = [players, tournament, result];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
     /// The result from the marker that ends the move text, or from the `Result` tag of an
     /// imported game without a marker. Imported games keep the original tag until the editor
     /// sets the result.

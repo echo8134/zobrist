@@ -21,6 +21,7 @@ import comparison from "./Comparison.module.css";
 import { ReferenceSelect } from "./DatabaseChoices";
 import styles from "./DatabasePane.module.css";
 import { useDatabases } from "./DatabasesPage";
+import { LichessSignIn } from "./LichessSignIn";
 import { MovesAndGames } from "./MovesAndGames";
 import { OnlineFilter } from "./OnlineFilter";
 import { explore, explorerKey, positionSearch } from "./positionSearch";
@@ -150,23 +151,26 @@ function ExplorerResults({
     [attempt],
   );
 
+  function retry() {
+    setAnswer(undefined);
+    setAttempt(attempt + 1);
+  }
+
   if (!answer)
     return (
       <p ref={waiting} className={message} role="status">
         Looking up this position…
       </p>
     );
+  if (answer.type === "SignInNeeded")
+    return (
+      <LichessSignIn expired={answer.expired} app={app} onConnected={retry} />
+    );
   if (answer.type === "Refused")
     return (
       <p className={refusal} role="alert">
         {answer.reason}{" "}
-        <button
-          type="button"
-          onClick={() => {
-            setAnswer(undefined);
-            setAttempt(attempt + 1);
-          }}
-        >
+        <button type="button" onClick={retry}>
           Retry
         </button>
       </p>

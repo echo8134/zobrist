@@ -3,7 +3,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { AnalyseGames } from "../../controls/AnalyseGames";
 import styles from "../../controls/CollectionPage.module.css";
 import page from "../../controls/DocumentPage.module.css";
-import { GameActions, runGameAction } from "../../controls/GameActions";
+import {
+  GameActions,
+  runGameAction,
+  useInsertEntry,
+} from "../../controls/GameActions";
 import { columnRoom, type useGameColumns } from "../../controls/GameColumns";
 import { GamePreview } from "../../controls/GamePreview";
 import {
@@ -238,6 +242,7 @@ export function useChosenGames({
       report({ failure: errorText(error) });
     }
   }
+  const insertEntry = useInsertEntry(run);
   const act = (number: number, action: GameAction) =>
     run(async () => {
       if (version === undefined) return;
@@ -272,12 +277,16 @@ export function useChosenGames({
         ),
       ),
     act: (number: number, action: GameAction) => void act(number, action),
+    insert: (number: number) =>
+      version !== undefined && gamesFor(visible, selection, number).length === 1
+        ? insertEntry({ path, pgn_version: version, number })
+        : undefined,
   };
 }
 
 /** Stands in the bar after the filters. */
 export function ChosenGameActions({
-  chosen: { selection, act, copy },
+  chosen: { selection, act, copy, insert },
 }: {
   chosen: ReturnType<typeof useChosenGames>;
 }) {
@@ -289,6 +298,7 @@ export function ChosenGameActions({
         current
           ? gameEntries({
               selected: true,
+              insert: insert(current),
               act: (action) => act(current, action),
               copy: () => copy(current),
             })
@@ -334,7 +344,7 @@ export function GameList({
   const { sort, descending } = query;
   const { page, visible } = pageOf(matches, query);
   const table = useRef<HTMLDivElement>(null);
-  const { selection, select, act, copy, printed, analysed } = chosen;
+  const { selection, select, act, copy, insert, printed, analysed } = chosen;
   // Keep the pointer over the same cell between the two clicks of a double-click.
   const preview =
     !previewHidden &&
@@ -440,6 +450,7 @@ export function GameList({
                   select,
                   act,
                   copy,
+                  insert,
                   showPreview: () => hidePreview(false),
                 }}
                 columns={columns.visible.map(({ key }) => key)}

@@ -16,7 +16,8 @@ import { chooseBoardTool, clickSquare, play, showBoardTile } from "./board";
 import { withDesktopApp } from "./desktop-session";
 import { openEngines } from "./engine-session";
 import { pick } from "./file-picker";
-import { removeFolder } from "./remove-folder";
+import { nativeClick } from "./native-pointer";
+import { removeFolder, temporaryFolder } from "./remove-folder";
 
 const screenshots = fileURLToPath(
   new URL("../../../../target/e2e", import.meta.url),
@@ -83,6 +84,72 @@ describe("the default engine on the board", () => {
     } finally {
       removeFolder(work);
     }
+  }).timeout(60_000);
+
+  it("installs an engine inside the empty tile and offers to start it", async () => {
+    using folder = temporaryFolder();
+    const program = join(folder.path, "installed-engine");
+    copyFileSync(new URL("./analysis-engine.sh", import.meta.url), program);
+    chmodSync(program, 0o700);
+    await withDesktopApp(join(folder.path, "data"), async (session) => {
+      const panel = session.$('section[aria-label="Engine analysis"]');
+      // A download needs the network, so Rust installs a local program in its place. The first
+      // one does not exist, and Rust refuses it.
+      await session.execute(
+        `
+          const [programs] = arguments;
+          const original = window.fetch;
+          const endpoint = window.__TAURI_INTERNALS__.convertFileSrc("answer", "ipc");
+          window.downloads = [];
+          window.fetch = function(input, options) {
+            if (String(input) === endpoint && typeof options?.body === "string") {
+              const body = JSON.parse(options.body);
+              const action = body.request?.action;
+              if (action?.type === "Download") {
+                window.downloads.push(action.engine);
+                body.request.action = { type: "Install", path: programs.shift() };
+                return original.call(window, input, {
+                  ...options,
+                  body: JSON.stringify(body),
+                });
+              }
+            }
+            return original.call(window, input, options);
+          };
+        `,
+        [join(folder.path, "missing"), program],
+      );
+      await session.$("header").$("aria/New board").click();
+      await showBoardTile("Engine", session);
+      await expect(panel.$("h2")).toHaveText("Set up an engine");
+      await expect(panel.$("aria/Install Stockfish")).toBeEnabled();
+      await session.execute(`
+        const select = document.querySelector('[aria-label="Engine to install"]');
+        select.value = "PlentyChess";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      `);
+      await panel.$("aria/Install PlentyChess").click();
+      await expect(panel.$("aria/Retry PlentyChess")).toBeEnabled();
+      await expect(panel.$$('[role="alert"]')).toBeElementsArrayOfSize(1);
+      await panel.$("aria/Retry PlentyChess").click();
+      await expect(panel.$("h2")).toHaveText("installed-engine");
+      expect(await session.execute("return window.downloads")).toEqual([
+        "PlentyChess",
+        "PlentyChess",
+      ]);
+      await panel.$("aria/Start engine").click();
+      await expect(panel.$$("ol li")).toBeElementsArrayOfSize(2);
+
+      await session.$("main:not([hidden])").$("aria/Engine options").click();
+      // The driver's click focuses the closed menu's entry, which brings the board back.
+      await nativeClick(
+        session,
+        session.$('[role="menu"]').$("aria/Install engine…"),
+      );
+      await expect(
+        session.$('main:not([hidden]) section[aria-label="Public engines"]'),
+      ).toBeDisplayed();
+    });
   }).timeout(60_000);
 
   const linesTest =
@@ -349,7 +416,7 @@ describe("the default engine on the board", () => {
         await session.$("header").$("aria/New board").click();
         await showBoardTile("Engine", session);
         await expect(control("Add engine…")).toBeEnabled();
-        await expect(control("Install engine…")).toBeEnabled();
+        await expect(control("Install Stockfish")).toBeEnabled();
         await expect(panel().$('[role="alert"]')).not.toExist();
         await expect(control("Start engine")).not.toExist();
         await pick("Engine", two, session);

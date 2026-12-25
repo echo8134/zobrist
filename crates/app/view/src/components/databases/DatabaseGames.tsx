@@ -17,7 +17,11 @@ import {
 import { AnalyseGames } from "../../controls/AnalyseGames";
 import files from "../../controls/CollectionPage.module.css";
 import styles from "../../controls/DocumentPage.module.css";
-import { GameActions, runGameAction } from "../../controls/GameActions";
+import {
+  GameActions,
+  runGameAction,
+  useInsertEntry,
+} from "../../controls/GameActions";
 import {
   ColumnChooser,
   columnRoom,
@@ -211,6 +215,18 @@ export function DatabaseGames({
         })),
       };
     });
+  const insertEntry = useInsertEntry(async (work) => {
+    setFailure("");
+    try {
+      setDone(await work());
+    } catch (error) {
+      setFailure(errorText(error));
+    }
+  });
+  const insert = (number: number) =>
+    page && !updating && gamesFor(page.rows, selection, number).length === 1
+      ? insertEntry({ path, number })
+      : undefined;
   async function act(number: number, action: GameAction) {
     if (!page || updating) return;
     const numbers = gamesFor(page.rows, selection, number).map(
@@ -304,6 +320,7 @@ export function DatabaseGames({
   const selectedEntries = (current: number) => [
     ...gameEntries({
       selected: true,
+      insert: insert(current),
       act: (action) => void act(current, action),
       copy: () => void copy(current),
     }),
@@ -637,6 +654,7 @@ export function DatabaseGames({
                             setPicked({ page, selection: next }),
                           copy,
                           act,
+                          insert,
                           group: colorEntries,
                           showPreview: () => hidePreview(false),
                         }

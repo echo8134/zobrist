@@ -619,9 +619,10 @@ export function EngineAnalysis({
           <h2>{entries ? "Set up an engine" : "Engine analysis"}</h2>
         </header>
         <div className={setup}>
-          {error && <p role="alert">{error}</p>}
+          {/* The entry of an engine reports its own failed install. */}
+          {error && !inventory.retry && <p role="alert">{error}</p>}
           {entries ? (
-            <EngineSetup busy={busy} />
+            <EngineSetup state={inventory} busy={busy} />
           ) : busy ? (
             "Loading engines…"
           ) : (

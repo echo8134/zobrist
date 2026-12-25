@@ -303,7 +303,7 @@ fn copy_program(directory: &Path, path: &Path) -> io::Result<EngineEntry> {
     fs::create_dir_all(&folder)?;
     if folder.canonicalize()? != folder {
         return Err(io::Error::other(
-            "The local engine folder points outside the collection.",
+            "The folder for installed engines is a link to another place. Replace it with a normal folder.",
         ));
     }
     let copy = entry(folder.join(&source.name), directory)?;
