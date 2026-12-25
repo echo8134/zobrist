@@ -47,17 +47,30 @@ const { games, scroll, players, alert } = comparison;
 const { title } = pane;
 const { tabs, paging, panel, heading, message, refusal, content } = pane;
 const { movesArea, gamesArea } = pane;
-const { catalog, choice, credit, results } = styles;
+const { catalog, choice, credit, results, signIn } = styles;
 
 type Found = Extract<CloudSearchAnswer, { type: "Found" }>;
 type Action = { name: string; run: () => void };
 
-function reconnection(refused: CloudRefusal): Action | undefined {
-  if (refused === "Unavailable") return undefined;
-  return {
-    name: refused === "Expired" ? "Reconnect" : "Retry",
-    run: cloudSession.connect,
-  };
+function openSignIn(app: App) {
+  app.tell("connectAccount", { service: "Zobrist" });
+}
+
+function reconnection(refused: CloudRefusal, app: App): Action | undefined {
+  switch (refused) {
+    case "Unavailable":
+    case "SignInUnused":
+    case "Blocked":
+      return undefined;
+    case "SignedOut":
+      return { name: "Sign in", run: () => openSignIn(app) };
+    case "Waiting":
+      return { name: "Check again", run: cloudSession.connect };
+    case "Expired":
+      return { name: "Reconnect", run: cloudSession.connect };
+    default:
+      return { name: "Retry", run: cloudSession.connect };
+  }
 }
 
 function Refusal({
@@ -228,11 +241,22 @@ export function CloudPane({ game, app }: { game: Game; app: App }) {
           Could not open the browser.
         </p>
       )}
-      {session.type === "Refused" ? (
+      {session.type === "Refused" && session.refusal === "SignedOut" ? (
+        <div className={signIn} role="status">
+          <span>{cloudMessages.SignedOut}</span>
+          <button
+            type="button"
+            className="actionButton"
+            onClick={() => openSignIn(app)}
+          >
+            Sign in
+          </button>
+        </div>
+      ) : session.type === "Refused" ? (
         <>
           <Refusal
             refused={session.refusal}
-            action={reconnection(session.refusal)}
+            action={reconnection(session.refusal, app)}
           />
           {session.refusal === "Unavailable" && (
             <p className={message}>
@@ -575,11 +599,13 @@ function CloudGames({
 }
 
 export function CloudColumn({
+  app,
   query,
   total,
   show,
   drop,
 }: {
+  app: App;
   query: CloudSearchQuery;
   total: number | undefined;
   show: (answer: CloudSearchAnswer) => void;
@@ -604,7 +630,7 @@ export function CloudColumn({
         : undefined;
   const action =
     session.type === "Refused"
-      ? reconnection(session.refusal)
+      ? reconnection(session.refusal, app)
       : { name: "Retry", run: retry };
   return (
     <div ref={marker} role="status">
@@ -631,9 +657,11 @@ export function CloudColumn({
 }
 
 export function CloudChoices({
+  app,
   selected,
   compare,
 }: {
+  app: App;
   selected: string[];
   compare: (next: string[]) => void;
 }) {
@@ -656,7 +684,7 @@ export function CloudChoices({
       </p>
     );
   if (session.type === "Refused") {
-    const action = reconnection(session.refusal);
+    const action = reconnection(session.refusal, app);
     return (
       <p className={choice} role="alert">
         {cloudMessages[session.refusal]}{" "}

@@ -214,6 +214,7 @@ export function ExplorerComparison({
                             </div>
                             <CloudColumn
                               key={key}
+                              app={app}
                               query={{ ...board, collection, page: 1 }}
                               total={total}
                               show={(value) =>

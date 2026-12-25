@@ -107,9 +107,6 @@ export const ExerciseBoard = createContext<
 /** An implicit workspace change can reveal an existing face without starting its task. */
 export const StartFaceTasks = createContext(true);
 
-/** A face can append its container's close action to its own context menu. */
-export const CloseTile = createContext<(() => void) | undefined>(undefined);
-
 export const AnalysisTile = createContext(1);
 /** What one analysis tile does, and the engine it runs or would start next. */
 export type AnalysisControl = {
@@ -345,7 +342,7 @@ export type Notices = {
   /** The player wants to train this repertoire. */
   trainRepertoire: { path: string };
   /** The player needs the accounts in User to go on. */
-  connectAccount: { service: "Lichess" };
+  connectAccount: { service: "Lichess" | "Zobrist" };
   /** A game of a file moved in its file or left it. */
   gameFileChanged: ChangedGameFile;
   deletedGame: GameFile;

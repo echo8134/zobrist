@@ -288,7 +288,6 @@ describe("the faces in their tiles", function () {
     await expect(
       app.$("main:not([hidden]) li").$("span=Default"),
     ).toBeDisplayed();
-    await app.$("header").$("aria/Collapse the icon bar").click();
     await app.$("header").$("aria/New board").click();
   });
 

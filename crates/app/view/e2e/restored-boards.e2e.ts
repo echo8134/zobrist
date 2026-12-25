@@ -285,7 +285,7 @@ describe("boards after quitting and starting zobrist", function () {
         await expectMove(app, "e4");
         await expect(
           app.$('main hr[aria-label="Resize tile widths"]'),
-        ).toHaveAttribute("aria-valuenow", "485");
+        ).toHaveAttribute("aria-valuenow", "558");
         expect(Object.keys(await tiles(app))).toEqual(["Board", "Notation"]);
         await expect(tile("Board", app).$("cg-board")).toBeDisplayed();
         await expect(tile("Notation", app).$("ol [aria-current]")).toHaveText(

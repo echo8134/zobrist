@@ -8,6 +8,14 @@
   flex: none;
 }
 
+.signIn {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: var(--files-toolbar-gap);
+  padding: var(--annotation-panel-padding);
+}
+
 /* In a low tile the panel scrolls past the credit, so the results always keep a few rows. */
 .results {
   display: flex;
