@@ -15,11 +15,14 @@ function welcomed() {
   }
 }
 
-/** The welcome comes once in a browser, and only to a player who has saved nothing yet. */
-export function welcomeAnswers(api: Client): Answers {
+/**
+ * The welcome comes once in a browser, and only to a player who has saved nothing yet. One who
+ * came with a game from a link wants to see that game, so the welcome waits for the next visit.
+ */
+export function welcomeAnswers(api: Client, broughtGame: boolean): Answers {
   return {
     IsNewPlayer: async ({ type }) => {
-      if (welcomed()) return { type, new: false };
+      if (broughtGame || welcomed()) return { type, new: false };
       const saved = await api.analyses().catch(() => undefined);
       return {
         type,

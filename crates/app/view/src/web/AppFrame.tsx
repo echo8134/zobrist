@@ -2,15 +2,33 @@ import { useEffect, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
+import { errorText } from "../ipc";
 import styles from "./AppFrame.module.css";
 import { answerWhileSignedIn } from "./answers";
-import type { Client } from "./api";
+import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
+import { takeSentGame } from "./sentGame";
 import { welcomeAnswers } from "./welcome";
 
 const { problem: problemLine } = styles;
+
+/** Opens a game from a link next to the kept ones. Resolves to what the player should know. */
+async function openSent({ pgn }: Draft) {
+  const { games, keeper } = await openBoards();
+  try {
+    const { opened } = await games.answers.OpenPgnText({
+      type: "OpenPgnText",
+      text: pgn,
+    });
+    if (!opened) return "The link holds no game.";
+    await keeper.select(opened.game);
+    return opened.problem;
+  } catch (error) {
+    return `The game from the link could not be opened. ${errorText(error)}`;
+  }
+}
 
 /** The frame of the desktop app with the games that are open in this browser. */
 export default function AppFrame({
@@ -31,8 +49,12 @@ export default function AppFrame({
       hearRefusals(setProblem);
       const answers = await keeper.signIn(api, account);
       if (left) return;
+      const sent = takeSentGame();
+      const refused = sent && (await openSent(sent));
+      if (left) return;
+      if (refused) setProblem(refused);
       stop = answerWhileSignedIn({
-        ...welcomeAnswers(api),
+        ...welcomeAnswers(api, !!sent),
         ...games.answers,
         ...filesAnswers(api, account),
         ...answers,

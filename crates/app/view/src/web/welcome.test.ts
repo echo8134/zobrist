@@ -22,14 +22,21 @@ const revision = { id: "0123456789abcdef0123456789abcdef", version: 1 };
 const nothing: Library = { items: [] };
 
 /** A visit in a browser that already holds these values. */
-function visit(analyses: () => Promise<Library>, stored = new Map()) {
+function visit(
+  analyses: () => Promise<Library>,
+  stored = new Map(),
+  broughtGame = false,
+) {
   vi.stubGlobal("window", {
     localStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => stored.set(key, value),
     },
   });
-  const answers = welcomeAnswers({ analyses } as Partial<Client> as Client);
+  const answers = welcomeAnswers(
+    { analyses } as Partial<Client> as Client,
+    broughtGame,
+  );
   return {
     stored,
     isNew: async () => (await answer(answers, { type: "IsNewPlayer" })).new,
@@ -45,6 +52,12 @@ test("a player without a saved game is welcomed until the welcome has ended", as
   expect(await second.isNew()).toBe(true);
   await second.end();
   expect(await visit(async () => nothing, second.stored).isNew()).toBe(false);
+});
+
+test("a player who comes with a game from a link is welcomed at the next visit", async () => {
+  const first = visit(async () => nothing, new Map(), true);
+  expect(await first.isNew()).toBe(false);
+  expect(await visit(async () => nothing, first.stored).isNew()).toBe(true);
 });
 
 test("a player who has saved games is not new, also in another browser", async () => {
