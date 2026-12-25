@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { changeEditor } from "../controls/Notation";
 import { DatabaseList, exportReport, importReport } from "./Databases";
-import { wouldLose } from "./Phone";
+import { isUntouched, wouldLose } from "./Phone";
 
 vi.mock("../ipc", () => ({
   ask: vi.fn(() => new Promise(() => {})),
@@ -147,4 +147,10 @@ test("a comment that is not saved yet needs the same question", () => {
   expect(wouldLose(picture, board)).toBe(true);
   changeEditor(board, null);
   expect(wouldLose(picture, board)).toBe(false);
+});
+
+test("a game in a database stays a game without its moves", () => {
+  const picture = { file: null, notation: [] };
+  expect(isUntouched(picture)).toBe(true);
+  expect(isUntouched({ ...picture, databaseNumber: 1 })).toBe(false);
 });

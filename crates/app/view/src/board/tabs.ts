@@ -1256,7 +1256,9 @@ export type SaveTool =
   | "ConfirmDatabase";
 
 /** Whether the game has a place in a PGN file or a database, which Save writes again. */
-export function savesInPlace(picture: GamePicture) {
+export function savesInPlace(
+  picture: Pick<GamePicture, "file" | "databaseNumber">,
+) {
   return picture.file !== null || picture.databaseNumber !== undefined;
 }
 

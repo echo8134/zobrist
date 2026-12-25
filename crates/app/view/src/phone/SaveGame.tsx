@@ -17,6 +17,13 @@ const { text, refusal, form } = styles;
 
 const players = ["White", "Black"] as const;
 
+/** What the player must know about the last save of a game. */
+export const saveMessage = ({
+  refusedSave,
+  saveWarning,
+}: Pick<Tab, "refusedSave" | "saveWarning">) =>
+  refusedSave ? refusedSaveLine(refusedSave) : saveWarning;
+
 /** Gives the game on the board its place in a database, which can be a new one. */
 export function SaveGame({
   tab,
@@ -31,7 +38,7 @@ export function SaveGame({
   state: Pick<ReturnType<typeof useDatabases>, "databases" | "load">;
   back: () => void;
 }) {
-  const { game, picture, refusedSave, saveWarning } = tab;
+  const { game, picture } = tab;
   const [names, setNames] = useState({
     White: tagValue(picture, "White"),
     Black: tagValue(picture, "Black"),
@@ -78,13 +85,13 @@ export function SaveGame({
         });
       return path;
     });
-  const failure = problem ?? (refusedSave && refusedSaveLine(refusedSave));
+  const failure = problem ?? saveMessage(tab);
   const off = saving || !canSave(picture, "Save");
   return (
     <Page title="Save game" back={back}>
-      {(failure || saveWarning) && (
+      {failure && (
         <p className={`${text} ${refusal}`} role="alert">
-          {failure ?? saveWarning}
+          {failure}
         </p>
       )}
       {saved && (

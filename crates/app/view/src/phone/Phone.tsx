@@ -16,7 +16,6 @@ import {
   canSave,
   gameOf,
   openTab,
-  refusedSaveLine,
   type Shown,
   save,
   savesInPlace,
@@ -39,7 +38,7 @@ import { ask, errorText } from "../ipc";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
-import { SaveGame } from "./SaveGame";
+import { SaveGame, saveMessage } from "./SaveGame";
 
 const { phone, bar, board, engine, choice, notation, message, question } =
   styles;
@@ -97,6 +96,11 @@ export const wouldLose = (
   { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
   identity: object,
 ) => (unsaved && notation.length > 0) || hasDraft(identity, true);
+
+/** Whether the board has no game yet. A saved game stays one without its moves. */
+export const isUntouched = (
+  picture: Pick<GamePicture, "file" | "databaseNumber" | "notation">,
+) => picture.notation.length === 0 && !savesInPlace(picture);
 
 /** What the player can put under the board. */
 const belowBoard = ["Notation", "Position search"] as const;
@@ -202,8 +206,8 @@ export function Phone() {
     try {
       await save(game, "Save", undefined, tabNow, change);
       if (!savesInPlace(picture)) return openPage("Save game");
-      const refused = tabNow(game)?.refusedSave;
-      if (refused) setProblem(refusedSaveLine(refused));
+      const saved = tabNow(game);
+      setProblem(saved && saveMessage(saved));
     } catch (error) {
       setProblem(errorText(error));
     }
@@ -333,7 +337,7 @@ function PhoneBoard({
         <IconButton
           name="Save"
           icon={Save}
-          disabled={!canSave(picture, "Save") || picture.notation.length === 0}
+          disabled={!canSave(picture, "Save") || isUntouched(picture)}
           onClick={save}
         />
         <IconButton
@@ -351,7 +355,7 @@ function PhoneBoard({
         <IconButton
           name="New game"
           icon={Plus}
-          disabled={picture.notation.length === 0}
+          disabled={isUntouched(picture)}
           onClick={startAgain}
         />
       </header>

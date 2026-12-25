@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import type { Tab } from "../board/tabs";
-import { SaveGame } from "./SaveGame";
+import { SaveGame, saveMessage } from "./SaveGame";
 
 vi.mock("../ipc", () => ({
   ask: vi.fn(() => new Promise(() => {})),
@@ -54,4 +54,11 @@ test("a refused save says why", () => {
   expect(page({ unsaved: true }, { refusedSave })).toContain(
     "The file cannot be written. No space left on device",
   );
+});
+
+test("a save that the disk did not confirm says so", () => {
+  const saveWarning = "Check the database before saving again.";
+  expect(saveMessage({ saveWarning })).toBe(saveWarning);
+  expect(saveMessage({})).toBeUndefined();
+  expect(page({ unsaved: false }, { saveWarning })).toContain(saveWarning);
 });
