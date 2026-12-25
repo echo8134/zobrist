@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        attempt: [plain, novulkan, noradio, aosp]
+        attempt: [aosp, aosp2]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -102,7 +102,7 @@ jobs:
           case $VARIANT in
             novulkan) extra=(-feature -Vulkan) ;;
             noradio) extra=(-feature -BluetoothEmulation -feature -Uwb -feature -WiFiPacketStream) ;;
-            aosp) image='system-images;android-36;default;x86_64' ;;
+            aosp*) image='system-images;android-36;default;x86_64' ;;
           esac
           "$tools/sdkmanager" --list 2>/dev/null | grep 'android-3[56].*x86_64' || true
           yes | "$tools/sdkmanager" --install emulator platform-tools "$image" >/dev/null
