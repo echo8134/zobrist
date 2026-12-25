@@ -2,7 +2,7 @@
 
 use std::io;
 
-use tauri::async_runtime::spawn_blocking;
+use tauri::async_runtime::{block_on, spawn_blocking};
 use tauri::{Manager as _, State, Window};
 
 use crate::ipc::{
@@ -89,7 +89,12 @@ pub(crate) async fn answer(
                 request,
                 &directory,
                 &window.config().identifier,
-                |board| Knowledge::of(window.clone(), directory.clone(), board),
+                |board| {
+                    let app = window.clone();
+                    Knowledge::of(window.clone(), directory.clone(), board, move |request| {
+                        block_on(answer(request, app.state(), app.clone()))
+                    })
+                },
             )
         }),
     };
