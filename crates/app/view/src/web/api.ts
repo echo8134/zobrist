@@ -107,6 +107,35 @@ export type LogPage = {
   more: boolean;
   warning?: string;
 };
+export type ServerStatus = {
+  version: string;
+  /** Seconds since 1970. */
+  started: number;
+  /** Only Linux tells it. */
+  memoryBytes?: number;
+  /** The disk that holds the accounts, or nothing when the server cannot read its size. */
+  disk?: { totalBytes: number; freeBytes: number };
+};
+export type ErrorCount = {
+  kind:
+    | "analysisRead"
+    | "analysisSave"
+    | "referenceRead"
+    | "request"
+    | "browser";
+  /** How often in the last seven days. */
+  week: number;
+  /** How often in the last 90 days. */
+  count: number;
+  /** Seconds since 1970, as for `last`. */
+  first: number;
+  last: number;
+};
+export type ErrorPage = {
+  /** The server reports errors to Sentry too. */
+  sentry: boolean;
+  errors: ErrorCount[];
+};
 /** Where the server emails feedback, or nothing while it sends no emails. */
 export type Destination = { to: string } | null;
 export type User = Account & {
@@ -382,6 +411,10 @@ export function client(
         method: "POST",
         body: JSON.stringify({ text, app: "web", anonymous }),
       }),
+    serverStatus: (signal?: AbortSignal) =>
+      request<ServerStatus>("admin/server", { signal: signal ?? null }),
+    errors: (signal?: AbortSignal) =>
+      request<ErrorPage>("admin/errors", { signal: signal ?? null }),
     log: (signal?: AbortSignal) =>
       request<LogPage>("admin/log", { signal: signal ?? null }),
     cases: (signal?: AbortSignal) =>

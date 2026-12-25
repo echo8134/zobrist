@@ -23,11 +23,14 @@ const failed = { type: "Refused", refusal: "Failed" } as const;
 export const cloudRefusals: Record<CloudRefusal, string> = {
   Unavailable: "Zobrist Cloud is not available here.",
   SignedOut: "Sign in to use Zobrist Cloud.",
+  SecondStep: "Finish your sign-in to use Zobrist Cloud.",
   Waiting: "Your Zobrist account is waiting for approval.",
   Blocked: "Your Zobrist account is blocked.",
   Offline: "Zobrist Cloud could not be reached. Check your connection.",
   Expired: "Your session has ended. Sign in again to use Zobrist Cloud.",
   CollectionMissing: "This collection is no longer available.",
+  TooManyDownloads:
+    "You started or continued too many downloads within 24 hours. Try again later.",
   GameMissing: "This game is no longer in the collection.",
   PageMissing: "This page is no longer available.",
   Mismatch: "This game does not reach the position on the board.",

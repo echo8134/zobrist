@@ -47,6 +47,10 @@ class Placeholders(unittest.TestCase):
     def describe(self, collection="placeholder", query=""):
         return self.ask(f"/api/collections/{collection}/download{query}")
 
+    def offer(self, collection="placeholder"):
+        """The newest version with a link."""
+        return self.describe(collection, "?sha256=" + self.describe(collection)["sha256"])
+
     def assert_refused(self, status, action, *arguments):
         with self.assertRaises(HTTPError) as refused:
             action(*arguments)
@@ -68,7 +72,7 @@ class Placeholders(unittest.TestCase):
             {"id": "placeholder", "name": "Placeholder"},
             {"id": "placeholder-damaged", "name": "Placeholder with a damaged file"},
             {"id": "placeholder-too-large", "name": "Placeholder too large for any disk"}])
-        offer = self.describe()
+        offer = self.offer()
         content = self.download(offer)
         self.assertEqual(len(content), offer["bytes"])
         self.assertEqual(hashlib.sha256(content).hexdigest(), offer["sha256"])
@@ -81,13 +85,13 @@ class Placeholders(unittest.TestCase):
 
     def test_a_paused_download_goes_on_although_a_new_version_appeared(self):
         self.start()
-        offer = self.describe()
+        offer = self.offer()
         half = offer["bytes"] // 2
         begun = self.download(offer, end=half)
         self.assertEqual(len(begun), half)
 
         make(self.bucket, 40)
-        newer = self.describe()
+        newer = self.offer()
         self.assertNotEqual(newer["sha256"], offer["sha256"])
         self.assertEqual(newer["games"], 45)
         self.assertEqual(hashlib.sha256(self.download(newer)).hexdigest(), newer["sha256"])
@@ -119,7 +123,7 @@ class Placeholders(unittest.TestCase):
 
     def test_a_damaged_file_has_its_size_but_not_its_hash(self):
         self.start()
-        offer = self.describe("placeholder-damaged")
+        offer = self.offer("placeholder-damaged")
         content = self.download(offer)
         self.assertEqual(len(content), offer["bytes"])
         self.assertNotEqual(hashlib.sha256(content).hexdigest(), offer["sha256"])
@@ -131,10 +135,10 @@ class Placeholders(unittest.TestCase):
 
     def test_an_expired_link_ends_and_a_new_one_goes_on(self):
         self.start()
-        offer = self.describe()
+        offer = self.offer()
         ended = {**offer, "url": offer["url"].replace("X-Amz-Expires=3600", "X-Amz-Expires=0")}
         self.assert_refused(403, self.download, ended)
-        self.assertEqual(len(self.download(self.describe(), start=1000)), offer["bytes"] - 1000)
+        self.assertEqual(len(self.download(self.offer(), start=1000)), offer["bytes"] - 1000)
 
     def test_a_stopped_storage_and_a_withdrawn_file_differ(self):
         self.start()

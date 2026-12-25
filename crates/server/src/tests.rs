@@ -9,6 +9,7 @@ mod downloads;
 mod editor;
 #[cfg(unix)]
 mod engine;
+mod errors;
 mod feedback;
 mod invitations;
 mod log;
@@ -16,6 +17,7 @@ mod mail;
 mod plans;
 mod puzzles;
 mod reports;
+mod status;
 mod storage;
 mod tiers;
 mod training;
