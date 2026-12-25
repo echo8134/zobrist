@@ -386,6 +386,7 @@ function comparisonTree(tiles: readonly Tile[], page?: Size, gap = 0) {
 
 /** Reapplying Compare restores its proportions, keeping other open references and tasks. */
 export function compareTiles(tiling: Tiling): Tiling | undefined {
+  if (!kindOrder.includes("Database")) return undefined;
   const tiles = [...tiling.tiles];
   for (const kind of ["Board", "Notation"] as const)
     if (!tiles.some((tile) => tile.kind === kind))
@@ -402,6 +403,8 @@ export function layOutAutomatically({ tiles }: Tiling): Tiling {
 
 export function mayAdd({ tiles }: Tiling, kind: TileKind) {
   return (
+    // The web app leaves components out of the list, and their kinds of tiles with them.
+    kindOrder.includes(kind) &&
     tiles.length < pageLimit &&
     tiles.filter((tile) => tile.kind === kind).length < kinds[kind].limit
   );

@@ -161,6 +161,12 @@ impl Squares {
         }
     }
 
+    /// The squares of a rank from one square to another, with both.
+    pub(super) fn from_to(one: Square, other: Square) -> Self {
+        let (low, high) = (one.min(other), one.max(other));
+        Self((u64::MAX << low.0) & (u64::MAX >> (63 - high.0)))
+    }
+
     /// Whether the set has no square.
     #[must_use]
     pub const fn is_empty(self) -> bool {
