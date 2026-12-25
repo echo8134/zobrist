@@ -56,7 +56,7 @@ impl Fixture {
     fn cloud(&self) -> CloudState {
         CloudState::new(
             CloudAccess::preview(&self.origin, CODE.as_bytes()),
-            ZobristAccount::sample(None),
+            ZobristAccount::disabled(),
         )
     }
 
@@ -436,7 +436,7 @@ fn nothing_is_sent_without_access_or_before_an_explicit_connection() {
     let games = SharedGames::default();
     let board = new_board(&games);
     let now = Instant::now();
-    let absent = CloudState::new(None, ZobristAccount::sample(None));
+    let absent = CloudState::new(None, ZobristAccount::disabled());
     assert_eq!(absent.connect(), no_connection(CloudRefusal::Unavailable));
     assert_eq!(
         search(&absent, &games, &board, "alpha", 1),
@@ -593,16 +593,70 @@ fn an_account_that_waits_or_is_blocked_says_so_and_ends_its_session() {
     }
 }
 
+const TOKEN: &str = "synthetic-session-token-0123456789abcdefghi";
+
 #[test]
-fn without_a_code_the_sign_in_decides_what_the_player_can_do() {
-    for (signed_in, refused) in [
-        (None, CloudRefusal::Unavailable),
-        (Some(false), CloudRefusal::SignedOut),
-        (Some(true), CloudRefusal::SignInUnused),
-    ] {
-        let cloud = CloudState::new(None, ZobristAccount::sample(signed_in));
-        assert_eq!(cloud.connect(), no_connection(refused));
-    }
+fn a_sign_in_opens_the_collections_of_its_own_account_only() {
+    let fixture = Fixture::serve(healthy);
+    let account = ZobristAccount::sample(&fixture.origin, None);
+    let (cloud, games) = (
+        CloudState::new(None, account.clone()),
+        SharedGames::default(),
+    );
+    let board = new_board(&games);
+    assert_eq!(cloud.connect(), no_connection(CloudRefusal::SignedOut));
+    assert_eq!(fixture.targets(), Vec::<String>::new());
+
+    account.sign_in_with(TOKEN);
+    assert!(matches!(cloud.connect(), CloudConnection::Connected { .. }));
+    assert!(matches!(
+        search(&cloud, &games, &board, "alpha", 1),
+        CloudSearchAnswer::Found { .. }
+    ));
+    let bearer = format!("Bearer {TOKEN}");
+    let seen = fixture.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(
+        seen.iter()
+            .all(|request| request.authorization.as_deref() == Some(bearer.as_str()))
+    );
+    drop(seen);
+
+    account.sign_in_with("another-session-token-0123456789abcdefghijk");
+    assert_eq!(
+        search(&cloud, &games, &board, "alpha", 1),
+        no_search(CloudRefusal::Expired)
+    );
+    assert_eq!(fixture.targets().len(), 2);
+}
+
+#[test]
+fn a_refused_session_signs_the_player_out() {
+    let connected = AtomicUsize::new(0);
+    let fixture = Fixture::serve(move |target| {
+        if target == "/api/me" && connected.fetch_add(1, Ordering::SeqCst) == 0 {
+            healthy(target)
+        } else {
+            reply(401, r#"{"error":"Invalid access code."}"#)
+        }
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    let (cloud, games) = (
+        CloudState::new(None, account.clone()),
+        SharedGames::default(),
+    );
+    let board = new_board(&games);
+    assert!(matches!(cloud.connect(), CloudConnection::Connected { .. }));
+    assert_eq!(
+        search(&cloud, &games, &board, "alpha", 1),
+        no_search(CloudRefusal::SignedOut)
+    );
+    assert_eq!(cloud.connect(), no_connection(CloudRefusal::SignedOut));
+    assert_eq!(fixture.targets().len(), 2);
+
+    account.sign_in_with(TOKEN);
+    assert_eq!(cloud.connect(), no_connection(CloudRefusal::SignedOut));
+    assert_eq!(fixture.targets().len(), 3);
 }
 
 #[test]
@@ -629,7 +683,7 @@ fn an_unreachable_origin_is_offline() {
     drop(listener);
     let cloud = CloudState::new(
         CloudAccess::preview(&origin, CODE.as_bytes()),
-        ZobristAccount::sample(None),
+        ZobristAccount::disabled(),
     );
     assert_eq!(cloud.connect(), no_connection(CloudRefusal::Offline));
 }

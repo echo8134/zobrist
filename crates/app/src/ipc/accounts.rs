@@ -23,7 +23,7 @@ use super::file_collection::{
     history_at, list_recovery, lock_collection, publish_collection, read_list,
 };
 use super::local_library::{LibraryResult, plain};
-use super::workos::{ZobristAccount, ZobristAction};
+use super::workos::{StoredSession, ZobristAccount, ZobristAction};
 use super::{ExplorerQuery, Response, RunningWrite, SharedGames, explorer::ExplorerTarget};
 
 /// Actions on this device's link to Lichess.
@@ -147,6 +147,8 @@ pub enum AccountRequest {
 #[serde(rename_all = "camelCase")]
 struct Accounts {
     lichess: Option<StoredGrant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    zobrist: Option<StoredSession>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -291,7 +293,7 @@ impl AccountRequest {
                     #[cfg(desktop)]
                     drop(window.unminimize());
                     drop(window.set_focus());
-                })?;
+                });
                 Ok(Response::ZobristAccount { row })
             }
             Self::LichessAccount { action } => {
@@ -449,6 +451,7 @@ impl AccountConnection {
                 &target,
                 &Accounts {
                     lichess: Some(grant),
+                    zobrist: None,
                 },
             )?;
         } else {
@@ -567,11 +570,23 @@ pub(super) fn explorer_token(directory: &Path) -> io::Result<Option<String>> {
         .map(|account| account.token))
 }
 
+pub(super) fn stored_session(directory: &Path) -> io::Result<Option<StoredSession>> {
+    Ok(read(&directory.join("accounts.json"))?.zobrist)
+}
+
+pub(super) fn store_session(directory: &Path, session: Option<StoredSession>) -> io::Result<()> {
+    update(directory, |accounts| accounts.zobrist = session)
+}
+
 fn save(directory: &Path, lichess: Option<StoredGrant>) -> io::Result<()> {
+    update(directory, |accounts| accounts.lichess = lichess)
+}
+
+fn update(directory: &Path, change: impl FnOnce(&mut Accounts)) -> io::Result<()> {
     let _lock = lock_collection(directory, "accounts.lock")?;
     let path = directory.join("accounts.json");
     let mut accounts = read(&path)?;
-    accounts.lichess = lichess;
+    change(&mut accounts);
     publish_collection(&path, &accounts)
 }
 

@@ -288,7 +288,11 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
 
 type AccountProps = { active: boolean; onAccountChange: () => void };
 
-export function UserPage({ active, onAccountChange }: AccountProps) {
+export function UserPage({
+  active,
+  onAccountChange,
+  onZobristChange,
+}: AccountProps & { onZobristChange: () => void }) {
   const { account, busy, error, change } = useAccount(
     lichessAccount,
     active,
@@ -319,7 +323,7 @@ export function UserPage({ active, onAccountChange }: AccountProps) {
           <p className={secondary}>On this device</p>
         </div>
       </div>
-      <ZobristProfile active={active} onAccountChange={onAccountChange} />
+      <ZobristProfile active={active} onAccountChange={onZobristChange} />
       <section aria-labelledby="chess-accounts" className={accounts}>
         <h2 className={title} id="chess-accounts">
           Connected accounts
