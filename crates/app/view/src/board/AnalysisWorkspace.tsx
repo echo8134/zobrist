@@ -73,6 +73,32 @@ export function AnalysisWorkspace({
     (intent: GameEdit) => latestEdit.current(intent),
     [],
   );
+  // The player can step faster than the host answers. One step at a time goes to the host, and
+  // after its answer only the last place that the player asked for in the meantime.
+  const lastAsked = useRef(picture.place);
+  const walk = useRef<Promise<GamePicture | null>>(undefined);
+  const [asked, setAsked] = useState<number[]>();
+  const goTo = useCallback(
+    (place: number[]) => {
+      const follow = async () => {
+        let next: number[];
+        let answer: GamePicture | null;
+        do {
+          next = lastAsked.current;
+          answer = await send({ type: "GoTo", place: next });
+        } while (answer && lastAsked.current !== next);
+        return answer;
+      };
+      lastAsked.current = place;
+      setAsked(place);
+      walk.current ??= follow().finally(() => {
+        walk.current = undefined;
+        setAsked(undefined);
+      });
+      return walk.current;
+    },
+    [send],
+  );
   const [restored, setRestored] = useState({ from: picture, picture });
   // The player can move faster than the host answers. The moves wait here in order, and each one
   // goes to the host from the picture of the one before it.
@@ -121,7 +147,11 @@ export function AnalysisWorkspace({
       }
     };
     return {
-      game: { picture, edit: send },
+      game: {
+        picture,
+        edit: (intent: GameEdit) =>
+          intent.type === "GoTo" ? goTo(intent.place) : send(intent),
+      },
       play,
       onMove: async (move: Move) => {
         const before = missingIn(picture, queue.current);
@@ -134,7 +164,7 @@ export function AnalysisWorkspace({
       },
       onShapes: (shapes: Shapes) => show({ type: "SetShapes", ...shapes }),
     };
-  }, [picture, send, keep]);
+  }, [picture, send, goTo, keep]);
   useEffect(() => {
     const [next] = missingIn(picture, queue.current);
     // The picture of an answer can arrive here later than the answer itself.
@@ -179,14 +209,14 @@ export function AnalysisWorkspace({
         document.querySelector('dialog[open], [role="menu"], :popover-open')
       )
         return;
-      const place = placeAfterStep(event.key, picture);
+      const place = placeAfterStep(event.key, picture, asked);
       if (!place) return;
       event.preventDefault();
-      send({ type: "GoTo", place });
+      goTo(place);
     };
     document.addEventListener("keydown", act);
     return () => document.removeEventListener("keydown", act);
-  }, [focused, picture, send, onSave]);
+  }, [focused, picture, asked, goTo, onSave]);
 
   return (
     <BoardIdentity value={identity}>
@@ -207,7 +237,8 @@ export function AnalysisWorkspace({
                 bottomSide={bottomSide}
                 flip={{ name: "Turn the board", run: turnBoard }}
                 focused={focused}
-                goTo={(place) => send({ type: "GoTo", place })}
+                asked={asked}
+                goTo={goTo}
               >
                 <Board
                   picture={
