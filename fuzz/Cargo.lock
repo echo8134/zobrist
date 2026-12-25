@@ -387,6 +387,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
 name = "twox-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -409,6 +415,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "wasm-bindgen"
@@ -525,7 +540,7 @@ checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
 
 [[package]]
 name = "zobrist-core"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "pgn-reader",
  "shakmaty",
@@ -533,7 +548,12 @@ dependencies = [
 
 [[package]]
 name = "zobrist-engine"
-version = "0.3.0"
+version = "0.5.0"
+dependencies = [
+ "shakmaty",
+ "zobrist-core",
+ "zobrist-stockfish",
+]
 
 [[package]]
 name = "zobrist-fuzz"
@@ -548,13 +568,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "zobrist-stockfish"
+version = "0.5.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "zobrist-store"
-version = "0.3.0"
+version = "0.5.0"
 dependencies = [
  "crc32fast",
  "ruzstd",
  "sha2",
  "shakmaty",
+ "unicode-normalization",
  "winapi-util",
  "zip",
  "zobrist-core",
