@@ -1,10 +1,10 @@
 //! Board analysis for the web client. The page runs the engine in a worker and only carries its
 //! lines here and the commands back.
 
-use shakmaty::{Chess, Position as _};
 use wasm_bindgen::prelude::wasm_bindgen;
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::rules::ChessPosition;
 use zobrist_engine::{Conversation, LineCount, Position, ending, numbered_moves};
 
 /// One engine from its start until the page ends its worker.
@@ -14,7 +14,7 @@ pub struct BrowserEngine {
     commands: Vec<String>,
     revision: usize,
     search: Position,
-    root: Chess,
+    root: ChessPosition,
 }
 
 /// What the engine panel shows for the position on the board.
@@ -125,7 +125,7 @@ impl BrowserEngine {
     }
 }
 
-fn position_at(pgn: &str, place: Vec<usize>) -> Result<(Position, Chess), String> {
+fn position_at(pgn: &str, place: Vec<usize>) -> Result<(Position, ChessPosition), String> {
     let mut single = None;
     pgn::read_complete_games(pgn.as_bytes(), |entry| {
         if let Entry::Game {

@@ -9,10 +9,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::Color;
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, MoveSymbol, PlayError};
 use zobrist_core::game::Game;
+use zobrist_core::rules::Color;
 use zobrist_engine::{AnalysedGame, GameAnalyser, Mistake};
 use zobrist_store::{DatabaseWriter, Novelty, PendingWrite, PgnGameRow};
 

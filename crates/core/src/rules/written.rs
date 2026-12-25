@@ -29,6 +29,14 @@ pub struct WrittenPosition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnreadablePosition;
 
+impl fmt::Display for UnreadablePosition {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("not a position in FEN")
+    }
+}
+
+impl std::error::Error for UnreadablePosition {}
+
 /// Why a position cannot be played, or cannot come from a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fault {

@@ -22,10 +22,10 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, EnPassantMode, Position, fen::Fen, uci::UciMove};
 use tauri::async_runtime::spawn_blocking;
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, Place};
+use zobrist_core::rules::{ChessPosition, Coordinates, Fault};
 use zobrist_engine::{
     Engine, Line, LineCount, Position as EnginePosition, Snapshot, Step, ending, numbered_moves,
     play_line,
@@ -178,7 +178,7 @@ enum AnalysisState {
 }
 
 impl AnalysisState {
-    fn searching(snapshot: Snapshot, position: &Chess) -> Self {
+    fn searching(snapshot: Snapshot, position: &ChessPosition) -> Self {
         Self::Searching {
             name: snapshot.name,
             depth: snapshot.depth,
@@ -223,14 +223,14 @@ impl LineStep {
     fn new(step: Step) -> Self {
         Self {
             text: step.text,
-            fen: Fen::from_position(&step.position, EnPassantMode::Legal).to_string(),
-            last_move: MoveSquares::from_move(step.chess_move, !step.position.turn()),
+            fen: step.position.fen(),
+            last_move: Some(MoveSquares::from_move(step.chess_move)),
         }
     }
 }
 
 impl AnalysisLine {
-    fn at(line: Line, root: &Chess) -> Option<Self> {
+    fn at(line: Line, root: &ChessPosition) -> Option<Self> {
         let chances = line.chances.map(|chances| chances.for_white(root.turn()));
         Some(Self {
             chances,
@@ -238,7 +238,7 @@ impl AnalysisLine {
         })
     }
 
-    fn replay(moves: Vec<String>, evaluation: String, root: &Chess) -> Option<Self> {
+    fn replay(moves: Vec<String>, evaluation: String, root: &ChessPosition) -> Option<Self> {
         let steps: Vec<_> = play_line(&moves, root)?
             .into_iter()
             .map(LineStep::new)
@@ -313,7 +313,11 @@ impl BoardAnalysis {
     }
 
     /// What the engines beside the board have found for this position, for the Assistant.
-    pub(super) fn running_lines(&self, revision: usize, position: &Chess) -> Vec<EngineLines> {
+    pub(super) fn running_lines(
+        &self,
+        revision: usize,
+        position: &ChessPosition,
+    ) -> Vec<EngineLines> {
         self.tiles
             .iter()
             // A tile whose engine is just starting holds its lock and has no lines yet.
@@ -367,10 +371,14 @@ impl TileAnalysis {
         &self,
         revision: usize,
         command: EnginePosition,
-        position: &Chess,
-    ) -> (EnginePosition, Chess) {
+        position: &ChessPosition,
+    ) -> (EnginePosition, ChessPosition) {
+        let mut other_side = position.written();
+        other_side.turn = other_side.turn.other();
+        other_side.en_passant = None;
+        let forgiven = [Fault::TooManyPieces, Fault::ImpossibleCheck];
         if self.threat == Some(revision)
-            && let Ok(passed) = position.clone().swap_turn()
+            && let Ok(passed) = other_side.check(position.castling_rules(), &forgiven)
         {
             (EnginePosition::after(&passed, &[], &passed), passed)
         } else {
@@ -508,7 +516,7 @@ impl EngineVariation {
         let Ok(moves) = self
             .moves
             .iter()
-            .map(|text| text.parse::<UciMove>())
+            .map(|text| text.parse::<Coordinates>())
             .collect::<Result<Vec<_>, _>>()
         else {
             return VariationAnswer::Refused;
@@ -551,7 +559,7 @@ impl EngineVariation {
 }
 
 impl VariationAnswer {
-    pub(super) fn insert(open: &mut super::OpenGame, moves: &[UciMove]) -> Self {
+    pub(super) fn insert(open: &mut super::OpenGame, moves: &[Coordinates]) -> Self {
         match open.edit(|editor| editor.add_variation(moves)) {
             Ok(true) => VariationAnswer::Added {
                 picture: Box::new(open.picture()),
@@ -610,6 +618,7 @@ mod tests {
 
     use serde_json::json;
     use tauri::async_runtime::block_on;
+    use zobrist_core::rules::{CastlingRules, Color, WrittenPosition};
 
     use super::*;
     use crate::ipc::{EngineAction, Games, PgnExport, Request, engines::ENGINE_START};
@@ -698,9 +707,9 @@ mod tests {
     #[test]
     fn a_threat_passes_the_move_only_at_its_revision_and_never_in_check() {
         let position = |fen: &str| {
-            fen.parse::<Fen>()
+            fen.parse::<WrittenPosition>()
                 .unwrap()
-                .into_position::<Chess>(shakmaty::CastlingMode::Standard)
+                .check(CastlingRules::Standard, &[])
                 .unwrap()
         };
         let game = || EnginePosition {
@@ -717,7 +726,7 @@ mod tests {
             search.command,
             "position fen rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"
         );
-        assert_eq!(root.turn(), shakmaty::Color::White);
+        assert_eq!(root.turn(), Color::White);
         let (search, root) = tile.follow(4, game(), &after_e4);
         assert_eq!(search.command, "position startpos moves e2e4");
         assert_eq!(root, after_e4);
@@ -966,14 +975,14 @@ mod tests {
             .analysis
             .clone();
         assert_eq!(
-            json!(analysis.running_lines(0, &Chess::default())),
+            json!(analysis.running_lines(0, &ChessPosition::default())),
             json!([{
                 "engine": "Engine A", "depth": 30,
                 "lines": ["+0.34 1. e4 e5", "+0.12 1. d4 d5", "+0.10 1. Nf3"]
             }])
         );
         assert_eq!(
-            json!(analysis.running_lines(1, &Chess::default())),
+            json!(analysis.running_lines(1, &ChessPosition::default())),
             json!([])
         );
     }

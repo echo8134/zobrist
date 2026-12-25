@@ -22,10 +22,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{
-    CastlingMode, Chess, Color, EnPassantMode, Position as _, fen::Fen, san::SanPlus, uci::UciMove,
-};
 use zobrist_core::game::{Move, move_number};
+use zobrist_core::rules::{
+    CastlingRules, ChessMove, ChessPosition, Color, Coordinates, WrittenPosition,
+};
 
 use exchange::{Analysis, Exchange, Report};
 use process::Process;
@@ -47,14 +47,18 @@ impl Score {
     pub fn for_white(self, perspective: Color) -> String {
         match self {
             Self::Centipawns(value) => {
-                let white = perspective.fold_wb(i64::from(value), -i64::from(value));
+                let white = perspective.choose(i64::from(value), -i64::from(value));
                 let sign = if white < 0 { "−" } else { "+" };
                 let magnitude = white.unsigned_abs();
                 format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100)
             }
             Self::Mate(value) => {
-                let winner = if value > 0 { perspective } else { !perspective };
-                let side = winner.fold_wb("White", "Black");
+                let winner = if value > 0 {
+                    perspective
+                } else {
+                    perspective.other()
+                };
+                let side = winner.choose("White", "Black");
                 format!("{side} mates in {}", value.unsigned_abs())
             }
         }
@@ -66,30 +70,30 @@ pub struct Step {
     /// The move in notation, with its number where the notation of the line shows one.
     pub text: String,
     /// The legal move.
-    pub chess_move: shakmaty::Move,
+    pub chess_move: ChessMove,
     /// The position after the move.
-    pub position: Chess,
+    pub position: ChessPosition,
 }
 
 /// Plays UCI moves from `root`. Nothing if one of them is illegal.
 #[must_use]
-pub fn play_line(moves: &[String], root: &Chess) -> Option<Vec<Step>> {
+pub fn play_line(moves: &[String], root: &ChessPosition) -> Option<Vec<Step>> {
     let mut position = root.clone();
     let mut steps = Vec::with_capacity(moves.len());
     for coordinates in moves {
         let chess_move = coordinates
-            .parse::<UciMove>()
+            .parse::<Coordinates>()
             .ok()?
-            .to_move(&position)
-            .ok()?;
-        let number = if position.turn().is_white() || steps.is_empty() {
+            .to_move(&position)?;
+        let number = if position.turn() == Color::White || steps.is_empty() {
             format!("{} ", move_number(&position))
         } else {
             String::new()
         };
-        let san = SanPlus::from_move_and_play_unchecked(&mut position, chess_move);
+        let notation = position.notation(chess_move);
+        position.play(chess_move);
         steps.push(Step {
-            text: format!("{number}{san}"),
+            text: format!("{number}{notation}"),
             chess_move,
             position: position.clone(),
         });
@@ -99,7 +103,7 @@ pub fn play_line(moves: &[String], root: &Chess) -> Option<Vec<Step>> {
 
 /// Writes UCI moves played from `root` as numbered notation. Nothing if one of them is illegal.
 #[must_use]
-pub fn numbered_moves(moves: &[String], root: &Chess) -> Option<String> {
+pub fn numbered_moves(moves: &[String], root: &ChessPosition) -> Option<String> {
     let steps = play_line(moves, root)?;
     let texts: Vec<_> = steps.into_iter().map(|step| step.text).collect();
     Some(texts.join(" "))
@@ -107,7 +111,7 @@ pub fn numbered_moves(moves: &[String], root: &Chess) -> Option<String> {
 
 /// How the game ended, if this position has no legal move. An engine has no line for it.
 #[must_use]
-pub fn ending(position: &Chess) -> Option<&'static str> {
+pub fn ending(position: &ChessPosition) -> Option<&'static str> {
     if position.is_checkmate() {
         Some("Checkmate")
     } else if position.is_stalemate() {
@@ -145,8 +149,7 @@ impl Chances {
     #[must_use]
     pub fn for_white(self, perspective: Color) -> String {
         let percent = |games: u32| (games + 5) / 10;
-        let (wins, losses) =
-            perspective.fold_wb((self.wins, self.losses), (self.losses, self.wins));
+        let (wins, losses) = perspective.choose((self.wins, self.losses), (self.losses, self.wins));
         let score = (u32::from(wins) * 2 + u32::from(self.draws) + 10) / 20;
         let (wins, losses) = (percent(wins.into()), percent(losses.into()));
         let draws = 100_u32.saturating_sub(wins + losses);
@@ -202,7 +205,7 @@ impl Position {
     /// The search for `position`, which these moves reached from the start of the game. The
     /// engine needs the moves too, to see repetitions.
     #[must_use]
-    pub fn after(start: &Chess, moves: &[Move], position: &Chess) -> Self {
+    pub fn after(start: &ChessPosition, moves: &[Move], position: &ChessPosition) -> Self {
         let History {
             start,
             moves,
@@ -229,14 +232,14 @@ struct History {
 }
 
 impl History {
-    fn of(start: &Chess, moves: &[Move], position: &Chess) -> Self {
-        let mode = start.castles().mode();
-        let fen = |position| {
-            let fen = Fen::from_position(position, EnPassantMode::Always);
-            (fen != Fen::default()).then(|| fen.to_string())
+    fn of(start: &ChessPosition, moves: &[Move], position: &ChessPosition) -> Self {
+        let rules = start.castling_rules();
+        let fen = |position: &ChessPosition| {
+            let fen = position.written();
+            (fen != WrittenPosition::start()).then(|| fen.to_string())
         };
         let legal = moves.iter().map(|played| match *played {
-            Move::Legal(chess_move) => Some(UciMove::from_move(chess_move, mode).to_string()),
+            Move::Legal(chess_move) => Some(Coordinates::of(chess_move, rules).to_string()),
             Move::Null => None,
         });
         // PGN threat annotations can pass a turn. UCI game histories contain legal moves.
@@ -246,7 +249,7 @@ impl History {
         Self {
             start,
             moves,
-            chess960: mode == CastlingMode::Chess960,
+            chess960: rules == CastlingRules::Chess960,
         }
     }
 }
@@ -261,7 +264,7 @@ impl LineCount {
 
     /// One line for each legal move. A position without a move still counts one.
     #[must_use]
-    pub fn for_every_move(position: &Chess) -> Self {
+    pub fn for_every_move(position: &ChessPosition) -> Self {
         // No chess position has more than 218 legal moves.
         Self(
             u8::try_from(position.legal_moves().len())

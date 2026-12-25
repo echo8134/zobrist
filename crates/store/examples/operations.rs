@@ -16,9 +16,9 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::{env, slice};
 
-use shakmaty::{Chess, Move, Position, uci::UciMove};
 use zobrist_core::game::{Game, GameBuilder, Outcome, Tag};
 use zobrist_core::pgn;
+use zobrist_core::rules::{CastlingRules, ChessMove, ChessPosition, Coordinates};
 use zobrist_store::{
     Database, DatabaseWriter, GameColumn, GameKey, GameQuery, NameColumn, NameKind, NameQuery,
     PgnBatch, append_database_game, import_pgn,
@@ -176,7 +176,7 @@ fn game(number: u64) -> Result<Game> {
         name: name.to_owned(),
         value,
     });
-    let mut game = GameBuilder::new(tags.into(), Chess::new());
+    let mut game = GameBuilder::new(tags.into(), ChessPosition::default());
     for ply in 0..40 + random.below(81) {
         let mut moves = game.position().legal_moves();
         if moves.is_empty() {
@@ -189,9 +189,12 @@ fn game(number: u64) -> Result<Game> {
             usize::try_from(random.below(moves.len() as u64))?
         };
         // The choice must not depend on the order in which the rules list the moves.
-        let order = |played: &Move| (played.from(), played.to(), played.promotion());
+        let order = |played: &ChessMove| {
+            let promotion = played.promotion().map(|piece| piece as u8);
+            (played.from(), played.to(), promotion)
+        };
         let (_, chosen, _) = moves.select_nth_unstable_by_key(chosen, order);
-        game.play_uci(UciMove::from_chess960(*chosen))
+        game.play_uci(Coordinates::of(*chosen, CastlingRules::Chess960))
             .map_err(|_| "Illegal move")?;
     }
     Ok(game.finish(result))
@@ -257,7 +260,7 @@ fn search_positions(folder: &Path, answers: &mut DefaultHasher) -> Result<()> {
             let found = Database::compare_position(sources, position, None, None, first)?;
             add(answers, &found);
             if ply % 8 == 4 {
-                let san = step.notation().to_string();
+                let san = step.notation();
                 let years = 2005..=2020;
                 let found = Database::compare_position_filtered(
                     sources,

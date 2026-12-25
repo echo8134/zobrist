@@ -2,9 +2,9 @@
 
 use serde::Deserialize;
 use serde::Serialize;
-use shakmaty::Role;
 use ts_rs::TS;
 use zobrist_core::editor::{self, GameEditor, Place};
+use zobrist_core::rules::Piece;
 
 use crate::picture::{MoveSymbol, PositionSymbol};
 
@@ -117,7 +117,7 @@ pub enum Promotion {
     Knight,
 }
 
-impl From<Promotion> for Role {
+impl From<Promotion> for Piece {
     fn from(promotion: Promotion) -> Self {
         match promotion {
             Promotion::Queen => Self::Queen,

@@ -7,8 +7,8 @@ use std::ops::{Range, RangeInclusive};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use shakmaty::{Chess, san::SanPlus};
 use zobrist_core::game::{Game, Move, Outcome};
+use zobrist_core::rules::ChessPosition;
 
 use crate::codec::{self, Decoder, Location};
 use crate::index_file::{self, Card, Covered, Games, IndexPiece, List, PositionIndex, Wanted};
@@ -340,7 +340,7 @@ pub(super) struct PositionPages(Mutex<VecDeque<Arc<PositionPage>>>);
 
 #[derive(Debug)]
 struct PositionPage {
-    target: Chess,
+    target: ChessPosition,
     page: NonZeroUsize,
     answer: Mutex<PageAnswer>,
 }
@@ -355,7 +355,7 @@ enum PageAnswer {
 impl PositionPages {
     fn get_or_search(
         &self,
-        target: &Chess,
+        target: &ChessPosition,
         page: NonZeroUsize,
         search: impl FnOnce() -> Result<PositionComparison, OpenError>,
     ) -> Result<PositionComparison, OpenError> {
@@ -461,7 +461,7 @@ impl ComparisonMove {
 /// What a single collection is asked for.
 #[derive(Clone, Copy)]
 struct Request<'a> {
-    target: &'a Chess,
+    target: &'a ChessPosition,
     san: Option<&'a str>,
     years: Option<&'a RangeInclusive<u16>>,
     /// The rank of the first game to show.
@@ -484,7 +484,7 @@ impl Database {
     /// and contain at most 100 games in their original order.
     pub fn search_position(
         &mut self,
-        target: &Chess,
+        target: &ChessPosition,
         san: Option<&str>,
         page: NonZeroUsize,
     ) -> Result<PositionMatches, OpenError> {
@@ -511,7 +511,7 @@ impl Database {
     /// The selected source, if any, comes first in each row. Pages of 100 start at one.
     pub fn compare_position(
         sources: &[Self],
-        target: &Chess,
+        target: &ChessPosition,
         source: Option<usize>,
         san: Option<&str>,
         page: NonZeroUsize,
@@ -534,7 +534,7 @@ impl Database {
     /// years. Unknown years match only when no date restriction is in effect.
     pub fn compare_position_filtered(
         sources: &[Self],
-        target: &Chess,
+        target: &ChessPosition,
         source: Option<usize>,
         san: Option<&str>,
         page: NonZeroUsize,
@@ -547,7 +547,7 @@ impl Database {
     /// source index. Only eligible copies contribute to a matching game's origins.
     pub fn compare_position_by_source<'a>(
         sources: &[Self],
-        target: &Chess,
+        target: &ChessPosition,
         source: Option<usize>,
         san: Option<&str>,
         page: NonZeroUsize,
@@ -579,7 +579,7 @@ impl Database {
     /// counted and shown.
     fn compare_together(
         sources: &[Self],
-        target: &Chess,
+        target: &ChessPosition,
         source: Option<usize>,
         san: Option<&str>,
         offset: usize,
@@ -859,7 +859,11 @@ impl Database {
         Ok(PositionComparison { moves, rows, total })
     }
 
-    fn replay_card(&self, card: &Card, target: &Chess) -> io::Result<Option<codec::Occurrence>> {
+    fn replay_card(
+        &self,
+        card: &Card,
+        target: &ChessPosition,
+    ) -> io::Result<Option<codec::Occurrence>> {
         codec::find_position(self, card, target)
     }
 
@@ -1174,7 +1178,7 @@ fn games_on_page(
 fn count_move<'a>(
     moves: &'a mut HashMap<Move, ComparisonMove>,
     played: Move,
-    target: &Chess,
+    target: &ChessPosition,
     result: Outcome,
 ) -> &'a str {
     let row = moves.entry(played).or_insert_with(|| ComparisonMove {
@@ -1188,7 +1192,7 @@ fn count_move<'a>(
 
 impl List {
     /// The next moves and their notation, or none where games end.
-    pub(super) fn played(&self, target: &Chess) -> io::Result<Vec<Option<(Move, String)>>> {
+    pub(super) fn played(&self, target: &ChessPosition) -> io::Result<Vec<Option<(Move, String)>>> {
         let played = |code: u16| {
             let played = codec::legal_move(code, target)?.map_or(Move::Null, Move::Legal);
             Ok((played, notation(played, target)))
@@ -1202,7 +1206,7 @@ impl List {
     /// Which of the next moves are this one, if only one move counts.
     pub(super) fn selected(
         &self,
-        target: &Chess,
+        target: &ChessPosition,
         san: Option<&str>,
     ) -> io::Result<Option<Vec<bool>>> {
         let Some(san) = san else {
@@ -1215,9 +1219,9 @@ impl List {
     }
 }
 
-pub(super) fn notation(played: Move, target: &Chess) -> String {
+pub(super) fn notation(played: Move, target: &ChessPosition) -> String {
     match played {
-        Move::Legal(legal) => SanPlus::from_move(target.clone(), legal).to_string(),
+        Move::Legal(legal) => target.notation(legal),
         Move::Null => "--".to_owned(),
     }
 }
@@ -1230,7 +1234,7 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::thread;
 
-    use shakmaty::{Chess, Position};
+    use zobrist_core::rules::{ChessPosition, Coordinates};
 
     use super::{Database, HeaderRanges, PositionComparison, RatedPlayers, pgn_eco};
 
@@ -1274,7 +1278,7 @@ mod tests {
     fn first_page(database: &Database) -> PositionComparison {
         Database::compare_position(
             std::slice::from_ref(database),
-            &Chess::default(),
+            &ChessPosition::default(),
             None,
             None,
             NonZeroUsize::MIN,
@@ -1321,20 +1325,18 @@ mod tests {
     fn saved_pages_respect_the_position_page_filters_and_open_file() {
         let database = fixture();
         let sources = std::slice::from_ref(&database);
-        let start = Chess::default();
+        let start = ChessPosition::default();
         let first = NonZeroUsize::MIN;
         let mut answer = first_page(&database);
         answer.rows.clear();
-        let after = start
-            .clone()
-            .play(
-                "e2e4"
-                    .parse::<shakmaty::uci::UciMove>()
-                    .unwrap()
-                    .to_move(&start)
-                    .unwrap(),
-            )
-            .unwrap();
+        let mut after = start.clone();
+        after.play(
+            "e2e4"
+                .parse::<Coordinates>()
+                .unwrap()
+                .to_move(&start)
+                .unwrap(),
+        );
         let reply = Database::compare_position(sources, &after, None, None, first).unwrap();
         assert_eq!(reply.total, 1);
         assert_eq!(reply.rows[0].ply, 1);
@@ -1373,7 +1375,7 @@ mod tests {
     #[test]
     fn failed_and_oversized_searches_do_not_supply_later_answers() {
         let pages = super::PositionPages::default();
-        let target = Chess::default();
+        let target = ChessPosition::default();
         let page = NonZeroUsize::MIN;
         let fail = || Err(super::OpenError::Read(std::io::Error::other("read failed")));
         assert!(pages.get_or_search(&target, page, fail).is_err());
@@ -1391,7 +1393,7 @@ mod tests {
         for page in 2..=33 {
             let result = Database::compare_position(
                 std::slice::from_ref(&database),
-                &Chess::default(),
+                &ChessPosition::default(),
                 None,
                 None,
                 NonZeroUsize::new(page).unwrap(),

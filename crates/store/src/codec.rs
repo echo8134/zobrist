@@ -5,12 +5,12 @@ use std::mem;
 use std::ops::RangeInclusive;
 use std::sync::PoisonError;
 
-use shakmaty::fen::Fen;
-use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position, PositionError, Role, Setup, Square};
 use zobrist_core::comment::without_marker;
 use zobrist_core::game::{
     AnnotationSymbol, Game, GameBuilder, Line, MAX_GAME_SIZE, MainLine, Move, Outcome, Tag,
+};
+use zobrist_core::rules::{
+    CastlingRules, ChessMove, ChessPosition, Coordinates, Fault, Piece, Square, WrittenPosition,
 };
 
 use crate::index_file::Card;
@@ -112,9 +112,9 @@ impl Encoder {
             }
         };
         let start = game.start_position();
-        let chess_960 = start.castles().mode().is_chess960();
-        let fen = Fen::from_position(start, EnPassantMode::Always);
-        let set_up = chess_960 || *fen.as_setup() != Setup::initial();
+        let chess_960 = start.castling_rules() == CastlingRules::Chess960;
+        let fen = start.written();
+        let set_up = chess_960 || fen != WrittenPosition::start();
         games.push(
             result_code(game.result())
                 | if set_up { START } else { 0 }
@@ -134,7 +134,7 @@ impl Encoder {
             MainLine::Empty { comments } => write_comments(annotations, comments, false),
             MainLine::Moves(line) => {
                 for node in line.nodes() {
-                    write_move(moves, node.played())?;
+                    write_move(moves, node.played());
                 }
                 if annotated {
                     write_line(annotations, line, true)?;
@@ -176,7 +176,7 @@ fn write_line(output: &mut Vec<u8>, line: &Line, main: bool) -> io::Result<()> {
             output.push(MAIN_MOVE);
         } else {
             output.push(VARIATION_MOVE);
-            write_move(output, node.played())?;
+            write_move(output, node.played());
         }
         for symbol in node.annotation_symbols() {
             output.extend_from_slice(&[SYMBOL, symbol.0]);
@@ -244,17 +244,16 @@ pub(super) fn read_number(input: &mut impl BufRead) -> io::Result<u64> {
     }
 }
 
-fn write_move(output: &mut Vec<u8>, played: Move) -> io::Result<()> {
+fn write_move(output: &mut Vec<u8>, played: Move) {
     let word = match played {
         Move::Null => u16::MAX,
         Move::Legal(chess_move) => {
-            let from = chess_move.from().ok_or_else(damaged)?;
-            let promotion = chess_move.promotion().map_or(0, u16::from);
-            u16::from(from) | (u16::from(chess_move.to()) << 6) | (promotion << 12)
+            let from = chess_move.from().index();
+            let promotion = chess_move.promotion().map_or(0, |piece| piece as u16);
+            u16::from(from) | (u16::from(chess_move.to().index()) << 6) | (promotion << 12)
         }
     };
     output.extend_from_slice(&word.to_le_bytes());
-    Ok(())
 }
 
 #[derive(Debug)]
@@ -405,18 +404,21 @@ impl Header {
         })
     }
 
-    fn start(&self, games: &mut impl BufRead) -> io::Result<Chess> {
+    fn start(&self, games: &mut impl BufRead) -> io::Result<ChessPosition> {
         if self.flags & START == 0 {
-            return Ok(Chess::new());
+            return Ok(ChessPosition::default());
         }
-        let mode = CastlingMode::from_chess960(self.flags & CHESS_960 != 0);
-        let fen: Fen = read_string(games, usize::MAX)?
+        let rules = if self.flags & CHESS_960 == 0 {
+            CastlingRules::Standard
+        } else {
+            CastlingRules::Chess960
+        };
+        let written: WrittenPosition = read_string(games, usize::MAX)?
             .parse()
             .map_err(|_| damaged())?;
-        // These two conditions can be present in a Chess that a caller supplies.
-        fen.into_position(mode)
-            .or_else(PositionError::ignore_too_much_material)
-            .or_else(PositionError::ignore_impossible_check)
+        // These two conditions can be present in a ChessPosition that a caller supplies.
+        written
+            .check(rules, &[Fault::TooManyPieces, Fault::ImpossibleCheck])
             .map_err(|_| damaged())
     }
 
@@ -434,7 +436,7 @@ impl Header {
 }
 
 pub(super) struct PositionRecord {
-    pub start: Chess,
+    pub start: ChessPosition,
     pub result: Outcome,
     pub tags: Vec<Tag>,
     pub found: Option<Occurrence>,
@@ -621,7 +623,7 @@ impl<'file> Decoder<'file> {
 
     pub(super) fn inspect_main_line(
         &mut self,
-        mut inspect: impl FnMut(&Chess, Option<shakmaty::Move>),
+        mut inspect: impl FnMut(&ChessPosition, Option<ChessMove>),
     ) -> io::Result<()> {
         let header = self.header()?;
         let mut position = header.start(&mut self.games)?;
@@ -638,7 +640,7 @@ impl<'file> Decoder<'file> {
     /// Reads one game of a validated collection up to the first occurrence of the target.
     pub(super) fn next_position(
         &mut self,
-        target: &Chess,
+        target: &ChessPosition,
         line: &mut Vec<u8>,
         keep_tags: bool,
         years: Option<&RangeInclusive<u16>>,
@@ -686,7 +688,7 @@ impl<'file> Decoder<'file> {
     pub(super) fn any_position(
         &mut self,
         line: &mut Vec<u8>,
-        mut decide: impl FnMut(&Chess) -> Option<bool>,
+        mut decide: impl FnMut(&ChessPosition) -> Option<bool>,
     ) -> io::Result<bool> {
         let mut position = self.read_line(line)?.start;
         self.skip_tags()?;
@@ -787,7 +789,7 @@ impl<'file> Decoder<'file> {
     pub(super) fn index_game(
         &mut self,
         number: u64,
-        mut visit: impl FnMut(&Chess, u64, Option<u16>),
+        mut visit: impl FnMut(&ChessPosition, u64, Option<u16>),
     ) -> io::Result<IndexedGame> {
         let place = self.games.position;
         let header = self.header()?;
@@ -939,13 +941,13 @@ fn skip_annotations(annotations: &mut impl BufRead) -> io::Result<()> {
 pub(super) fn find_position(
     database: &Database,
     card: &Card,
-    target: &Chess,
+    target: &ChessPosition,
 ) -> io::Result<Option<Occurrence>> {
     let mut position = if let Some(place) = card.set_up {
         let mut games = database.reader(GAMES, place)?;
         Header::read(&mut games)?.start(&mut games)?
     } else {
-        Chess::new()
+        ChessPosition::default()
     };
     let bytes = card.moves.checked_mul(2).ok_or_else(damaged)?;
     let first = card.move_index.checked_mul(2).ok_or_else(damaged)?;
@@ -972,46 +974,48 @@ pub(super) fn find_position(
     Ok(None)
 }
 
-fn read_main_move(input: &mut impl Read, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
+fn read_main_move(
+    input: &mut impl Read,
+    position: &ChessPosition,
+) -> io::Result<Option<ChessMove>> {
     legal_move(u16::from_le_bytes(read_bytes(input)?), position)
 }
 
 /// The stored move in this position, or none for a null move.
-pub(super) fn legal_move(word: u16, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
+pub(super) fn legal_move(word: u16, position: &ChessPosition) -> io::Result<Option<ChessMove>> {
     let coordinates = coordinates(word)?;
-    if coordinates == UciMove::Null {
+    if coordinates == Coordinates::Pass {
         Ok(None)
     } else {
-        coordinates
-            .to_move(position)
-            .map(Some)
-            .map_err(|_| damaged())
+        coordinates.to_move(position).map(Some).ok_or_else(damaged)
     }
 }
 
-pub(super) fn advance(position: &mut Chess, played: Option<shakmaty::Move>) -> io::Result<()> {
+pub(super) fn advance(position: &mut ChessPosition, played: Option<ChessMove>) -> io::Result<()> {
     match played {
-        Some(legal) => position.play_unchecked(legal),
-        None => *position = position.clone().swap_turn().map_err(|_| damaged())?,
+        Some(legal) => position.play(legal),
+        None => *position = position.passed().ok_or_else(damaged)?,
     }
     Ok(())
 }
 
-fn coordinates(word: u16) -> io::Result<UciMove> {
+fn coordinates(word: u16) -> io::Result<Coordinates> {
     Ok(if word == u16::MAX {
-        UciMove::Null
+        Coordinates::Pass
     } else {
         let promotion = match word >> 12 {
             0 => None,
-            2 => Some(Role::Knight),
-            3 => Some(Role::Bishop),
-            4 => Some(Role::Rook),
-            5 => Some(Role::Queen),
+            2 => Some(Piece::Knight),
+            3 => Some(Piece::Bishop),
+            4 => Some(Piece::Rook),
+            5 => Some(Piece::Queen),
             _ => return Err(damaged()),
         };
-        UciMove::Normal {
-            from: Square::new(u32::from(word & 63)),
-            to: Square::new(u32::from((word >> 6) & 63)),
+        let [low, high] = word.to_le_bytes();
+        let square = |index| Square::from_index(index).ok_or_else(damaged);
+        Coordinates::Move {
+            from: square(low & 63)?,
+            to: square(low >> 6 | (high & 15) << 2)?,
             promotion,
         }
     })
@@ -1103,8 +1107,8 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::thread;
 
-    use shakmaty::Chess;
     use zobrist_core::game::GameBuilder;
+    use zobrist_core::rules::ChessPosition;
 
     use super::{
         COMMENT, Decoder, END_GAME, Location, MAX_STORED_GAME_SIZE, SYMBOL, read_annotations,
@@ -1118,13 +1122,23 @@ mod tests {
         let mut decoder = Decoder::new(&database, 0, Location::default()).unwrap();
         let mut line = Vec::new();
         let first = decoder
-            .next_position(&Chess::new(), &mut line, true, Some(&(2025..=2025)))
+            .next_position(
+                &ChessPosition::default(),
+                &mut line,
+                true,
+                Some(&(2025..=2025)),
+            )
             .unwrap()
             .unwrap();
         assert!(first.found.is_none());
         assert_eq!(first.tags.capacity(), 0);
         let second = decoder
-            .next_position(&Chess::new(), &mut line, true, Some(&(2024..=2024)))
+            .next_position(
+                &ChessPosition::default(),
+                &mut line,
+                true,
+                Some(&(2024..=2024)),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(second.found.unwrap().ply, 0);
@@ -1173,10 +1187,8 @@ mod tests {
 
     #[test]
     fn an_annotation_symbol_beyond_the_size_limit_is_refused() {
-        let mut builder = GameBuilder::new(Vec::new(), Chess::new());
-        builder
-            .play_uci(shakmaty::uci::UciMove::from_ascii(b"e2e4").unwrap())
-            .unwrap();
+        let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
+        builder.play_uci("e2e4".parse().unwrap()).unwrap();
         let room = MAX_STORED_GAME_SIZE - builder.size() - mem::size_of::<String>();
         builder.comment(String::from_utf8(vec![0; room]).unwrap());
         assert_eq!(builder.size(), MAX_STORED_GAME_SIZE);
@@ -1189,7 +1201,7 @@ mod tests {
 
     #[test]
     fn a_comment_beyond_the_size_limit_is_refused_before_it_is_read() {
-        let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+        let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
         let mut bytes = vec![COMMENT];
         write_number(&mut bytes, MAX_STORED_GAME_SIZE as u64 + 1);
         bytes.extend_from_slice(b"the text");

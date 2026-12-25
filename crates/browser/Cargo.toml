@@ -14,7 +14,6 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [dependencies]
-shakmaty = "0.30.2"
 # The wasm-bindgen program that writes the JavaScript side has to be this very version.
 wasm-bindgen = "=0.2.130"
 zobrist-core = { path = "../core", version = "0.5.0" }

@@ -1,8 +1,17 @@
 //! Reading and writing board annotations in a PGN comment.
 
-use shakmaty::Square::{self, A3, B1, B4, C2, C3, C4, D1, D4, D8, E2, E4, E5};
+#![expect(
+    clippy::unwrap_used,
+    reason = "a helper that cannot read its square fails the test"
+)]
+
+use zobrist_core::rules::Square;
 use zobrist_core::shapes::Color::{self, Blue, Green, Red, Yellow};
 use zobrist_core::shapes::{Arrow, ColoredSquare, Shapes, join, split};
+
+fn at(name: &str) -> Square {
+    name.parse().unwrap()
+}
 
 fn square(color: Color, square: Square) -> ColoredSquare {
     ColoredSquare { color, square }
@@ -14,48 +23,48 @@ fn splits_commands_in_comment_order() {
         (
             "A good square [%csl Gd4] [%cal Ge2e4,Rd1d8]",
             "A good square",
-            vec![square(Green, D4)],
+            vec![square(Green, at("d4"))],
             vec![
-                Arrow::new(Green, E2, E4).unwrap(),
-                Arrow::new(Red, D1, D8).unwrap(),
+                Arrow::new(Green, at("e2"), at("e4")).unwrap(),
+                Arrow::new(Red, at("d1"), at("d8")).unwrap(),
             ],
         ),
         (
             "[%cal Yb1c3]",
             "",
             vec![],
-            vec![Arrow::new(Yellow, B1, C3).unwrap()],
+            vec![Arrow::new(Yellow, at("b1"), at("c3")).unwrap()],
         ),
         (
             "[%csl Ra3,Bb4][%cal Gc2c4] Plan",
             "Plan",
-            vec![square(Red, A3), square(Blue, B4)],
-            vec![Arrow::new(Green, C2, C4).unwrap()],
+            vec![square(Red, at("a3")), square(Blue, at("b4"))],
+            vec![Arrow::new(Green, at("c2"), at("c4")).unwrap()],
         ),
         (
             "Before [%csl Gd4] after",
             "Before after",
-            vec![square(Green, D4)],
+            vec![square(Green, at("d4"))],
             vec![],
         ),
         ("No shapes here", "No shapes here", vec![], vec![]),
         (
             "[%clk 1:00:00] [%csl Gd4]",
             "[%clk 1:00:00]",
-            vec![square(Green, D4)],
+            vec![square(Green, at("d4"))],
             vec![],
         ),
         (
             "[%csl Gd4] [%csl Re5]",
             "",
-            vec![square(Green, D4), square(Red, E5)],
+            vec![square(Green, at("d4")), square(Red, at("e5"))],
             vec![],
         ),
         (
             "[%csl Gd4,Gd4] [%cal Ge2e4,Ge2e4]",
             "",
-            vec![square(Green, D4)],
-            vec![Arrow::new(Green, E2, E4).unwrap()],
+            vec![square(Green, at("d4"))],
+            vec![Arrow::new(Green, at("e2"), at("e4")).unwrap()],
         ),
     ] {
         let (actual_text, shapes) = split(comment);
@@ -85,8 +94,11 @@ fn keeps_each_malformed_command_as_text() {
 fn preserves_text_spacing_away_from_shapes() {
     let (text, shapes) = split("  A  plan\t[%cal Ge2e4] \n [%csl Bb4]\tfor  later.  ");
     assert_eq!(text, "A  plan for  later.");
-    assert_eq!(shapes.squares(), [square(Blue, B4)]);
-    assert_eq!(shapes.arrows(), [Arrow::new(Green, E2, E4).unwrap()]);
+    assert_eq!(shapes.squares(), [square(Blue, at("b4"))]);
+    assert_eq!(
+        shapes.arrows(),
+        [Arrow::new(Green, at("e2"), at("e4")).unwrap()]
+    );
 }
 
 #[test]
@@ -94,22 +106,22 @@ fn joins_the_parts_then_splits_them_back() {
     for (text, squares, arrows, comment) in [
         (
             "A good square",
-            vec![square(Green, D4)],
+            vec![square(Green, at("d4"))],
             vec![
-                Arrow::new(Green, E2, E4).unwrap(),
-                Arrow::new(Red, D1, D8).unwrap(),
+                Arrow::new(Green, at("e2"), at("e4")).unwrap(),
+                Arrow::new(Red, at("d1"), at("d8")).unwrap(),
             ],
             "A good square [%csl Gd4] [%cal Ge2e4,Rd1d8]",
         ),
         (
             "",
             vec![],
-            vec![Arrow::new(Yellow, B1, C3).unwrap()],
+            vec![Arrow::new(Yellow, at("b1"), at("c3")).unwrap()],
             "[%cal Yb1c3]",
         ),
         (
             "Plan",
-            vec![square(Red, A3), square(Blue, B4)],
+            vec![square(Red, at("a3")), square(Blue, at("b4"))],
             vec![],
             "Plan [%csl Ra3,Bb4]",
         ),
@@ -131,18 +143,21 @@ fn joins_the_parts_then_splits_them_back() {
 
 #[test]
 fn constructing_shapes_keeps_only_the_first_copy_of_each() {
-    assert_eq!(Arrow::new(Red, E2, E2), None);
+    assert_eq!(Arrow::new(Red, at("e2"), at("e2")), None);
     let mut shapes = Shapes::default();
     for color in [Green, Red, Green] {
-        shapes.add_square(square(color, D4));
-        shapes.add_arrow(Arrow::new(color, E2, E4).unwrap());
+        shapes.add_square(square(color, at("d4")));
+        shapes.add_arrow(Arrow::new(color, at("e2"), at("e4")).unwrap());
     }
-    assert_eq!(shapes.squares(), [square(Green, D4), square(Red, D4)]);
+    assert_eq!(
+        shapes.squares(),
+        [square(Green, at("d4")), square(Red, at("d4"))]
+    );
     assert_eq!(
         shapes.arrows(),
         [
-            Arrow::new(Green, E2, E4).unwrap(),
-            Arrow::new(Red, E2, E4).unwrap()
+            Arrow::new(Green, at("e2"), at("e4")).unwrap(),
+            Arrow::new(Red, at("e2"), at("e4")).unwrap()
         ]
     );
 }

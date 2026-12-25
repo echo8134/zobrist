@@ -605,7 +605,6 @@ name = "zobrist-engine"
 version = "0.5.0"
 dependencies = [
  "serde",
- "shakmaty",
  "zobrist-core",
  "zobrist-stockfish",
 ]
@@ -616,7 +615,6 @@ version = "0.0.0"
 dependencies = [
  "crc32fast",
  "libfuzzer-sys",
- "shakmaty",
  "zobrist-core",
  "zobrist-engine",
  "zobrist-store",
@@ -636,7 +634,6 @@ dependencies = [
  "crc32fast",
  "ruzstd",
  "sha2",
- "shakmaty",
  "tempfile",
  "unicode-normalization",
  "winapi-util",

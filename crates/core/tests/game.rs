@@ -1,12 +1,10 @@
 //! The game model, built move by move through the builder.
 
-use shakmaty::fen::Fen;
-use shakmaty::san::San;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position};
 use zobrist_core::game::{
     AnnotationSymbol, Counts, Game, GameBuilder, MainLine, Move, MoveError, NoMove, NoSuchOutcome,
     Outcome, Tag, VariationError,
 };
+use zobrist_core::rules::{CastlingRules, ChessPosition, WrittenMove, WrittenPosition};
 
 fn tag(name: &str, value: &str) -> Tag {
     Tag {
@@ -17,7 +15,7 @@ fn tag(name: &str, value: &str) -> Tag {
 
 fn play(builder: &mut GameBuilder, moves: &[&str]) -> Result<(), String> {
     for text in moves {
-        let san: San = text.parse().map_err(|error| format!("{text}: {error}"))?;
+        let san: WrittenMove = text.parse().map_err(|error| format!("{text}: {error:?}"))?;
         builder
             .play(san)
             .map_err(|error| format!("{text}: {error:?}"))?;
@@ -26,9 +24,7 @@ fn play(builder: &mut GameBuilder, moves: &[&str]) -> Result<(), String> {
 }
 
 fn notation(game: &Game) -> Vec<String> {
-    game.steps()
-        .map(|step| step.notation().to_string())
-        .collect()
+    game.steps().map(|step| step.notation()).collect()
 }
 
 fn white_wins() -> Outcome {
@@ -39,7 +35,7 @@ fn white_wins() -> Outcome {
 fn builds_the_first_game_of_clean_pgn() {
     let mut builder = GameBuilder::new(
         vec![tag("White", "Alpha"), tag("Black", "Beta")],
-        Chess::default(),
+        ChessPosition::default(),
     );
     play(&mut builder, &["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6"]).unwrap();
     builder.annotate(AnnotationSymbol(4)).unwrap();
@@ -58,13 +54,13 @@ fn builds_the_first_game_of_clean_pgn() {
         ["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"]
     );
     let knight = game.steps().nth(5).unwrap();
-    assert_eq!(knight.notation().to_string(), "Nf6");
+    assert_eq!(knight.notation(), "Nf6");
     assert_eq!(knight.node().annotation_symbols(), [AnnotationSymbol(4)]);
     assert_eq!(knight.node().comments_after(), ["Overlooks the mate."]);
     assert_eq!(knight.node().comments_before(), [] as [String; 0]);
     let variation: Vec<String> = knight
         .variations()
-        .flat_map(|steps| steps.map(|step| step.notation().to_string()))
+        .flat_map(|steps| steps.map(|step| step.notation()))
         .collect();
     assert_eq!(variation, ["g6", "Qf3"]);
     let first_of_variation = knight.variations().next().unwrap().next().unwrap();
@@ -73,7 +69,7 @@ fn builds_the_first_game_of_clean_pgn() {
         3
     );
     assert_eq!(
-        Fen::from_position(first_of_variation.position_before(), EnPassantMode::Legal).to_string(),
+        first_of_variation.position_before().fen(),
         "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
     );
     assert_eq!(game.result(), white_wins());
@@ -91,7 +87,7 @@ fn builds_the_first_game_of_clean_pgn() {
 fn builds_the_second_game_of_clean_pgn() {
     let mut builder = GameBuilder::new(
         vec![tag("White", "Gamma"), tag("Black", "Delta")],
-        Chess::default(),
+        ChessPosition::default(),
     );
     play(&mut builder, &["f3", "e5", "g4", "Qh4"]).unwrap();
     let game = builder.finish(Outcome::BlackWin);
@@ -109,7 +105,7 @@ fn builds_the_second_game_of_clean_pgn() {
 
 #[test]
 fn refuses_an_illegal_move_and_plays_the_next_legal_one() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4", "e5"]).unwrap();
 
     assert_eq!(
@@ -129,18 +125,22 @@ fn playing_by_squares_builds_the_same_promotion_castling_and_null_moves() {
     for (fen, mode, squares, notation) in [
         (
             "7k/P7/8/8/8/8/8/7K w - - 0 1",
-            CastlingMode::Standard,
+            CastlingRules::Standard,
             "a7a8n",
             "a8=N",
         ),
         (
             "k7/8/8/8/8/8/8/5K1R w H - 0 1",
-            CastlingMode::Chess960,
+            CastlingRules::Chess960,
             "f1h1",
             "O-O",
         ),
     ] {
-        let start = fen.parse::<Fen>().unwrap().into_position(mode).unwrap();
+        let start = fen
+            .parse::<WrittenPosition>()
+            .unwrap()
+            .check(mode, &[])
+            .unwrap();
         let mut by_name = GameBuilder::new(Vec::new(), start);
         let mut by_square = by_name.clone();
         play(&mut by_name, &[notation, "--"]).unwrap();
@@ -155,7 +155,7 @@ fn playing_by_squares_builds_the_same_promotion_castling_and_null_moves() {
 
 #[test]
 fn an_illegal_coordinate_move_leaves_the_builder_ready_to_play() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     assert_eq!(
         builder.play_uci("e2e5".parse().unwrap()),
         Err(MoveError::IllegalMove)
@@ -166,7 +166,7 @@ fn an_illegal_coordinate_move_leaves_the_builder_ready_to_play() {
 
 #[test]
 fn refuses_an_ambiguous_move() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["Nf3", "Nf6", "d4", "d5"]).unwrap();
 
     assert_eq!(
@@ -177,7 +177,7 @@ fn refuses_an_ambiguous_move() {
 
 #[test]
 fn plays_a_null_move_and_counts_it_as_a_move() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4", "--", "d4"]).unwrap();
     let game = builder.finish(Outcome::Unknown);
 
@@ -186,7 +186,7 @@ fn plays_a_null_move_and_counts_it_as_a_move() {
     assert_eq!(null.node().played(), Move::Null);
     let after_null = game.steps().nth(2).unwrap();
     assert_eq!(
-        Fen::from_position(after_null.position_before(), EnPassantMode::Legal).to_string(),
+        after_null.position_before().fen(),
         "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 1 2"
     );
     assert_eq!(game.counts().main_line_moves, 3);
@@ -194,7 +194,7 @@ fn plays_a_null_move_and_counts_it_as_a_move() {
 
 #[test]
 fn refuses_a_null_move_in_check() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4", "f5", "Qh5+"]).unwrap();
 
     assert_eq!(
@@ -209,7 +209,7 @@ fn refuses_a_null_move_in_check() {
 
 #[test]
 fn refuses_a_variation_and_a_symbol_before_the_first_move() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
 
     assert_eq!(builder.begin_variation(), Err(VariationError::NoMove));
     assert_eq!(builder.annotate(AnnotationSymbol(1)), Err(NoMove));
@@ -222,7 +222,7 @@ fn refuses_a_variation_and_a_symbol_before_the_first_move() {
 
 #[test]
 fn refuses_a_variation_nested_deeper_than_255_and_keeps_the_game_at_the_limit_usable() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4"]).unwrap();
     for _ in 0..255 {
         builder.begin_variation().unwrap();
@@ -249,7 +249,7 @@ fn refuses_a_variation_nested_deeper_than_255_and_keeps_the_game_at_the_limit_us
 
 #[test]
 fn puts_a_comment_after_a_variation_before_the_next_move() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4"]).unwrap();
     builder.begin_variation().unwrap();
     builder.comment("Also good.".to_owned());
@@ -279,7 +279,7 @@ fn puts_a_comment_after_a_variation_before_the_next_move() {
 
 #[test]
 fn keeps_no_empty_variation_and_hands_its_comment_to_the_line_below() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4"]).unwrap();
     builder.begin_variation().unwrap();
     builder.comment("Best by test.".to_owned());
@@ -293,7 +293,7 @@ fn keeps_no_empty_variation_and_hands_its_comment_to_the_line_below() {
 
 #[test]
 fn closes_an_open_variation_when_the_game_finishes() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4"]).unwrap();
     builder.begin_variation().unwrap();
     play(&mut builder, &["d4"]).unwrap();
@@ -305,7 +305,7 @@ fn closes_an_open_variation_when_the_game_finishes() {
 
 #[test]
 fn ignores_the_end_of_a_variation_that_was_never_opened() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4"]).unwrap();
     builder.end_variation();
     play(&mut builder, &["e5"]).unwrap();
@@ -315,7 +315,7 @@ fn ignores_the_end_of_a_variation_that_was_never_opened() {
 
 #[test]
 fn keeps_the_comments_of_a_game_without_moves() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     builder.comment("White forfeits.".to_owned());
     let game = builder.finish(Outcome::BlackWin);
 
@@ -338,7 +338,7 @@ fn keeps_the_comments_of_a_game_without_moves() {
 
 #[test]
 fn a_comment_that_leaves_an_empty_variation_is_counted_once() {
-    let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4"]).unwrap();
     builder.begin_variation().unwrap();
     builder.comment("a comment".to_owned());
@@ -401,7 +401,7 @@ fn a_citation_names_what_the_tags_know() {
         ),
     ] {
         let tags = tags.iter().map(|(name, value)| tag(name, value)).collect();
-        let game = GameBuilder::new(tags, Chess::default()).finish(result);
+        let game = GameBuilder::new(tags, ChessPosition::default()).finish(result);
         assert_eq!(game.citation(), expected);
     }
 }
@@ -444,7 +444,7 @@ fn a_citation_without_a_round_names_the_day() {
             ("Black", "Ben"),
         ];
         let tags = tags.iter().map(|(name, value)| tag(name, value)).collect();
-        let game = GameBuilder::new(tags, Chess::default()).finish(Outcome::WhiteWin);
+        let game = GameBuilder::new(tags, ChessPosition::default()).finish(Outcome::WhiteWin);
         assert_eq!(game.citation(), expected);
     }
 }

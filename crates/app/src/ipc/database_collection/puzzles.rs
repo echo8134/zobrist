@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position as _, fen::Epd};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::game::{Game, Move, Step};
+use zobrist_core::rules::{CastlingRules, ChessMove, ChessPosition};
 
 use super::exercises::{
     EXERCISES, ExerciseMove, ExercisePosition, GAMES, judged_wrong, line_text, numbered_move,
@@ -132,7 +132,7 @@ fn right_lines<'game>(line: &[Step<'game>]) -> Vec<Vec<Step<'game>>> {
         .collect()
 }
 
-fn legal(step: &Step<'_>) -> Option<shakmaty::Move> {
+fn legal(step: &Step<'_>) -> Option<ChessMove> {
     match step.node().played() {
         Move::Legal(played) => Some(played),
         Move::Null => None,
@@ -167,8 +167,8 @@ fn solution<'game>(line: &[Step<'game>]) -> Vec<Step<'game>> {
 fn puzzle_line(game: &Game) -> Option<Vec<Step<'_>>> {
     let start = game.start_position();
     let line: Vec<_> = game.steps().collect();
-    (*start != Chess::default()
-        && start.castles().mode() == CastlingMode::Standard
+    (*start != ChessPosition::default()
+        && start.castling_rules() == CastlingRules::Standard
         && !right_lines(&line).is_empty())
     .then_some(line)
 }
@@ -190,13 +190,12 @@ fn name(game: &Game) -> Option<String> {
 }
 
 fn position_after(step: &Step<'_>) -> ExercisePosition {
-    let last_move = legal(step)
-        .and_then(|played| MoveSquares::from_move(played, step.position_before().turn()));
+    let last_move = legal(step).map(MoveSquares::from_move);
     ExercisePosition::new(&step.position_after(), last_move)
 }
 
-fn key(start: &Chess) -> String {
-    Epd::from_position(start, EnPassantMode::Legal).to_string()
+fn key(start: &ChessPosition) -> String {
+    start.epd()
 }
 
 fn read_results(directory: &Path) -> io::Result<Results> {
@@ -326,7 +325,7 @@ impl PuzzleQuestion {
             let choice = played.find(&before).ok_or_else(gone)?;
             let notation = numbered_move(&before, choice);
             let mut after = before.clone();
-            after.play_unchecked(choice);
+            after.play(choice);
             if let Some(right) = right_line(&line, played) {
                 match (right.first(), reply(&right)) {
                     (Some(first), Some((reply, _))) => Ok(PuzzleAnswer::Reply {
@@ -337,7 +336,7 @@ impl PuzzleQuestion {
                     (first, _) => over(notation, first.cloned().into_iter().collect(), None),
                 }
             } else if after.is_checkmate() {
-                let end = MoveSquares::from_move(choice, before.turn());
+                let end = Some(MoveSquares::from_move(choice));
                 let end = ExercisePosition::new(&after, end);
                 over(notation, solution(&line), Some(end))
             } else {

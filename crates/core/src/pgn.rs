@@ -13,16 +13,16 @@ use std::ops::{ControlFlow, Range};
 use std::str;
 
 use pgn_reader::{Nag as RawNag, RawComment, RawTag, Reader, SanPlus, Skip, Visitor};
-use shakmaty::fen::Fen;
 use shakmaty::san::San;
-use shakmaty::uci::UciMove;
-use shakmaty::{
-    CastlingMode, Chess, Color, EnPassantMode, Position, PositionError, Role, Setup, Square,
-};
+use shakmaty::{CastlingSide, Role};
 
 use crate::game::{
     AnnotationSymbol, Game, GameBuilder, MAX_GAME_SIZE, MAX_VARIATION_DEPTH, MainLine, MoveError,
     Outcome, Steps, Tag, VariationError,
+};
+
+use crate::rules::{
+    ChessPosition, Color, Fault, Piece, PieceMove, Square, Wing, WrittenMove, WrittenPosition,
 };
 
 mod words;
@@ -189,8 +189,8 @@ pub fn write_game(game: &Game, mut output: impl Write) -> io::Result<()> {
     // A game whose FEN tag was refused is stored without moves and with the standard position.
     // Earlier versions also refused the tags that `start_position` corrects now.
     let refused_fen = matches!(game.main_line(), MainLine::Empty { comments } if comments.is_empty())
-        && actual.to_setup(EnPassantMode::Always) == Setup::initial()
-        && !matches!(written_position(game.tags()), Some(Ok(_)));
+        && actual.written() == WrittenPosition::start()
+        && written_position(game.tags(), &[]).is_none();
     if !refused_fen {
         let start = start_position(game.tags()).ok_or_else(|| {
             io::Error::new(
@@ -198,8 +198,7 @@ pub fn write_game(game: &Game, mut output: impl Write) -> io::Result<()> {
                 "invalid FEN would discard the move text",
             )
         })?;
-        if start.to_setup(EnPassantMode::Always) != actual.to_setup(EnPassantMode::Always)
-            || start.castles().mode() != actual.castles().mode()
+        if start.written() != actual.written() || start.castling_rules() != actual.castling_rules()
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -396,7 +395,7 @@ pub enum Reason {
 /// A move that failed, with its place in the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveText {
-    /// The move as shakmaty writes it, like `Ke3`. `0-0` in a file shows as `O-O`. An unreadable
+    /// The move in standard notation, like `Ke3`. `0-0` in a file shows as `O-O`. An unreadable
     /// move is the word in the file.
     pub text: String,
     /// The fullmove number, like 2 in `2. Ke3`.
@@ -552,7 +551,7 @@ impl<'trail, F: FnMut(Entry)> Collector<'trail, F> {
     fn start_moves(&mut self, tags: Vec<Tag>) -> GameBuilder {
         let start = start_position(&tags).unwrap_or_else(|| {
             self.record_first_problem(Reason::InvalidFen);
-            Chess::default()
+            ChessPosition::default()
         });
         GameBuilder::new(tags, start)
     }
@@ -693,10 +692,13 @@ impl<F: FnMut(Entry)> Visitor for Collector<'_, F> {
             self.record_first_problem(Reason::UnreadableMove(MoveText { text, number, side }));
             return ControlFlow::Continue(());
         }
-        let played = match builder.play(san_plus.san) {
-            Err(MoveError::IllegalMove) => builder.play(as_meant(san_plus.san, builder.position())),
-            played => played,
-        };
+        let played =
+            written_move(san_plus.san).map_or(Err(MoveError::IllegalMove), |written| match builder
+                .play(written)
+            {
+                Err(MoveError::IllegalMove) => builder.play(as_meant(written, builder.position())),
+                played => played,
+            });
         if let Err(error) = played {
             let position = builder.position();
             let move_text = MoveText {
@@ -794,42 +796,32 @@ fn result_tag(tags: &[Tag]) -> Option<Outcome> {
     tag.value.parse().ok()
 }
 
-fn start_position(tags: &[Tag]) -> Option<Chess> {
-    written_position(tags)?
-        .or_else(PositionError::ignore_invalid_castling_rights)
-        .or_else(PositionError::ignore_invalid_ep_square)
-        .ok()
+fn start_position(tags: &[Tag]) -> Option<ChessPosition> {
+    written_position(tags, &[Fault::CastlingRight, Fault::EnPassantSquare])
 }
 
-/// The start position exactly as the tags give it. `None` when the `FEN` tag cannot be read.
-fn written_position(tags: &[Tag]) -> Option<Result<Chess, PositionError<Chess>>> {
+/// The start position as the tags give it, corrected only by the faults to forgive. `None` when
+/// the `FEN` tag cannot be read or is not a legal position.
+fn written_position(tags: &[Tag], forgiven: &[Fault]) -> Option<ChessPosition> {
     let Some(fen_tag) = tags.iter().find(|tag| tag.name == "FEN") else {
-        return Some(Ok(Chess::default()));
+        return Some(ChessPosition::default());
     };
-    let fen = Fen::from_ascii(fen_tag.value.as_bytes()).ok()?;
-    let mode = CastlingMode::detect(fen.as_setup());
-    Some(fen.into_position(mode))
+    let written: WrittenPosition = fen_tag.value.parse().ok()?;
+    written.check(written.castling_rules(), forgiven).ok()
 }
 
-/// The notation of a move that some programs write without the letter of its piece, as in
-/// `g1f3`, or with a missing or extra capture mark. A pawn move without a file stays as written,
-/// because `d5` names no capture.
-fn as_meant(san: San, position: &Chess) -> San {
+/// The move that pgn-reader read, in the notation of our own rules. They have no notation for a
+/// piece that is dropped on the board.
+fn written_move(san: San) -> Option<WrittenMove> {
+    let piece = |role: Role| match role {
+        Role::Pawn => Piece::Pawn,
+        Role::Knight => Piece::Knight,
+        Role::Bishop => Piece::Bishop,
+        Role::Rook => Piece::Rook,
+        Role::Queen => Piece::Queen,
+        Role::King => Piece::King,
+    };
     match san {
-        San::Normal {
-            role: Role::Pawn,
-            file: Some(file),
-            rank: Some(rank),
-            to,
-            promotion,
-            ..
-        } => UciMove::Normal {
-            from: Square::from_coords(file, rank),
-            to,
-            promotion,
-        }
-        .to_move(position)
-        .map_or(san, |named| San::from_move(position, named)),
         San::Normal {
             role,
             file,
@@ -837,15 +829,48 @@ fn as_meant(san: San, position: &Chess) -> San {
             capture,
             to,
             promotion,
-        } if role != Role::Pawn || file.is_some() => San::Normal {
-            role,
-            file,
-            rank,
-            capture: !capture,
+        } => Some(WrittenMove::Piece(PieceMove {
+            piece: piece(role),
+            from_file: file.map(u8::from),
+            from_rank: rank.map(u8::from),
+            captures: capture,
+            to: Square::from_index(to.into())?,
+            promotion: promotion.map(piece),
+        })),
+        San::Castle(CastlingSide::KingSide) => Some(WrittenMove::Castling(Wing::KingSide)),
+        San::Castle(CastlingSide::QueenSide) => Some(WrittenMove::Castling(Wing::QueenSide)),
+        San::Null => Some(WrittenMove::Pass),
+        San::Put { .. } => None,
+    }
+}
+
+/// The notation of a move that some programs write without the letter of its piece, as in
+/// `g1f3`, or with a missing or extra capture mark. A pawn move without a file stays as written,
+/// because `d5` names no capture.
+fn as_meant(written: WrittenMove, position: &ChessPosition) -> WrittenMove {
+    let WrittenMove::Piece(parts) = written else {
+        return written;
+    };
+    match parts {
+        PieceMove {
+            piece: Piece::Pawn,
+            from_file: Some(file),
+            from_rank: Some(rank),
             to,
             promotion,
-        },
-        San::Normal { .. } | San::Castle(_) | San::Put { .. } | San::Null => san,
+            ..
+        } => Square::at(file, rank)
+            .and_then(|from| position.legal_move(from, to, promotion))
+            .map_or(written, |named| WrittenMove::of(position, named)),
+        PieceMove {
+            piece: Piece::Pawn,
+            from_file: None,
+            ..
+        } => written,
+        _ => WrittenMove::Piece(PieceMove {
+            captures: !parts.captures,
+            ..parts
+        }),
     }
 }
 

@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use shakmaty::{Bitboard, Board, Color, Position};
+use zobrist_core::rules::{Board, Color, Piece, Squares};
 
 use crate::{Database, GameSet, OpenError, PgnGameRow};
 
@@ -49,13 +49,13 @@ pub struct MaterialQuery {
 
 impl SideMaterial {
     fn admits(&self, board: &Board, side: Color) -> bool {
-        let own = board.by_color(side);
+        let own = board.of(side);
         [
-            (&self.queens, board.queens()),
-            (&self.rooks, board.rooks()),
-            (&self.bishops, board.bishops()),
-            (&self.knights, board.knights()),
-            (&self.pawns, board.pawns()),
+            (&self.queens, board.all(Piece::Queen)),
+            (&self.rooks, board.all(Piece::Rook)),
+            (&self.bishops, board.all(Piece::Bishop)),
+            (&self.knights, board.all(Piece::Knight)),
+            (&self.pawns, board.all(Piece::Pawn)),
         ]
         .into_iter()
         .all(|(wanted, pieces)| wanted.contains(&(pieces & own).count()))
@@ -64,11 +64,11 @@ impl SideMaterial {
 
 impl BishopSquares {
     fn admits(self, board: &Board) -> bool {
-        let bishops = board.bishops();
-        let one_each = [Color::White, Color::Black]
+        let bishops = board.all(Piece::Bishop);
+        let one_each = Color::BOTH
             .into_iter()
-            .all(|side| (bishops & board.by_color(side)).count() == 1);
-        let opposite = (bishops & Bitboard::DARK_SQUARES).count() == 1;
+            .all(|side| (bishops & board.of(side)).count() == 1);
+        let opposite = (bishops & Squares::DARK).count() == 1;
         one_each && opposite == (self == Self::Opposite)
     }
 }

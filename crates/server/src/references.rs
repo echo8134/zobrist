@@ -6,10 +6,10 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, EnPassantMode, fen::Fen, uci::UciMove};
 use tokio::task::spawn_blocking;
 use zobrist_core::game::{GameBuilder, Move};
 use zobrist_core::pgn;
+use zobrist_core::rules::{CastlingRules, ChessPosition, Coordinates, WrittenPosition};
 use zobrist_store::{Database, PgnGameRow, pgn_year};
 
 use crate::{ApiError, User};
@@ -23,8 +23,8 @@ pub(super) fn routes() -> Router {
         .route("/collections/{id}/games/{number}", get(game))
 }
 
-fn fen(position: &Chess) -> String {
-    Fen::from_position(position, EnPassantMode::Always).to_string()
+fn fen(position: &ChessPosition) -> String {
+    position.written().to_string()
 }
 
 #[derive(Deserialize)]
@@ -74,12 +74,12 @@ async fn position(
         query.map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid position query."))?;
     let page = search.page.unwrap_or(NonZeroUsize::MIN);
     let target = match search.fen {
-        None => Chess::default(),
+        None => ChessPosition::default(),
         Some(text) => text
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .ok()
             .filter(|parsed| parsed.to_string() == text)
-            .and_then(|parsed| parsed.into_position(CastlingMode::Chess960).ok())
+            .and_then(|parsed| parsed.check(CastlingRules::Chess960, &[]).ok())
             .ok_or(ApiError(StatusCode::BAD_REQUEST, "Invalid FEN."))?,
     };
 
@@ -94,8 +94,8 @@ async fn position(
             let counts = row.cells.into_iter().next().flatten().ok_or(READ_ERROR)?;
             let mut line = GameBuilder::new(Vec::new(), target.clone());
             let played = match row.played {
-                Move::Legal(legal) => UciMove::from_chess960(legal),
-                Move::Null => UciMove::Null,
+                Move::Legal(legal) => Coordinates::of(legal, CastlingRules::Chess960),
+                Move::Null => Coordinates::Pass,
             };
             line.play_uci(played).map_err(|_| READ_ERROR)?;
             moves.push(Continuation {
@@ -168,7 +168,7 @@ async fn game(
         }];
         positions.extend(game.steps().map(|step| Position {
             fen: fen(&step.position_after()),
-            san: step.notation().to_string(),
+            san: step.notation(),
         }));
         Ok(Json(GameDetails {
             white: row.white,

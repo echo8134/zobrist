@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use shakmaty::{Chess, Move, Position};
 use zobrist_core::game;
+use zobrist_core::rules::{ChessMove, ChessPosition};
 
 use crate::index_file::{Covered, Games, IndexPiece};
 use crate::{Database, OpenError};
@@ -38,10 +38,10 @@ impl GameCount {
 struct Parent {
     reached: GameCount,
     continued: GameCount,
-    moves: HashMap<Move, GameCount>,
+    moves: HashMap<ChessMove, GameCount>,
 }
 
-fn parents(line: &[(Chess, Move)]) -> HashMap<&Chess, Parent> {
+fn parents(line: &[(ChessPosition, ChessMove)]) -> HashMap<&ChessPosition, Parent> {
     let mut parents = HashMap::<_, Parent>::new();
     for (position, played) in line {
         let parent = parents.entry(position).or_default();
@@ -55,7 +55,7 @@ impl Database {
     /// A later occurrence can disprove a novelty even if a game first chose another move.
     pub fn reference_counts(
         &self,
-        line: &[(Chess, Move)],
+        line: &[(ChessPosition, ChessMove)],
     ) -> Result<Vec<ReferenceCount>, OpenError> {
         let listed = self.index.as_ref().and_then(|index| {
             let mut parents = parents(line);
@@ -99,7 +99,7 @@ impl Database {
     fn count_listed(
         &self,
         index: &IndexPiece,
-        position: &Chess,
+        position: &ChessPosition,
         parent: &mut Parent,
     ) -> Result<(), OpenError> {
         let mut replayed = Vec::new();
@@ -124,7 +124,7 @@ impl Database {
                 }
                 for played in parent.moves.keys() {
                     let mut child = position.clone();
-                    child.play_unchecked(*played);
+                    child.play(*played);
                     let mut children = index.games_with(&child)?.into_iter().peekable();
                     let played = Some(game::Move::Legal(*played));
                     index.visit_all(&list, |game| {

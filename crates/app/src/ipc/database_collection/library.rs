@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shakmaty::{Color, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
 use zobrist_core::editor::{GameEditor, PlacedStep, split_comments};
 use zobrist_core::game::{Game, Move};
+use zobrist_core::rules::Color;
 use zobrist_store::{
     AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, append_database_game,
     compose_collection, import_pgn_export_for_task, read_pgn_game,
@@ -834,7 +834,7 @@ fn walked(number: NonZeroU64, game: Game) -> (DatabaseGame, Vec<PreviewPosition>
     let (_, shapes) = editor.comment();
     let mut positions = vec![PreviewPosition {
         place: Vec::new(),
-        fen: Fen::from_position(editor.position(), EnPassantMode::Legal).to_string(),
+        fen: editor.position().fen(),
         last_move: None,
         shapes: BoardShapes::from(&shapes),
     }];
@@ -850,13 +850,13 @@ fn collect_positions<'game>(
         let step = placed.step();
         let position = step.position_after();
         let last_move = match step.node().played() {
-            Move::Legal(played) => MoveSquares::from_move(played, step.position_before().turn()),
+            Move::Legal(played) => Some(MoveSquares::from_move(played)),
             Move::Null => None,
         };
         let (_, shapes) = split_comments(step.node().comments_after());
         positions.push(PreviewPosition {
             place: placed.place().0,
-            fen: Fen::from_position(&position, EnPassantMode::Legal).to_string(),
+            fen: position.fen(),
             last_move,
             shapes: BoardShapes::from(&shapes),
         });

@@ -7,12 +7,12 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{
-    Board, CastlingMode, Chess, Color, Position, PositionError, Role, fen::Fen, uci::UciMove,
-};
 use ts_rs::TS;
 use zobrist_core::editor::{self, GameEditor, Place};
 use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
+use zobrist_core::rules::{
+    Board, CastlingRules, ChessPosition, Coordinates, Fault, Piece, WrittenPosition,
+};
 use zobrist_store::{
     AnnotationQuery, Database, GameColumn, GameQuery, HeaderRanges, MaterialQuery, NameColumn,
     NameKind, NameQuery, PlacementQuery, PlayerSearch, SearchText, SideMaterial, pgn_eco, pgn_year,
@@ -269,10 +269,10 @@ impl PositionFilters {
         let Some(pieces) = self.pieces.split_whitespace().next() else {
             return Ok(None);
         };
-        let pieces = Board::from_ascii_board_fen(pieces.as_bytes()).map_err(|_| {
+        let pieces = pieces.parse::<Board>().map_err(|_| {
             io::Error::other("Enter the pieces as in a FEN, or put them on the board.")
         })?;
-        Ok((!pieces.is_empty()).then_some(PlacementQuery {
+        Ok((!pieces.occupied().is_empty()).then_some(PlacementQuery {
             pieces,
             exact: self.exact,
             reversed: self.reversed,
@@ -672,12 +672,13 @@ pub enum DatabasePositionAnswer {
     },
 }
 
-pub(super) fn parse_position(text: &str) -> Option<Chess> {
-    text.parse::<Fen>()
+pub(super) fn parse_position(text: &str) -> Option<ChessPosition> {
+    text.parse::<WrittenPosition>()
         .ok()?
-        .into_position::<Chess>(CastlingMode::Chess960)
-        .or_else(PositionError::ignore_too_much_material)
-        .or_else(PositionError::ignore_impossible_check)
+        .check(
+            CastlingRules::Chess960,
+            &[Fault::TooManyPieces, Fault::ImpossibleCheck],
+        )
         .ok()
 }
 
@@ -686,7 +687,7 @@ fn search_position(
     game: usize,
     revision: usize,
     position_fen: Option<&str>,
-    search: impl FnOnce(&Chess) -> io::Result<Response> + Send + 'static,
+    search: impl FnOnce(&ChessPosition) -> io::Result<Response> + Send + 'static,
     refused: fn(String) -> Response,
 ) -> FirstStep {
     let changed = move || refused("The board position has changed.".to_owned());
@@ -748,9 +749,8 @@ impl RepertoireQuery {
                         continue;
                     };
                     for played in continuations {
-                        if let Some(squares) = MoveSquares::from_move(played, position.turn())
-                            && !hints.moves.contains(&squares)
-                        {
+                        let squares = MoveSquares::from_move(played);
+                        if !hints.moves.contains(&squares) {
                             hints.moves.push(squares);
                         }
                     }
@@ -794,7 +794,7 @@ impl DatabasePositionQuery {
                             .filter_map(|row| {
                                 Some(DatabaseMove {
                                     stats: row.cells.into_iter().next()??.into(),
-                                    play: Continuation::from_move(row.played, position.turn()),
+                                    play: Continuation::from_move(row.played),
                                 })
                             })
                             .collect(),
@@ -864,18 +864,18 @@ pub(super) struct Continuation {
 }
 
 impl Continuation {
-    pub(super) fn from_move(played: Move, turn: Color) -> Option<Self> {
+    pub(super) fn from_move(played: Move) -> Option<Self> {
         let Move::Legal(legal) = played else {
             return None;
         };
         Some(Self {
-            squares: MoveSquares::from_move(legal, turn)?,
+            squares: MoveSquares::from_move(legal),
             promotion: match legal.promotion() {
-                Some(Role::Knight) => Some(Promotion::Knight),
-                Some(Role::Bishop) => Some(Promotion::Bishop),
-                Some(Role::Rook) => Some(Promotion::Rook),
-                Some(Role::Queen) => Some(Promotion::Queen),
-                Some(Role::Pawn | Role::King) | None => None,
+                Some(Piece::Knight) => Some(Promotion::Knight),
+                Some(Piece::Bishop) => Some(Promotion::Bishop),
+                Some(Piece::Rook) => Some(Promotion::Rook),
+                Some(Piece::Queen) => Some(Promotion::Queen),
+                Some(Piece::Pawn | Piece::King) | None => None,
             },
         })
     }
@@ -963,7 +963,7 @@ impl DatabaseComparisonQuery {
                             .into_iter()
                             .map(|row| ComparisonMove {
                                 san: row.san,
-                                play: Continuation::from_move(row.played, position.turn()),
+                                play: Continuation::from_move(row.played),
                                 cells: row
                                     .cells
                                     .into_iter()
@@ -1118,11 +1118,11 @@ impl DatabaseGameTarget {
 
 impl DatabaseContinuation {
     /// Whether the main line first reaches the position at this ply and plays this move there.
-    fn holds(&self, game: &Game, position: &Chess) -> bool {
+    fn holds(&self, game: &Game, position: &ChessPosition) -> bool {
         game.steps()
             .enumerate()
             .find(|(_, step)| step.position_before() == position)
-            .is_some_and(|(ply, step)| ply == self.ply && step.notation().to_string() == self.san)
+            .is_some_and(|(ply, step)| ply == self.ply && step.notation() == self.san)
     }
 }
 
@@ -1146,20 +1146,20 @@ pub struct DatabaseVariation {
 
 impl DatabaseVariation {
     /// The previewed moves, unless the stored game no longer plays each of them.
-    fn read(&self, position: &Chess) -> Option<Vec<UciMove>> {
+    fn read(&self, position: &ChessPosition) -> Option<Vec<Coordinates>> {
         let stored = open_database(&self.path).ok()?.game(self.number).ok()??;
         if !self.continuation.holds(&stored, position) {
             return None;
         }
-        let mode = stored.start_position().castles().mode();
+        let rules = stored.start_position().castling_rules();
         let mut line = stored.steps().skip(self.continuation.ply);
         self.moves
             .iter()
             .map(|san| {
                 let step = line.next()?;
                 match step.node().played() {
-                    Move::Legal(chess_move) if step.notation().to_string() == *san => {
-                        Some(UciMove::from_move(chess_move, mode))
+                    Move::Legal(chess_move) if step.notation() == *san => {
+                        Some(Coordinates::of(chess_move, rules))
                     }
                     Move::Legal(_) | Move::Null => None,
                 }
@@ -1170,7 +1170,7 @@ impl DatabaseVariation {
     pub(super) fn insert(self, games: &Games) -> FirstStep {
         let game = self.game;
         let revision = self.revision;
-        let current = move |open: &OpenGame, position: &Chess| {
+        let current = move |open: &OpenGame, position: &ChessPosition| {
             open.position.revision == revision && open.editor.position() == position
         };
         let position = parse_position(&self.continuation.fen).filter(|position| {

@@ -6143,7 +6143,6 @@ version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
- "shakmaty",
  "ts-rs",
  "zobrist-core",
 ]
@@ -6152,7 +6151,6 @@ dependencies = [
 name = "zobrist-browser"
 version = "0.5.0"
 dependencies = [
- "shakmaty",
  "wasm-bindgen",
  "zobrist-core",
  "zobrist-engine",
@@ -6183,7 +6181,6 @@ version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
- "shakmaty",
  "zobrist-core",
  "zobrist-stockfish",
 ]
@@ -6233,7 +6230,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "shakmaty",
  "tempfile",
  "time",
  "tokio",
@@ -6263,7 +6259,6 @@ dependencies = [
  "ruzstd",
  "seccompiler",
  "sha2 0.11.3",
- "shakmaty",
  "tempfile",
  "unicode-normalization",
  "winapi-util",

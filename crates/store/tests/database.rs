@@ -8,11 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{array, fs, io, iter};
 
 use ruzstd::encoding::{CompressionLevel, compress_to_vec};
-use shakmaty::fen::Fen;
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Outcome, Tag};
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::rules::{CastlingRules, ChessPosition, WrittenPosition};
 use zobrist_store::{
     Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, ImportError, NameColumn,
     NameKind, NameQuery, OpenError, PendingWrite, PgnWriteConflict, PositionMatches,
@@ -112,15 +111,15 @@ fn pages_survive_repetition_sparse_hits_and_replacement() {
     let path = directory.0.join("games");
     let mut repeated = GameBuilder::new(
         vec![tag("White", "Ada"), tag("Date", "2020.01.01")],
-        Chess::new(),
+        ChessPosition::default(),
     );
     play(&mut repeated, &["Nf3", "Nf6", "Ng1", "Ng8", "d4"]).unwrap();
     let repeated = repeated.finish(Outcome::Unknown);
-    let mut target = GameBuilder::new(Vec::new(), Chess::new());
+    let mut target = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut target, &["Nf3"]).unwrap();
     let mut other = GameBuilder::new(
         vec![tag("White", "Bob"), tag("Date", "2023.01.01")],
-        Chess::new(),
+        ChessPosition::default(),
     );
     play(&mut other, &["e4"]).unwrap();
     let other = other.finish(Outcome::Unknown);
@@ -137,7 +136,7 @@ fn pages_survive_repetition_sparse_hits_and_replacement() {
     let original = fs::read(&path).unwrap();
     let database = Database::open(&path).unwrap();
     let sources = std::slice::from_ref(&database);
-    let start_position = Chess::new();
+    let start_position = ChessPosition::default();
     let first = NonZeroUsize::MIN;
     let filtered = Database::compare_position_filtered(
         sources,
@@ -186,7 +185,7 @@ fn pages_survive_repetition_sparse_hits_and_replacement() {
             .unwrap()
             .total
     };
-    let mut missing = GameBuilder::new(Vec::new(), Chess::new());
+    let mut missing = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut missing, &["a3"]).unwrap();
     assert_eq!(total(&database, missing.position()), 0);
     assert_eq!(
@@ -208,7 +207,7 @@ fn a_large_collection_counts_every_game_across_its_separately_replayed_runs() {
     let directory = Directory::new("replayed-runs").unwrap();
     let path = directory.0.join("games");
     let game = |moves: &[&str], result| {
-        let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+        let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
         play(&mut builder, moves).unwrap();
         builder.finish(result)
     };
@@ -225,7 +224,7 @@ fn a_large_collection_counts_every_game_across_its_separately_replayed_runs() {
     writer.finish().unwrap();
 
     let position = |moves: &[&str]| {
-        let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+        let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
         play(&mut builder, moves).unwrap();
         builder.position().clone()
     };
@@ -284,7 +283,7 @@ fn a_tag_of_more_than_a_megabyte_reads_back() {
     let path = directory.0.join("games");
     let game = GameBuilder::new(
         vec![tag("Site", &"x".repeat(1024 * 1024 + 1))],
-        Chess::new(),
+        ChessPosition::default(),
     )
     .finish(Outcome::Unknown);
     // With so many games the collection has an index.
@@ -335,7 +334,7 @@ fn append_database_game_keeps_both_versions_and_indexes_the_new_line() {
     let start = || {
         GameBuilder::new(
             vec![tag("Event", "Club"), tag("White", "Ada")],
-            Chess::new(),
+            ChessPosition::default(),
         )
     };
     let mut original = start();
@@ -392,7 +391,7 @@ fn append_database_game_keeps_both_versions_and_indexes_the_new_line() {
 fn append_database_game_requires_an_existing_writable_unlocked_database() {
     let directory = Directory::new("append-refused").unwrap();
     let path = directory.0.join("games.zobrist");
-    let game = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+    let game = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
     assert_eq!(
         append_database_game(&path, &game).unwrap_err().kind(),
         io::ErrorKind::NotFound
@@ -427,7 +426,7 @@ fn append_database_game_requires_an_existing_writable_unlocked_database() {
 fn small_game(number: usize) -> Result<Game, String> {
     let mut game = GameBuilder::new(
         vec![tag("White", &format!("Player {number}")), tag("Round", "1")],
-        Chess::new(),
+        ChessPosition::default(),
     );
     play(&mut game, &["d4", "d5"])?;
     game.comment("Added".to_owned());
@@ -527,7 +526,7 @@ fn a_collection_is_written_again_when_its_old_bytes_must_go_or_stay() {
     // The first long game is written twice, which leaves too many superseded bytes.
     for expected in [false, false, true] {
         let before = identity();
-        let mut long = GameBuilder::new(Vec::new(), Chess::new());
+        let mut long = GameBuilder::new(Vec::new(), ChessPosition::default());
         long.comment("9876543210".repeat(300_000));
         games.push(long.finish(Outcome::Unknown));
         append_database_game(&path, games.last().unwrap()).unwrap();
@@ -563,13 +562,13 @@ fn a_replaced_game_keeps_its_number_and_leaves_the_others_alone() {
     append_database_game(&path, &games[4]).unwrap();
     let mut longer = GameBuilder::new(
         vec![tag("White", "Ada"), tag("Opening", "QG")],
-        Chess::new(),
+        ChessPosition::default(),
     );
     play(&mut longer, &["d4", "d5", "c4"]).unwrap();
     longer.begin_variation().unwrap();
     play(&mut longer, &["Nf3"]).unwrap();
     longer.end_variation();
-    let shorter = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+    let shorter = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
     let longer = longer.finish("1-0".parse().unwrap());
     for place in [4, 0, 2] {
         for game in [&longer, &shorter, &longer] {
@@ -655,7 +654,7 @@ fn a_replacement_writes_the_file_again_when_its_old_bytes_must_go_or_stay() {
     let directory = Directory::new("replace-again").unwrap();
     let path = directory.0.join("games");
     let mut games: Vec<_> = (0..3).map(|number| small_game(number).unwrap()).collect();
-    let mut long = GameBuilder::new(Vec::new(), Chess::new());
+    let mut long = GameBuilder::new(Vec::new(), ChessPosition::default());
     long.comment("9876543210".repeat(300_000));
     games.push(long.finish(Outcome::Unknown));
     store(&path, &games).unwrap();
@@ -771,7 +770,7 @@ fn both_versions_of_the_fixture_read_as_two_games_and_rebuild_byte_for_byte() {
                 tag("Black", black),
                 tag("Result", result),
             ],
-            Chess::default(),
+            ChessPosition::default(),
         )
     };
     let mut first = start("1", "Alpha", "Beta", "1-0");
@@ -814,7 +813,7 @@ fn comparison_keeps_original_numbers_and_groups_only_matching_games_between_sour
                 tag("Black", "Bea"),
                 tag("Round", round),
             ],
-            Chess::new(),
+            ChessPosition::default(),
         );
         play(&mut builder, moves).unwrap();
         builder.finish(Outcome::Unknown)
@@ -842,7 +841,7 @@ fn comparison_keeps_original_numbers_and_groups_only_matching_games_between_sour
         Database::open(&first).unwrap(),
         Database::open(&second).unwrap(),
     ];
-    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    let mut board = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut board, &["e4"]).unwrap();
     let search = |source, san| {
         Database::compare_position(&sources, board.position(), source, san, NonZeroUsize::MIN)
@@ -877,7 +876,7 @@ fn comparison_pages_after_grouping_and_keeps_unidentified_games_separate() {
     let directory = Directory::new("compare-page").unwrap();
     let first = directory.0.join("first");
     let second = directory.0.join("second");
-    let anonymous = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+    let anonymous = GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown);
     let mut games = vec![anonymous.clone()];
     for round in 1..=100 {
         let mut builder = GameBuilder::new(
@@ -886,7 +885,7 @@ fn comparison_pages_after_grouping_and_keeps_unidentified_games_separate() {
                 tag("Black", "Bea"),
                 tag("Round", &round.to_string()),
             ],
-            Chess::new(),
+            ChessPosition::default(),
         );
         play(&mut builder, &["Nf3", "Nf6", "Ng1", "Ng8", "e4"]).unwrap();
         games.push(builder.finish(Outcome::Unknown));
@@ -900,7 +899,7 @@ fn comparison_pages_after_grouping_and_keeps_unidentified_games_separate() {
     ];
     let page = Database::compare_position(
         &sources,
-        &Chess::new(),
+        &ChessPosition::default(),
         None,
         None,
         NonZeroUsize::new(2).unwrap(),
@@ -913,9 +912,14 @@ fn comparison_pages_after_grouping_and_keeps_unidentified_games_separate() {
     assert_eq!(page.rows[0].san.as_deref(), Some("Nf3"));
     assert_eq!(page.rows[1].origins, [(1, 101)]);
     assert_eq!(page.rows[1].san, None);
-    let scoped =
-        Database::compare_position(&sources, &Chess::new(), Some(0), None, NonZeroUsize::MIN)
-            .unwrap();
+    let scoped = Database::compare_position(
+        &sources,
+        &ChessPosition::default(),
+        Some(0),
+        None,
+        NonZeroUsize::MIN,
+    )
+    .unwrap();
     assert_eq!(scoped.total, 101);
     assert_eq!(scoped.rows.len(), 100);
     assert_eq!(scoped.rows[99].origins, [(0, 100), (1, 2)]);
@@ -950,7 +954,7 @@ fn position_search_counts_transposed_main_lines_and_excludes_variations() {
         (3, 1, 0)
     );
     let mut database = Database::open(&path).unwrap();
-    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    let mut board = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut board, &["Nf3", "Nf6", "g3", "g6"]).unwrap();
     for _ in 0..2 {
         let matches = database
@@ -988,7 +992,7 @@ fn position_search_counts_the_first_continuation_and_keeps_final_positions_in_ga
     let mut database = Database::open(&path).unwrap();
     let first = NonZeroUsize::MIN;
     let start = database
-        .search_position(&Chess::new(), None, first)
+        .search_position(&ChessPosition::default(), None, first)
         .unwrap();
     assert_eq!(start.games.total, 5);
     assert_eq!(
@@ -1018,7 +1022,7 @@ fn position_search_counts_the_first_continuation_and_keeps_final_positions_in_ga
         ]
     );
     let selected = database
-        .search_position(&Chess::new(), Some("e4"), first)
+        .search_position(&ChessPosition::default(), Some("e4"), first)
         .unwrap();
     assert_eq!(selected.moves, start.moves);
     assert_eq!(selected.games.total, 2);
@@ -1031,7 +1035,7 @@ fn position_search_counts_the_first_continuation_and_keeps_final_positions_in_ga
             .collect::<Vec<_>>(),
         [(1, "First"), (3, "Third")]
     );
-    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    let mut board = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut board, &["e4"]).unwrap();
     let after = database
         .search_position(board.position(), None, first)
@@ -1068,14 +1072,14 @@ fn position_search_counts_the_first_continuation_and_keeps_final_positions_in_ga
 fn position_search_matches_transpositions_and_stored_starts_and_preserves_numbers_across_pages() {
     let directory = Directory::new("position-page").unwrap();
     let path = directory.0.join("games");
-    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    let mut board = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut board, &["d4", "Nf6", "Nf3", "d5"]).unwrap();
     let mut stored = GameBuilder::new(Vec::new(), board.position().clone());
     play(&mut stored, &["c4"]).unwrap();
-    let mut other_order = GameBuilder::new(Vec::new(), Chess::new());
+    let mut other_order = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut other_order, &["Nf3", "d5", "d4", "Nf6", "c4"]).unwrap();
     let mut games = vec![other_order.finish(Outcome::Unknown); 100];
-    games.push(GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown));
+    games.push(GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown));
     games.push(stored.finish(Outcome::Unknown));
     store(&path, &games).unwrap();
     let mut database = Database::open(&path).unwrap();
@@ -1102,7 +1106,7 @@ fn year_filters_page_only_matching_dates_without_narrowing_the_position_index() 
         for (date, reply) in [("2018.12.31", "c5"), ("2021.??.??", "e5")] {
             let mut builder = GameBuilder::new(
                 vec![tag("Date", date), tag("White", &format!("White {round}"))],
-                Chess::new(),
+                ChessPosition::default(),
             );
             play(&mut builder, &["e4", reply]).unwrap();
             games.push(builder.finish(Outcome::Unknown));
@@ -1110,7 +1114,7 @@ fn year_filters_page_only_matching_dates_without_narrowing_the_position_index() 
     }
     store(&path, &games).unwrap();
     let sources = [Database::open(&path).unwrap()];
-    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    let mut board = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut board, &["e4"]).unwrap();
     for san in [None, None, Some("e5")] {
         let matches = Database::compare_position_filtered(
@@ -1144,9 +1148,9 @@ fn position_search_distinguishes_castling_and_legal_en_passant_and_shows_mate() 
     let directory = Directory::new("position-rights").unwrap();
     let path = directory.0.join("games");
     let position = |text: &str| {
-        text.parse::<Fen>()
+        text.parse::<WrittenPosition>()
             .unwrap()
-            .into_position::<Chess>(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap()
     };
     let with_rights = position("4k3/8/8/3pP3/8/8/8/4K2R w K d6 0 2");
@@ -1177,7 +1181,7 @@ fn position_search_distinguishes_castling_and_legal_en_passant_and_shows_mate() 
     let mut file = fs::File::open(fixture).unwrap();
     file.seek(io::SeekFrom::End(0)).unwrap();
     let mut database = Database::from_file(file).unwrap();
-    let mut board = GameBuilder::new(Vec::new(), Chess::new());
+    let mut board = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut board, &["f3", "e5", "g4"]).unwrap();
     let mate = database
         .search_position(board.position(), None, first)
@@ -1196,9 +1200,9 @@ fn indexed_position_ignores_en_passant_when_the_capturing_pawn_is_pinned() {
     let directory = Directory::new("position-pinned").unwrap();
     let path = directory.0.join("games");
     let position = |fen: &str| {
-        fen.parse::<Fen>()
+        fen.parse::<WrittenPosition>()
             .unwrap()
-            .into_position::<Chess>(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap()
     };
     let start = position("k3r3/3p4/8/4P3/8/8/8/4K3 b - - 0 1");
@@ -1228,7 +1232,7 @@ fn indexed_position_pages_match_exhaustive_comparisons_across_sources() {
     let first = directory.0.join("first");
     let second = directory.0.join("second");
     let mut targets = Vec::new();
-    let mut game = |start: Chess, moves: &[&str]| {
+    let mut game = |start: ChessPosition, moves: &[&str]| {
         let mut builder = GameBuilder::new(vec![tag("White", "Ada"), tag("Black", "Bea")], start);
         targets.push(builder.position().clone());
         for san in moves {
@@ -1239,22 +1243,25 @@ fn indexed_position_pages_match_exhaustive_comparisons_across_sources() {
         builder.finish(Outcome::Unknown)
     };
     let repeated = game(
-        Chess::new(),
+        ChessPosition::default(),
         &["Nf3", "Nf6", "Ng1", "Ng8", "d4", "d5", "--"],
     );
     let castle = game(
-        Chess::new(),
+        ChessPosition::default(),
         &[
             "e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O", "Be7", "Re1", "b5", "Bb3",
             "d6", "c3", "O-O",
         ],
     );
-    let capture = game(Chess::new(), &["e4", "a6", "e5", "d5", "exd6", "cxd6"]);
+    let capture = game(
+        ChessPosition::default(),
+        &["e4", "a6", "e5", "d5", "exd6", "cxd6"],
+    );
     let promotion = game(
         "4k3/P7/8/8/8/8/8/4K3 w - - 0 1"
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap(),
         &["a8=Q+"],
     );
@@ -1277,7 +1284,9 @@ fn indexed_position_pages_match_exhaustive_comparisons_across_sources() {
         let mut other = sources[0].clone();
         let last = targets.last().unwrap();
         let reader = scope.spawn(move || other.search_position(last, None, page).unwrap());
-        let start = Database::compare_position(&sources, &Chess::new(), None, None, page).unwrap();
+        let start =
+            Database::compare_position(&sources, &ChessPosition::default(), None, None, page)
+                .unwrap();
         assert_eq!(start.total, 136);
         assert_eq!(reader.join().unwrap().games.rows[0].number, 21);
     });
@@ -1297,7 +1306,7 @@ fn indexed_position_pages_match_exhaustive_comparisons_across_sources() {
     }
     let late = Database::compare_position(
         &sources,
-        &Chess::new(),
+        &ChessPosition::default(),
         None,
         Some("Nf3"),
         NonZeroUsize::new(2).unwrap(),
@@ -1753,7 +1762,7 @@ fn another_writer_cannot_replace_a_file_even_if_it_won_the_race_to_start() {
     let path = directory.0.join("games");
     let mut first = DatabaseWriter::create(&path).unwrap();
     first
-        .push(&GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown))
+        .push(&GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown))
         .unwrap();
     store(&path, &[]).unwrap();
     assert_eq!(
@@ -1966,7 +1975,7 @@ fn every_single_byte_change_and_every_truncation_is_noticed() {
 fn a_changed_byte_far_inside_a_large_part_is_noticed() {
     let directory = Directory::new("large-part").unwrap();
     let path = directory.0.join("games");
-    let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     builder.comment("0123456789".repeat(2_000_000));
     let games = [builder.finish(Outcome::Unknown)];
     store(&path, &games).unwrap();
@@ -2003,7 +2012,7 @@ fn correct_checksums_do_not_turn_an_illegal_move_into_a_game() {
     let mut database = Database::open(&path).unwrap();
     for _ in 0..2 {
         assert!(matches!(
-            database.search_position(&Chess::new(), None, NonZeroUsize::MIN),
+            database.search_position(&ChessPosition::default(), None, NonZeroUsize::MIN),
             Err(OpenError::Damaged)
         ));
     }
@@ -2025,23 +2034,27 @@ fn keeps_start_positions_independent_of_tags_and_uses_them_to_rebuild_moves() {
     let positions = [
         (
             "4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 47",
-            CastlingMode::Standard,
+            CastlingRules::Standard,
             "dxe3",
         ),
         (
             "k7/8/8/8/8/8/8/5K1R w H - 16 99",
-            CastlingMode::Chess960,
+            CastlingRules::Chess960,
             "O-O",
         ),
         (
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 7 6",
-            CastlingMode::Chess960,
+            CastlingRules::Chess960,
             "e4",
         ),
     ];
     let mut games = Vec::new();
-    for (fen, mode, first_move) in positions {
-        let start = fen.parse::<Fen>().unwrap().into_position(mode).unwrap();
+    for (fen, rules, first_move) in positions {
+        let start = fen
+            .parse::<WrittenPosition>()
+            .unwrap()
+            .check(rules, &[])
+            .unwrap();
         let mut game = GameBuilder::new(
             vec![
                 tag("Other", "one"),
@@ -2053,18 +2066,15 @@ fn keeps_start_positions_independent_of_tags_and_uses_them_to_rebuild_moves() {
         play(&mut game, &[first_move, "--"]).unwrap();
         games.push(game.finish(Outcome::Unknown));
     }
-    games.push(GameBuilder::new(Vec::new(), Chess::default()).finish(Outcome::Unknown));
+    games.push(GameBuilder::new(Vec::new(), ChessPosition::default()).finish(Outcome::Unknown));
     store(&path, &games).unwrap();
     let actual = read(&path).unwrap();
     for (game, expected) in actual.iter().zip(&games) {
         let start = game.start_position();
+        assert_eq!(start.written(), expected.start_position().written());
         assert_eq!(
-            start.to_setup(EnPassantMode::Always),
-            expected.start_position().to_setup(EnPassantMode::Always)
-        );
-        assert_eq!(
-            start.castles().mode(),
-            expected.start_position().castles().mode()
+            start.castling_rules(),
+            expected.start_position().castling_rules()
         );
     }
     assert_eq!(actual, games);
@@ -2074,7 +2084,7 @@ fn keeps_start_positions_independent_of_tags_and_uses_them_to_rebuild_moves() {
 fn restores_nested_and_sibling_variations_comments_symbols_and_damaged_games() {
     let directory = Directory::new("annotations").unwrap();
     let path = directory.0.join("games");
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     builder.comment("before".to_owned());
     play(&mut builder, &["e4"]).unwrap();
     builder.annotate(AnnotationSymbol(3)).unwrap();
@@ -2092,7 +2102,7 @@ fn restores_nested_and_sibling_variations_comments_symbols_and_damaged_games() {
     builder.end_variation();
     builder.comment("before the reply".to_owned());
     play(&mut builder, &["e5"]).unwrap();
-    let mut empty = GameBuilder::new(Vec::new(), Chess::default());
+    let mut empty = GameBuilder::new(Vec::new(), ChessPosition::default());
     empty.comment(" {with braces} ".to_owned());
     empty.comment(String::new());
     let mut games = vec![
@@ -2112,7 +2122,7 @@ fn restores_nested_and_sibling_variations_comments_symbols_and_damaged_games() {
     })
     .unwrap();
 
-    let mut kept = GameBuilder::new(Vec::new(), Chess::default());
+    let mut kept = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut kept, &["e4", "e5"]).unwrap();
     assert_eq!(games[2], kept.finish(Outcome::Unknown));
     store(&path, &games).unwrap();
@@ -2123,7 +2133,7 @@ fn restores_nested_and_sibling_variations_comments_symbols_and_damaged_games() {
 fn stores_every_variation_at_the_depth_limit() {
     let directory = Directory::new("depth").unwrap();
     let path = directory.0.join("games");
-    let mut builder = GameBuilder::new(Vec::new(), Chess::default());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4"]).unwrap();
     for _ in 0..255 {
         builder.begin_variation().unwrap();
@@ -2141,8 +2151,8 @@ fn pages_sorted_headers_across_the_collection_and_reports_the_full_total() {
     let mut writer = DatabaseWriter::create(&path).unwrap();
     for number in 1..=401 {
         let white = if number % 2 == 0 { "Zoë" } else { "Ada" };
-        let game =
-            GameBuilder::new(vec![tag("White", white)], Chess::default()).finish(Outcome::Unknown);
+        let game = GameBuilder::new(vec![tag("White", white)], ChessPosition::default())
+            .finish(Outcome::Unknown);
         writer.push(&game).unwrap();
     }
     writer.finish().unwrap();
@@ -2199,7 +2209,7 @@ fn a_search_ignores_accents_and_takes_special_letters_as_plain_ones() {
     let mut writer = DatabaseWriter::create(&path).unwrap();
     for player in players {
         let tags = vec![tag("White", player), tag("Event", "Český Œuvre")];
-        let game = GameBuilder::new(tags, Chess::default()).finish(Outcome::Unknown);
+        let game = GameBuilder::new(tags, ChessPosition::default()).finish(Outcome::Unknown);
         writer.push(&game).unwrap();
     }
     writer.finish().unwrap();
@@ -2271,7 +2281,7 @@ fn a_player_is_found_whatever_the_order_of_the_words() {
     let mut writer = DatabaseWriter::create(&path).unwrap();
     for player in players {
         let tags = vec![tag("White", player), tag("Event", "Tata Steel Masters")];
-        let game = GameBuilder::new(tags, Chess::default()).finish(Outcome::Unknown);
+        let game = GameBuilder::new(tags, ChessPosition::default()).finish(Outcome::Unknown);
         writer.push(&game).unwrap();
     }
     writer.finish().unwrap();
@@ -2342,7 +2352,7 @@ fn numbered_pages_and_extra_filters_keep_original_numbers_in_both_directions() {
         if number % 2 == 1 {
             tags.push(tag("Event", "Club"));
         }
-        let game = GameBuilder::new(tags, Chess::new()).finish(Outcome::Unknown);
+        let game = GameBuilder::new(tags, ChessPosition::default()).finish(Outcome::Unknown);
         writer.push(&game).unwrap();
     }
     writer.finish().unwrap();
@@ -2392,14 +2402,14 @@ fn numbered_pages_and_extra_filters_keep_original_numbers_in_both_directions() {
 fn reading_late_games_reuses_verified_starts_tags_and_annotation_boundaries() {
     let directory = Directory::new("game-offsets").unwrap();
     let path = directory.0.join("games");
-    let mut setup = GameBuilder::new(Vec::new(), Chess::new());
+    let mut setup = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut setup, &["d4", "d5"]).unwrap();
     let games = (1..=259)
         .map(|number| {
             let start = if number % 3 == 0 {
                 setup.position().clone()
             } else {
-                Chess::new()
+                ChessPosition::default()
             };
             let mut builder = GameBuilder::new(vec![tag("Round", &number.to_string())], start);
             play(&mut builder, &["Nf3", "Nf6", "--"]).unwrap();
@@ -2451,7 +2461,7 @@ fn reading_late_games_reuses_verified_starts_tags_and_annotation_boundaries() {
 fn opening_a_game_after_position_search_uses_the_same_start_and_main_line() {
     let directory = Directory::new("position-game").unwrap();
     let path = directory.0.join("games");
-    let mut setup = GameBuilder::new(Vec::new(), Chess::new());
+    let mut setup = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut setup, &["e4", "e5"]).unwrap();
     let mut builder = GameBuilder::new(vec![tag("White", "Ada")], setup.position().clone());
     play(&mut builder, &["Nf3", "Nc6"]).unwrap();
@@ -2461,7 +2471,7 @@ fn opening_a_game_after_position_search_uses_the_same_start_and_main_line() {
     store(&path, &games).unwrap();
     let mut database = Database::open(&path).unwrap();
     database
-        .search_position(&Chess::new(), None, NonZeroUsize::MIN)
+        .search_position(&ChessPosition::default(), None, NonZeroUsize::MIN)
         .unwrap();
     assert_eq!(
         database.clone().game(NonZeroU64::new(81).unwrap()).unwrap(),
@@ -2474,7 +2484,7 @@ fn opening_a_game_after_position_search_uses_the_same_start_and_main_line() {
 fn an_illegal_move_refuses_only_its_own_game() {
     let directory = Directory::new("invalid-prefix").unwrap();
     let path = directory.0.join("games");
-    let mut builder = GameBuilder::new(Vec::new(), Chess::new());
+    let mut builder = GameBuilder::new(Vec::new(), ChessPosition::default());
     play(&mut builder, &["e4"]).unwrap();
     let game = builder.finish(Outcome::Unknown);
     store(&path, &vec![game.clone(); 66]).unwrap();
@@ -2500,7 +2510,8 @@ fn an_illegal_move_refuses_only_its_own_game() {
 fn a_bad_tag_refuses_the_page_and_the_searches_that_read_it() {
     let directory = Directory::new("bad-tag").unwrap();
     let path = directory.0.join("games");
-    let game = GameBuilder::new(vec![tag("White", "Ada")], Chess::new()).finish(Outcome::Unknown);
+    let game = GameBuilder::new(vec![tag("White", "Ada")], ChessPosition::default())
+        .finish(Outcome::Unknown);
     store(&path, &vec![game; 101]).unwrap();
     let mut bytes = fs::read(&path).unwrap();
     // A game ends with the index of the value of its last tag.
@@ -2520,7 +2531,7 @@ fn a_bad_tag_refuses_the_page_and_the_searches_that_read_it() {
         assert!(matches!(
             Database::compare_position_filtered(
                 std::slice::from_ref(&database),
-                &Chess::new(),
+                &ChessPosition::default(),
                 None,
                 None,
                 NonZeroUsize::MIN,
@@ -2557,7 +2568,8 @@ fn a_list_shows_the_first_kibibyte_of_a_long_tag_value() {
     let directory = Directory::new("long-field").unwrap();
     let path = directory.0.join("games.zobrist");
     let event = "\u{e9}".repeat(1000);
-    let game = GameBuilder::new(vec![tag("Event", &event)], Chess::new()).finish(Outcome::Unknown);
+    let game = GameBuilder::new(vec![tag("Event", &event)], ChessPosition::default())
+        .finish(Outcome::Unknown);
     store(&path, &[game]).unwrap();
 
     let mut database = Database::open(&path).unwrap();

@@ -13,8 +13,8 @@ use std::slice;
 use std::sync::atomic::AtomicBool;
 
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
-use shakmaty::{Board, Chess, Color, Move as ChessMove, Position as _, Role};
-use zobrist_core::game::{Outcome, Game, GameBuilder, Move, Tag};
+use zobrist_core::game::{Game, GameBuilder, Move, Outcome, Tag};
+use zobrist_core::rules::{Board, ChessMove, ChessPosition, Color, Piece};
 use zobrist_fuzz::{Collection, random, scratch, within_memory, write};
 use zobrist_store::{
     AnnotationKind, AnnotationQuery, Database, DatabaseWriter, GameColumn, GameKey, GameQuery,
@@ -34,8 +34,8 @@ thread_local! {
 }
 
 /// Positions to look for: the usual start, and those of the first game around its fourth move.
-fn targets(games: &[Game]) -> Vec<Chess> {
-    let mut targets = vec![Chess::new()];
+fn targets(games: &[Game]) -> Vec<ChessPosition> {
+    let mut targets = vec![ChessPosition::default()];
     for game in games.iter().take(2) {
         targets.push(game.start_position().clone());
         targets.extend(
@@ -48,7 +48,7 @@ fn targets(games: &[Game]) -> Vec<Chess> {
     targets
 }
 
-fn answers(sources: &[Database], targets: &[Chess]) -> impl Debug + PartialEq + use<> {
+fn answers(sources: &[Database], targets: &[ChessPosition]) -> impl Debug + PartialEq + use<> {
     let years = 1990..=2024;
     let mut answers = Vec::new();
     for target in targets {
@@ -68,16 +68,16 @@ fn answers(sources: &[Database], targets: &[Chess]) -> impl Debug + PartialEq + 
 
 /// How many pieces of each kind this side has on the board.
 fn material(board: &Board, side: Color) -> SideMaterial {
-    let count = |role| {
-        let count = (board.by_role(role) & board.by_color(side)).count();
+    let count = |piece| {
+        let count = board.pieces(side, piece).count();
         count..=count
     };
     SideMaterial {
-        queens: count(Role::Queen),
-        rooks: count(Role::Rook),
-        bishops: count(Role::Bishop),
-        knights: count(Role::Knight),
-        pawns: count(Role::Pawn),
+        queens: count(Piece::Queen),
+        rooks: count(Piece::Rook),
+        bishops: count(Piece::Bishop),
+        knights: count(Piece::Knight),
+        pawns: count(Piece::Pawn),
     }
 }
 
@@ -98,7 +98,7 @@ fn check_found(
 }
 
 /// Asks what only the moves and annotations of the games answer.
-fn check_searches(database: &Database, games: &[Game], targets: &[Chess], whole: bool) {
+fn check_searches(database: &Database, games: &[Game], targets: &[ChessPosition], whole: bool) {
     let reaches = |game: &Game, wanted: &dyn Fn(&Board) -> bool| {
         wanted(game.start_position().board())
             || game
@@ -108,7 +108,7 @@ fn check_searches(database: &Database, games: &[Game], targets: &[Chess], whole:
     for target in targets {
         let board = target.board();
         let placement = PlacementQuery {
-            pieces: board.clone(),
+            pieces: *board,
             exact: true,
             reversed: false,
         };
@@ -116,7 +116,7 @@ fn check_searches(database: &Database, games: &[Game], targets: &[Chess], whole:
         check_found(found, games, whole, |game| {
             reaches(game, &|reached| reached == board)
         });
-        let sides = Color::ALL.map(|side| material(board, side));
+        let sides = Color::BOTH.map(|side| material(board, side));
         let [white, black] = sides.clone();
         let query = MaterialQuery {
             white,
@@ -128,7 +128,7 @@ fn check_searches(database: &Database, games: &[Game], targets: &[Chess], whole:
         let found = database.games_with_material(&query, |_| true);
         check_found(found, games, whole, |game| {
             reaches(game, &|reached| {
-                Color::ALL.map(|side| material(reached, side)) == sides
+                Color::BOTH.map(|side| material(reached, side)) == sides
             })
         });
     }
@@ -198,7 +198,7 @@ fn pending() -> Game {
         name: name.to_owned(),
         value: value.to_owned(),
     });
-    let mut game = GameBuilder::new(tags.into(), Chess::new());
+    let mut game = GameBuilder::new(tags.into(), ChessPosition::default());
     game.comment("Before".to_owned());
     game.play_uci("e2e4".parse().expect("a move"))
         .expect("a legal move");
@@ -281,7 +281,12 @@ fn check_damaged(path: &Path, games: &[Game]) {
 
 /// Writes the games so often that they get an index, and compares its answers with those of the
 /// same file without it.
-fn check_index(directory: &Path, games: &[Game], targets: &[Chess], line: &[(Chess, ChessMove)]) {
+fn check_index(
+    directory: &Path,
+    games: &[Game],
+    targets: &[ChessPosition],
+    line: &[(ChessPosition, ChessMove)],
+) {
     let path = directory.join("copy.zobrist");
     fs::remove_file(&path).ok();
     let mut writer = DatabaseWriter::create(&path).expect("a new database");

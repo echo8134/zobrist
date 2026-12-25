@@ -4,10 +4,9 @@ use std::io::{self, Read};
 use std::num::NonZeroU32;
 use std::ops::Range;
 
-use shakmaty::fen::Fen;
-use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
 use zobrist_core::game::{AnnotationSymbol, Counts, Game, GameBuilder, MainLine, Outcome, Tag};
 use zobrist_core::pgn::{self, Entry, MoveText, Problem, Reason};
+use zobrist_core::rules::{CastlingRules, ChessPosition, Color, WrittenPosition};
 
 const CLEAN: &[u8] = include_bytes!("../../cli/tests/fixtures/clean.pgn");
 const DAMAGED: &[u8] = include_bytes!("../../cli/tests/fixtures/damaged.pgn");
@@ -39,9 +38,7 @@ fn ranges(source: &[u8]) -> io::Result<Vec<Option<Range<u64>>>> {
 }
 
 fn notation(game: &Game) -> Vec<String> {
-    game.steps()
-        .map(|step| step.notation().to_string())
-        .collect()
+    game.steps().map(|step| step.notation()).collect()
 }
 
 fn tag(name: &str, value: &str) -> Tag {
@@ -240,12 +237,12 @@ fn reads_the_variation_comment_and_symbol_of_clean_pgn() {
     let (first, _) = split(&entries[0]).unwrap();
     let knight = first.steps().nth(5).unwrap();
 
-    assert_eq!(knight.notation().to_string(), "Nf6");
+    assert_eq!(knight.notation(), "Nf6");
     assert_eq!(knight.node().annotation_symbols(), [AnnotationSymbol(4)]);
     assert_eq!(knight.node().comments_after(), ["Overlooks the mate."]);
     let variations: Vec<Vec<String>> = knight
         .variations()
-        .map(|steps| steps.map(|step| step.notation().to_string()).collect())
+        .map(|steps| steps.map(|step| step.notation()).collect())
         .collect();
     assert_eq!(variations, [["g6", "Qf3"]]);
     let g6 = knight.variations().next().unwrap().next().unwrap();
@@ -296,14 +293,14 @@ fn reads_nested_variations_with_comments_and_symbols() {
     let e5 = game.steps().nth(1).unwrap();
     let variations: Vec<Vec<String>> = e5
         .variations()
-        .map(|steps| steps.map(|step| step.notation().to_string()).collect())
+        .map(|steps| steps.map(|step| step.notation()).collect())
         .collect();
     assert_eq!(variations, [vec!["c5", "Nf3", "d6"], vec!["e6"]]);
     let sicilian: Vec<_> = e5.variations().next().unwrap().collect();
     assert_eq!(sicilian[0].node().comments_after(), ["Sicilian"]);
     let alapin: Vec<Vec<String>> = sicilian[1]
         .variations()
-        .map(|steps| steps.map(|step| step.notation().to_string()).collect())
+        .map(|steps| steps.map(|step| step.notation()).collect())
         .collect();
     assert_eq!(alapin, [["c3"]]);
     assert_eq!(
@@ -489,13 +486,13 @@ fn reads_a_chess960_game_that_castles_from_a_fen_tag() {
 
     assert_eq!(problem, None);
     assert_eq!(
-        Fen::from_position(game.start_position(), EnPassantMode::Legal).to_string(),
+        game.start_position().fen(),
         "rbbqnknr/pppppppp/8/8/8/8/PPPPPPPP/RBBQNKNR w KQkq - 0 1"
     );
     assert_eq!(notation(game), ["Nh3", "Nh6", "O-O", "e6"]);
     let after_castling = game.steps().nth(3).unwrap();
     assert_eq!(
-        Fen::from_position(after_castling.position_before(), EnPassantMode::Legal).to_string(),
+        after_castling.position_before().fen(),
         "rbbqnk1r/pppppppp/7n/8/8/7N/PPPPPPPP/RBBQNRK1 b kq - 3 2"
     );
 }
@@ -523,7 +520,7 @@ fn trims_spaces_around_a_tag_name() {
     );
     assert_eq!(problem, None);
     assert_eq!(
-        Fen::from_position(game.start_position(), EnPassantMode::Legal).to_string(),
+        game.start_position().fen(),
         "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
     );
     assert_eq!(notation(game), ["e5"]);
@@ -546,7 +543,7 @@ fn reports_a_fen_tag_that_is_not_a_legal_position_and_keeps_the_tags() {
     assert_eq!(game.tag("FEN"), Some("8/8/8/8/8/8/8/8 w - - 0 1"));
     assert_eq!(game.tag("White"), Some("A"));
     assert_eq!(
-        Fen::from_position(game.start_position(), EnPassantMode::Legal).to_string(),
+        game.start_position().fen(),
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
     );
     assert_eq!(game.result(), Outcome::Draw);
@@ -578,10 +575,7 @@ fn leaves_impossible_castling_rights_and_en_passant_squares_of_a_fen_tag_out() {
         assert_eq!(problem, None, "{written}");
         assert_eq!(notation(game), ["Nf3"], "{written}");
         assert_eq!(game.tag("FEN"), Some(written));
-        assert_eq!(
-            Fen::from_position(game.start_position(), EnPassantMode::Always).to_string(),
-            start
-        );
+        assert_eq!(game.start_position().written().to_string(), start);
         assert_written(text.as_bytes(), &text).unwrap();
     }
 }
@@ -1205,7 +1199,7 @@ fn takes_the_start_position_of_a_game_without_move_text_from_its_fen_tag() {
     assert_eq!(problem, None);
     assert_eq!(first.main_line(), &MainLine::Empty { comments: vec![] });
     assert_eq!(
-        Fen::from_position(first.start_position(), EnPassantMode::Legal).to_string(),
+        first.start_position().fen(),
         "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
     );
 }
@@ -1576,9 +1570,9 @@ fn refuses_start_positions_the_tags_cannot_reproduce() {
         ),
     ] {
         let start = fen
-            .parse::<Fen>()
+            .parse::<WrittenPosition>()
             .unwrap()
-            .into_position(CastlingMode::Standard)
+            .check(CastlingRules::Standard, &[])
             .unwrap();
         let game = GameBuilder::new(tags, start).finish(Outcome::Unknown);
         assert_eq!(
@@ -1591,7 +1585,7 @@ fn refuses_start_positions_the_tags_cannot_reproduce() {
 #[test]
 fn keeps_a_damaged_empty_game_but_refuses_moves_a_bad_fen_would_hide() {
     let tags = vec![tag("FEN", "broken")];
-    let mut builder = GameBuilder::new(tags, Chess::default());
+    let mut builder = GameBuilder::new(tags, ChessPosition::default());
     let mut output = Vec::new();
     pgn::write_game(&builder.clone().finish(Outcome::Unknown), &mut output).unwrap();
     assert_eq!(output, b"[FEN \"broken\"]\n\n*\n");
@@ -1606,14 +1600,15 @@ fn keeps_a_damaged_empty_game_but_refuses_moves_a_bad_fen_would_hide() {
 #[test]
 fn writes_an_empty_game_stored_before_impossible_castling_rights_were_left_out() {
     let fen = "rnbq1bnr/ppppkppp/8/4p3/4P3/8/PPPPKPPP/RNBQ1BNR w KQkq - 2 3";
-    let stored = GameBuilder::new(vec![tag("FEN", fen)], Chess::default()).finish(Outcome::Unknown);
+    let stored =
+        GameBuilder::new(vec![tag("FEN", fen)], ChessPosition::default()).finish(Outcome::Unknown);
     let mut output = Vec::new();
     pgn::write_game(&stored, &mut output).unwrap();
     assert_eq!(output, format!("[FEN \"{fen}\"]\n\n*\n").as_bytes());
 
     let legal = "4k3/8/8/8/8/8/8/4K3 b - - 0 1";
-    let changed =
-        GameBuilder::new(vec![tag("FEN", legal)], Chess::default()).finish(Outcome::Unknown);
+    let changed = GameBuilder::new(vec![tag("FEN", legal)], ChessPosition::default())
+        .finish(Outcome::Unknown);
     assert_eq!(
         pgn::write_game(&changed, io::sink()).unwrap_err().kind(),
         io::ErrorKind::InvalidData
@@ -1628,7 +1623,7 @@ fn refuses_comment_text_that_cannot_roundtrip() {
         "trailing space ",
         "mark\u{feff}[here",
     ] {
-        let mut builder = GameBuilder::new(vec![], Chess::default());
+        let mut builder = GameBuilder::new(vec![], ChessPosition::default());
         builder.comment(text.to_owned());
         let game = builder.finish(Outcome::Unknown);
         assert_eq!(
@@ -1646,7 +1641,7 @@ fn refuses_tags_that_would_change_or_split_a_built_game() {
         vec![tag("Event]", "One")],
         vec![tag("Event", "mark\u{feff}[here")],
     ] {
-        let game = GameBuilder::new(tags, Chess::default()).finish(Outcome::Unknown);
+        let game = GameBuilder::new(tags, ChessPosition::default()).finish(Outcome::Unknown);
         assert_eq!(
             pgn::write_game(&game, io::sink()).unwrap_err().kind(),
             io::ErrorKind::InvalidData

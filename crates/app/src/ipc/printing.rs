@@ -4,7 +4,6 @@ use std::io;
 use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Chess, EnPassantMode, fen::Fen};
 #[cfg(desktop)]
 use tauri::Manager as _;
 use tauri::Window;
@@ -12,6 +11,7 @@ use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::editor::{GameEditor, Place, PlacedStep};
 use zobrist_core::game::{Game, MainLine};
+use zobrist_core::rules::ChessPosition;
 
 use super::{CurrentPlace, GameResult, NotationMove, Response, Tag, comment_texts};
 
@@ -72,7 +72,7 @@ impl DatabaseGame {
             number,
             tags: game.tags().iter().map(Tag::from).collect(),
             result: game.result().into(),
-            set_up: start != Chess::default(),
+            set_up: start != ChessPosition::default(),
             fen: fen(&start),
             start_comments,
             notation,
@@ -82,7 +82,7 @@ impl DatabaseGame {
 }
 
 impl Diagram {
-    fn new(place: &[usize], before: bool, position: &Chess) -> Self {
+    fn new(place: &[usize], before: bool, position: &ChessPosition) -> Self {
         Self {
             place: place.to_vec(),
             before,
@@ -91,8 +91,8 @@ impl Diagram {
     }
 }
 
-fn fen(position: &Chess) -> String {
-    Fen::from_position(position, EnPassantMode::Legal).to_string()
+fn fen(position: &ChessPosition) -> String {
+    position.fen()
 }
 
 /// Moves the marks of a line and its variations from the notation to the list of diagrams.

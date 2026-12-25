@@ -7,9 +7,7 @@
 use std::str::FromStr;
 use std::{fmt, iter, mem, slice};
 
-use shakmaty::san::{San, SanError, SanPlus, Suffix};
-use shakmaty::uci::UciMove;
-use shakmaty::{Chess, Color, EnPassantMode, FromSetup, Position};
+use crate::rules::{ChessMove, ChessPosition, Coordinates, MoveMismatch, WrittenMove};
 
 /// One tag pair, like `[White "Alpha"]`, decoded to text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +45,7 @@ impl AnnotationSymbol {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Move {
     /// A legal chess move, including Chess960 castling.
-    Legal(shakmaty::Move),
+    Legal(ChessMove),
     /// A null move, written `--` or `Z0`. Annotators use it to show a threat.
     Null,
 }
@@ -56,7 +54,7 @@ pub enum Move {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Game {
     pub(super) tags: Vec<Tag>,
-    start: Chess,
+    start: ChessPosition,
     pub(super) main_line: MainLine,
     pub(super) result: Outcome,
 }
@@ -157,12 +155,12 @@ pub struct Node {
     pub(super) variations: Vec<Line>,
 }
 
-/// shakmaty has no null move that cannot fail, so a null move keeps the position after it and a
+/// A null move can fail, so it keeps the position after it and a
 /// replay never has to compute one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Played {
-    Legal(shakmaty::Move),
-    Null { after: Box<Chess> },
+    Legal(ChessMove),
+    Null { after: Box<ChessPosition> },
 }
 
 /// A line move by move with positions.
@@ -173,14 +171,14 @@ enum Played {
 pub struct Steps<'game> {
     first: Option<&'game Node>,
     rest: slice::Iter<'game, Node>,
-    position: Chess,
+    position: ChessPosition,
 }
 
 /// One node of a [`Steps`] walk with the position it was played in.
 #[derive(Clone, Debug)]
 pub struct Step<'game> {
     node: &'game Node,
-    before: Chess,
+    before: ChessPosition,
 }
 
 /// Why [`GameBuilder::play`] refused a move. The builder is unchanged after a refusal.
@@ -212,7 +210,7 @@ pub enum VariationError {
 #[derive(Clone, Debug)]
 pub struct GameBuilder {
     pub(super) tags: Vec<Tag>,
-    start: Chess,
+    start: ChessPosition,
     main: OpenLine,
     variations: Vec<OpenLine>,
     size: usize,
@@ -220,9 +218,9 @@ pub struct GameBuilder {
 
 #[derive(Clone, Debug)]
 struct OpenLine {
-    position: Chess,
+    position: ChessPosition,
     waiting_comments: Vec<String>,
-    moves: Option<(Line, Chess)>,
+    moves: Option<(Line, ChessPosition)>,
 }
 
 impl Game {
@@ -244,7 +242,7 @@ impl Game {
     /// The position before the first move: the standard position, or the one from the `FEN`
     /// tag with its castling rules.
     #[must_use]
-    pub fn start_position(&self) -> &Chess {
+    pub fn start_position(&self) -> &ChessPosition {
         &self.start
     }
 
@@ -373,7 +371,7 @@ impl Line {
         iter::once(&mut self.first).chain(&mut self.rest)
     }
 
-    fn steps_from(&self, position: Chess) -> Steps<'_> {
+    fn steps_from(&self, position: ChessPosition) -> Steps<'_> {
         Steps {
             first: Some(&self.first),
             rest: self.rest.iter(),
@@ -421,7 +419,7 @@ impl Node {
         &self.variations
     }
 
-    pub(super) fn legal(chess_move: shakmaty::Move, comments_before: Vec<String>) -> Self {
+    pub(super) fn legal(chess_move: ChessMove, comments_before: Vec<String>) -> Self {
         Self::new(Played::Legal(chess_move), comments_before)
     }
 
@@ -435,10 +433,10 @@ impl Node {
         }
     }
 
-    pub(super) fn replay(&self, position: &mut Chess) {
+    pub(super) fn replay(&self, position: &mut ChessPosition) {
         match &self.played {
-            Played::Legal(chess_move) => position.play_unchecked(*chess_move),
-            Played::Null { after } => *position = Chess::clone(after),
+            Played::Legal(chess_move) => position.play(*chess_move),
+            Played::Null { after } => *position = ChessPosition::clone(after),
         }
     }
 }
@@ -464,13 +462,13 @@ impl<'game> Step<'game> {
     /// The position the move was played in. Its fullmove number and side to move give the move
     /// number, like `3...` for Black's third move.
     #[must_use]
-    pub fn position_before(&self) -> &Chess {
+    pub fn position_before(&self) -> &ChessPosition {
         &self.before
     }
 
     /// The resulting position, including the correct counters after a null move.
     #[must_use]
-    pub fn position_after(&self) -> Chess {
+    pub fn position_after(&self) -> ChessPosition {
         let mut position = self.before.clone();
         self.node.replay(&mut position);
         position
@@ -478,13 +476,10 @@ impl<'game> Step<'game> {
 
     /// The move in standard notation with its check or mate suffix, like `Qxf7#` or `--`.
     #[must_use]
-    pub fn notation(&self) -> SanPlus {
+    pub fn notation(&self) -> String {
         match &self.node.played {
-            Played::Legal(chess_move) => SanPlus::from_move(self.before.clone(), *chess_move),
-            Played::Null { after } => SanPlus {
-                san: San::Null,
-                suffix: Suffix::from_position(after.as_ref()),
-            },
+            Played::Legal(chess_move) => self.before.notation(*chess_move),
+            Played::Null { after } => format!("{}{}", WrittenMove::Pass, after.check_mark()),
         }
     }
 
@@ -500,25 +495,25 @@ impl<'game> Step<'game> {
 /// The number that notation writes before a move from this position, like `9.` or `9...`.
 ///
 /// ```
-/// use shakmaty::{Chess, Position, san::San};
 /// use zobrist_core::game::move_number;
+/// use zobrist_core::rules::{ChessPosition, WrittenMove};
 ///
-/// let start = Chess::default();
-/// assert_eq!(move_number(&start), "1.");
-/// let e4 = "e4".parse::<San>()?.to_move(&start)?;
-/// assert_eq!(move_number(&start.play(e4)?), "1...");
+/// let mut position = ChessPosition::default();
+/// assert_eq!(move_number(&position), "1.");
+/// position.play("e4".parse::<WrittenMove>()?.to_move(&position)?);
+/// assert_eq!(move_number(&position), "1...");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[must_use]
-pub fn move_number(position: &Chess) -> String {
-    let dots = position.turn().fold_wb(".", "...");
+pub fn move_number(position: &ChessPosition) -> String {
+    let dots = position.turn().choose(".", "...");
     format!("{}{dots}", position.fullmoves())
 }
 
 impl GameBuilder {
     /// Starts a game with these tags from this position.
     #[must_use]
-    pub fn new(tags: Vec<Tag>, start: Chess) -> GameBuilder {
+    pub fn new(tags: Vec<Tag>, start: ChessPosition) -> GameBuilder {
         GameBuilder {
             size: tags.iter().map(Tag::size).sum(),
             tags,
@@ -537,32 +532,32 @@ impl GameBuilder {
 
     /// The position where the next move of the innermost open line is played.
     #[must_use]
-    pub fn position(&self) -> &Chess {
+    pub fn position(&self) -> &ChessPosition {
         &self.variations.last().unwrap_or(&self.main).position
     }
 
-    /// Plays a move at the end of the innermost open line. `San::Null` plays a null move.
-    pub fn play(&mut self, san: San) -> Result<(), MoveError> {
-        let chess_move = if san == San::Null {
+    /// Plays a move at the end of the innermost open line. `WrittenMove::Pass` plays a null move.
+    pub fn play(&mut self, san: WrittenMove) -> Result<(), MoveError> {
+        let chess_move = if san == WrittenMove::Pass {
             Move::Null
         } else {
             Move::Legal(san.to_move(self.position()).map_err(|error| match error {
-                SanError::IllegalSan => MoveError::IllegalMove,
-                SanError::AmbiguousSan => MoveError::AmbiguousMove,
+                MoveMismatch::Illegal => MoveError::IllegalMove,
+                MoveMismatch::Ambiguous => MoveError::AmbiguousMove,
             })?)
         };
         self.append_move(chess_move)
     }
 
     /// Plays a move by its squares, including castling to the rook's square and a null move.
-    pub fn play_uci(&mut self, coordinates: UciMove) -> Result<(), MoveError> {
-        let chess_move = if coordinates == UciMove::Null {
+    pub fn play_uci(&mut self, coordinates: Coordinates) -> Result<(), MoveError> {
+        let chess_move = if coordinates == Coordinates::Pass {
             Move::Null
         } else {
             Move::Legal(
                 coordinates
                     .to_move(self.position())
-                    .map_err(|_| MoveError::IllegalMove)?,
+                    .ok_or(MoveError::IllegalMove)?,
             )
         };
         self.append_move(chess_move)
@@ -674,21 +669,21 @@ impl GameBuilder {
         let played = match chess_move {
             Move::Legal(legal) => Played::Legal(legal),
             Move::Null => Played::Null {
-                after: Box::new(play_null(&line.position).ok_or(MoveError::IllegalMove)?),
+                after: Box::new(line.position.passed().ok_or(MoveError::IllegalMove)?),
             },
         };
         let node = Node::new(played, mem::take(&mut line.waiting_comments));
         line.push(node);
         self.size += mem::size_of::<Node>();
         if chess_move == Move::Null {
-            self.size += mem::size_of::<Chess>();
+            self.size += mem::size_of::<ChessPosition>();
         }
         Ok(())
     }
 }
 
 impl OpenLine {
-    fn new(position: Chess) -> OpenLine {
+    fn new(position: ChessPosition) -> OpenLine {
         OpenLine {
             position,
             waiting_comments: Vec::new(),
@@ -721,16 +716,4 @@ impl OpenLine {
             }
         }
     }
-}
-
-/// `Position::swap_turn` leaves the move counters unchanged, so a report after a null move
-/// would name the wrong move number. This advances them like any other move.
-pub(super) fn play_null(position: &Chess) -> Option<Chess> {
-    let mut setup = position.to_setup(EnPassantMode::Legal);
-    setup.swap_turn();
-    setup.halfmoves = setup.halfmoves.saturating_add(1);
-    if position.turn() == Color::Black {
-        setup.fullmoves = setup.fullmoves.saturating_add(1);
-    }
-    Chess::from_setup(setup, position.castles().mode()).ok()
 }

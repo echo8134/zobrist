@@ -12,14 +12,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use shakmaty::san::SanPlus;
-use shakmaty::{Chess, EnPassantMode, Position as _, fen::Fen};
 use ts_rs::TS;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::{Host, Url};
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::game::{Game, Move};
 use zobrist_core::pgn::{self, Entry};
+use zobrist_core::rules::{ChessPosition, WrittenMove};
 
 use super::database_games::Continuation;
 use super::explorer::{ExplorerCounts, ExplorerMove};
@@ -456,7 +455,7 @@ struct BoardRevision {
 
 impl BoardRevision {
     /// The position on the board, unless the board has closed or moved on.
-    fn position(self, games: &Games) -> Option<Chess> {
+    fn position(self, games: &Games) -> Option<ChessPosition> {
         games
             .open_games
             .get(&self.game)
@@ -471,7 +470,7 @@ struct Ticket {
     epoch: u64,
     collection: String,
     board: BoardRevision,
-    position: Chess,
+    position: ChessPosition,
     /// Absent while the game is still being fetched and checked.
     open: Option<OpenGame>,
 }
@@ -692,7 +691,7 @@ impl CloudState {
         let scan = Scan {
             epoch,
             collection: query.collection.clone(),
-            fen: Fen::from_position(&position, EnPassantMode::Always).to_string(),
+            fen: position.written().to_string(),
             page: query.page,
         };
         let shared = {
@@ -733,7 +732,7 @@ impl CloudState {
         &self,
         scan: &Scan,
         board: BoardRevision,
-        position: &Chess,
+        position: &ChessPosition,
         games: &SharedGames,
     ) -> Result<(), CloudRefusal> {
         self.desk().granted(&scan.collection, Some(scan.epoch))?;
@@ -907,7 +906,11 @@ impl CloudState {
 }
 
 /// One page for the view, or nothing when a move row is not a distinct legal move.
-fn shown(matches: &Matches, position: &Chess, page: NonZeroU32) -> Option<CloudSearchAnswer> {
+fn shown(
+    matches: &Matches,
+    position: &ChessPosition,
+    page: NonZeroU32,
+) -> Option<CloudSearchAnswer> {
     let mut moves = Vec::new();
     for row in &matches.moves {
         if row.san == NULL_MOVE {
@@ -915,12 +918,11 @@ fn shown(matches: &Matches, position: &Chess, page: NonZeroU32) -> Option<CloudS
         }
         let legal = row
             .san
-            .parse::<SanPlus>()
+            .parse::<WrittenMove>()
             .ok()?
-            .san
             .to_move(position)
             .ok()?;
-        let play = Continuation::from_move(Move::Legal(legal), position.turn())?;
+        let play = Continuation::from_move(Move::Legal(legal))?;
         if moves.iter().any(|entry: &ExplorerMove| entry.play == play) {
             return None;
         }
@@ -968,7 +970,7 @@ fn first_game(body: &[u8]) -> Option<Game> {
 
 /// Whether the main line stands at `position` after `ply` half-moves. Positions are equal by
 /// placement, turn, castling rights and legal en passant, so move counters may differ.
-fn reaches(game: &Game, ply: usize, position: &Chess) -> bool {
+fn reaches(game: &Game, ply: usize, position: &ChessPosition) -> bool {
     match ply.checked_sub(1) {
         None => game.start_position() == position,
         Some(last) => game
