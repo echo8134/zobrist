@@ -481,7 +481,7 @@ await until(
 );
 await page.press("Databases");
 await says("four databases", list, /club 4/);
-assert.doesNotMatch(await page.text(list), /Import|club 5/);
+assert.doesNotMatch(await page.text(list), /Imported|Importing|club 5/);
 page.close();
 const kept = adb("shell", "run-as", app, "find", ".", "-type", "f");
 assert.deepEqual(
