@@ -145,7 +145,8 @@
   padding: var(--collection-gap);
   border-left: 1px solid var(--icon-bar-line-color);
 }
-.settings > div > * {
+/* A form with a width of its own keeps it. */
+:where(.settings > div) > :where(*) {
   max-width: var(--board-settings-width);
 }
 .categoryList {

@@ -113,6 +113,10 @@
 
   --settings-width: 440px;
   --board-settings-width: 736px;
+  --board-dialog-width: 1040px;
+  --board-page-width: 1500px;
+  /* The height of everything around the preview in Settings. */
+  --board-page-rest: 420px;
   --settings-gap: 24px;
   --settings-choice-width: 144px;
   --board-preview-width: 312px;
