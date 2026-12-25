@@ -3,6 +3,7 @@ mod analyses;
 mod diagnostics;
 mod editor;
 mod feedback;
+mod log;
 mod mail;
 mod reports;
 mod storage;

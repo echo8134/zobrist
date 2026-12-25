@@ -20,11 +20,11 @@ use zobrist_core::editor::{
 };
 use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
 use zobrist_core::openings;
-use zobrist_core::pgn::{self, Entry};
+use zobrist_core::pgn;
 use zobrist_core::shapes::{self, Shapes};
 
 use crate::ApiError;
-use crate::analyses::{ANALYSIS_BYTES, TITLE_CHARS};
+use crate::analyses::{ANALYSIS_BYTES, GAMES, TITLE_CHARS};
 
 const INVALID_GAME: ApiError = ApiError(
     StatusCode::UNPROCESSABLE_ENTITY,
@@ -199,7 +199,9 @@ struct NotationMove {
 async fn edit(body: Result<Json<EditorRequest>, JsonRejection>) -> Result<Response, ApiError> {
     let Json(request) =
         body.map_err(|error| ApiError(error.status(), "Invalid editor request."))?;
+    let place = GAMES.acquire().await.map_err(|_| FAILED)?;
     spawn_blocking(move || {
+        let _place = place;
         thread::Builder::new()
             .stack_size(STACK_BYTES)
             .spawn(move || answer(request).map(|answer| Json(answer).into_response()))
@@ -220,7 +222,7 @@ fn answer(request: EditorRequest) -> Result<Answer, ApiError> {
     if !fits(&pgn, ANALYSIS_BYTES) {
         return Err(TOO_LARGE);
     }
-    let mut editor = GameEditor::new(read_game(&pgn).ok_or(INVALID_GAME)?);
+    let mut editor = GameEditor::new(pgn::read_single_game(pgn.as_bytes()).ok_or(INVALID_GAME)?);
     editor.go_to(Place(place)).map_err(|NoSuchPlace| REFUSED)?;
     let refusal = action.refusal();
     action.apply(&mut editor).ok_or(refusal)?;
@@ -242,22 +244,6 @@ fn answer(request: EditorRequest) -> Result<Answer, ApiError> {
 
 fn fits(pgn: &str, limit: usize) -> bool {
     serde_json::to_vec(pgn).is_ok_and(|encoded| encoded.len() <= limit)
-}
-
-/// Accepts what `pgn::is_single_game` accepts, so a partly read game is never edited.
-fn read_game(source: &str) -> Option<Game> {
-    let mut single = None;
-    let mut clean = true;
-    pgn::read_complete_games(source.as_bytes(), |entry| match entry {
-        Entry::Game {
-            game,
-            problem: None,
-            ..
-        } if single.is_none() => single = Some(*game),
-        Entry::Game { .. } | Entry::StrayText { .. } => clean = false,
-    })
-    .ok()?;
-    single.filter(|_| clean)
 }
 
 fn write_game(game: &Game) -> Option<String> {

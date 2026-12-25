@@ -21,7 +21,12 @@ export type Look<Position> = {
   next: number | null;
   /** The number of the last game looked at, where the page tells how many hold no position. */
   seen?: number;
+  /** The positions that the player knows for now, and when the first of them comes back. */
+  known?: Known;
 };
+
+export type Known = { count: number; due: number | null };
+const noneKnown: Known = { count: 0, due: null };
 
 /** The positions of a database one after the other. More are read while the player solves. */
 export function Positions<Position extends { number: number }>({
@@ -35,10 +40,12 @@ export function Positions<Position extends { number: number }>({
   /** Looks from this game on. Another database or player needs another key. */
   look: (from: number) => Promise<Look<Position>>;
   waiting: (from: number) => string;
-  none: ReactNode;
+  none: (known: Known) => ReactNode;
   children: (place: {
     shown: Position;
     next: (() => void) | undefined;
+    /** Looks at the database from its start again, once this is the last position. */
+    again: (() => void) | undefined;
     pager: ReactNode;
     /** The games so far without a position. */
     leftOut: number;
@@ -48,6 +55,7 @@ export function Positions<Position extends { number: number }>({
   const [found, setFound] = useState<Position[]>([]);
   const [next, setNext] = useState<number | null>(1);
   const [seen, setSeen] = useState(0);
+  const [known, setKnown] = useState(noneKnown);
   const [index, goTo] = useState(0);
   const [problem, report] = useState<string>();
   const shown = found[index];
@@ -55,7 +63,10 @@ export function Positions<Position extends { number: number }>({
   const wanted = active && problem === undefined && index >= found.length - 1;
 
   const lookAgain = useEffectEvent(() => {
-    if (next === null) setNext((found.at(-1)?.number ?? 0) + 1);
+    if (next !== null) return;
+    const last = found.at(-1);
+    // Without a position the player may have waited for one to come back.
+    setNext(last ? Math.max(seen, last.number) + 1 : 1);
   });
   // A database only grows at its end, so the positions found so far stay.
   useEffect(() => {
@@ -71,6 +82,15 @@ export function Positions<Position extends { number: number }>({
         setFound((earlier) => [...earlier, ...answer.found]);
         setNext(answer.next);
         setSeen(answer.seen ?? 0);
+        const { count, due } = answer.known ?? noneKnown;
+        setKnown((earlier) => {
+          if (next === 1) return { count, due };
+          const times = [earlier.due, due].filter((time) => time !== null);
+          return {
+            count: earlier.count + count,
+            due: times.length ? Math.min(...times) : null,
+          };
+        });
       },
       (cause) => {
         if (current) report(errorText(cause));
@@ -95,7 +115,8 @@ export function Positions<Position extends { number: number }>({
   );
   if (!shown)
     return (
-      alert || (next === null ? none : <p role="status">{waiting(next)}</p>)
+      alert ||
+      (next === null ? none(known) : <p role="status">{waiting(next)}</p>)
     );
   return (
     <>
@@ -103,7 +124,15 @@ export function Positions<Position extends { number: number }>({
       {children({
         shown,
         next: index + 1 < found.length ? () => goTo(index + 1) : undefined,
-        leftOut: Math.max(0, seen - found.length),
+        again:
+          next === null && index + 1 === found.length
+            ? () => {
+                setFound([]);
+                goTo(0);
+                setNext(1);
+              }
+            : undefined,
+        leftOut: Math.max(0, seen - found.length - known.count),
         pager: (
           <nav className={pager} aria-label="Positions">
             <IconButton

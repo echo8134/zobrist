@@ -215,6 +215,14 @@ puzzles: Array<Puzzle>,
  */
 seen: number, 
 /**
+ * The puzzles left out because the player knows them for now.
+ */
+known: number, 
+/**
+ * When the first of those comes back, in seconds since 1970.
+ */
+due: number | null, 
+/**
  * The game to continue from, unless this was the last one.
  */
 next: number | null, } | { "type": "AnswerPuzzle", 

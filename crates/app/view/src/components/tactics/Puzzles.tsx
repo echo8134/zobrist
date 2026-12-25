@@ -1,9 +1,11 @@
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import { ExerciseBoard, type PageApp } from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
+import { KnownForNow } from "../../controls/KnownForNow";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
 import type { Puzzle } from "../../generated/Puzzle";
 import type { PuzzleAnswer } from "../../generated/PuzzleAnswer";
+import type { PuzzleResult } from "../../generated/PuzzleResult";
 import { ask, errorText } from "../../ipc";
 import { openGame, Positions } from "./Positions";
 import styles from "./TacticsPage.module.css";
@@ -16,19 +18,31 @@ const replyDelay = 700;
 
 export function Puzzles({
   path,
+  all,
   app,
   active,
 }: {
   path: string;
+  /** Whether to show also the puzzles that the player knows for now. */
+  all: boolean;
   app: PageApp;
   active: boolean;
 }) {
+  // The list keeps the results from before this visit.
+  const [results, setResults] = useState<ReadonlyMap<number, PuzzleResult>>(
+    new Map(),
+  );
   const look = useCallback(
     async (from: number) => {
-      const answer = await ask({ type: "ListPuzzles", path, from });
-      return { found: answer.puzzles, next: answer.next, seen: answer.seen };
+      const { puzzles, next, seen, known, due } = await ask({
+        type: "ListPuzzles",
+        path,
+        from,
+        all,
+      });
+      return { found: puzzles, next, seen, known: { count: known, due } };
     },
-    [path],
+    [path, all],
   );
   return (
     <Positions
@@ -37,20 +51,29 @@ export function Puzzles({
       waiting={(from) =>
         `Looking for puzzles from game ${from.toLocaleString("en")} on…`
       }
-      none={
-        <p>
-          This database has no puzzles. A puzzle is a game that starts from a
-          set position and has the solution as its moves.
-        </p>
+      none={({ count, due }) =>
+        due === null ? (
+          <p>
+            This database has no puzzles. A puzzle is a game that starts from a
+            set position and has the solution as its moves.
+          </p>
+        ) : (
+          <KnownForNow count={count} kind="puzzle" due={due} />
+        )
       }
     >
-      {({ shown, next, pager, leftOut }) => (
+      {({ shown, next, again, pager, leftOut }) => (
         <OnePuzzle
           key={shown.number}
           path={path}
           puzzle={shown}
+          last={results.get(shown.number) ?? shown.last}
           app={app}
           next={next}
+          again={again}
+          onResult={(result) =>
+            setResults((earlier) => new Map(earlier).set(shown.number, result))
+          }
         >
           {pager}
           <LeftOut games={leftOut} />
@@ -75,14 +98,22 @@ export function LeftOut({ games }: { games: number }) {
 function OnePuzzle({
   path,
   puzzle,
+  last,
   app,
   next,
+  again,
+  onResult,
   children,
 }: {
   path: string;
   puzzle: Puzzle;
+  /** What the try before this one came to. */
+  last: PuzzleResult | null;
   app: PageApp;
   next: (() => void) | undefined;
+  /** Looks for the puzzles that are left, after the last one. */
+  again: (() => void) | undefined;
+  onResult: (result: PuzzleResult) => void;
   children: React.ReactNode;
 }) {
   const Board = use(ExerciseBoard);
@@ -93,13 +124,17 @@ function OnePuzzle({
   const [position, setPosition] = useState(puzzle.position);
   const [verdict, setVerdict] = useState<Verdict>();
   const [problem, report] = useState<string>();
-  // Only the latest question counts: a move can be on its way when the player gives up.
-  const asked = useRef(0);
+  const [before] = useState(last);
+  const [missed, miss] = useState(false);
+  // The first try is saved, so a second answer waits until the first is judged.
+  const judging = useRef(false);
+  const [busy, setBusy] = useState(false);
 
   const answer = useCallback(
     async (played: ExerciseMove | null) => {
-      asked.current += 1;
-      const latest = asked.current;
+      if (judging.current) return;
+      judging.current = true;
+      setBusy(true);
       report(undefined);
       try {
         const { answer } = await ask({
@@ -108,24 +143,29 @@ function OnePuzzle({
           number,
           found,
           played,
+          missed,
         });
-        if (latest !== asked.current) return;
         setVerdict({ answer, found: played !== null });
+        const over = answer.type === "Solved";
+        const wrong = answer.type === "Wrong" || played === null;
+        if (!missed && (over || wrong)) onResult(wrong ? "Missed" : "Solved");
+        if (wrong) miss(true);
         if (answer.type === "Wrong") setPosition({ ...question });
-        else if (answer.type === "Solved")
-          setPosition({ ...answer.position, legalMoves: [] });
+        else if (over) setPosition({ ...answer.position, legalMoves: [] });
         else {
           setPosition({ ...answer.after, legalMoves: [] });
           setQuestion(answer.position);
           if (played) setFound([...found, played]);
         }
       } catch (cause) {
-        if (latest !== asked.current) return;
         report(errorText(cause));
         setPosition({ ...question });
+      } finally {
+        judging.current = false;
+        setBusy(false);
       }
     },
-    [path, number, found, question],
+    [path, number, found, question, missed, onResult],
   );
   const onMove = useCallback(
     (move: ExerciseMove) => void answer(move),
@@ -151,22 +191,23 @@ function OnePuzzle({
         )}
       </div>
       <section className={panel} aria-label="Puzzle">
-        <PuzzleTask puzzle={puzzle} verdict={verdict} />
+        <PuzzleTask puzzle={puzzle} last={before} verdict={verdict} />
         {problem && <p role="alert">{problem}</p>}
         <div className={actions}>
           {verdict?.answer.type === "Solved" ? (
             <button
               type="button"
               className="actionButton"
-              disabled={!next}
-              onClick={next}
+              disabled={!next && !again}
+              onClick={next ?? again}
             >
-              Next position
+              {again ? "Start again" : "Next position"}
             </button>
           ) : (
             <button
               type="button"
               className="actionButton"
+              disabled={busy}
               onClick={() => void answer(null)}
             >
               Show solution
@@ -206,9 +247,11 @@ function verdictText({ answer: { type, notation }, found }: Verdict) {
 
 export function PuzzleTask({
   puzzle: { name, number, task, position },
+  last,
   verdict,
 }: {
   puzzle: Puzzle;
+  last: PuzzleResult | null;
   verdict: Verdict | undefined;
 }) {
   const answer = verdict?.answer;
@@ -219,6 +262,11 @@ export function PuzzleTask({
       <p className={game}>
         {name && `${name} · `}Game {number.toLocaleString("en")}
       </p>
+      {last && (
+        <p className={game}>
+          You {last === "Solved" ? "solved" : "missed"} this one last time.
+        </p>
+      )}
       <p
         role="status"
         data-verdict={answer && (answer.type === "Wrong" ? "wrong" : "right")}

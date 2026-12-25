@@ -148,6 +148,10 @@ account and does not count towards the storage limit. An administrator reads all
 of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
 `PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
 
+`GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
+about accounts and changes of the email settings. The entries lie in
+`preview.json.analyses/log`, one file per day, and go after 90 days.
+
 To get each feedback by email too, an administrator enters an address and a key
 from [Resend](https://resend.com) under Administration, Email. A key with sending
 access is enough. The server keeps both in `preview.json.analyses/email.json` and
