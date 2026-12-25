@@ -148,7 +148,9 @@ export function engineAnswers(
   }
 
   function startReview(game: number, thinkingTime: number) {
-    endReview(game);
+    // Nobody asks for the analysis of a closed game any more, so nothing else would end it.
+    for (const old of reviews.keys())
+      if (old === game || !games.picture(old)) endReview(old);
     const text = games.text(game);
     const picture = games.picture(game);
     if (!text || !picture) return;

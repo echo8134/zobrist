@@ -102,7 +102,10 @@ function runWorker<Side extends Conversation>(
 
   function endWorker() {
     clearTimeout(loading);
-    worker?.terminate();
+    if (!worker) return;
+    // An error that is already on its way would take back what the engine has found.
+    worker.onerror = null;
+    worker.terminate();
     worker = undefined;
   }
 

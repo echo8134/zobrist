@@ -30,6 +30,7 @@ class FakeStockfish {
   sent: string[] = [];
   ended = false;
   onmessage?: (event: { data: unknown }) => void;
+  onerror?: (() => void) | null;
   constructor() {
     workers.push(this);
   }
@@ -349,7 +350,7 @@ async function setUpReview(pgn = blunders) {
     });
   };
   const text = () => games.text(game)?.pgn.replaceAll("\n", " ").trim();
-  return { ask, game, engine, review, status, start, reach, run, text };
+  return { ask, game, games, engine, review, status, start, reach, run, text };
 }
 
 test("an analysis of the game marks its mistakes in one undo step", async () => {
@@ -445,6 +446,34 @@ test("Stop, a new start, a closed game and the end of the session end the engine
   worker?.say("info depth 5");
   await vi.waitFor(() => expect(workers[3]).toMatchObject({ ended: true }));
   expect(await start()).toEqual({ type: "Idle" });
+});
+
+test("an error of the engine after its last answer keeps the result", async () => {
+  const { start, status, reach, text } = await setUpReview();
+  await start();
+  for (let done = 0; done < 4; done += 1) think(await reach(done));
+  await vi.waitFor(() => expect(workers).toMatchObject([{ ended: true }]));
+  workers[0]?.onerror?.();
+  expect((await status()).type).toBe("Added");
+  expect(text()).toBe(marked);
+});
+
+test("a new analysis lets go of the finished one of a closed game", async () => {
+  const { ask, game, games, review, start, reach } = await setUpReview();
+  await start();
+  for (let done = 0; done < 4; done += 1) think(await reach(done));
+  await vi.waitFor(() => expect(workers).toMatchObject([{ ended: true }]));
+  await ask({ type: "CloseGame", game });
+  const { BrowserReview } = await import("./rust/zobrist_browser");
+  const free = vi.spyOn(BrowserReview.prototype, "free");
+  const other = games.openCopy({ pgn: blunders, place: [] });
+  await ask({
+    type: "ReviewGame",
+    game: other.game,
+    action: { type: "Start", thinking_time: 1000 },
+  });
+  expect(free).toHaveBeenCalledTimes(1);
+  expect(await review({ type: "Status" })).toEqual({ type: "Idle" });
 });
 
 test("the player reads why an analysis failed, once", async () => {
