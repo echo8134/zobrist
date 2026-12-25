@@ -7,6 +7,7 @@ import type { BoardPicture } from "./BoardPicture";
 import type { BroadcastEvent } from "./BroadcastEvent";
 import type { BroadcastGame } from "./BroadcastGame";
 import type { BroadcastRound } from "./BroadcastRound";
+import type { CiteGameAnswer } from "./CiteGameAnswer";
 import type { CloudAnswer } from "./CloudAnswer";
 import type { CloudConnection } from "./CloudConnection";
 import type { CloudOpenAnswer } from "./CloudOpenAnswer";
@@ -439,7 +440,11 @@ answer: VariationAnswer, } | { "type": "InsertGame",
 /**
  * Whether the notation changed.
  */
-answer: InsertGameAnswer, } | { "type": "SearchDatabasePosition", 
+answer: InsertGameAnswer, } | { "type": "CiteGame", 
+/**
+ * Whether the board and the collection Reference Games name the game.
+ */
+answer: CiteGameAnswer, } | { "type": "SearchDatabasePosition", 
 /**
  * Matches in the selected collection.
  */

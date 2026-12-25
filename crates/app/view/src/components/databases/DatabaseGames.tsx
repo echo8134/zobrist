@@ -20,7 +20,7 @@ import styles from "../../controls/DocumentPage.module.css";
 import {
   GameActions,
   runGameAction,
-  useInsertEntry,
+  useBoardEntries,
 } from "../../controls/GameActions";
 import {
   ColumnChooser,
@@ -215,7 +215,7 @@ export function DatabaseGames({
         })),
       };
     });
-  const insertEntry = useInsertEntry(async (work) => {
+  const boardEntries = useBoardEntries(async (work) => {
     setFailure("");
     try {
       setDone(await work());
@@ -223,10 +223,10 @@ export function DatabaseGames({
       setFailure(errorText(error));
     }
   });
-  const insert = (number: number) =>
+  const boards = (number: number) =>
     page && !updating && gamesFor(page.rows, selection, number).length === 1
-      ? insertEntry({ path, number })
-      : undefined;
+      ? boardEntries({ path, number })
+      : [];
   async function act(number: number, action: GameAction) {
     if (!page || updating) return;
     const numbers = gamesFor(page.rows, selection, number).map(
@@ -320,7 +320,7 @@ export function DatabaseGames({
   const selectedEntries = (current: number) => [
     ...gameEntries({
       selected: true,
-      insert: insert(current),
+      boards: boards(current),
       act: (action) => void act(current, action),
       copy: () => void copy(current),
     }),
@@ -654,7 +654,7 @@ export function DatabaseGames({
                             setPicked({ page, selection: next }),
                           copy,
                           act,
-                          insert,
+                          boards,
                           group: colorEntries,
                           showPreview: () => hidePreview(false),
                         }
