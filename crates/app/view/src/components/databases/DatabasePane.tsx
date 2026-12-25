@@ -251,7 +251,7 @@ export function RepertoireHints({
   const search = positionSearch(use(BoardIdentity));
   const { revision, turn } = game.picture;
   const paths = (entries ?? [])
-    .filter(({ path }) => isRepertoireFor(turn, cards[path]?.role))
+    .filter(({ path }) => isRepertoireFor(turn, cards[path]))
     .map(({ path }) => path);
   const query = { game: game.id, revision, paths };
   const key = JSON.stringify([query, paths.map((path) => versions.get(path))]);

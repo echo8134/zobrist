@@ -20,6 +20,7 @@ import {
   expectCollectionsReady,
   expectFilePickerReady,
   expectSelectedCollection,
+  useOnlyAs,
 } from "./library";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
@@ -64,9 +65,7 @@ describe("the board's position in a collection", () => {
 
   async function useAs(app: WebdriverIO.Browser, role: string) {
     await allCollections(app);
-    await app.$("aria/Manage Browse.zobrist").click();
-    await app.$('[role="menu"]').$("aria/Use as").click();
-    await app.$('[role="menu"][aria-label="Use as"]').$(`aria/${role}`).click();
+    await useOnlyAs(app, "Browse.zobrist", role);
     await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
   }
 

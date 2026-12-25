@@ -39,7 +39,7 @@ import {
   type Cards,
   displayName,
   groupCollections,
-  isRepertoireFor,
+  isRepertoireForBoth,
   Library,
 } from "./Library";
 import { RepertoireTraining } from "./RepertoireTraining";
@@ -712,10 +712,7 @@ export function DatabasesPage({
         key={trained.path}
         path={trained.path}
         name={displayName(trained, card)}
-        bothColors={
-          isRepertoireFor("white", card.role) &&
-          isRepertoireFor("black", card.role)
-        }
+        bothColors={isRepertoireForBoth(card)}
         close={() => train(undefined)}
       />
     );
