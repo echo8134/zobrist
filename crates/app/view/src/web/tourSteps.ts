@@ -61,6 +61,12 @@ export const steps: readonly Step[] = [
     target: filesToolbar,
     only: ["ChessBase"],
   },
+  {
+    title: "Train with puzzles",
+    text: "Tactics offers puzzles from Lichess. Download some by their rating, then solve them on the board. One that you solve comes back after some days, and one that you miss stays in the list.",
+    scene: "Files",
+    target: 'nav[aria-label="Pages"] [aria-label="Tactics"]',
+  },
   ...shared("Play through a game"),
   ...shared("Moves, variations and comments"),
   {
