@@ -427,8 +427,8 @@ export function BoardSettingsForm({
               </label>
               <p className={note}>
                 It is not finished: setting up a position still uses the board
-                from before, and drawing with the mouse and coloured hints for
-                moves are missing. You can switch back at any time.
+                from before, and drawing with the mouse is missing. You can
+                switch back at any time.
               </p>
             </fieldset>
             <details className={drawingGuide}>
