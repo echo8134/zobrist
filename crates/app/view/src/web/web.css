@@ -975,8 +975,7 @@ pre {
   .top button[aria-current] {
     width: min(37vw, var(--tab-width));
   }
-  /* The menus and buttons share one row from 360 pixels, and a second row holds only the versions
-     of a saved analysis. */
+  /* The menus and buttons share one row from 360 pixels. */
   .editor > .bar {
     --position-button-padding: 0 4px;
     --button-padding: 0 5px;
@@ -984,8 +983,10 @@ pre {
     padding: 0 4px;
     gap: 1px;
   }
-  .history {
-    order: 1;
+  /* The versions share the second row with the title and Save. A row of their own would push the
+     move controls out of the window. */
+  .history select {
+    max-width: 100px;
   }
 }
 /* On a phone held sideways the menus, the title and Save share one row, so that the whole board

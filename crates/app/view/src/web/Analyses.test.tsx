@@ -63,6 +63,7 @@ vi.mock("react", async (original) => {
 
 type Part = ReactElement<{
   children?: ReactNode;
+  className?: string;
   hidden?: boolean;
   name?: string;
   label?: string;
@@ -327,6 +328,23 @@ test("My analyses refreshes its list and opens a saved analysis on the board", a
   expect(headings()).toEqual([]);
   expect(editor).toEqual({ current: saved, title: "Cup", pgn: saved.pgn });
   expect(workspace()?.focused).toBe(true);
+});
+
+test("the versions of a saved analysis stand beside Save, so the menus keep one row", async () => {
+  editor = { current: saved, title: saved.title, pgn: saved.pgn };
+  await settle();
+  const versions = parts(page)
+    .filter(({ props }) => ["bar", "actions"].includes(props.className ?? ""))
+    .map((part) => [
+      part.props.className,
+      parts(part)
+        .filter(({ type }) => type === "option")
+        .map(text),
+    ]);
+  expect(versions).toEqual([
+    ["bar", []],
+    ["actions", ["v2 (current)", "v1"]],
+  ]);
 });
 
 test("a refused save says so between the title and the board", async () => {
