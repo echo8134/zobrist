@@ -1,14 +1,17 @@
 import type { Client } from "./api";
 import { type Games, openGames } from "./games";
 import { boardKeeper, browserShelf } from "./session";
+import { withoutSample } from "./welcome";
 
 type Boards = { games: Games; keeper: ReturnType<typeof boardKeeper> };
 
 async function start(): Promise<Boards> {
   // Before anything takes time, or another tab would take this one for closed.
   const shelf = browserShelf();
-  const games = await openGames((reason) => tell(reason));
-  const keeper = boardKeeper(games, shelf);
+  const { games, kept } = withoutSample(
+    await openGames((reason) => tell(reason)),
+  );
+  const keeper = boardKeeper(kept, shelf);
   keeper.watch(window);
   running = { games, keeper };
   return running;

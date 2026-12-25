@@ -3,18 +3,14 @@ import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
 import styles from "./AppFrame.module.css";
-import { type Answers, answerWhileSignedIn } from "./answers";
+import { answerWhileSignedIn } from "./answers";
 import type { Client } from "./api";
 import { hearRefusals, openBoards } from "./boards";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
+import { welcomeAnswers } from "./welcome";
 
 const { problem: problemLine } = styles;
-
-const start: Answers = {
-  // The guided tour shows pages that the web app does not have.
-  IsNewPlayer: ({ type }) => ({ type, new: false }),
-};
 
 /** The frame of the desktop app with the games that are open in this browser. */
 export default function AppFrame({
@@ -36,7 +32,7 @@ export default function AppFrame({
       const answers = await keeper.signIn(api, account);
       if (left) return;
       stop = answerWhileSignedIn({
-        ...start,
+        ...welcomeAnswers(api),
         ...games.answers,
         ...filesAnswers(api, account),
         ...answers,
