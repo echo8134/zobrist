@@ -122,7 +122,7 @@ const firstRows = {
   Files: '[role="toolbar"][aria-label="Files"]',
   "My games": '[role="toolbar"][aria-label="My games"]',
   "Opening repertoire": "h1",
-  Tactics: "h1",
+  Tactics: '[role="toolbar"][aria-label="Tactics"]',
   Events: ':has(> [aria-label="Live"])',
   Engines: "h1",
 };
@@ -886,10 +886,12 @@ describe("split tabs and the sidebar preview", function () {
           await expect(
             shown().$("p*=choose White repertoire, Black repertoire or"),
           ).toBeDisplayed();
-        if (name === "Tactics")
+        if (name === "Tactics") {
           await expect(
             shown().$("p=Open or create a database in Files first."),
           ).toBeDisplayed();
+          await expect(shown().$("button=Open")).toBeDisabled();
+        }
       }
 
       const openAndDismissImport = async (page: Target) => {

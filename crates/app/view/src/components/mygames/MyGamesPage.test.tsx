@@ -10,7 +10,7 @@ import { MyGamesList, MyGamesPage, myGamesRows } from "./MyGamesPage";
 
 const card: CollectionCard = {
   title: "",
-  role: "MyGames",
+  uses: ["MyGames"],
   favorite: false,
   searches: [],
 };
@@ -24,7 +24,7 @@ test("only collections used as My games are listed, each one once", () => {
       [club, openings],
       {
         [club.path]: card,
-        [openings.path]: { ...card, role: "Reference" },
+        [openings.path]: { ...card, uses: ["Reference"] },
       },
       [],
     ),
@@ -107,7 +107,7 @@ test("a tag that is shown in My games lists its collections once and a hidden ta
     showInMyGames: false,
     collections: [club.path, online.path],
   };
-  const general = { ...card, role: "General" } as const;
+  const general = { ...card, uses: [] };
   const cards = {
     [club.path]: general,
     [online.path]: card,

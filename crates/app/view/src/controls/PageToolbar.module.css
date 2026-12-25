@@ -4,6 +4,7 @@
   z-index: 1;
   background: var(--background-color);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   min-height: var(--page-row-height);
@@ -14,6 +15,7 @@
 }
 .popup {
   position: relative;
+  min-width: 0;
 }
 .trigger {
   display: flex;
@@ -34,6 +36,17 @@
   height: 15px;
   stroke-width: var(--icon-button-icon-stroke);
 }
+/* A choice can be as long as the name of a player. */
+.popup .trigger {
+  max-width: min(100%, 280px);
+}
+.popup .trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trigger svg {
+  flex: none;
+}
 .popup .trigger svg:last-child {
   width: 12px;
   height: 12px;
@@ -47,13 +60,20 @@
 .trigger:is([aria-expanded="true"], [aria-pressed="true"]) {
   background: var(--analysis-tint);
 }
+.trigger:disabled {
+  background: transparent;
+  color: var(--dim-icon-button-color);
+  cursor: default;
+}
 .popup [role="menu"] {
   top: calc(100% + 3px);
-  min-width: 164px;
+  min-width: min(164px, 100cqi - 2 * var(--page-row-inset));
+  max-width: calc(100cqi - 2 * var(--page-row-inset));
   padding: 4px;
   box-shadow: 0 6px 16px #0003;
 }
 .popup [role="menu"] button {
+  overflow-wrap: anywhere;
   justify-content: start;
   min-height: 27px;
   gap: 8px;

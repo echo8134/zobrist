@@ -325,8 +325,8 @@ export function AnalyseGames({
             name: cards[entry.path]?.title || fileName(entry.name),
           })),
         );
-        const marked = others.find(
-          (entry) => cards[entry.path]?.role === "Reference",
+        const marked = others.find((entry) =>
+          cards[entry.path]?.uses.includes("Reference"),
         );
         const usual = fromPgn ? others[0]?.path : path;
         setReference(marked?.path ?? usual ?? path);

@@ -15,6 +15,7 @@ import {
   allCollections,
   documentTab,
   expectSelectedCollection,
+  useOnlyAs,
 } from "./library";
 import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
@@ -126,12 +127,7 @@ describe("the analysis of selected games", () => {
         // It holds the same games, so the new moves stay the same.
         await app.$("nav").$("button=Files").click();
         await allCollections(app);
-        await app.$("aria/Manage Compared.zobrist").click();
-        await app.$('[role="menu"]').$("aria/Use as").click();
-        await app
-          .$('[role="menu"][aria-label="Use as"]')
-          .$("aria/Reference")
-          .click();
+        await useOnlyAs(app, "Compared.zobrist", "Reference");
         await expect(app.$('section[aria-label="Reference"]')).toBeDisplayed();
         await documentTab(app, browse).click();
         await expectSelectedCollection(app, browse);

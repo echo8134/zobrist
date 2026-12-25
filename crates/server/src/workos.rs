@@ -22,7 +22,7 @@ use url::Url;
 use crate::accounts::{Collection, User};
 use crate::https_agent;
 use crate::origin::{Origin, single};
-use crate::storage::Storage;
+use crate::storage::{SignUpMethod, SignedUp, Storage};
 
 const COOKIE: &str = "zobrist_session";
 pub(super) const NONCE: &str = "x-zobrist-session";
@@ -179,7 +179,7 @@ impl WorkOs {
     }
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -445,7 +445,8 @@ impl WorkOs {
             || response.impersonator.is_some()
             || !response
                 .authentication_method
-                .is_some_and(|used| method.accepts(&used, &profile))
+                .as_deref()
+                .is_some_and(|used| method.accepts(used, &profile))
             || claims.client_id != self.client_id
             || claims.sub != profile.id
             || !provider_id(&claims.sub, "user_")
@@ -454,6 +455,14 @@ impl WorkOs {
         {
             return Err(Failure::Denied);
         }
+        let signed_in = SignedUp {
+            time: now(),
+            method: if response.authentication_method.as_deref() == Some("GoogleOAuth") {
+                SignUpMethod::Google
+            } else {
+                SignUpMethod::Email
+            },
+        };
         let name = format!(
             "{} {}",
             profile.first_name.unwrap_or_default(),
@@ -471,7 +480,7 @@ impl WorkOs {
             collections: self.collections.clone(),
         };
         self.storage
-            .sign_in(&user.id, &user.name, &profile.email)
+            .sign_in(&user.id, &user.name, &profile.email, signed_in)
             .map_err(|_| Failure::Failed)?;
         Ok(Session {
             user,
