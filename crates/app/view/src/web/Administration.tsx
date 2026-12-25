@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { searchText } from "../controls/searchText";
 import { Accounts, clock } from "./Accounts";
 import { type Client, type Destination, type Feedback, message } from "./api";
+import { Errors } from "./Errors";
 import { Log } from "./Log";
 import { Overview } from "./Overview";
 import { Server } from "./Server";
@@ -13,6 +14,7 @@ const parts = [
   "Feedback",
   "Log",
   "Email",
+  "Errors",
   "Server",
 ] as const;
 
@@ -41,6 +43,7 @@ export function Administration({ api }: { api: Client }) {
       {part === "Feedback" && <Inbox api={api} />}
       {part === "Log" && <Log api={api} />}
       {part === "Email" && <Emails api={api} />}
+      {part === "Errors" && <Errors api={api} />}
       {part === "Server" && <Server api={api} />}
     </>
   );

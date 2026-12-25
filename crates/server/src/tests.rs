@@ -5,6 +5,7 @@ mod downloads;
 mod editor;
 #[cfg(unix)]
 mod engine;
+mod errors;
 mod feedback;
 mod invitations;
 mod log;

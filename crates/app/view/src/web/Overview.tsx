@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import { clock, size } from "./Accounts";
-import { type Client, message, type Register, type ServerStatus } from "./api";
+import {
+  type Client,
+  type ErrorCount,
+  message,
+  type Register,
+  type ServerStatus,
+} from "./api";
 import { freeSpace } from "./Server";
 
 export type FeedbackPage = Awaited<ReturnType<Client["feedback"]>>;
-type Part = "Sign-ups" | "Feedback" | "Accounts" | "Server";
+type Part = "Sign-ups" | "Feedback" | "Accounts" | "Errors" | "Server";
 
 /** The first part of the administration. It says what needs a decision, and the other parts hold the lists. */
 export function Overview({
@@ -17,6 +23,7 @@ export function Overview({
   const [register, setRegister] = useState<Register>();
   const [feedback, setFeedback] = useState<FeedbackPage>();
   const [status, setStatus] = useState<ServerStatus>();
+  const [failures, setFailures] = useState<ErrorCount[]>();
   const [errors, setErrors] = useState<string[]>([]);
   useEffect(() => {
     const request = new AbortController();
@@ -27,6 +34,10 @@ export function Overview({
     api.accounts(request.signal).then(setRegister).catch(failed);
     api.feedback(request.signal).then(setFeedback).catch(failed);
     api.serverStatus(request.signal).then(setStatus).catch(failed);
+    api
+      .errors(request.signal)
+      .then(({ errors }) => setFailures(errors))
+      .catch(failed);
     return () => request.abort();
   }, [api]);
   return (
@@ -36,15 +47,20 @@ export function Overview({
           {error}
         </p>
       ))}
-      {!register && !feedback && !status && errors.length === 0 && (
-        <p className="notice" role="status">
-          Loading the overview…
-        </p>
-      )}
+      {!register &&
+        !feedback &&
+        !status &&
+        !failures &&
+        errors.length === 0 && (
+          <p className="notice" role="status">
+            Loading the overview…
+          </p>
+        )}
       <OverviewCards
         register={register}
         feedback={feedback}
         status={status}
+        failures={failures}
         open={open}
       />
     </>
@@ -55,11 +71,13 @@ export function OverviewCards({
   register,
   feedback,
   status,
+  failures,
   open,
 }: {
   register: Register | undefined;
   feedback: FeedbackPage | undefined;
   status: ServerStatus | undefined;
+  failures: ErrorCount[] | undefined;
   open: (part: Part) => void;
 }) {
   return (
@@ -79,6 +97,9 @@ export function OverviewCards({
           register={register}
           open={() => open("Server")}
         />
+      )}
+      {failures && (
+        <ErrorCard failures={failures} open={() => open("Errors")} />
       )}
     </div>
   );
@@ -198,6 +219,37 @@ function ServerCard({
           : `Version ${version}, running since ${day(started)}`}
       </span>
       {disk && <span>{`${freeSpace(disk)} on the disk`}</span>}
+    </button>
+  );
+}
+
+function ErrorCard({
+  failures,
+  open,
+}: {
+  failures: ErrorCount[];
+  open: () => void;
+}) {
+  const recent = failures.filter(({ week }) => week > 0);
+  const count = recent.reduce((sum, { week }) => sum + week, 0);
+  return (
+    <button
+      type="button"
+      className="card"
+      onClick={open}
+      data-waiting={count > 0}
+    >
+      <strong>Errors</strong>
+      <span>
+        {count === 0
+          ? "None in the last 7 days"
+          : count === 1
+            ? "1 in the last 7 days"
+            : `${count} in the last 7 days`}
+      </span>
+      {count > 0 && (
+        <span>{`The last on ${day(Math.max(...recent.map(({ last }) => last)))}`}</span>
+      )}
     </button>
   );
 }

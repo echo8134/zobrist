@@ -78,6 +78,26 @@ export type ServerStatus = {
   /** The disk that holds the accounts, or nothing when the server cannot read its size. */
   disk?: { totalBytes: number; freeBytes: number };
 };
+export type ErrorCount = {
+  kind:
+    | "analysisRead"
+    | "analysisSave"
+    | "referenceRead"
+    | "request"
+    | "browser";
+  /** How often in the last seven days. */
+  week: number;
+  /** How often in the last 90 days. */
+  count: number;
+  /** Seconds since 1970, as for `last`. */
+  first: number;
+  last: number;
+};
+export type ErrorPage = {
+  /** The server reports errors to Sentry too. */
+  sentry: boolean;
+  errors: ErrorCount[];
+};
 /** Where the server emails feedback, or nothing while it sends no emails. */
 export type Destination = { to: string } | null;
 export type User = Account & {
@@ -310,6 +330,8 @@ export function client(
       }),
     serverStatus: (signal?: AbortSignal) =>
       request<ServerStatus>("admin/server", { signal: signal ?? null }),
+    errors: (signal?: AbortSignal) =>
+      request<ErrorPage>("admin/errors", { signal: signal ?? null }),
     log: (signal?: AbortSignal) =>
       request<LogPage>("admin/log", { signal: signal ?? null }),
     feedback: (signal?: AbortSignal) =>

@@ -1,7 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { clock } from "./Accounts";
-import type { Account, Feedback, Register, ServerStatus } from "./api";
+import type {
+  Account,
+  ErrorCount,
+  Feedback,
+  Register,
+  ServerStatus,
+} from "./api";
 import { type FeedbackPage, OverviewCards } from "./Overview";
 
 const first = 1_766_584_800;
@@ -44,12 +50,14 @@ function cards(
   accounts: Account[],
   feedback: FeedbackPage | undefined,
   status?: ServerStatus,
+  failures?: ErrorCount[],
 ) {
   const html = renderToStaticMarkup(
     <OverviewCards
       register={{ ...register, accounts }}
       feedback={feedback}
       status={status}
+      failures={failures}
       open={vi.fn()}
     />,
   );
@@ -132,5 +140,32 @@ test("the card of the server warns when the disk cannot hold what accounts may s
     "Server",
     "The disk is too small for the 10 GB that accounts may store",
     "9.4 GB of 200 GB free on the disk",
+  ]);
+});
+
+test("the card of the errors counts only the last seven days", () => {
+  const failure = (week: number, last: number): ErrorCount => ({
+    kind: "request",
+    week,
+    count: 9,
+    first,
+    last,
+  });
+  const card = (...failures: ErrorCount[]) =>
+    cards([ada], undefined, undefined, failures).at(-1);
+  expect(card()).toEqual(["Errors", "None in the last 7 days"]);
+  expect(card(failure(0, first))).toEqual([
+    "Errors",
+    "None in the last 7 days",
+  ]);
+  expect(card(failure(1, second))).toEqual([
+    "Errors",
+    "1 in the last 7 days",
+    `The last on ${clock.format(second * 1000)}`,
+  ]);
+  expect(card(failure(2, first), failure(3, second))).toEqual([
+    "Errors",
+    "5 in the last 7 days",
+    `The last on ${clock.format(second * 1000)}`,
   ]);
 });

@@ -165,6 +165,9 @@ about accounts and changes of the email settings. The entries lie in
 `GET /api/admin/server` tells the version, the time of the last start, the memory in
 use and the free space of the disk that holds the accounts.
 
+`GET /api/admin/errors` counts what failed for players by kind, for the last 7 and the
+last 90 days. The numbers lie in `preview.json.analyses/errors.json` and name no account.
+
 To get each feedback by email too, an administrator enters an address and a key
 from [Resend](https://resend.com) under Administration, Email. A key with sending
 access is enough. The server keeps both in `preview.json.analyses/email.json` and
