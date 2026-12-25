@@ -423,7 +423,11 @@ const scenes: Scene[] = [
       "two moves back": (side) => press(side, "Nf3", "Notation"),
       undo: (side) => press(side, "Undo"),
       "the board turned": (side) => press(side, "Turn the board"),
-      "the question before a new game": (side) => press(side, "New game"),
+      "the question before a new game": async (side) => {
+        // The bar of the website has more to offer, so a menu holds its new game.
+        if (side.name === "website") await press(side, "More");
+        await press(side, "New game");
+      },
       "the game kept": (side) => press(side, "Cancel"),
       "the position search": (side) => press(side, "Position search"),
       "the databases": (side) => press(side, "Databases"),
@@ -468,6 +472,17 @@ const intended: {
     difference:
       /“(Position search|Databases)”$| control: (page › (Notation|Position search)|top bar › Databases)$/,
     why: "A phone keeps its databases on the device. The website has none there, so Notation needs no tab.",
+    window: "narrow",
+  },
+  {
+    difference: /^extra control: page › (Notation|Cloud)$/,
+    why: "The app on a phone has no Cloud. On the website it shares the place under the board.",
+    window: "narrow",
+  },
+  {
+    difference:
+      /^(missing control: top bar › New game|extra control: top bar › More)$| text: Notation › Play a move or paste a PGN from the /,
+    why: "The website also pastes and copies games on a phone, so a menu holds that and the new game.",
     window: "narrow",
   },
   {
