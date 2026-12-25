@@ -102,6 +102,13 @@ fn a_list_ends_with_its_frame_and_after_fifty_puzzles() {
 }
 
 #[test]
+fn no_puzzle_follows_the_last_one() {
+    let mut puzzles = BrowserPuzzles::new(package(&[&[1400], &[1401]])).unwrap();
+    let list = puzzles.list(&BrowserResults::new(), 3, false, NOON);
+    assert_eq!(short(&list.unwrap()), json!([[], 0, null, null]));
+}
+
+#[test]
 fn the_first_try_becomes_an_entry_for_the_account() {
     let mut puzzles = BrowserPuzzles::new(package(&[&[1866]])).unwrap();
     let check = move_to("b1", "b8");

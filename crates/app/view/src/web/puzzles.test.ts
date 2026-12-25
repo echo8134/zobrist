@@ -1,10 +1,15 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { DesktopRequest } from "../generated/DesktopRequest";
 import type { Response } from "../generated/Response";
 import { answer } from "./answers";
-import { ApiError, type OfferedPuzzles, type TrainingResult } from "./api";
+import { ApiError, type OfferedPuzzles } from "./api";
 import { openGames } from "./games";
-import { hashOf, type PackageFiles, puzzleAnswers } from "./puzzles";
+import {
+  browserFiles,
+  hashOf,
+  type PackageFiles,
+  puzzleAnswers,
+} from "./puzzles";
 import program from "./rust/zobrist_browser_bg.wasm?url&inline";
 
 type Rust = typeof import("./rust/zobrist_browser");
@@ -15,10 +20,6 @@ vi.mock("./rust/zobrist_browser", async (original) => {
   const file = await fetch(program);
   const module = await WebAssembly.compile(await file.arrayBuffer());
   return { ...rust, default: async () => rust.initSync({ module }) };
-});
-
-beforeEach(() => {
-  vi.stubGlobal("window", new EventTarget());
 });
 
 /** White takes the back rank in two moves, after a move of Black. */
@@ -77,7 +78,6 @@ async function setUp(served = [middle]) {
     write: async (sha256, bytes) => void kept.set(sha256, bytes),
     remove: async (sha256) => void kept.delete(sha256),
   };
-  const account: TrainingResult[] = [];
   const api = {
     puzzlePackages: vi.fn(async () => ({
       packages: served.map(({ offered }) => offered),
@@ -94,40 +94,41 @@ async function setUp(served = [middle]) {
         return found.file;
       },
     ),
-    syncTraining: async (_: string | null, entries: TrainingResult[]) => {
-      account.push(...entries);
-      return {
-        saving: true,
-        entries: [],
-        marker: "1",
-        more: false,
-        refused: [],
-      };
-    },
   };
   const games = await openGames(vi.fn());
   const rust = await import("./rust/zobrist_browser");
-  const waiting = { entries: () => [], add: vi.fn(), remove: vi.fn() };
+  /** What the browser keeps, with a result that lost its end. */
+  const results: Record<string, string> = {
+    "zobrist.training.ada.AAAAAAAAAAAAAAAA": '{"version":1,',
+  };
+  const storage = new Proxy(results, {
+    get: (kept, name) =>
+      name === "getItem"
+        ? (key: string) => kept[key] ?? null
+        : (key: string, value: string) => {
+            kept[key] = value;
+          },
+  }) as unknown as Storage;
   const { answers, leave } = puzzleAnswers(
     api,
     "ada",
     rust,
     games,
     files,
-    waiting,
+    storage,
   );
   const ask = <Asked extends DesktopRequest>(request: Asked) =>
     answer({ ...games.answers, ...answers }, request) as Promise<
       Extract<Response, { type: Asked["type"] }>
     >;
-  return { ask, api, kept, account, leave };
+  return { ask, api, kept, results, leave };
 }
 
 const { id } = middle.offered;
 const downloaded = { type: "DownloadPuzzlePackage", downloaded: true };
 
-test("a downloaded package is solved, and its first try reaches the account", async () => {
-  const { ask, account } = await setUp();
+test("a downloaded package is solved, and the browser keeps its first try", async () => {
+  const { ask, results } = await setUp();
   const listed = {
     id,
     minRating: 1500,
@@ -165,7 +166,7 @@ test("a downloaded package is solved, and its first try reaches the account", as
     missed: false,
   });
   expect(reply.answer).toMatchObject({ type: "Reply", notation: "30. Rb8+" });
-  expect(account).toEqual([]);
+  expect(Object.keys(results)).toHaveLength(1);
   const end = await ask({
     ...question,
     found: [check],
@@ -176,8 +177,7 @@ test("a downloaded package is solved, and its first try reaches the account", as
     type: "Solved",
     solution: "30. Rb8+ Rd8 31. Rxd8#",
   });
-  await vi.waitFor(() => expect(account).toHaveLength(1));
-  expect(account[0]?.body).toEqual({
+  expect(JSON.parse(Object.values(results)[1] ?? "")).toEqual({
     version: 1,
     type: "puzzle",
     position: "6k1/r2r1ppp/8/8/8/8/5PPP/1R4K1 w - -",
@@ -300,4 +300,29 @@ test("a removed package is gone", async () => {
   await ask({ type: "RemovePuzzlePackage", id });
   expect(kept.size).toBe(0);
   await expect(ask({ type: "OpenPuzzlePackage", id })).rejects.toThrow();
+});
+
+test("leaving stops a download that is on its way", async () => {
+  const { ask, api, kept, leave } = await setUp();
+  api.puzzlePackage.mockImplementationOnce(
+    (_, _received, signal) =>
+      new Promise((_, refuse) => {
+        signal.addEventListener("abort", () => refuse(signal.reason));
+      }),
+  );
+  const answer = ask({ type: "DownloadPuzzlePackage", id });
+  await vi.waitFor(() => expect(api.puzzlePackage).toHaveBeenCalled());
+  leave();
+  expect((await answer).downloaded).toBe(false);
+  expect(kept.size).toBe(0);
+});
+
+test("without storage a package lasts until the page is closed", async () => {
+  // Node has no `caches`, like a browser that does not trust the page.
+  const files = browserFiles();
+  await files.write("a", new ArrayBuffer(8));
+  expect(await files.names()).toEqual(["a"]);
+  expect((await files.read("a"))?.byteLength).toBe(8);
+  await files.remove("a");
+  expect(await files.names()).toEqual([]);
 });

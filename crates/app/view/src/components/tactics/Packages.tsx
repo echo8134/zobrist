@@ -1,11 +1,13 @@
 import { Download, Trash2 } from "lucide-react";
 import {
   type ReactNode,
-  useCallback,
+  type SyntheticEvent,
   useEffect,
   useEffectEvent,
   useMemo,
+  useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { PageApp } from "../../component";
 import { DownloadProgress } from "../../controls/DownloadProgress";
@@ -20,7 +22,7 @@ import { type PuzzleSource, Puzzles } from "./Puzzles";
 import styles from "./TacticsPage.module.css";
 
 const { page } = exercisePage;
-const { game, packages: packageList, size } = styles;
+const { game, packages: packageList, size, title } = styles;
 
 /** The ratings of a package, with its part where the range has several. */
 export function ratings({
@@ -38,10 +40,11 @@ export function ratings({
 }
 
 /** Another part comes up for download once the player has the one before it. */
-export function offered(packages: readonly PuzzlePackage[]) {
+export function offered(packages: readonly PuzzlePackage[], loading?: string) {
   return packages.filter(
-    ({ minRating, part, downloaded }) =>
+    ({ id, minRating, part, downloaded }) =>
       downloaded ||
+      id === loading ||
       part === 1 ||
       packages.some(
         (other) =>
@@ -52,64 +55,78 @@ export function offered(packages: readonly PuzzlePackage[]) {
   );
 }
 
-/** The download that is running. It goes on while the player looks at another page. */
-let running: { id: string; finished: Promise<unknown> } | undefined;
-function startDownload(id: string) {
-  const finished = ask({ type: "DownloadPuzzlePackage", id }).finally(() => {
-    running = undefined;
-  });
-  running = { id, finished };
-  return running;
+type State = {
+  /** The packages of ready-made puzzles. A device that cannot open any has no list. */
+  packages: PuzzlePackage[] | null;
+  /** The package that is on its way. */
+  loading?: string | undefined;
+  /** Why the list did not come. */
+  unread?: string | undefined;
+  /** Why the last step with a package failed. */
+  problem?: string | undefined;
+};
+
+/**
+ * Every pane with this page shows the same packages, and a download goes on while the player looks
+ * at another page.
+ */
+let state: State = { packages: null };
+const listeners = new Set<() => void>();
+function change(next: Partial<State>) {
+  state = { ...state, ...next };
+  for (const notify of listeners) notify();
+}
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  return () => {
+    listeners.delete(notify);
+  };
 }
 
-/** The packages of ready-made puzzles. A device that cannot open any has no list. */
-export function usePackages(active: boolean) {
-  const [packages, setPackages] = useState<PuzzlePackage[] | null>(null);
-  const [loading, setLoading] = useState<string>();
-  const [problem, report] = useState<string>();
-  const read = useCallback(async () => {
+export const packageStore = {
+  state: () => state,
+  async read() {
     try {
       const { packages } = await ask({ type: "ListPuzzlePackages" });
-      setPackages(packages);
+      change({ packages, unread: undefined });
     } catch (cause) {
-      report(errorText(cause));
+      change({ unread: errorText(cause) });
     }
-  }, []);
-  const change = useCallback(
-    async (request: Promise<unknown>) => {
-      report(undefined);
-      try {
-        await request;
-      } catch (cause) {
-        report(errorText(cause));
-      }
-      await read();
-    },
-    [read],
-  );
-  const follow = useCallback(
-    async ({ id, finished }: NonNullable<typeof running>) => {
-      setLoading(id);
-      await change(finished);
-      setLoading(undefined);
-    },
-    [change],
-  );
+  },
+  async download(id: string) {
+    if (state.loading !== undefined) return;
+    change({ loading: id, problem: undefined });
+    try {
+      await ask({ type: "DownloadPuzzlePackage", id });
+    } catch (cause) {
+      change({ problem: errorText(cause) });
+    }
+    await packageStore.read();
+    change({ loading: undefined });
+  },
+  async remove(id: string) {
+    change({ problem: undefined });
+    try {
+      await ask({ type: "RemovePuzzlePackage", id });
+    } catch (cause) {
+      change({ problem: errorText(cause) });
+    }
+    await packageStore.read();
+  },
+  /** Tells why a package did not open. A damaged one is no longer among the downloaded ones. */
+  async refuse(cause: unknown) {
+    change({ problem: errorText(cause) });
+    await packageStore.read();
+  },
+  /** The player has gone on to something else. */
+  forgetProblem: () => change({ problem: undefined }),
+};
+
+export function usePackages(active: boolean) {
   useEffect(() => {
-    if (!active) return;
-    report(undefined);
-    void read();
-    if (running) void follow(running);
-  }, [active, read, follow]);
-  return {
-    packages,
-    loading,
-    problem,
-    download: (id: string) => void follow(startDownload(id)),
-    remove: (id: string) => change(ask({ type: "RemovePuzzlePackage", id })),
-    /** Tells why a package did not open. A damaged one is no longer among the downloaded ones. */
-    refuse: (cause: unknown) => void change(Promise.reject(cause)),
-  };
+    if (active) void packageStore.read();
+  }, [active]);
+  return useSyncExternalStore(subscribe, packageStore.state);
 }
 
 export function PackageList({
@@ -126,15 +143,35 @@ export function PackageList({
   remove: (id: string) => void;
   solve: (id: string) => void;
 }) {
+  const lastUsed = useRef<Element>(undefined);
+  const row = useRef<Element>(null);
+  useEffect(() => {
+    // The button of the last step is gone, so the focus goes to the next one for the same package.
+    if (!lastUsed.current || lastUsed.current.isConnected) return;
+    lastUsed.current = undefined;
+    if (document.activeElement === document.body)
+      row.current?.querySelector("button")?.focus();
+  });
+  const remember = ({ target }: SyntheticEvent) => {
+    if (!(target instanceof Element)) return;
+    lastUsed.current = target;
+    row.current = target.closest("li");
+  };
   return (
-    <section className={packageList} aria-label="Ready-made puzzles">
+    <section
+      className={packageList}
+      aria-label="Ready-made puzzles"
+      onFocus={remember}
+      onClickCapture={remember}
+    >
       <h2>Ready-made puzzles</h2>
       <p>
         Choose puzzles by their rating on Lichess. One that you solve comes back
-        after some days, and one that you miss stays in the list.
+        after some days, and one that you miss stays in the list. Your results
+        stay in this browser.
       </p>
       <ul>
-        {offered(packages).map((offer) => {
+        {offered(packages, loading).map((offer) => {
           const { id, puzzles, bytes, downloaded } = offer;
           const name = ratings(offer);
           return (
@@ -242,13 +279,14 @@ export function PackageContents({
   const [starts, setStarts] = useState<PuzzleStart[]>();
   const [start, setStart] = useState(1);
   const [all, showAll] = useState(false);
-  const [problem, report] = useState<string>();
   // A new list of the packages has new objects for the same package.
   const source = useMemo(() => packagePuzzles(id, puzzles), [id, puzzles]);
-  const refused = useEffectEvent((cause: unknown) => {
-    report(errorText(cause));
-    refuse(cause);
-  });
+  const refused = useEffectEvent(refuse);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    // The button that opened the package is gone.
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, []);
   useEffect(() => {
     let current = true;
     ask({ type: "OpenPuzzlePackage", id }).then(
@@ -267,6 +305,9 @@ export function PackageContents({
     <>
       <PageToolbar name="Tactics">
         {children}
+        <h2 className={title} ref={heading} tabIndex={-1}>
+          Puzzles {ratings(opened)}
+        </h2>
         {starts && (
           <>
             <ToolbarChoice
@@ -290,7 +331,6 @@ export function PackageContents({
         )}
       </PageToolbar>
       <div className={page}>
-        {problem && <p role="alert">{problem}</p>}
         {starts && (
           <Puzzles
             key={`${all} ${start}`}

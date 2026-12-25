@@ -117,21 +117,6 @@ export type OfferedPuzzles = Omit<PuzzlePackage, "downloaded"> & {
   sha256: string;
 };
 export type PuzzleList = { packages: OfferedPuzzles[] };
-/** One training result. The server hands its body on as it is. */
-export type TrainingResult = { id: string; body: object };
-export type TrainingNews = {
-  /** Whether the account takes new results. */
-  saving: boolean;
-  /**
-   * The server took nothing, and its entries start at the beginning. With `forget` everything was
-   * deleted, so older results here go too.
-   */
-  restart?: "merge" | "forget";
-  entries: TrainingResult[];
-  marker: string;
-  more: boolean;
-  refused: { id: string }[];
-};
 
 const promotionLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
 
@@ -406,12 +391,6 @@ export function client(
         received(bytes);
       }
     },
-    /** Sends new training results and gets those that this browser lacks. */
-    syncTraining: (marker: string | null, entries: TrainingResult[]) =>
-      request<TrainingNews>("sync/training", {
-        method: "POST",
-        body: JSON.stringify({ marker, entries }),
-      }),
     save({ title, pgn }: Draft, current?: Revision) {
       return request<Analysis>(
         current ? `analyses/${current.id}` : "analyses",

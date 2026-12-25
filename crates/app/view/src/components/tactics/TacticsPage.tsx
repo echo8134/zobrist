@@ -26,7 +26,13 @@ import type { Exercise } from "../../generated/Exercise";
 import type { ExerciseAnswer } from "../../generated/ExerciseAnswer";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
 import { ask, errorText } from "../../ipc";
-import { PackageContents, PackageList, ratings, usePackages } from "./Packages";
+import {
+  PackageContents,
+  PackageList,
+  packageStore,
+  ratings,
+  usePackages,
+} from "./Packages";
 import { openGame, Positions } from "./Positions";
 import { databasePuzzles, Puzzles } from "./Puzzles";
 import styles from "./TacticsPage.module.css";
@@ -89,8 +95,7 @@ export function TacticsPage({
   const [databases, setDatabases] = useState<
     { path: string; name: string }[] | string
   >();
-  const { packages, loading, problem, download, remove, refuse } =
-    usePackages(active);
+  const { packages, loading, unread, problem } = usePackages(active);
   const [path, setPath] = useState("");
   const [packageId, setPackageId] = useState("");
   const [kind, setKind] = useState<Kind>();
@@ -117,6 +122,11 @@ export function TacticsPage({
     };
   }, [active, library, hasDatabases]);
 
+  function choosePackage(id: string) {
+    setPackageId(id);
+    packageStore.forgetProblem();
+  }
+
   const listed = typeof databases === "object" ? databases : [];
   // A database that left Files is no longer chosen.
   const chosen = listed.find((entry) => entry.path === path);
@@ -132,7 +142,7 @@ export function TacticsPage({
           name: `Puzzles ${ratings(entry)}`,
           checked: entry === opened,
           disabled: false,
-          run: () => setPackageId(entry.id),
+          run: () => choosePackage(entry.id),
         })),
         ...listed.map((entry) => ({
           name: entry.name,
@@ -140,7 +150,7 @@ export function TacticsPage({
           disabled: false,
           run: () => {
             setPath(entry.path);
-            setPackageId("");
+            choosePackage("");
             setKind(undefined);
           },
         })),
@@ -166,10 +176,12 @@ export function TacticsPage({
         opened={opened}
         app={app}
         active={active}
-        refuse={refuse}
+        refuse={(cause) => {
+          setPackageId("");
+          void packageStore.refuse(cause);
+        }}
       >
         {open}
-        <h2 className={title}>Puzzles {ratings(opened)}</h2>
       </PackageContents>
     );
   if (chosen)
@@ -193,14 +205,26 @@ export function TacticsPage({
       <PageToolbar name="Tactics">{open}</PageToolbar>
       <div className={page}>
         {typeof databases === "string" && <p role="alert">{databases}</p>}
+        {unread && (
+          <p role="alert">
+            {unread}{" "}
+            <button
+              type="button"
+              className="actionButton"
+              onClick={() => void packageStore.read()}
+            >
+              Try again
+            </button>
+          </p>
+        )}
         {problem && <p role="alert">{problem}</p>}
         {packages && packages.length > 0 && (
           <PackageList
             packages={packages}
             loading={loading}
-            download={download}
-            remove={remove}
-            solve={setPackageId}
+            download={packageStore.download}
+            remove={packageStore.remove}
+            solve={choosePackage}
           />
         )}
         {packages?.length === 0 && !hasDatabases && (

@@ -54,7 +54,7 @@ struct Opened {
     puzzles: Vec<Range<usize>>,
 }
 
-/// The tries of the player at all puzzles, from this browser and from the account.
+/// The tries of the player at all puzzles, from this browser.
 #[wasm_bindgen]
 #[derive(Default)]
 pub struct BrowserResults {
@@ -112,7 +112,7 @@ impl BrowserResults {
 
 #[wasm_bindgen]
 impl BrowserPuzzles {
-    /// Reads a package once to its end, so a damaged one is refused before a puzzle shows.
+    /// Reads a package once to its end. The page has compared its SHA-256 before.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: Vec<u8>) -> Result<Self, String> {
         let mut frames = Vec::new();
@@ -170,7 +170,10 @@ impl BrowserPuzzles {
             due: None,
             next: None,
         };
-        let frame = self.frame_with(from).ok_or(DAMAGED)?;
+        let Some(frame) = self.frame_with(from) else {
+            // The page asks behind the last puzzle whether there are more by now.
+            return json(&listed);
+        };
         let end = frame.first + frame.puzzles;
         let last = self.frames.last().is_some_and(|last| last.first < end);
         let mut number = from;
