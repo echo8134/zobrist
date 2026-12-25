@@ -54,7 +54,7 @@ struct Opened {
     puzzles: Vec<Range<usize>>,
 }
 
-/// The tries of the player at all puzzles, from this browser.
+/// The tries of the player at all puzzles, from this browser and from the account.
 #[wasm_bindgen]
 #[derive(Default)]
 pub struct BrowserResults {

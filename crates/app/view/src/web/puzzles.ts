@@ -2,9 +2,9 @@ import type { Answers } from "./answers";
 import { ApiError, type Client, message, type OfferedPuzzles } from "./api";
 import type { Games } from "./games";
 import type { BrowserPuzzles } from "./rust/zobrist_browser";
-import { trainingResults } from "./training";
+import { trainingResults, waitingResults } from "./training";
 
-type Api = Pick<Client, "puzzlePackages" | "puzzlePackage">;
+type Api = Pick<Client, "puzzlePackages" | "puzzlePackage" | "syncTraining">;
 type Rust = typeof import("./rust/zobrist_browser");
 /** The files of the downloaded packages, each under its SHA-256. */
 export type PackageFiles = {
@@ -15,6 +15,8 @@ export type PackageFiles = {
 };
 
 const formatVersion = 1;
+/** The puzzles wait this long for the results of other browsers. */
+const patience = 3000;
 const damaged = "The package arrived damaged. Download it again.";
 
 /**
@@ -71,7 +73,7 @@ function now() {
 }
 
 /**
- * Answers the page Tactics from the packages of the server, with the results of the player.
+ * Answers the page Tactics from the packages of the server, with the results of the account.
  * Rust reads the packages and judges the moves.
  */
 export function puzzleAnswers(
@@ -82,12 +84,17 @@ export function puzzleAnswers(
   files: PackageFiles = browserFiles(),
   storage: Storage = window.localStorage,
 ) {
-  const training = trainingResults(owner, rust, storage);
+  const training = trainingResults(api, rust, waitingResults(owner, storage));
   let offered: Promise<OfferedPuzzles[]> | undefined;
   let download:
     | { id: string; received: number; stop: AbortController }
     | undefined;
   let opened: { sha256: string; puzzles: BrowserPuzzles } | undefined;
+
+  const back = () => void training.sync();
+  window.addEventListener("online", back);
+  // Results of the last visit may still wait here.
+  back();
 
   async function readList() {
     try {
@@ -219,6 +226,10 @@ export function puzzleAnswers(
       return { type, starts: JSON.parse(told(() => puzzles.starts())) };
     },
     ListPackagePuzzles: async ({ type, id, from, all }) => {
+      await Promise.race([
+        training.sync(),
+        new Promise((done) => setTimeout(done, patience)),
+      ]);
       const puzzles = await open(id);
       const results = training.read();
       return {
@@ -246,6 +257,7 @@ export function puzzleAnswers(
   return {
     answers,
     leave() {
+      window.removeEventListener("online", back);
       download?.stop.abort();
       opened?.puzzles.free();
       opened = undefined;
