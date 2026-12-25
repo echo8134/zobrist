@@ -54,7 +54,7 @@ export const steps: readonly Step[] = [
   },
   {
     title: "Your repertoire on the board",
-    text: "In Files, use a database as your repertoire for White, Black or both colors. The board can highlight its moves, and training brings back the lines you missed sooner.",
+    text: "In Files, use a database as your repertoire for White, Black or both colours. The board can highlight its moves, and training brings back the lines you missed sooner.",
     scene: "Files",
     target: pageEntry("Opening repertoire"),
     highlight: true,

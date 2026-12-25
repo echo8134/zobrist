@@ -1,5 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { analysisAddress, chessComGame, lichessGame } from "./games";
+import {
+  analysisAddress,
+  appAddress,
+  chessComGame,
+  lichessGame,
+} from "./games";
 
 const pgn = `[Event "Rated game"]
 [Date "2026.02.03"]
@@ -179,4 +184,10 @@ test("the game goes behind the # of the address, which no server sees", () => {
   expect(
     Object.fromEntries(new URLSearchParams(address.hash.slice(1))),
   ).toEqual({ title: "Rook & Co vs CedarExample", pgn: "1. e4+ #1 *" });
+});
+
+test("the desktop app gets the address of the Lichess game, not the game", () => {
+  expect(appAddress("abCD1234")).toBe(
+    "zobrist://game?link=https%3A%2F%2Flichess.org%2FabCD1234",
+  );
 });

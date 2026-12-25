@@ -126,6 +126,22 @@ fn resetting_the_start_clears_annotations_and_updates_an_existing_result_in_plac
 }
 
 #[test]
+fn a_forgotten_change_leaves_no_trace() -> io::Result<()> {
+    let original = "1. e4 *\n";
+    let mut editor = GameEditor::counting_from(open(original)?.into_game(), 7);
+    assert!(!editor.forget_last_change());
+    assert!(editor.forward());
+    editor.set_comment("Best by test").unwrap();
+    assert_eq!(editor.edit_revision(), 8);
+    assert!(editor.forget_last_change());
+    assert_state(&editor, &[0], original)?;
+    assert_eq!(editor.edit_revision(), 7);
+    assert!(!editor.can_undo());
+    assert!(!editor.can_redo());
+    Ok(())
+}
+
+#[test]
 fn refuses_a_setup_edit_that_would_split_the_game_on_export() -> io::Result<()> {
     let original = "[SetUp \"1\"]\n[Annotator \"A\"]\n[Annotator \"B\"]\n\n1. e4 *\n";
     let mut editor = open(original)?;

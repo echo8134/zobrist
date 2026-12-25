@@ -195,7 +195,7 @@ mod tests {
             json!({"path": pgn, "pgn_version": version}),
         ] {
             let mut games = Games::default();
-            let game = games.open_pgn("1. e4 c5 *").unwrap().game;
+            let game = games.open_pgn("1. e4 c5 *").0.unwrap().game;
             let insert = |games: &mut Games, game: usize, number: u64| -> io::Result<Value> {
                 let mut request = json!({"type": "InsertGame", "game": game, "number": number});
                 for (name, value) in source.as_object().unwrap() {
