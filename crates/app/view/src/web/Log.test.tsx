@@ -37,6 +37,14 @@ const page: LogPage = {
       account: "workos:1",
       tier: "plus",
     },
+    { time, by: "falk", kind: "uninvited", email: "new@example.test" },
+    {
+      time,
+      by: "falk",
+      kind: "invited",
+      email: "new@example.test",
+      storageBytes: 1024 ** 3,
+    },
     { time, by: "workos:1", kind: "signedIn" },
     { time, by: "gone", kind: "signedUp" },
   ],
@@ -75,30 +83,32 @@ test("each entry says who did what to whom", () => {
     "Falk | changed the storage of José to 512 MB | falk",
     "Falk | gave José access with 1 GB | falk",
     "Falk | changed the plan of José to Plus | falk",
+    "Falk | removed the account for new@example.test before its first sign-in | falk",
+    "Falk | created an account for new@example.test with 1 GB | falk",
     "José | signed in | jose@example.test",
     "gone | signed up | gone",
   ]);
   expect(html).toContain('dateTime="2025-12-25T14:00:00.000Z"');
-  expect(html).toContain("9 of 9 shown");
+  expect(html).toContain("11 of 11 shown");
 });
 
 test("the log is filtered by kind and by the people an entry names", () => {
   const status = (filter: LogFilter) =>
     lines(filter).html.match(/role="status">([^<]*)</)?.[1];
-  expect(status({ kind: "Sign-ins", term: "" })).toBe("2 of 9 shown");
-  expect(status({ kind: "Accounts", term: "" })).toBe("4 of 9 shown");
+  expect(status({ kind: "Sign-ins", term: "" })).toBe("2 of 11 shown");
+  expect(status({ kind: "Accounts", term: "" })).toBe("6 of 11 shown");
   expect(status({ kind: "Looks into accounts", term: "" })).toBe(
-    "1 of 9 shown",
+    "1 of 11 shown",
   );
-  expect(status({ kind: "Email", term: "" })).toBe("2 of 9 shown");
-  expect(status({ kind: "All", term: " jose " })).toBe("6 of 9 shown");
-  expect(status({ kind: "All", term: "jose@example" })).toBe("6 of 9 shown");
-  expect(status({ kind: "Sign-ins", term: "falk" })).toBe("0 of 9 shown");
+  expect(status({ kind: "Email", term: "" })).toBe("2 of 11 shown");
+  expect(status({ kind: "All", term: " jose " })).toBe("6 of 11 shown");
+  expect(status({ kind: "All", term: "jose@example" })).toBe("6 of 11 shown");
+  expect(status({ kind: "Sign-ins", term: "falk" })).toBe("0 of 11 shown");
 });
 
 test("a long log says that older entries are missing", () => {
   expect(lines(undefined, { ...page, more: true }).html).toContain(
-    "9 of the newest 9 shown",
+    "11 of the newest 11 shown",
   );
   expect(lines(undefined, { ...page, entries: [] }).html).toContain(
     "No entries yet.",

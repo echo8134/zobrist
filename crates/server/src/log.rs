@@ -36,6 +36,14 @@ const FAILED: ApiError = ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Cannot rea
 pub(super) enum Event {
     SignedUp,
     SignedIn,
+    /// The person has no account ID before the first sign-in, so these two name the address.
+    Invited {
+        email: String,
+        storage_bytes: u64,
+    },
+    Uninvited {
+        email: String,
+    },
     Activated {
         account: String,
         storage_bytes: u64,
@@ -88,7 +96,12 @@ impl Entry {
             | Event::StorageChanged { account, .. }
             | Event::TierChanged { account, .. }
             | Event::Looked { account, .. } => Some(account.as_str()),
-            Event::SignedUp | Event::SignedIn | Event::EmailsOn { .. } | Event::EmailsOff => None,
+            Event::SignedUp
+            | Event::SignedIn
+            | Event::Invited { .. }
+            | Event::Uninvited { .. }
+            | Event::EmailsOn { .. }
+            | Event::EmailsOff => None,
         };
         about.into_iter().chain([self.by.as_str()])
     }

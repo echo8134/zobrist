@@ -15,7 +15,8 @@ const { citation, problem } = styles;
 
 export const CitedGames = createContext<{
   games: readonly CitedGame[];
-  open: (number: number) => Promise<void>;
+  /** Opens the first game in front and the others behind it. */
+  open: (numbers: readonly number[]) => Promise<void>;
 }>({ games: [], open: async () => {} });
 
 /** Makes the citations in the comments inside lead to the games of Reference Games. */
@@ -47,23 +48,31 @@ export function CitationLinks({
     const { path, games = [] } = cited ?? {};
     return {
       games,
-      async open(number: number) {
+      async open(numbers: readonly number[]) {
         if (!path) return;
-        const { answer } = await ask({
-          type: "OpenDatabaseGame",
-          path,
-          number,
-        });
-        if (answer.type === "Refusal")
-          throw new Error(answer.system ?? "The cited game cannot be opened.");
-        app.openOnBoard({ ...answer, databaseTarget: { path, number } });
+        for (const [index, number] of numbers.entries()) {
+          const { answer } = await ask({
+            type: "OpenDatabaseGame",
+            path,
+            number,
+          });
+          if (answer.type === "Refusal")
+            throw new Error(
+              answer.system ?? "The cited game cannot be opened.",
+            );
+          app.openOnBoard({
+            ...answer,
+            databaseTarget: { path, number },
+            background: index > 0,
+          });
+        }
       },
     };
   }, [cited, app]);
   return <CitedGames value={value}>{children}</CitedGames>;
 }
 
-function Citation({ citation: name, number }: CitedGame) {
+function Citation({ name, numbers }: { name: string; numbers: number[] }) {
   const { open } = use(CitedGames);
   const [failure, setFailure] = useState("");
   return (
@@ -71,10 +80,14 @@ function Citation({ citation: name, number }: CitedGame) {
       <button
         type="button"
         className={citation}
-        title="Open the cited game"
+        title={
+          numbers.length > 1
+            ? `Open the ${numbers.length} games with this citation`
+            : "Open the cited game"
+        }
         onClick={() => {
           setFailure("");
-          open(number).catch((cause: unknown) => setFailure(errorText(cause)));
+          open(numbers).catch((cause: unknown) => setFailure(errorText(cause)));
         }}
         onDoubleClick={(event) => event.stopPropagation()}
       >
@@ -92,21 +105,22 @@ function Citation({ citation: name, number }: CitedGame) {
 /** The text of a comment, in which every citation of a known game is a link. */
 export function CommentText({ text }: { text: string }): ReactNode {
   const { games } = use(CitedGames);
-  // One citation can begin like another. Of two games with the same one, the later one counts.
-  const [first, ...others] = games.filter(({ citation }) =>
-    text.includes(citation),
-  );
-  if (!first) return text;
-  const cited = others.reduce(
-    (best, game) => (game.citation.length < best.citation.length ? best : game),
-    first,
-  );
-  const start = text.indexOf(cited.citation);
+  // One citation can begin like another, so the longest one counts.
+  const name = games
+    .map(({ citation }) => citation)
+    .filter((citation) => text.includes(citation))
+    .reduce((best, other) => (other.length > best.length ? other : best), "");
+  if (!name) return text;
+  // Nothing in the comment tells games with the same citation apart.
+  const numbers = games
+    .filter(({ citation }) => citation === name)
+    .map(({ number }) => number);
+  const start = text.indexOf(name);
   return (
     <>
       <CommentText text={text.slice(0, start)} />
-      <Citation {...cited} />
-      <CommentText text={text.slice(start + cited.citation.length)} />
+      <Citation name={name} numbers={numbers} />
+      <CommentText text={text.slice(start + name.length)} />
     </>
   );
 }
