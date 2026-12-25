@@ -58,3 +58,8 @@
   color: var(--analysis-muted);
   font-variant-numeric: tabular-nums;
 }
+@container page (width < 576px) {
+  .size {
+    flex-basis: 100%;
+  }
+}
