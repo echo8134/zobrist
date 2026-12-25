@@ -238,7 +238,9 @@ export function browserShelf(): Shelf {
   const key = "zobrist.tab";
   const lockOf = (tab: string) => `zobrist.tab.${tab}`;
   let opened: Promise<IDBDatabase> | undefined;
-  let named: Promise<string> | undefined;
+  // Before the sign-in, or another tab would take this one for closed.
+  const named = name();
+  named.catch(() => {});
 
   function database() {
     opened ??= new Promise((resolve, reject) => {
@@ -277,10 +279,7 @@ export function browserShelf(): Shelf {
   }
 
   return {
-    tab() {
-      named ??= name();
-      return named;
-    },
+    tab: () => named,
     claim: (tab) => lock(lockOf(tab), { ifAvailable: true }),
     async records() {
       const transaction = (await database()).transaction("tabs");
