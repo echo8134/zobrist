@@ -4,6 +4,7 @@ import { type PageApp, PreviewBoard } from "../../component";
 import type { BroadcastGame } from "../../generated/BroadcastGame";
 import {
   followBroadcast,
+  highestRated,
   moreBroadcasts,
   searchBroadcasts,
   selectBroadcast,
@@ -173,4 +174,20 @@ test("search beyond the last ten rounds reaches new tournaments without fetching
     moreBroadcasts(events, loaded.slice(3, 13), "13").map((item) => item.id),
   ).toEqual(["14", "15"]);
   expect(moreBroadcasts(events, loaded.slice(5, 15), "15")).toEqual([]);
+});
+
+test("the highest rated running game leads, and a finished or unrated one does not", () => {
+  const rated = (white: string, whiteElo: string, blackElo: string) => ({
+    ...game,
+    white,
+    whiteElo,
+    blackElo,
+  });
+  const club = rated("Club", "1900", "1850");
+  const top = rated("Top", "2780", "2701");
+  const half = rated("Half", "2830", "");
+  const over = { ...rated("Over", "2850", "2840"), result: "1-0" };
+  expect(highestRated([club, half, over, top])).toBe(top);
+  expect(highestRated([over])).toBeUndefined();
+  expect(highestRated([rated("New", "", "")])?.white).toBe("New");
 });

@@ -801,7 +801,9 @@ describe("the faces in their tiles", function () {
 
     await expect(app.$("main aside").$("aria/FEN")).toBeDisplayed();
     await expect(
-      app.$("main:not([hidden]) > div > div > cg-board, main cg-board"),
+      app.$(
+        "main:not([hidden]) > div > div > cg-board, main[data-game] cg-board",
+      ),
     ).toBeDisplayed();
     expect(await tiles(app)).toEqual({});
     await expect(

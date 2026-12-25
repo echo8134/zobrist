@@ -17,6 +17,7 @@ import {
   canGoBack,
   documentKey,
   focusOf,
+  lastBoard,
   openTab,
   pairOf,
   type Shown,
@@ -237,6 +238,8 @@ export function Frame() {
         for (const { component, app } of pages)
           component.page.openPgn?.(path, app);
       },
+      trainRepertoire: () =>
+        change({ type: "showPage", page: "Opening repertoire" }),
       deletedGame: (file) => change({ type: "deletedGame", ...file }),
       gameFileChanged: (changed) =>
         change({ type: "updateGameFile", ...changed }),
@@ -574,6 +577,7 @@ export function Frame() {
   };
   const listProps = {
     tabs,
+    lastBoard: lastBoard(shown),
     change,
     pages,
     onAccountChange: () => tell("accountsChanged", undefined),

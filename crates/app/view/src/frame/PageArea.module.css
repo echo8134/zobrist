@@ -68,6 +68,12 @@
   padding: var(--page-content-gap) var(--page-content-inset);
   max-width: calc(2 * var(--user-content-width) + 60px);
 }
+.start {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+  gap: 22px;
+  margin-bottom: 22px;
+}
 .groups {
   columns: 2;
   column-gap: 22px;
@@ -108,6 +114,11 @@
   }
   .groups {
     columns: 1;
+  }
+}
+@container page (width < 720px) {
+  .start {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @container page (width < 435px) {

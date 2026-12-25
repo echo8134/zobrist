@@ -6,6 +6,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { ExerciseBoard, LibraryRevision, type PageApp } from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
@@ -36,6 +37,20 @@ export function databaseChoices(
   );
 }
 
+/** The database that Files asked to solve, until the page takes it. */
+let toSolve: string | undefined;
+const listeners = new Set<() => void>();
+export function solveMistakes(path: string | undefined) {
+  toSolve = path;
+  for (const notify of listeners) notify();
+}
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  return () => {
+    listeners.delete(notify);
+  };
+}
+
 async function readDatabases() {
   const [{ entries }, { cards }] = await Promise.all([
     ask({ type: "ListDatabases" }),
@@ -60,6 +75,12 @@ export function TacticsPage({
     { path: string; name: string }[] | string
   >();
   const [path, choose] = useState("");
+  const asked = useSyncExternalStore(subscribe, () => toSolve);
+  useEffect(() => {
+    if (!active || !asked) return;
+    choose(asked);
+    solveMistakes(undefined);
+  }, [active, asked]);
 
   // Files or an analysis may have changed the list since the last visit.
   useEffect(() => {

@@ -7,6 +7,7 @@ import { expect } from "@wdio/globals";
 import { play } from "./board";
 import { visitPage } from "./desktop-session";
 import { expectText } from "./expect-text";
+import { refuseTournamentList } from "./game-export";
 import { documentTab } from "./library";
 import { removeFolder } from "./remove-folder";
 
@@ -113,6 +114,7 @@ describe("public Chess.com games", () => {
     hold = false;
     requests = [];
     server = createServer(async (request, response) => {
+      if (refuseTournamentList(request, response)) return;
       requests.push(`${request.method} ${request.url}`);
       const answer =
         request.headers.cookie || request.headers.authorization ? 400 : status;

@@ -22,6 +22,7 @@ import {
 import type { Component, PageApp } from "../component";
 import type { PageName } from "../components/list";
 import formStyles from "../controls/CollectionPage.module.css";
+import { StartGame, Today } from "../controls/FilesStart";
 import { opensGameInBackground } from "../controls/GameRows";
 import { IconButton } from "../controls/IconButton";
 import { ask } from "../ipc";
@@ -33,7 +34,7 @@ import styles from "./PageArea.module.css";
 import { TablebaseSettings } from "./TablebaseSettings";
 import { ThemeSettings } from "./Theme";
 
-const { overview, groups, empty, panel, dismiss } = styles;
+const { overview, start, groups, empty, panel, dismiss } = styles;
 const {
   area,
   back,
@@ -139,6 +140,8 @@ type Props = {
   onActivate?: (() => void) | undefined;
   documentPath?: string;
   tabs: readonly Tab[];
+  /** The board to continue on Files. */
+  lastBoard?: Tab | undefined;
   change: (change: Change) => void;
   pages: readonly Listed[];
 };
@@ -268,9 +271,12 @@ function focusField(field: HTMLElement | null) {
 function FilesOverview({
   change,
   tabs,
+  lastBoard,
   pages,
   active,
-}: Pick<Props, "change" | "tabs" | "pages"> & { active: boolean }) {
+}: Pick<Props, "change" | "tabs" | "lastBoard" | "pages"> & {
+  active: boolean;
+}) {
   const [current, show] = useState<Panel>();
   const databases = pages.find(
     ({ component }) => component.name === "Databases",
@@ -342,6 +348,12 @@ function FilesOverview({
                     </div>
                   )}
                   {database.status}
+                  <Start
+                    change={change}
+                    board={lastBoard}
+                    pages={pages}
+                    active={active && !database.picker}
+                  />
                   <div className={groups}>
                     {database.content}
                     {pgn.content}
@@ -387,6 +399,74 @@ function FilesOverview({
         />
       )}
     />
+  );
+}
+
+const emptyBoard = {
+  fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+  bottomSide: "white",
+  lastMove: null,
+} as const;
+
+function Start({
+  change,
+  board,
+  pages,
+  active,
+}: Pick<Props, "change" | "pages"> & {
+  board: Tab | undefined;
+  active: boolean;
+}) {
+  const other = pages.find(({ component }) => component.startGame);
+  const OtherGame = other?.component.startGame;
+  const empty = (
+    <StartGame
+      name="New game"
+      active={active}
+      position={emptyBoard}
+      title="Start a new game"
+      details={["No game is open."]}
+      action="Start"
+      run={() => void openTab(change)}
+    />
+  );
+  return (
+    <div className={start}>
+      {board ? (
+        <StartGame
+          name="Continue"
+          active={active}
+          position={{
+            fen: board.picture.fen,
+            bottomSide: board.bottomSide,
+            lastMove: board.picture.lastMove,
+          }}
+          title={tabName(board.picture)}
+          details={[
+            "Where you stopped",
+            [
+              board.picture.opening?.name,
+              `Move ${board.picture.fen.split(" ")[5]}`,
+            ]
+              .filter(Boolean)
+              .join(", "),
+            ...(board.picture.unsaved ? ["Not saved yet"] : []),
+          ]}
+          action="Continue"
+          run={() => change({ type: "showTab", game: board.game })}
+        />
+      ) : other && OtherGame ? (
+        <OtherGame app={other.app} active={active} otherwise={empty} />
+      ) : (
+        empty
+      )}
+      <Today>
+        {pages.map(
+          ({ component: { name, today: Line }, app }) =>
+            Line && <Line key={name} app={app} active={active} />,
+        )}
+      </Today>
+    </div>
   );
 }
 
@@ -445,6 +525,7 @@ export function PageArea({
   change: dispatch,
   pages: available,
   tabs,
+  lastBoard,
   active = true,
   column,
   stacked,
@@ -543,6 +624,7 @@ export function PageArea({
           change={change}
           pages={pages}
           tabs={tabs}
+          lastBoard={lastBoard}
           active={active}
         />
       ) : page === "Settings" ? (

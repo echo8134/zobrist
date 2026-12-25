@@ -39,7 +39,7 @@ export function isRepertoireFor(side: Side, role: CollectionRole | undefined) {
   return role === repertoireRoles[side] || role === "BothRepertoire";
 }
 
-function isRepertoire(role: CollectionRole) {
+export function isRepertoire(role: CollectionRole) {
   return isRepertoireFor("white", role) || isRepertoireFor("black", role);
 }
 

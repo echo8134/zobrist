@@ -70,7 +70,7 @@ const shown = async () => ({
   headings: await browser
     .$$("main:not([hidden]) h1")
     .map((heading) => heading.getText()),
-  boards: await browser.$$("main cg-board").length,
+  boards: await browser.$$("main[data-game] cg-board").length,
   currentEntries: await currentEntries(),
   tabsAreSelected: await tabs().map(
     async (tab) => (await tab.getAttribute("aria-selected")) === "true",
@@ -105,7 +105,7 @@ const offsetFromMiddleOfBoard = (square: string, bottomSide: BottomSide) =>
 
 async function clickSquare(square: string, bottomSide: BottomSide = "white") {
   await clickAt(
-    browser.$("main cg-board"),
+    browser.$("main[data-game] cg-board"),
     await offsetFromMiddleOfBoard(square, bottomSide),
   );
 }
@@ -115,7 +115,7 @@ async function dragPiece(
   to: string,
   bottomSide: BottomSide = "white",
 ) {
-  const board = browser.$("main cg-board");
+  const board = browser.$("main[data-game] cg-board");
   await browser
     .action("pointer")
     .move({
@@ -170,7 +170,7 @@ const moveInNotation = (name: string) =>
 const game = (squares: string, bottomSide: BottomSide = "white") =>
   browser.execute(`
     ${readNotation}
-    const board = document.querySelector("main cg-board").getBoundingClientRect();
+    const board = document.querySelector("main[data-game] cg-board").getBoundingClientRect();
     const squareOf = (element) => {
       const { x, y } = element.getBoundingClientRect();
       const fromLeft = Math.round((x - board.x) / (board.width / 8));
@@ -181,7 +181,7 @@ const game = (squares: string, bottomSide: BottomSide = "white") =>
     };
     const letters = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
     const pieces = Object.fromEntries("${squares}".split(" ").map((square) => [square, "."]));
-    for (const piece of document.querySelectorAll("main cg-board piece")) {
+    for (const piece of document.querySelectorAll("main[data-game] cg-board piece")) {
       const letter = letters[piece.classList[1]];
       const square = squareOf(piece);
       if (square in pieces) {
@@ -189,7 +189,7 @@ const game = (squares: string, bottomSide: BottomSide = "white") =>
       }
     }
     const marked = (mark) =>
-      [...document.querySelectorAll("main cg-board square." + mark)]
+      [...document.querySelectorAll("main[data-game] cg-board square." + mark)]
         .filter((square) => square.getBoundingClientRect().width > 0)
         .map(squareOf)
         .sort()
@@ -821,7 +821,7 @@ describe("the window", () => {
   });
 
   it("shows a board in the start position in a tab", async () => {
-    expect(await browser.$$("main cg-board piece").length).toBe(32);
+    expect(await browser.$$("main[data-game] cg-board piece").length).toBe(32);
     expect(await drawnBoard()).toEqual(startPositionWithWhiteAtBottom);
     expect(await drawnCoordinates()).toEqual({
       fromLeft: "abcdefgh",
@@ -835,7 +835,7 @@ describe("the window", () => {
     expect(await notation.getLocation("x")).toBe(705);
     expect(await notation.$("ol").getText()).toBe("");
 
-    expect(await rectangleOf("main cg-board")).toEqual({
+    expect(await rectangleOf("main[data-game] cg-board")).toEqual({
       x: 244.5,
       y: 228,
       width: 424,
@@ -875,14 +875,14 @@ describe("the window", () => {
 
   it("leaves a dragged piece on its square", async () => {
     await browser
-      .$("main cg-board piece.white.king")
+      .$("main[data-game] cg-board piece.white.king")
       .dragAndDrop({ x: 0, y: -2 * (424 / 8) });
 
     await expectSoon(drawnBoard, startPositionWithWhiteAtBottom);
   });
 
   it("fits the board to the size of the window", async () => {
-    const board = browser.$("main cg-board");
+    const board = browser.$("main[data-game] cg-board");
     try {
       await browser.setWindowSize(900, 600);
 
@@ -1111,7 +1111,7 @@ describe("the window", () => {
       currentMoves: ["Nf3"],
     });
     await expect(
-      browser.$$("main cg-board piece.anim"),
+      browser.$$("main[data-game] cg-board piece.anim"),
     ).toBeElementsArrayOfSize(0);
     expect(await screenshot("moves")).toEqual({ width: 1280, height: 800 });
   });
@@ -1332,7 +1332,7 @@ describe("the window", () => {
       await browser.setWindowSize(1280, 800);
     }
 
-    await expect(browser.$("main cg-board")).toHaveSize({
+    await expect(browser.$("main[data-game] cg-board")).toHaveSize({
       width: 424,
       height: 424,
     });
@@ -1433,7 +1433,7 @@ describe("the window", () => {
       "1. e4 e5 (1... c5 2. Nc3 (2. [Nf3])) 2. Nf3",
     );
     await expect(
-      browser.$$("main cg-board piece.anim"),
+      browser.$$("main[data-game] cg-board piece.anim"),
     ).toBeElementsArrayOfSize(0);
     expect(await screenshot("variations")).toEqual({
       width: 1280,
