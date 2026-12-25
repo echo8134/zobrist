@@ -18,6 +18,7 @@
   --vp-code-color: var(--vp-c-text-1);
   --vp-code-bg: var(--vp-c-bg-soft);
   --vp-code-block-bg: var(--vp-c-bg-alt);
+  --vp-custom-block-details-bg: var(--vp-c-bg-alt);
   --home-square: #0b74611f;
   --topic-annotate: #0b7461;
   --topic-databases: #2f62a3;
@@ -94,4 +95,10 @@
   background: var(--vp-c-bg-alt);
   font-family: var(--vp-font-family-base);
   font-size: 0.8125rem;
+}
+
+/* The lists of changes on the page Changelog. */
+.vp-doc .details h3 {
+  margin-top: 16px;
+  font-size: 1rem;
 }
