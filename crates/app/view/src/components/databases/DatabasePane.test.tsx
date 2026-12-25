@@ -171,7 +171,7 @@ function matches(total: number, moves = ["Nc6"]): DatabasePositionAnswer {
   };
 }
 
-test("Moves shows a few matching games from the same answer and opens one at its ply", async () => {
+test("Moves shows the matching games from the same answer and opens one at its ply", async () => {
   const answer = matches(7);
   remembered.answer = answer;
   const pane = render({});
@@ -182,9 +182,8 @@ test("Moves shows a few matching games from the same answer and opens one at its
   expect(pane.indexOf('aria-label="Moves played"')).toBeLessThan(
     pane.indexOf('aria-label="Matching games"'),
   );
-  expect(pane).toContain("1–5 of 7 games");
-  expect(pane).toContain("Ada 5");
-  expect(pane).not.toContain("Ada 6");
+  expect(pane).toContain("<span>7 games</span>");
+  expect(pane).toContain("Ada 7");
   expect(pane).toContain("2024.03.01");
   expect(pane).not.toContain("Next</button>");
 

@@ -637,13 +637,6 @@ export function PageArea({
         />
       ) : page === "Feedback" ? (
         <Feedback version={version} />
-      ) : page === "Assistant" ? (
-        <div className={overview}>
-          <p className={empty}>
-            Assistant is coming later. To write feedback, choose Feedback just
-            above it in the sidebar.
-          </p>
-        </div>
       ) : repertoire && shown ? (
         <shown.component.page.view
           app={{

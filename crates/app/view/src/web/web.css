@@ -12,24 +12,15 @@
   scrollbar-color: var(--tile-scrollbar-color) transparent;
 }
 
-/* The workspace takes the desktop Light theme from data-theme while the system asks for light.
-   Until its header exists, the sign-in page follows the system with these rules of its own. */
 :root:not(:has(.top)) {
   --tile-ground-color: var(--top-bar-background-color);
 }
+
+/* Before the script puts the theme on the page, the empty page already follows the system. */
 @media (prefers-color-scheme: light) {
-  :root:not(:has(.top)) {
+  :root:not([data-theme]) {
     color-scheme: light;
-    --text-color: #1b2226;
-    --analysis-muted: #55636b;
-    --analysis-accent: #0b7461;
-    --background-color: #fff;
     --top-bar-background-color: #f6f8f9;
-    --top-bar-line-color: #dde3e6;
-    --field-line-color: #87949b;
-    --current-move-color: #fff;
-    --current-entry-background-color: #e1ebe8;
-    --refusal-color: #b3261e;
   }
 }
 
@@ -200,17 +191,17 @@ select {
 .login .google {
   display: grid;
   justify-self: center;
-  max-width: 100%;
-  border-radius: 5px;
-}
-.login .google img {
-  display: block;
   width: 198px;
   max-width: 100%;
-  height: auto;
+  height: 44px;
+  border-radius: 5px;
+  background: url("./google-Dark.png") center / contain no-repeat;
+  font-size: 0;
+}
+:is([data-theme="light"], [data-theme="sepia"]) .login .google {
+  background-image: url("./google-Light.png");
 }
 .login .google:enabled:hover {
-  background: none;
   box-shadow:
     0 1px 3px #1c272e2e,
     0 0 0 3px #80868b14;
@@ -256,12 +247,10 @@ select {
   letter-spacing: -0.05em;
 }
 
-@media (prefers-color-scheme: light) {
-  .login > div {
-    box-shadow:
-      0 10px 34px rgb(28 39 46 / 4.5%),
-      0 2px 6px rgb(28 39 46 / 2.5%);
-  }
+:is([data-theme="light"], [data-theme="sepia"]) .login > div {
+  box-shadow:
+    0 10px 34px rgb(28 39 46 / 4.5%),
+    0 2px 6px rgb(28 39 46 / 2.5%);
 }
 @media (max-width: 490px) {
   .login > div {
@@ -321,8 +310,7 @@ select {
   display: flex;
   flex: 1;
   min-height: 0;
-  /* No tile buttons stand over the top player row here, and no picker joins the move controls. */
-  --board-top-room: 0px;
+  /* No picker joins the move controls here. */
   --player-control-count: 0;
 }
 
@@ -691,24 +679,12 @@ pre {
   grid-template-columns: auto minmax(0, 1fr);
   max-width: 18rem;
 }
-.account,
-.themes label {
+.account {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--gap);
-}
-.account,
-.themes {
   padding: var(--tile-text-margin);
-}
-.themes {
-  display: grid;
-  justify-items: start;
-  margin: 0;
-  border: 0;
-}
-.account {
-  flex-wrap: wrap;
 }
 .storage {
   display: flex;
@@ -852,17 +828,9 @@ pre {
 .feedback p:not([role="alert"]) {
   color: var(--muted);
 }
-.themes legend {
-  padding: 0;
-  color: var(--muted);
-}
-.themes label {
-  min-height: var(--entry-height);
-}
-.themes input {
-  width: auto;
-  min-height: 0;
-  accent-color: var(--accent);
+.settings {
+  max-width: var(--board-settings-width);
+  padding: var(--collection-gap);
 }
 .gameFrame > :is(.empty, .page),
 .editor {
