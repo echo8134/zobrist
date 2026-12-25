@@ -4,4 +4,12 @@ import type { Grade } from "./Grade";
 /**
  * The squares of a move and what it is worth.
  */
-export type GradedMove = { grade: Grade, from: string, to: string, };
+export type GradedMove = { grade: Grade, 
+/**
+ * The square that the piece leaves.
+ */
+from: string, 
+/**
+ * The square that the board draws it on.
+ */
+to: string, };
