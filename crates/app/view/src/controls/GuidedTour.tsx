@@ -25,6 +25,8 @@ type Props<Step> = {
   steps: readonly Step[];
   /** Brings the window to what a step is about. */
   show: (step: Step) => void;
+  /** What a new player reads first. Without it, the dialog is only about the tour. */
+  welcome?: { title: string; text: string } | undefined;
   /** Runs once, whether the player reached the end or left before. */
   onClose: () => void;
 };
@@ -38,6 +40,7 @@ function openDialog(dialog: HTMLDialogElement | null) {
 export function GuidedTour<Step extends TourStep>({
   steps,
   show,
+  welcome,
   onClose,
 }: Props<Step>) {
   const [chosen, setChosen] = useState<readonly Step[]>();
@@ -52,6 +55,7 @@ export function GuidedTour<Step extends TourStep>({
   ) : (
     <Choice
       steps={steps}
+      welcome={welcome}
       onClose={close}
       onStart={(tour) => {
         if (tour[0]) show(tour[0]);
@@ -63,10 +67,12 @@ export function GuidedTour<Step extends TourStep>({
 
 function Choice<Step extends TourStep>({
   steps,
+  welcome,
   onStart,
   onClose,
 }: {
   steps: readonly Step[];
+  welcome: Props<Step>["welcome"];
   onStart: (tour: readonly Step[]) => void;
   onClose: () => void;
 }) {
@@ -83,7 +89,8 @@ function Choice<Step extends TourStep>({
       onKeyDown={(event) => event.stopPropagation()}
       onClose={onClose}
     >
-      <h2 id={title}>Guided tour</h2>
+      <h2 id={title}>{welcome?.title ?? "Guided tour"}</h2>
+      {welcome && <p>{welcome.text}</p>}
       <p id={question}>
         What do you know already? The tour leaves out what you won't need.
       </p>
@@ -155,7 +162,11 @@ function measure(target: string) {
   return null;
 }
 
-function Steps<Step extends TourStep>({ steps, show, onClose }: Props<Step>) {
+function Steps<Step extends TourStep>({
+  steps,
+  show,
+  onClose,
+}: Omit<Props<Step>, "welcome">) {
   const [index, setIndex] = useState(0);
   const [place, setPlace] = useState<Place>();
   const dialog = useRef<HTMLDialogElement>(null);

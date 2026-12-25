@@ -5,6 +5,12 @@ type Step = TourStep & {
   scene: "Files" | "Sample game";
 };
 
+/** The first thing that a new player reads. */
+export const welcome = {
+  title: "Welcome to Zobrist",
+  text: "Your games, databases and engines work on this computer, also without internet.",
+};
+
 const pageEntry = (name: string) =>
   `nav[aria-label="Pages"] [aria-label="${name}"]`;
 const onBoard = (selector: string) => `main[data-game] ${selector}`;
