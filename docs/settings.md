@@ -24,8 +24,8 @@ Choose **Board appearance** in the settings. The same choices are in the menu **
 
 Further down are two switches that show more on the board:
 
-- **Highlight repertoire moves** draws an arrow for each move of [your repertoire](repertoire.md).
-- **Colour the squares of a held piece** lets your [default engine](engines.md) rate the moves of a piece while you hold it, from dark green for the best to red for a blunder.
+- **Highlight repertoire moves** puts a violet frame on each square to which [your repertoire](repertoire.md) moves the piece that you hold.
+- **Colour the squares of a held piece** lets your [default engine](engines.md) rate the moves of a piece while you hold it, from dark green for the best to red for a blunder. Moves of your repertoire keep only their violet frame, unless you also turn on **Rate repertoire moves too**.
 
 ## Choose where new files go
 
