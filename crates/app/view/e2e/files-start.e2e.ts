@@ -12,6 +12,7 @@ import {
   expectFilePickerReady,
   filesAction,
   showFiles,
+  useOnlyAs,
 } from "./library";
 import { removeFolder } from "./remove-folder";
 
@@ -21,9 +22,7 @@ const section = (app: WebdriverIO.Browser, name: string) =>
 
 async function useAs(app: WebdriverIO.Browser, name: string, role: string) {
   await allCollections(app);
-  await app.$(`aria/Manage ${name}.zobrist`).click();
-  await app.$('[role="menu"]').$("aria/Use as").click();
-  await app.$('[role="menu"][aria-label="Use as"]').$(`aria/${role}`).click();
+  await useOnlyAs(app, `${name}.zobrist`, role);
   await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
 }
 
