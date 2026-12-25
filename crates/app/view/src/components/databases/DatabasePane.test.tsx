@@ -28,11 +28,11 @@ vi.mock("./DatabasesPage", () => ({
   useDatabases: () => ({
     versions: new Map(),
     cards: {
-      "Mega.zobrist": { role: "Reference" },
-      "Corr.zobrist": { role: "BlackRepertoire" },
-      "Club.zobrist": { role: "WhiteRepertoire" },
-      "Lines.zobrist": { role: "BothRepertoire" },
-      "Removed.zobrist": { role: "WhiteRepertoire" },
+      "Mega.zobrist": { uses: ["Reference"] },
+      "Corr.zobrist": { uses: ["BlackRepertoire"] },
+      "Club.zobrist": { uses: ["WhiteRepertoire"] },
+      "Lines.zobrist": { uses: ["WhiteRepertoire", "BlackRepertoire"] },
+      "Removed.zobrist": { uses: ["WhiteRepertoire"] },
     },
     entries: [
       "Mega.zobrist",

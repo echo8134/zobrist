@@ -36,10 +36,11 @@ import page from "./DatabasesPage.module.css";
 import { activeFilters } from "./FilterGames";
 import {
   blankCard,
+  type CardChange,
   type Cards,
   displayName,
   groupCollections,
-  isRepertoireFor,
+  isRepertoireForBoth,
   Library,
 } from "./Library";
 import { RepertoireTraining } from "./RepertoireTraining";
@@ -96,7 +97,7 @@ type Kept = {
   /** What became of the latest import on the Import page. */
   latest: LatestImport | null;
   /** The repertoire that another page asked to train, until its page takes it. */
-  toTrain: string | null;
+  toTrain: Notices["trainRepertoire"] | null;
 };
 
 let kept: Kept = {
@@ -190,8 +191,8 @@ export function openDatabase(
     );
 }
 
-export function trainRepertoire(path: string) {
-  keep({ toTrain: path });
+export function trainRepertoire(toTrain: Notices["trainRepertoire"]) {
+  keep({ toTrain });
 }
 
 export function convertPgn(path: string, app: PageApp) {
@@ -214,6 +215,17 @@ export async function saveCard(path: string, card: CollectionCard) {
   } finally {
     keep({ activity: "Ready" });
   }
+}
+
+let lastChange: Promise<unknown> = Promise.resolve();
+
+/** Saves one change after another, each to the card that the one before it left. */
+function changeCard(path: string, change: CardChange) {
+  const saved = lastChange.then(() =>
+    saveCard(path, change(kept.cards[path] ?? blankCard)),
+  );
+  lastChange = saved.catch(() => undefined);
+  return saved;
 }
 
 async function editTags(edit: TagEdit) {
@@ -444,7 +456,7 @@ export function DatabasesPage({
   const busy = activity !== "Ready";
   const [chessBase, setChessBase] = useState<Choice>();
   const [archive, setArchive] = useState<Archive | null>(null);
-  const [training, train] = useState<string>();
+  const [training, train] = useState<Notices["trainRepertoire"]>();
   const { toTrain } = state;
   useEffect(() => {
     if (!repertoire || !toTrain) return;
@@ -673,8 +685,8 @@ export function DatabasesPage({
         tags={tags}
         busy={busy}
         inspect={(path, background) => openCollection(app, path, background)}
-        save={(path, card) => {
-          void saveCard(path, card)
+        change={(path, change) => {
+          void changeCard(path, change)
             .then(() => {
               // The player may have left Files before the save finished.
               tell("libraryChanged", undefined);
@@ -700,22 +712,20 @@ export function DatabasesPage({
         }}
         remove={remove}
         compose={compose}
-        train={train}
+        train={(path) => train({ path, games: [] })}
       />
     ) : null;
   const trained =
-    listing.repertoire && entries?.find(({ path }) => path === training);
-  if (trained) {
+    listing.repertoire && entries?.find(({ path }) => path === training?.path);
+  if (training && trained) {
     const card = cards[trained.path] ?? blankCard;
     return (
       <RepertoireTraining
-        key={trained.path}
+        key={`${trained.path} ${training.games}`}
         path={trained.path}
+        games={training.games}
         name={displayName(trained, card)}
-        bothColors={
-          isRepertoireFor("white", card.role) &&
-          isRepertoireFor("black", card.role)
-        }
+        bothColors={isRepertoireForBoth(card)}
         close={() => train(undefined)}
       />
     );
@@ -1010,6 +1020,9 @@ export function DatabaseDocument({
           created={() => databaseCreated(app)}
           openDatabase={(path, title) =>
             openDatabase({ path, title, background: false }, app)
+          }
+          train={(games) =>
+            app.tell("trainRepertoire", { path: entry.path, games })
           }
           busy={busy}
           open={(number, query, position, total, background = false) =>
