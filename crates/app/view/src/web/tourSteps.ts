@@ -22,8 +22,9 @@ export const phoneWelcome = {
   title: welcome.title,
   sentences: [
     "Play moves on the board, and Zobrist writes them down. Go back and play another move to start a variation.",
-    "Save at the top puts the game into your account. Files opens it again, here or on a computer.",
-    "A wide window on a computer also has a guided tour, in the Application menu.",
+    "To bring in a game, choose Paste PGN under More.",
+    "Save keeps the game in your account. Files opens it again.",
+    "A wide window also has a guided tour, under Application.",
   ],
 };
 
