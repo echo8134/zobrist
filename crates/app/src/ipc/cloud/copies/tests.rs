@@ -283,7 +283,7 @@ fn a_download_lists_the_checked_file_with_its_credit() {
     let app = host.app();
     let file = json!({
         "sha256": hex::encode(Sha256::digest(&bytes)), "date": "2026-12-01", "bytes": bytes.len(),
-        "formatVersion": 3, "games": 40, "notice": NOTICE
+        "formatVersion": 4, "games": 40, "notice": NOTICE
     });
     assert_eq!(
         app.ask(json!({"type": "OfferCloudCopies"})).unwrap()["answer"],
