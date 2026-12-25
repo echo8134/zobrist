@@ -13,6 +13,7 @@ mod origin;
 mod references;
 mod reports;
 mod storage;
+mod training;
 mod web;
 mod workos;
 
@@ -122,6 +123,7 @@ fn router(
         .merge(feedback::routes(storage.clone(), mail.clone()))
         .merge(log::routes(storage.clone()))
         .merge(mail::routes(storage.clone(), mail))
+        .merge(training::routes(storage.clone()))
         .merge(administration::routes(storage))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
     let api = reports

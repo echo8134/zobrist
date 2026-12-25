@@ -117,7 +117,8 @@ file with `zobrist database create` and add the same entry to its
 ## Accounts and storage
 
 Every account has a folder of its own under `preview.json.analyses/`. It holds
-the saved analyses and, once the account signed in through WorkOS or an
+the saved analyses, `training.jsonl` with the training results that the player's
+devices share and, once the account signed in through WorkOS or an
 administrator changed it, `account.json` with its ID, name, email address, state
 and storage limit. Email addresses are personal data, so treat the folder and
 its backups accordingly. These optional members of `preview.json` decide how

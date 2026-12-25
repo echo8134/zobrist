@@ -394,7 +394,12 @@ impl Storage {
 
     /// Takes the space for a new file, so that two saves never share the last free space.
     pub(super) fn reserve(&self, id: &str, length: u64) -> Option<Reservation> {
-        let bytes = blocks(length);
+        self.reserve_growth(id, 0, length)
+    }
+
+    /// Takes the space that a file needs to grow from one length to another.
+    pub(super) fn reserve_growth(&self, id: &str, from: u64, to: u64) -> Option<Reservation> {
+        let bytes = blocks(to).saturating_sub(blocks(from));
         let mut accounts = self.accounts();
         let account = accounts.get_mut(id)?;
         let used_bytes = account.used_bytes.saturating_add(bytes);
@@ -407,6 +412,17 @@ impl Storage {
             id: id.to_owned(),
             bytes,
         })
+    }
+
+    /// Counts a file that has another length now. No limit stops this, because a full account must
+    /// be able to delete.
+    pub(super) fn count(&self, id: &str, from: u64, to: u64) {
+        if let Some(account) = self.accounts().get_mut(id) {
+            account.used_bytes = account
+                .used_bytes
+                .saturating_sub(blocks(from))
+                .saturating_add(blocks(to));
+        }
     }
 }
 

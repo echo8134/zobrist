@@ -7,6 +7,7 @@ mod log;
 mod mail;
 mod reports;
 mod storage;
+mod training;
 mod workos;
 
 use std::fs;
