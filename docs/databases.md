@@ -63,7 +63,7 @@ Under **Databases** on the page **Files**, click the three dots of a database.
 
 | Entry | What it does |
 | --- | --- |
-| **Use as** | says what the database is for, such as **My games** or **White repertoire** |
+| **Use as** | says what the database is for, such as **My games** or **White repertoire**. You can tick several |
 | **Rename in Files…** | changes the name shown in Zobrist, not the name of the file |
 | **Make a copy…** | creates a second database to work on |
 | **Merge into a new database…** | puts the games of several databases into a new one and keeps games that occur twice |

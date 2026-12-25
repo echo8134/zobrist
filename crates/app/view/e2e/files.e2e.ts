@@ -1169,7 +1169,8 @@ describe("the PGN files page", () => {
       main().$("span*=Saved 3 games as “Pasted games”."),
     ).toBeDisplayed();
     await expect(tabs()).toBeElementsArrayOfSize(1);
-    await button("Open database").click();
+    // The driver's own click focuses the button again afterwards, which brings the board back.
+    await nativeClick(browser, button("Open database"));
     for (const white of ["Ada", "Cara", "Eve"])
       await expect(main().$(`td=${white}`)).toBeDisplayed();
     await browser.$("header").$("aria/Close Pasted games").click();
