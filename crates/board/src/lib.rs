@@ -9,6 +9,7 @@ mod edit;
 mod picture;
 mod position;
 mod puzzle;
+mod puzzle_package;
 mod training;
 
 pub use drawing::{BoardShapes, ShapeEdit, ShapeEditFields};
@@ -23,4 +24,5 @@ pub use puzzle::{
     ExerciseMove, ExercisePosition, PackagePuzzle, PackageQuestion, PuzzleAnswer, PuzzleDownload,
     PuzzlePackage, PuzzlePackageRequest, PuzzleResult, PuzzleStart,
 };
+pub use puzzle_package::{PackagePuzzles, PackageReader};
 pub use training::{LichessPuzzle, PuzzleTry, TrainingEntry};

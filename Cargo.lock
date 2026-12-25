@@ -6141,6 +6141,7 @@ dependencies = [
 name = "zobrist-board"
 version = "0.5.0"
 dependencies = [
+ "ruzstd",
  "serde",
  "serde_json",
  "shakmaty",
