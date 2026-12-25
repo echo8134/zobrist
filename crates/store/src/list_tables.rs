@@ -269,10 +269,10 @@ impl Selection {
         word.is_some_and(|word| word >> (game % 64) & 1 == 1)
     }
 
-    /// Whether any of the 32 games from this one on is selected. It is the first of a block.
+    /// Whether any of the 128 games from this one on is selected. It is the first of a block.
     pub(super) fn has_block(&self, first: usize) -> bool {
-        let word = self.words.get(first / 64);
-        word.is_some_and(|word| word >> (first % 64) & 0xffff_ffff != 0)
+        let words = self.words.iter().skip(first / 64).take(2);
+        words.fold(0, |all, word| all | word) != 0
     }
 
     fn insert(&mut self, game: usize) {

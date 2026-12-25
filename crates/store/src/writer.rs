@@ -15,9 +15,10 @@ use zobrist_core::game::Game;
 
 use crate::codec::{Decoder, Encoder, damaged};
 use crate::index_file::{Covered, PositionIndex};
+use crate::packing;
 use crate::storage::{
-    ANNOTATIONS, BLOCK, GAMES, HEADER, MOVES, NAMES, NEWEST, PARTS, PartReader, Place, Save,
-    Segment, Source, State, StoredSegment, VALUES,
+    ANNOTATIONS, BLOCK, Blocks, GAMES, HEADER, MOVES, NAMES, NEWEST, PARTS, PartReader, Place,
+    Save, Segment, Source, State, StoredSegment, VALUES,
 };
 use crate::{Database, MAGIC, PendingWrite, StagingDirectory, VERSION, open_directory};
 
@@ -104,7 +105,7 @@ impl Exchange {
         encoder.push(game, &mut bytes)?;
         let mut earlier = collection.state.lengths().map(|length| length..length);
         earlier[GAMES] = start.games..end.games;
-        earlier[MOVES] = start.move_index * 2..end.move_index * 2;
+        earlier[MOVES] = start.move_index..end.move_index;
         earlier[ANNOTATIONS] = start.annotations..end.annotations;
         let exchange = Self {
             game: index,
@@ -218,8 +219,8 @@ impl Growth {
                     growth.copy_segment(earlier, place, Some(exchange))?;
                     growth.write_segment(growth.state.segments.len())?;
                 } else {
-                    let checksums = Arc::clone(&stored.checksums);
-                    growth.state.add(stored.segment, checksums);
+                    let blocks = Arc::clone(&stored.blocks);
+                    growth.state.add(stored.segment, blocks);
                 }
             }
         }
@@ -268,13 +269,8 @@ impl Growth {
         Ok(())
     }
 
-    /// Continues a collection in an empty file, without the bytes that it no longer needs.
-    pub(super) fn rewrite(
-        earlier: &Database,
-        exchange: Option<&mut Exchange>,
-        file: File,
-        task: &PendingWrite,
-    ) -> io::Result<Self> {
+    /// Starts a new collection that remembers when an earlier one was saved.
+    pub(super) fn with_saves_of(earlier: &Database, file: File) -> io::Result<Self> {
         let mut growth = Self::create(file)?;
         let mut saves = Vec::new();
         let mut next = earlier.place.offset;
@@ -295,6 +291,17 @@ impl Growth {
             previous = offset;
         }
         growth.state.previous = previous;
+        Ok(growth)
+    }
+
+    /// Continues a collection in an empty file, without the bytes that it no longer needs.
+    pub(super) fn rewrite(
+        earlier: &Database,
+        exchange: Option<&mut Exchange>,
+        file: File,
+        task: &PendingWrite,
+    ) -> io::Result<Self> {
+        let mut growth = Self::with_saves_of(earlier, file)?;
         for place in 0..earlier.state.segments.len() {
             task.check()?;
             growth.copy_segment(earlier, place, exchange.as_deref())?;
@@ -365,8 +372,15 @@ impl Growth {
             games: mem::take(&mut self.games),
             ..Segment::default()
         };
-        let mut checksums = Vec::new();
+        let mut blocks = Blocks::default();
         let mut block = Vec::with_capacity(BLOCK);
+        let mut packed = Vec::new();
+        let mut write = |block: &[u8]| {
+            packed.clear();
+            packing::pack(block, &mut packed)?;
+            blocks.add(&packed)?;
+            self.output.write(&packed)
+        };
         for (length, part) in segment.lengths.iter_mut().zip(&mut self.parts) {
             *length = part.len() as u64;
             let mut bytes = part.as_slice();
@@ -375,22 +389,21 @@ impl Growth {
                 block.extend_from_slice(first);
                 bytes = rest;
                 if block.len() == BLOCK {
-                    checksums.push(crc32fast::hash(&block));
-                    self.output.write(&block)?;
+                    write(&block)?;
                     block.clear();
                 }
             }
             part.clear();
         }
         if !block.is_empty() {
-            checksums.push(crc32fast::hash(&block));
-            self.output.write(&block)?;
+            write(&block)?;
         }
-        let stored: Vec<_> = checksums.iter().flat_map(|sum| sum.to_le_bytes()).collect();
+        let stored = blocks.table();
+        segment.packed = u64::from(blocks.end());
         segment.checksum = crc32fast::hash(&stored);
         self.output.write(&stored)?;
         self.output.flush()?;
-        self.state.add(segment, checksums.into());
+        self.state.add(segment, Arc::new(blocks));
         Ok(())
     }
 

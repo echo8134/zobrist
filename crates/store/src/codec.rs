@@ -17,6 +17,7 @@ use zobrist_core::game::{
 };
 
 use crate::index_file::Card;
+use crate::move_codes::{code_of, word_of};
 use crate::storage::{ANNOTATIONS, GAMES, MOVES, NAMES, PARTS, PartReader, VALUES};
 use crate::{Database, PgnGameRow, pgn_year, read_bytes};
 
@@ -29,11 +30,11 @@ pub(super) const ANNOTATED: u8 = 16;
 /// can add to such a game before it is stored.
 const MAX_STORED_GAME_SIZE: usize = 2 * MAX_GAME_SIZE;
 
-const END_GAME: u8 = 0;
-const MAIN_MOVE: u8 = 1;
+pub(super) const END_GAME: u8 = 0;
+pub(super) const MAIN_MOVE: u8 = 1;
 pub(super) const VARIATION_MOVE: u8 = 2;
-const BEGIN_VARIATION: u8 = 3;
-const END_VARIATION: u8 = 4;
+pub(super) const BEGIN_VARIATION: u8 = 3;
+pub(super) const END_VARIATION: u8 = 4;
 pub(super) const COMMENT: u8 = 5;
 pub(super) const SYMBOL: u8 = 6;
 
@@ -136,11 +137,14 @@ impl Encoder {
         match line {
             MainLine::Empty { comments } => write_comments(annotations, comments, false),
             MainLine::Moves(line) => {
+                let mut position = start.clone();
                 for node in line.nodes() {
-                    write_move(moves, node.played())?;
+                    let played = legal_part(node.played());
+                    write_move(moves, played, &position)?;
+                    advance(&mut position, played)?;
                 }
                 if annotated {
-                    write_line(annotations, line, true)?;
+                    write_line(annotations, line, true, start.clone())?;
                 }
             }
         }
@@ -180,16 +184,29 @@ pub(super) fn result_from_code(code: u8) -> io::Result<Outcome> {
     })
 }
 
-fn write_line(output: &mut Vec<u8>, line: &Line, main: bool) -> io::Result<()> {
+fn legal_part(played: Move) -> Option<shakmaty::Move> {
+    match played {
+        Move::Null => None,
+        Move::Legal(legal) => Some(legal),
+    }
+}
+
+fn write_line(
+    output: &mut Vec<u8>,
+    line: &Line,
+    main: bool,
+    mut position: Chess,
+) -> io::Result<()> {
     let mut uninterrupted = false;
     for node in line.nodes() {
+        let played = legal_part(node.played());
         write_comments(output, node.comments_before(), uninterrupted);
         uninterrupted = node.variations().is_empty();
         if main {
             output.push(MAIN_MOVE);
         } else {
             output.push(VARIATION_MOVE);
-            write_move(output, node.played())?;
+            write_move(output, played, &position)?;
         }
         for symbol in node.annotation_symbols() {
             output.extend_from_slice(&[SYMBOL, symbol.0]);
@@ -197,9 +214,10 @@ fn write_line(output: &mut Vec<u8>, line: &Line, main: bool) -> io::Result<()> {
         write_comments(output, node.comments_after(), false);
         for variation in node.variations() {
             output.push(BEGIN_VARIATION);
-            write_line(output, variation, false)?;
+            write_line(output, variation, false, position.clone())?;
             output.push(END_VARIATION);
         }
+        advance(&mut position, played)?;
     }
     Ok(())
 }
@@ -257,16 +275,21 @@ pub(super) fn read_number(input: &mut impl BufRead) -> io::Result<u64> {
     }
 }
 
-fn write_move(output: &mut Vec<u8>, played: Move) -> io::Result<()> {
+/// Writes a legal move, or none for a null move, in the position before it.
+pub(super) fn write_move(
+    output: &mut Vec<u8>,
+    played: Option<shakmaty::Move>,
+    position: &Chess,
+) -> io::Result<()> {
     let word = match played {
-        Move::Null => u16::MAX,
-        Move::Legal(chess_move) => {
-            let from = chess_move.from().ok_or_else(damaged)?;
-            let promotion = chess_move.promotion().map_or(0, u16::from);
-            u16::from(from) | (u16::from(chess_move.to()) << 6) | (promotion << 12)
+        None => u16::MAX,
+        Some(legal) => {
+            let from = legal.from().ok_or_else(damaged)?;
+            let promotion = legal.promotion().map_or(0, u16::from);
+            u16::from(from) | (u16::from(legal.to()) << 6) | (promotion << 12)
         }
     };
-    output.extend_from_slice(&word.to_le_bytes());
+    output.push(code_of(word, position)?);
     Ok(())
 }
 
@@ -346,7 +369,13 @@ impl Dictionary {
         }
     }
 
-    fn value<'a>(&'a self, database: &'a Database, index: usize) -> io::Result<Cow<'a, str>> {
+    /// Reads a value that an index finds with the reader, which reads the values.
+    fn value<'a>(
+        &'a self,
+        database: &'a Database,
+        reader: &mut PartReader<'_>,
+        index: usize,
+    ) -> io::Result<Cow<'a, str>> {
         match &self.values {
             // An index can claim more values than the collection has.
             Values::Loaded(values) => {
@@ -359,11 +388,11 @@ impl Dictionary {
                     return Ok(Cow::Borrowed(value));
                 }
                 let near = database.index.as_ref().ok_or_else(damaged)?;
-                if let Ok(value) = near.value(database, index as u64) {
+                if let Ok(value) = near.value(reader, index as u64) {
                     return Ok(Cow::Owned(value));
                 }
                 // The index is damaged here.
-                Self::loaded(database)?.value(database, index)
+                Self::loaded(database)?.value(database, reader, index)
             }
         }
     }
@@ -382,7 +411,7 @@ impl Location {
     pub(super) fn after(lengths: [u64; PARTS]) -> Self {
         Self {
             games: lengths[GAMES],
-            move_index: lengths[MOVES] / 2,
+            move_index: lengths[MOVES],
             annotations: lengths[ANNOTATIONS],
         }
     }
@@ -392,6 +421,8 @@ pub(super) struct Decoder<'file> {
     games: PartReader<'file>,
     moves: PartReader<'file>,
     annotations: PartReader<'file>,
+    /// The tag values of a game mostly lie close together, so this keeps their last block.
+    values: PartReader<'file>,
     dictionary: &'file Dictionary,
     pending_tags: Vec<(&'file str, usize)>,
     database: &'file Database,
@@ -399,14 +430,14 @@ pub(super) struct Decoder<'file> {
 }
 
 /// The fields of a game before its start position.
-struct Header {
+pub(super) struct Header {
     result: Outcome,
     flags: u8,
-    moves: u64,
+    pub moves: u64,
 }
 
 impl Header {
-    fn read(games: &mut impl BufRead) -> io::Result<Self> {
+    pub(super) fn read(games: &mut impl BufRead) -> io::Result<Self> {
         let [flags] = read_bytes(games)?;
         if flags >= 2 * ANNOTATED || flags & (START | CHESS_960) == CHESS_960 {
             return Err(damaged());
@@ -418,7 +449,7 @@ impl Header {
         })
     }
 
-    fn start(&self, games: &mut impl BufRead) -> io::Result<Chess> {
+    pub(super) fn start(&self, games: &mut impl BufRead) -> io::Result<Chess> {
         if self.flags & START == 0 {
             return Ok(Chess::new());
         }
@@ -441,7 +472,7 @@ impl Header {
         Ok(())
     }
 
-    fn annotated(&self) -> bool {
+    pub(super) fn annotated(&self) -> bool {
         self.flags & ANNOTATED != 0
     }
 }
@@ -503,11 +534,9 @@ impl<'file> Decoder<'file> {
             .ok_or_else(damaged)?;
         Ok(Self {
             games: database.reader(GAMES, location.games)?,
-            moves: database.reader(
-                MOVES,
-                location.move_index.checked_mul(2).ok_or_else(damaged)?,
-            )?,
+            moves: database.reader(MOVES, location.move_index)?,
             annotations: database.reader(ANNOTATIONS, location.annotations)?,
+            values: database.reader(VALUES, 0)?,
             dictionary,
             pending_tags: Vec::new(),
             database,
@@ -518,7 +547,7 @@ impl<'file> Decoder<'file> {
     pub(super) fn location(&self) -> Location {
         Location {
             games: self.games.position,
-            move_index: self.moves.position / 2,
+            move_index: self.moves.position,
             annotations: self.annotations.position,
         }
     }
@@ -569,12 +598,13 @@ impl<'file> Decoder<'file> {
         Ok((name, index))
     }
 
-    fn value(&self, index: usize) -> io::Result<Cow<'_, str>> {
-        self.dictionary.value(self.database, index)
+    fn value(&mut self, index: usize) -> io::Result<Cow<'file, str>> {
+        self.dictionary
+            .value(self.database, &mut self.values, index)
     }
 
     /// Copies a tag into its game and adds it to the size of the game.
-    fn copy_tag(&self, name: &str, index: usize, size: &mut usize) -> io::Result<Tag> {
+    fn copy_tag(&mut self, name: &str, index: usize, size: &mut usize) -> io::Result<Tag> {
         let value = self.value(index)?;
         *size += mem::size_of::<Tag>() + name.len() + value.len();
         if *size > MAX_STORED_GAME_SIZE {
@@ -621,9 +651,12 @@ impl<'file> Decoder<'file> {
         }
         if let Some(output) = tags {
             let mut size = 0;
-            for &(name, index) in &self.pending_tags {
+            let pending = mem::take(&mut self.pending_tags);
+            for &(name, index) in &pending {
                 output.push(self.copy_tag(name, index, &mut size)?);
             }
+            // The next game uses its memory again.
+            self.pending_tags = pending;
         }
         Ok(true)
     }
@@ -664,7 +697,7 @@ impl<'file> Decoder<'file> {
         let mut position = record.start.clone();
         let mut moves = line.as_slice();
         let required = crate::positions::home_pawns(target);
-        for ply in 0..line.len() / 2 {
+        for ply in 0..line.len() {
             if required & !crate::positions::home_pawns(&position) != 0 {
                 break;
             }
@@ -680,7 +713,7 @@ impl<'file> Decoder<'file> {
         }
         if record.found.is_none() && position == *target {
             record.found = Some(Occurrence {
-                ply: line.len() / 2,
+                ply: line.len(),
                 next: None,
             });
         }
@@ -732,7 +765,7 @@ impl<'file> Decoder<'file> {
             tags: Vec::new(),
             found: None,
         };
-        let bytes = header.moves.checked_mul(2).ok_or_else(damaged)?;
+        let bytes = header.moves;
         line.clear();
         if self.moves.by_ref().take(bytes).read_to_end(line)? as u64 != bytes {
             return Err(damaged());
@@ -749,7 +782,7 @@ impl<'file> Decoder<'file> {
     }
 
     fn skip_moves(&mut self, count: u64) -> io::Result<()> {
-        skip(&mut self.moves, count.checked_mul(2).ok_or_else(damaged)?)
+        skip(&mut self.moves, count)
     }
 
     /// Skips one whole game, so that [`Self::location`] also names the next annotations.
@@ -781,7 +814,7 @@ impl<'file> Decoder<'file> {
             match read_bytes(annotations)? {
                 [END_GAME] => return Ok(()),
                 [MAIN_MOVE | END_VARIATION] => {}
-                [VARIATION_MOVE] => skip(annotations, 2)?,
+                [VARIATION_MOVE] => skip(annotations, 1)?,
                 [BEGIN_VARIATION] => visit(Annotation::Variation),
                 [COMMENT] => {
                     let text = read_string(annotations, MAX_STORED_GAME_SIZE)?;
@@ -807,7 +840,8 @@ impl<'file> Decoder<'file> {
         let mut position = header.start(&mut self.games)?;
         let row = PgnGameRow::from_tags(number, &self.read_tags()?, header.result);
         for ply in 0..header.moves {
-            let word = u16::from_le_bytes(read_bytes(&mut self.moves)?);
+            let [code] = read_bytes(&mut self.moves)?;
+            let word = word_of(code, &position)?;
             let played = legal_move(word, &position)?;
             visit(&position, ply, Some(word));
             advance(&mut position, played)?;
@@ -920,8 +954,10 @@ fn read_annotations(
 }
 
 fn read_move(input: &mut impl Read, builder: &mut GameBuilder) -> io::Result<()> {
+    let [code] = read_bytes(input)?;
+    let word = word_of(code, builder.position())?;
     builder
-        .play_uci(coordinates(u16::from_le_bytes(read_bytes(input)?))?)
+        .play_uci(coordinates(word)?)
         .map_err(|_| damaged())?;
     check_size(builder)
 }
@@ -939,7 +975,7 @@ fn skip_annotations(annotations: &mut impl BufRead) -> io::Result<()> {
         let operand = match read_bytes(annotations)? {
             [END_GAME] => return Ok(()),
             [MAIN_MOVE | BEGIN_VARIATION | END_VARIATION] => 0,
-            [VARIATION_MOVE] => 2,
+            [VARIATION_MOVE] => 1,
             [COMMENT] => read_number(annotations)?,
             [SYMBOL] => 1,
             _ => return Err(damaged()),
@@ -960,9 +996,9 @@ pub(super) fn find_position(
     } else {
         Chess::new()
     };
-    let bytes = card.moves.checked_mul(2).ok_or_else(damaged)?;
-    let first = card.move_index.checked_mul(2).ok_or_else(damaged)?;
-    let line = database.reader(MOVES, first)?.read_vec(bytes)?;
+    let line = database
+        .reader(MOVES, card.move_index)?
+        .read_vec(card.moves)?;
     let mut line = line.as_slice();
     let required = crate::positions::home_pawns(target);
     for ply in 0.. {
@@ -986,7 +1022,8 @@ pub(super) fn find_position(
 }
 
 fn read_main_move(input: &mut impl Read, position: &Chess) -> io::Result<Option<shakmaty::Move>> {
-    legal_move(u16::from_le_bytes(read_bytes(input)?), position)
+    let [code] = read_bytes(input)?;
+    legal_move(word_of(code, position)?, position)
 }
 
 /// The stored move in this position, or none for a null move.
@@ -1175,11 +1212,12 @@ mod tests {
         let database = Database::open(Path::new("tests/fixtures/clean.zobrist")).unwrap();
         let dictionary = super::Dictionary::loaded(&database).unwrap();
         let last = dictionary.values() - 1;
-        assert!(dictionary.value(&database, last).is_ok());
+        let mut reader = database.reader(super::VALUES, 0).unwrap();
+        assert!(dictionary.value(&database, &mut reader, last).is_ok());
         let added = super::Dictionary::of_added(&database, 0, 0).unwrap();
-        assert!(added.value(&database, last).is_ok());
+        assert!(added.value(&database, &mut reader, last).is_ok());
         for dictionary in [dictionary, &added] {
-            let missing = dictionary.value(&database, last + 1).unwrap_err();
+            let missing = dictionary.value(&database, &mut reader, last + 1).unwrap_err();
             assert_eq!(missing.kind(), std::io::ErrorKind::InvalidData);
         }
     }

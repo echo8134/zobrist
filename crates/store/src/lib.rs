@@ -86,8 +86,10 @@ mod import;
 mod index_file;
 mod list_tables;
 mod material;
+mod move_codes;
 mod names;
 mod novelty;
+mod packing;
 mod pending_write;
 mod pgn_file;
 mod pgn_history;
@@ -156,7 +158,7 @@ use storage::{PartReader, Place, Save, Source, State};
 use zobrist_core::game::Game;
 
 const MAGIC: &[u8; 8] = b"ZOBRIST\0";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// The version of the file format that this build reads and writes.
 pub const FORMAT_VERSION: u32 = VERSION;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);

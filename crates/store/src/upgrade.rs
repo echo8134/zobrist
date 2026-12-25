@@ -1,9 +1,16 @@
 //! Writes a collection of an earlier format version again in the current format.
 //!
-//! # File format, version 2
+//! # File format, versions 2 and 3
 //!
-//! Zobrist wrote these files from version 0.4.0 on. Only their indexes differ from the current
-//! format. They have no ratings, codes, texts and orders, and their footer does not name these.
+//! Zobrist wrote version 2 from version 0.4.0 on. These files differ from the current format in
+//! three ways.
+//!
+//! - A segment is not packed. Its five parts are followed by one `u32` checksum for every 16 KiB of
+//!   them, and its entry in a state lacks the number of packed bytes.
+//! - A move takes a `u16`. Bits 0–5 give the start square and 6–11 the target square (a1 = 0,
+//!   h1 = 7, h8 = 63). Bits 12–15 give the promotion (0 none, 2 knight, 3 bishop, 4 rook,
+//!   5 queen). Castling targets the rook's square. The whole word `0xffff` is a null move.
+//! - Their indexes have other layouts, which nothing reads any more.
 //!
 //! # File format, version 1
 //!
@@ -18,21 +25,25 @@
 //! | Part | Fields in file order |
 //! | --- | --- |
 //! | 1 Games | One 18-byte record per game. Bytes 0–7 give its first move index, 8–15 its main-line move count, 16 its result as in the current format, and 17 its flags (bit 0 start position, bit 1 annotations). |
-//! | 2 Moves | As in the current format. |
+//! | 2 Moves | As in version 2. |
 //! | 3 Start positions | For each game with flag bit 0 set, one byte for the castling mode (0 standard, 1 Chess960), then a FEN string. |
 //! | 4 Tag names | Strings. |
 //! | 5 Tag values | Strings. |
 //! | 6 Tags | For each game, a `u64` tag count followed by that many (`u64` name index, `u64` value index) pairs in tag order. |
-//! | 7 Annotations | As in the current format, with strings as above. |
+//! | 7 Annotations | As in version 2, with strings as above. |
 
 use std::fs::File;
 use std::io::{self, BufRead, Read};
+use std::mem;
 use std::path::Path;
 use std::sync::Arc;
 
 use crc32fast::Hasher;
+use shakmaty::Chess;
 
-use crate::codec::{self, ANNOTATED, CHESS_960, Encoder, RESULT, START, damaged, write_number};
+use crate::codec::{
+    self, ANNOTATED, CHESS_960, Encoder, Header, RESULT, START, damaged, read_number, write_number,
+};
 use crate::compose::Replacement;
 use crate::storage::{ANNOTATIONS, GAMES, MOVES, NAMES, Place, Source, State, VALUES};
 use crate::writer::Growth;
@@ -52,10 +63,9 @@ pub fn upgrade_database(path: &Path, task: &PendingWrite) -> io::Result<()> {
     let source = Source::new(replacement.source.try_clone()?);
     let (growth, count) = match version(&source).map_err(io::Error::other)? {
         VERSION => return Ok(()),
-        2 => {
-            let earlier = without_index(source).map_err(io::Error::other)?;
-            let growth = Growth::rewrite(&earlier, None, file, task)?;
-            (growth, earlier.game_count())
+        version @ 2.. => {
+            let earlier = without_index(version, source).map_err(io::Error::other)?;
+            (copy_segments(&earlier, file, task)?, earlier.game_count())
         }
         _ => copy_parts(parts(&source).map_err(io::Error::other)?, file)?,
     };
@@ -68,10 +78,10 @@ pub fn upgrade_database(path: &Path, task: &PendingWrite) -> io::Result<()> {
     synced.map_or(Ok(()), Err)
 }
 
-/// Opens a collection of version 2 as if it had no index.
-fn without_index(source: Source) -> Result<Database, OpenError> {
-    let place = Place::newest(&source, 2)?;
-    let mut state = State::read(&source, place)?;
+/// Opens a collection of version 2 or 3 as if it had no index.
+fn without_index(version: u32, source: Source) -> Result<Database, OpenError> {
+    let place = Place::newest(&source, version)?;
+    let mut state = State::of_version(version, &source, place)?;
     state.indexes.clear();
     Ok(Database {
         source: Arc::new(source),
@@ -80,6 +90,136 @@ fn without_index(source: Source) -> Result<Database, OpenError> {
         indexes: Arc::default(),
         index: None,
     })
+}
+
+/// Copies the games of version 2 or 3.
+fn copy_segments(earlier: &Database, file: File, task: &PendingWrite) -> io::Result<Growth> {
+    let mut growth = Growth::with_saves_of(earlier, file)?;
+    let mut games = earlier.reader(GAMES, 0)?;
+    let mut moves = earlier.reader(MOVES, 0)?;
+    let mut annotations = earlier.reader(ANNOTATIONS, 0)?;
+    let mut row = Vec::new();
+    for stored in &earlier.state.segments {
+        for number in 0..stored.segment.games {
+            if number % 4096 == 0 {
+                task.check()?;
+            }
+            row.clear();
+            copy_row(&mut games, &mut row)?;
+            growth.parts[GAMES].extend_from_slice(&row);
+            let [_, new_moves, new_annotations, ..] = &mut growth.parts;
+            let mut old = OldMoves {
+                moves: &mut moves,
+                annotations: &mut annotations,
+                copy_text: copy_short_string,
+            };
+            old.copy(&row, new_moves, new_annotations)?;
+            growth.games += 1;
+            growth.write_full_segment()?;
+        }
+        for part in [NAMES, VALUES] {
+            let mut texts = earlier.reader(part, stored.before[part])?;
+            let length = stored.segment.lengths[part];
+            copy_bytes(&mut texts, &mut growth.parts[part], length)?;
+        }
+        growth.write_full_segment()?;
+    }
+    for part in [&mut games, &mut moves, &mut annotations] {
+        if !part.fill_buf()?.is_empty() {
+            return Err(damaged());
+        }
+    }
+    growth.encoder = Encoder::new(Vec::new(), earlier.state.values);
+    Ok(growth)
+}
+
+/// Copies what Games holds for one game.
+fn copy_row(games: &mut impl BufRead, row: &mut Vec<u8>) -> io::Result<()> {
+    let [flags] = read_bytes(games)?;
+    row.push(flags);
+    write_number(row, read_number(games)?);
+    if flags & START != 0 {
+        copy_short_string(games, row)?;
+    }
+    let tags = read_number(games)?;
+    write_number(row, tags);
+    for _ in 0..tags.checked_mul(2).ok_or_else(damaged)? {
+        write_number(row, read_number(games)?);
+    }
+    Ok(())
+}
+
+/// Copies a string whose length is a number.
+fn copy_short_string(input: &mut impl BufRead, output: &mut Vec<u8>) -> io::Result<()> {
+    let length = read_number(input)?;
+    write_number(output, length);
+    copy_bytes(input, output, length)
+}
+
+/// The moves of earlier versions, which are written shorter now. That takes the position of each.
+struct OldMoves<'a, Input> {
+    moves: &'a mut Input,
+    annotations: &'a mut Input,
+    /// Copies the text of a comment.
+    copy_text: fn(&mut Input, &mut Vec<u8>) -> io::Result<()>,
+}
+
+impl<Input: BufRead> OldMoves<'_, Input> {
+    /// Copies the moves and annotations of the game with this row.
+    fn copy(
+        &mut self,
+        mut row: &[u8],
+        moves: &mut Vec<u8>,
+        annotations: &mut Vec<u8>,
+    ) -> io::Result<()> {
+        let header = Header::read(&mut row)?;
+        let mut position = header.start(&mut row)?;
+        if !header.annotated() {
+            for _ in 0..header.moves {
+                copy_move(self.moves, moves, &mut position)?;
+            }
+            return Ok(());
+        }
+        let mut main_moves = header.moves;
+        // The position before the last move of the line, where its variations begin.
+        let mut before = position.clone();
+        let mut outer = Vec::new();
+        loop {
+            let [instruction] = read_bytes(self.annotations)?;
+            annotations.push(instruction);
+            match instruction {
+                codec::END_GAME if outer.is_empty() && main_moves == 0 => return Ok(()),
+                codec::MAIN_MOVE if outer.is_empty() && main_moves > 0 => {
+                    before = position.clone();
+                    copy_move(self.moves, moves, &mut position)?;
+                    main_moves -= 1;
+                }
+                codec::VARIATION_MOVE if !outer.is_empty() => {
+                    before = position.clone();
+                    copy_move(self.annotations, annotations, &mut position)?;
+                }
+                codec::BEGIN_VARIATION => {
+                    outer.push((before.clone(), mem::replace(&mut position, before.clone())));
+                }
+                codec::END_VARIATION => (before, position) = outer.pop().ok_or_else(damaged)?,
+                codec::COMMENT => (self.copy_text)(self.annotations, annotations)?,
+                codec::SYMBOL => copy_bytes(self.annotations, annotations, 1)?,
+                _ => return Err(damaged()),
+            }
+        }
+    }
+}
+
+/// Copies one move and plays it.
+fn copy_move(
+    input: &mut impl BufRead,
+    output: &mut Vec<u8>,
+    position: &mut Chess,
+) -> io::Result<()> {
+    let word = u16::from_le_bytes(read_bytes(input)?);
+    let played = codec::legal_move(word, position)?;
+    codec::write_move(output, played, position)?;
+    codec::advance(position, played)
 }
 
 /// Copies the games of version 1. Returns also their number.
@@ -97,36 +237,30 @@ fn copy_parts(parts: [Part<'_>; 7], file: File) -> io::Result<(Growth, u64)> {
 
     let count = games.left / GAME_WIDTH;
     let mut move_index = 0_u64;
+    let mut row = Vec::new();
     for _ in 0..count {
+        row.clear();
         copy_game(
             &mut games,
             &mut starts,
             &mut tags,
-            &mut growth.parts[GAMES],
+            &mut row,
             &mut move_index,
         )?;
+        growth.parts[GAMES].extend_from_slice(&row);
+        let [_, new_moves, new_annotations, ..] = &mut growth.parts;
+        let mut old = OldMoves {
+            moves: &mut moves,
+            annotations: &mut annotations,
+            copy_text: copy_string,
+        };
+        old.copy(&row, new_moves, new_annotations)?;
         growth.games += 1;
         growth.write_full_segment()?;
     }
-    for part in [&games, &starts, &tags] {
+    for part in [&games, &starts, &tags, &moves, &annotations] {
         part.check_end()?;
     }
-    loop {
-        let bytes = moves.fill_buf()?;
-        if bytes.is_empty() {
-            break;
-        }
-        let count = bytes.len();
-        growth.parts[MOVES].extend_from_slice(bytes);
-        moves.consume(count);
-        growth.write_full_segment()?;
-    }
-    moves.check_end()?;
-    while !annotations.fill_buf()?.is_empty() {
-        copy_instruction(&mut annotations, &mut growth.parts[ANNOTATIONS])?;
-        growth.write_full_segment()?;
-    }
-    annotations.check_end()?;
     while !names.fill_buf()?.is_empty() {
         copy_string(&mut names, &mut growth.parts[NAMES])?;
     }
@@ -303,25 +437,13 @@ fn copy_game(
     Ok(())
 }
 
-/// Copies one annotation instruction. Reading the game checks what it means.
-fn copy_instruction(input: &mut Part<'_>, output: &mut Vec<u8>) -> io::Result<()> {
-    let [instruction] = read_bytes(input)?;
-    output.push(instruction);
-    match instruction {
-        codec::VARIATION_MOVE => copy_bytes(input, output, 2),
-        codec::COMMENT => copy_string(input, output),
-        codec::SYMBOL => copy_bytes(input, output, 1),
-        _ => Ok(()),
-    }
-}
-
 fn copy_string(input: &mut Part<'_>, output: &mut Vec<u8>) -> io::Result<()> {
     let length = u64::from_le_bytes(read_bytes(input)?);
     write_number(output, length);
     copy_bytes(input, output, length)
 }
 
-fn copy_bytes(input: &mut Part<'_>, output: &mut Vec<u8>, count: u64) -> io::Result<()> {
+fn copy_bytes(input: &mut impl Read, output: &mut Vec<u8>, count: u64) -> io::Result<()> {
     if input.take(count).read_to_end(output)? as u64 != count {
         return Err(damaged());
     }

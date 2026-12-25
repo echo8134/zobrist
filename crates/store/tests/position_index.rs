@@ -65,7 +65,7 @@ fn indexes(bytes: &[u8]) -> Vec<Range<usize>> {
         let count = array::from_fn(|index| counts[start + index]);
         u32::from_le_bytes(count) as usize
     });
-    let entries = state + 44 + 60 * segments;
+    let entries = state + 44 + 68 * segments;
     let entries = (0..indexes).map(|index| entries + 16 * index);
     let places = entries.map(|entry| (number(entry), number(entry + 8)));
     places
@@ -1327,7 +1327,7 @@ fn a_collection_has_the_documented_layout() {
     assert_eq!(bytes[..12], *b"ZOBRIST\0\x03\0\0\0");
     let state = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
     let state = usize::try_from(state).unwrap();
-    assert_eq!(bytes.len(), state + 44 + 60 + 16);
+    assert_eq!(bytes.len(), state + 44 + 68 + 16);
     // Leave out the time of the save, its checksum and that of the state.
     bytes[24..28].fill(0);
     bytes[state + 8..state + 16].fill(0);

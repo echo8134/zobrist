@@ -44,6 +44,7 @@
 //! its checksum. A game is its number, the ply of the position (255 means replay the game to find
 //! it) and the index of its next move in this list.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
@@ -60,15 +61,16 @@ use crate::codec::{
     write_number,
 };
 use crate::list_tables::{ListFields, ListTables, Selection};
+use crate::packing::{self, BitReader, BitWriter, bits};
 use crate::query::Filter;
-use crate::storage::{Source, VALUES};
+use crate::storage::{PartReader, Source, VALUES};
 use crate::writer::Output;
 use crate::{Database, PendingWrite, PgnGameRow, StagingDirectory, pgn_year};
 
 const FOOTER: usize = 11 * 8 + 4 * 4 + ListTables::BYTES;
-const CARDS: usize = 32;
+const CARDS: usize = 128;
 pub(super) const BLOCK_GAMES: u64 = CARDS as u64;
-const SPAN_BLOCKS: usize = 512;
+const SPAN_BLOCKS: usize = 128;
 const SPAN_GAMES: u64 = SPAN_BLOCKS as u64 * BLOCK_GAMES;
 const COMMON_GAMES: usize = 32;
 const BUCKET_GAMES: u64 = 512;
@@ -82,7 +84,12 @@ const ENTRY_BYTES: usize = 13;
 const VALUE_STRIDE: u64 = 32;
 const LINE_END: u16 = 0xfffe;
 const UNKNOWN_YEAR: u16 = 0x3fff;
-const LIST_COUNTS: usize = 18;
+/// The bytes that say where the first game of a block of cards lies.
+const LOCATION: usize = 24;
+/// More than the texts of a block of cards can take, since each has at most a kibibyte.
+const MOST_CARDS: usize = 1 << 20;
+/// How many bits of a key tell the rare positions of a bucket apart.
+const TAG_BITS: u32 = 12;
 // Holds the counts of any list and its first group, so that a common position takes one read.
 const LIST_START: usize = 8192;
 pub(super) const READERS: usize = 8;
@@ -158,22 +165,23 @@ impl Key {
     }
 }
 
-fn number_bytes(games: u64) -> usize {
-    if games <= 1 << 24 { 3 } else { 4 }
-}
-
 /// The bytes of this many offsets of tag values with their checksums.
 fn sealed_offsets(offsets: u64) -> u64 {
     offsets * 8 + offsets.div_ceil(GROUP as u64) * 4
 }
 
-/// The bytes before the games of a list, with their checksum.
+/// The bytes before the group directory of a list, with their checksum.
 fn head_length(list: &[u8]) -> io::Result<usize> {
-    let moves = list
-        .get(14..16)
+    let length = list
+        .get(10..12)
         .and_then(<[u8]>::first_chunk)
         .ok_or_else(damaged)?;
-    Ok(16 + usize::from(u16::from_le_bytes(*moves)) * LIST_COUNTS + 4)
+    Ok(usize::from(u16::from_le_bytes(*length)))
+}
+
+/// How far the games of a run are apart that shares a tag, as the number of low bits to store.
+fn game_bits(all: u32, run: usize) -> u32 {
+    all.saturating_sub(bits(run as u64))
 }
 
 fn read_fixed(bytes: &[u8]) -> u64 {
@@ -327,6 +335,8 @@ impl Span {
             span.lists.add(&game.row)?;
             write_card(&mut span.cards, game, block_games, &mut texts);
             if (number + 1).is_multiple_of(BLOCK_GAMES) || (last && number + 1 == end) {
+                let cards = span.cards.split_off(block + LOCATION);
+                packing::pack(&cards, &mut span.cards)?;
                 seal(&mut span.cards, block);
             }
         }
@@ -427,7 +437,6 @@ type Runs = Vec<(u64, usize, u64)>;
 struct Partition<'a> {
     first: u8,
     bucket_bits: u32,
-    width: usize,
     years: &'a [u16],
 }
 
@@ -487,10 +496,8 @@ impl Partition<'_> {
                 let games = &games[..count];
                 let tag = games[0].key().tag(self.bucket_bits);
                 if count < COMMON_GAMES {
-                    for entry in games {
-                        rare.extend_from_slice(&tag);
-                        rare.extend_from_slice(&entry.game.to_le_bytes()[..self.width]);
-                    }
+                    let tag = u64::from(u16::from_be_bytes(tag) >> (16 - TAG_BITS));
+                    rare.extend(games.iter().map(|entry| (tag, u64::from(entry.game))));
                 } else {
                     common.push((tag, output.len()));
                     self.write_list(&mut output, games)?;
@@ -504,18 +511,45 @@ impl Partition<'_> {
                 let distance = (start - list).to_le_bytes();
                 output.extend_from_slice(&distance[..5]);
             }
-            output.extend_from_slice(&rare);
+            self.write_rare(&mut output, &mut rare);
             seal(&mut output, start);
             places.push([start, output.len() - start]);
         }
         Ok((output, places))
     }
 
+    /// Writes the games of rare positions: how many, their tags, and then the games of each tag.
+    fn write_rare(&self, output: &mut Vec<u8>, rare: &mut Vec<(u64, u64)>) {
+        rare.sort_unstable();
+        rare.dedup();
+        write_number(output, rare.len() as u64);
+        let apart = bits((1 << TAG_BITS) / rare.len().max(1) as u64).saturating_sub(1);
+        let apart_byte = apart.to_le_bytes()[0];
+        output.push(apart_byte);
+        let mut writer = BitWriter::new(output);
+        let mut before = 0;
+        for (tag, _) in &*rare {
+            writer.write_mostly_small(tag - before, apart);
+            before = *tag;
+        }
+        let all = bits(self.years.len() as u64 - 1);
+        for run in rare.chunk_by(|a, b| a.0 == b.0) {
+            writer.write(run[0].1, all);
+            let low = game_bits(all, run.len());
+            for pair in run.windows(2) {
+                writer.write_mostly_small(pair[1].1 - pair[0].1 - 1, low);
+            }
+        }
+        writer.finish();
+    }
+
     fn write_list(&self, output: &mut Vec<u8>, games: &[Entry]) -> io::Result<()> {
         let mut moves: Vec<(u16, [usize; 4])> = Vec::new();
-        let mut rows = Vec::with_capacity(games.len() * (self.width + 2) + 64);
+        let mut rows = Vec::with_capacity(games.len() * 3 + 64);
+        let mut ends = Vec::new();
         for group in games.chunks(GROUP) {
             let start = rows.len();
+            let mut nexts = Vec::with_capacity(group.len());
             for entry in group {
                 let index = moves
                     .iter()
@@ -526,29 +560,55 @@ impl Partition<'_> {
                     });
                 let game = usize::try_from(entry.game).map_err(|_| damaged())?;
                 add_result(&mut moves[index].1, usize::from(self.years[game] >> 14));
-                rows.extend_from_slice(&entry.game.to_le_bytes()[..self.width]);
-                rows.push(entry.ply);
-                rows.push(u8::try_from(index).map_err(|_| damaged())?);
+                nexts.push(u8::try_from(index).map_err(|_| damaged())?);
             }
+            write_group(&mut rows, group, &nexts);
             seal(&mut rows, start);
+            let end = u32::try_from(rows.len()).map_err(|_| too_large())?;
+            ends.extend_from_slice(&end.to_le_bytes());
         }
         let start = output.len();
         output.extend_from_slice(&games[0].key().bytes());
-        let count = u32::try_from(games.len()).map_err(|_| too_large())?;
-        output.extend_from_slice(&count.to_le_bytes());
-        let count = u16::try_from(moves.len()).map_err(|_| damaged())?;
-        output.extend_from_slice(&count.to_le_bytes());
+        // The length of the head goes here.
+        output.extend_from_slice(&[0; 2]);
+        write_number(output, games.len() as u64);
         for (next, counts) in moves {
             output.extend_from_slice(&next.to_le_bytes());
             for count in counts {
-                let count = u32::try_from(count).map_err(|_| too_large())?;
-                output.extend_from_slice(&count.to_le_bytes());
+                write_number(output, count as u64);
             }
         }
+        let length = u16::try_from(output.len() - start + 4).map_err(|_| too_large())?;
+        output[start + 10..start + 12].copy_from_slice(&length.to_le_bytes());
         seal(output, start);
+        output.extend_from_slice(&ends);
         output.extend_from_slice(&rows);
         Ok(())
     }
+}
+
+/// Writes the games of a group with as many bits as the largest number needs.
+fn write_group(output: &mut Vec<u8>, group: &[Entry], nexts: &[u8]) {
+    let apart = |pair: &[Entry]| u64::from(pair[1].game - pair[0].game - 1);
+    let widest = bits(group.windows(2).map(apart).max().unwrap_or(0));
+    let least = group.iter().map(|entry| entry.ply).min().unwrap_or(0);
+    let most = group.iter().map(|entry| entry.ply).max().unwrap_or(0);
+    let ply_bits = bits(u64::from(most - least));
+    let next_bits = bits(u64::from(nexts.iter().copied().max().unwrap_or(0)));
+    output.extend_from_slice(&group[0].game.to_le_bytes());
+    let [widest_byte, ..] = widest.to_le_bytes();
+    let [ply_byte, ..] = ply_bits.to_le_bytes();
+    let [next_byte, ..] = next_bits.to_le_bytes();
+    output.extend_from_slice(&[widest_byte, least, ply_byte, next_byte]);
+    let mut writer = BitWriter::new(output);
+    for (index, entry) in group.iter().enumerate() {
+        if index > 0 {
+            writer.write(apart(&group[index - 1..=index]), widest);
+        }
+        writer.write(u64::from(entry.ply - least), ply_bits);
+        writer.write(u64::from(nexts[index]), next_bits);
+    }
+    writer.finish();
 }
 
 pub(super) fn too_large() -> io::Error {
@@ -778,7 +838,6 @@ fn write_positions(
             let partition = Partition {
                 first: u8::try_from(index).map_err(|_| damaged())?,
                 bucket_bits,
-                width: number_bytes(years.len() as u64),
                 years,
             };
             partition.encode(partition.read(unsorted, &runs[index])?)
@@ -928,12 +987,12 @@ impl PositionIndex {
     }
 
     /// Reads one of the tag values of the indexed games.
-    pub(super) fn value(&self, database: &Database, number: u64) -> io::Result<String> {
+    pub(super) fn value(&self, reader: &mut PartReader<'_>, number: u64) -> io::Result<String> {
         let piece = self
             .pieces
             .partition_point(|piece| piece.covered.values <= number);
         let piece = self.pieces.get(piece).ok_or_else(damaged)?;
-        piece.value(database, number)
+        piece.value(reader, number)
     }
 }
 
@@ -1062,20 +1121,22 @@ impl IndexPiece {
     }
 
     fn verify_stored_lists(&self, mut lists: &[u8]) -> io::Result<()> {
-        let width = number_bytes(self.games()) + 2;
         while !lists.is_empty() {
             let (head, after) = lists
                 .split_at_checked(head_length(lists)?)
                 .ok_or_else(damaged)?;
-            let mut counted = &unseal(head)?[10..];
-            let count = u32::from_le_bytes(crate::read_bytes(&mut counted)?);
-            let count = usize::try_from(count).map_err(|_| damaged())?;
-            let length = count * width + count.div_ceil(GROUP) * 4;
-            let (games, rest) = after.split_at_checked(length).ok_or_else(damaged)?;
-            for group in games.chunks(GROUP * width + 4) {
-                unseal(group)?;
+            let mut counted = unseal(head)?.get(12..).ok_or_else(damaged)?;
+            let count = usize::try_from(read_number(&mut counted)?).map_err(|_| damaged())?;
+            let (ends, after) = after
+                .split_at_checked(count.div_ceil(GROUP) * 4)
+                .ok_or_else(damaged)?;
+            let mut start = 0;
+            for end in ends.as_chunks().0 {
+                let end = u32::from_le_bytes(*end) as usize;
+                unseal(after.get(start..end).ok_or_else(damaged)?)?;
+                start = end;
             }
-            lists = rest;
+            lists = &after[start..];
         }
         Ok(())
     }
@@ -1128,7 +1189,9 @@ impl IndexPiece {
         let block = (games[0] - self.before.games) / BLOCK_GAMES;
         let bytes = self.block(block)?;
         let first = self.before.games + block * BLOCK_GAMES;
-        let mut stored = StoredCards::new(unseal(&bytes)?, first)?;
+        let mut unpacked = Vec::new();
+        let location = unpack_cards(&bytes, &mut unpacked)?;
+        let mut stored = StoredCards::new(&unpacked, location, first);
         let mut cards = Vec::with_capacity(games.len());
         for &wanted in games {
             while stored.next < wanted {
@@ -1177,6 +1240,7 @@ impl IndexPiece {
                 let bytes = self.bytes(blocks[0], length.ok_or_else(damaged)?)?;
                 let mut bytes = bytes.as_slice();
                 let mut visited = T::default();
+                let mut unpacked = Vec::new();
                 let mut row = PgnGameRow::default();
                 for (block, ends) in (first..).zip(blocks.windows(2)) {
                     let length = ends[1].checked_sub(ends[0]);
@@ -1189,7 +1253,8 @@ impl IndexPiece {
                         continue;
                     }
                     let games = self.before.games + block as u64 * BLOCK_GAMES;
-                    let mut stored = StoredCards::new(unseal(block_bytes)?, games)?;
+                    let location = unpack_cards(block_bytes, &mut unpacked)?;
+                    let mut stored = StoredCards::new(&unpacked, location, games);
                     for game in block * CARDS.. {
                         if stored.next == self.covered.games.min(games + BLOCK_GAMES) {
                             break;
@@ -1210,7 +1275,7 @@ impl IndexPiece {
         )
     }
 
-    fn value(&self, database: &Database, number: u64) -> io::Result<String> {
+    fn value(&self, reader: &mut PartReader<'_>, number: u64) -> io::Result<String> {
         let number = number - self.before.values;
         let block = number / VALUE_STRIDE;
         let start = self.value_offset(block)?;
@@ -1220,7 +1285,8 @@ impl IndexPiece {
             self.covered.values_length
         };
         let length = end.checked_sub(start).ok_or_else(damaged)?;
-        let bytes = database.reader(VALUES, start)?.read_vec(length)?;
+        reader.seek(start)?;
+        let bytes = reader.read_vec(length)?;
         let mut rest = bytes.as_slice();
         let mut value = rest;
         for _ in 0..=number % VALUE_STRIDE {
@@ -1283,28 +1349,50 @@ impl IndexPiece {
                 }
             }
         }
-        let width = 2 + number_bytes(self.games());
-        let rare = bucket.len() / width;
-        // Positions are ordered by the bits that follow those of the bucket.
-        let mut low = 0;
-        let mut high = rare;
-        while low < high {
-            let middle = low.midpoint(high);
-            if bucket[middle * width..][..2] < tag[..] {
-                low = middle + 1;
-            } else {
-                high = middle;
+        // Another position can have the same tag.
+        let tag = u64::from(u16::from_be_bytes(tag) >> (16 - TAG_BITS));
+        let candidates = self.rare_games(bucket, tag)?;
+        Ok(Games::Candidates(candidates))
+    }
+
+    fn rare_games(&self, mut bucket: &[u8], wanted: u64) -> io::Result<Vec<u64>> {
+        let count = usize::try_from(read_number(&mut bucket)?).map_err(|_| damaged())?;
+        let [apart] = crate::read_bytes(&mut bucket)?;
+        if count > bucket.len() * 8 || u32::from(apart) > TAG_BITS {
+            return Err(damaged());
+        }
+        let mut reader = BitReader::new(bucket);
+        let mut runs: Vec<(u64, usize)> = Vec::with_capacity(count);
+        let mut tag = 0;
+        for index in 0..count {
+            let distance = reader.read_mostly_small(u32::from(apart))?;
+            tag += distance;
+            match runs.last_mut() {
+                Some((_, run)) if distance == 0 && index > 0 => *run += 1,
+                _ => runs.push((tag, 1)),
             }
         }
-        let mut candidates: Vec<_> = bucket[low * width..]
-            .chunks_exact(width)
-            .take_while(|entry| entry[..2] == tag)
-            .map(|entry| self.before.games + read_fixed(&entry[2..]))
-            .collect();
-        // Another position can have the same tag.
-        candidates.sort_unstable();
-        candidates.dedup();
-        Ok(Games::Candidates(candidates))
+        let all = bits(self.games().checked_sub(1).ok_or_else(damaged)?);
+        for (tag, run) in runs {
+            if tag > wanted {
+                break;
+            }
+            let low = game_bits(all, run);
+            let mut game = self.before.games + reader.read(all);
+            if tag == wanted {
+                let mut games = Vec::with_capacity(run);
+                games.push(game);
+                for _ in 1..run {
+                    game += reader.read_mostly_small(low)? + 1;
+                    games.push(game);
+                }
+                return Ok(games);
+            }
+            for _ in 1..run {
+                reader.read_mostly_small(low)?;
+            }
+        }
+        Ok(Vec::new())
     }
 
     /// The games to replay for a position, in ascending order.
@@ -1322,23 +1410,23 @@ impl IndexPiece {
         let available = usize::try_from(self.length.saturating_sub(offset)).unwrap_or(usize::MAX);
         let mut start = self.bytes(offset, available.min(LIST_START))?;
         let length = head_length(&start)?;
-        let moves = (length - 20) / LIST_COUNTS;
+        if start.len() < length {
+            start = self.bytes(offset, length)?;
+        }
         let mut head = unseal(start.get(..length).ok_or_else(damaged)?)?;
         if crate::read_bytes(&mut head)? != key.bytes() {
             return Ok(None);
         }
-        let count = u32::from_le_bytes(crate::read_bytes(&mut head)?);
-        let count = usize::try_from(count).map_err(|_| damaged())?;
-        head = &head[2..];
-        let mut codes = Vec::with_capacity(moves);
-        let mut counts = Vec::with_capacity(moves);
-        for _ in 0..moves {
+        head = head.get(2..).ok_or_else(damaged)?;
+        let count = usize::try_from(read_number(&mut head)?).map_err(|_| damaged())?;
+        let mut codes = Vec::new();
+        let mut counts = Vec::new();
+        while !head.is_empty() {
             let next = u16::from_le_bytes(crate::read_bytes(&mut head)?);
             codes.push((next != LINE_END).then_some(next));
             let mut row = [0; 4];
             for count in &mut row {
-                *count = usize::try_from(u32::from_le_bytes(crate::read_bytes(&mut head)?))
-                    .map_err(|_| damaged())?;
+                *count = usize::try_from(read_number(&mut head)?).map_err(|_| damaged())?;
             }
             counts.push(row);
         }
@@ -1466,39 +1554,85 @@ impl IndexPiece {
         wanted: usize,
         mut visit: impl FnMut(ListedGame) -> io::Result<()>,
     ) -> io::Result<()> {
-        let width = number_bytes(self.games()) + 2;
-        let sealed = GROUP * width + 4;
         let skipped = rank / GROUP;
         let first = skipped * GROUP;
         let end = ((rank + wanted).div_ceil(GROUP) * GROUP).min(list.count);
         let count = end.checked_sub(first).ok_or_else(damaged)?;
-        let offset = skipped * sealed;
-        let length = count * width + count.div_ceil(GROUP) * 4;
-        let read;
-        let bytes = if let Some(bytes) = list.start.get(offset..offset + length) {
-            bytes
-        } else {
-            read = self.bytes(list.games + offset as u64, length)?;
-            read.as_slice()
+        if count == 0 {
+            return Ok(());
+        }
+        // The first entry is the end of the group before.
+        let read_part = |start: usize, end: usize| -> io::Result<Cow<'_, [u8]>> {
+            if let Some(bytes) = list.start.get(start..end) {
+                return Ok(Cow::Borrowed(bytes));
+            }
+            let length = end.checked_sub(start).ok_or_else(damaged)?;
+            Ok(Cow::Owned(self.bytes(list.games + start as u64, length)?))
         };
+        let directory = list.count.div_ceil(GROUP) * 4;
+        let before_first = skipped.min(1);
+        let last = skipped + count.div_ceil(GROUP);
+        let ends = read_part((skipped - before_first) * 4, last * 4)?;
+        let mut ends = ends.as_chunks().0.iter();
+        let mut next_end = || {
+            let end = ends.next().ok_or_else(damaged)?;
+            Ok::<_, io::Error>(u32::from_le_bytes(*end) as usize)
+        };
+        let start = if before_first == 1 { next_end()? } else { 0 };
+        let group_ends: Vec<_> = (0..count.div_ceil(GROUP))
+            .map(|_| next_end())
+            .collect::<io::Result<_>>()?;
+        let end = group_ends[group_ends.len() - 1];
+        let bytes = read_part(directory + start, directory + end)?;
         let mut before = rank - first;
-        for group in bytes.chunks(sealed) {
-            for entry in unseal(group)?.chunks_exact(width).skip(before) {
-                let [ply, next] = [entry[width - 2], entry[width - 1]];
-                let next = usize::from(next);
+        let mut group_start = start;
+        let mut left = count;
+        for group_end in group_ends {
+            let group = group_start
+                .checked_sub(start)
+                .and_then(|from| bytes.get(from..group_end.checked_sub(start)?))
+                .ok_or_else(damaged)?;
+            group_start = group_end;
+            let mut group = unseal(group)?;
+            let first = u32::from_le_bytes(crate::read_bytes(&mut group)?);
+            let [widest, least, ply_bits, next_bits] = crate::read_bytes::<4>(&mut group)?;
+            let [widest, ply_bits, next_bits] = [widest, ply_bits, next_bits].map(u32::from);
+            if widest > 32 || ply_bits > 8 || next_bits > 8 {
+                return Err(damaged());
+            }
+            let mut reader = BitReader::new(group);
+            let mut number = self.before.games + u64::from(first);
+            for index in 0..left.min(GROUP) {
+                if index > 0 {
+                    number += reader.read(widest) + 1;
+                }
+                let ply = least.saturating_add(reader.read(ply_bits).to_le_bytes()[0]);
+                let next = usize::from(reader.read(next_bits).to_le_bytes()[0]);
+                if index < before {
+                    continue;
+                }
                 if next >= list.moves.len() {
                     return Err(damaged());
                 }
                 visit(ListedGame {
-                    number: self.before.games + read_fixed(&entry[..width - 2]),
+                    number,
                     ply: (ply != u8::MAX).then_some(usize::from(ply)),
                     next,
                 })?;
             }
+            left -= left.min(GROUP);
             before = 0;
         }
         Ok(())
     }
+}
+
+/// Unpacks the cards of a block, and returns where its first game lies.
+fn unpack_cards(block: &[u8], cards: &mut Vec<u8>) -> io::Result<Location> {
+    let mut input = unseal(block)?;
+    let location = read_location(&mut input)?;
+    packing::unpack(input, MOST_CARDS, cards)?;
+    Ok(location)
 }
 
 /// The cards of one block, read one after the other.
@@ -1517,9 +1651,8 @@ struct StoredCards<'a> {
 }
 
 impl<'a> StoredCards<'a> {
-    fn new(mut input: &'a [u8], first: u64) -> io::Result<Self> {
-        let location = read_location(&mut input)?;
-        Ok(Self {
+    fn new(input: &'a [u8], location: Location, first: u64) -> Self {
+        Self {
             input,
             next: first,
             move_index: location.move_index,
@@ -1528,7 +1661,7 @@ impl<'a> StoredCards<'a> {
             moves: 0,
             set_up: None,
             texts: [&[]; 7],
-        })
+        }
     }
 
     fn has_text(&self, index: usize) -> bool {

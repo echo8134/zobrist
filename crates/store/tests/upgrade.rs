@@ -21,6 +21,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const FIXTURE: &[u8] = include_bytes!("fixtures/version-1.zobrist");
 /// 130 games with an index.
 const VERSION_2: &[u8] = include_bytes!("fixtures/version-2.zobrist");
+/// The games of `games`, and the fourth again, which was added later.
+const VERSION_3: &[u8] = include_bytes!("fixtures/version-3.zobrist");
 
 struct Directory(PathBuf);
 
@@ -230,7 +232,7 @@ fn an_upgraded_collection_holds_the_same_games_and_can_be_searched() -> Result<(
         Database::open(&path),
         Err(OpenError::Version {
             found: 1,
-            expected: 3
+            expected: 4
         })
     ));
     upgrade(&path)?;
@@ -264,7 +266,7 @@ fn a_collection_of_version_2_keeps_its_games_and_gets_a_new_index() -> Result<()
         Database::open(&path),
         Err(OpenError::Version {
             found: 2,
-            expected: 3
+            expected: 4
         })
     ));
     upgrade(&path)?;
@@ -294,6 +296,34 @@ fn a_collection_of_version_2_keeps_its_games_and_gets_a_new_index() -> Result<()
     let list = database.query(&query, Some(NonZeroUsize::MIN))?;
     let numbers: Vec<_> = list.rows.iter().map(|row| row.number).collect();
     assert_eq!((list.total, numbers), (6, vec![86, 102, 118, 88, 104, 120]));
+    assert_eq!(directory.files()?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_collection_of_version_3_keeps_every_kind_of_move() -> Result<()> {
+    let directory = Directory::new("version-3")?;
+    let path = directory.0.join("games.zobrist");
+    fs::write(&path, VERSION_3)?;
+    assert!(matches!(
+        Database::open(&path),
+        Err(OpenError::Version {
+            found: 3,
+            expected: 4
+        })
+    ));
+    upgrade(&path)?;
+    let mut games = games()?;
+    games.push(games[3].clone());
+    let mut database = Database::open(&path)?;
+    database.verify()?;
+    let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+    assert_eq!(read, games);
+    let saves = database
+        .saves()
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let games: Vec<_> = saves.iter().map(|(_, games)| *games).collect();
+    assert_eq!(games, [201, 201, 200, 200]);
     assert_eq!(directory.files()?, 1);
     Ok(())
 }
