@@ -61,7 +61,8 @@ use crate::codec::{
 use crate::storage::{Source, VALUES};
 use crate::writer::Output;
 use crate::{
-    Database, HeaderRanges, PendingWrite, PgnGameRow, SearchText, StagingDirectory, pgn_year,
+    Database, HeaderRanges, PendingWrite, PgnGameRow, PlayerSearch, SearchText, StagingDirectory,
+    pgn_year,
 };
 
 const FOOTER: usize = 11 * 8 + 4 * 4;
@@ -348,8 +349,8 @@ impl Wanted {
 #[derive(Debug, Default)]
 pub(super) struct Narrowing {
     pub wanted: Option<Wanted>,
-    /// Each is in the name of White or Black.
-    pub players: Vec<SearchText>,
+    /// Each finds White or Black.
+    pub players: Vec<PlayerSearch>,
     /// Each is in the event.
     pub events: Vec<SearchText>,
     pub ranges: HeaderRanges,
@@ -359,7 +360,7 @@ impl Narrowing {
     fn may_name(&self, [white, black, _, event]: [&[u8]; 4]) -> bool {
         let mut players = self.players.iter();
         let mut events = self.events.iter();
-        players.all(|name| name.may_be_in_name(white) || name.may_be_in_name(black))
+        players.all(|player| player.may_be_in_name(white) || player.may_be_in_name(black))
             && events.all(|part| part.may_be_in_name(event))
     }
 }
@@ -1149,14 +1150,18 @@ impl IndexPiece {
                     }
                     let block_bytes = unseal(block_bytes)?;
                     // A block has every text of its games at least once in full.
-                    let mut names = narrowing.players.iter().chain(&narrowing.events).peekable();
-                    if names.peek().is_some() {
+                    let Narrowing {
+                        players, events, ..
+                    } = narrowing;
+                    if !players.is_empty() || !events.is_empty() {
                         lowercase.clear();
                         // Behind the place of its first game.
                         lowercase
                             .extend_from_slice(&block_bytes[LOCATION.min(block_bytes.len())..]);
                         lowercase.make_ascii_lowercase();
-                        if !names.all(|name| name.may_be_in(&lowercase)) {
+                        if !players.iter().all(|player| player.may_be_in(&lowercase))
+                            || !events.iter().all(|event| event.may_be_in(&lowercase))
+                        {
                             continue;
                         }
                     }

@@ -15,7 +15,7 @@ use zobrist_core::editor::{self, GameEditor, Place};
 use zobrist_core::game::{AnnotationSymbol, Game, MainLine, Move};
 use zobrist_store::{
     AnnotationQuery, Database, GameColumn, GameQuery, HeaderRanges, MaterialQuery, NameColumn,
-    NameKind, NameQuery, PlacementQuery, SearchText, SideMaterial, pgn_eco, pgn_year,
+    NameKind, NameQuery, PlacementQuery, PlayerSearch, SearchText, SideMaterial, pgn_eco, pgn_year,
 };
 
 use super::database_collection::{
@@ -350,15 +350,15 @@ impl HeaderFilters {
     ) -> io::Result<impl Fn(&zobrist_store::PgnGameRow) -> bool + use<>> {
         let years = year_range(self.since, self.until)?;
         let ranges = self.ranges()?;
-        let [player, event, opponent, white, black] =
-            [player, event, &self.opponent, &self.white, &self.black]
-                .map(|text| SearchText::new(text.trim()));
+        let event = SearchText::new(event.trim());
+        let [player, opponent, white, black] = [player, &self.opponent, &self.white, &self.black]
+            .map(|text| PlayerSearch::new(text.trim()));
         Ok(move |row: &zobrist_store::PgnGameRow| {
-            white.is_in(&row.white)
-                && black.is_in(&row.black)
+            white.finds(&row.white)
+                && black.finds(&row.black)
                 && event.is_in(&row.event)
-                && (player.is_in(&row.white) && opponent.is_in(&row.black)
-                    || player.is_in(&row.black) && opponent.is_in(&row.white))
+                && (player.finds(&row.white) && opponent.finds(&row.black)
+                    || player.finds(&row.black) && opponent.finds(&row.white))
                 && self
                     .players
                     .iter()
@@ -1530,6 +1530,34 @@ mod tests {
             (json!({"extra": {"black": "lukasz"}}), json!([2])),
             (json!({"extra": {"players": ["Muller"]}}), json!([2])),
             (json!({"extra": {"tournament": "Kraków Open"}}), json!([1])),
+        ] {
+            assert_eq!(listed(&path, &filters), expected, "{filters}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn filters_find_a_player_whatever_the_order_of_the_words() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("games.pgn");
+        let path = directory.path().join("Club.zobrist");
+        fs::write(
+            &source,
+            "[Event \"Club Open\"]\n[White \"Yılmaz, Işıl\"]\n[Black \"Carlsen, Magnus\"]\n\n1. e4 *\n\n\
+             [Event \"Club Open\"]\n[White \"Carlsen, Tom\"]\n[Black \"Yılmaz, Işıl\"]\n\n1. e4 *\n",
+        )?;
+        import_pgn(&source, &path, |_| Ok(())).unwrap();
+        for (filters, expected) in [
+            (json!({"player": " isil yilmaz "}), json!([1, 2])),
+            (json!({"player": "m carlsen"}), json!([1])),
+            (
+                json!({"player": "tom carlsen", "extra": {"opponent": "isil yilmaz"}}),
+                json!([2]),
+            ),
+            (json!({"extra": {"white": "isil yilmaz"}}), json!([1])),
+            (json!({"extra": {"black": "isil yilmaz"}}), json!([2])),
+            (json!({"extra": {"players": ["Magnus Carlsen"]}}), json!([])),
+            (json!({"event": "open club"}), json!([])),
         ] {
             assert_eq!(listed(&path, &filters), expected, "{filters}");
         }

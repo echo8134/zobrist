@@ -61,7 +61,9 @@ export function gamesInView(
   rows: GameRow[],
   { search, result, sort, descending }: Omit<GameView, "page">,
 ) {
-  const words = searchText(search).trim().split(/\s+/).filter(Boolean);
+  const words = searchText(search)
+    .split(/[\s,]+/)
+    .filter(Boolean);
   const matches =
     !words.length && !result
       ? rows

@@ -1,4 +1,4 @@
-import { searchText } from "../../controls/searchText";
+import { playerSearch, searchText } from "../../controls/searchText";
 import type { BroadcastEvent } from "../../generated/BroadcastEvent";
 import type { BroadcastGame } from "../../generated/BroadcastGame";
 import type { BroadcastRound } from "../../generated/BroadcastRound";
@@ -34,12 +34,14 @@ export function searchBroadcasts(
   text: string,
 ) {
   const query = searchText(text.trim());
+  const isPlayer = playerSearch(text.trim());
   return events.flatMap((event) => {
     const matches = recent.flatMap(({ eventId, round, snapshot, games }) =>
       eventId !== event.id
         ? []
         : games.flatMap((game, index) =>
-            [game.white, game.black, game.eco, game.opening].some((field) =>
+            [game.white, game.black].some(isPlayer) ||
+            [game.eco, game.opening].some((field) =>
               searchText(field).includes(query),
             )
               ? [{ game, round, snapshot, index }]

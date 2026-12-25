@@ -2097,6 +2097,84 @@ fn a_search_ignores_accents_and_takes_special_letters_as_plain_ones() {
 }
 
 #[test]
+fn a_player_is_found_whatever_the_order_of_the_words() {
+    let directory = Directory::new("word-order").unwrap();
+    let path = directory.0.join("games");
+    let players = [
+        "Yılmaz, Işıl",
+        "Carlsen, Magnus",
+        "Carlsen, Tom",
+        "Smith, John",
+        "Vachier-Lagrave, Maxime",
+        "García Márquez, José Luis",
+        "Magnus Berg",
+        "Li, Li",
+    ];
+    let mut writer = DatabaseWriter::create(&path).unwrap();
+    for player in players {
+        let tags = vec![tag("White", player), tag("Event", "Tata Steel Masters")];
+        let game = GameBuilder::new(tags, Chess::default()).finish(Outcome::Unknown);
+        writer.push(&game).unwrap();
+    }
+    writer.finish().unwrap();
+    let mut database = Database::open(&path).unwrap();
+    for (find, expected) in [
+        ("yilmaz isil", vec!["Yılmaz, Işıl"]),
+        ("isil yilmaz", vec!["Yılmaz, Işıl"]),
+        ("Işıl,Yılmaz", vec!["Yılmaz, Işıl"]),
+        ("  isil   yil ", vec!["Yılmaz, Işıl"]),
+        ("magnus carlsen", vec!["Carlsen, Magnus"]),
+        ("m. carlsen", vec!["Carlsen, Magnus"]),
+        ("carlsen, m", vec!["Carlsen, Magnus"]),
+        ("carlsen", vec!["Carlsen, Magnus", "Carlsen, Tom"]),
+        ("arlsen, t", vec!["Carlsen, Tom"]),
+        ("tom arlsen", vec![]),
+        ("smith s", vec![]),
+        ("s smith", vec![]),
+        ("maxime lagrave", vec!["Vachier-Lagrave, Maxime"]),
+        ("jose garcia marquez", vec!["García Márquez, José Luis"]),
+        ("magnus tom", vec![]),
+        ("li l", vec!["Li, Li"]),
+        ("li li li", vec![]),
+        ("-", vec!["Vachier-Lagrave, Maxime"]),
+        (", ,", vec![]),
+    ] {
+        let query = GameQuery {
+            players: vec![find.into()],
+            ..GameQuery::default()
+        };
+        let list = database.query(&query, None).unwrap();
+        let found: Vec<_> = list.rows.iter().map(|row| row.white.as_str()).collect();
+        assert_eq!(found, expected, "{find}");
+        let names = NameQuery {
+            kind: NameKind::Player,
+            find: find.into(),
+            sort: NameColumn::Name,
+            descending: false,
+        };
+        let names = database.names(&names, NonZeroUsize::MIN, |_| true).unwrap();
+        let mut found: Vec<_> = names.rows.iter().map(|row| row.name.as_str()).collect();
+        found.sort_by_key(|name| players.iter().position(|player| player == name));
+        assert_eq!(found, expected, "{find}");
+    }
+    for (find, expected) in [("steel mas", 8), ("masters steel", 0)] {
+        let event = GameQuery {
+            events: vec![find.into()],
+            ..GameQuery::default()
+        };
+        assert_eq!(database.query(&event, None).unwrap().total, expected);
+        let names = NameQuery {
+            kind: NameKind::Event,
+            find: find.into(),
+            sort: NameColumn::Name,
+            descending: false,
+        };
+        let names = database.names(&names, NonZeroUsize::MIN, |_| true).unwrap();
+        assert_eq!(names.total, expected.min(1), "{find}");
+    }
+}
+
+#[test]
 fn numbered_pages_and_extra_filters_keep_original_numbers_in_both_directions() {
     let directory = Directory::new("numbered-pages").unwrap();
     let path = directory.0.join("games");

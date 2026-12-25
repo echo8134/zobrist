@@ -273,6 +273,17 @@ test("searches for games and files ignore accents", () => {
     expect(collectionEntries([file], search, "")).toEqual([file]);
 });
 
+test("a search for games ignores commas and the order of names", () => {
+  const row = games[0];
+  if (!row) throw new Error("no game");
+  const game = { ...row, white: "Yılmaz, Işıl", event: "Club Open" };
+  for (const search of ["isil yilmaz", "Işıl, Yılmaz", "isil,yilmaz", ", isil"])
+    expect(gamesInView([game], { ...firstView, search })).toEqual([game]);
+  expect(gamesInView([game], { ...firstView, search: "isil, tom" })).toEqual(
+    [],
+  );
+});
+
 test("a late list read cannot replace a newer PGN or take focus from another file", async () => {
   const first = {
     kind: "File",
