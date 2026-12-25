@@ -59,18 +59,25 @@ type Page = "Databases" | DatabaseEntry;
 /** The pages over the board. The back key of the system closes the last one. */
 function usePages() {
   const [pages, setPages] = useState<readonly Page[]>([]);
+  // An import can open a page long after the player left the one where it began.
+  const newest = useRef(pages);
+  const show = useCallback((next: readonly Page[]) => {
+    newest.current = next;
+    setPages(next);
+  }, []);
   useEffect(() => {
     history.replaceState(0, "");
     const goBack = ({ state }: PopStateEvent) =>
-      setPages((open) => open.slice(0, Number(state)));
+      show(newest.current.slice(0, Number(state)));
     addEventListener("popstate", goBack);
     return () => removeEventListener("popstate", goBack);
-  }, []);
+  }, [show]);
   return {
     pages,
     open: (page: Page) => {
-      history.pushState(pages.length + 1, "");
-      setPages([...pages, page]);
+      if (newest.current.at(-1) === page) return;
+      show([...newest.current, page]);
+      history.pushState(newest.current.length, "");
     },
     back: () => history.back(),
     // Going no step back would load the page again.
@@ -137,7 +144,7 @@ export function Phone() {
   /** The notation keeps an unfinished comment under this object, so each game has its own. */
   const identity = useMemo(() => ({ game: tab?.game }), [tab?.game]);
   const { pages, open: openPage, back, toBoard } = usePages();
-  const databases = useDatabases();
+  const databases = useDatabases(() => openPage("Databases"));
   const [asked, setAsked] = useState<Asked>();
   const replace = async (openNext: () => Promise<unknown>, failed: string) => {
     setProblem(undefined);
