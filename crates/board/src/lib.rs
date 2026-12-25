@@ -13,6 +13,7 @@ pub use drawing::{BoardShapes, ShapeEdit, ShapeEditFields};
 pub use edit::{EditableTag, MoveAction, MoveEdit, Promotion};
 pub use picture::{
     CurrentPlace, EditorPicture, GameResult, LegalMove, MoveEvaluation, MoveSquares, MoveSymbol,
-    NotationMove, OpeningName, PositionSymbol, RecordedClock, Side, Tag, comment_texts, pgn_text,
+    NotationMove, OpeningName, PositionSymbol, RecordedClock, Side, Tag, comment_texts, first_game,
+    pgn_text,
 };
 pub use position::{PositionDraft, PositionFields, PositionInput, square, start_position};
