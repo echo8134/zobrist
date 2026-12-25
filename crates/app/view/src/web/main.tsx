@@ -34,7 +34,7 @@ import {
   openSession,
   type Session,
 } from "./Login";
-import { sitePages, UserPage } from "./pages";
+import { sitePages, useSignOut } from "./pages";
 import { References } from "./References";
 import { keepSentGame, takeSentGame } from "./sentGame";
 import { startWebTheme } from "./theme";
@@ -289,6 +289,11 @@ function Workspace({
     };
   }, [api, retry, signOut, update]);
   useUnloadWarning(dirty || saving);
+  const { signingOut, question: signOutQuestion } = useSignOut({
+    api,
+    signOut,
+    reopen: () => setGeneration(generation + 1),
+  });
 
   const offline = status === "offline" && (
     <p className="notice" role="alert">
@@ -319,6 +324,7 @@ function Workspace({
     return (
       <RecordActivity value={activity.record}>
         {question}
+        {signOutQuestion}
         {offline}
         <div hidden={status !== "ready"}>
           <AppFrame
@@ -326,23 +332,15 @@ function Workspace({
             api={api}
             account={user.id}
             site={sitePages({
-              user: (
-                <UserPage
-                  api={api}
-                  user={user}
-                  signOut={signOut}
-                  reopen={() => setGeneration(generation + 1)}
-                />
-              ),
+              api,
+              account: user,
+              signingOut,
               feedback: (
                 <FeedbackForm
                   api={api}
                   draft={feedback}
                   setDraft={setFeedback}
                 />
-              ),
-              administration: user.administrator && (
-                <Administration api={api} />
               ),
               privacy,
             })}

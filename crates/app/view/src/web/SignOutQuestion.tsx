@@ -16,16 +16,16 @@ type Props = {
 
 /** Signing out removes the open games from the browser, so unsaved ones need an answer first. */
 export function SignOutQuestion({ unsaved, save, signOut, stay }: Props) {
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<"saving" | "leaving">();
   const [problem, setProblem] = useState<string>();
   const games = unsaved === 1 ? "1 game" : `${unsaved} games`;
   async function saveFirst() {
-    setSaving(true);
+    setBusy("saving");
     setProblem(undefined);
     const reason = await save();
     if (reason === undefined) return signOut();
     setProblem(reason);
-    setSaving(false);
+    setBusy(undefined);
   }
   return (
     <dialog
@@ -39,7 +39,7 @@ export function SignOutQuestion({ unsaved, save, signOut, stay }: Props) {
       onKeyDown={(event) => event.stopPropagation()}
       onCancel={(event) => {
         event.preventDefault();
-        if (!saving) stay();
+        if (!busy) stay();
       }}
     >
       <h2 id="sign-out-message">Save {games} before you sign out?</h2>
@@ -51,7 +51,7 @@ export function SignOutQuestion({ unsaved, save, signOut, stay }: Props) {
         <button
           type="button"
           className="actionButton"
-          disabled={saving}
+          disabled={!!busy}
           onClick={stay}
         >
           Cancel
@@ -59,18 +59,21 @@ export function SignOutQuestion({ unsaved, save, signOut, stay }: Props) {
         <button
           type="button"
           className="actionButton"
-          disabled={saving}
-          onClick={signOut}
+          disabled={!!busy}
+          onClick={() => {
+            setBusy("leaving");
+            signOut();
+          }}
         >
           Discard and sign out
         </button>
         <button
           type="button"
           className="actionButton mainButton"
-          disabled={saving}
+          disabled={!!busy}
           onClick={() => void saveFirst()}
         >
-          {saving ? "Saving…" : "Save and sign out"}
+          {busy === "saving" ? "Saving…" : "Save and sign out"}
         </button>
       </div>
     </dialog>
