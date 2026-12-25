@@ -70,14 +70,7 @@ impl DatabaseGame {
         let game = editor.game();
         Self {
             number,
-            tags: game
-                .tags()
-                .iter()
-                .map(|tag| Tag {
-                    name: tag.name.clone(),
-                    value: tag.value.clone(),
-                })
-                .collect(),
+            tags: game.tags().iter().map(Tag::from).collect(),
             result: game.result().into(),
             set_up: start != Chess::default(),
             fen: fen(&start),

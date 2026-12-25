@@ -17,7 +17,7 @@ use zobrist_store::{
     compose_collection, import_pgn_export_for_task, read_pgn_game,
 };
 
-use crate::ipc::drawing::BoardShapes;
+use crate::ipc::BoardShapes;
 use crate::ipc::file_collection::new_database_name;
 use crate::ipc::local_library::{self, LibraryFolder, plain};
 use crate::ipc::{DatabaseGame, MoveSquares};
@@ -68,6 +68,13 @@ impl CollectionCard {
 
     pub(super) fn training() -> Self {
         Self::untitled([CollectionUse::Training])
+    }
+
+    pub(in crate::ipc) fn reference(title: String) -> Self {
+        Self {
+            title,
+            ..Self::untitled([CollectionUse::Reference])
+        }
     }
 
     /// The sides whose moves the player prepares in this collection.
@@ -657,7 +664,7 @@ pub(in crate::ipc) fn keep_reference(directory: &Path, game: Game) -> io::Result
         None => own_folder(directory)?.join(REFERENCE_GAMES),
     };
     if !path.try_exists()? {
-        let card = Some(CollectionCard::untitled([CollectionUse::Reference]));
+        let card = Some(CollectionCard::reference(String::new()));
         save_new(directory, &[game], &path, card, &PendingWrite::default())?;
         return Ok(path);
     }

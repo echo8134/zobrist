@@ -17,4 +17,9 @@ side: Side | null,
 /**
  * How many new positions to ask, or none for all at once.
  */
-new: NewPositions | null, };
+new: NewPositions | null, 
+/**
+ * The games to go through once, whatever the player knows. Without any, the training asks
+ * what is new or due in the whole repertoire.
+ */
+games: number[], };
