@@ -118,6 +118,8 @@ export const cloudMessages: Record<CloudRefusal, string> = {
     "Zobrist Cloud could not be reached. Check your connection and try again.",
   Expired: "The Zobrist Cloud session has expired. Reconnect to continue.",
   CollectionMissing: "This collection is no longer available.",
+  TooManyDownloads:
+    "You started or continued too many downloads within 24 hours. Try again later.",
   GameMissing: "This game is no longer in the collection.",
   PageMissing: "This page is no longer available.",
   Mismatch: "This game does not reach the board position at the listed move.",
