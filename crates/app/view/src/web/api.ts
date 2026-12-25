@@ -1,4 +1,5 @@
 import type { GameEdit } from "../component";
+import type { ActivityAnswer, ActivityEvent } from "../controls/activityEvents";
 import type { GamePicture } from "../generated/GamePicture";
 import type { MoveAction } from "../generated/MoveAction";
 
@@ -72,6 +73,13 @@ export type AnalysisPicture = Omit<
   | "tablebaseUnavailableReason"
   | "database"
 >;
+
+/** An event as the server takes it. The time is in seconds since 1970. */
+export type ActivityEntry = { time: number } & (
+  | Exclude<ActivityEvent, { kind: "clicked" }>
+  /** The count says how many times in a row. */
+  | (Extract<ActivityEvent, { kind: "clicked" }> & { count: number })
+);
 
 const promotionLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
 
@@ -264,6 +272,24 @@ export function client(
         body: JSON.stringify({ to, key }),
       }),
     stopEmails: () => request<Destination>("admin/email", { method: "DELETE" }),
+    /** The answer of the account, null before the first one, or 404 from a server without a log. */
+    activity: () => request<ActivityAnswer | null>("activity/settings"),
+    answerActivity: (answer: ActivityAnswer) =>
+      request<ActivityAnswer>("activity/settings", {
+        method: "PUT",
+        body: JSON.stringify(answer),
+      }),
+    sendActivity: (batch: string, entries: ActivityEntry[]) =>
+      request<{ skipped: number }>("activity", {
+        method: "POST",
+        body: JSON.stringify({
+          batch,
+          app: "web",
+          sent: Math.floor(Date.now() / 1000),
+          entries,
+        }),
+      }),
+    forgetActivity: () => request<null>("activity", { method: "DELETE" }),
     analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>
       request<Analysis>(

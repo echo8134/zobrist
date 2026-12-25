@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -14,6 +15,7 @@ import {
   isSaveKey,
 } from "../component";
 import { AnnotationPanel } from "../controls/AnnotationPanel";
+import { RecordActivity } from "../controls/activityEvents";
 import { variationTools } from "../controls/moveTools";
 import { NotationFace } from "../controls/Notation";
 import type { GamePicture } from "../generated/GamePicture";
@@ -62,8 +64,11 @@ export function AnalysisWorkspace({
 }) {
   const [identity] = useState(() => ({}));
   const [bottomSide, setBottomSide] = useState<Side>("white");
-  const turnBoard = () =>
+  const record = use(RecordActivity);
+  const turnBoard = () => {
+    record({ kind: "clicked", button: "flip-board" });
     setBottomSide((side) => (side === "white" ? "black" : "white"));
+  };
   // A host may pass a new function with each render, and that must not reach into a drag.
   const latestEdit = useRef(edit);
   useLayoutEffect(() => {

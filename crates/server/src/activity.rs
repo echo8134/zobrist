@@ -132,6 +132,7 @@ enum Event {
 enum Page {
     Analyses,
     Assistant,
+    Cloud,
     Collections,
     Comments,
     Databases,
@@ -146,6 +147,7 @@ enum Page {
     OpeningRepertoire,
     Settings,
     Tactics,
+    User,
 }
 
 #[derive(Deserialize, Serialize)]

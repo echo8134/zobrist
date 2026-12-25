@@ -18,6 +18,7 @@ const hooks = vi.hoisted(() => ({
   next: 0,
   due: [] as (() => void)[],
   changed: false,
+  record: vi.fn(),
 }));
 vi.mock("react", async (original) => {
   function cell(first: () => unknown) {
@@ -28,6 +29,7 @@ vi.mock("react", async (original) => {
   }
   return {
     ...(await original<typeof import("react")>()),
+    use: () => hooks.record,
     useCallback: (run: unknown) => run,
     useMemo: (make: () => unknown) => make(),
     useRef: (current: unknown) => cell(() => ({ current })).value,
@@ -80,12 +82,14 @@ type Part = ReactElement<{
   onClick?: (event: object) => void;
   onChange?: (event: object) => void;
   onKeyDown?: (event: object) => void;
+  onBlur?: (event: object) => void;
   onSubmit?: (event: object) => void;
   run?: () => void;
   entries?: { name?: string; run?: () => void }[];
   picture?: { place: number[] };
   edit?: (intent: object) => void;
   focused?: boolean;
+  onSave?: () => void;
   panel?: { content: ReactNode };
   controls?: Record<string, ReactNode>;
   active?: boolean;
@@ -123,6 +127,7 @@ let page: ReactNode;
 let editor: Editor | undefined;
 let focus: string | undefined;
 let collections: User["collections"];
+let privacy: ReactNode;
 /** What the Cloud panel was given last, or nothing while the page has no panel. */
 let panel: CloudPanel | undefined;
 
@@ -168,6 +173,8 @@ function draw() {
       },
       account: <button type="submit">Sign out</button>,
       feedback: null,
+      administration: "Accounts",
+      privacy,
     });
     for (const { props } of parts(page)) {
       const { ref, children } = props;
@@ -180,6 +187,7 @@ function draw() {
           },
           select: () => {},
         }),
+        requestSubmit: () => {},
       };
     }
     for (const run of hooks.due.splice(0)) run();
@@ -285,6 +293,8 @@ function openWindow(innerWidth: number, innerHeight = 800) {
 }
 
 beforeEach(() => {
+  hooks.record.mockClear();
+  privacy = false;
   hooks.cells.length = 0;
   hooks.due.length = 0;
   keys.clear();
@@ -610,6 +620,55 @@ test("User holds the account controls and Settings the themes of the desktop app
     ["Chessnut", "/pieces/chessnut/LICENSE.txt"],
     ["Studio", "/pieces/studio/LICENSE.txt"],
     ["Firi", "/pieces/firi/LICENSE.txt"],
+  ]);
+});
+
+test("Settings offers Privacy only beside a server with a log", async () => {
+  privacy = "Switches";
+  await settle();
+  await press("Settings");
+  const controls = parts(page).find(({ props }) => props.controls)?.props
+    .controls;
+  expect(Object.entries(controls ?? {}).at(-1)).toEqual([
+    "Privacy",
+    "Switches",
+  ]);
+});
+
+test("the log hears of pages, buttons and searches, but not of Feedback or Administration", async () => {
+  const heard = () => hooks.record.mock.calls.splice(0).map(([event]) => event);
+  await settle();
+  for (const name of ["User", "Feedback", "Administration", "Settings"])
+    await press(name);
+  await press("Settings");
+  await press("My analyses");
+  expect(heard()).toEqual([
+    { kind: "opened", page: "user" },
+    { kind: "opened", page: "settings" },
+    { kind: "opened", page: "analyses" },
+  ]);
+  await press("Search analyses");
+  for (const [value, found] of [
+    ["cu", true],
+    ["cup of tea", false],
+  ] as const) {
+    await searchFor(value);
+    expect(heard()).toEqual([]);
+    searchField()?.onBlur?.({});
+    searchField()?.onBlur?.({});
+    expect(heard()).toEqual([{ kind: "searched", place: "analyses", found }]);
+  }
+  await press("New analysis");
+  await press("Engine");
+  await clickCloud();
+  await pickCollection("Blitz");
+  await clickCloud();
+  workspace()?.onSave?.();
+  expect(heard()).toEqual([
+    { kind: "clicked", button: "new-analysis" },
+    { kind: "clicked", button: "engine-analysis" },
+    { kind: "opened", page: "cloud" },
+    { kind: "clicked", button: "save-game" },
   ]);
 });
 

@@ -18,6 +18,7 @@ import {
 import {
   Fragment,
   type ReactNode,
+  use,
   useCallback,
   useEffect,
   useMemo,
@@ -28,6 +29,7 @@ import { AnalysisWorkspace } from "../board/AnalysisWorkspace";
 import menuStyles from "../board/BoardMenus.module.css";
 import { BoardSettingsForm, pieceSets } from "../board/BoardSettings";
 import type { GameEdit } from "../component";
+import { RecordActivity } from "../controls/activityEvents";
 import {
   CloudButton,
   creditedArchive,
@@ -88,6 +90,13 @@ type Page =
   | "User"
   | "Settings";
 type Destination = { page: Page; icon: LucideIcon };
+
+/** Feedback can be sent without a name, so nobody may see who opened it. */
+const recordedPages = {
+  "My analyses": "analyses",
+  User: "user",
+  Settings: "settings",
+} as const;
 
 const destinations: readonly (readonly Destination[])[] = [
   [
@@ -203,6 +212,8 @@ type Props = {
   feedback: ReactNode;
   /** The page for administrators. Other players have none. */
   administration?: ReactNode;
+  /** The settings for the log of what a player uses. A server without it has none. */
+  privacy?: ReactNode;
 };
 
 export function Analyses({
@@ -217,7 +228,9 @@ export function Analyses({
   account,
   feedback,
   administration,
+  privacy,
 }: Props) {
+  const record = use(RecordActivity);
   const [catalog, setCatalog] = useState(false);
   const [engine, setEngine] = useState(false);
   const [chosen, setChosen] = useState<CloudChoice>();
@@ -257,6 +270,11 @@ export function Analyses({
   const [menu, setMenu] = useState<string>();
   const trigger = useRef<HTMLDivElement>(null);
   function goTo(next: Page) {
+    if (next !== page && next in recordedPages)
+      record({
+        kind: "opened",
+        page: recordedPages[next as keyof typeof recordedPages],
+      });
     setPage(next);
     if (covered) dismiss();
   }
@@ -272,6 +290,13 @@ export function Analyses({
   const matches = term
     ? library?.items.filter(({ title }) => searchText(title).includes(term))
     : library?.items;
+  const recordedTerm = useRef<string>(undefined);
+  /** When the player leaves the field, because each letter would be a search otherwise. */
+  function recordSearch() {
+    if (!term || !matches || recordedTerm.current === term) return;
+    recordedTerm.current = term;
+    record({ kind: "searched", place: "analyses", found: matches.length > 0 });
+  }
   function closeSearch() {
     setSearch(undefined);
     searchBox.current?.querySelector("button")?.focus();
@@ -324,6 +349,7 @@ export function Analyses({
 
   function openCloud(collection?: string) {
     chooseCloud(collection);
+    if (!catalog) record({ kind: "opened", page: "cloud" });
     setCatalog(true);
     showOnPhone(".cloudPane");
   }
@@ -334,6 +360,7 @@ export function Analyses({
   }
 
   function toggleEngine() {
+    record({ kind: "clicked", button: "engine-analysis" });
     setEngine(!engine);
     if (!engine) showOnPhone('[aria-label="Engine analysis"]');
   }
@@ -566,6 +593,7 @@ export function Analyses({
   }
 
   function start() {
+    record({ kind: "clicked", button: "new-analysis" });
     void inTurn(() => {
       if (!discard("Discard unsaved changes and start a new analysis?")) return;
       boardNow.current = undefined;
@@ -604,6 +632,7 @@ export function Analyses({
   }
 
   function submit() {
+    record({ kind: "clicked", button: "save-game" });
     form.current?.requestSubmit();
   }
 
@@ -844,6 +873,7 @@ export function Analyses({
                       autoComplete="off"
                       ref={focusSearch}
                       value={search}
+                      onBlur={recordSearch}
                       onChange={(event) => setSearch(event.target.value)}
                       onKeyDown={(event) => {
                         if (event.key === "Escape") {
@@ -939,6 +969,7 @@ export function Analyses({
                     </>
                   ),
                   Theme: <ThemeSettings />,
+                  ...(privacy && { Privacy: privacy }),
                 }}
               />
             </div>

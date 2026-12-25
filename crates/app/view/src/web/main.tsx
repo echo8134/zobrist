@@ -1,14 +1,27 @@
 import "@fontsource-variable/inter";
 import "./web.css";
 import { LogOut } from "lucide-react";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BoardSettingsProvider } from "../board/BoardSettings";
+import {
+  ActivityQuestion,
+  activityTextVersion as text,
+} from "../controls/ActivityQuestion";
+import { RecordActivity } from "../controls/activityEvents";
 import { IconButton } from "../controls/IconButton";
+import { ActivitySettings } from "../frame/ActivitySettings";
 import { StorageUse } from "./Accounts";
 import { Administration } from "./Administration";
 import { Analyses, type Editor, hasChanges } from "./Analyses";
+import { activityLog } from "./activityLog";
 import { type Client, message, readSession, type User } from "./api";
 import { type Draft, FeedbackForm } from "./Feedback";
 import {
@@ -184,6 +197,13 @@ function Workspace({
   const [retry, setRetry] = useState(0);
   const [collections, setCollections] = useState(user.collections);
   const [feedback, setFeedback] = useState<Draft>({ text: "" });
+  const [activity] = useState(() => activityLog(api));
+  const answer = useSyncExternalStore(activity.subscribe, activity.current);
+  const [declined, setDeclined] = useState(false);
+  useEffect(() => {
+    void activity.read();
+    return activity.close;
+  }, [activity]);
   const dirty = hasChanges(editor);
   useEffect(() => {
     // Unsaved edits from before a new sign-in come first.
@@ -250,7 +270,17 @@ function Workspace({
   useUnloadWarning(dirty || saving);
 
   return (
-    <>
+    <RecordActivity value={activity.record}>
+      {answer === null && !declined && (
+        <ActivityQuestion
+          share={() => activity.change({ log: "yes", topics: true, text })}
+          decline={() => {
+            setDeclined(true);
+            // Without a stored answer nothing is recorded, and the next visit asks again.
+            activity.change({ log: "no", text }).catch(() => {});
+          }}
+        />
+      )}
       {status === "offline" && (
         <p className="notice" role="alert">
           Could not verify your session.{" "}
@@ -307,6 +337,15 @@ function Workspace({
             <FeedbackForm api={api} draft={feedback} setDraft={setFeedback} />
           }
           administration={user.administrator && <Administration api={api} />}
+          privacy={
+            answer !== undefined && (
+              <ActivitySettings
+                answer={answer}
+                change={activity.change}
+                forget={activity.forget}
+              />
+            )
+          }
           collections={collections}
           cloud={(panel) => (
             <References
@@ -339,7 +378,7 @@ function Workspace({
           )}
         />
       </div>
-    </>
+    </RecordActivity>
   );
 }
 
