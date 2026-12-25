@@ -46,21 +46,21 @@ import { components } from "../components/list";
 import { IconButton } from "../controls/IconButton";
 import iconButtons from "../controls/IconButton.module.css";
 import { Menu, type MenuAction } from "../controls/Menu";
-import { hasDraft } from "../controls/Notation";
 import type { CloudGameTarget } from "../generated/CloudGameTarget";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { DatabaseGameTarget } from "../generated/DatabaseGameTarget";
 import type { EditableTag } from "../generated/EditableTag";
-import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
 import { answersOnTheirWay, ask, errorText } from "../ipc";
 import { CloudSearch, cloudRefusals, useCloud } from "./CloudSearch";
 import { DatabaseList, GameList, useDatabases } from "./Databases";
 import { EarlierStates } from "./EarlierStates";
 import { FileList } from "./Files";
+import { phoneGames, wouldLose } from "./games";
 import { PastePgn } from "./PastePgn";
 import styles from "./Phone.module.css";
 import { PositionSearch } from "./PositionSearch";
+import { pageStack } from "./pages";
 
 const {
   phone,
@@ -98,49 +98,17 @@ type Page =
   | { statesOf: string }
   | DatabaseEntry;
 
-/** The pages over the board. The back key of the system closes the last one. */
 function usePages() {
   const [pages, setPages] = useState<readonly Page[]>([]);
-  // An import can open a page long after the player left the one where it began.
-  const newest = useRef(pages);
-  const show = useCallback((next: readonly Page[]) => {
-    newest.current = next;
-    setPages(next);
-  }, []);
+  const stack = useMemo(() => pageStack<Page>(setPages), []);
   useEffect(() => {
     history.replaceState(0, "");
-    const goBack = ({ state }: PopStateEvent) => {
-      const steps = Number(state) - newest.current.length;
-      // A browser can go forward again, but the page of that step is gone.
-      if (steps > 0) history.go(-steps);
-      else show(newest.current.slice(0, Number(state)));
-    };
+    const goBack = ({ state }: PopStateEvent) => stack.reached(Number(state));
     addEventListener("popstate", goBack);
     return () => removeEventListener("popstate", goBack);
-  }, [show]);
-  return {
-    pages,
-    open: (page: Page) => {
-      if (newest.current.at(-1) === page) return;
-      show([...newest.current, page]);
-      history.pushState(newest.current.length, "");
-    },
-    back: () => history.back(),
-    // The player can have gone back before an answer came. Going no step back would load the page
-    // again, and one too many would leave the app.
-    toBoard: () => {
-      const steps = newest.current.length;
-      show([]);
-      if (steps > 0) history.go(-steps);
-    },
-  };
+  }, [stack]);
+  return { pages, ...stack };
 }
-
-/** Whether another game on the board would delete what the player entered there. */
-export const wouldLose = (
-  { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
-  identity: object,
-) => (unsaved && notation.length > 0) || hasDraft(identity, true);
 
 /** What the player can put under the board. */
 const belowBoard = ["Notation", "Position search", "Cloud"] as const;
@@ -217,24 +185,11 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
   useLayoutEffect(() => void open(), [open]);
 
   const tab = shown.tabs.find(({ game }) => game === shown.shownTab);
-  /** The notation keeps an unfinished comment under this object, so each game keeps its own. */
-  const identities = useMemo(() => new Map<number | undefined, object>(), []);
-  const identityOf = (game: number | undefined) => {
-    const identity = identities.get(game) ?? { game };
-    identities.set(game, identity);
-    return identity;
-  };
-  const identity = identityOf(tab?.game);
-  /** Tells later whether the player has gone on with the game since. */
-  const watchGame = (game: number) => {
-    const state = () => {
-      const open = newest.current.tabs.find((other) => other.game === game);
-      const draft = hasDraft(identityOf(game), true);
-      return `${open?.picture.editRevision} ${draft}`;
-    };
-    const before = state();
-    return () => state() !== before;
-  };
+  const games = useMemo(
+    () => phoneGames(() => newest.current, change, inBrowser),
+    [change, inBrowser],
+  );
+  const identity = games.identityOf(tab?.game);
   const { pages, open: openPage, back, toBoard } = usePages();
   const answered = use(Answered);
   const saves = inBrowser && !!saveTarget && answered("SaveGameAs");
@@ -246,15 +201,7 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
     setProblem(undefined);
     setWarning(undefined);
     try {
-      const old = newest.current.shownTab;
-      const wentOn = old !== undefined && watchGame(old);
-      await openNext();
-      // Rust and the web app answer with the open game when it is that one again.
-      if (!wentOn || old === newest.current.shownTab) return;
-      // The website can answer late. What the player entered since stays open under Files.
-      if (inBrowser && wentOn()) return;
-      change({ type: "closeTab", game: old });
-      await ask({ type: "CloseGame", game: old });
+      await games.replace(openNext);
     } catch (error) {
       setProblem(`${failed} ${errorText(error)}`);
     }
@@ -374,50 +321,30 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
       setProblem("Could not copy PGN to the clipboard.");
     else setCopied(true);
   };
-  /** The file gets a new state, so its game leaves the board and comes back with that one. */
-  const restore = ({ game, picture }: Tab, path: string, state: number) =>
-    setAsked({
-      question: `Restore State ${state}? The current contents will be kept as an earlier state.${
-        wouldLose(picture, identity) ? " Your unsaved changes are deleted." : ""
-      }`,
-      answer: "Restore",
-      run: async () => {
-        setProblem(undefined);
-        setWarning(undefined);
-        const wentOn = watchGame(game);
-        let restored = false;
-        try {
-          const { stamp } = await ask({
-            type: "PreparePgnRestore",
-            path,
-            number: state,
-          });
-          await ask({ type: "RestorePgnState", path, number: state, stamp });
-          restored = true;
-          if (left.current) return;
-          if (wentOn()) {
-            setWarning(
-              `State ${state} is restored. The game on the board keeps what you have entered since.`,
-            );
-            return;
-          }
-          change({ type: "closeTab", game });
-          await ask({ type: "CloseGame", game });
-          const { answer } = await ask({ type: "OpenGame", path, number: 1 });
-          if (answer.type === "Refusal")
-            throw new Error(answer.system ?? "It is no longer there.");
-          change({ ...answer, type: "openTab" });
-          toBoard();
-        } catch (error) {
-          if (restored)
-            setWarning(
-              `State ${state} is restored, but the game cannot be opened. ${errorText(error)}`,
-            );
-          else setProblem(`Cannot restore State ${state}. ${errorText(error)}`);
-          if (newest.current.shownTab === undefined) await openTab(change);
-        }
-      },
-    });
+  const askToRestore = async (game: number, path: string, state: number) => {
+    setProblem(undefined);
+    setWarning(undefined);
+    const problem = (error: unknown) =>
+      setProblem(`Cannot restore State ${state}. ${errorText(error)}`);
+    try {
+      const restore = await games.prepareRestore(game, path, state);
+      const now = newest.current.tabs.find((open) => open.game === game);
+      const loses = now && wouldLose(now.picture, games.identityOf(game));
+      setAsked({
+        question: `Restore State ${state}? The current contents will be kept as an earlier state.${
+          loses ? " Your unsaved changes are deleted." : ""
+        }`,
+        answer: "Restore",
+        run: () =>
+          void restore().then((warning) => {
+            setWarning(warning);
+            toBoard();
+          }, problem),
+      });
+    } catch (error) {
+      problem(error);
+    }
+  };
   const file = tab?.picture.file?.path;
   const moreActions: MenuAction[] = tab
     ? [
@@ -513,7 +440,9 @@ export function Phone({ inBrowser = false }: { inBrowser?: boolean }) {
         <EarlierStates
           path={shownPage.statesOf}
           back={back}
-          restore={(state) => restore(tab, shownPage.statesOf, state)}
+          restore={(state) =>
+            void askToRestore(tab.game, shownPage.statesOf, state)
+          }
         />
       )}
       {typeof shownPage === "object" && "path" in shownPage && (
