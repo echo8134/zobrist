@@ -116,11 +116,17 @@ test("a pasted game is named after its players, or else after its event", async 
 [Event "Rook endings: Lucena"]
 
 1. c4 *
+
+[Event "   "]
+[White " "]
+
+1. Nf3 *
 `);
   expect(found.map(({ title }) => title)).toEqual([
     "Pasted game 1",
     "Ann - Black",
     "Rook endings: Lucena",
+    "Pasted game 4",
   ]);
 });
 

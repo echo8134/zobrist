@@ -57,11 +57,9 @@ export function analysisId(path: string) {
   return /^\/([0-9a-f]{32})\//.exec(path)?.[1];
 }
 
-/** The server takes up to 200 characters and no control characters. */
+/** The server takes up to 200 characters. */
 function asTitle(name: string) {
-  return Array.from(name.replace(/\p{Cc}/gu, " "))
-    .slice(0, 200)
-    .join("");
+  return Array.from(name).slice(0, 200).join("");
 }
 
 /**
@@ -74,9 +72,14 @@ function titleOf(white: string, black: string) {
   );
 }
 
-/** PGN writes a question mark for a value that nobody knows. */
+/**
+ * PGN writes a question mark for a value that nobody knows. The server takes no control
+ * characters in a title and none that is only space.
+ */
 function known(picture: GamePicture, name: EditableTag) {
-  const value = tagValue(picture, name);
+  const value = tagValue(picture, name)
+    .replace(/\p{Cc}/gu, " ")
+    .trim();
   return value === "?" ? "" : value;
 }
 
