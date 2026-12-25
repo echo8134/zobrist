@@ -66,6 +66,7 @@ export type LogEntry = {
   | { kind: "engineTimeChanged"; account: string; from: number; to: number }
   /** What all accounts together may use in a month. */
   | { kind: "engineLimitChanged"; seconds: number }
+  | { kind: "looked"; account: string; reason: "support" | "error" | "abuse" }
 );
 export type LogPage = {
   /** The newest first. */

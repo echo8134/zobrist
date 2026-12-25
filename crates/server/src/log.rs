@@ -73,6 +73,19 @@ pub(super) enum Event {
     EngineLimitChanged {
         seconds: u64,
     },
+    /// Read what the account used.
+    Looked {
+        account: String,
+        reason: LookReason,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum LookReason {
+    Support,
+    Error,
+    Abuse,
 }
 
 /// Names its accounts by ID only, so the log always shows their current name and address.
@@ -92,7 +105,8 @@ impl Entry {
             | Event::Blocked { account }
             | Event::StorageChanged { account, .. }
             | Event::TierChanged { account, .. }
-            | Event::EngineTimeChanged { account, .. } => Some(account.as_str()),
+            | Event::EngineTimeChanged { account, .. }
+            | Event::Looked { account, .. } => Some(account.as_str()),
             Event::SignedUp
             | Event::SignedIn
             | Event::Invited { .. }

@@ -6,6 +6,13 @@ import { type LogFilter, LogList } from "./Log";
 const time = 1_766_671_200;
 const page: LogPage = {
   entries: [
+    {
+      time,
+      by: "falk",
+      kind: "looked",
+      account: "workos:1",
+      reason: "support",
+    },
     { time, by: "falk", kind: "emailsOff" },
     { time, by: "falk", kind: "emailsOn", to: "team@example.test" },
     { time, by: "falk", kind: "blocked", account: "workos:1" },
@@ -69,6 +76,7 @@ function lines(filter?: LogFilter, shown = page) {
 test("each entry says who did what to whom", () => {
   const { html, texts } = lines();
   expect(texts.map((text) => text.replace(/ \| [^|]*$/, ""))).toEqual([
+    "Falk | looked at what José used, to help | falk",
     "Falk | turned off emails | falk",
     "Falk | turned on emails to team@example.test | falk",
     "Falk | blocked José | falk",
@@ -81,7 +89,7 @@ test("each entry says who did what to whom", () => {
     "gone | signed up | gone",
   ]);
   expect(html).toContain('dateTime="2025-12-25T14:00:00.000Z"');
-  expect(html).toContain("10 of 10 shown");
+  expect(html).toContain("11 of 11 shown");
 });
 
 test("changes of the engine time show hours and minutes", () => {
@@ -111,17 +119,20 @@ test("changes of the engine time show hours and minutes", () => {
 test("the log is filtered by kind and by the people an entry names", () => {
   const status = (filter: LogFilter) =>
     lines(filter).html.match(/role="status">([^<]*)</)?.[1];
-  expect(status({ kind: "Sign-ins", term: "" })).toBe("2 of 10 shown");
-  expect(status({ kind: "Accounts", term: "" })).toBe("6 of 10 shown");
-  expect(status({ kind: "Email", term: "" })).toBe("2 of 10 shown");
-  expect(status({ kind: "All", term: " jose " })).toBe("5 of 10 shown");
-  expect(status({ kind: "All", term: "jose@example" })).toBe("5 of 10 shown");
-  expect(status({ kind: "Sign-ins", term: "falk" })).toBe("0 of 10 shown");
+  expect(status({ kind: "Sign-ins", term: "" })).toBe("2 of 11 shown");
+  expect(status({ kind: "Accounts", term: "" })).toBe("6 of 11 shown");
+  expect(status({ kind: "Looks into accounts", term: "" })).toBe(
+    "1 of 11 shown",
+  );
+  expect(status({ kind: "Email", term: "" })).toBe("2 of 11 shown");
+  expect(status({ kind: "All", term: " jose " })).toBe("6 of 11 shown");
+  expect(status({ kind: "All", term: "jose@example" })).toBe("6 of 11 shown");
+  expect(status({ kind: "Sign-ins", term: "falk" })).toBe("0 of 11 shown");
 });
 
 test("a long log says that older entries are missing", () => {
   expect(lines(undefined, { ...page, more: true }).html).toContain(
-    "10 of the newest 10 shown",
+    "11 of the newest 11 shown",
   );
   expect(lines(undefined, { ...page, entries: [] }).html).toContain(
     "No entries yet.",

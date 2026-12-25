@@ -158,7 +158,8 @@ of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent
 `PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
-about accounts and changes of the email settings. The entries lie in
+about accounts, changes of the email settings and looks at
+[what a player used](#what-players-use). The entries lie in
 `preview.json.analyses/log`, one file per day, and go after 90 days.
 
 To get each feedback by email too, an administrator enters an address and a key
@@ -223,6 +224,10 @@ answer.
 The server answers 429 with the seconds to wait in `Retry-After` while it still
 stores another batch of the same account, and when the account has stored 1 MiB
 that day. The entries do not count towards its storage limit.
+
+An administrator reads the newest 1,000 entries of an account with
+`GET /api/admin/accounts/ID/activity?reason=support`. The reason can also be
+`error` or `abuse`. The administrators' log keeps who looked, at whom and why.
 
 The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server
