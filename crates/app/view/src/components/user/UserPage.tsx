@@ -282,6 +282,9 @@ function ZobristProfile({ active, onAccountChange }: AccountProps) {
               account && "Signed out"
             )}
           </p>
+          {account?.state === "SignedIn" && account.tier && (
+            <p>Plan: {account.tier === "free" ? "Free" : "Plus"}</p>
+          )}
           {account?.state === "CodeNeeded" && (
             <form
               className={step}

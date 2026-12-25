@@ -297,7 +297,7 @@ describe("optional Zobrist account", () => {
     const account = accountServer(() => origin, "setUp");
     const provider = createServer(async (request, response) => {
       if (!(await account.handle(request, response)))
-        response.end('{"id":"workos:0a1b","collections":[]}');
+        response.end('{"id":"workos:0a1b","collections":[],"tier":"free"}');
     });
     try {
       provider.listen(0, "127.0.0.1");
@@ -328,6 +328,7 @@ describe("optional Zobrist account", () => {
           account.finish();
           await zobrist(app).$("button=Check again").click();
           await expect(status()).toHaveText("Signed in as Alice");
+          await expect(zobrist(app).$("p*=Plan")).toHaveText("Plan: Free");
         },
         { ZOBRIST_TEST_ACCOUNT_PORT: String(address.port) },
       );

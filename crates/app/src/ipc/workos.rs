@@ -104,6 +104,8 @@ pub enum ZobristRow {
     SignedIn {
         /// Display only, never used for identity.
         name: String,
+        /// The plan of the account, if the server named one that the app knows.
+        tier: Option<Tier>,
         /// Ask Rust to check the session again after this many seconds.
         #[serde(rename = "checkAfter")]
         check_after: u32,
@@ -135,11 +137,44 @@ struct Session {
     name: String,
     sid: String,
     expires: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    second_step: Option<SecondStep>,
+    #[serde(flatten)]
+    details: Details,
     /// Why the last try to finish the sign-in failed.
     #[serde(skip)]
     message: Option<&'static str>,
+}
+
+/// What the server says about an account beside its collections.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Details {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) second_step: Option<SecondStep>,
+    #[serde(
+        default,
+        deserialize_with = "known_tier",
+        skip_serializing_if = "Option::is_none"
+    )]
+    tier: Option<Tier>,
+}
+
+/// The plan of an account. It is shown to the player and decides nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Tier {
+    /// Costs nothing.
+    Free,
+    /// The larger plan.
+    Plus,
+}
+
+/// Leaves out a plan that this version of the app does not know.
+fn known_tier<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Tier>, D::Error> {
+    Ok(match Option::<String>::deserialize(input)?.as_deref() {
+        Some("free") => Some(Tier::Free),
+        Some("plus") => Some(Tier::Plus),
+        _ => None,
+    })
 }
 
 /// What a sign-in still lacks before the server opens anything to it.
@@ -197,11 +232,12 @@ impl Status {
             Self::Finishing => ZobristRow::Finishing,
             Self::SignedIn(session) => {
                 let message = session.message.map(str::to_owned);
-                match session.second_step {
+                match session.details.second_step {
                     Some(SecondStep::Code) => ZobristRow::CodeNeeded { message },
                     Some(SecondStep::SetUp) => ZobristRow::SetUpNeeded { message },
                     None => ZobristRow::SignedIn {
                         name: session.name.clone(),
+                        tier: session.details.tier,
                         check_after: u32::try_from(session.expires.saturating_sub(now))
                             .unwrap_or(60)
                             .min(60),
@@ -280,7 +316,9 @@ impl ZobristAccount {
     /// Whether the player is signed in, or nothing when this copy cannot sign in.
     pub(super) fn signed_in(&self) -> Option<bool> {
         self.provider.as_ref()?;
-        Some(matches!(&*self.status(), Status::SignedIn(session) if session.second_step.is_none()))
+        Some(
+            matches!(&*self.status(), Status::SignedIn(session) if session.details.second_step.is_none()),
+        )
     }
 
     /// How the session opens the Cloud databases, or why it does not.
@@ -320,16 +358,33 @@ impl ZobristAccount {
         }
     }
 
-    /// Notes what the server said this token still lacks. A newer session stays as it is.
-    pub(super) fn settle(&self, token: &str, second_step: Option<SecondStep>) {
+    /// Notes what the server said about the account of this token. A newer session stays as it is.
+    pub(super) fn settle(&self, token: &str, details: Details) {
         if let Status::SignedIn(session) = &mut *self.status()
             && session.token == token
-            && session.second_step != second_step
+            && session.details != details
         {
-            session.second_step = second_step;
-            session.message = None;
+            if session.details.second_step != details.second_step {
+                session.message = None;
+            }
+            session.details = details;
             self.keep(Some(session));
         }
+    }
+
+    /// Notes that the sign-in lacks nothing any more.
+    fn finished(&self, token: &str) {
+        let tier = match &*self.status() {
+            Status::SignedIn(session) => session.details.tier,
+            Status::SignedOut(_) | Status::Waiting { .. } | Status::Finishing => None,
+        };
+        self.settle(
+            token,
+            Details {
+                second_step: None,
+                tier,
+            },
+        );
     }
 
     /// Says why a try to finish the sign-in failed.
@@ -345,7 +400,7 @@ impl ZobristAccount {
     /// the last one failed.
     fn unfinished(&self) -> Option<String> {
         match &mut *self.status() {
-            Status::SignedIn(session) if session.second_step.is_some() => {
+            Status::SignedIn(session) if session.details.second_step.is_some() => {
                 session.message = None;
                 Some(session.token.clone())
             }
@@ -403,7 +458,7 @@ impl ZobristAccount {
             ZobristAction::EnterCode { code } => {
                 if let Some(token) = self.unfinished() {
                     match provider.enter_code(&token, &code) {
-                        Ok((200 | 204, _)) => self.settle(&token, None),
+                        Ok((200 | 204, _)) => self.finished(&token),
                         Ok((401, _)) => self.refused(&token),
                         Ok((422, _)) => self.explain(&token, WRONG_CODE),
                         Ok((429, _)) => self.explain(&token, PAUSED),
@@ -413,8 +468,8 @@ impl ZobristAccount {
             }
             ZobristAction::Check => {
                 if let Some(token) = self.unfinished() {
-                    match provider.second_step(&token) {
-                        Ok(second_step) => self.settle(&token, second_step),
+                    match provider.details(&token) {
+                        Ok(details) => self.settle(&token, details),
                         Err(CloudRefusal::SignedOut) => self.refused(&token),
                         Err(_) => self.explain(&token, UNREACHABLE),
                     }
@@ -753,7 +808,7 @@ impl Session {
                 name,
                 sid,
                 expires,
-                second_step: None,
+                details: Details::default(),
                 message: None,
             },
         )
@@ -819,7 +874,7 @@ impl Provider {
                     .and_then(Session::new)
                     .ok_or(FAILED)?;
                 // The next visit to the Cloud databases asks again if this fails.
-                session.second_step = self.second_step(&session.token).unwrap_or_default();
+                session.details = self.details(&session.token).unwrap_or_default();
                 Ok(session)
             }
             (403, _) => Err(DENIED),
@@ -828,13 +883,8 @@ impl Provider {
         }
     }
 
-    /// Asks what a sign-in still lacks.
-    fn second_step(&self, token: &str) -> Result<Option<SecondStep>, CloudRefusal> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Account {
-            second_step: Option<SecondStep>,
-        }
+    /// Asks what a sign-in still lacks, and for the plan of its account.
+    fn details(&self, token: &str) -> Result<Details, CloudRefusal> {
         let answer = self.ask("/api/me", |agent, address| {
             agent
                 .get(address)
@@ -842,9 +892,7 @@ impl Provider {
                 .call()
         });
         match answer {
-            Ok((200, body)) => serde_json::from_slice::<Account>(&body)
-                .map(|account| account.second_step)
-                .map_err(|_| CloudRefusal::Failed),
+            Ok((200, body)) => serde_json::from_slice(&body).map_err(|_| CloudRefusal::Failed),
             Ok((401, _)) => Err(CloudRefusal::SignedOut),
             _ => Err(CloudRefusal::Offline),
         }
@@ -900,7 +948,7 @@ impl ZobristAccount {
             name: "Alice".to_owned(),
             sid: "session_Example".to_owned(),
             expires: u64::MAX,
-            second_step: None,
+            details: Details::default(),
             message: None,
         });
     }
@@ -987,13 +1035,28 @@ mod tests {
         let mut status = Status::SignedIn(session);
         assert_eq!(
             serde_json::to_value(status.row(expires - 2)).unwrap(),
-            json!({"state":"SignedIn", "name":"Alice", "checkAfter":2})
+            json!({"state":"SignedIn", "name":"Alice", "tier":null, "checkAfter":2})
         );
         status.expire(expires);
         assert_eq!(
             serde_json::to_value(status.row(expires)).unwrap(),
             json!({"state":"SignedOut", "message":"Your session expired. Sign in again."})
         );
+    }
+
+    #[test]
+    fn a_session_shows_a_plan_that_the_app_knows() {
+        for (tier, shown) in [
+            (json!("free"), json!("free")),
+            (json!("plus"), json!("plus")),
+            (json!("gold"), json!(null)),
+            (json!(null), json!(null)),
+        ] {
+            let (origin, _requests) = server(vec![(200, opened()), (200, json!({"tier": tier}))]);
+            let session = provider(&origin).redeem("example", "verifier").unwrap();
+            let row = serde_json::to_value(Status::SignedIn(session).row(now())).unwrap();
+            assert_eq!(row["tier"], shown);
+        }
     }
 
     #[test]
@@ -1112,7 +1175,7 @@ mod tests {
             name: "Alice".to_owned(),
             sid: "session_Example".to_owned(),
             expires: first,
-            second_step: None,
+            details: Details::default(),
             message: None,
         };
         let account = open();
@@ -1179,7 +1242,13 @@ mod tests {
             ))
         );
         // The Cloud tile can ask the server at any time and hears the same again.
-        account.settle(TOKEN, Some(SecondStep::Code));
+        account.settle(
+            TOKEN,
+            Details {
+                second_step: Some(SecondStep::Code),
+                ..Details::default()
+            },
+        );
         assert_eq!(
             account.status().row(now()),
             needed(Some(
@@ -1208,8 +1277,12 @@ mod tests {
             (401, json!({})),
         ]);
         let account = ZobristAccount::sample(&origin, Some(TOKEN));
+        let code_needed = Details {
+            second_step: Some(SecondStep::Code),
+            tier: None,
+        };
         let check = || account.apply(ZobristAction::Check, |_| Ok(()), || {});
-        account.settle(TOKEN, Some(SecondStep::Code));
+        account.settle(TOKEN, code_needed);
         assert_eq!(check(), ZobristRow::SetUpNeeded { message: None });
         assert_eq!(check(), ZobristRow::SetUpNeeded { message: None });
         let mut opened = None;
@@ -1224,7 +1297,7 @@ mod tests {
         assert_eq!(opened, Some(format!("{origin}/")));
         assert!(matches!(check(), ZobristRow::SignedIn { .. }));
 
-        account.settle(TOKEN, Some(SecondStep::Code));
+        account.settle(TOKEN, code_needed);
         assert_eq!(
             check(),
             ZobristRow::SignedOut {

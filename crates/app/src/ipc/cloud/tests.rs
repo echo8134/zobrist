@@ -661,6 +661,21 @@ fn a_refused_session_signs_the_player_out() {
 }
 
 #[test]
+fn an_account_that_waits_for_approval_already_has_its_plan() {
+    let fixture = Fixture::serve(|_| {
+        reply(
+            200,
+            r#"{"id":"workos:0a1b","state":"waiting","collections":[],"tier":"plus"}"#,
+        )
+    });
+    let account = ZobristAccount::sample(&fixture.origin, Some(TOKEN));
+    let cloud = CloudState::new(None, account.clone());
+    assert_eq!(cloud.connect(), no_connection(CloudRefusal::Waiting));
+    let row = account.apply(ZobristAction::State, |_| Ok(()), || {});
+    assert_eq!(serde_json::to_value(row).unwrap()["tier"], "plus");
+}
+
+#[test]
 fn a_sign_in_without_its_second_step_opens_nothing() {
     let asked = AtomicUsize::new(0);
     let fixture = Fixture::serve(move |target| {
