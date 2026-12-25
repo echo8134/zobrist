@@ -31,18 +31,28 @@ export type Register = {
 };
 /** The account is active as soon as somebody signs up with this address. */
 export type Invited = { email: string; storageBytes: number };
-export type Feedback = {
-  id: string;
-  account: { id: string; name: string; email?: string };
-  /** Seconds since 1970. */
-  time: number;
-  app: "web" | "desktop";
-  version?: string;
-  text: string;
-  done: boolean;
-  /** The server was to email this message, and the email did not leave. */
-  notEmailed?: boolean;
+export type Person = { id: string; name: string; email?: string };
+export type CaseState = "new" | "inProgress" | "waitingForPlayer" | "done";
+/** What players sent about one thing, and what the administrators make of it. */
+export type Case = {
+  number: number;
+  state: CaseState;
+  notes: string;
+  /** The oldest first. */
+  messages: {
+    id: string;
+    /** Missing when the player sent it without a name. Then `time` is the start of the day. */
+    account?: Person;
+    /** Seconds since 1970. */
+    time: number;
+    app: "web" | "desktop";
+    version?: string;
+    text: string;
+    /** The server was to email this message, and the email did not leave. */
+    notEmailed?: boolean;
+  }[];
 };
+export type CasePage = { cases: Case[]; warning?: string };
 /** What the account `by` did. Accounts are IDs, and the page brings their names along. */
 export type LogEntry = {
   /** Seconds since 1970. */
@@ -64,7 +74,7 @@ export type LogEntry = {
 export type LogPage = {
   /** The newest first. */
   entries: LogEntry[];
-  people: Feedback["account"][];
+  people: Person[];
   /** The server has older entries too. */
   more: boolean;
   warning?: string;
@@ -294,22 +304,29 @@ export function client(
       request<Register>(`admin/accounts/invited/${encodeURIComponent(email)}`, {
         method: "DELETE",
       }),
-    sendFeedback: (text: string) =>
+    sendFeedback: (text: string, anonymous: boolean) =>
       request<null>("feedback", {
         method: "POST",
-        body: JSON.stringify({ text, app: "web" }),
+        body: JSON.stringify({ text, app: "web", anonymous }),
       }),
     log: (signal?: AbortSignal) =>
       request<LogPage>("admin/log", { signal: signal ?? null }),
-    feedback: (signal?: AbortSignal) =>
-      request<{ items: Feedback[]; warning?: string }>("admin/feedback", {
-        signal: signal ?? null,
+    cases: (signal?: AbortSignal) =>
+      request<CasePage>("admin/cases", { signal: signal ?? null }),
+    changeCase: (number: number, change: Pick<Case, "state" | "notes">) =>
+      request<CasePage>(`admin/cases/${number}`, {
+        method: "PUT",
+        body: JSON.stringify(change),
       }),
-    markFeedback: ({ id, account }: Feedback, done: boolean) =>
-      request<Feedback>(
-        `admin/feedback/${encodeURIComponent(account.id)}/${id}`,
-        { method: "PUT", body: JSON.stringify({ done }) },
-      ),
+    moveMessage: (id: string, number?: number) =>
+      number === undefined
+        ? request<CasePage>("admin/cases", {
+            method: "POST",
+            body: JSON.stringify({ message: id }),
+          })
+        : request<CasePage>(`admin/cases/${number}/messages/${id}`, {
+            method: "PUT",
+          }),
     destination: (signal?: AbortSignal) =>
       request<Destination>("admin/email", { signal: signal ?? null }),
     sendEmails: (to: string, key: string) =>

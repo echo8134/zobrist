@@ -153,9 +153,19 @@ they sign up with this address. Until then, `DELETE
 
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
-account and does not count towards the storage limit. An administrator reads all
-of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
-`PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
+account and does not count towards the storage limit.
+
+With `"anonymous":true` the message lies in `preview.json.analyses/anonymous` with a
+random name and its day, and nothing says which account sent it. It arrives on the next
+day, and each account can send five a day.
+
+Each message starts a case with the next number. An administrator reads all cases with
+`GET /api/admin/cases` and sends `{"state":"done","notes":"Fixed in 0.6.1"}` to
+`PUT /api/admin/cases/1`. The state is `new`, `inProgress`, `waitingForPlayer` or
+`done`. `PUT /api/admin/cases/1/messages/ID` moves a message into that case, and
+`POST /api/admin/cases` with `{"message":"ID"}` gives it a new one. The status and the
+notes lie in `preview.json.analyses/cases`. When a case loses its last message, its
+notes move along.
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
 about accounts and changes of the email settings. The entries lie in
