@@ -193,6 +193,10 @@ stay, with a line that asks to remove what they say about the deleted player. Wh
 message is damaged, all notes stay. `DELETE /api/admin/cases/1/messages/ID` deletes a
 message without a name, and the notes too if it was the last one of the case.
 
+A case goes with its messages and notes 365 days after its newest message arrived,
+whatever its state is. The server looks at the start and every hour. It can't see answers
+that were sent by email, so they don't count.
+
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
 about accounts and changes of the email settings. The entries lie in
 `preview.json.analyses/log`, one file per day, and go after 90 days.

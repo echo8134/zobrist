@@ -18,11 +18,15 @@ use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 
 use crate::administration::authorize;
-use crate::feedback::{App, BODY_BYTES, Feedback, Message, TEXT_CHARS, write};
+use crate::feedback::{App, BODY_BYTES, DAY, Feedback, Message, TEXT_CHARS, write};
 use crate::log::Event;
 use crate::storage::Person;
+use crate::workos::now;
 use crate::{ApiError, User};
 
+/// The days after which a case goes, counted from the arrival of its newest message. The guide of
+/// the server and the page Feedback name them too.
+const KEPT_DAYS: u64 = 365;
 const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "Case not found.");
 const NO_MESSAGE: ApiError = ApiError(StatusCode::NOT_FOUND, "Feedback not found.");
 const TOO_LONG: ApiError = ApiError(
@@ -96,6 +100,16 @@ impl Cases {
         }
     }
 
+    /// Forgets the notes of a case without messages. Its number stays taken.
+    fn clear(&self, number: u32) -> io::Result<()> {
+        if self.read(number)?.is_some_and(|case| case.notes.is_empty()) {
+            return Ok(());
+        }
+        let state = Status::Done;
+        let notes = String::new();
+        self.write(number, &Case { state, notes })
+    }
+
     fn write(&self, number: u32, case: &Case) -> io::Result<()> {
         write(&self.0, &number.to_string(), case)
     }
@@ -162,16 +176,8 @@ impl Feedback {
             });
         }
         for number in self.cases.numbers()? {
-            if !damaged
-                && !said.contains_key(&number)
-                && self
-                    .cases
-                    .read(number)?
-                    .is_none_or(|case| !case.notes.is_empty())
-            {
-                let state = Status::Done;
-                let notes = String::new();
-                self.cases.write(number, &Case { state, notes })?;
+            if !damaged && !said.contains_key(&number) {
+                self.cases.clear(number)?;
             }
         }
         let mut cases = Vec::new();
@@ -219,6 +225,26 @@ impl Feedback {
 
     pub(super) fn forget_deleted_accounts(&self) -> io::Result<()> {
         self.page().map(drop)
+    }
+
+    /// Deletes each case whose newest message is too old. The notes go first, because without a
+    /// message nothing leads to them any more.
+    pub(super) fn expire(&self) -> io::Result<()> {
+        let _writing = self.writing();
+        let (messages, _) = self.messages()?;
+        let oldest = now().saturating_sub(KEPT_DAYS * DAY);
+        let kept: BTreeSet<u32> = messages
+            .iter()
+            .filter(|message| message.time >= oldest)
+            .map(|message| message.case)
+            .collect();
+        for message in messages {
+            if !kept.contains(&message.case) {
+                self.cases.clear(message.case)?;
+                message.delete()?;
+            }
+        }
+        Ok(())
     }
 
     fn change(&self, number: u32, case: &Case) -> Result<(), ApiError> {

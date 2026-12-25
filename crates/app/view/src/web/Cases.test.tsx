@@ -57,7 +57,9 @@ const list = (cases: Case[]) =>
 
 test("an administrator first sees the open cases with their messages and notes", () => {
   const page = list(cases);
-  expect(page).toContain("2 of 3 cases shown");
+  expect(page).toContain(
+    "2 of 3 cases shown. A case goes with its notes a year after its newest message.",
+  );
   const [first, second, ...others] = page.split('<li class="case">').slice(1);
   expect(others).toEqual([]);
   expect(first).toContain(">Case 12<");

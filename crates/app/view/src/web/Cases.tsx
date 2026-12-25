@@ -224,7 +224,7 @@ export function CaseList({
       <p className="notice" role="status">
         {cases.length === 0
           ? "No feedback yet."
-          : `${shown.length} of ${cases.length} cases shown`}
+          : `${shown.length} of ${cases.length} cases shown. A case goes with its notes a year after its newest message.`}
       </p>
       <ul className="inbox">
         {shown.map((item) => (

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::Preview;
+use crate::workos::now;
 
 const CASES: &str = "/api/admin/cases";
 /// An ID from a time long ago, so its message is older than those that a test sends.
@@ -171,12 +172,13 @@ async fn a_move_that_stopped_halfway_does_not_repeat_the_notes() {
 #[tokio::test]
 async fn messages_from_before_the_cases_get_a_case_in_their_order() {
     let mut preview = Preview::administered(&json!({}));
-    for (account, id, text, done) in [
-        ("bob", "1700000300-0123abcd", "Third", false),
-        ("alice", "1700000200-0123abcd", "Second", true),
-        ("bob", "1700000100-0123abcd", "First", false),
+    for (account, seconds, text, done) in [
+        ("bob", 100, "Third", false),
+        ("alice", 200, "Second", true),
+        ("bob", 300, "First", false),
     ] {
-        preview.write_message(account, id, &json!({"text":text,"app":"web","done":done}));
+        let id = format!("{}-0123abcd", now() - seconds);
+        preview.write_message(account, &id, &json!({"text":text,"app":"web","done":done}));
     }
     for _ in 0..2 {
         assert_eq!(
@@ -189,6 +191,68 @@ async fn messages_from_before_the_cases_get_a_case_in_their_order() {
         );
         preview.configure(&json!({}));
     }
+}
+
+#[tokio::test]
+async fn a_case_goes_a_year_after_its_newest_message() {
+    let mut preview = Preview::administered(&json!({}));
+    let arrived = |days: u64, minutes: u64| {
+        let time = now() - days * 24 * 60 * 60 - minutes * 60;
+        format!("{time}-0123abcd")
+    };
+    for (account, id, case, text) in [
+        ("alice", arrived(400, 0), 1, "Old question"),
+        ("bob", arrived(364, 0), 1, "Newer answer"),
+        ("alice", arrived(800, 0), 2, "Very old"),
+        ("bob", arrived(365, 5), 2, "Just too old"),
+        ("bob", arrived(364, 23 * 60), 3, "Just young enough"),
+    ] {
+        preview.write_message(account, &id, &json!({"text":text,"app":"web","case":case}));
+    }
+    fs::create_dir_all(preview.data().join("cases")).unwrap();
+    for (number, state) in [(1, "done"), (2, "waitingForPlayer"), (3, "new")] {
+        fs::write(
+            preview.data().join(format!("cases/{number}.json")),
+            json!({"state":state,"notes":"About Bob"}).to_string(),
+        )
+        .unwrap();
+    }
+    preview.configure(&json!({}));
+    assert_eq!(
+        preview.outline().await,
+        [
+            json!([1, "done", "About Bob", ["Old question", "Newer answer"]]),
+            json!([3, "new", "About Bob", ["Just young enough"]])
+        ]
+    );
+    let kept = fs::read_dir(preview.data().join(hex::encode(Sha256::digest("alice"))))
+        .unwrap()
+        .flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap())
+        .count();
+    assert_eq!(kept, 1);
+    assert_eq!(
+        fs::read_to_string(preview.data().join("cases/2.json")).unwrap(),
+        r#"{"state":"done","notes":""}"#
+    );
+    preview.send_feedback(&preview.bob, "Another").await;
+    assert_eq!(
+        preview.outline().await[0],
+        json!([4, "new", "", ["Another"]])
+    );
+}
+
+#[tokio::test]
+async fn a_message_from_before_the_cases_goes_a_year_after_its_arrival() {
+    let mut preview = Preview::administered(&json!({}));
+    for (days, text) in [(366, "Too old"), (300, "Young enough")] {
+        let id = format!("{}-0123abcd", now() - days * 24 * 60 * 60);
+        preview.write_message("bob", &id, &json!({"text":text,"app":"web","done":true}));
+    }
+    preview.configure(&json!({}));
+    assert_eq!(
+        preview.outline().await,
+        [json!([2, "done", "", ["Young enough"]])]
+    );
 }
 
 #[tokio::test]

@@ -39,13 +39,13 @@ impl Preview {
         files
     }
 
-    /// Makes all messages without a name one day older. Returns their IDs.
-    fn yesterday(&self) -> Vec<String> {
+    /// Makes all messages without a name older. Returns their IDs.
+    fn let_days_pass(&self, days: u64) -> Vec<String> {
         let mut ids = Vec::new();
         for entry in fs::read_dir(self.data().join("anonymous")).unwrap() {
             let path = entry.unwrap().path();
             let mut message: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            message["day"] = (message["day"].as_u64().unwrap() - 1).into();
+            message["day"] = (message["day"].as_u64().unwrap() - days).into();
             fs::write(&path, message.to_string()).unwrap();
             ids.push(path.file_stem().unwrap().to_str().unwrap().to_owned());
         }
@@ -104,7 +104,7 @@ async fn a_message_without_a_name_keeps_only_its_day_and_arrives_on_the_next_one
     assert_eq!(preview.cases().await, json!({"cases":[]}));
     assert_eq!(resend.take(), Vec::<Value>::new());
 
-    let ids = preview.yesterday();
+    let ids = preview.let_days_pass(1);
     resend.attach(&mut preview);
     let expected = json!({"cases":[{"number":1,"state":"new","notes":"","messages":[{
         "id":ids[0],"time":(day - 1) * DAY,"app":"web","version":"0.6.0",
@@ -126,6 +126,32 @@ async fn a_message_without_a_name_keeps_only_its_day_and_arrives_on_the_next_one
 }
 
 #[tokio::test]
+async fn a_message_without_a_name_goes_a_year_after_its_day() {
+    let mut preview = Preview::administered(&json!({}));
+    preview
+        .bob_sends_unnamed("I would rather not say.", StatusCode::OK)
+        .await;
+    let ids = preview.let_days_pass(364);
+    let expected = json!({"cases":[{"number":1,"state":"new","notes":"","messages":[{
+        "id":ids[0],"time":(now() / DAY - 364) * DAY,"app":"web","version":"0.6.0",
+        "text":"I would rather not say."
+    }]}]});
+    for _ in 0..2 {
+        preview.configure(&json!({}));
+        preview.expect_cases(expected.clone()).await;
+    }
+    preview.let_days_pass(2);
+    preview.configure(&json!({}));
+    assert_eq!(preview.cases().await, json!({"cases":[]}));
+    let files = preview.files();
+    assert!(
+        files
+            .iter()
+            .all(|(_, text)| !text.contains("I would rather not say."))
+    );
+}
+
+#[tokio::test]
 async fn the_messages_of_a_day_arrive_in_the_order_of_their_random_ids() {
     let mut preview = Preview::administered(&json!({}));
     for number in 1..=5 {
@@ -144,7 +170,7 @@ async fn the_messages_of_a_day_arrive_in_the_order_of_their_random_ids() {
         let request = Preview::with_body("POST", "/api/feedback", code, &named);
         preview.api(request, StatusCode::OK).await;
     }
-    let ids = preview.yesterday();
+    let ids = preview.let_days_pass(1);
     assert_eq!(ids.len(), 5);
     preview.configure(&json!({}));
     let mut arrived = Vec::new();
@@ -178,7 +204,7 @@ async fn an_administrator_deletes_a_message_without_a_name_and_only_such_a_messa
     preview
         .bob_sends_unnamed("I am Bob from the club.", StatusCode::OK)
         .await;
-    let id = &preview.yesterday()[0];
+    let id = &preview.let_days_pass(1)[0];
     preview.configure(&json!({}));
     for _ in 0..100 {
         if preview.cases().await["cases"].as_array().unwrap().len() == 2 {
@@ -246,7 +272,7 @@ async fn a_message_without_a_name_outlives_its_account_and_can_join_a_case() {
         preview.api(request, StatusCode::OK).await;
     }
 
-    let id = &preview.yesterday()[0];
+    let id = &preview.let_days_pass(1)[0];
     let named = json!({"text":"It flips.","app":"web"});
     let request = Preview::with_body("POST", "/api/feedback", &preview.bob, &named);
     preview.api(request, StatusCode::OK).await;

@@ -33,7 +33,7 @@ pub(super) const TEXT_CHARS: usize = 10_000;
 const VERSION_CHARS: usize = 40;
 // JSON may write one character as two escapes of six bytes.
 pub(super) const BODY_BYTES: usize = TEXT_CHARS * 12 + 1024;
-const DAY: u64 = 24 * 60 * 60;
+pub(super) const DAY: u64 = 24 * 60 * 60;
 /// Feedback does not count towards the storage limit, so its number is limited instead.
 const MESSAGES_A_DAY: usize = 20;
 const UNNAMED_A_DAY: usize = 5;
@@ -73,12 +73,14 @@ impl Feedback {
             writing: Arc::default(),
             unnamed: Arc::default(),
         };
-        let delivering = feedback.clone();
+        // What stays behind after an error waits for the next hour.
+        feedback.expire().unwrap_or_default();
+        let hourly = feedback.clone();
         thread::spawn(move || {
             loop {
-                // What stays behind after an error waits for the next hour.
-                delivering.deliver().unwrap_or_default();
+                hourly.deliver().unwrap_or_default();
                 thread::sleep(Duration::from_hours(1));
+                hourly.expire().unwrap_or_default();
             }
         });
         feedback
