@@ -1406,6 +1406,12 @@ pub enum Response {
     },
     /// The file manager received the selected location.
     RevealDatabase,
+    /// The whole database left the app as PGN.
+    ExportDatabase {
+        /// How many games it holds, or none if the player closed the dialog.
+        #[ts(type = "number | null")]
+        games: Option<u64>,
+    },
     /// The remaining databases after forgetting an entry.
     RemoveDatabase {
         /// Names and locations after removal.

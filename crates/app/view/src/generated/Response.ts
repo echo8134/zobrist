@@ -713,7 +713,11 @@ games: number | null, } | { "type": "CountGames",
 /**
  * In the order of the request, with none for a database that cannot be read as it is.
  */
-games: Array<number | null>, } | { "type": "RevealDatabase" } | { "type": "RemoveDatabase", 
+games: Array<number | null>, } | { "type": "RevealDatabase" } | { "type": "ExportDatabase", 
+/**
+ * How many games it holds, or none if the player closed the dialog.
+ */
+games: number | null, } | { "type": "RemoveDatabase", 
 /**
  * Names and locations after removal.
  */
