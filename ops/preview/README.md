@@ -155,9 +155,10 @@ players find the engine unavailable, and everything else works.
 
 `zobrist-engine-server` runs the engine under an account of its own, so neither
 the engine nor a fault in it reaches what the server can read. The
-[unit](zobrist-engine.service) limits its processor time and memory. The program
-listens on a Unix socket, and only its group can open that. Create the account,
-then let the server join the group:
+[unit](zobrist-engine.service) limits its processor time and memory and shows it
+nothing of the data on the computer. The program listens on a Unix socket, and
+only its group can open that. Create the account, then let the server join the
+group:
 
 ```sh
 useradd --system --no-create-home --shell /usr/sbin/nologin zobrist-engine
@@ -180,7 +181,8 @@ The server keeps the granted and the used time in `preview.json.analyses/engine.
 If that file is damaged, nobody has the engine, and the server neither changes
 nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
-used before it, so check the hours after every restore.
+used before it, so check the hours after every restore. A deleted account
+leaves the file with the first change or start in the next month.
 
 ## Guest layout and startup
 

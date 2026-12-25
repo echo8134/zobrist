@@ -6,7 +6,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use axum::Router;
@@ -16,8 +16,11 @@ use axum::http::{Method, Request, StatusCode, header};
 use axum::routing::any;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::time::{Instant, sleep};
+use tokio::runtime::Builder;
+use tokio::task::spawn_blocking;
+use tokio::time::{Instant, advance, sleep};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{WebSocketStream, client_async};
@@ -247,6 +250,20 @@ fn ask(code: &str) -> Request<Body> {
         .header(header::AUTHORIZATION, format!("Bearer {code}"))
         .body(Body::empty())
         .unwrap()
+}
+
+/// Lets the clock run by hand until something is done, and tells how long that took.
+async fn seconds_until(done: impl Future<Output = ()>) -> u64 {
+    let start = Instant::now();
+    tokio::pin!(done);
+    while start.elapsed() < Duration::from_hours(2) {
+        tokio::select! {
+            biased;
+            () = &mut done => break,
+            () = advance(Duration::from_millis(100)) => {}
+        }
+    }
+    start.elapsed().as_secs()
 }
 
 struct Player(WebSocketStream<UnixStream>);
@@ -513,6 +530,7 @@ async fn a_new_month_gives_the_hours_back_but_a_clock_that_goes_back_does_not() 
             "accounts":{
                 "bob":{"seconds":50, "usedSeconds":50},
                 "gone":{"seconds":0, "usedSeconds":50},
+                "deleted":{"seconds":50, "usedSeconds":0},
             },
         })
     };
@@ -529,6 +547,12 @@ async fn a_new_month_gives_the_hours_back_but_a_clock_that_goes_back_does_not() 
     assert_eq!(
         hours["accounts"],
         json!({"bob":{"seconds":50, "usedSeconds":0}})
+    );
+    // The file forgets an account that no longer exists, even if nobody uses the engine.
+    let file = fs::read_to_string(site.book()).unwrap();
+    assert!(
+        !file.contains("gone") && !file.contains("deleted"),
+        "{file}"
     );
     let (_, started) = site.begin(&bob).await;
     assert_eq!(started["secondsLeft"], 50);
@@ -619,6 +643,43 @@ async fn an_analysis_ends_when_its_time_cannot_be_written_down() {
     assert_eq!(site.begin(&site.preview.bob).await.1, ended("unavailable"));
 }
 
+/// The only thread for files is busy, so nothing can be written down until it is free again.
+#[test]
+fn an_analysis_ends_with_its_paid_time_while_the_next_minute_waits_for_the_disk() {
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let site = Site::new().await;
+        let bob = &site.preview.bob;
+        let mut player = site.play(bob).await;
+        let (free, busy) = mpsc::channel::<()>();
+        drop(spawn_blocking(move || busy.recv()));
+        // The clock no longer jumps by itself while a file is in use.
+        assert_eq!(seconds_until(player.ends_with("unavailable")).await, 60);
+        let (mut player, waiting) = (site.redeem(&site.ticket(bob).await).await, Instant::now());
+        assert_eq!(seconds_until(player.ends_with("unavailable")).await, 10);
+        assert_eq!(waiting.elapsed().as_secs(), 10);
+
+        drop(free);
+        site.play(bob).await;
+        // A second that had begun, and the first minute of this analysis.
+        assert_eq!(site.used("bob").await, 61 + 60);
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_counts_even_if_the_server_stood_still_meanwhile() {
+    let site = Site::new().await;
+    let _player = site.play(&site.preview.bob).await;
+    advance(Duration::from_secs(200)).await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(site.used("bob").await, 200);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_blocked_account_loses_the_engine_within_30_seconds() {
     let site = Site::new().await;
@@ -694,7 +755,9 @@ async fn the_server_asks_after_15_minutes_and_ends_three_minutes_later() {
 #[tokio::test(start_paused = true)]
 async fn one_analysis_lasts_an_hour_at_most() {
     let site = Site::new().await;
-    site.set("/accounts/bob", &json!({"seconds":7200})).await;
+    site.set("", &json!({"sharedSeconds":u64::MAX})).await;
+    site.set("/accounts/bob", &json!({"seconds":u64::MAX}))
+        .await;
     let mut player = site.play(&site.preview.bob).await;
     let start = Instant::now();
     for asked in 1..=3 {
@@ -752,6 +815,18 @@ async fn a_message_outside_the_format_ends_the_connection() {
         drop(player.0.send(Message::text(message)).await);
         assert_eq!(player.next().await, None);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_announces_too_much_ends_the_connection_at_once() {
+    let site = Site::new().await;
+    let mut player = site.play(&site.preview.bob).await;
+    let start = Instant::now();
+    // The head of a text of a mebibyte, of which nothing follows.
+    let head = [0x81, 0xff, 0, 0, 0, 0, 0, 0x10, 0, 0, 1, 2, 3, 4];
+    player.0.get_mut().write_all(&head).await.unwrap();
+    assert_eq!(player.next().await, None);
+    assert_eq!(start.elapsed().as_secs(), 0);
 }
 
 #[tokio::test]

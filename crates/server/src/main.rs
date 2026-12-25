@@ -91,6 +91,7 @@ fn router(
     let web_errors = reports.web.is_some();
     let engine = engine::Remote::open(
         &arguments.config.with_added_extension("analyses"),
+        storage.clone(),
         arguments.engine_socket.clone(),
     );
     let hours = engine.clone();

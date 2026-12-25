@@ -31,7 +31,7 @@ use crate::administration::authorize;
 use crate::origin::single;
 use crate::storage::{Standing, Storage};
 use crate::{ApiError, User, no_store};
-use hours::{Book, Hours, Meter};
+use hours::{Book, Hours, Meter, WRITING};
 use program::Mouth;
 
 /// The version of the messages. A page that is older than the server can so be refused.
@@ -97,8 +97,8 @@ struct Shared {
     /// Where the program listens that runs the engine.
     socket: PathBuf,
     desk: Mutex<Desk>,
-    /// Held until the time of an analysis is settled, so that the next one knows what is left.
-    place: Semaphore,
+    /// For the one analysis that runs.
+    place: Arc<Semaphore>,
 }
 
 #[derive(Default)]
@@ -144,12 +144,12 @@ impl Drop for Seat {
 }
 
 impl Remote {
-    pub(super) fn open(folder: &Path, socket: PathBuf) -> Self {
+    pub(super) fn open(folder: &Path, storage: Storage, socket: PathBuf) -> Self {
         Self(Arc::new(Shared {
-            hours: Hours::open(folder),
+            hours: Hours::open(folder, storage),
             socket,
             desk: Mutex::default(),
-            place: Semaphore::new(1),
+            place: Arc::new(Semaphore::new(1)),
         }))
     }
 
@@ -235,39 +235,57 @@ impl Remote {
         let Some(mut seat) = self.sit(&account) else {
             return Some(Reason::Busy);
         };
-        let _place = tokio::select! {
-            place = self.0.place.acquire() => place.ok()?,
+        let place = tokio::select! {
+            place = timeout(WRITING, Arc::clone(&self.0.place).acquire_owned()) => place,
             _ = &mut seat.replaced => return Some(Reason::Replaced),
         };
-        let mut meter = match Meter::start(self.0.hours.clone(), account.clone()).await {
+        let Ok(Ok(place)) = place else {
+            return Some(Reason::Unavailable);
+        };
+        let mut meter = match Meter::start(self.0.hours.clone(), account.clone(), place).await {
             Ok(meter) => meter,
             Err(reason) => return Some(reason),
         };
-        let paid = meter.end();
-        // The limits run beside the conversation, so a player who accepts nothing cannot hold
-        // them up.
+        let seconds = meter.seconds();
+        // The limits run beside the conversation and beside each other, so neither a player who
+        // accepts nothing nor a slow disk can hold them up.
         let reason = tokio::select! {
-            reason = limits(&mut meter, sign_in) => Some(reason),
+            reason = meter.run() => Some(reason),
+            reason = self.watch(&account, sign_in) => Some(reason),
             _ = &mut seat.replaced => Some(Reason::Replaced),
-            reason = self.converse(socket, &account, paid) => reason,
+            reason = self.converse(socket, seconds) => reason,
         };
-        meter.stop().await;
+        meter.stop();
         reason
     }
 
-    async fn converse(
-        &self,
-        socket: &mut WebSocket,
-        account: &str,
-        paid: Instant,
-    ) -> Option<Reason> {
+    /// Waits until the analysis has lasted too long or the account may no longer have it.
+    async fn watch(&self, account: &str, sign_in: &SignIn) -> Reason {
+        let start = Instant::now();
+        let mut beat = interval_at(start + BEAT, BEAT);
+        loop {
+            tokio::select! {
+                () = sleep_until(start + LONGEST) => return Reason::TimeLimit,
+                _ = beat.tick() => {
+                    if sign_in.account().is_none() {
+                        return Reason::SignedOut;
+                    }
+                    if self.0.hours.left(account).is_none() {
+                        return Reason::Hours;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn converse(&self, socket: &mut WebSocket, seconds: u64) -> Option<Reason> {
+        let start = Instant::now();
         let Some((program, mut ears, mouth)) = program::call(&self.0.socket).await else {
             return Some(Reason::Unavailable);
         };
-        let paid = paid.saturating_duration_since(Instant::now()) + Duration::from_millis(999);
         let started = Answer::Started {
             program,
-            seconds_left: self.0.hours.left(account).unwrap_or(0) + paid.as_secs(),
+            seconds_left: seconds.saturating_sub(start.elapsed().as_secs()),
         };
         send(socket, &started).await?;
         // Only the newest lines count, however slowly a player takes them.
@@ -275,30 +293,6 @@ impl Remote {
         tokio::select! {
             () = ears.listen(&newest) => Some(Reason::Unavailable),
             reason = talk(socket, mouth, lines) => reason,
-        }
-    }
-}
-
-/// Waits until something other than the player or the engine ends the analysis.
-async fn limits(meter: &mut Meter, sign_in: &SignIn) -> Reason {
-    let start = Instant::now();
-    let mut beat = interval_at(start + BEAT, BEAT);
-    loop {
-        tokio::select! {
-            () = sleep_until(start + LONGEST) => return Reason::TimeLimit,
-            () = sleep_until(meter.end()) => {
-                if let Err(reason) = meter.extend().await {
-                    return reason;
-                }
-            }
-            _ = beat.tick() => {
-                if sign_in.account().is_none() {
-                    return Reason::SignedOut;
-                }
-                if !meter.allowed() {
-                    return Reason::Hours;
-                }
-            }
         }
     }
 }
@@ -424,6 +418,7 @@ async fn connect(
     upgrade
         .protocols([PROTOCOL])
         .max_message_size(MESSAGE_BYTES)
+        .max_frame_size(MESSAGE_BYTES)
         .on_upgrade(async move |socket| remote.serve(socket, sign_in).await)
 }
 
