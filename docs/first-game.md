@@ -56,7 +56,7 @@ To take back the last change, press <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
 
 In the position after 7... Nxe4, Stockfish finds a mate in two: 8. Bxf7+ and 9. Qe6#.
 
-Click the icon once more to stop the engine.
+Click the icon once more to stop the engine. [Analyse with an engine](engines.md) shows what else it can do.
 
 ## 5. Save it
 
