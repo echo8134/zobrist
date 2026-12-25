@@ -49,6 +49,7 @@ const expired = vi.fn();
 const searched = vi.fn();
 let games: Games;
 let signOut: () => void;
+let signedOut: AbortController;
 
 function reply(body: unknown, status = 200) {
   fetched.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
@@ -104,10 +105,12 @@ beforeEach(async () => {
   games = await openGames(vi.fn());
   games.answers.NewGame({ type: "NewGame" });
   vi.stubGlobal("fetch", fetched);
+  signedOut = new AbortController();
   signOut = answerWhileSignedIn(
     cloudAnswers({
       api: client("secret", expired),
       boards: games,
+      signedOut: signedOut.signal,
       searched,
     }),
   );
@@ -259,8 +262,41 @@ test("a lost connection reads as offline and a broken server as failed", async (
   expect(await search()).toEqual(refused("SearchCloudPosition", "Offline"));
   reply({ error: "Cannot read collection." }, 500);
   expect(await search()).toEqual(refused("SearchCloudPosition", "Failed"));
+  fetched.mockResolvedValueOnce(new Response("<h1>Bad gateway</h1>"));
+  expect(await search()).toEqual(refused("SearchCloudPosition", "Failed"));
   reply({ ...matches, moves: [{ san: "Ke2", fen: start, ...counts }] });
   expect(await search()).toEqual(refused("SearchCloudPosition", "Failed"));
+});
+
+test("one search runs at a time, and one for a position that has gone is never sent", async () => {
+  const first = later();
+  const running = search();
+  const waiting = search({ page: 2 });
+  await vi.waitFor(() => expect(fetched).toHaveBeenCalledOnce());
+  playE4();
+  const latest = search({ revision: 1 });
+  reply(matches);
+  first(matches);
+  expect(await running).toEqual(refused("SearchCloudPosition", "Changed"));
+  expect(await waiting).toEqual(refused("SearchCloudPosition", "Changed"));
+  await latest;
+  expect(fetched).toHaveBeenCalledTimes(2);
+  expect(paths()[1]).toContain(
+    new URLSearchParams({ fen: afterE4 }).toString(),
+  );
+});
+
+test("a sign-out ends the running search", async () => {
+  fetched.mockImplementationOnce(
+    (_, { signal }) =>
+      new Promise((_, reject) =>
+        signal?.addEventListener("abort", () => reject(signal.reason)),
+      ),
+  );
+  const running = search();
+  await vi.waitFor(() => expect(fetched).toHaveBeenCalledOnce());
+  signedOut.abort();
+  expect(await running).toEqual(refused("SearchCloudPosition", "Offline"));
 });
 
 test("an ended session signs the player out and asks nothing more", async () => {

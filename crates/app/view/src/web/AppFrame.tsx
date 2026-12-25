@@ -1,6 +1,7 @@
-import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { type ComponentProps, use, useEffect, useRef, useState } from "react";
 import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard, Site } from "../component";
+import { RecordActivity } from "../controls/activityEvents";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
 import { Phone } from "../phone/Phone";
@@ -9,6 +10,8 @@ import "./phone.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
+import { cloudAccountChanged } from "./cloudAccount";
+import { cloudAnswers } from "./cloudAnswers";
 import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
 import { finishComments } from "./drafts";
@@ -56,9 +59,11 @@ export default function AppFrame({
   const phone = usePhoneView(() => {
     if (open.current) finishComments(open.current);
   });
+  const record = use(RecordActivity);
   useEffect(() => {
     let left = false;
     let stop = () => {};
+    const signedOut = new AbortController();
     async function begin() {
       const { games, keeper } = await openBoards();
       if (left) return;
@@ -75,13 +80,22 @@ export default function AppFrame({
         ...start,
         ...games.answers,
         ...engine.answers,
+        ...cloudAnswers({
+          api,
+          boards: games,
+          signedOut: signedOut.signal,
+          searched: (found) =>
+            record({ kind: "searched", place: "position", found }),
+        }),
         ...filesAnswers(api, account),
         ...answers,
       });
       stop = () => {
         unanswer();
+        signedOut.abort();
         engine.stop();
       };
+      cloudAccountChanged();
       setReady(true);
     }
     begin().catch(() =>
@@ -91,7 +105,7 @@ export default function AppFrame({
       left = true;
       stop();
     };
-  }, [api, account]);
+  }, [api, account, record]);
 
   return (
     <div className="desktop appFrame">

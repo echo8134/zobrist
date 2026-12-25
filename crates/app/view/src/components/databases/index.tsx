@@ -70,6 +70,7 @@ export const databases = {
   hears: {
     accountsChanged: () => cloudSession.accountsChanged(),
     trainRepertoire: (detail) => trainRepertoire(detail),
+    zobristAccountChanged: () => cloudSession.accountChanged(),
     convertPgn: ({ path }, app) => convertPgn(path, app),
     databaseWritten: ({ path }) => databaseWritten(path),
     openDatabase: (detail, app) => openDatabase(detail, app),
