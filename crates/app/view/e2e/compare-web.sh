@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Operates the desktop app and the website in the same way and lists where they differ.
 # Usage: crates/app/view/e2e/compare-web.sh [SCENE], where SCENE is a part of a scene's name.
-# WEBSITE_QUERY=frame opens the website at /?frame.
+# It needs the WebKit of Playwright: pnpm --dir crates/app/view exec playwright-core install webkit
 # The pictures and report.html land in target/compare-web/report.
 set -eu -o pipefail
 cd "$(git rev-parse --show-toplevel)"

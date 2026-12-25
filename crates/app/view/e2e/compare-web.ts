@@ -659,12 +659,14 @@ async function visitWebsite(
     viewport: size,
     colorScheme: "dark",
   });
+  // The app starts for a player who knows it, and so does the website.
+  await context.addInitScript(
+    "localStorage.setItem('zobrist.welcomed', 'true')",
+  );
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
-    const { WEBSITE_QUERY } = process.env;
-    const query = WEBSITE_QUERY ? `&${WEBSITE_QUERY}` : "";
-    await page.goto(`${address}?access-code${query}`);
+    await page.goto(`${address}?access-code`);
     await page.locator("input[type=password]").fill(code);
     await page.keyboard.press("Enter");
     await page
