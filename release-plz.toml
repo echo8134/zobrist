@@ -35,6 +35,10 @@ name = "zobrist-server"
 git_only = false
 
 [[package]]
+name = "zobrist-engine-server"
+git_only = false
+
+[[package]]
 name = "zobrist-browser"
 git_only = false
 
