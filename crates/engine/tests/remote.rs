@@ -5,7 +5,7 @@ use std::error::Error;
 use serde_json::{Value, json};
 use zobrist_core::editor::{GameEditor, Place};
 use zobrist_core::pgn::{Entry, read_games};
-use zobrist_engine::remote::{Follow, Program, Progress, Report, Request};
+use zobrist_engine::remote::{Answer, Follow, Program, Progress, Reason, Report, Request};
 use zobrist_engine::{Chances, Line, LineCount, Score};
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
@@ -225,5 +225,55 @@ fn reports_keep_their_format() {
     ] {
         assert_eq!(serde_json::to_value(&report).unwrap(), message);
         assert_eq!(serde_json::from_value::<Report>(message).unwrap(), report);
+    }
+}
+
+#[test]
+fn answers_keep_their_format() {
+    for (answer, message) in [
+        (
+            Answer::Started {
+                program: Program {
+                    name: "Stockfish 19".to_owned(),
+                    threads: Some(2),
+                    hash: Some(512),
+                    maximum_lines: LineCount::try_from(5).unwrap(),
+                },
+                seconds_left: 3600,
+            },
+            json!({
+                "type":"started", "name":"Stockfish 19", "threads":2, "hash":512,
+                "maximumLines":5, "secondsLeft":3600,
+            }),
+        ),
+        (
+            Answer::Refused { search: 7 },
+            json!({"type":"refused", "search":7}),
+        ),
+        (
+            Answer::Asking { seconds: 180 },
+            json!({"type":"asking", "seconds":180}),
+        ),
+        (
+            Answer::Ended {
+                reason: Reason::SharedHours,
+            },
+            json!({"type":"ended", "reason":"sharedHours"}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&answer).unwrap(), message);
+        assert_eq!(serde_json::from_value::<Answer>(message).unwrap(), answer);
+    }
+    let reasons = [
+        (Reason::Busy, "busy"),
+        (Reason::Idle, "idle"),
+        (Reason::TimeLimit, "timeLimit"),
+        (Reason::Hours, "hours"),
+        (Reason::SignedOut, "signedOut"),
+        (Reason::Replaced, "replaced"),
+        (Reason::Unavailable, "unavailable"),
+    ];
+    for (reason, word) in reasons {
+        assert_eq!(serde_json::to_value(reason).unwrap(), json!(word));
     }
 }
