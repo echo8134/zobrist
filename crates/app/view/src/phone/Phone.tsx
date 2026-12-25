@@ -26,6 +26,7 @@ import {
 } from "../component";
 import { components } from "../components/list";
 import { IconButton } from "../controls/IconButton";
+import { hasDraft } from "../controls/Notation";
 import type { DatabaseEntry } from "../generated/DatabaseEntry";
 import type { GamePicture } from "../generated/GamePicture";
 import type { LineStep } from "../generated/LineStep";
@@ -77,10 +78,10 @@ function usePages() {
 }
 
 /** Whether another game on the board would delete what the player entered there. */
-export const wouldLose = ({
-  unsaved,
-  notation,
-}: Pick<GamePicture, "unsaved" | "notation">) => unsaved && notation.length > 0;
+export const wouldLose = (
+  { unsaved, notation }: Pick<GamePicture, "unsaved" | "notation">,
+  identity: object,
+) => (unsaved && notation.length > 0) || hasDraft(identity, true);
 
 type Asked = { question: string; answer: string; run: () => void };
 
@@ -127,6 +128,8 @@ export function Phone() {
   useLayoutEffect(() => void open(), [open]);
 
   const tab = shown.tabs.find(({ game }) => game === shown.shownTab);
+  /** The notation keeps an unfinished comment under this object, so each game has its own. */
+  const identity = useMemo(() => ({ game: tab?.game }), [tab?.game]);
   const { pages, open: openPage, back, toBoard } = usePages();
   const databases = useDatabases();
   const [asked, setAsked] = useState<Asked>();
@@ -142,14 +145,15 @@ export function Phone() {
       setProblem(`${failed} ${errorText(error)}`);
     }
   };
-  /** Asks before it deletes moves that the player entered. */
+  /** Asks before it deletes what the player entered. */
   const unlessLost = (question: string, answer: string, run: () => void) => {
-    if (tab && wouldLose(tab.picture)) setAsked({ question, answer, run });
+    if (tab && wouldLose(tab.picture, identity))
+      setAsked({ question, answer, run });
     else run();
   };
   const startAgain = () =>
     unlessLost(
-      "Start a new game? The moves of this one are deleted.",
+      "Start a new game? The moves and comments of this one are deleted.",
       "New game",
       () => void replace(() => openTab(change), "Cannot start a new game."),
     );
@@ -171,7 +175,7 @@ export function Phone() {
         toBoard();
       }, "Cannot open the game.");
     unlessLost(
-      "Open this game? The moves of the game on the board are deleted.",
+      "Open this game? The moves and comments of the game on the board are deleted.",
       "Open game",
       run,
     );
@@ -184,6 +188,7 @@ export function Phone() {
           <PhoneBoard
             key={tab.game}
             tab={tab}
+            identity={identity}
             change={change}
             focused={!asked && !shownPage}
             startAgain={startAgain}
@@ -249,12 +254,14 @@ function Question({
 
 function PhoneBoard({
   tab,
+  identity,
   change,
   focused,
   startAgain,
   openDatabases,
 }: {
   tab: Tab;
+  identity: object;
   change: (change: Change) => void;
   focused: boolean;
   startAgain: () => void;
@@ -265,7 +272,6 @@ function PhoneBoard({
     () => gameOf({ game: tab.game, picture }, change),
     [tab.game, picture, change],
   );
-  const identity = useMemo(() => ({}), []);
   const [bottomSide, setBottomSide] = useState(tab.bottomSide);
   const [preview, setPreview] = useState<LineStep>();
   const turn = {

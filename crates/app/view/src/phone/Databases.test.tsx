@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
+import { changeEditor } from "../controls/Notation";
 import { DatabaseList, importReport } from "./Databases";
 import { wouldLose } from "./Phone";
 
@@ -116,7 +117,26 @@ test("only entered moves need a question before another game opens", () => {
       variations: [],
     },
   ];
-  expect(wouldLose({ unsaved: true, notation })).toBe(true);
-  expect(wouldLose({ unsaved: false, notation })).toBe(false);
-  expect(wouldLose({ unsaved: true, notation: [] })).toBe(false);
+  expect(wouldLose({ unsaved: true, notation }, {})).toBe(true);
+  expect(wouldLose({ unsaved: false, notation }, {})).toBe(false);
+  expect(wouldLose({ unsaved: true, notation: [] }, {})).toBe(false);
+});
+
+test("a comment that is not saved yet needs the same question", () => {
+  const board = {};
+  const picture = { unsaved: false, notation: [] };
+  expect(wouldLose(picture, board)).toBe(false);
+  const comments = {
+    place: [0],
+    side: "after" as const,
+    label: "after 1. e4",
+    texts: [],
+  };
+  const draft = { ...comments, index: 0, text: { current: "Better is d4" } };
+  changeEditor(board, { draft } as unknown as Parameters<
+    typeof changeEditor
+  >[1]);
+  expect(wouldLose(picture, board)).toBe(true);
+  changeEditor(board, null);
+  expect(wouldLose(picture, board)).toBe(false);
 });
