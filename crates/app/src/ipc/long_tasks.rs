@@ -18,6 +18,8 @@ enum Task {
     ChessComImport,
     EngineDownload,
     TablebaseDownload,
+    /// A copy of this Zobrist Cloud collection. It goes on where it stopped, also after a restart.
+    CloudCopy(String),
     GameAnalysis,
 }
 
@@ -56,6 +58,10 @@ impl Task {
             DesktopRequest::Collection(super::CollectionRequest::TablebaseFiles {
                 action: super::TablebaseFilesAction::Download,
             }) => Self::TablebaseDownload,
+            DesktopRequest::CloudCopies(super::CloudCopyRequest::DownloadCloudCopy {
+                collection,
+                ..
+            }) => Self::CloudCopy(collection.clone()),
             DesktopRequest::Editor(_)
             | DesktopRequest::Session(_)
             | DesktopRequest::Analysis(_)
@@ -65,7 +71,8 @@ impl Task {
             | DesktopRequest::Databases(_)
             | DesktopRequest::Broadcast(_)
             | DesktopRequest::Cloud(_)
-            | DesktopRequest::Assistant(_) => return None,
+            | DesktopRequest::Assistant(_)
+            | DesktopRequest::CloudCopies(_) => return None,
         })
     }
 
@@ -84,6 +91,9 @@ impl Task {
             (Self::TablebaseDownload, Self::TablebaseDownload) => {
                 Some("The tablebase files are already being downloaded.")
             }
+            (Self::CloudCopy(_), Self::CloudCopy(_)) => {
+                Some("A database is already being downloaded. Wait for it or pause it first.")
+            }
             (Self::GameAnalysis, Self::GameAnalysis) => {
                 Some("Another analysis is running. Wait for it or stop it first.")
             }
@@ -94,8 +104,10 @@ impl Task {
         }
     }
 
-    fn close_message(&self) -> &'static str {
-        match self {
+    /// Nothing for a task that does not keep the app open.
+    fn close_message(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::CloudCopy(_) => return None,
             Self::Download
             | Self::LichessImport
             | Self::ChessComImport
@@ -109,7 +121,7 @@ impl Task {
             Self::Pgn(_) | Self::Import => {
                 "An import is still running. Zobrist closes when it finishes. Close again to stop it and quit."
             }
-        }
+        })
     }
 }
 
@@ -324,6 +336,20 @@ impl SharedGames {
         }
     }
 
+    pub(super) fn stop_cloud_copy(&self, collection: &str) {
+        let task = self
+            .long_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .running
+            .iter()
+            .filter(|(task, _)| matches!(task, Task::CloudCopy(name) if name == collection))
+            .find_map(|(_, write)| write.upgrade());
+        if let Some(task) = task {
+            self.cancel_import(&task);
+        }
+    }
+
     fn database_import(&self, destination: &Path) -> Option<Arc<PendingWrite>> {
         self.long_tasks
             .lock()
@@ -431,7 +457,23 @@ impl SharedGames {
             }
             None
         } else {
-            tasks.running.first().map(|(kind, _)| kind.close_message())
+            let message = tasks
+                .running
+                .iter()
+                .find_map(|(kind, _)| kind.close_message());
+            if message.is_none() {
+                // Only a copy of a collection is left. It stops here, unless it is just getting its
+                // name in Files.
+                for write in tasks
+                    .running
+                    .iter()
+                    .filter_map(|(_, write)| write.upgrade())
+                {
+                    write.abandon();
+                    write.finish_abandoning();
+                }
+            }
+            message
         };
         if message.is_none() {
             // The collection stays as it was, and the next session starts again.

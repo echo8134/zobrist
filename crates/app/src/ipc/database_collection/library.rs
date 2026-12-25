@@ -66,8 +66,9 @@ impl CollectionCard {
         }
     }
 
-    fn reference() -> Self {
+    pub(in crate::ipc) fn reference(title: String) -> Self {
         Self {
+            title,
             role: CollectionRole::Reference,
             ..Self::training()
         }
@@ -552,7 +553,7 @@ pub(in crate::ipc) fn keep_reference(directory: &Path, game: Game) -> io::Result
         None => own_folder(directory)?.join(NAME),
     };
     if !path.try_exists()? {
-        let card = Some(CollectionCard::reference());
+        let card = Some(CollectionCard::reference(String::new()));
         save_new(directory, &[game], &path, card, &PendingWrite::default())?;
         return Ok(path);
     }

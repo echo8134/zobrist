@@ -174,7 +174,7 @@ fn train(
     save_new(directory, games, destination, card, task)
 }
 
-pub(super) fn check_new_collection(destination: &Path) -> io::Result<()> {
+pub(in crate::ipc) fn check_new_collection(destination: &Path) -> io::Result<()> {
     file_name(destination)?;
     if !has_extension(destination, "zobrist") {
         return Err(invalid("Choose a new file ending in .zobrist."));
@@ -193,18 +193,32 @@ pub(super) fn save_new(
     card: Option<CollectionCard>,
     task: &PendingWrite,
 ) -> io::Result<()> {
+    publish_listed(directory, destination, card, task, || {
+        let refused = |error: io::Error| refusal(&error, destination);
+        let mut writer = DatabaseWriter::create(destination).map_err(refused)?;
+        for game in games {
+            writer.push(game).map_err(refused)?;
+        }
+        writer.finish().map_err(refused)?;
+        Ok(())
+    })
+}
+
+/// Runs the step that brings a new collection to its destination and lists it in Files.
+pub(in crate::ipc) fn publish_listed(
+    directory: &Path,
+    destination: &Path,
+    card: Option<CollectionCard>,
+    task: &PendingWrite,
+    publish: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     // Read both lists first. A damaged one must not leave a collection that Files cannot show.
     let list = directory.join("databases.json");
     let catalog = CatalogEdit::open(directory, &list)?;
     let mut cards = library::read(directory)?;
     // Claimed before staging, as for an export.
     task.begin_publication()?;
-    let refused = |error: io::Error| refusal(&error, destination);
-    let mut writer = DatabaseWriter::create(destination).map_err(refused)?;
-    for game in games {
-        writer.push(game).map_err(refused)?;
-    }
-    writer.finish().map_err(refused)?;
+    publish()?;
     let labelled = card.map_or(Ok(()), |card| {
         cards.insert(destination.to_owned(), card);
         library::publish(directory, &cards)

@@ -23,7 +23,7 @@ pub(super) use game_analysis::{GameAnalysisTask, check_analysis_destination, mar
 pub use library::{CollectionCard, CollectionTag, PreviewPosition, TagEdit};
 pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion};
 pub use selection::SelectionAction;
-pub(super) use selection::chosen;
+pub(super) use selection::{check_new_collection, chosen, publish_listed};
 pub use training::{
     ColorChoice, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };

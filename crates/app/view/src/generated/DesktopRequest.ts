@@ -4,6 +4,7 @@ import type { AnalysisRequest } from "./AnalysisRequest";
 import type { AppearanceRequest } from "./AppearanceRequest";
 import type { AssistantRequest } from "./AssistantRequest";
 import type { BroadcastRequest } from "./BroadcastRequest";
+import type { CloudCopyRequest } from "./CloudCopyRequest";
 import type { CloudRequest } from "./CloudRequest";
 import type { CollectionRequest } from "./CollectionRequest";
 import type { DatabaseRequest } from "./DatabaseRequest";
@@ -13,4 +14,4 @@ import type { SessionRequest } from "./SessionRequest";
 /**
  * The request sent to the desktop command.
  */
-export type DesktopRequest = Request | SessionRequest | AnalysisRequest | CollectionRequest | AccountRequest | AppearanceRequest | BroadcastRequest | DatabaseRequest | CloudRequest | AssistantRequest;
+export type DesktopRequest = Request | SessionRequest | AnalysisRequest | CollectionRequest | AccountRequest | AppearanceRequest | BroadcastRequest | DatabaseRequest | CloudRequest | AssistantRequest | CloudCopyRequest;
