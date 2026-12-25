@@ -302,8 +302,9 @@ The server keeps the balances and the used time in `preview.json.analyses/engine
 If that file is damaged, nobody has the engine, and the server neither changes
 nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
-used before it, so check the balances after every restore. A deleted account
-leaves the file with the next change or start.
+used before it, so check the balances after every restore. Read them again first
+and do not repeat a change from before it, because its `revision` could match
+again. A deleted account leaves the file with the next change or start.
 
 ## Guest layout and startup
 
