@@ -199,19 +199,23 @@ impl Accounts {
         if headers.contains_key(NONCE) {
             return None;
         }
-        let mut values = headers.get_all(header::AUTHORIZATION).iter();
-        let (scheme, code) = values.next()?.to_str().ok()?.split_once(' ')?;
-        if values.next().is_some()
-            || !scheme.eq_ignore_ascii_case("Bearer")
-            || code.len() < 32
-            || code.contains(char::is_whitespace)
-        {
-            return None;
-        }
+        let code = bearer(headers)?;
         let hash = Sha256::digest(code.as_bytes()).into();
         self.codes
             .iter()
             .find(|(expected, _)| constant_time_eq_32(expected, &hash))
             .map(|(_, user)| user.clone())
+            .or_else(|| self.workos.as_ref()?.identify_desktop(code))
     }
+}
+
+/// The access code or the token of the desktop app that a request carries.
+pub(super) fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let (scheme, code) = values.next()?.to_str().ok()?.split_once(' ')?;
+    let valid = values.next().is_none()
+        && scheme.eq_ignore_ascii_case("Bearer")
+        && code.len() >= 32
+        && !code.contains(char::is_whitespace);
+    valid.then_some(code)
 }

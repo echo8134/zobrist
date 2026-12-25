@@ -662,3 +662,246 @@ async fn https_sign_in_and_sign_out_use_the_configured_origin_only() {
     );
     preview.api(profile(), StatusCode::UNAUTHORIZED).await;
 }
+
+const VERIFIER: &str = "a-verifier-that-only-the-desktop-app-has-seen";
+
+fn desktop_post(path: &str, body: &Value) -> Request<Body> {
+    Request::post(path)
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn desktop_sign_in(account: &str) -> Request<Body> {
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER));
+    desktop_post(
+        "/auth/desktop",
+        &json!({"code":format!("{challenge}.{account}"), "verifier":VERIFIER}),
+    )
+}
+
+fn desktop_sign_out(token: &str) -> Request<Body> {
+    let mut request = desktop_post("/auth/desktop/logout", &json!(null));
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {token}").parse().unwrap(),
+    );
+    request
+}
+
+impl Preview {
+    async fn desktop(&self, account: &str) -> String {
+        let session = self.api(desktop_sign_in(account), StatusCode::OK).await;
+        session["token"].as_str().unwrap().to_owned()
+    }
+}
+
+#[tokio::test]
+async fn the_desktop_app_learns_the_client_only_from_a_server_with_workos() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    assert_eq!(
+        preview.api(get("/auth/desktop", ""), StatusCode::OK).await,
+        json!({"clientId":"client_preview"})
+    );
+    let preview = Preview::new();
+    for request in [get("/auth/desktop", ""), desktop_sign_in("One")] {
+        let response = preview.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
+async fn the_desktop_app_uses_the_account_and_collections_of_the_web_client() {
+    let preview = Preview::google(json!({"clientId":"client_preview","collections":["archive"]}));
+    let browser = preview.login("One").await;
+    let saved = preview.api(browser.save("English"), StatusCode::OK).await;
+    let session = preview.api(desktop_sign_in("One"), StatusCode::OK).await;
+    let token = session["token"].as_str().unwrap();
+    assert_eq!(token.len(), 43);
+    let expires = session["expiresAt"].as_u64().unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(expires > now && expires <= now + 300);
+    assert_eq!(
+        session,
+        json!({"token":token, "expiresAt":expires, "name":"Alice", "sessionId":"session_Example"})
+    );
+    let profile = preview.api(browser.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(
+        profile["collections"],
+        json!([{"id":"archive","name":"Archive"}])
+    );
+    assert_eq!(preview.get("/api/me", token, StatusCode::OK).await, profile);
+    let found = preview
+        .get("/api/collections/archive/position", token, StatusCode::OK)
+        .await;
+    assert_eq!(found["total"], 101);
+    preview
+        .get(
+            "/api/collections/club/games/1",
+            token,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    let path = format!("/api/analyses/{}/versions/1", saved["id"].as_str().unwrap());
+    assert_eq!(preview.get(&path, token, StatusCode::OK).await, saved);
+}
+
+#[tokio::test]
+async fn signing_out_on_the_desktop_ends_only_that_session() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let browser = preview.login("One").await;
+    let first = preview.desktop("One").await;
+    let second = preview.desktop("One").await;
+    assert_ne!(first, second);
+    let response = preview
+        .auth(desktop_sign_out(&first), StatusCode::NO_CONTENT)
+        .await;
+    assert!(!response.headers().contains_key(header::SET_COOKIE));
+    preview
+        .get("/api/me", &first, StatusCode::UNAUTHORIZED)
+        .await;
+    preview
+        .api(desktop_sign_out(&first), StatusCode::UNAUTHORIZED)
+        .await;
+    preview.get("/api/me", &second, StatusCode::OK).await;
+    preview.api(browser.get("/api/me"), StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn an_account_that_waits_can_only_ask_for_its_state_on_the_desktop() {
+    let preview = Preview::google(json!({"clientId":"client_preview","collections":["archive"]}));
+    for (account, name) in [("Password", "Alice"), ("Code", "same@example.test")] {
+        let token = preview.desktop(account).await;
+        let profile = preview.get("/api/me", &token, StatusCode::OK).await;
+        assert_eq!(profile["name"], name);
+        assert_eq!(profile["state"], "waiting");
+        assert_eq!(profile["collections"], json!([]));
+        preview
+            .get(
+                "/api/collections/archive/position",
+                &token,
+                StatusCode::FORBIDDEN,
+            )
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_refused_desktop_sign_in_gives_no_token() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    for account in [
+        "Denied",
+        "Other",
+        "Client",
+        "Expired",
+        "Session",
+        "Impersonation",
+        "Unverified",
+        "Passkey",
+        "Missing",
+    ] {
+        assert_eq!(
+            preview
+                .api(desktop_sign_in(account), StatusCode::FORBIDDEN)
+                .await,
+            json!({"error":"The sign-in was refused."}),
+            "{account}"
+        );
+    }
+    for account in ["Offline", "Broken"] {
+        assert_eq!(
+            preview
+                .api(desktop_sign_in(account), StatusCode::BAD_GATEWAY)
+                .await,
+            json!({"error":"The sign-in failed."}),
+            "{account}"
+        );
+    }
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER));
+    let code = format!("{challenge}.One");
+    let wrong = json!({"code":code, "verifier":"b".repeat(43)});
+    preview
+        .api(desktop_post("/auth/desktop", &wrong), StatusCode::FORBIDDEN)
+        .await;
+    let incomplete = json!({ "code": code });
+    preview
+        .api(
+            desktop_post("/auth/desktop", &incomplete),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn a_cookie_and_a_desktop_token_cannot_pass_for_each_other() {
+    let preview = Preview::google(json!({"clientId":"client_preview"}));
+    let browser = preview.login("One").await;
+    let id = browser.cookie.strip_prefix("zobrist_session=").unwrap();
+    preview.get("/api/me", id, StatusCode::UNAUTHORIZED).await;
+    preview
+        .api(desktop_sign_out(id), StatusCode::UNAUTHORIZED)
+        .await;
+    preview.api(browser.get("/api/me"), StatusCode::OK).await;
+
+    let token = preview.desktop("One").await;
+    let cookie = format!("zobrist_session={token}");
+    assert_eq!(
+        preview.metadata(&cookie).await,
+        json!({"google":true,"nonce":null,"expiresAt":null})
+    );
+    for nonce in ["", &browser.nonce] {
+        let forged = Browser {
+            cookie: cookie.clone(),
+            nonce: nonce.to_owned(),
+        };
+        preview
+            .api(forged.get("/api/me"), StatusCode::UNAUTHORIZED)
+            .await;
+        preview.reject(forged.logout(), "/?login=failed").await;
+    }
+    preview.get("/api/me", &token, StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn desktop_sessions_need_the_configured_origin() {
+    let mut preview =
+        Preview::google(json!({"clientId":"client_preview","collections":["archive"]}));
+    for path in ["/auth/desktop", "/auth/desktop/logout"] {
+        let mut foreign = desktop_post(path, &json!({}));
+        foreign
+            .headers_mut()
+            .insert(header::ORIGIN, "http://127.0.0.1:8135".parse().unwrap());
+        let mut missing = desktop_post(path, &json!({}));
+        missing.headers_mut().remove(header::ORIGIN);
+        for request in [foreign, missing] {
+            preview.auth(request, StatusCode::FORBIDDEN).await;
+        }
+    }
+    let options = arguments(
+        &preview.directory.path().join("config.json"),
+        &["--port", "8135", "--public-origin", PUBLIC_ORIGIN],
+    );
+    preview.app = crate::router(&options, Reports::default(), exchange).unwrap();
+    let mut request = proxied(desktop_sign_in("One"));
+    let refused = proxied(desktop_sign_in("One"));
+    request
+        .headers_mut()
+        .insert(header::ORIGIN, PUBLIC_ORIGIN.parse().unwrap());
+    preview.auth(refused, StatusCode::FORBIDDEN).await;
+    let session = preview.api(request, StatusCode::OK).await;
+    let bearer = format!("Bearer {}", session["token"].as_str().unwrap());
+    let mut profile = proxied(get("/api/me", ""));
+    profile.headers_mut().remove(header::COOKIE);
+    profile
+        .headers_mut()
+        .insert(header::AUTHORIZATION, bearer.parse().unwrap());
+    assert_eq!(
+        preview.api(profile, StatusCode::OK).await["collections"],
+        json!([{"id":"archive","name":"Archive"}])
+    );
+}
