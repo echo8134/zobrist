@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { clock, size } from "./Accounts";
-import { type Client, type Feedback, message, type Register } from "./api";
+import { type Client, message, type Register } from "./api";
 
+export type FeedbackPage = Awaited<ReturnType<Client["feedback"]>>;
 type Part = "Sign-ups" | "Feedback" | "Accounts";
 
 /** The first part of the administration. It says what needs a decision, and the other parts hold the lists. */
@@ -13,7 +14,7 @@ export function Overview({
   open: (part: Part) => void;
 }) {
   const [register, setRegister] = useState<Register>();
-  const [feedback, setFeedback] = useState<Feedback[]>();
+  const [feedback, setFeedback] = useState<FeedbackPage>();
   const [errors, setErrors] = useState<string[]>([]);
   useEffect(() => {
     const request = new AbortController();
@@ -22,10 +23,7 @@ export function Overview({
         setErrors((errors) => [...errors, message(error)]);
     };
     api.accounts(request.signal).then(setRegister).catch(failed);
-    api
-      .feedback(request.signal)
-      .then(({ items }) => setFeedback(items))
-      .catch(failed);
+    api.feedback(request.signal).then(setFeedback).catch(failed);
     return () => request.abort();
   }, [api]);
   return (
@@ -51,7 +49,7 @@ export function OverviewCards({
   open,
 }: {
   register: Register | undefined;
-  feedback: Feedback[] | undefined;
+  feedback: FeedbackPage | undefined;
   open: (part: Part) => void;
 }) {
   return (
@@ -60,7 +58,7 @@ export function OverviewCards({
         <SignUpCard register={register} open={() => open("Sign-ups")} />
       )}
       {feedback && (
-        <FeedbackCard items={feedback} open={() => open("Feedback")} />
+        <FeedbackCard feedback={feedback} open={() => open("Feedback")} />
       )}
       {register && (
         <StorageCard register={register} open={() => open("Accounts")} />
@@ -104,10 +102,10 @@ function SignUpCard({
 }
 
 function FeedbackCard({
-  items,
+  feedback: { items, warning },
   open,
 }: {
-  items: Feedback[];
+  feedback: FeedbackPage;
   open: () => void;
 }) {
   const times = items.filter(({ done }) => !done).map(({ time }) => time);
@@ -129,6 +127,7 @@ function FeedbackCard({
       {times.length > 0 && (
         <span>{`The oldest from ${day(Math.min(...times))}`}</span>
       )}
+      {warning && <span>{warning}</span>}
     </button>
   );
 }

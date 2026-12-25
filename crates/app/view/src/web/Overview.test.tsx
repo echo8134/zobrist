@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { clock } from "./Accounts";
 import type { Account, Feedback, Register } from "./api";
-import { OverviewCards } from "./Overview";
+import { type FeedbackPage, OverviewCards } from "./Overview";
 
 const first = 1_766_584_800;
 const second = 1_766_671_200;
@@ -40,11 +40,11 @@ const message = (id: string, time: number, done: boolean): Feedback => ({
   done,
 });
 
-function cards(accounts: Account[], items: Feedback[] | undefined) {
+function cards(accounts: Account[], feedback: FeedbackPage | undefined) {
   const html = renderToStaticMarkup(
     <OverviewCards
       register={{ ...register, accounts }}
-      feedback={items}
+      feedback={feedback}
       open={vi.fn()}
     />,
   );
@@ -60,14 +60,13 @@ function cards(accounts: Account[], items: Feedback[] | undefined) {
 
 test("the overview says what waits and since when", () => {
   expect(
-    cards(
-      [ada, waiting("bob", second), waiting("cleo", first)],
-      [
+    cards([ada, waiting("bob", second), waiting("cleo", first)], {
+      items: [
         message("1", first, true),
         message("2", second, false),
         message("3", second + 60, false),
       ],
-    ),
+    }),
   ).toEqual([
     [
       "Sign-ups",
@@ -84,7 +83,7 @@ test("the overview says what waits and since when", () => {
 });
 
 test("the overview says when nothing waits", () => {
-  expect(cards([ada, { ...ada, id: "eve" }], [])).toEqual([
+  expect(cards([ada, { ...ada, id: "eve" }], { items: [] })).toEqual([
     ["Sign-ups", "Nobody waits for your decision"],
     ["Feedback", "No open messages"],
     ["Storage", "1 GB of 10 GB given to accounts", "1 GB used by 2 accounts"],
@@ -92,9 +91,18 @@ test("the overview says when nothing waits", () => {
 });
 
 test("the overview names no date when one of those who wait has none", () => {
-  expect(cards([waiting("bob", second), waiting("old")], [])[0]).toEqual([
-    "Sign-ups",
-    "2 people wait for your decision",
+  const [signUps] = cards([waiting("bob", second), waiting("old")], {
+    items: [],
+  });
+  expect(signUps).toEqual(["Sign-ups", "2 people wait for your decision"]);
+});
+
+test("the overview says when the server could not read all feedback", () => {
+  const warning = "Some feedback is hidden because its file is damaged.";
+  expect(cards([ada], { items: [], warning })[1]).toEqual([
+    "Feedback",
+    "No open messages",
+    warning,
   ]);
 });
 
