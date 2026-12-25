@@ -189,8 +189,8 @@ impl Site {
 
     async fn credit(&self, account: &str, seconds: i64) -> Value {
         let path = format!("/accounts/{account}");
-        let left = self.left(account).await.as_u64().unwrap_or(0);
-        let credit = json!({"seconds":seconds, "secondsLeft":left});
+        let revision = self.hours().await["revision"].take();
+        let credit = json!({"seconds":seconds, "revision":revision});
         self.preview
             .change_hours(&path, &self.preview.alice, &credit, StatusCode::OK)
             .await
@@ -337,7 +337,9 @@ async fn an_administrator_gives_time_and_only_then_an_account_has_the_engine() {
     assert_eq!(month.as_str().unwrap().len(), 7);
     assert_eq!(
         hours,
-        json!({"sharedSeconds":0, "usedSeconds":0, "month":null, "accounts":{}})
+        json!({
+            "sharedSeconds":0, "usedSeconds":0, "month":null, "revision":0, "accounts":{},
+        })
     );
     let me = site.preview.get("/api/me", bob, StatusCode::OK).await;
     assert_eq!(me.get("engine"), None);
@@ -350,7 +352,7 @@ async fn an_administrator_gives_time_and_only_then_an_account_has_the_engine() {
     assert_eq!(
         site.credit("bob", 3600).await,
         json!({
-            "sharedSeconds":5000, "usedSeconds":0, "month":month,
+            "sharedSeconds":5000, "usedSeconds":0, "month":month, "revision":2,
             "accounts":{"bob":{"secondsLeft":3600}},
         })
     );
@@ -368,19 +370,19 @@ async fn an_administrator_gives_time_and_only_then_an_account_has_the_engine() {
         (
             "/accounts/bob",
             bob,
-            json!({"seconds":1, "secondsLeft":1000}),
+            json!({"seconds":1, "revision":4}),
             StatusCode::FORBIDDEN,
         ),
         (
             "/accounts/nobody",
             alice,
-            json!({"seconds":1, "secondsLeft":0}),
+            json!({"seconds":1, "revision":4}),
             StatusCode::NOT_FOUND,
         ),
         (
             "/accounts/bob",
             alice,
-            json!({"seconds":0.5, "secondsLeft":1000}),
+            json!({"seconds":0.5, "revision":4}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
@@ -408,23 +410,48 @@ async fn an_administrator_gives_time_and_only_then_an_account_has_the_engine() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn time_that_is_sent_twice_is_added_once() {
+async fn time_that_is_sent_twice_is_added_once_even_after_it_is_used_up() {
     let site = Site::without_hours(Preview::administered(&json!({})));
-    let (path, alice) = ("/accounts/bob", &site.preview.alice);
-    let credit = json!({"seconds":3600, "secondsLeft":0});
+    let (path, alice, bob) = ("/accounts/bob", &site.preview.alice, &site.preview.bob);
+    site.share(7200).await;
+    let credit = json!({"seconds":60, "revision":1});
     let hours = site
         .preview
         .change_hours(path, alice, &credit, StatusCode::OK)
         .await;
-    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 3600);
-    assert_eq!(
-        site.preview
-            .change_hours(path, alice, &credit, StatusCode::CONFLICT)
-            .await,
-        json!({"error":"The engine time of this account has changed. Load it again."})
-    );
-    assert_eq!(site.left("bob").await, 3600);
-    assert_eq!(site.preview.logged().await.len(), 1);
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 60);
+    let mut player = site.play(bob).await;
+    let changed = json!({"error":"The engine time has changed. Load it again."});
+    let twice = site
+        .preview
+        .change_hours(path, alice, &credit, StatusCode::CONFLICT);
+    assert_eq!(twice.await, changed);
+    player.ends_with("hours").await;
+    let twice = site
+        .preview
+        .change_hours(path, alice, &credit, StatusCode::CONFLICT);
+    assert_eq!(twice.await, changed);
+    assert_eq!(site.left("bob").await, 0);
+    assert_eq!(site.preview.logged().await.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_administrator_can_add_time_while_an_analysis_uses_some() {
+    let site = Site::new().await;
+    let read = site.hours().await;
+    let _player = site.play(&site.preview.bob).await;
+    assert_eq!(site.left("bob").await, 3540);
+    let credit = json!({"seconds":600, "revision":read["revision"]});
+    let hours = site
+        .preview
+        .change_hours(
+            "/accounts/bob",
+            &site.preview.alice,
+            &credit,
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 4140);
 }
 
 #[tokio::test(start_paused = true)]
@@ -448,7 +475,7 @@ async fn the_log_names_each_change_of_time_and_a_change_without_its_entry_is_ref
     fs::remove_dir_all(&folder).unwrap();
     fs::write(&folder, "").unwrap();
     let (alice, status) = (&site.preview.alice, StatusCode::SERVICE_UNAVAILABLE);
-    let credit = json!({"seconds":60, "secondsLeft":0});
+    let credit = json!({"seconds":60, "revision":3});
     site.preview
         .change_hours("/accounts/bob", alice, &credit, status)
         .await;
@@ -634,7 +661,7 @@ async fn a_new_month_begins_only_the_shared_hours_again_and_never_in_a_clock_tha
     let bob = site.preview.bob.clone();
     let book = |month| {
         json!({
-            "version":1, "sharedSeconds":100, "usedSeconds":100, "month":month,
+            "version":1, "sharedSeconds":100, "usedSeconds":100, "month":month, "revision":0,
             "accounts":{"bob":{"secondsLeft":50}},
         })
     };
@@ -698,7 +725,7 @@ async fn a_file_that_cannot_be_read_blocks_only_the_engine_and_stays_as_it_is() 
         assert_eq!(site.preview.get(HOURS, &alice, status).await, refusal);
         for (path, body) in [
             ("", json!({"sharedSeconds":7200})),
-            ("/accounts/bob", json!({"seconds":3600, "secondsLeft":3600})),
+            ("/accounts/bob", json!({"seconds":3600, "revision":2})),
         ] {
             let answer = site.preview.change_hours(path, &alice, &body, status).await;
             assert_eq!(answer, refusal);
@@ -817,7 +844,7 @@ async fn signing_out_in_the_browser_ends_the_analysis() {
         (
             Method::POST,
             format!("/accounts/{account}"),
-            json!({"seconds":3600, "secondsLeft":0}),
+            json!({"seconds":3600, "revision":1}),
         ),
     ] {
         let request = browser.change(method, &format!("{HOURS}{path}"), &body);

@@ -61,7 +61,7 @@ const NO_TICKET: ApiError = ApiError(StatusCode::UNAUTHORIZED, "Invalid or used 
 const INVALID: &str = "Expected a number of seconds.";
 const CHANGED: ApiError = ApiError(
     StatusCode::CONFLICT,
-    "The engine time of this account has changed. Load it again.",
+    "The engine time has changed. Load it again.",
 );
 const NO_BOOK: ApiError = ApiError(
     StatusCode::SERVICE_UNAVAILABLE,
@@ -453,12 +453,12 @@ struct Share {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 struct Credit {
     /// Below zero to take time back.
     seconds: i64,
-    /// The balance that the administrator saw. A request that arrives twice then counts once.
-    seconds_left: u64,
+    /// The state that the administrator saw, so that a request that arrives twice counts once.
+    revision: u64,
 }
 
 async fn overview(State(remote): State<Remote>) -> Result<Json<Book>, ApiError> {
@@ -493,7 +493,7 @@ async fn credit(
     let Json(credit) = credit.map_err(|error| ApiError(error.status(), INVALID))?;
     remote
         .change(move |hours| {
-            match hours.credit(&user.id, account, credit.seconds_left, credit.seconds) {
+            match hours.credit(&user.id, account, credit.revision, credit.seconds) {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(CHANGED),
                 Err(_) => Err(NO_BOOK),

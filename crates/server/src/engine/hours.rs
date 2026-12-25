@@ -44,6 +44,8 @@ pub(super) struct Book {
     /// What they used. An account that is deleted gives nothing of it back.
     used_seconds: u64,
     month: Month,
+    /// How many changes administrators have made. An analysis changes only the time.
+    revision: u64,
     /// The balance of each account that has the engine. It stays here when it is used up.
     accounts: BTreeMap<String, TimeLeft>,
 }
@@ -188,6 +190,7 @@ impl Hours {
         self.change(|book| {
             if seconds != book.shared_seconds {
                 self.log(by, Event::EngineLimitChanged { seconds })?;
+                book.revision += 1;
             }
             book.shared_seconds = seconds;
             Ok(())
@@ -195,27 +198,28 @@ impl Hours {
     }
 
     /// Adds time to the balance of an account, or takes some back. Taking back all of it takes the
-    /// engine away too. Changes nothing and answers `false` if the balance is not `expected`.
+    /// engine away too. Changes nothing and answers `false` if an administrator has changed the
+    /// book since the given revision.
     pub(super) fn credit(
         &self,
         by: &str,
         account: String,
-        expected: u64,
+        revision: u64,
         seconds: i64,
     ) -> Result<bool, Reason> {
         self.change(|book| {
-            let before = book.accounts.get(&account).copied();
-            let from = before.map_or(0, |balance| balance.seconds_left);
-            if from != expected {
+            if revision != book.revision {
                 return Ok(false);
             }
+            let before = book.accounts.remove(&account);
+            let from = before.map_or(0, |balance| balance.seconds_left);
             let to = from.saturating_add_signed(seconds);
             let after = (to > 0).then_some(TimeLeft { seconds_left: to });
             if before != after {
                 let account = account.clone();
                 self.log(by, Event::EngineTimeChanged { account, from, to })?;
+                book.revision += 1;
             }
-            book.accounts.remove(&account);
             book.accounts
                 .extend(after.map(|balance| (account, balance)));
             Ok(true)
