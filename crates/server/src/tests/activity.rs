@@ -666,3 +666,24 @@ async fn an_administrator_sees_the_thousand_newest_entries_of_a_player() {
         fs::remove_dir_all(preview.day(today - 1)).unwrap_or_default();
     }
 }
+
+#[tokio::test]
+async fn a_batch_that_waited_does_not_hide_newer_entries_from_an_administrator() {
+    let mut preview = Preview::logging();
+    preview.configure(&json!({}));
+    let file = format!("{}.jsonl", hex::encode(Sha256::digest("bob")));
+    let today = now() / DAY;
+    let newest = (today - 1) * DAY;
+    let waited = vec![click(newest - 1); 1001];
+    for (day, entries) in [(today - 1, vec![click(newest)]), (today, waited)] {
+        fs::create_dir_all(preview.day(day)).unwrap();
+        let line = json!({"batch":BATCH,"app":"web","entries":entries});
+        fs::write(preview.day(day).join(&file), format!("\n{line}")).unwrap();
+    }
+    let path = "/api/admin/accounts/bob/activity?reason=support";
+    let used = preview.get(path, &preview.alice, StatusCode::OK).await;
+    assert_eq!(used["entries"][0]["time"], newest);
+    assert_eq!(used["entries"][1]["time"], newest - 1);
+    assert_eq!(used["entries"].as_array().unwrap().len(), 1000);
+    assert_eq!(used["more"], true);
+}

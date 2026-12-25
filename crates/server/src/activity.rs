@@ -557,9 +557,12 @@ impl Activity {
 
     /// Call it while `writing` is held.
     fn used(&self, account: &str) -> io::Result<Used> {
-        let mut entries = Vec::new();
-        for file in self.files(account)?.values().rev() {
-            if entries.len() > SHOWN {
+        let mut entries: Vec<Shown> = Vec::new();
+        for (day, file) in self.files(account)?.iter().rev() {
+            // A batch can arrive days after its entries, so a file read earlier can hold older ones.
+            let end = (day + 1) * DAY;
+            let newer = entries.iter().filter(|shown| shown.entry.time >= end);
+            if newer.count() > SHOWN {
                 break;
             }
             for batch in batches(file)? {
