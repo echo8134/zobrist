@@ -11,8 +11,8 @@ const start: BoardAppearance = {
   boardPalette: "azure",
   showCoordinates: true,
   pieceSize: 100,
-  highlightRepertoire: false,
-  ratedMoves: "none",
+  markRepertoire: true,
+  ratedMoves: "outsideRepertoire",
 };
 const pieceSets: Record<PieceSet, true> = {
   cburnett: true,

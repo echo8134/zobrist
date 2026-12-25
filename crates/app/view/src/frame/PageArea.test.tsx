@@ -28,8 +28,8 @@ const ask = vi.hoisted(() =>
           boardPalette: "ocean",
           showCoordinates: true,
           pieceSize: 100,
-          highlightRepertoire: false,
-          ratedMoves: "none",
+          markRepertoire: true,
+          ratedMoves: "outsideRepertoire",
         },
       };
     return {};
