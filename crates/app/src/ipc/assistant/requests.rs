@@ -465,7 +465,7 @@ mod tests {
     /// dialog, reach an account, or tell a website about the player. A few only read but would add
     /// nothing to the ones that the Assistant can send. A new request belongs here until somebody
     /// has checked that it only reads.
-    const WITHHELD: [&str; 127] = [
+    const WITHHELD: [&str; 132] = [
         "CiteGame",
         "ListCitations",
         "Version",
@@ -590,6 +590,11 @@ mod tests {
         "PrepareCloudGame",
         "AcceptCloudGame",
         "OpenCloudCredit",
+        "ListCloudCopies",
+        "OfferCloudCopies",
+        "DownloadCloudCopy",
+        "PauseCloudCopy",
+        "CancelCloudCopy",
         "Assistant",
         "IsNewPlayer",
         "EndWelcome",

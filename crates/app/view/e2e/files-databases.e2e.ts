@@ -11,7 +11,14 @@ import { expect } from "@wdio/globals";
 import { root, table } from "./collection-games";
 import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
-import { allCollections, expectSelectedCollection, showFiles } from "./library";
+import {
+  allCollections,
+  closeUses,
+  expectSelectedCollection,
+  openUses,
+  showFiles,
+  useOnlyAs,
+} from "./library";
 import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { choose } from "./tiles";
@@ -41,12 +48,7 @@ describe("the databases in Files", () => {
       await importPgn(app, games, lines);
       await allCollections(app);
       await expect(facts(app, "Club")).toHaveText("General · 2 games");
-      await main(app).$("aria/Manage Lines.zobrist").click();
-      await app.$('[role="menu"]').$("aria/Use as").click();
-      await app
-        .$('[role="menu"][aria-label="Use as"]')
-        .$("aria/White repertoire")
-        .click();
+      await useOnlyAs(app, "Lines.zobrist", "White repertoire");
       await expect(facts(app, "Lines")).toHaveText(
         "White repertoire · 2 games",
       );
@@ -123,6 +125,87 @@ describe("the databases in Files", () => {
     });
   });
 
+  it("uses one database for several things, which every page and the next start know", async () => {
+    const games = join(work, "Games.pgn");
+    writeFileSync(games, "1. e4 e5 2. Nf3 *\n");
+    const club = join(work, "Club.zobrist");
+    const both = "Repertoire for both colors";
+    const colors = ["White repertoire", "Black repertoire", both];
+    const expectTicked = (app: WebdriverIO.Browser, ...names: string[]) =>
+      app.waitUntil(
+        async () => {
+          const ticked = await app
+            .$('[role="menu"][aria-label="Use as"]')
+            .$$('[aria-checked="true"]')
+            .map((entry) => entry.getAttribute("aria-label"));
+          return ticked.join() === names.join();
+        },
+        { timeoutMsg: `Expected the uses ${names.join()}` },
+      );
+    await visitPage(work, "Files", async (app) => {
+      await importPgn(app, games, club);
+      await allCollections(app);
+      const choices = await openUses(app, "Club.zobrist");
+      await expectTicked(app, "General");
+      await choices.$("aria/White repertoire").click();
+      await expectTicked(app, "White repertoire");
+      // The second click comes before the first is saved.
+      await app.execute(`
+        for (const name of ["Reference", "My games"])
+          document.querySelector('[role="menu"] [aria-label="' + name + '"]').click();
+      `);
+      await expectTicked(app, "My games", "White repertoire", "Reference");
+      await choices.$("aria/Reference").click();
+      await expectTicked(app, "My games", "White repertoire");
+      await closeUses(app);
+      await expect(facts(app, "Club")).toHaveText(
+        "My games · White repertoire · 1 game",
+      );
+      await expect(
+        main(app).$$('button[aria-label="Club.zobrist"]'),
+      ).toBeElementsArrayOfSize(1);
+
+      await main(app).$("aria/List").click();
+      for (const name of ["My games", "White repertoire"])
+        await expect(section(app, name).$("aria/Club.zobrist")).toBeDisplayed();
+      await main(app).$("aria/Tiles").click();
+
+      const further = await openUses(app, "Club.zobrist");
+      await further.$("aria/Black repertoire").click();
+      await expectTicked(app, "My games", ...colors);
+      await closeUses(app);
+    });
+    await visitPage(work, "Files", async (app) => {
+      await expect(facts(app, "Club")).toHaveText(
+        `My games · ${both} · 1 game`,
+      );
+      await app.$("nav").$("aria/My games").click();
+      await expect(
+        main(app).$('ul[aria-label="My games databases"]').$("button=Club"),
+      ).toBeDisplayed();
+      await app.$("nav").$("aria/Opening repertoire").click();
+      const train = 'button[aria-label="Train Club.zobrist"]';
+      await expect(main(app).$$(train)).toBeElementsArrayOfSize(1);
+      await expect(main(app).$(train)).toBeEnabled();
+      await main(app).$(train).click();
+      await expect(section(app, "Training")).toHaveText(
+        expect.stringContaining("3 of 3 positions left"),
+      );
+
+      await allCollections(app);
+      const choices = await openUses(app, "Club.zobrist");
+      await expectTicked(app, "My games", ...colors);
+      await choices.$(`aria/${both}`).click();
+      await expectTicked(app, "My games");
+      await choices.$("aria/Reference").click();
+      await expectTicked(app, "My games", "Reference");
+      await choices.$("aria/General").click();
+      await expectTicked(app, "General");
+      await closeUses(app);
+      await expect(facts(app, "Club")).toHaveText("General · 1 game");
+    });
+  });
+
   it("brings a removed database back with its use, or says that its file is away", async () => {
     const games = join(work, "Games.pgn");
     writeFileSync(games, "1. e4 e5 *\n");
@@ -135,11 +218,7 @@ describe("the databases in Files", () => {
       const undo = () => main(app).$("button=Undo");
       await importPgn(app, games, lines);
       await allCollections(app);
-      await manage("Use as");
-      await app
-        .$('[role="menu"][aria-label="Use as"]')
-        .$("aria/White repertoire")
-        .click();
+      await useOnlyAs(app, "Lines.zobrist", "White repertoire");
       await expect(facts(app, "Lines")).toHaveText("White repertoire · 1 game");
 
       await manage("Remove from Files");
@@ -149,6 +228,7 @@ describe("the databases in Files", () => {
       ).toBeDisplayed();
       await app.$("nav").$("aria/Tactics").click();
       await showFiles(app);
+      await expect(undo()).toBeEnabled();
       await undo().click();
       await expect(facts(app, "Lines")).toHaveText("White repertoire · 1 game");
       await expect(undo()).not.toExist();

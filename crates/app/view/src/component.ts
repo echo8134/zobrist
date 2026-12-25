@@ -356,8 +356,8 @@ export type Notices = {
   databaseWritten: { path: string };
   /** The player chose a collection of Files on another page. */
   openDatabase: { path: string; title: string; background: boolean };
-  /** The player wants to train this repertoire. */
-  trainRepertoire: { path: string };
+  /** The player wants to train this repertoire, or go through the chosen games of it once. */
+  trainRepertoire: { path: string; games: number[] };
   /** The player asked for this part of the Import page. */
   openImport: ImportChoice;
   /** The player needs the accounts in User to go on. */

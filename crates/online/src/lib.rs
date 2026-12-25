@@ -18,7 +18,8 @@ pub use account::{
 };
 pub use assistant::{
     AnsweredQuestion, ApiKey, AssistantError, AssistantInput, AssistantLookup, AssistantModel,
-    AssistantProvider, AssistantQuestion, AssistantTool, ask_assistant, list_assistant_models,
+    AssistantProvider, AssistantQuestion, AssistantTool, AssistantUsage, ask_assistant,
+    list_assistant_models,
 };
 pub use broadcasts::{
     BroadcastEvent, BroadcastRound, broadcast_events, broadcast_games, broadcast_rounds,
