@@ -14,6 +14,7 @@ use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 use ts_rs::TS;
 use zobrist_engine::{Identity, Share};
 
+use super::assistant::without_path;
 use super::file_collection::{list_recovery, lock_collection, publish_collection, read_list};
 use super::{CatalogEngine, EngineVariant, engine_catalog, tablebase_files};
 
@@ -159,6 +160,77 @@ fn measure() -> Computer {
         memory: (memory / 4 * 3).try_into().unwrap_or(i32::MAX),
         share: Share::of(processors, cores, memory),
     }
+}
+
+/// What the Assistant learns about the computer.
+#[derive(Serialize)]
+pub(super) struct ComputerSetup {
+    system: &'static str,
+    processors: i32,
+    memory_in_gigabytes: i32,
+}
+
+pub(super) fn computer_setup() -> ComputerSetup {
+    let computer = this_computer();
+    ComputerSetup {
+        system: std::env::consts::OS,
+        processors: computer.processors,
+        // A quarter was taken off for the other programs.
+        memory_in_gigabytes: (computer.memory / 3 * 4 + 512) / 1024,
+    }
+}
+
+/// The settings whose values the Assistant learns. An engine can name any other setting as it
+/// likes, and its value can be a password, a PIN or a folder.
+const SHOWN_SETTINGS: [&str; 10] = [
+    "Threads",
+    "Hash",
+    "Ponder",
+    "Contempt",
+    "Move Overhead",
+    "Skill Level",
+    "UCI_LimitStrength",
+    "UCI_Elo",
+    "UCI_ShowWDL",
+    "SyzygyProbeDepth",
+];
+
+/// What the Assistant learns about a registered engine.
+#[derive(Serialize)]
+pub(super) struct EngineSetup {
+    name: String,
+    is_default: bool,
+    /// Why the program cannot start. Absent when its files are in order.
+    problem: Option<String>,
+    changed_settings: BTreeMap<String, String>,
+}
+
+pub(super) fn setup(directory: &Path) -> io::Result<Vec<EngineSetup>> {
+    let mut settings = read_settings(directory)?;
+    Ok(read(directory)?
+        .into_iter()
+        .map(|entry| EngineSetup {
+            problem: executable(&entry.path)
+                .and_then(|_| engine_catalog::check_launch(directory, &entry.path))
+                .err()
+                .map(|error| without_path(&error.to_string())),
+            changed_settings: settings
+                .remove(&entry.path)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, value)| {
+                    let shown = SHOWN_SETTINGS
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(&name))
+                        && (value.parse::<i64>().is_ok() || value.parse::<bool>().is_ok());
+                    let value = if shown { value } else { "changed".to_owned() };
+                    (name, value)
+                })
+                .collect(),
+            name: entry.name,
+            is_default: entry.is_default,
+        })
+        .collect())
 }
 
 type Overrides = BTreeMap<String, String>;

@@ -150,7 +150,7 @@ jobs:
       - name: Start the app from the release file
         shell: bash
         run: |
-          check=(python3 scripts/check-release.py release-files/* started-app.png)
+          check=(python3 scripts/check-release.py crates/app/tauri.conf.json release-files/* started-app.png)
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" \
               bash -c 'openbox & "$@"' check "${check[@]}"

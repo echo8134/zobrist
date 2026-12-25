@@ -91,26 +91,53 @@ pub enum AppearanceRequest {
     },
 }
 
+const FILE: &str = "settings.json";
+
+fn read(directory: &Path) -> io::Result<BoardAppearance> {
+    let appearance: BoardAppearance = read_list(
+        &directory.join(FILE),
+        "the board settings",
+        "Restore the file from a backup or move it aside, then restart zobrist.",
+        |bytes| Ok(serde_json::from_slice(bytes)?),
+    )?;
+    Ok(appearance.with_valid_size())
+}
+
+/// What the Assistant learns about the board settings. A new setting stays here until it gets a
+/// field.
+#[derive(Serialize)]
+pub(super) struct BoardSetup {
+    piece_set: PieceSet,
+    board_palette: BoardPalette,
+    show_coordinates: bool,
+    piece_size: u8,
+    highlight_repertoire: bool,
+    live_analysis: bool,
+}
+
+pub(super) fn setup(directory: &Path) -> io::Result<BoardSetup> {
+    let settings = read(directory)?;
+    Ok(BoardSetup {
+        piece_set: settings.piece_set,
+        board_palette: settings.board_palette,
+        show_coordinates: settings.show_coordinates,
+        piece_size: settings.piece_size,
+        highlight_repertoire: settings.highlight_repertoire,
+        live_analysis: settings.live_analysis,
+    })
+}
+
 impl AppearanceRequest {
     /// Answer from the desktop app's local data directory.
     pub fn answer(self, directory: &Path) -> io::Result<Response> {
-        let name = "settings.json";
         match self {
-            Self::GetBoardAppearance => {
-                let appearance: BoardAppearance = read_list(
-                    &directory.join(name),
-                    "the board settings",
-                    "Restore the file from a backup or move it aside, then restart zobrist.",
-                    |bytes| Ok(serde_json::from_slice(bytes)?),
-                )?;
-                Ok(Response::GetBoardAppearance {
-                    appearance: appearance.with_valid_size(),
-                })
-            }
+            Self::GetBoardAppearance => Ok(Response::GetBoardAppearance {
+                appearance: read(directory)?,
+            }),
             Self::SetBoardAppearance { appearance } => {
                 let appearance = appearance.with_valid_size();
                 let _lock = lock_collection(directory, "settings.lock")?;
-                publish_collection(&directory.join(name), &appearance)?;
+                publish_collection(&directory.join(FILE), &appearance)?;
                 Ok(Response::SetBoardAppearance { appearance })
             }
         }

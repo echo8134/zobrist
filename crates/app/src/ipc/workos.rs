@@ -206,6 +206,12 @@ impl ZobristAccount {
         status
     }
 
+    /// Whether the player is signed in, or nothing when this copy cannot sign in.
+    pub(super) fn signed_in(&self) -> Option<bool> {
+        self.provider.as_ref()?;
+        Some(matches!(*self.status(), Status::SignedIn(_)))
+    }
+
     /// How the session opens the Cloud databases, or why it does not.
     pub(super) fn cloud_access(&self) -> Result<CloudAccess, CloudRefusal> {
         let provider = self.provider.as_ref().ok_or(CloudRefusal::Unavailable)?;

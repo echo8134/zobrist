@@ -578,6 +578,20 @@ pub(super) fn store_session(directory: &Path, session: Option<StoredSession>) ->
     update(directory, |accounts| accounts.zobrist = session)
 }
 
+/// What the Assistant learns about the connected chess sites.
+#[derive(Serialize)]
+pub(super) struct SitesSetup {
+    lichess: bool,
+    chess_com: bool,
+}
+
+pub(super) fn sites_setup(directory: &Path) -> io::Result<SitesSetup> {
+    Ok(SitesSetup {
+        lichess: read(&directory.join("accounts.json"))?.lichess.is_some(),
+        chess_com: chess_com::saved(directory)?.is_some(),
+    })
+}
+
 fn save(directory: &Path, lichess: Option<StoredGrant>) -> io::Result<()> {
     update(directory, |accounts| accounts.lichess = lichess)
 }
