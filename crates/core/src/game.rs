@@ -541,7 +541,7 @@ impl GameBuilder {
         self.variations.last_mut().unwrap_or(&mut self.main)
     }
 
-    fn append_move(&mut self, chess_move: Move) -> Result<(), MoveError> {
+    pub(super) fn append_move(&mut self, chess_move: Move) -> Result<(), MoveError> {
         let line = self.innermost();
         let played = match chess_move {
             Move::Legal(legal) => Played::Legal(legal),
@@ -597,7 +597,7 @@ impl OpenLine {
 
 /// `Position::swap_turn` leaves the move counters unchanged, so a report after a null move
 /// would name the wrong move number. This advances them like any other move.
-fn play_null(position: &Chess) -> Option<Chess> {
+pub(super) fn play_null(position: &Chess) -> Option<Chess> {
     let mut setup = position.to_setup(EnPassantMode::Legal);
     setup.swap_turn();
     setup.halfmoves = setup.halfmoves.saturating_add(1);

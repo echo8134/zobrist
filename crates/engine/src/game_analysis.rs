@@ -211,6 +211,38 @@ impl GameAnalyser {
         }))
     }
 
+    /// The move that the engine plays at the editor's place, as in a game. Below its full strength
+    /// that is often not the first move of its best line. Answers nothing once `stop` is set, as
+    /// [`Self::analyse`] does.
+    pub fn choose_move(
+        &mut self,
+        editor: &GameEditor,
+        stop: &AtomicBool,
+    ) -> io::Result<Option<shakmaty::Move>> {
+        let position = editor.position();
+        let search = Position::after(
+            editor.game().start_position(),
+            &editor.moves_to_place(),
+            position,
+        );
+        let mut chosen = None;
+        let answered = self.search(&search, stop, |line| {
+            if let Some(answer) = line.trim_start().strip_prefix("bestmove") {
+                chosen = answer
+                    .split_ascii_whitespace()
+                    .next()
+                    .and_then(|text| text.parse::<UciMove>().ok())
+                    .and_then(|coordinates| coordinates.to_move(position).ok());
+            }
+        })?;
+        if !answered {
+            return Ok(None);
+        }
+        chosen
+            .map(Some)
+            .ok_or_else(|| io::Error::other("The engine gave no legal move."))
+    }
+
     /// The verdict on a position and the engine's line from there, which a finished game lacks.
     fn evaluate(
         &mut self,
@@ -230,27 +262,8 @@ impl GameAnalyser {
             return Ok(Some((verdict, Vec::new())));
         }
         let search = Position::after(start, moves, position);
-        if self.chess960.unwrap_or(false) != search.chess960 {
-            if self.chess960.is_none() {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "This engine does not support Chess960 castling.",
-                ));
-            }
-            self.send(&format!(
-                "setoption name UCI_Chess960 value {}",
-                search.chess960
-            ))?;
-            self.chess960 = Some(search.chess960);
-        }
-        self.send("isready")?;
-        if !self.wait_for("readyok", Duration::ZERO, stop, |_| ())? {
-            return Ok(None);
-        }
-        self.send(&search.command)?;
-        self.send(&format!("go movetime {}", self.thinking_time.as_millis()))?;
         let mut report = Report::default();
-        let answered = self.wait_for("bestmove", self.thinking_time, stop, |line| {
+        let answered = self.search(&search, stop, |line| {
             let mut words = line.split_ascii_whitespace().peekable();
             if words.next() == Some("info") {
                 report.update(words, 1);
@@ -275,6 +288,36 @@ impl GameAnalyser {
         Ok(Some((Verdict::Open(evaluation), better)))
     }
 
+    /// Searches one position for the thinking time and reads every line up to the engine's move.
+    /// Returns false if `stop` was set before that.
+    fn search(
+        &mut self,
+        search: &Position,
+        stop: &AtomicBool,
+        read: impl FnMut(&str),
+    ) -> io::Result<bool> {
+        if self.chess960.unwrap_or(false) != search.chess960 {
+            if self.chess960.is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "This engine does not support Chess960 castling.",
+                ));
+            }
+            self.send(&format!(
+                "setoption name UCI_Chess960 value {}",
+                search.chess960
+            ))?;
+            self.chess960 = Some(search.chess960);
+        }
+        self.send("isready")?;
+        if !self.wait_for("readyok", Duration::ZERO, stop, |_| ())? {
+            return Ok(false);
+        }
+        self.send(&search.command)?;
+        self.send(&format!("go movetime {}", self.thinking_time.as_millis()))?;
+        self.wait_for("bestmove", self.thinking_time, stop, read)
+    }
+
     fn send(&self, command: &str) -> io::Result<()> {
         self.program
             .write
@@ -282,7 +325,7 @@ impl GameAnalyser {
             .map_err(|_| disconnected())
     }
 
-    /// Reads until an answer that starts with this word. An engine may take longer than
+    /// Reads up to an answer that starts with this word. An engine may take longer than
     /// `expected`, but not for ever. Returns false if `stop` was set before the answer.
     fn wait_for(
         &self,
@@ -303,10 +346,12 @@ impl GameAnalyser {
                     )
                 })?;
             match self.program.receive.recv_timeout(remaining.min(STOP_CHECK)) {
-                Ok(Event::Output(line)) if line.split_ascii_whitespace().next() == Some(answer) => {
-                    return Ok(true);
+                Ok(Event::Output(line)) => {
+                    read(&line);
+                    if line.split_ascii_whitespace().next() == Some(answer) {
+                        return Ok(true);
+                    }
                 }
-                Ok(Event::Output(line)) => read(&line),
                 Ok(Event::SearchChanged) | Err(RecvTimeoutError::Timeout) => {}
                 Ok(Event::Disconnected) | Err(RecvTimeoutError::Disconnected) => {
                     return Err(disconnected());

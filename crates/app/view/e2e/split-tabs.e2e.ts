@@ -117,14 +117,14 @@ async function drag(
   await app.pause(200);
 }
 
-/** The first row of each page: the Files toolbar, the page's own row of commands or heading, or its title. */
+/** The first row of each page: the Files toolbar, the page's own row of commands, or its title. */
 const firstRows = {
   Files: '[role="toolbar"][aria-label="Files"]',
   "My games": '[role="toolbar"][aria-label="My games"]',
   "Opening repertoire": "h1",
   Tactics: "h1",
   Events: ':has(> [aria-label="Live"])',
-  Engines: ":has(> h2)",
+  Engines: "h1",
 };
 
 /** Where the first row of a page stands in it, and whether the page scrolls sideways. */
@@ -871,7 +871,6 @@ describe("split tabs and the sidebar preview", function () {
       ] as const) {
         await entry(app, name).click();
         await expect(heading(app)).toHaveText(name);
-        // Local engines stands first until the catalog has arrived.
         if (name === "Engines")
           await expect(
             shown().$('section[aria-label="Public engines"]'),

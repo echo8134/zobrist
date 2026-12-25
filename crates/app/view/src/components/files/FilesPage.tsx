@@ -26,6 +26,7 @@ import type { App, FileOptions, PageApp } from "../../component";
 import styles from "../../controls/CollectionPage.module.css";
 import page from "../../controls/DocumentPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
+import { ColumnChooser, useGameColumns } from "../../controls/GameColumns";
 import { Menu, type MenuPoint } from "../../controls/Menu";
 import { searchText } from "../../controls/searchText";
 import type { CollectionEntry } from "../../generated/CollectionEntry";
@@ -112,7 +113,6 @@ const refusals: Record<RefusalReason, string> = {
   existsAlready: "This file exists already.",
   cannotCreate: "This file cannot be created.",
   oneFileAtATime: "Drop one PGN file at a time.",
-  droppedFolder: "Choose Open folder… in Files to open a folder.",
   notPgn: "Drop a file with the .pgn extension.",
 };
 
@@ -678,7 +678,9 @@ export function PgnDocument({
     [rows, words, result, sort, descending],
   );
   const version = file?.version;
+  const columns = useGameColumns();
   const chosen = useChosenGames({
+    columns,
     path,
     version,
     matches,
@@ -829,6 +831,7 @@ export function PgnDocument({
               query={gameView}
               onChange={setGameView}
             />
+            <ColumnChooser columns={columns} />
             <button
               type="button"
               className={trigger}
@@ -908,6 +911,7 @@ export function PgnDocument({
             previewHidden={previewHidden}
             hidePreview={hidePreview}
             chosen={chosen}
+            columns={columns}
             openDatabase={(path, title) =>
               app.tell("openDatabase", { path, title, background: false })
             }
