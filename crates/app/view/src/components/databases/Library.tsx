@@ -4,14 +4,17 @@ import {
   Database,
   Ellipsis,
   GraduationCap,
+  LayoutGrid,
+  List,
   type LucideIcon,
   Mail,
   Star,
   UserRound,
 } from "lucide-react";
-import { type MouseEvent, useState } from "react";
+import { type MouseEvent, useEffect, useState } from "react";
 import files from "../../controls/CollectionPage.module.css";
 import { FileGroup } from "../../controls/FileGroup";
+import { IconButton } from "../../controls/IconButton";
 import { Menu, type MenuPoint } from "../../controls/Menu";
 import type { CollectionCard } from "../../generated/CollectionCard";
 import type { CollectionRole } from "../../generated/CollectionRole";
@@ -21,6 +24,7 @@ import type { Side } from "../../generated/Side";
 import type { TagEdit } from "../../generated/TagEdit";
 import { ask, errorText } from "../../ipc";
 import page from "./Library.module.css";
+import { chooseView, useLibraryView } from "./libraryView";
 
 export const blankCard: CollectionCard = {
   title: "",
@@ -50,6 +54,10 @@ const {
   name: pageName,
   choices: pageChoices,
   shown: pageShown,
+  heading: pageHeading,
+  tiles: pageTiles,
+  overview: pageOverview,
+  columns: pageColumns,
 } = page;
 const {
   line: filesLine,
@@ -73,6 +81,7 @@ const roles = [
 type Props = {
   listing: ReturnType<typeof groupCollections>;
   entries: DatabaseEntry[];
+  versions: ReadonlyMap<string, number>;
   cards: Cards;
   tags: readonly CollectionTag[];
   busy: boolean;
@@ -141,9 +150,43 @@ export function groupCollections(
   return { groups, names, count, repertoire };
 }
 
+/** The number of games in each database that can be read as it is. */
+function useGameCounts(
+  entries: DatabaseEntry[],
+  versions: ReadonlyMap<string, number>,
+  wanted: boolean,
+) {
+  const [counts, setCounts] = useState<ReadonlyMap<string, number>>(new Map());
+  useEffect(() => {
+    if (!wanted) return;
+    let current = true;
+    const paths = entries.map(({ path }) => path);
+    void ask({ type: "CountGames", paths }).then(
+      ({ games }) => {
+        if (current)
+          setCounts(
+            new Map(
+              paths.flatMap((path, index) => {
+                const count = games[index];
+                return count == null ? [] : [[path, count] as const];
+              }),
+            ),
+          );
+      },
+      // The databases stay usable without their numbers.
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [entries, versions, wanted]);
+  return counts;
+}
+
 export function Library({
   listing: { groups, names, repertoire },
   entries,
+  versions,
   cards,
   tags,
   busy,
@@ -154,6 +197,8 @@ export function Library({
   compose,
   train,
 }: Props) {
+  const tiles = useLibraryView() === "Tiles" && !repertoire;
+  const counts = useGameCounts(entries, versions, !repertoire);
   const [menu, setMenu] = useState<Active>();
   const [revealError, setRevealError] = useState<{
     path: string;
@@ -179,8 +224,30 @@ export function Library({
     : blankCard;
   const selectedName = selected ? displayName(selected, selectedCard) : "";
   return (
-    <section className={pageLibrary} aria-label="Collections">
-      <div className={pageGroups}>
+    <section
+      className={`${pageLibrary} ${repertoire ? "" : pageOverview}`}
+      aria-label="Collections"
+    >
+      {!repertoire && (
+        <div className={pageHeading}>
+          <h2>Databases</h2>
+          <IconButton
+            name="Tiles"
+            icon={LayoutGrid}
+            pressed={tiles}
+            onClick={() => chooseView("Tiles")}
+          />
+          <IconButton
+            name="List"
+            icon={List}
+            pressed={!tiles}
+            onClick={() => chooseView("List")}
+          />
+        </div>
+      )}
+      <div
+        className={`${pageGroups} ${repertoire ? "" : tiles ? pageTiles : pageColumns}`}
+      >
         {roles.map(([key, label]) => {
           const group = groups.get(key) ?? [];
           if (
@@ -196,107 +263,124 @@ export function Library({
                 In Files, open a database menu and choose Use as → {label}.
               </p>
             );
-          return (
-            <FileGroup key={key} label={label} count={group.length}>
-              <ul>
-                {group.map((entry) => {
-                  const { path } = entry;
-                  const card = cards[path] ?? blankCard;
-                  const name = card.title || entry.name;
-                  const Icon =
-                    roles.find(([value]) => value === card.role)?.[2] ??
-                    Database;
-                  const display = displayName(entry, card);
-                  const subtitle = (names.get(display) ?? 0) > 1 ? path : "";
-                  const assigned = tagNames(tags, path);
-                  const openButton = (
-                    <button
-                      type="button"
-                      className={pageOpen}
-                      aria-label={name}
-                      aria-description={path}
-                      disabled={busy}
-                      onClick={(event) =>
-                        inspect(path, event.ctrlKey || event.metaKey)
+          const list = (
+            <ul>
+              {group.map((entry) => {
+                const { path } = entry;
+                const card = cards[path] ?? blankCard;
+                const name = card.title || entry.name;
+                const Icon =
+                  roles.find(([value]) => value === card.role)?.[2] ?? Database;
+                const display = displayName(entry, card);
+                const subtitle = (names.get(display) ?? 0) > 1 ? path : "";
+                const assigned = tagNames(tags, path);
+                const count = counts.get(path);
+                const facts = [
+                  ...(tiles ? [label] : []),
+                  ...(count === undefined
+                    ? []
+                    : [
+                        `${count.toLocaleString("en")} ${count === 1 ? "game" : "games"}`,
+                      ]),
+                ].join(" · ");
+                const openButton = (
+                  <button
+                    type="button"
+                    className={pageOpen}
+                    aria-label={name}
+                    aria-description={path}
+                    disabled={busy}
+                    onClick={(event) =>
+                      inspect(path, event.ctrlKey || event.metaKey)
+                    }
+                    onMouseDown={(event) => {
+                      if (event.button === 1) event.preventDefault();
+                    }}
+                    onAuxClick={(event) => {
+                      if (event.button === 1) {
+                        event.preventDefault();
+                        inspect(path, true);
                       }
-                      onMouseDown={(event) => {
-                        if (event.button === 1) event.preventDefault();
-                      }}
-                      onAuxClick={(event) => {
-                        if (event.button === 1) {
-                          event.preventDefault();
-                          inspect(path, true);
-                        }
-                      }}
-                    >
-                      <Icon aria-hidden="true" />
-                      <span>
-                        {display}
-                        {subtitle && <small>{subtitle}</small>}
-                        {assigned.length > 0 && (
-                          <small data-tags="">{assigned.join(" · ")}</small>
-                        )}
-                      </span>
-                    </button>
-                  );
-                  if (repertoire)
-                    return (
-                      <li key={path}>
-                        {openButton}
-                        <button
-                          type="button"
-                          aria-label={`Train ${name}`}
-                          aria-description={subtitle || undefined}
-                          disabled={busy}
-                          onClick={() => train(path)}
-                        >
-                          <GraduationCap aria-hidden="true" />
-                          Train
-                        </button>
-                      </li>
-                    );
-                  const favorite = () =>
-                    save(path, { ...card, favorite: !card.favorite });
+                    }}
+                  >
+                    <Icon aria-hidden="true" />
+                    <span>
+                      {display}
+                      {subtitle && <small>{subtitle}</small>}
+                      {assigned.length > 0 && (
+                        <small data-tags="">{assigned.join(" · ")}</small>
+                      )}
+                    </span>
+                    {facts && <small data-facts="">{facts}</small>}
+                  </button>
+                );
+                if (repertoire)
                   return (
-                    <li
-                      key={path}
-                      onContextMenu={(event) => show(entry, event)}
-                    >
+                    <li key={path}>
                       {openButton}
                       <button
                         type="button"
-                        aria-label={`Favorite ${name}`}
+                        aria-label={`Train ${name}`}
                         aria-description={subtitle || undefined}
-                        aria-pressed={card.favorite}
-                        title={
-                          card.favorite
-                            ? "Remove from favorites"
-                            : "Add to favorites"
-                        }
                         disabled={busy}
-                        onClick={favorite}
+                        onClick={() => train(path)}
                       >
-                        <Star aria-hidden="true" />
+                        <GraduationCap aria-hidden="true" />
+                        Train
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Manage ${name}`}
-                        aria-description={subtitle || undefined}
-                        aria-haspopup="menu"
-                        aria-expanded={menu?.entry.path === path}
-                        title="Manage collection"
-                        disabled={busy}
-                        onClick={(event) => show(entry, event)}
-                      >
-                        <Ellipsis aria-hidden="true" />
-                      </button>
-                      {revealError?.path === path && (
-                        <span role="alert">{revealError.message}</span>
-                      )}
                     </li>
                   );
-                })}
-              </ul>
+                const favorite = () =>
+                  save(path, { ...card, favorite: !card.favorite });
+                return (
+                  <li key={path} onContextMenu={(event) => show(entry, event)}>
+                    {openButton}
+                    <button
+                      type="button"
+                      aria-label={`Favorite ${name}`}
+                      aria-description={subtitle || undefined}
+                      aria-pressed={card.favorite}
+                      title={
+                        card.favorite
+                          ? "Remove from favorites"
+                          : "Add to favorites"
+                      }
+                      disabled={busy}
+                      onClick={favorite}
+                    >
+                      <Star aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Manage ${name}`}
+                      aria-description={subtitle || undefined}
+                      aria-haspopup="menu"
+                      aria-expanded={menu?.entry.path === path}
+                      title="Manage collection"
+                      disabled={busy}
+                      onClick={(event) => show(entry, event)}
+                    >
+                      <Ellipsis aria-hidden="true" />
+                    </button>
+                    {revealError?.path === path && (
+                      <span role="alert">{revealError.message}</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          );
+          if (tiles)
+            return (
+              group.length > 0 && (
+                <section key={key} aria-label={label}>
+                  {list}
+                </section>
+              )
+            );
+          return (
+            <FileGroup key={key} label={label} count={group.length}>
+              {list}
             </FileGroup>
           );
         })}

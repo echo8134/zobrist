@@ -646,6 +646,7 @@ export function DatabasesPage({
       <Library
         listing={listing}
         entries={entries}
+        versions={state.versions}
         cards={cards}
         tags={tags}
         busy={busy}

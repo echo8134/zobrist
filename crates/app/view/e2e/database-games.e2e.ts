@@ -28,6 +28,7 @@ import {
   documentTab,
   expectFilePickerReady,
   expectSelectedCollection,
+  listCollections,
 } from "./library";
 import { nativeKey } from "./native-key";
 import { nativeClick, nativePointer } from "./native-pointer";
@@ -307,7 +308,7 @@ describe("games in a collection", () => {
 
   it("opens a collection from its role and restores its saved filters and sort after quitting", async () => {
     await onCollection(async (app) => {
-      await allCollections(app);
+      await listCollections(app);
       const general = app.$('section[aria-label="General"]');
       const entry = general.$("aria/Browse.zobrist");
       expect(await entry.getAttribute("title")).toBeNull();
