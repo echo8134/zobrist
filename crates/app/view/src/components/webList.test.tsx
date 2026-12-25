@@ -184,8 +184,8 @@ test("the icon bar of the web app names only pages that work there, and Administ
   ]);
   expect(entries(siteOf(true))).toEqual([
     "Files",
-    "Tactics",
     "Administration",
+    "Tactics",
     "Feedback",
     "User",
     "Settings",

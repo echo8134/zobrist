@@ -12,6 +12,7 @@ import type { Client, Draft } from "./api";
 import { hearRefusals, keeperOfBoards, openBoards } from "./boards";
 import { cloudAccountChanged } from "./cloudAccount";
 import { cloudAnswers } from "./cloudAnswers";
+import { finishComments } from "./drafts";
 import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
