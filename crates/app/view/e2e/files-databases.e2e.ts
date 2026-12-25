@@ -129,7 +129,7 @@ describe("the databases in Files", () => {
     const games = join(work, "Games.pgn");
     writeFileSync(games, "1. e4 e5 2. Nf3 *\n");
     const club = join(work, "Club.zobrist");
-    const both = "Repertoire for both colors";
+    const both = "Repertoire for both colours";
     const colors = ["White repertoire", "Black repertoire", both];
     const expectTicked = (app: WebdriverIO.Browser, ...names: string[]) =>
       app.waitUntil(
@@ -186,6 +186,7 @@ describe("the databases in Files", () => {
       await app.$("nav").$("aria/Opening repertoire").click();
       const train = 'button[aria-label="Train Club.zobrist"]';
       await expect(main(app).$$(train)).toBeElementsArrayOfSize(1);
+      await expect(main(app).$(train)).toBeEnabled();
       await main(app).$(train).click();
       await expect(section(app, "Training")).toHaveText(
         expect.stringContaining("3 of 3 positions left"),
@@ -227,6 +228,7 @@ describe("the databases in Files", () => {
       ).toBeDisplayed();
       await app.$("nav").$("aria/Tactics").click();
       await showFiles(app);
+      await expect(undo()).toBeEnabled();
       await undo().click();
       await expect(facts(app, "Lines")).toHaveText("White repertoire · 1 game");
       await expect(undo()).not.toExist();

@@ -4,8 +4,24 @@ import type { LineStep } from "./LineStep";
 /**
  * A complete legal variation with White-relative evaluation and numbered notation.
  */
-export type AnalysisLine = { moves: Array<string>, evaluation: string, 
+export type AnalysisLine = { 
+/**
+ * The moves in the notation of UCI.
+ */
+moves: Array<string>, 
+/**
+ * The evaluation from White's point of view.
+ */
+evaluation: string, 
 /**
  * The results that the engine expects, in percent from White's side.
  */
-chances: string | null, notation: string, steps: Array<LineStep>, };
+chances: string | null, 
+/**
+ * The moves in numbered notation.
+ */
+notation: string, 
+/**
+ * The moves one by one.
+ */
+steps: Array<LineStep>, };

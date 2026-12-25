@@ -59,9 +59,14 @@ impl Preview {
 
     async fn allow_an_hour(&self) {
         let path = format!("/api/admin/engine/accounts/{ONE}");
-        let request = Self::with_body("PUT", &path, &self.alice, &json!({"seconds":3600}));
+        let request = Self::with_body(
+            "POST",
+            &path,
+            &self.alice,
+            &json!({"seconds":3600,"revision":0}),
+        );
         let hours = self.api(request, StatusCode::OK).await;
-        assert_eq!(hours["accounts"][ONE]["seconds"], 3600);
+        assert_eq!(hours["accounts"][ONE]["secondsLeft"], 3600);
     }
 
     async fn delete(&self, id: &str, status: StatusCode) -> Value {
@@ -508,9 +513,9 @@ async fn nobody_gives_engine_hours_to_an_account_that_is_being_deleted() {
         collections: Vec::new(),
     };
     let app = engine::routes(remote.clone(), storage.clone()).layer(Extension(alice));
-    let allow = Request::put("/admin/engine/accounts/one")
+    let allow = Request::post("/admin/engine/accounts/one")
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"seconds":3600}"#))
+        .body(Body::from(r#"{"seconds":3600,"revision":0}"#))
         .unwrap();
     let mut allowed = None;
     let runtime = Handle::current();

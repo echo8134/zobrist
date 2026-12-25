@@ -1,6 +1,10 @@
 name: android
 
 on:
+  # Keeps the caches of main fresh, which every pull request loads.
+  schedule:
+    - cron: "37 2 * * *"
+      timezone: Europe/Zurich
   workflow_dispatch:
     inputs:
       api_level:
@@ -34,6 +38,7 @@ env:
 jobs:
   # Builds the app for an emulator on a PC and uses it there without a network.
   emulator:
+    if: ${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'release-plz-')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -42,6 +47,7 @@ jobs:
         with:
           target: x86_64-linux-android
           cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: crates/app/view/package.json
@@ -53,6 +59,8 @@ jobs:
       - name: Test the built-in Stockfish
         run: ZOBRIST_STOCKFISH=$(scripts/fetch-stockfish.sh) cargo test -p zobrist-stockfish --locked
       # Maven Central refuses a runner whose address asked for too much, so the packages are kept.
+      # Only main saves them. No pull request can load the cache of another, and a dozen of them
+      # fill the 10 GB of the repository, which pushes out the one from main.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: gradle
         with:
@@ -67,7 +75,7 @@ jobs:
           mv "$apk" zobrist-android-x86_64.apk
           ls -l zobrist-android-x86_64.apk
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.gradle.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
         with:
           path: *gradle
           key: ${{ steps.gradle.outputs.cache-primary-key }}

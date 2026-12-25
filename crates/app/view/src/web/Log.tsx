@@ -16,8 +16,24 @@ const kinds = {
     "deleted",
   ],
   Feedback: ["feedbackDeleted"],
+  "Looks into accounts": ["looked"],
   Email: ["emailsOn", "emailsOff"],
+  Engine: ["engineTimeChanged", "engineLimitChanged"],
 } satisfies Record<string, LogEntry["kind"][]>;
+
+function hours(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  if (seconds > 0 && minutes === 0) return "less than a minute";
+  return minutes < 60
+    ? `${minutes} min`
+    : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+}
+
+const reasons = {
+  support: "to help",
+  error: "because of an error",
+  abuse: "to check for abuse",
+};
 
 function described(entry: LogEntry, name: (id: string) => string) {
   switch (entry.kind) {
@@ -47,6 +63,14 @@ function described(entry: LogEntry, name: (id: string) => string) {
       return `turned on emails to ${entry.to}`;
     case "emailsOff":
       return "turned off emails";
+    case "engineTimeChanged":
+      return entry.to === 0
+        ? `took the engine away from ${name(entry.account)}, with ${hours(entry.from)} left`
+        : `changed the engine time of ${name(entry.account)} from ${hours(entry.from)} to ${hours(entry.to)}`;
+    case "engineLimitChanged":
+      return `changed the engine time of all accounts together to ${hours(entry.seconds)} a month`;
+    case "looked":
+      return `looked at what ${name(entry.account)} used, ${reasons[entry.reason]}`;
   }
 }
 

@@ -229,9 +229,9 @@ impl Games {
 mod tests {
     use serde_json::json;
 
-    use super::super::LineStep;
     use super::*;
     use crate::ipc::{MoveSquares, Request};
+    use zobrist_board::LineStep;
 
     fn stored(position: &Chess, depth: u32, lines: &serde_json::Value) -> CloudEvaluation {
         let fen = Fen::from_position(position, EnPassantMode::Legal).to_string();
