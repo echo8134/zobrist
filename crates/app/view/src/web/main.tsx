@@ -19,11 +19,13 @@ import {
   type Session,
 } from "./Login";
 import { References } from "./References";
+import { keepSentGame, takeSentGame } from "./sentGame";
 import { savedTheme, saveTheme } from "./theme";
 
 const address = new URLSearchParams(location.search);
 const codeRequested = address.has("access-code");
 const initialError = loginMessage(address.get("login"));
+keepSentGame();
 if (initialError) history.replaceState(null, "", location.pathname);
 
 function App() {
@@ -183,6 +185,11 @@ function Workspace({
   const [collections, setCollections] = useState(user.collections);
   const [feedback, setFeedback] = useState<Draft>({ text: "" });
   const dirty = hasChanges(editor);
+  useEffect(() => {
+    // Unsaved edits from before a new sign-in come first.
+    const game = editor ? undefined : takeSentGame();
+    if (game) edit(game);
+  }, [editor, edit]);
   useEffect(() => api.watchErrors(window), [api]);
   useEffect(
     () =>
