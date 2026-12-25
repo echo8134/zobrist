@@ -263,15 +263,20 @@ async fn new_accounts_follow_the_plan_unless_their_limit_is_given() {
         .set_limits(&limits(4096, 4096, 65536), StatusCode::OK)
         .await;
     assert_eq!(register["assignedBytes"], 16384);
+    let own = json!({"email":"own@example.test","storageBytes":8192});
+    preview.change("POST", ACCOUNTS, &own, StatusCode::OK).await;
+    // Older servers refuse any other member and then do not start.
+    let invited = json!([
+        {"email":"same@example.test","storageBytes":4096},
+        {"email":"other@example.test","storageBytes":4096},
+        {"email":"own@example.test","storageBytes":8192}
+    ]);
+    let stored: Value =
+        serde_json::from_slice(&fs::read(preview.shared("invited.json")).unwrap()).unwrap();
+    assert_eq!(stored, invited);
     restart(&mut preview);
     let register = preview.get(ACCOUNTS, &preview.alice, StatusCode::OK).await;
-    assert_eq!(
-        register["invited"],
-        json!([
-            {"email":"same@example.test","storageBytes":4096,"byPlan":true},
-            {"email":"other@example.test","storageBytes":4096,"byPlan":true}
-        ])
-    );
+    assert_eq!(register["invited"], invited);
 
     preview.login("One").await;
     preview
@@ -281,6 +286,13 @@ async fn new_accounts_follow_the_plan_unless_their_limit_is_given() {
     assert_eq!(register["accounts"][2]["id"], ONE);
     assert_eq!(register["accounts"][2]["storageBytes"], 12288);
     assert_eq!(register["accounts"][2]["byPlan"], true);
+    assert_eq!(
+        register["invited"],
+        json!([
+            {"email":"other@example.test","storageBytes":12288},
+            {"email":"own@example.test","storageBytes":8192}
+        ])
+    );
 }
 
 #[tokio::test]

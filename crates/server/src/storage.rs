@@ -14,6 +14,9 @@ use crate::log::{Event, Log};
 
 const RECORD: &str = "account.json";
 const INVITED: &str = "invited.json";
+/// The addresses in `INVITED` that follow the plan. Servers from before the plans had storage do not
+/// start with another member in that file, so the list lies beside it.
+const INVITED_BY_PLAN: &str = "invited-by-plan.json";
 const LIMITS: &str = "limits.json";
 const MAX_WAITING: usize = 10_000;
 // A file takes whole blocks on disk, so many tiny files must not count as nearly nothing.
@@ -204,7 +207,7 @@ struct Record {
 pub(super) struct Invited {
     email: String,
     storage_bytes: u64,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip)]
     by_plan: bool,
 }
 
@@ -347,7 +350,13 @@ impl Storage {
             Err(error) => return Err(error),
         }
         let limits = self.limits();
+        let by_plan: Vec<String> = match fs::read(self.shared_file(INVITED_BY_PLAN)) {
+            Ok(addresses) => serde_json::from_slice(&addresses)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
         for invited in &mut *self.invited() {
+            invited.by_plan = by_plan.contains(&invited.email);
             invited.follow(limits);
         }
         let mut accounts = self.accounts();
@@ -718,6 +727,13 @@ impl Storage {
     }
 
     fn write_invited(&self, all: Vec<Invited>) -> io::Result<()> {
+        let by_plan: Vec<_> = all
+            .iter()
+            .filter(|invited| invited.by_plan)
+            .map(|invited| &invited.email)
+            .collect();
+        // An address in this list alone means nothing, so it goes first.
+        self.write_shared(INVITED_BY_PLAN, &by_plan)?;
         self.write_shared(INVITED, &all)?;
         *self.invited() = all;
         Ok(())
