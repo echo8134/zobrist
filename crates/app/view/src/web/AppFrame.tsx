@@ -3,12 +3,15 @@ import { MoveBoard, ReadOnlyBoard } from "../board/Board";
 import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
 import { errorText } from "../ipc";
+import { Phone } from "../phone/Phone";
 import styles from "./AppFrame.module.css";
+import "./phone.css";
 import { answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
 import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
+import { usePhoneView } from "./phone";
 import { takeSentGame } from "./sentGame";
 import { welcomeAnswers } from "./welcome";
 
@@ -40,6 +43,7 @@ export default function AppFrame({
 }) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
+  const phone = usePhoneView();
   useEffect(() => {
     let left = false;
     let stop = () => {};
@@ -84,7 +88,7 @@ export default function AppFrame({
         <Answered value={answered}>
           <PreviewBoard value={ReadOnlyBoard}>
             <ExerciseBoard value={MoveBoard}>
-              <Frame />
+              {phone ? <Phone saves={answered("SaveGameAs")} /> : <Frame />}
             </ExerciseBoard>
           </PreviewBoard>
         </Answered>
