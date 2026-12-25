@@ -465,7 +465,7 @@ mod tests {
     /// dialog, reach an account, or tell a website about the player. A few only read but would add
     /// nothing to the ones that the Assistant can send. A new request belongs here until somebody
     /// has checked that it only reads.
-    const WITHHELD: [&str; 122] = [
+    const WITHHELD: [&str; 126] = [
         "CiteGame",
         "ListCitations",
         "Version",
@@ -581,6 +581,8 @@ mod tests {
         "ImportChessBase",
         "InspectDatabase",
         "RevealDatabase",
+        "ExportDatabase",
+        "ListLibraryStudies",
         "RemoveDatabase",
         "ConnectCloud",
         "SearchCloudPosition",
@@ -588,6 +590,8 @@ mod tests {
         "AcceptCloudGame",
         "OpenCloudCredit",
         "Assistant",
+        "IsNewPlayer",
+        "EndWelcome",
     ];
 
     /// A player with one database and a PGN file, in a folder that carries their name.
