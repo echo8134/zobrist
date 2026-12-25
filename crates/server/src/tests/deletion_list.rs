@@ -154,11 +154,12 @@ impl Preview {
         self.configure(&json!({}));
         for _ in 0..100 {
             if self.cases().await["cases"][0]["messages"][0]["id"] == id {
-                return id;
+                break;
             }
             thread::sleep(Duration::from_millis(50));
         }
-        panic!("The message has no case yet.");
+        assert_eq!(self.cases().await["cases"][0]["messages"][0]["id"], id);
+        id
     }
 
     async fn delete_message(&self, id: &str, status: StatusCode) -> Value {
