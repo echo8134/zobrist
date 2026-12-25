@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::{self, Read as _, Seek as _};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::{env, process, thread};
 
@@ -12,7 +12,8 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Outcome, Position as _};
 use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Line, MainLine, Move, Tag};
 use zobrist_store::{
-    Database, OpenError, PendingWrite, append_database_game, compose_collection, upgrade_database,
+    Database, OpenError, PendingWrite, append_database_game, compose_collection,
+    replace_database_game, upgrade_database,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -274,6 +275,22 @@ fn a_collection_that_takes_several_segments_can_be_upgraded() -> Result<()> {
     let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
     assert_eq!(read.len(), games.len());
     assert!(read.iter().eq(&games));
+
+    // The moves, comments and tag values of a game lie in other segments than the game.
+    for place in [1, 201, 200, 0] {
+        let mut other = GameBuilder::new(games[place].tags().to_vec(), Chess::new());
+        other.play_uci("d2d4".parse()?).unwrap();
+        other.comment(format!("Comment on game {place}"));
+        let other = other.finish(Outcome::Unknown);
+        let number = NonZeroU64::new(place as u64 + 1).ok_or("No number")?;
+        replace_database_game(&path, number, &other, &games[place])?;
+        games[place] = other;
+        let mut database = Database::open(&path)?;
+        let read: Vec<_> = database.games()?.collect::<std::result::Result<_, _>>()?;
+        assert!(read == games, "game {number}");
+        let found = database.search_position(&Chess::new(), None, NonZeroUsize::MIN)?;
+        assert!(found.games.total >= 122);
+    }
     Ok(())
 }
 

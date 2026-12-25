@@ -15,8 +15,9 @@ use zobrist_core::game::{AnnotationSymbol, Game, GameBuilder, Tag};
 use zobrist_core::pgn::{self, Entry};
 use zobrist_store::{
     Database, DatabaseMove, DatabaseWriter, GameColumn, GameQuery, ImportError, NameColumn,
-    NameKind, NameQuery, OpenError, PendingWrite, PositionMatches, append_database_game,
-    import_pgn, import_pgn_for_task, upgrade_database, zip_pgns,
+    NameKind, NameQuery, OpenError, PendingWrite, PgnWriteConflict, PositionMatches,
+    append_database_game, import_pgn, import_pgn_for_task, replace_database_game, upgrade_database,
+    zip_pgns,
 };
 
 struct Directory(PathBuf);
@@ -546,6 +547,135 @@ fn a_collection_is_written_again_when_its_old_bytes_must_go_or_stay() {
     lock.try_lock().unwrap();
     assert!(append_database_game(&path, &games[1]).is_err());
     assert_eq!(fs::metadata(&path).unwrap().len(), before.len());
+}
+
+fn one_based(place: usize) -> NonZeroU64 {
+    NonZeroU64::MIN.saturating_add(place as u64)
+}
+
+#[test]
+fn a_replaced_game_keeps_its_number_and_leaves_the_others_alone() {
+    let directory = Directory::new("replace").unwrap();
+    let path = directory.0.join("games");
+    let mut games: Vec<_> = (0..5).map(|number| small_game(number).unwrap()).collect();
+    store(&path, &games[..3]).unwrap();
+    append_database_game(&path, &games[3]).unwrap();
+    append_database_game(&path, &games[4]).unwrap();
+    let mut longer = GameBuilder::new(
+        vec![tag("White", "Ada"), tag("Opening", "QG")],
+        Chess::new(),
+    );
+    play(&mut longer, &["d4", "d5", "c4"]).unwrap();
+    longer.begin_variation().unwrap();
+    play(&mut longer, &["Nf3"]).unwrap();
+    longer.end_variation();
+    let shorter = GameBuilder::new(Vec::new(), Chess::new()).finish(Outcome::Unknown);
+    let longer = longer.finish("1-0".parse().unwrap());
+    for place in [4, 0, 2] {
+        for game in [&longer, &shorter, &longer] {
+            replace_database_game(&path, one_based(place), game, &games[place]).unwrap();
+            games[place] = game.clone();
+            assert_eq!(read(&path).unwrap(), games);
+        }
+    }
+    let mut database = Database::open(&path).unwrap();
+    let players = |name: &str| GameQuery {
+        players: vec![name.to_owned()],
+        ..GameQuery::default()
+    };
+    assert_eq!(database.query(&players("ada"), None).unwrap().total, 3);
+    assert_eq!(database.query(&players("player"), None).unwrap().total, 2);
+    database.verify().unwrap();
+    let saves: Vec<_> = database.saves().map(|save| save.unwrap().1).collect();
+    assert_eq!(saves, [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 3]);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_game_is_replaced_only_while_the_collection_holds_the_one_that_was_opened() {
+    let directory = Directory::new("replace-changed").unwrap();
+    let path = directory.0.join("games");
+    let games: Vec<_> = (0..4).map(|number| small_game(number).unwrap()).collect();
+    store(&path, &games[..3]).unwrap();
+    let before = fs::read(&path).unwrap();
+    // Another game at this number, one more game than there are, and no game at all.
+    for (place, held) in [(0, 1), (3, 2), (usize::MAX - 1, 0)] {
+        let refused =
+            replace_database_game(&path, one_based(place), &games[3], &games[held]).unwrap_err();
+        assert_eq!(
+            PgnWriteConflict::from_io_error(&refused),
+            Some(PgnWriteConflict::GameChanged)
+        );
+        assert!(fs::read(&path).unwrap() == before);
+    }
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_refused_or_interrupted_replacement_leaves_the_earlier_games() {
+    let directory = Directory::new("replace-refused").unwrap();
+    let path = directory.0.join("games");
+    let games: Vec<_> = (0..150).map(|number| small_game(number).unwrap()).collect();
+    let other = small_game(777).unwrap();
+    let replace = || replace_database_game(&path, one_based(40), &other, &games[40]);
+    assert_eq!(replace().unwrap_err().kind(), io::ErrorKind::NotFound);
+    store(&path, &games).unwrap();
+    let before = fs::read(&path).unwrap();
+
+    let lock = fs::File::open(&path).unwrap();
+    lock.try_lock().unwrap();
+    assert!(replace().is_err());
+    drop(lock);
+    let permissions = fs::metadata(&path).unwrap().permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&path, read_only).unwrap();
+    let refused = replace().unwrap_err();
+    fs::set_permissions(&path, permissions).unwrap();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    assert!(fs::read(&path).unwrap() == before);
+
+    replace().unwrap();
+    let after = fs::read(&path).unwrap();
+    assert!(after[28..before.len()] == before[28..]);
+    // The place of the newest state is written last, so until then it is the old one.
+    let mut interrupted = after.clone();
+    interrupted[12..28].copy_from_slice(&before[12..28]);
+    for length in (before.len()..after.len()).step_by((after.len() - before.len()) / 20 + 1) {
+        fs::write(&path, &interrupted[..length]).unwrap();
+        assert_eq!(read(&path).unwrap(), games, "cut at byte {length}");
+    }
+    replace().unwrap();
+    assert_eq!(read(&path).unwrap()[40], other);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_replacement_writes_the_file_again_when_its_old_bytes_must_go_or_stay() {
+    let directory = Directory::new("replace-again").unwrap();
+    let path = directory.0.join("games");
+    let mut games: Vec<_> = (0..3).map(|number| small_game(number).unwrap()).collect();
+    let mut long = GameBuilder::new(Vec::new(), Chess::new());
+    long.comment("9876543210".repeat(300_000));
+    games.push(long.finish(Outcome::Unknown));
+    store(&path, &games).unwrap();
+    let length = fs::metadata(&path).unwrap().len();
+    // Writing the long game behind itself would leave too many superseded bytes.
+    let other = small_game(4).unwrap();
+    replace_database_game(&path, one_based(1), &other, &games[1]).unwrap();
+    games[1] = other;
+    assert_eq!(read(&path).unwrap(), games);
+    assert!(fs::metadata(&path).unwrap().len() < length + 200);
+
+    // A second name of the file keeps its games.
+    let copy = directory.0.join("copy");
+    fs::hard_link(&path, &copy).unwrap();
+    let other = small_game(5).unwrap();
+    replace_database_game(&path, one_based(0), &other, &games[0]).unwrap();
+    assert_eq!(read(&copy).unwrap(), games);
+    games[0] = other;
+    assert_eq!(read(&path).unwrap(), games);
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 2);
 }
 
 #[test]

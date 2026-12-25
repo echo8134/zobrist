@@ -1,4 +1,5 @@
 import {
+  type App,
   type BoardPlace,
   type Game,
   type GameSequence,
@@ -1194,16 +1195,30 @@ export type SaveTool =
   | "ConfirmSave"
   | "ConfirmDatabase";
 
+/** Whether the game has a place in a PGN file or a database, which Save writes again. */
+export function savesInPlace(picture: GamePicture) {
+  return picture.file !== null || picture.databaseNumber !== undefined;
+}
+
 export function canSave(picture: GamePicture, tool: SaveTool) {
   return (
     picture.unsaved ||
-    picture.canSaveCopy ||
-    (tool !== "Save" && picture.file !== null)
+    (tool === "Save"
+      ? !!picture.canSaveCopy && !savesInPlace(picture)
+      : picture.canSaveCopy || picture.file !== null)
   );
 }
 
+/** Tells the other pages where a save has written the game. */
+export function tellSaved(app: App, picture: GamePicture, picked?: string) {
+  const { file, database } = picture;
+  if (file)
+    app.tell("gamesWritten", { path: file.path, ...(picked && { picked }) });
+  else if (database) app.tell("databaseWritten", { path: database });
+}
+
 /**
- * Save updates a PGN game in place. Appending a copy always requires a confirmed destination.
+ * Save updates a game in its place. Appending a copy always requires a confirmed destination.
  */
 export async function save(
   game: number,
@@ -1238,7 +1253,7 @@ export async function save(
     return false;
   }
   let answer: SaveGameAnswer | null;
-  if (tool === "Save" && picture.file !== null) {
+  if (tool === "Save" && savesInPlace(picture)) {
     ({ answer } = await ask({ type: "SaveGame", game }));
   } else if (!confirming) {
     change({ type: "setGameData", game, gameData: "openToSave" });
