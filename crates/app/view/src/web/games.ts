@@ -4,7 +4,13 @@ import type { OpenedGame } from "../generated/OpenedGame";
 import type { VariationAnswer } from "../generated/VariationAnswer";
 import type { Answers } from "./answers";
 import type { BrowserGame } from "./rust/zobrist_browser";
-import { analysisPath, type GameText, type Held } from "./saving";
+import {
+  analysisPath,
+  type GameText,
+  type Held,
+  isUnsaved,
+  newGame,
+} from "./saving";
 
 type OpenGame = {
   rust: BrowserGame;
@@ -33,7 +39,6 @@ type Edit = Extract<
   }
 >;
 
-const newGame = "*\n";
 const stopped =
   "Zobrist could not finish your last change. Reload the page to go on.";
 
@@ -44,7 +49,7 @@ function draw(rust: BrowserGame, text: GameText): GamePicture {
     tablebaseUnavailableReason: null,
     ...(text.copyOf !== null && { canSaveCopy: true }),
     file: text.held && { path: analysisPath(text.held), number: 1 },
-    unsaved: text.pgn !== (text.held?.pgn ?? text.copyOf ?? newGame),
+    unsaved: isUnsaved(text),
   };
 }
 
@@ -57,6 +62,7 @@ export async function openGames(tell: (reason: string) => void) {
   await rust.default();
   const games = new Map<number, OpenGame>();
   let last = 0;
+  let refusals = 0;
 
   function add(opened: BrowserGame, from: Pick<GameText, "held" | "copyOf">) {
     const text = { ...from, pgn: opened.pgn, place: [...opened.place] };
@@ -81,6 +87,7 @@ export async function openGames(tell: (reason: string) => void) {
         result = carry(open.rust);
       } catch (reason) {
         if (typeof reason !== "string") throw reason;
+        refusals += 1;
         tell(reason);
       }
       const { pgn, place } = open.rust;
@@ -201,6 +208,8 @@ export async function openGames(tell: (reason: string) => void) {
         ? { type: "Added", picture: open.picture }
         : { type: "Present" };
     },
+    /** How many changes were refused so far with a reason for the player. */
+    refusals: () => refusals,
     numbers: () => [...games.keys()],
     clear() {
       for (const game of games.keys()) close(game);
