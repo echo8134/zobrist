@@ -76,6 +76,29 @@ pub(super) enum Event {
         to: String,
     },
     EmailsOff,
+    /// In seconds. An account whose time was taken back to zero no longer has the engine.
+    EngineTimeChanged {
+        account: String,
+        from: u64,
+        to: u64,
+    },
+    /// What all accounts together may use in a month.
+    EngineLimitChanged {
+        seconds: u64,
+    },
+    /// Read what the account used.
+    Looked {
+        account: String,
+        reason: LookReason,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum LookReason {
+    Support,
+    Error,
+    Abuse,
 }
 
 /// Names its accounts by ID only, so the log always shows their current name and address.
@@ -95,7 +118,9 @@ impl Entry {
             | Event::Blocked { account }
             | Event::StorageChanged { account, .. }
             | Event::TierChanged { account, .. }
-            | Event::Deleted { account } => Some(account.as_str()),
+            | Event::Deleted { account }
+            | Event::EngineTimeChanged { account, .. }
+            | Event::Looked { account, .. } => Some(account.as_str()),
             // An ID can have replaced the address.
             Event::Invited { email, .. } | Event::Uninvited { email } => Some(email.as_str()),
             Event::SignedUp
@@ -103,7 +128,8 @@ impl Entry {
             | Event::LimitsChanged(_)
             | Event::FeedbackDeleted { .. }
             | Event::EmailsOn { .. }
-            | Event::EmailsOff => None,
+            | Event::EmailsOff
+            | Event::EngineLimitChanged { .. } => None,
         };
         about.into_iter().chain([self.by.as_str()])
     }

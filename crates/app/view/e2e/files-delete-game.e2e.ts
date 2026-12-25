@@ -40,7 +40,10 @@ const remove = (session: WebdriverIO.Browser, number: number) =>
     .$(`main:not([hidden]) table button[aria-label="Delete game ${number}"]`)
     .click();
 const restore = async (session: WebdriverIO.Browser, number: number) => {
-  await history(session).$(`aria/State ${number}`).click();
+  const state = history(session).$(`aria/State ${number}`);
+  // After a restore the page reads the file again, and until then the button takes no click.
+  await expect(state).toBeEnabled();
+  await state.click();
   await dialog(session).$("button=Restore").click();
 };
 const confirm = (session: WebdriverIO.Browser) =>
@@ -192,7 +195,7 @@ describe("deleting one PGN game on PGN files", function () {
         await remove(session, 2);
         await expectRefusal(
           session,
-          `Could not delete game 2. The current bytes could not be kept in ${historyPath}. The history folder is read-only. Allow writing to this folder and try again.`,
+          `Could not delete game 2. The current state of the file could not be kept in ${historyPath}. The history folder is read-only. Allow writing to this folder and try again.`,
         );
         expect(bytes()).toBe(original);
         await checkRows(session, ["Ada", "Bea", "Cy"]);

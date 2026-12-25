@@ -1,5 +1,6 @@
 import { ArrowRight, FileText, FolderInput } from "lucide-react";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
+import { Answered } from "../../component";
 import type { CollectionEntry } from "../../generated/CollectionEntry";
 import { ask, errorText } from "../../ipc";
 import styles from "./RecentFiles.module.css";
@@ -17,6 +18,7 @@ type Props = {
 };
 
 export function RecentFiles({ onOpen }: Props) {
+  const onDisk = use(Answered)("PickPgnPath");
   const [files, setFiles] = useState<CollectionEntry[] | string>();
   useEffect(() => {
     let latest = 0;
@@ -46,7 +48,9 @@ export function RecentFiles({ onOpen }: Props) {
           <div className="emptyState">
             <FolderInput aria-hidden="true" />
             <p>No recent files yet.</p>
-            <span>Drop a PGN anywhere in this window to open it.</span>
+            {onDisk && (
+              <span>Drop a PGN anywhere in this window to open it.</span>
+            )}
           </div>
         ) : files ? (
           <ol>
@@ -54,7 +58,7 @@ export function RecentFiles({ onOpen }: Props) {
               <li key={entry.path}>
                 <button
                   type="button"
-                  title={entry.path}
+                  title={onDisk ? entry.path : undefined}
                   onClick={() => onOpen(entry)}
                   onMouseDown={(event) => {
                     if (event.button === 1) event.preventDefault();
@@ -66,7 +70,7 @@ export function RecentFiles({ onOpen }: Props) {
                   <FileText aria-hidden="true" />
                   <div>
                     <span>{entry.name}</span>
-                    <span className={path}>{entry.path}</span>
+                    {onDisk && <span className={path}>{entry.path}</span>}
                   </div>
                   <ArrowRight aria-hidden="true" />
                 </button>

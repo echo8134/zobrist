@@ -17,12 +17,13 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::task::spawn_blocking;
+use tokio::time::sleep;
 use tower::ServiceExt;
 
-use super::Preview;
 use super::analyses::LIST;
 use super::storage::ONE;
 use super::workos::exchange;
+use super::{Preview, arguments};
 use crate::User;
 use crate::accounts::Accounts;
 use crate::activity::Activity;
@@ -31,8 +32,9 @@ use crate::engine::{self, Remote, SignIn};
 use crate::feedback::Feedback;
 use crate::mail::{self, Mail};
 use crate::origin::Origin;
+use crate::reports::Reports;
 use crate::storage::{Decision, Limits, SignUp, SignUpMethod, SignedUp, Storage};
-use crate::workos::{self, now};
+use crate::workos::{self, Failure, now};
 
 const ACCOUNTS: &str = "/api/admin/accounts";
 
@@ -66,9 +68,14 @@ impl Preview {
 
     async fn allow_an_hour(&self) {
         let path = format!("/api/admin/engine/accounts/{ONE}");
-        let request = Self::with_body("PUT", &path, &self.alice, &json!({"seconds":3600}));
+        let request = Self::with_body(
+            "POST",
+            &path,
+            &self.alice,
+            &json!({"seconds":3600,"revision":0}),
+        );
         let hours = self.api(request, StatusCode::OK).await;
-        assert_eq!(hours["accounts"][ONE]["seconds"], 3600);
+        assert_eq!(hours["accounts"][ONE]["secondsLeft"], 3600);
     }
 
     async fn delete(&self, id: &str, status: StatusCode) -> Value {
@@ -261,6 +268,38 @@ async fn whoever_signs_in_after_the_deletion_starts_anew() {
         .await;
     let library = preview.api(new.get(LIST), StatusCode::OK).await;
     assert_eq!(library, json!({"items":[]}));
+}
+
+/// Answers as the service does, but takes its time for a code that ends in `Late`.
+fn exchange_late(request: &Value) -> Result<Vec<u8>, Failure> {
+    let mut request = request.clone();
+    if let Some(code) = request["code"].as_str().unwrap().strip_suffix("Late") {
+        let code = code.to_owned();
+        thread::sleep(Duration::from_millis(300));
+        request["code"] = code.into();
+    }
+    exchange(&request)
+}
+
+#[tokio::test]
+async fn a_sign_in_that_was_on_its_way_revives_no_session_of_the_deleted_account() {
+    let mut preview = with_sign_in();
+    let config = preview.directory.path().join("config.json");
+    let options = arguments(&config, &["--port", "8134"]);
+    preview.app = crate::router(&options, Reports::default(), exchange_late).unwrap();
+    let old = preview.login("One").await;
+    preview
+        .on_account("PUT", ONE, &blocked(), StatusCode::OK)
+        .await;
+    let (new, ()) = tokio::join!(preview.login("OneLate"), async {
+        sleep(Duration::from_millis(100)).await;
+        preview.delete(ONE, StatusCode::OK).await;
+    });
+    let profile = preview.api(new.get("/api/me"), StatusCode::OK).await;
+    assert_eq!(profile["state"], "waiting");
+    preview
+        .api(old.get("/api/me"), StatusCode::UNAUTHORIZED)
+        .await;
 }
 
 #[tokio::test]
@@ -483,9 +522,9 @@ async fn nobody_gives_engine_hours_to_an_account_that_is_being_deleted() {
         collections: Vec::new(),
     };
     let app = engine::routes(remote.clone(), storage.clone()).layer(Extension(alice));
-    let allow = Request::put("/admin/engine/accounts/one")
+    let allow = Request::post("/admin/engine/accounts/one")
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"seconds":3600}"#))
+        .body(Body::from(r#"{"seconds":3600,"revision":0}"#))
         .unwrap();
     let mut allowed = None;
     let runtime = Handle::current();

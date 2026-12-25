@@ -200,7 +200,8 @@ message is damaged, all notes stay. `DELETE /api/admin/cases/1/messages/ID` dele
 message without a name, and the notes too if it was the last one of the case.
 
 `GET /api/admin/log` lists who did what and when, newest first: sign-ins, decisions
-about accounts and changes of the email settings. The entries lie in
+about accounts, changes of the email settings and looks at
+[what a player used](#what-players-use). The entries lie in
 `preview.json.analyses/log`, one file per day, and go after 90 days.
 
 To get each feedback by email too, an administrator enters an address and a key
@@ -265,6 +266,10 @@ answer.
 The server answers 429 with the seconds to wait in `Retry-After` while it still
 stores another batch of the same account, and when the account has stored 1 MiB
 that day. The entries do not count towards its storage limit.
+
+An administrator reads the newest 1,000 entries of an account with
+`GET /api/admin/accounts/ID/activity?reason=support`. The reason can also be
+`error` or `abuse`. The administrators' log keeps who looked, at whom and why.
 
 The entries lie in `preview.json.analyses/activity/`, with a folder for each day
 and in it a file for each account. When it starts and once an hour, the server
@@ -364,17 +369,22 @@ and restart the server, which joins the group only at its start.
 
 An administrator reads the hours with `GET /api/admin/engine`.
 `{"sharedSeconds":36000}` sent to `PUT /api/admin/engine` sets what all accounts
-together may use in a month (UTC). `{"seconds":3600}` sent to
-`PUT /api/admin/engine/accounts/ID` sets it for one account, and `0` takes the
-engine away within 30 seconds. Both start at 0.
+together may use in a month (UTC). Each account also has a balance, which does not
+end with the month. `{"seconds":3600,"revision":1}` sent to
+`POST /api/admin/engine/accounts/ID` adds an hour to it, and `seconds` below zero
+takes time back. `revision` is the one last read, and it rises with every change by
+an administrator. If it is another one by now, the answer is 409 and nothing changes,
+so a request that arrives twice counts once. Taking back all of it takes the engine
+away within 30 seconds. Both start at 0, and the log names every change.
 
-The server keeps the granted and the used time in `preview.json.analyses/engine.json`.
+The server keeps the balances and the used time in `preview.json.analyses/engine.json`.
 If that file is damaged, nobody has the engine, and the server neither changes
 nor replaces the file. If it is missing, nobody has the engine until an
 administrator grants time again. A restored backup knows only the time that was
-used before it, so check the hours after every restore. A deleted account leaves
-the file at once. One that left the configuration leaves it with the first change
-or start in the next month.
+used before it, so check the balances after every restore. Read them again first
+and do not repeat a change from before it, because its `revision` could match
+again. A deleted account leaves the file at once. One that left the
+configuration leaves it with the next change or start.
 
 ## Guest layout and startup
 

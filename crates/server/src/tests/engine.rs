@@ -26,6 +26,7 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{WebSocketStream, client_async};
 use tower::ServiceExt as _;
 
+use super::storage::ONE;
 use super::{Preview, arguments, workos};
 use crate::reports::Reports;
 
@@ -46,6 +47,15 @@ impl Heard {
 
     fn take(&self) -> Vec<Value> {
         std::mem::take(&mut self.0.lock().unwrap())
+    }
+
+    fn program(self) -> Router {
+        Router::new().route(
+            "/",
+            any(async move |upgrade: WebSocketUpgrade| {
+                upgrade.on_upgrade(async move |server| self.run_an_engine(server).await)
+            }),
+        )
     }
 
     async fn run_an_engine(self, mut server: WebSocket) {
@@ -106,21 +116,15 @@ impl Site {
     /// Alice administers. Both she and Bob have an hour of the two that all accounts share.
     async fn new() -> Self {
         let site = Self::without_hours(Preview::administered(&json!({})));
-        site.set("", &json!({"sharedSeconds":7200})).await;
-        site.set("/accounts/alice", &json!({"seconds":3600})).await;
-        site.set("/accounts/bob", &json!({"seconds":3600})).await;
+        site.share(7200).await;
+        site.credit("alice", 3600).await;
+        site.credit("bob", 3600).await;
         site
     }
 
     fn without_hours(preview: Preview) -> Self {
         let heard = Heard::default();
-        let program = heard.clone();
-        let program = Router::new().route(
-            "/",
-            any(async move |upgrade: WebSocketUpgrade| {
-                upgrade.on_upgrade(async move |server| program.run_an_engine(server).await)
-            }),
-        );
+        let program = heard.clone().program();
         let listener = UnixListener::bind(preview.directory.path().join("engine")).unwrap();
         tokio::spawn(async { axum::serve(listener, program).await });
         let mut site = Self {
@@ -158,6 +162,13 @@ impl Site {
         tokio::spawn(async { axum::serve(listener, app).await });
     }
 
+    /// Puts a program in place of the stand-in that takes connections and says nothing.
+    fn replace_program(&self) -> UnixListener {
+        let socket = self.preview.directory.path().join("engine");
+        fs::remove_file(&socket).unwrap();
+        UnixListener::bind(socket).unwrap()
+    }
+
     fn book(&self) -> PathBuf {
         let folder = self.preview.directory.path();
         folder.join("config.json.analyses/engine.json")
@@ -170,9 +181,19 @@ impl Site {
         self.restart();
     }
 
-    async fn set(&self, path: &str, body: &Value) -> Value {
+    async fn share(&self, seconds: u64) -> Value {
+        let share = json!({"sharedSeconds":seconds});
         self.preview
-            .put(path, &self.preview.alice, body, StatusCode::OK)
+            .change_hours("", &self.preview.alice, &share, StatusCode::OK)
+            .await
+    }
+
+    async fn credit(&self, account: &str, seconds: i64) -> Value {
+        let path = format!("/accounts/{account}");
+        let revision = self.hours().await["revision"].take();
+        let credit = json!({"seconds":seconds, "revision":revision});
+        self.preview
+            .change_hours(&path, &self.preview.alice, &credit, StatusCode::OK)
             .await
     }
 
@@ -182,8 +203,8 @@ impl Site {
             .await
     }
 
-    async fn used(&self, account: &str) -> Value {
-        self.hours().await["accounts"][account]["usedSeconds"].take()
+    async fn left(&self, account: &str) -> Value {
+        self.hours().await["accounts"][account]["secondsLeft"].take()
     }
 
     async fn ticket(&self, code: &str) -> String {
@@ -235,8 +256,22 @@ impl Site {
 }
 
 impl Preview {
-    async fn put(&self, path: &str, code: &str, body: &Value, status: StatusCode) -> Value {
-        let request = Request::put(format!("{HOURS}{path}"))
+    /// Sets what all accounts share, or changes the balance of the account that the path names.
+    async fn change_hours(
+        &self,
+        path: &str,
+        code: &str,
+        body: &Value,
+        status: StatusCode,
+    ) -> Value {
+        let method = if path.is_empty() {
+            Method::PUT
+        } else {
+            Method::POST
+        };
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("{HOURS}{path}"))
             .header(header::AUTHORIZATION, format!("Bearer {code}"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
@@ -295,7 +330,7 @@ impl Player {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_administrator_gives_hours_and_only_then_an_account_has_the_engine() {
+async fn an_administrator_gives_time_and_only_then_an_account_has_the_engine() {
     let site = Site::without_hours(Preview::administered(&json!({})));
     let (alice, bob) = (&site.preview.alice, &site.preview.bob);
     let mut hours = site.hours().await;
@@ -303,7 +338,9 @@ async fn an_administrator_gives_hours_and_only_then_an_account_has_the_engine() 
     assert_eq!(month.as_str().unwrap().len(), 7);
     assert_eq!(
         hours,
-        json!({"sharedSeconds":0, "usedSeconds":0, "month":null, "accounts":{}})
+        json!({
+            "sharedSeconds":0, "usedSeconds":0, "month":null, "revision":0, "accounts":{},
+        })
     );
     let me = site.preview.get("/api/me", bob, StatusCode::OK).await;
     assert_eq!(me.get("engine"), None);
@@ -312,48 +349,57 @@ async fn an_administrator_gives_hours_and_only_then_an_account_has_the_engine() 
         json!({"error":"This account does not have the engine on the server."})
     );
 
-    site.set("", &json!({"sharedSeconds":5000})).await;
+    site.share(5000).await;
     assert_eq!(
-        site.set("/accounts/bob", &json!({"seconds":3600})).await,
+        site.credit("bob", 3600).await,
         json!({
-            "sharedSeconds":5000, "usedSeconds":0, "month":month,
-            "accounts":{"bob":{"seconds":3600, "usedSeconds":0}},
+            "sharedSeconds":5000, "usedSeconds":0, "month":month, "revision":2,
+            "accounts":{"bob":{"secondsLeft":3600}},
         })
     );
     let me = site.preview.get("/api/me", bob, StatusCode::OK).await;
     assert_eq!(me["engine"], json!({"secondsLeft":3600}));
-    site.set("/accounts/bob", &json!({"seconds":9000})).await;
+    // The balance is the player's own, whatever all accounts together have left.
+    site.credit("bob", 5400).await;
     let me = site.preview.get("/api/me", bob, StatusCode::OK).await;
-    assert_eq!(me["engine"], json!({"secondsLeft":5000}));
+    assert_eq!(me["engine"], json!({"secondsLeft":9000}));
+    site.credit("bob", -8000).await;
+    assert_eq!(site.left("bob").await, 1000);
 
     for (path, code, body, status) in [
         ("", bob, json!({"sharedSeconds":1}), StatusCode::FORBIDDEN),
         (
             "/accounts/bob",
             bob,
-            json!({"seconds":1}),
+            json!({"seconds":1, "revision":4}),
             StatusCode::FORBIDDEN,
         ),
         (
             "/accounts/nobody",
             alice,
-            json!({"seconds":1}),
+            json!({"seconds":1, "revision":4}),
             StatusCode::NOT_FOUND,
         ),
         (
             "/accounts/bob",
             alice,
-            json!({"seconds":-1}),
+            json!({"seconds":0.5, "revision":4}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "/accounts/bob",
+            alice,
+            json!({"seconds":1}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
             "",
             alice,
-            json!({"seconds":1}),
+            json!({"sharedSeconds":-1}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
     ] {
-        site.preview.put(path, code, &body, status).await;
+        site.preview.change_hours(path, code, &body, status).await;
     }
     site.preview.get(HOURS, bob, StatusCode::FORBIDDEN).await;
 
@@ -362,6 +408,79 @@ async fn an_administrator_gives_hours_and_only_then_an_account_has_the_engine() 
     let me = site.preview.get("/api/me", bob, StatusCode::OK).await;
     assert_eq!(me.get("engine"), None);
     site.preview.api(ask(bob), StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_that_is_sent_twice_is_added_once_even_after_it_is_used_up() {
+    let site = Site::without_hours(Preview::administered(&json!({})));
+    let (path, alice, bob) = ("/accounts/bob", &site.preview.alice, &site.preview.bob);
+    site.share(7200).await;
+    let credit = json!({"seconds":60, "revision":1});
+    let hours = site
+        .preview
+        .change_hours(path, alice, &credit, StatusCode::OK)
+        .await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 60);
+    let mut player = site.play(bob).await;
+    let changed = json!({"error":"The engine time has changed. Load it again."});
+    let twice = site
+        .preview
+        .change_hours(path, alice, &credit, StatusCode::CONFLICT);
+    assert_eq!(twice.await, changed);
+    player.ends_with("hours").await;
+    let twice = site
+        .preview
+        .change_hours(path, alice, &credit, StatusCode::CONFLICT);
+    assert_eq!(twice.await, changed);
+    assert_eq!(site.left("bob").await, 0);
+    assert_eq!(site.preview.logged().await.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_administrator_can_add_time_while_an_analysis_uses_some() {
+    let site = Site::new().await;
+    let read = site.hours().await;
+    let _player = site.play(&site.preview.bob).await;
+    assert_eq!(site.left("bob").await, 3540);
+    let credit = json!({"seconds":600, "revision":read["revision"]});
+    let hours = site
+        .preview
+        .change_hours(
+            "/accounts/bob",
+            &site.preview.alice,
+            &credit,
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 4140);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_log_names_each_change_of_time_and_a_change_without_its_entry_is_refused() {
+    let site = Site::without_hours(Preview::administered(&json!({})));
+    site.share(7200).await;
+    site.share(7200).await;
+    site.credit("bob", 3600).await;
+    site.credit("bob", 0).await;
+    site.credit("bob", -5000).await;
+    assert_eq!(site.hours().await["accounts"], json!({}));
+    let expected = [
+        json!({"by":"alice", "kind":"engineTimeChanged", "account":"bob", "from":3600, "to":0}),
+        json!({"by":"alice", "kind":"engineTimeChanged", "account":"bob", "from":0, "to":3600}),
+        json!({"by":"alice", "kind":"engineLimitChanged", "seconds":7200}),
+    ];
+    assert_eq!(site.preview.logged().await, expected);
+
+    // A file in the place of the folder, because an administrator may write everywhere.
+    let folder = site.preview.log_folder();
+    fs::remove_dir_all(&folder).unwrap();
+    fs::write(&folder, "").unwrap();
+    let (alice, status) = (&site.preview.alice, StatusCode::SERVICE_UNAVAILABLE);
+    let credit = json!({"seconds":60, "revision":3});
+    site.preview
+        .change_hours("/accounts/bob", alice, &credit, status)
+        .await;
+    assert_eq!(site.hours().await["accounts"], json!({}));
 }
 
 #[tokio::test(start_paused = true)]
@@ -474,30 +593,46 @@ async fn another_player_waits_and_a_second_device_takes_over() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_analysis_ends_when_the_hours_of_the_account_are_used_up() {
+async fn an_analysis_ends_when_the_balance_of_the_account_is_used_up() {
     let mut site = Site::new().await;
-    site.set("/accounts/bob", &json!({"seconds":65})).await;
+    site.credit("bob", 65 - 3600).await;
     let (mut player, started) = site.begin(&site.preview.bob).await;
     let start = Instant::now();
     assert_eq!(started["secondsLeft"], 65);
     player.ends_with("hours").await;
     assert_eq!(start.elapsed().as_secs(), 65);
-    assert_eq!(site.used("bob").await, 65);
 
+    // The account still has the engine, so the player learns that the balance is empty.
+    let me = "/api/me";
+    let me = site
+        .preview
+        .get(me, &site.preview.bob, StatusCode::OK)
+        .await;
+    assert_eq!(me["engine"], json!({"secondsLeft":0}));
     assert_eq!(site.begin(&site.preview.bob).await.1, ended("hours"));
     site.restart();
     assert_eq!(site.begin(&site.preview.bob).await.1, ended("hours"));
-    site.set("/accounts/bob", &json!({"seconds":66})).await;
-    let (_, started) = site.begin(&site.preview.bob).await;
+    site.credit("bob", 1).await;
+    let (mut player, started) = site.begin(&site.preview.bob).await;
     assert_eq!(started["secondsLeft"], 1);
+    player.ends_with("hours").await;
+
+    // Taking the engine away is a change too, although no time is left.
+    site.credit("bob", -1).await;
+    assert_eq!(site.left("bob").await, json!(null));
+    let taken = json!({
+        "by":"alice", "kind":"engineTimeChanged", "account":"bob", "from":0, "to":0,
+    });
+    assert_eq!(site.preview.logged().await[0], taken);
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_analysis_ends_when_all_accounts_together_have_no_time_left() {
     let site = Site::new().await;
-    site.set("", &json!({"sharedSeconds":10})).await;
+    site.share(10).await;
     let mut player = site.play(&site.preview.bob).await;
     player.ends_with("sharedHours").await;
+    assert_eq!(site.left("bob").await, 3590);
     let (_, message) = site.begin(&site.preview.alice).await;
     assert_eq!(message, ended("sharedHours"));
 }
@@ -506,37 +641,87 @@ async fn an_analysis_ends_when_all_accounts_together_have_no_time_left() {
 async fn time_is_written_down_a_minute_ahead_and_the_rest_is_given_back() {
     let mut site = Site::new().await;
     let mut player = site.play(&site.preview.bob).await;
-    assert_eq!(site.used("bob").await, 60);
+    assert_eq!(site.left("bob").await, 3540);
     sleep(Duration::from_millis(60_500)).await;
-    assert_eq!(site.used("bob").await, 120);
+    assert_eq!(site.left("bob").await, 3480);
     player.0.close(None).await.unwrap();
     while player.next().await.is_some() {}
     sleep(Duration::from_secs(1)).await;
-    assert_eq!(site.used("bob").await, 61);
+    assert_eq!(site.left("bob").await, 3539);
+    assert_eq!(site.hours().await["usedSeconds"], 61);
 
     // A server that stops without a word has already counted the minute it was in.
     let _player = site.play(&site.preview.bob).await;
     site.restart();
-    assert_eq!(site.used("bob").await, 121);
+    assert_eq!(site.left("bob").await, 3479);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_new_month_gives_the_hours_back_but_a_clock_that_goes_back_does_not() {
+async fn time_from_a_balance_that_was_taken_back_is_not_added_to_the_next_one() {
+    let site = Site::new().await;
+    // Both analyses take their first minute from the old balance, and the longer one also takes its
+    // second minute from the new one.
+    for (seconds, used) in [(5, 5), (55, 60)] {
+        let mut player = site.play(&site.preview.bob).await;
+        site.credit("bob", -3600).await;
+        site.credit("bob", 600).await;
+        sleep(Duration::from_secs(seconds)).await;
+        player.0.close(None).await.unwrap();
+        while player.next().await.is_some() {}
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(site.left("bob").await, 600);
+        assert_eq!(site.hours().await["usedSeconds"], used);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_from_before_a_deletion_is_not_added_when_the_account_comes_back() {
+    let site = Site::without_hours(Preview::administered(&json!({
+        "workos":{"clientId":"client_preview"},
+        "storage":{"totalBytes":24576,"accountBytes":8192},
+    })));
+    let preview = &site.preview;
+    site.share(7200).await;
+    let active = json!({"state":"active", "storageBytes":8192});
+    let blocked = json!({"state":"blocked", "storageBytes":8192});
+
+    let browser = preview.login("One").await;
+    preview.decide(ONE, &active, StatusCode::OK).await;
+    site.credit(ONE, 3600).await;
+    let request = browser.change(Method::POST, "/api/engine", &json!(null));
+    let ticket = preview.api(request, StatusCode::OK).await;
+    let mut player = site.redeem(ticket["ticket"].as_str().unwrap()).await;
+    assert_eq!(player.next().await.unwrap()["type"], "started");
+
+    preview.decide(ONE, &blocked, StatusCode::OK).await;
+    let deletion = Request::delete(format!("/api/admin/accounts/{ONE}"))
+        .header(header::AUTHORIZATION, format!("Bearer {}", preview.alice))
+        .body(Body::empty())
+        .unwrap();
+    preview.api(deletion, StatusCode::OK).await;
+    preview.login("One").await;
+    preview.decide(ONE, &active, StatusCode::OK).await;
+    site.credit(ONE, 600).await;
+
+    player.0.close(None).await.unwrap();
+    while player.next().await.is_some() {}
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(site.left(ONE).await, 600);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_month_begins_only_the_shared_hours_again_and_never_in_a_clock_that_goes_back() {
     let mut site = Site::new().await;
     let bob = site.preview.bob.clone();
     let book = |month| {
         json!({
-            "version":1, "sharedSeconds":100, "usedSeconds":100, "month":month,
-            "accounts":{
-                "bob":{"seconds":50, "usedSeconds":50},
-                "gone":{"seconds":0, "usedSeconds":50},
-                "deleted":{"seconds":50, "usedSeconds":0},
-            },
+            "version":1, "sharedSeconds":100, "usedSeconds":100, "month":month, "revision":0,
+            "accounts":{"bob":{"secondsLeft":50}},
         })
     };
     let later = book("2999-01");
     site.rewrite(&later.to_string());
-    assert_eq!(site.begin(&bob).await.1, ended("hours"));
+    assert_eq!(site.begin(&bob).await.1, ended("sharedHours"));
     let mut hours = site.hours().await;
     hours["version"] = json!(1);
     assert_eq!(hours, later);
@@ -544,41 +729,34 @@ async fn a_new_month_gives_the_hours_back_but_a_clock_that_goes_back_does_not() 
     site.rewrite(&book("2026-01").to_string());
     let hours = site.hours().await;
     assert_eq!(hours["usedSeconds"], 0);
-    assert_eq!(
-        hours["accounts"],
-        json!({"bob":{"seconds":50, "usedSeconds":0}})
-    );
-    // The file forgets an account that no longer exists, even if nobody uses the engine.
-    let file = fs::read_to_string(site.book()).unwrap();
-    assert!(
-        !file.contains("gone") && !file.contains("deleted"),
-        "{file}"
-    );
-    let (_, started) = site.begin(&bob).await;
-    assert_eq!(started["secondsLeft"], 50);
+    assert_eq!(hours["accounts"], json!({"bob":{"secondsLeft":50}}));
+    site.play(&bob).await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn time_of_an_account_that_is_gone_still_counts_for_all() {
+async fn a_deleted_account_leaves_the_file_but_its_time_still_counts_for_all() {
     let mut site = Site::new().await;
-    site.set("", &json!({"sharedSeconds":100})).await;
+    site.share(100).await;
     let mut player = site.play(&site.preview.bob).await;
     sleep(Duration::from_millis(89_500)).await;
     player.0.close(None).await.unwrap();
     while player.next().await.is_some() {}
     sleep(Duration::from_secs(1)).await;
-    let hours = site.set("/accounts/bob", &json!({"seconds":0})).await;
-    assert_eq!(
-        hours["accounts"]["bob"],
-        json!({"seconds":0, "usedSeconds":90})
-    );
 
-    let mut stored: Value = serde_json::from_slice(&fs::read(site.book()).unwrap()).unwrap();
-    stored["accounts"].as_object_mut().unwrap().remove("bob");
-    site.rewrite(&stored.to_string());
-    assert_eq!(site.hours().await["usedSeconds"], 90);
-    let (_, started) = site.begin(&site.preview.alice).await;
-    assert_eq!(started["secondsLeft"], 10);
+    let stored = fs::read_to_string(site.book()).unwrap();
+    assert!(stored.contains("\"bob\""), "{stored}");
+    // The server starts with the balance of an account that it does not know.
+    site.rewrite(&stored.replace("\"bob\"", "\"deleted\""));
+    let stored = fs::read_to_string(site.book()).unwrap();
+    assert!(!stored.contains("deleted"), "{stored}");
+    let hours = site.hours().await;
+    assert_eq!(hours["accounts"], json!({"alice":{"secondsLeft":3600}}));
+    assert_eq!(hours["usedSeconds"], 90);
+    site.play(&site.preview.alice)
+        .await
+        .ends_with("sharedHours")
+        .await;
+    assert_eq!(site.left("alice").await, 3590);
 }
 
 #[tokio::test(start_paused = true)]
@@ -601,9 +779,9 @@ async fn a_file_that_cannot_be_read_blocks_only_the_engine_and_stays_as_it_is() 
         assert_eq!(site.preview.get(HOURS, &alice, status).await, refusal);
         for (path, body) in [
             ("", json!({"sharedSeconds":7200})),
-            ("/accounts/bob", json!({"seconds":3600})),
+            ("/accounts/bob", json!({"seconds":3600, "revision":2})),
         ] {
-            let answer = site.preview.put(path, &alice, &body, status).await;
+            let answer = site.preview.change_hours(path, &alice, &body, status).await;
             assert_eq!(answer, refusal);
         }
         assert_eq!(fs::read_to_string(site.book()).unwrap(), damaged);
@@ -621,9 +799,9 @@ async fn only_an_administrator_replaces_a_file_that_is_missing() {
     site.preview.api(ask(&bob), StatusCode::FORBIDDEN).await;
     assert_eq!(site.hours().await["accounts"], json!({}));
     assert!(!site.book().exists());
-    site.set("", &json!({"sharedSeconds":7200})).await;
+    site.share(7200).await;
     site.preview.api(ask(&bob), StatusCode::FORBIDDEN).await;
-    site.set("/accounts/bob", &json!({"seconds":3600})).await;
+    site.credit("bob", 3600).await;
     site.play(&bob).await;
 
     let mode = fs::metadata(site.book()).unwrap().permissions().mode();
@@ -667,7 +845,7 @@ fn an_analysis_ends_with_its_paid_time_while_the_next_minute_waits_for_the_disk(
         drop(free);
         site.play(bob).await;
         // A second that had begun, and the first minute of this analysis.
-        assert_eq!(site.used("bob").await, 61 + 60);
+        assert_eq!(site.left("bob").await, 3600 - 61 - 60);
     });
 }
 
@@ -677,28 +855,31 @@ async fn time_counts_even_if_the_server_stood_still_meanwhile() {
     let _player = site.play(&site.preview.bob).await;
     advance(Duration::from_secs(200)).await;
     sleep(Duration::from_secs(1)).await;
-    assert_eq!(site.used("bob").await, 200);
+    assert_eq!(site.left("bob").await, 3400);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_blocked_account_loses_the_engine_within_30_seconds() {
+async fn an_account_that_is_blocked_or_loses_its_time_loses_the_engine_within_30_seconds() {
     let site = Site::new().await;
-    for (path, body, reason) in [
-        ("/accounts/bob", json!({"seconds":0}), "hours"),
-        ("", json!({}), "signedOut"),
-    ] {
-        site.set("/accounts/bob", &json!({"seconds":3600})).await;
+    for reason in ["hours", "signedOut"] {
         let mut player = site.play(&site.preview.bob).await;
         sleep(Duration::from_secs(5)).await;
         let start = Instant::now();
         if reason == "hours" {
-            site.set(path, &body).await;
+            site.credit("bob", -3600).await;
         } else {
             let blocked = json!({"state":"blocked", "storageBytes":0});
             site.preview.decide("bob", &blocked, StatusCode::OK).await;
         }
         player.ends_with(reason).await;
         assert_eq!(start.elapsed().as_secs(), 25);
+        sleep(Duration::from_secs(1)).await;
+        if reason == "hours" {
+            // The rest of the minute that was written down does not bring the engine back.
+            assert_eq!(site.left("bob").await, json!(null));
+            assert_eq!(site.hours().await["usedSeconds"], 30);
+            site.credit("bob", 3600).await;
+        }
     }
 }
 
@@ -712,11 +893,15 @@ async fn signing_out_in_the_browser_ends_the_analysis() {
         .api(browser.get("/api/me"), StatusCode::OK)
         .await;
     let account = me["id"].as_str().unwrap();
-    for (path, body) in [
-        (String::new(), json!({"sharedSeconds":7200})),
-        (format!("/accounts/{account}"), json!({"seconds":3600})),
+    for (method, path, body) in [
+        (Method::PUT, String::new(), json!({"sharedSeconds":7200})),
+        (
+            Method::POST,
+            format!("/accounts/{account}"),
+            json!({"seconds":3600, "revision":1}),
+        ),
     ] {
-        let request = browser.change(Method::PUT, &format!("{HOURS}{path}"), &body);
+        let request = browser.change(method, &format!("{HOURS}{path}"), &body);
         site.preview.api(request, StatusCode::OK).await;
     }
     let request = browser.change(Method::POST, "/api/engine", &json!(null));
@@ -755,9 +940,8 @@ async fn the_server_asks_after_15_minutes_and_ends_three_minutes_later() {
 #[tokio::test(start_paused = true)]
 async fn one_analysis_lasts_an_hour_at_most() {
     let site = Site::new().await;
-    site.set("", &json!({"sharedSeconds":u64::MAX})).await;
-    site.set("/accounts/bob", &json!({"seconds":u64::MAX}))
-        .await;
+    site.share(u64::MAX).await;
+    site.credit("bob", i64::MAX).await;
     let mut player = site.play(&site.preview.bob).await;
     let start = Instant::now();
     for asked in 1..=3 {
@@ -790,6 +974,93 @@ async fn an_engine_that_fails_or_falls_silent_ends_only_the_analysis() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_start_that_fails_costs_nothing_and_others_hear_at_once_that_the_engine_is_busy() {
+    let site = Site::new().await;
+    let _silent = site.replace_program();
+    let ticket = site.ticket(&site.preview.bob).await;
+    let mut player = site.redeem(&ticket).await;
+    let start = Instant::now();
+    sleep(Duration::from_secs(30)).await;
+    assert_eq!(site.left("bob").await, 3540);
+    assert_eq!(site.begin(&site.preview.alice).await.1, ended("busy"));
+    assert_eq!(start.elapsed().as_secs(), 30);
+    player.ends_with("unavailable").await;
+    assert_eq!(start.elapsed().as_secs(), 60);
+    sleep(Duration::from_secs(1)).await;
+    let hours = site.hours().await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 3600);
+    assert_eq!(hours["usedSeconds"], 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_engine_costs_nothing_even_if_less_than_a_minute_is_left() {
+    let site = Site::new().await;
+    let bob = &site.preview.bob;
+    site.credit("bob", -3560).await;
+    let _silent = site.replace_program();
+    let start = Instant::now();
+    assert_eq!(site.begin(bob).await.1, ended("unavailable"));
+    assert_eq!(start.elapsed().as_secs(), 60);
+    sleep(Duration::from_secs(1)).await;
+    let hours = site.hours().await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 40);
+    assert_eq!(hours["usedSeconds"], 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_outlasts_the_time_left_still_counts() {
+    let site = Site::new().await;
+    let bob = &site.preview.bob;
+    site.credit("bob", -3560).await;
+    let slow = site.replace_program();
+    let mut player = site.redeem(&site.ticket(bob).await).await;
+    sleep(Duration::from_secs(50)).await;
+    let program = site.heard.clone().program();
+    tokio::spawn(async { axum::serve(slow, program).await });
+    let mut last = Value::Null;
+    while let Some(message) = player.next().await {
+        last = message;
+    }
+    assert_eq!(last, ended("hours"));
+    sleep(Duration::from_secs(1)).await;
+    let hours = site.hours().await;
+    assert_eq!(hours["accounts"]["bob"]["secondsLeft"], 0);
+    assert_eq!(hours["usedSeconds"], 50);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_start_waits_a_second_after_one_that_failed() {
+    let site = Site::new().await;
+    let bob = &site.preview.bob;
+    fs::remove_file(site.preview.directory.path().join("engine")).unwrap();
+    let start = Instant::now();
+    for seconds in 0..3 {
+        assert_eq!(site.begin(bob).await.1, ended("unavailable"));
+        assert_eq!(start.elapsed().as_secs(), seconds);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_player_who_breaks_off_a_start_pays_for_it() {
+    let site = Site::new().await;
+    let silent = site.replace_program();
+    let bob = &site.preview.bob;
+    let first = site.redeem(&site.ticket(bob).await).await;
+    sleep(Duration::from_secs(20)).await;
+    let mut second = site.redeem(&site.ticket(bob).await).await;
+    drop(first);
+    sleep(Duration::from_secs(1)).await;
+    // Twenty seconds of the first start, and the minute that the second one is in.
+    assert_eq!(site.left("bob").await, 3520);
+    second.0.close(None).await.unwrap();
+    sleep(Duration::from_secs(29)).await;
+    let program = site.heard.clone().program();
+    tokio::spawn(async { axum::serve(silent, program).await });
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(site.left("bob").await, 3550);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_player_who_vanishes_gives_the_engine_free() {
     let site = Site::new().await;
     // The connection stays open, but nobody reads it or answers a ping.
@@ -798,7 +1069,7 @@ async fn a_player_who_vanishes_gives_the_engine_free() {
     assert_eq!(site.begin(&site.preview.alice).await.1, ended("busy"));
     sleep(Duration::from_secs(2)).await;
     site.play(&site.preview.alice).await;
-    assert_eq!(site.used("bob").await, 90);
+    assert_eq!(site.left("bob").await, 3510);
 }
 
 #[tokio::test(start_paused = true)]

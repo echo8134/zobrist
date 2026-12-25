@@ -106,7 +106,7 @@ export function GuessMoves({
             >
               <option value="white">White</option>
               <option value="black">Black</option>
-              <option value="">Both colors</option>
+              <option value="">Both colours</option>
             </select>
           </label>
           {from.length > 0 && (
