@@ -68,6 +68,10 @@ export const databases = {
     { place: "PGN file", part: "File", view: PgnImport },
   ],
   hears: {
+<<<<<<< HEAD
+=======
+    accountsChanged: () => cloudSession.accountsChanged(),
+>>>>>>> claude/keep-opening-answers
     zobristAccountChanged: () => cloudSession.accountChanged(),
     trainRepertoire: (detail) => trainRepertoire(detail),
     convertPgn: ({ path }, app) => convertPgn(path, app),
