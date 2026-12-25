@@ -7,6 +7,7 @@ mod diagnostics;
 mod editor;
 mod feedback;
 mod origin;
+mod puzzles;
 mod references;
 mod reports;
 mod storage;
@@ -56,6 +57,9 @@ struct Arguments {
     /// Directory containing the built web client.
     #[arg(long)]
     web: Option<PathBuf>,
+    /// Directory containing `puzzles.json` and the puzzle packages that it lists.
+    #[arg(long)]
+    puzzles: Option<PathBuf>,
     /// Set from `ZOBRIST_SAVE_DIAGNOSTICS`, never from the command line.
     #[arg(skip)]
     save_diagnostics: Option<SaveDiagnostics>,
@@ -84,7 +88,7 @@ fn router(
     let storage = accounts.storage.clone();
     let auth = workos::routes(accounts.workos.clone(), arguments.port, exchange)?;
     let web_errors = reports.web.is_some();
-    let api = Router::new()
+    let mut api = Router::new()
         .route(
             "/me",
             get(move |Extension(profile): Extension<Profile>| async move {
@@ -104,10 +108,12 @@ fn router(
         ))
         .merge(editor::routes())
         .merge(feedback::routes(storage.clone()))
-        .merge(administration::routes(storage))
-        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") });
+        .merge(administration::routes(storage));
+    if let Some(directory) = &arguments.puzzles {
+        api = api.merge(puzzles::routes(directory)?);
+    }
     let api = reports
-        .attach(api)
+        .attach(api.fallback(|| async { ApiError(StatusCode::NOT_FOUND, "Unknown endpoint.") }))
         .method_not_allowed_fallback(|| async {
             ApiError(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.")
         })

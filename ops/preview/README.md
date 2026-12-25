@@ -147,6 +147,33 @@ account and does not count towards the storage limit. An administrator reads all
 of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent to
 `PUT /api/admin/feedback/ACCOUNT/ID` marks or reopens one.
 
+## Puzzle packages
+
+With `--puzzles DIRECTORY` the server also offers ready-made puzzles, which
+players download to train offline. The directory holds each package as a file
+named after its SHA-256 and the list `puzzles.json`:
+
+```json
+{
+  "source": "Lichess puzzle database",
+  "license": "CC0",
+  "packages": [
+    { "id": "rating-1400-1", "formatVersion": 1, "bytes": 4900000, "sha256": "64 hexadecimal digits" }
+  ]
+}
+```
+
+The server reads `bytes` and `sha256` and passes every other member on to the
+app. It refuses to start when a file is missing or has another size, but it does
+not compare the SHA-256. Give a changed package a new file instead of writing
+into the old one, and restart the server after a change of the list.
+
+`GET /api/puzzles/packages` answers with the list and `GET
+/api/puzzles/packages/SHA256` with a file, or with a part of it for one `Range`.
+Both need an active account. An account downloads two packages at a time and
+1 GB in 24 hours. Beyond that the server answers 429 and names the seconds to
+wait in `Retry-After`. The counts start again with the server.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
