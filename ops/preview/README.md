@@ -135,7 +135,10 @@ accounts start:
 Accounts in `users` and administrators start active. Every version of an
 analysis counts towards the limit, in blocks of 4,096 bytes. An account over its
 limit can still open everything. The free disk space is not checked, so choose a
-total that the disk and its backups can hold.
+total that the disk and its backups can hold. The administration warns when the
+disk has less room than the accounts may still fill. Feedback, the log of what
+accounts use and the new collections of an update need room on top of that, so
+without a warning an update can still be too large.
 
 An administrator lists all accounts with `GET /api/admin/accounts` and decides
 with `PUT /api/admin/accounts/ID`. The body is
@@ -174,6 +177,13 @@ of them with `GET /api/admin/feedback`. `{"done":true}` or `{"done":false}` sent
 about accounts, changes of the email settings and looks at
 [what a player used](#what-players-use). The entries lie in
 `preview.json.analyses/log`, one file per day, and go after 90 days.
+
+`GET /api/admin/server` tells the version, the time of the last start, the memory in
+use and the free space of the disk that holds the accounts.
+
+`GET /api/admin/errors` counts what failed for players by kind, for the last 7 and the
+last 90 days. The numbers lie in `preview.json.analyses/errors.json` with full hours as
+times and name no account. Older days go at the start and every hour.
 
 To get each feedback by email too, an administrator enters an address and a key
 from [Resend](https://resend.com) under Administration, Email. A key with sending
