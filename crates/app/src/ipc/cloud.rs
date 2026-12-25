@@ -255,6 +255,8 @@ pub enum CloudRefusal {
     Expired,
     /// The collection is hidden, gone or not listed by this session.
     CollectionMissing,
+    /// The account got as many download links as it may have for now.
+    TooManyDownloads,
     /// The collection no longer has this game.
     GameMissing,
     /// The page lies beyond the last page of matches.
