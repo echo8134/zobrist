@@ -321,6 +321,18 @@ fn a_download_lists_the_checked_file_with_its_credit() {
 }
 
 #[test]
+fn a_new_download_starts_with_a_file_of_its_own() {
+    let bytes = database("First");
+    let host = Host::serve(vec![Offered::new(bytes.clone(), "2026-12-01")], &[]);
+    let other = host.profile.path().join("Other.zobrist");
+    fs::write(&other, "other games").unwrap();
+    fs::hard_link(&other, host.part()).unwrap();
+    assert!(host.app().start().unwrap()["installed"].is_object());
+    assert_eq!(fs::read(host.path()).unwrap(), bytes);
+    assert_eq!(fs::read_to_string(other).unwrap(), "other games");
+}
+
+#[test]
 fn a_broken_connection_goes_on_where_it_stopped() {
     let bytes = database("First");
     let host = Host::serve(
