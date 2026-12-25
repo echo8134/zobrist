@@ -12,12 +12,13 @@ import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
 import { cloudAccountChanged } from "./cloudAccount";
 import { cloudAnswers } from "./cloudAnswers";
+import { finishComments } from "./drafts";
 import { engineAnswers } from "./engineAnswers";
 import { filesAnswers } from "./files/answers";
-import { finishComments } from "./drafts";
 import type { Games } from "./games";
 import { answered } from "./invoke";
 import { usePhoneView } from "./phone";
+import { puzzleAnswers } from "./puzzles";
 import { takeSentGame } from "./sentGame";
 
 const { problem: problemLine } = styles;
@@ -70,12 +71,14 @@ export default function AppFrame({
       open.current = games;
       hearRefusals(setProblem);
       const answers = await keeper.signIn(api, account);
+      const rust = await import("./rust/zobrist_browser");
       if (left) return;
       const sent = takeSentGame();
       const refused = sent && (await openSent(sent));
       if (left) return;
       if (refused) setProblem(refused);
       const engine = engineAnswers(games);
+      const puzzles = puzzleAnswers(api, account, rust, games);
       const unanswer = answerWhileSignedIn({
         ...start,
         ...games.answers,
@@ -89,11 +92,13 @@ export default function AppFrame({
         }),
         ...filesAnswers(api, account),
         ...answers,
+        ...puzzles.answers,
       });
       stop = () => {
         unanswer();
         signedOut.abort();
         engine.stop();
+        puzzles.leave();
       };
       cloudAccountChanged();
       setReady(true);

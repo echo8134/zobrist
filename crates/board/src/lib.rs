@@ -10,7 +10,9 @@ mod edit;
 mod engine_option;
 mod picture;
 mod position;
+mod puzzle;
 mod stored;
+mod training;
 
 pub use analysis::{AnalysisLine, AnalysisState, LineStep};
 pub use drawing::{BoardShapes, ShapeEdit, ShapeEditFields};
@@ -22,4 +24,9 @@ pub use picture::{
     pgn_text,
 };
 pub use position::{PositionDraft, PositionFields, PositionInput, square, start_position};
+pub use puzzle::{
+    ExerciseMove, ExercisePosition, PackagePuzzle, PackageQuestion, PuzzleAnswer, PuzzleDownload,
+    PuzzlePackage, PuzzlePackageRequest, PuzzleResult, PuzzleStart,
+};
 pub use stored::{DatabaseGame, Diagram, PreviewPosition};
+pub use training::{LichessPuzzle, PuzzleTry, TrainingEntry};

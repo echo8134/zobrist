@@ -8,6 +8,7 @@ import { databases } from "./databases";
 import { engines } from "./engines";
 import { files } from "./files";
 import { notation } from "./notation";
+import { tactics } from "./tactics";
 
 const { analysisTools, keepAlive, tile, view } = engines.beside;
 
@@ -38,5 +39,7 @@ export const components = [
   cloud,
   comments,
   user,
+  // Its line for today is about mistakes in own databases, and the web app has none.
+  { name: tactics.name, page: tactics.page },
   administration,
 ] as const satisfies readonly Component[];

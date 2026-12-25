@@ -11,13 +11,15 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use zobrist_core::comment::MoveReadings;
 use zobrist_core::game::Game;
-use zobrist_core::puzzle::{FirstMove, Judgement, Puzzle as PuzzleLine};
+use zobrist_core::puzzle::{FirstMove, Puzzle as PuzzleLine};
 use zobrist_core::recall::{self, Standing};
 
-use super::exercises::{EXERCISES, ExerciseMove, ExercisePosition, GAMES};
+use super::exercises::{EXERCISES, GAMES};
 use super::{database_error, open_database};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
-use crate::ipc::{Response, comment_texts};
+use crate::ipc::{
+    ExerciseMove, ExercisePosition, PuzzleAnswer, PuzzleResult, Response, comment_texts,
+};
 
 const RESULTS: &str = "puzzle-training.json";
 
@@ -63,15 +65,6 @@ pub struct Puzzle {
     last: Option<PuzzleResult>,
 }
 
-/// What a try at a puzzle came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-pub enum PuzzleResult {
-    /// Without a wrong move and without a look at the solution.
-    Solved,
-    /// With a wrong move or a look at the solution.
-    Missed,
-}
-
 /// The first try of one visit to a puzzle. It is never changed, so the tries of several devices can
 /// be put together.
 #[derive(Debug, Deserialize, Serialize)]
@@ -86,61 +79,6 @@ struct Try {
 /// The tries in their order by puzzle. A puzzle is its position, because it is the same one in every
 /// collection.
 type Results = BTreeMap<String, Vec<Try>>;
-
-/// What became of a move in a puzzle.
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(tag = "type")]
-pub enum PuzzleAnswer {
-    /// The solution does not hold the move.
-    Wrong {
-        /// The move with its number.
-        notation: String,
-    },
-    /// The move is right, and the player has to find another one after the reply.
-    Reply {
-        /// The move with its number.
-        notation: String,
-        /// The position after it.
-        after: ExercisePosition,
-        /// The position after the reply.
-        position: ExercisePosition,
-    },
-    /// The puzzle is over: the move was the last one, or the player gave up.
-    Solved {
-        /// The last move, or the one that the player did not find, with its number.
-        notation: String,
-        /// All moves of the solution with their numbers.
-        solution: String,
-        /// The position at the end.
-        position: ExercisePosition,
-    },
-}
-
-impl From<Judgement> for PuzzleAnswer {
-    fn from(judgement: Judgement) -> Self {
-        match judgement {
-            Judgement::Wrong { notation } => Self::Wrong { notation },
-            Judgement::Reply {
-                notation,
-                after,
-                position,
-            } => Self::Reply {
-                notation,
-                after: after.into(),
-                position: position.into(),
-            },
-            Judgement::Solved {
-                notation,
-                solution,
-                position,
-            } => Self::Solved {
-                notation,
-                solution,
-                position: position.into(),
-            },
-        }
-    }
-}
 
 fn name(game: &Game) -> Option<String> {
     let known = |name| {
@@ -207,13 +145,7 @@ impl PuzzleQuery {
                         task: comment_texts(puzzle.comments(), &mut MoveReadings::default())
                             .join(" "),
                         position: puzzle.position().into(),
-                        last: standing.map(|standing| {
-                            if standing.solved {
-                                PuzzleResult::Solved
-                            } else {
-                                PuzzleResult::Missed
-                            }
-                        }),
+                        last: standing.map(|standing| PuzzleResult::of(standing.solved)),
                     });
                 }
             }
@@ -252,12 +184,7 @@ impl PuzzleQuestion {
         let found: Vec<_> = found.into_iter().map(Into::into).collect();
         let judgement = puzzle.judge(&found, played.map(Into::into).as_ref());
         let answer = PuzzleAnswer::from(judgement.ok_or_else(gone)?);
-        let solved = match answer {
-            PuzzleAnswer::Wrong { .. } => Some(false),
-            PuzzleAnswer::Reply { .. } => None,
-            PuzzleAnswer::Solved { .. } => Some(played.is_some()),
-        };
-        if let Some(solved) = solved
+        if let Some(solved) = answer.result(played.is_none())
             && !missed
         {
             record(directory, puzzle.key(), solved, now)?;
