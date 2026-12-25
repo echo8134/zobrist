@@ -147,10 +147,25 @@ jobs:
         run: |
           mkdir release-files
           cp ${{ matrix.bundle }} release-files/
+      - name: Build version 0.5.0
+        shell: bash
+        run: |
+          git fetch --depth 1 origin tag v0.5.0
+          git worktree add ../earlier v0.5.0
+          cp -R crates/app/icons crates/app/tauri.conf.json ../earlier/crates/app/
+          cd ../earlier
+          pnpm --dir crates/app/view install --frozen-lockfile
+          pnpm --dir crates/app/view build
+          cd crates/app
+          view/node_modules/.bin/tauri build ${{ matrix.arguments }}
+          cd ../..
+          mkdir earlier-files
+          cp ${{ matrix.bundle }} earlier-files/
+          ls -l earlier-files
       - name: Start the app from the release file
         shell: bash
         run: |
-          check=(python3 scripts/check-release.py crates/app/tauri.conf.json release-files/* started-app.png)
+          check=(python3 scripts/check-release.py crates/app/tauri.conf.json release-files/* started-app.png ../earlier/earlier-files/*)
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" \
               bash -c 'openbox & "$@"' check "${check[@]}"

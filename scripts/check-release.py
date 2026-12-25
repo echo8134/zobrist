@@ -107,7 +107,7 @@ def start_and_close(start, file, picture):
 
 
 def main():
-    file, picture = (pathlib.Path(argument).resolve() for argument in sys.argv[2:])
+    file, picture, *earlier = (pathlib.Path(argument).resolve() for argument in sys.argv[2:])
     start, data = {
         "Linux": (linux, pathlib.Path.home() / ".local/share"),
         "Darwin": (mac, pathlib.Path.home() / "Library/Application Support"),
@@ -118,7 +118,9 @@ def main():
     if boards.exists():
         sys.exit(f"check-release: {boards} exists already, so this is not an empty profile")
 
-    start_and_close(start, file, picture)
+    if earlier:
+        print(f"check-release: starting with {earlier[0].name}")
+    start_and_close(start, (earlier or [file])[0], picture)
     if not boards.exists():
         sys.exit(f"check-release: the app closed without writing {boards}")
     print("check-release: the app started, showed its page and closed")
