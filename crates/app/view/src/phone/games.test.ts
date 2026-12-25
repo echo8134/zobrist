@@ -85,6 +85,28 @@ test("a comment begun while the next game loads keeps its game open", async () =
   expect(openGames()).toEqual([1, 2]);
 });
 
+test("more text in a comment while the next game loads keeps its game open", async () => {
+  const games = phoneGames(() => shown, change, true);
+  const text = { current: "half" };
+  changeEditor(games.identityOf(1), {
+    draft: { text, texts: [], index: 0 },
+  } as unknown as Parameters<typeof changeEditor>[1]);
+  await games.replace(async () => {
+    text.current = "half a thought";
+    open(2);
+  });
+  expect(openGames()).toEqual([1, 2]);
+});
+
+test("a comment that the player has agreed to lose goes with its game", async () => {
+  const games = phoneGames(() => shown, change, true);
+  changeEditor(games.identityOf(1), {
+    draft: { text: { current: "half" }, texts: [], index: 0 },
+  } as unknown as Parameters<typeof changeEditor>[1]);
+  await games.replace(async () => open(2));
+  expect(openGames()).toEqual([2]);
+});
+
 test("a game keeps the object of its unfinished comment while another is shown", () => {
   const { identityOf } = phoneGames(() => shown, change, true);
   const first = identityOf(1);

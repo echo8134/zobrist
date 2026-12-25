@@ -1,7 +1,13 @@
 import type { AnalysisState } from "../generated/AnalysisState";
 import type { EngineEntry } from "../generated/EngineEntry";
+import type { GameReview } from "../generated/GameReview";
 import type { Answers } from "./answers";
-import { type EnginePicture, readEngineControls, runEngine } from "./engine";
+import {
+  type EnginePicture,
+  readEngineControls,
+  runEngine,
+  runReview,
+} from "./engine";
 import type { Games } from "./games";
 import type { EngineControls } from "./rust/zobrist_browser";
 
@@ -32,6 +38,14 @@ type Tile = {
   run: Run | undefined;
 };
 
+/** The way of an engine through the main line of an open game. */
+type Review = {
+  run: ReturnType<typeof runReview>;
+  thinkingTime: number;
+  positions: number;
+  failure?: string;
+};
+
 /** What a tile shows until the engine has its first lines. */
 function waiting(lineCount: number): EnginePicture {
   return {
@@ -54,9 +68,10 @@ function waiting(lineCount: number): EnginePicture {
  * starts and ends searches.
  */
 export function engineAnswers(
-  games: Pick<Games, "text" | "picture" | "addVariation">,
+  games: Pick<Games, "text" | "picture" | "addVariation" | "addReview">,
 ) {
   const tiles = new Map<string, Tile>();
+  const reviews = new Map<number, Review>();
   const session = new AbortController();
   /** What this page saved last, for a browser without storage. */
   let settings = "{}";
@@ -125,6 +140,58 @@ export function engineAnswers(
     run.lineCount = count;
     if (run.state.type === "Searching") run.state = waiting(count);
     run.engine.follow(board(game, tile.threat === revision), count);
+  }
+
+  function endReview(game: number) {
+    reviews.get(game)?.run.stop();
+    reviews.delete(game);
+  }
+
+  function startReview(game: number, thinkingTime: number) {
+    // Nobody asks for the analysis of a closed game any more, so nothing else would end it.
+    for (const old of reviews.keys())
+      if (old === game || !games.picture(old)) endReview(old);
+    const text = games.text(game);
+    const picture = games.picture(game);
+    if (!text || !picture) return;
+    const review: Omit<Review, "run"> = {
+      thinkingTime,
+      // The engine sees the position before each move and the one after the last.
+      positions: picture.notation.length + 1,
+    };
+    const run = runReview(
+      text.pgn,
+      thinkingTime,
+      savedSettings(),
+      () => games.picture(game) !== undefined,
+      (message) => {
+        review.failure = message;
+      },
+    );
+    reviews.set(game, Object.assign(review, { run }));
+  }
+
+  /** The first look after the end puts the result into the game. */
+  function lookAtReview(game: number): GameReview {
+    const review = reviews.get(game);
+    if (!review || !games.picture(game)) {
+      endReview(game);
+      return { type: "Idle" };
+    }
+    const { run, thinkingTime, positions, failure } = review;
+    const result = run.result();
+    if (failure === undefined && !result) {
+      const done = run.done();
+      const seconds_left = Math.floor(
+        (thinkingTime * (positions - done)) / 1000,
+      );
+      return { type: "Running", done, positions, seconds_left };
+    }
+    const answer: GameReview = result
+      ? games.addReview(game, result)
+      : { type: "Failed", message: failure ?? "" };
+    endReview(game);
+    return answer;
   }
 
   /** The settings of the engine never change, so one start tells them for the whole session. */
@@ -203,6 +270,11 @@ export function engineAnswers(
             : { type: "Refused" },
       };
     },
+    ReviewGame: ({ type, game, action }) => {
+      if (action.type === "Start") startReview(game, action.thinking_time);
+      if (action.type === "Stop") endReview(game);
+      return { type, review: lookAtReview(game) };
+    },
   } satisfies Answers;
 
   return {
@@ -211,6 +283,7 @@ export function engineAnswers(
     stop() {
       session.abort();
       for (const tile of tiles.values()) end(tile);
+      for (const game of reviews.keys()) endReview(game);
     },
   };
 }

@@ -172,6 +172,20 @@ test("Files waits for the first PGN list even when the database list is empty", 
   expect(render()).toContain('aria-label="Files"');
 });
 
+test("Files promises something for today only where a page can have it", () => {
+  const pages = libraryPages();
+  const render = (shown: typeof pages) =>
+    renderToStaticMarkup(
+      <PageArea page="Home" tabs={[]} change={vi.fn()} pages={shown} />,
+    );
+  expect(render(pages)).toContain("For you today");
+  const files = render(
+    pages.filter(({ component }) => component.name === "Files"),
+  );
+  expect(files).toContain("Start a new game");
+  expect(files).not.toContain("For you today");
+});
+
 test("Opening repertoire lists assigned databases by color and uses their saved names", async () => {
   const pages = libraryPages();
   const render = () =>
@@ -219,7 +233,7 @@ test("Opening repertoire lists assigned databases by color and uses their saved 
   const both = await load({
     "/London": { uses: ["WhiteRepertoire", "BlackRepertoire"] },
   });
-  expect(both).toMatch(/Repertoire for both colors.*London/);
+  expect(both).toMatch(/Repertoire for both colours.*London/);
   expect(both).not.toContain("Use as");
   const page = await load({
     "/Club": { uses: ["MyGames"] },

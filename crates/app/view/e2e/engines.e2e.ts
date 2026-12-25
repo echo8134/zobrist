@@ -31,7 +31,7 @@ async function checkRows(
   for (const [index, name] of names.entries()) {
     const row = session.$(`main:not([hidden]) li:nth-child(${index + 1})`);
     await expect(row.$("strong")).toHaveText(name);
-    await expect(row.$("div span")).toHaveText(join(work, name));
+    await expect(row.$("bdi")).toHaveText(join(work, name));
     if (name === selected) {
       await expect(row.$("span=Default")).toBeDisplayed();
     } else {
@@ -39,6 +39,14 @@ async function checkRows(
       await expect(row.$("button=Make default")).toBeDisplayed();
     }
   }
+}
+
+/** The engines that the page suggests on cards of their own, beside those on this computer. */
+async function expectSuggested(session: WebdriverIO.Browser, names: string[]) {
+  const cards = session.$$("main:not([hidden]) article[data-engine]");
+  await expect(cards).toBeElementsArrayOfSize(names.length);
+  for (const [index, name] of names.entries())
+    await expect(cards[index]).toHaveAttribute("aria-label", name);
 }
 
 async function moreAction(
@@ -230,7 +238,10 @@ done
         rmSync(hold);
         await expect(
           session.$('main:not([hidden]) li [role="status"]'),
-        ).toHaveText("UCI ready · Returned engine");
+        ).toHaveText("Ready");
+        await expect(
+          session.$("main:not([hidden]) li").$("span=Returned engine"),
+        ).toBeDisplayed();
 
         writeFileSync(hold, "");
         const settings = session.$(
@@ -272,16 +283,15 @@ done
         await expect(install).toBeEnabled();
         await install.click();
         const row = session.$("main:not([hidden]) li");
-        await expect(row.$("small")).toHaveText("Installed");
-        const copy = await row.$("div span").getText();
+        await expect(row.$("span=Installed")).toBeDisplayed();
+        const copy = await row.$("bdi").getText();
         expect(copy).not.toBe(source);
         expect(readFileSync(copy, "utf8")).toBe(readFileSync(source, "utf8"));
         expect(existsSync(`${copy}.commands`)).toBe(false);
         rmSync(source);
         await moreAction(session, row, "Test connection");
-        await expect(row.$('[role="status"]')).toHaveText(
-          "UCI ready · Engine A · A Team",
-        );
+        await expect(row.$('[role="status"]')).toHaveText("Ready");
+        await expect(row.$("span=Engine A · A Team")).toBeDisplayed();
         expect(readFileSync(`${copy}.commands`, "utf8")).toBe(
           "uci\nisready\nquit\n",
         );
@@ -333,7 +343,7 @@ done
     try {
       await visitPage(work, "Engines", async (session) => {
         const page = session.$("main:not([hidden])");
-        const browse = page.$("button=Browse more engines…");
+        const browse = page.$("button*=more engines");
         const more = page.$('section[aria-label="More engines"]');
         await browse.click();
         await expect(browse).toHaveAttribute("aria-expanded", "true");
@@ -342,15 +352,15 @@ done
           join(work, "data", "io.github.echo8134.zobrist.nightly", "engines"),
           "",
         );
-        await more.$("aria/Install PlentyChess").click();
-        await expect(more.$("aria/Retry PlentyChess")).toBeEnabled();
+        await more.$("aria/Install pawnocchio").click();
+        await expect(more.$("aria/Retry pawnocchio")).toBeEnabled();
         await expect(session.$("dialog:modal")).not.toExist();
         await session.keys("Escape");
         await expect(browse).toHaveAttribute("aria-expanded", "false");
         await expect(more).not.toBeDisplayed();
         await expect(browse).toBeFocused();
         await browse.click();
-        await expect(more.$("aria/Retry PlentyChess")).toBeEnabled();
+        await expect(more.$("aria/Retry pawnocchio")).toBeEnabled();
 
         await page.$("aria/Add engine…").click();
         const choices = session.$("dialog:modal");
@@ -358,7 +368,7 @@ done
         await session.keys("Escape");
         await expect(choices).not.toExist();
         await expect(browse).toHaveAttribute("aria-expanded", "true");
-        await expect(more.$("aria/Retry PlentyChess")).toBeDisplayed();
+        await expect(more.$("aria/Retry pawnocchio")).toBeDisplayed();
 
         const cloud = page.$('section[aria-label="Cloud engines"]');
         await expect(cloud.$("aria/About ChessDB")).toBeDisplayed();
@@ -371,7 +381,7 @@ done
             await more.getElement(),
           ),
         ).toBe(false);
-        await expect(more.$("aria/Retry PlentyChess")).toBeDisplayed();
+        await expect(more.$("aria/Retry pawnocchio")).toBeDisplayed();
       });
     } finally {
       removeFolder(work);
@@ -383,8 +393,8 @@ done
     try {
       await visitPage(work, "Engines", async (session) => {
         const page = session.$("main:not([hidden])");
-        const catalog = page.$('section[aria-label="Public engines"]');
-        const browse = catalog.$("button=Browse more engines…");
+        const catalog = page.$('section[aria-label="Local engines"]');
+        const browse = catalog.$("button*=more engines");
         const more = catalog.$('section[aria-label="More engines"]');
         const details = catalog.$$("h2 ~ span");
         const heading = async (name: string) =>
@@ -433,20 +443,19 @@ done
               await expect(browse).toHaveAttribute("aria-expanded", expanded);
               if (expanded === "true") await expect(more).toBeDisplayed();
               else await expect(more).not.toBeDisplayed();
-              const first = await heading("Public engines");
+              const first = await heading("Local engines");
               expect(first).toMatchObject({
                 colour,
                 line: "0px",
                 background: "rgba(0, 0, 0, 0)",
               });
-              expect(await heading("Local engines")).toEqual(first);
               expect(await heading("Cloud engines")).toEqual(first);
               expect(await heading("Remote engines")).toEqual(first);
-              await expect(details).toBeElementsArrayOfSize(2);
-              await expect(details[0]).toHaveText("Open source · Runs locally");
-              await expect(details[1]).toHaveText(/^(Linux|Windows|macOS) /);
+              await expect(details).toBeElementsArrayOfSize(1);
+              await expect(details[0]).toHaveText(
+                "Run on this computer · Elo from CCRL 40/15",
+              );
               await expect(details[0]).toBeDisplayed();
-              await expect(details[1]).toBeDisplayed();
               expect(
                 await session.execute(
                   "return arguments[0].scrollWidth <= arguments[0].clientWidth",
@@ -556,9 +565,11 @@ done
     const work = mkdtempSync(join(tmpdir(), "zobrist-engines-"));
     const first = join(work, "sample-a");
     const second = join(work, "sample-b");
-    const empty = "No local engines yet";
-    const emptyMessage =
-      'main:not([hidden]) section[aria-label="Engines"] > div > p';
+    // Leela has no download for Linux, so the strongest other engine for the processor follows.
+    const bothSuggested = [
+      "Stockfish",
+      process.arch === "arm64" ? "PlentyChess" : "Reckless",
+    ];
     try {
       for (const path of [first, second]) {
         writeFileSync(path, '#!/bin/sh\ntouch "$0.launched"\n', {
@@ -566,29 +577,21 @@ done
         });
       }
       await visitPage(work, "Engines", async (session) => {
-        await expect(session.$(emptyMessage)).toHaveText(empty);
         const catalog = session.$(
-          'main:not([hidden]) section[aria-label="Public engines"]',
+          'main:not([hidden]) section[aria-label="Local engines"]',
         );
-        await expect(
-          catalog.$$("article[data-engine]"),
-        ).toBeElementsArrayOfSize(2);
-        await expect(catalog.$('[data-engine="Stockfish"]')).toHaveAttribute(
-          "aria-label",
-          "Stockfish",
-        );
-        await expect(catalog.$('[data-engine="Lc0"]')).toHaveAttribute(
-          "aria-label",
-          "Leela Chess Zero",
-        );
-        const browse = catalog.$("button=Browse more engines…");
+        await expectSuggested(session, bothSuggested);
+        const browse = catalog.$("button*=more engines");
         const more = catalog.$('section[aria-label="More engines"]');
-        const local = session.$("main:not([hidden])").$("h2=Local engines");
-        const browseToLocalOffset = async () =>
-          (await local.getLocation("y")) - (await browse.getLocation("y"));
+        const cloudHeading = session
+          .$("main:not([hidden])")
+          .$("h2=Cloud engines");
+        const browseToCloudOffset = async () =>
+          (await cloudHeading.getLocation("y")) -
+          (await browse.getLocation("y"));
         await expect(browse).toHaveAttribute("aria-expanded", "false");
         await expect(more).not.toBeDisplayed();
-        const collapsed = await browseToLocalOffset();
+        const collapsed = await browseToCloudOffset();
         await session.execute(
           "arguments[0].focus()",
           await browse.getElement(),
@@ -602,30 +605,28 @@ done
           await expect(browse).toHaveAttribute("aria-expanded", "true");
           await expect(more).toBeDisplayed();
           await expect(session.$("dialog:modal")).not.toExist();
-          await expect(
-            catalog.$$("article[data-engine]"),
-          ).toBeElementsArrayOfSize(2);
-          if (process.arch === "arm64") {
-            await expect(more.$("aria/Install Reckless")).not.toExist();
-          } else {
-            await expect(more.$("aria/Install Reckless")).toBeEnabled();
+          await expectSuggested(session, bothSuggested);
+          for (const name of bothSuggested) {
+            await expect(more.$(`aria/Install ${name}`)).not.toExist();
           }
-          await expect(more.$("aria/Install PlentyChess")).toBeEnabled();
           await expect(more.$("aria/Install pawnocchio")).toBeEnabled();
+          await expect(more.$('[data-engine="Lc0"]')).toHaveText(
+            expect.stringMatching(/No download for Linux .+ Use Add engine…/),
+          );
           await expect(catalog.$("progress")).not.toExist();
           const top = await more.getLocation("y");
           const height = await more.getSize("height");
           expect(top).toBeGreaterThan(await browse.getLocation("y"));
-          expect(await local.getLocation("y")).toBeGreaterThanOrEqual(
+          expect(await cloudHeading.getLocation("y")).toBeGreaterThanOrEqual(
             top + height,
           );
-          expect(await browseToLocalOffset()).toBeGreaterThanOrEqual(
+          expect(await browseToCloudOffset()).toBeGreaterThanOrEqual(
             collapsed + height,
           );
           await activate();
           await expect(browse).toHaveAttribute("aria-expanded", "false");
           await expect(more).not.toBeDisplayed();
-          expect(await browseToLocalOffset()).toBe(collapsed);
+          expect(await browseToCloudOffset()).toBe(collapsed);
         }
         await browse.click();
         await expect(more).toBeDisplayed();
@@ -635,11 +636,11 @@ done
         expect(ratings.length).toBeGreaterThan(1);
         expect(ratings).toEqual(ratings.toSorted((a, b) => b - a));
         // Escape closes About first and leaves the list open.
-        const about = more.$("aria/About PlentyChess");
+        const about = more.$("aria/About pawnocchio");
         await about.click();
         const evidence = session.$("dialog:modal");
         await expect(evidence).toHaveText(
-          expect.stringContaining("PlentyChess 8.0.0 64-bit, 2,616 games"),
+          expect.stringContaining("pawnocchio 2.0.1 64-bit, 3,064 games"),
         );
         nativeKey("escape");
         await expect(evidence).not.toExist();
@@ -660,7 +661,7 @@ done
           ),
         ).toHaveText("Paid remote analysis is not available yet.");
         await pick("Engine", null, session);
-        await expect(session.$(emptyMessage)).toHaveText(empty);
+        await checkRows(session, work, []);
         for (const path of [first, second, first]) {
           await pick("Engine", path, session);
           await expect(
@@ -668,13 +669,18 @@ done
           ).toBeEnabled();
         }
         await checkRows(session, work, ["sample-a", "sample-b"]);
+        await expectSuggested(session, []);
+        await expect(more.$("aria/Install Stockfish")).toExist();
+        // Settings and More, measured from the corner of their card.
         const controls = (index: number) =>
           session.execute<string, [number]>(
             `
             const row = document.querySelectorAll("main:not([hidden]) li")[arguments[0]];
-            return JSON.stringify([...row.children].slice(-3).map(control => {
-              const { x, width, height } = control.getBoundingClientRect();
-              return [x, width, height];
+            const card = row.getBoundingClientRect();
+            const buttons = row.querySelectorAll('[aria-label^="Settings for"], [aria-label^="More for"]');
+            return JSON.stringify([...buttons].map(button => {
+              const { x, y, width, height } = button.getBoundingClientRect();
+              return [x - card.x, y - card.y, width, height].map(Math.round);
             }));
           `,
             index,
@@ -708,12 +714,14 @@ done
         ).toBeEnabled();
         await secondRow.$("button=Remove").click();
         await checkRows(session, work, ["sample-a"]);
+        await expectSuggested(session, ["Stockfish"]);
         expect(existsSync(second)).toBe(true);
         const firstRow = session.$("main:not([hidden]) li");
         await moreAction(session, firstRow, "Remove from list…");
         await expect(firstRow.$("button=Cancel")).toBeFocused();
         await firstRow.$("button=Remove").click();
-        await expect(session.$(emptyMessage)).toHaveText(empty);
+        await checkRows(session, work, []);
+        await expectSuggested(session, bothSuggested);
         expect(existsSync(first)).toBe(true);
       });
       expect(

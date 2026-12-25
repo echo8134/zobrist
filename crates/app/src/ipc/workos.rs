@@ -370,6 +370,15 @@ impl ZobristAccount {
         }
     }
 
+    /// Asks the server what the sign-in still lacks.
+    fn check(&self, provider: &Provider, token: &str) {
+        match provider.details(token) {
+            Ok(details) => self.settle(token, details),
+            Err(CloudRefusal::SignedOut) => self.refused(token),
+            Err(_) => self.explain(token, UNREACHABLE),
+        }
+    }
+
     /// Notes that the sign-in lacks nothing any more.
     fn finished(&self, token: &str) {
         let tier = match &*self.status() {
@@ -457,6 +466,8 @@ impl ZobristAccount {
                 if let Some(token) = self.unfinished() {
                     match provider.enter_code(&token, &code) {
                         Ok((200 | 204, _)) => self.finished(&token),
+                        // The step has changed since the server named it.
+                        Ok((409, _)) => self.check(provider, &token),
                         Ok((401, _)) => self.refused(&token),
                         Ok((422, _)) => self.explain(&token, WRONG_CODE),
                         Ok((429, _)) => self.explain(&token, PAUSED),
@@ -466,11 +477,7 @@ impl ZobristAccount {
             }
             ZobristAction::Check => {
                 if let Some(token) = self.unfinished() {
-                    match provider.details(&token) {
-                        Ok(details) => self.settle(&token, details),
-                        Err(CloudRefusal::SignedOut) => self.refused(&token),
-                        Err(_) => self.explain(&token, UNREACHABLE),
-                    }
+                    self.check(provider, &token);
                 }
             }
             ZobristAction::OpenWebsite => {
@@ -615,6 +622,10 @@ impl Attempt {
                     ("code_challenge", &challenge),
                     ("code_challenge_method", "S256"),
                 ]);
+                if matches!(method, SignInMethod::Email) {
+                    // Asks for the password or code each time. WorkOS supports this on its own page only.
+                    address.query_pairs_mut().append_pair("max_age", "0");
+                }
                 Some(Proof { state, verifier })
             }
         };
@@ -1131,6 +1142,22 @@ mod tests {
     }
 
     #[test]
+    fn an_email_sign_in_always_asks_the_player() {
+        for (method, age) in [
+            (SignInMethod::Google, None),
+            (SignInMethod::Email, Some("0")),
+        ] {
+            let visit = Visit::SignIn("client_preview", method);
+            let attempt = Attempt::listen(&provider(UNUSED), &visit).unwrap();
+            let asked = attempt
+                .address
+                .query_pairs()
+                .find(|(name, _)| name == "max_age");
+            assert_eq!(asked.as_ref().map(|(_, age)| &**age), age);
+        }
+    }
+
+    #[test]
     fn each_way_to_sign_in_asks_for_its_own_page() {
         for (method, page) in [
             (SignInMethod::Google, "GoogleOAuth"),
@@ -1282,6 +1309,30 @@ mod tests {
         let headers = request.to_lowercase();
         assert!(headers.contains(&format!("\r\norigin: {origin}\r\n")));
         assert!(headers.contains(&format!("\r\nauthorization: bearer {TOKEN}\r\n")));
+    }
+
+    #[test]
+    fn a_code_that_nothing_waits_for_any_more_lets_the_player_in() {
+        let (origin, _requests) = server(vec![
+            (409, json!({"error": "private"})),
+            (200, json!({"id": "workos:0a1b", "collections": []})),
+        ]);
+        let account = ZobristAccount::sample(&origin, Some(TOKEN));
+        account.settle(
+            TOKEN,
+            Details {
+                second_step: Some(SecondStep::Code),
+                tier: None,
+            },
+        );
+        let row = account.apply(
+            ZobristAction::EnterCode {
+                code: "123456".to_owned(),
+            },
+            |_| Err(io::Error::other("a browser opened")),
+            || {},
+        );
+        assert!(matches!(row, ZobristRow::SignedIn { .. }));
     }
 
     #[test]

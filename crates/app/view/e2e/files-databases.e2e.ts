@@ -129,7 +129,7 @@ describe("the databases in Files", () => {
     const games = join(work, "Games.pgn");
     writeFileSync(games, "1. e4 e5 2. Nf3 *\n");
     const club = join(work, "Club.zobrist");
-    const both = "Repertoire for both colors";
+    const both = "Repertoire for both colours";
     const colors = ["White repertoire", "Black repertoire", both];
     const expectTicked = (app: WebdriverIO.Browser, ...names: string[]) =>
       app.waitUntil(

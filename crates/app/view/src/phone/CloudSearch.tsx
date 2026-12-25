@@ -29,6 +29,8 @@ export const cloudRefusals: Record<CloudRefusal, string> = {
   Offline: "Zobrist Cloud could not be reached. Check your connection.",
   Expired: "Your session has ended. Sign in again to use Zobrist Cloud.",
   CollectionMissing: "This collection is no longer available.",
+  TooManyDownloads:
+    "You started or continued too many downloads within 24 hours. Try again later.",
   GameMissing: "This game is no longer in the collection.",
   PageMissing: "This page is no longer available.",
   Mismatch: "This game does not reach the position on the board.",
