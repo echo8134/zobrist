@@ -88,6 +88,9 @@ extern "C" void zobrist_stockfish_run(int input, int output) {
     Pipe  answers(output);
     auto* standardInput  = std::cin.rdbuf(&commands);
     auto* standardOutput = std::cout.rdbuf(&answers);
+    // Reading a command would write out the answers, while a search thread adds to them. A line
+    // then got lost or came twice. Stockfish itself writes out each answer under its lock.
+    auto* tied = std::cin.tie(nullptr);
     {
         char  name[]      = "stockfish";
         char* arguments[] = {name, nullptr};
@@ -97,6 +100,7 @@ extern "C" void zobrist_stockfish_run(int input, int output) {
         engine->loop();
     }
     std::cout.flush();
+    std::cin.tie(tied);
     std::cin.rdbuf(standardInput);
     std::cout.rdbuf(standardOutput);
 }
