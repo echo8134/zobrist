@@ -6,7 +6,12 @@ import { playExercise } from "./board";
 import { table } from "./collection-games";
 import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
-import { allCollections, documentTab, expectFilePickerReady } from "./library";
+import {
+  allCollections,
+  documentTab,
+  expectCollectionsReady,
+  expectFilePickerReady,
+} from "./library";
 import { removeFolder } from "./remove-folder";
 
 const lines = `[White "Open Game"]
@@ -47,6 +52,7 @@ async function train(app: WebdriverIO.Browser, role: string) {
   await app.$('[role="menu"][aria-label="Use as"]').$(`aria/${role}`).click();
   await expect(app.$(`section[aria-label="${role}"]`)).toBeDisplayed();
   await app.$("nav").$("aria/Opening repertoire").click();
+  await expectCollectionsReady(app);
   await main(app).$("aria/Train Lines.zobrist").click();
 }
 

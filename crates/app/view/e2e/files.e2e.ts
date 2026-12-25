@@ -25,6 +25,7 @@ import {
 } from "./game-export";
 import {
   documentTab,
+  expectCollectionsReady,
   expectFilePickerReady,
   expectSelectedCollection,
   filesAction,
@@ -622,6 +623,7 @@ describe("the PGN files page", () => {
 
       const convert = async (destination: string | null) => {
         await showFiles(app);
+        await expectFilePickerReady(app);
         await nativeClick(app, child(), "right");
         await answerNextPicker("PickNewDatabasePath", destination, app);
         await menu().$("aria/Convert to database…").click();
@@ -657,6 +659,7 @@ describe("the PGN files page", () => {
       expect(readFileSync(suggested)).toEqual(saved);
     });
     await visitPage(profile, "Files", async (app) => {
+      await expectCollectionsReady(app);
       await app
         .$('section[aria-label="Collections"]')
         .$("aria/Example-Lines.zobrist")
