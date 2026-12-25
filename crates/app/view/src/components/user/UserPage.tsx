@@ -8,6 +8,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AccountRevision } from "../../component";
+import { Entry } from "../../controls/Cards";
+import cardStyles from "../../controls/Cards.module.css";
 import type { LichessAction } from "../../generated/LichessAction";
 import type { LichessRow } from "../../generated/LichessRow";
 import type { ZobristAction } from "../../generated/ZobristAction";
@@ -18,22 +20,11 @@ import {
   lichessTransferPending,
   subscribeLichessTransfer,
 } from "../../ipc";
-import { Entry } from "./Entry";
 import { TrainingInAccount } from "./TrainingInAccount";
 import styles from "./UserPage.module.css";
 
-const {
-  content,
-  title,
-  card,
-  name,
-  description,
-  refusal,
-  action,
-  methods,
-  google: googleArtwork,
-  badge,
-} = styles;
+const { content, title, card, name, description, refusal, action } = cardStyles;
+const { methods, google: googleArtwork, badge } = styles;
 
 // On returning to User, the first read must follow the player's last action.
 const lichessAccount = {
