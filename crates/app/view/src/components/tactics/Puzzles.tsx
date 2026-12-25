@@ -20,23 +20,30 @@ const { game } = styles;
 /** The move of the player stays on the board this long before the reply. */
 const replyDelay = 700;
 
-export function Puzzles({
-  path,
-  all,
-  app,
-  active,
-}: {
+type List = {
   path: string;
   /** Whether to show also the puzzles that the player knows for now. */
   all: boolean;
   app: PageApp;
   active: boolean;
-}) {
+};
+
+export function Puzzles(list: List) {
+  const { results, hold } = useTrainingResults(list.active);
+  return <PuzzleList key={results} {...list} onAnswer={hold} />;
+}
+
+function PuzzleList({
+  path,
+  all,
+  app,
+  active,
+  onAnswer,
+}: List & { onAnswer: () => void }) {
   // The list keeps the results from before this visit.
   const [results, setResults] = useState<ReadonlyMap<number, PuzzleResult>>(
     new Map(),
   );
-  const training = useTrainingResults(active);
   const look = useCallback(
     async (from: number) => {
       const { puzzles, next, seen, known, due } = await ask({
@@ -51,7 +58,6 @@ export function Puzzles({
   );
   return (
     <Positions
-      key={training.results}
       active={active}
       look={look}
       waiting={(from) =>
@@ -77,7 +83,7 @@ export function Puzzles({
           app={app}
           next={next}
           again={again}
-          onAnswer={training.hold}
+          onAnswer={onAnswer}
           onResult={(result) => {
             setResults((earlier) => new Map(earlier).set(shown.number, result));
             syncTrainingSoon();

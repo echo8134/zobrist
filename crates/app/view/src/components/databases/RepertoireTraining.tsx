@@ -34,6 +34,7 @@ export function RepertoireTraining({
   games,
   name,
   bothColors,
+  active,
   close,
 }: {
   path: string;
@@ -41,6 +42,7 @@ export function RepertoireTraining({
   games: number[];
   name: string;
   bothColors: boolean;
+  active: boolean;
   close: () => void;
 }) {
   const [side, play] = useState<Side | null>(null);
@@ -95,6 +97,7 @@ export function RepertoireTraining({
         side={side}
         games={games}
         daily={daily}
+        active={active}
       />
     </div>
   );
@@ -105,17 +108,21 @@ function Questions({
   side,
   games,
   daily,
+  active,
 }: {
   path: string;
   side: Side | null;
   games: number[];
   daily: Daily;
+  active: boolean;
 }) {
   const [training, setTraining] = useState<Training>();
   const [problem, report] = useState<string>();
   const [verdict, setVerdict] = useState<Verdict>();
   const [round, setRound] = useState(0);
-  const { results, hold } = useTrainingResults(true);
+  const { results, hold } = useTrainingResults(active);
+  // A run through chosen games asks each position once, whatever the results are.
+  const revision = games.length > 0 ? 0 : results;
 
   const start = useCallback(() => {
     let current = true;
@@ -130,6 +137,7 @@ function Questions({
       ({ training }) => {
         if (!current) return;
         setTraining(training);
+        setVerdict(undefined);
         setRound((round) => round + 1);
       },
       (cause) => {
@@ -139,7 +147,7 @@ function Questions({
     return () => {
       current = false;
     };
-  }, [path, side, games, daily, results]);
+  }, [path, side, games, daily, revision]);
   useEffect(start, [start]);
 
   if (!training)
@@ -157,14 +165,7 @@ function Questions({
     return games.length > 0 && training.positions > 0 ? (
       <>
         <LinesDone positions={training.positions} />
-        <button
-          type="button"
-          className="actionButton"
-          onClick={() => {
-            setVerdict(undefined);
-            start();
-          }}
-        >
+        <button type="button" className="actionButton" onClick={start}>
           Start again
         </button>
       </>
