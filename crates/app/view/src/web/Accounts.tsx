@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { searchText } from "../controls/searchText";
 import {
   type Account,
   type AccountDecision,
@@ -158,6 +159,11 @@ export function Accounts({ api, signUps }: { api: Client; signUps: boolean }) {
 }
 
 type Decided = Exclude<Account, { state: "waiting" }>;
+export type AccountFilter = {
+  state: Decided["state"] | "all";
+  tier: Tier | "all";
+  term: string;
+};
 
 /** The browser takes many seconds to show thousands of rows with their fields. */
 export const SHOWN = 100;
@@ -166,6 +172,7 @@ export function AccountList({
   register,
   busy,
   decide,
+  initial = { state: "all", tier: "all", term: "" },
 }: {
   register: Register;
   busy: boolean;
@@ -173,15 +180,18 @@ export function AccountList({
     account: Account,
     decision: AccountDecision | { tier: Tier },
   ) => void;
+  initial?: AccountFilter;
 }) {
-  const [search, setSearch] = useState("");
-  const wanted = search.trim().toLowerCase();
-  const decided = register.accounts.filter(
+  const [filter, setFilter] = useState(initial);
+  const accounts = register.accounts.filter(
     (account) => account.state !== "waiting",
   );
-  const accounts = decided
-    .filter(({ name, email, id }) =>
-      `${name}\n${email ?? id}`.toLowerCase().includes(wanted),
+  const matches = accounts
+    .filter(
+      (account) =>
+        (filter.state === "all" || account.state === filter.state) &&
+        (filter.tier === "all" || account.tier === filter.tier) &&
+        isNamed(account, filter.term),
     )
     .toSorted(
       (a, b) =>
@@ -195,25 +205,57 @@ export function AccountList({
         {size(register.assignedBytes)} of {size(register.totalBytes)} given to
         accounts
       </p>
-      {decided.length > SHOWN && (
-        <div className="account">
-          <input
-            type="search"
-            aria-label="Search accounts"
-            placeholder="Search accounts"
-            autoComplete="off"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <span role="status">
-            {accounts.length > SHOWN
-              ? `The first ${SHOWN} of ${number.format(accounts.length)} accounts.`
-              : `${accounts.length} found.`}
-          </span>
-        </div>
-      )}
+      <search className="filters">
+        <select
+          aria-label="State"
+          value={filter.state}
+          onChange={(event) =>
+            setFilter({
+              ...filter,
+              state: event.target.value as AccountFilter["state"],
+            })
+          }
+        >
+          <option value="all">All states</option>
+          {Object.entries(states).map(([state, label]) => (
+            <option key={state} value={state}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Plan"
+          value={filter.tier}
+          onChange={(event) =>
+            setFilter({
+              ...filter,
+              tier: event.target.value as AccountFilter["tier"],
+            })
+          }
+        >
+          <option value="all">All plans</option>
+          {Object.entries(tiers).map(([tier, label]) => (
+            <option key={tier} value={tier}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <input
+          type="search"
+          aria-label="Search accounts"
+          placeholder="Search accounts"
+          autoComplete="off"
+          value={filter.term}
+          onChange={(event) =>
+            setFilter({ ...filter, term: event.target.value })
+          }
+        />
+      </search>
+      <p className="notice" role="status">
+        {shownOf(matches.length, accounts.length)}
+      </p>
       <ul className="accounts">
-        {accounts.slice(0, SHOWN).map((account) => (
+        {matches.slice(0, SHOWN).map((account) => (
           <AccountRow
             // A new answer of the server replaces what was typed.
             key={`${account.id} ${account.state} ${account.storageBytes}`}
@@ -287,6 +329,18 @@ function AccountRow({
         )}
       </form>
     </li>
+  );
+}
+
+export const shownOf = (matches: number, all: number) =>
+  matches > SHOWN
+    ? `${SHOWN} of ${number.format(matches)} matches shown`
+    : `${matches} of ${number.format(all)} shown`;
+
+export function isNamed(account: Account, term: string) {
+  const wanted = searchText(term.trim());
+  return [account.name, account.email ?? account.id].some((shown) =>
+    searchText(shown).includes(wanted),
   );
 }
 
