@@ -1,4 +1,4 @@
-//! What the desktop app and the web client draw of an open game, and the edits they send.
+//! What the desktop app and the web client draw of a game, and the edits they send.
 //!
 //! The desktop app keeps its open games in its own process and the web client keeps them in the
 //! browser. Both draw the same picture and send the same edits, so the types stand here. Nothing
@@ -8,6 +8,7 @@ mod drawing;
 mod edit;
 mod picture;
 mod position;
+mod stored;
 
 pub use drawing::{BoardShapes, ShapeEdit, ShapeEditFields};
 pub use edit::{EditableTag, MoveAction, MoveEdit, Promotion};
@@ -17,3 +18,4 @@ pub use picture::{
     pgn_text,
 };
 pub use position::{PositionDraft, PositionFields, PositionInput, square, start_position};
+pub use stored::{DatabaseGame, Diagram, PreviewPosition};

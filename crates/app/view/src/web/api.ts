@@ -15,13 +15,22 @@ export type Account = {
   tier: Tier;
   usedBytes: number;
   administrator: boolean;
+  /** Only in the register, and only for accounts that signed up since the server notes it. */
+  signedUp?: {
+    /** Seconds since 1970. */
+    time: number;
+    method: "google" | "email";
+  };
 } & ({ state: "waiting" } | AccountDecision);
 export type Register = {
   totalBytes: number;
   assignedBytes: number;
   accountBytes: number;
   accounts: Account[];
+  invited: Invited[];
 };
+/** The account is active as soon as somebody signs up with this address. */
+export type Invited = { email: string; storageBytes: number };
 export type Feedback = {
   id: string;
   account: { id: string; name: string; email?: string };
@@ -48,6 +57,8 @@ export type LogEntry = {
     }
   | { kind: "blocked"; account: string }
   | { kind: "tierChanged"; account: string; tier: Tier }
+  | { kind: "invited"; email: string; storageBytes: number }
+  | { kind: "uninvited"; email: string }
   | { kind: "emailsOn"; to: string }
 );
 export type LogPage = {
@@ -82,7 +93,18 @@ export type Game = Players & { pgn: string; positions: Position[] };
 export type Draft = { title: string; pgn: string };
 type Revision = { id: string; version: number };
 type Summary = Revision & { title: string };
-export type Library = { items: Summary[]; warning?: string };
+export type Library = {
+  items: Summary[];
+  /** The latest version of these cannot be read. */
+  damaged?: Revision[];
+  warning?: string;
+};
+export type SavedVersion = {
+  version: number;
+  /** Seconds since 1970. */
+  time: number;
+  bytes: number;
+};
 export type Analysis = Revision & Draft;
 export type AnalysisIntent = Extract<
   GameEdit,
@@ -274,6 +296,15 @@ export function client(
         method: "PUT",
         body: JSON.stringify({ tier }),
       }),
+    invite: (invited: Invited) =>
+      request<Register>("admin/accounts", {
+        method: "POST",
+        body: JSON.stringify(invited),
+      }),
+    uninvite: (email: string) =>
+      request<Register>(`admin/accounts/invited/${encodeURIComponent(email)}`, {
+        method: "DELETE",
+      }),
     sendFeedback: (text: string) =>
       request<null>("feedback", {
         method: "POST",
@@ -304,6 +335,9 @@ export function client(
         `analyses/${id}${version ? `/versions/${version}` : ""}`,
         { signal: signal ?? null },
       ),
+    /** The newest 200, the newest first. */
+    versions: (id: string) =>
+      request<SavedVersion[]>(`analyses/${id}/versions`),
     editAnalysis(
       pgn: string,
       place: number[],

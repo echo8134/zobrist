@@ -8,19 +8,17 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shakmaty::{Color, EnPassantMode, Position as _, fen::Fen};
+use shakmaty::Color;
 use ts_rs::TS;
-use zobrist_core::editor::{GameEditor, PlacedStep, split_comments};
-use zobrist_core::game::{Game, Move};
+use zobrist_core::game::Game;
 use zobrist_store::{
     AddedGames, Database, GameKey, ImportError, PendingWrite, PgnBatch, append_database_game,
     compose_collection, import_pgn_export_for_task, read_pgn_game,
 };
 
-use crate::ipc::BoardShapes;
+use crate::ipc::DatabaseGame;
 use crate::ipc::file_collection::new_database_name;
 use crate::ipc::local_library::{self, LibraryFolder, plain};
-use crate::ipc::{DatabaseGame, MoveSquares};
 
 use super::selection::save_new;
 use super::{
@@ -159,15 +157,18 @@ pub fn prepare_demo(directory: &Path, samples: &Path) -> io::Result<()> {
                     format!("Could not read {}: {error}", source.display()),
                 )
             })?;
-            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), || ()).map_err(
-                |error| {
+            let complete = |left_out: Option<String>| match left_out {
+                Some(reason) => Err(io::Error::other(reason)),
+                None => Ok(()),
+            };
+            import_pgn_export_for_task(&bytes, &path, &PendingWrite::default(), complete, || ())
+                .map_err(|error| {
                     let (ImportError::Read(error) | ImportError::Create(error)) = error;
                     io::Error::new(
                         error.kind(),
                         format!("Could not import {}: {error}", source.display()),
                     )
-                },
-            )?;
+                })?;
         }
         registered.insert(path.clone());
         cards.entry(path).or_insert(CollectionCard {
@@ -760,72 +761,20 @@ pub(super) fn save(
     Ok(Response::SaveCollectionCard { cards })
 }
 
-/// The board at one place of a previewed game.
-#[derive(Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct PreviewPosition {
-    /// The place in the notation. The start position has the empty place.
-    place: Vec<usize>,
-    fen: String,
-    /// The move that led here, unless it is the start position or a null move.
-    last_move: Option<MoveSquares>,
-    /// The squares and arrows that the annotator drew here.
-    #[serde(flatten)]
-    shapes: BoardShapes,
-}
-
 pub(super) fn preview(path: &Path, number: NonZeroU64) -> io::Result<Response> {
     let game = open_database(path)?
         .game(number)
         .map_err(database_error)?
         .ok_or_else(|| io::Error::other("This game is no longer available."))?;
-    let (game, positions) = walked(number, game);
+    let (game, positions) = DatabaseGame::with_positions(number, game);
     Ok(Response::PreviewDatabaseGame { game, positions })
 }
 
 pub(super) fn preview_pgn(path: &Path, number: NonZeroU64) -> io::Result<Response> {
     let game = read_pgn_game(path, number)?
         .ok_or_else(|| io::Error::other("This game is no longer available."))?;
-    let (game, positions) = walked(number, game);
+    let (game, positions) = DatabaseGame::with_positions(number, game);
     Ok(Response::PreviewPgnGame { game, positions })
-}
-
-/// A game as the preview shows it, with the board at each place of its notation.
-fn walked(number: NonZeroU64, game: Game) -> (DatabaseGame, Vec<PreviewPosition>) {
-    let editor = GameEditor::new(game);
-    let (_, shapes) = editor.comment();
-    let mut positions = vec![PreviewPosition {
-        place: Vec::new(),
-        fen: Fen::from_position(editor.position(), EnPassantMode::Legal).to_string(),
-        last_move: None,
-        shapes: BoardShapes::from(&shapes),
-    }];
-    collect_positions(editor.walk(), &mut positions);
-    (DatabaseGame::read(number, editor.game().clone()), positions)
-}
-
-fn collect_positions<'game>(
-    steps: impl Iterator<Item = PlacedStep<'game>>,
-    positions: &mut Vec<PreviewPosition>,
-) {
-    for placed in steps {
-        let step = placed.step();
-        let position = step.position_after();
-        let last_move = match step.node().played() {
-            Move::Legal(played) => MoveSquares::from_move(played, step.position_before().turn()),
-            Move::Null => None,
-        };
-        let (_, shapes) = split_comments(step.node().comments_after());
-        positions.push(PreviewPosition {
-            place: placed.place().0,
-            fen: Fen::from_position(&position, EnPassantMode::Legal).to_string(),
-            last_move,
-            shapes: BoardShapes::from(&shapes),
-        });
-        for line in placed.variations() {
-            collect_positions(line, positions);
-        }
-    }
 }
 
 pub(super) fn compose(

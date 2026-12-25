@@ -256,10 +256,11 @@ export async function gamesWritten({
   }
   const saved = documents.get(path);
   if (saved && (!picked || picked === path)) return readDocument(saved);
-  const openFiles = [...documents.values()].filter(
-    (tab) => tab.selection.kind === "File",
+  // The save can have made a new file in a folder that is open.
+  const open = [...documents.values()].filter(
+    ({ selection: { kind } }) => kind === "File" || kind === "Folder",
   );
-  await Promise.all(openFiles.map((tab) => readDocument(tab)));
+  await Promise.all(open.map((tab) => readDocument(tab)));
 }
 
 export async function openListed(
@@ -391,7 +392,9 @@ export function Collection({
   expanded = new Map<string, CollectionEntry[]>(),
   onExpand,
 }: CollectionProps) {
-  const converts = use(Answered)("ImportDatabase");
+  const answered = use(Answered);
+  const converts = answered("ImportDatabase");
+  const onDisk = answered("PickPgnPath");
   const [menu, setMenu] = useState<{
     entry: CollectionEntry;
     point: MenuPoint;
@@ -461,7 +464,7 @@ export function Collection({
                 <button
                   className={entryButton}
                   type="button"
-                  title={entry.path}
+                  title={onDisk ? entry.path : entry.name}
                   onClick={() => open(entry)}
                   onMouseDown={(event) => {
                     if (event.button === 1) event.preventDefault();
@@ -474,7 +477,7 @@ export function Collection({
                   <Icon aria-hidden="true" />
                   <span>{entry.name}</span>
                   {folder && <ChevronRight aria-hidden="true" />}
-                  {(names.get(entry.name) ?? 0) > 1 && (
+                  {onDisk && (names.get(entry.name) ?? 0) > 1 && (
                     <span className={location}>{entry.path}</span>
                   )}
                 </button>
@@ -654,6 +657,8 @@ export function PgnDocument({
   selectBeforeOpen = false,
 }: PageProps & { documentPath: string; selectBeforeOpen?: boolean }) {
   const answered = use(Answered);
+  // A path tells the player nothing where files are not on their disk.
+  const onDisk = answered("PickPgnPath");
   const tab = documents.get(path);
   const snapshot = () => tab?.selection;
   const foreground = useRef(0);
@@ -765,7 +770,7 @@ export function PgnDocument({
         aria-label={tab.entry.kind === "Folder" ? "Folder" : "PGN file"}
         className={bar}
       >
-        <h1 className={title} title={path}>
+        <h1 className={title} title={onDisk ? path : tab.entry.name}>
           {tab.entry.name}
         </h1>
         {file && (
@@ -791,7 +796,7 @@ export function PgnDocument({
             <span className={divider} />
           </>
         )}
-        {folder && answered("PickPgnPath") && (
+        {folder && onDisk && (
           <button
             className={trigger}
             type="button"
@@ -861,7 +866,7 @@ export function PgnDocument({
           </>
         )}
       </div>
-      <p className={`${pathText} ${fullPath}`}>{path}</p>
+      {onDisk && <p className={`${pathText} ${fullPath}`}>{path}</p>}
       {selected.kind === "Opening" && (
         <p className={line} role="status">
           Opening…

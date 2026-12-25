@@ -3,9 +3,11 @@
 
 mod cloud;
 mod games;
+mod stored;
 
 pub use cloud::{CloudMove, cloud_move, reaches_position};
 pub use games::{BrowserGame, describe_position};
+pub use stored::saved_game;
 
 use shakmaty::{Chess, Position as _};
 use wasm_bindgen::prelude::wasm_bindgen;

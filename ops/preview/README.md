@@ -146,6 +146,11 @@ nothing. Changes need no restart.
 Every account has a plan, `free` or `plus`, which `PUT /api/admin/accounts/ID/tier`
 changes with `{"tier":"plus"}`. It is only a label that the player sees.
 
+`POST /api/admin/accounts` with `{"email":"new@example.org","storageBytes":1073741824}`
+creates an account for somebody who has not signed up yet. It is active as soon as
+they sign up with this address. Until then, `DELETE
+/api/admin/accounts/invited/new@example.org` removes it again.
+
 Every active account can send feedback with `POST /api/feedback`, at most 20
 messages in 24 hours. Each message is a file in the folder `feedback` of its
 account and does not count towards the storage limit. An administrator reads all
@@ -162,6 +167,33 @@ access is enough. The server keeps both in `preview.json.analyses/email.json` an
 sends from `no-reply@` the domain of the address, at most 50 emails a day. It needs
 outgoing HTTPS to `api.resend.com`, which the unit below does not allow. Treat
 backups of that folder like the key.
+
+## Puzzle packages
+
+With `--puzzles DIRECTORY` the server also offers ready-made puzzles, which
+players download to train offline. The directory holds each package as a file
+named after its SHA-256 and the list `puzzles.json`:
+
+```json
+{
+  "source": "Lichess puzzle database",
+  "license": "CC0",
+  "packages": [
+    { "id": "rating-1400-1", "formatVersion": 1, "bytes": 4900000, "sha256": "64 hexadecimal digits" }
+  ]
+}
+```
+
+The server reads `bytes` and `sha256` and passes every other member on to the
+app. It refuses to start when a file is missing or has another size, but it does
+not compare the SHA-256. Give a changed package a new file instead of writing
+into the old one, and restart the server after a change of the list.
+
+`GET /api/puzzles/packages` answers with the list.
+`GET /api/puzzles/packages/SHA256` answers with a file, or with a part of it for
+one `Range`. Both need an active account. An account downloads two packages at a
+time and 1 GB in 24 hours. Beyond that the server answers 429 and names the
+seconds to wait in `Retry-After`. The counts start again with the server.
 
 ## What players use
 
@@ -259,6 +291,48 @@ it go on from there.
 `python3 -I ops/preview/test_placeholders.py` takes them the whole way from the list to
 a checked file. The gate runs it.
 
+## Engine for the players
+
+An engine can run beside the server, for the accounts that an administrator
+gave time for it. One player uses it at a time. Without the program below, the
+players find the engine unavailable, and everything else works.
+
+`zobrist-engine-server` runs the engine under an account of its own, so neither
+the engine nor a fault in it reaches what the server can read. The
+[unit](zobrist-engine.service) limits its processor time and memory and shows it
+nothing of the data on the computer. The program listens on a Unix socket, and
+only its group can open that. The socket lies in a [small mount](zobrist-engine.mount)
+of its own. Create the account, let the server join the group and install both
+files:
+
+```sh
+useradd --system --no-create-home --shell /usr/sbin/nologin zobrist-engine
+usermod --append --groups zobrist-engine zobrist
+install -m 644 ops/preview/zobrist-engine.service /etc/systemd/system/
+install -m 644 ops/preview/zobrist-engine.mount \
+  "/etc/systemd/system/$(systemd-escape --path --suffix=mount /run/zobrist-engine)"
+systemctl daemon-reload
+```
+
+Build it with `cargo build --release --locked -j 2 -p zobrist-engine-server` and
+place it beside the server, with the engine as `/opt/zobrist/stockfish`. Choose
+threads and memory that leave enough for the server. Raise `CPUQuota` with
+`--threads`, and `MemoryMax` with `--hash`. Then start `zobrist-engine.service`
+and restart the server, which joins the group only at its start.
+
+An administrator reads the hours with `GET /api/admin/engine`.
+`{"sharedSeconds":36000}` sent to `PUT /api/admin/engine` sets what all accounts
+together may use in a month (UTC). `{"seconds":3600}` sent to
+`PUT /api/admin/engine/accounts/ID` sets it for one account, and `0` takes the
+engine away within 30 seconds. Both start at 0.
+
+The server keeps the granted and the used time in `preview.json.analyses/engine.json`.
+If that file is damaged, nobody has the engine, and the server neither changes
+nor replaces the file. If it is missing, nobody has the engine until an
+administrator grants time again. A restored backup knows only the time that was
+used before it, so check the hours after every restore. A deleted account
+leaves the file with the first change or start in the next month.
+
 ## Guest layout and startup
 
 For a later approved trial, build `cargo build --release --locked -j 2 -p zobrist-server`
@@ -297,6 +371,7 @@ on the target. Keep the loopback bind and deny inbound network access independen
 
 ```sh
 systemd-analyze verify ./ops/preview/zobrist-preview.service
+systemd-analyze verify ./ops/preview/zobrist-engine.service
 ```
 
 For a future trial, place the reviewed unit under `/etc/systemd/system/`, reload
