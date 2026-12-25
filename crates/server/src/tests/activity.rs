@@ -378,6 +378,29 @@ async fn an_account_stores_at_most_1_mebibyte_a_day_beside_its_storage() {
 }
 
 #[tokio::test]
+async fn a_batch_that_was_cut_off_hides_only_itself() {
+    let preview = Preview::logging();
+    preview.answer(&preview.bob, &yes(true)).await;
+    let sent = batch(&json!([question(), click(1000)]));
+    preview.send(&preview.bob, &sent, StatusCode::OK).await;
+    let file = preview
+        .day(now() / DAY)
+        .join(format!("{}.jsonl", hex::encode(Sha256::digest("bob"))));
+    let mut cut = fs::read(&file).unwrap();
+    cut.extend(b"\n{\"batch\":\"5b0c7a52-3f5e-4c1b-9a53-0f6f0f3f8f12\",\"version\":\"\xc3");
+    fs::write(&file, cut).unwrap();
+    assert_eq!(
+        preview.send(&preview.bob, &sent, StatusCode::OK).await,
+        json!({"skipped":0})
+    );
+    preview.answer(&preview.bob, &yes(false)).await;
+    let stored = preview.stored("bob");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0]["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(stored[0]["entries"][0]["kind"], "clicked");
+}
+
+#[tokio::test]
 async fn the_log_exists_only_when_the_configuration_turns_it_on() {
     let preview = Preview::new();
     assert_eq!(

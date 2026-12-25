@@ -432,7 +432,7 @@ impl Activity {
             .files(account)?
             .range(today.saturating_sub(RESENT_DAYS)..)
         {
-            if batches(file)?.any(|stored| stored.id == batch.id) {
+            if batches(file)?.iter().any(|stored| stored.id == batch.id) {
                 return Ok(true);
             }
         }
@@ -465,13 +465,13 @@ fn file_name(account: &str) -> String {
 }
 
 /// Leaves out damaged lines.
-fn batches(file: &Path) -> io::Result<impl Iterator<Item = Batch>> {
-    let lines = fs::read_to_string(file)?;
+fn batches(file: &Path) -> io::Result<Vec<Batch>> {
+    // A line that was cut off can end within a character, so the file need not be valid text.
+    let lines = fs::read(file)?;
     Ok(lines
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect::<Vec<_>>()
-        .into_iter())
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect())
 }
 
 fn replace(file: &Path, content: &[u8]) -> io::Result<()> {
