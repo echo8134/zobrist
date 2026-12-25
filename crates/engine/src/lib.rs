@@ -2,6 +2,7 @@
 
 mod exchange;
 mod game_analysis;
+mod game_walk;
 mod move_grades;
 mod opponent;
 #[cfg_attr(any(target_os = "android", target_os = "ios"), path = "built_in.rs")]
@@ -10,6 +11,7 @@ pub mod remote;
 
 pub use exchange::Conversation;
 pub use game_analysis::{AnalysedGame, Comparison, GameAnalyser, Mistake, Standing};
+pub use game_walk::GameConversation;
 pub use move_grades::{MoveGrade, grade_moves};
 pub use opponent::{Candidate, set_rating};
 

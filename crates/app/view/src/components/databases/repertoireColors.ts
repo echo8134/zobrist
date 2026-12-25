@@ -11,7 +11,7 @@ type Colors = Pick<
 const choices = [
   { side: "white", name: "White" },
   { side: "black", name: "Black" },
-  { side: null, name: "Both colors" },
+  { side: null, name: "Both colours" },
 ] as const satisfies readonly { side: Side | null; name: string }[];
 
 // Two lists can show the same games side by side, so they share the colors.

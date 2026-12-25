@@ -103,7 +103,8 @@ fn check_line(
     for played in moves {
         let Move::Legal(legal) = *played else {
             return Ok(DatabaseLineAnswer::Refused {
-                reason: "A line with a null move cannot be checked for novelties.".to_owned(),
+                reason: "This line passes a turn, so it cannot be checked for novelties."
+                    .to_owned(),
             });
         };
         line.push((position.clone(), legal));

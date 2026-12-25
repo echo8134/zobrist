@@ -486,12 +486,14 @@ function Start({
       ) : (
         empty
       )}
-      <Today>
-        {pages.map(
-          ({ component: { name, today: Line }, app }) =>
-            Line && <Line key={name} app={app} active={active} />,
-        )}
-      </Today>
+      {pages.some(({ component }) => component.today) && (
+        <Today>
+          {pages.map(
+            ({ component: { name, today: Line }, app }) =>
+              Line && <Line key={name} app={app} active={active} />,
+          )}
+        </Today>
+      )}
     </div>
   );
 }
@@ -685,7 +687,7 @@ export function PageArea({
                 <p className={empty}>
                   In Files, open the menu next to a database. Under Use as,
                   choose White repertoire, Black repertoire or Repertoire for
-                  both colors.
+                  both colours.
                 </p>
               )}
               <div className={groups}>{content}</div>
