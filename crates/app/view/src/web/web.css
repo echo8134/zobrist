@@ -461,7 +461,7 @@ pre,
 [role="alert"] {
   overflow-wrap: anywhere;
 }
-[role="alert"]:where(:not(.appFrame *)) {
+[role="alert"]:where(:not(.appFrame *), .desktop .page *) {
   color: var(--refusal-color);
 }
 .game .notice {

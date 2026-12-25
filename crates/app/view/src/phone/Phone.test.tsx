@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import type { Tab } from "../board/tabs";
-import { Answered } from "../component";
+import { Answered, Site } from "../component";
 import { components } from "../components/list";
 import { Phone, phoneFaces } from "./Phone";
 
@@ -107,4 +107,13 @@ test("a browser without an account has no way to files or the Cloud", () => {
   );
   expect(bar).toEqual(["Undo", "Redo", "More"]);
   expect(below).toEqual([]);
+});
+
+test("the website puts the account at the end of the header, the only way to sign out on a phone", () => {
+  const { bar } = drawn(
+    <Site value={{ pages: { Feedback: "" }, settings: {} }}>
+      <Phone inBrowser />
+    </Site>,
+  );
+  expect(bar.at(-1)).toBe("Account");
 });
