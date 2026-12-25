@@ -11,7 +11,7 @@ import { expect } from "@wdio/globals";
 import { root, table } from "./collection-games";
 import { visitPage } from "./desktop-session";
 import { importPgn } from "./file-picker";
-import { allCollections, expectSelectedCollection } from "./library";
+import { allCollections, expectSelectedCollection, showFiles } from "./library";
 import { nativeClick } from "./native-pointer";
 import { removeFolder } from "./remove-folder";
 import { choose } from "./tiles";
@@ -120,6 +120,47 @@ describe("the databases in Files", () => {
       expect(above).toBeLessThan(tile);
       await main(app).$("aria/Lines.zobrist").click();
       await expectSelectedCollection(app, lines);
+    });
+  });
+
+  it("brings a removed database back with its use, or says that its file is away", async () => {
+    const games = join(work, "Games.pgn");
+    writeFileSync(games, "1. e4 e5 *\n");
+    const lines = join(work, "Lines.zobrist");
+    await visitPage(work, "Files", async (app) => {
+      const manage = async (entry: string) => {
+        await main(app).$("aria/Manage Lines.zobrist").click();
+        await app.$('[role="menu"]').$(`aria/${entry}`).click();
+      };
+      const undo = () => main(app).$("button=Undo");
+      await importPgn(app, games, lines);
+      await allCollections(app);
+      await manage("Use as");
+      await app
+        .$('[role="menu"][aria-label="Use as"]')
+        .$("aria/White repertoire")
+        .click();
+      await expect(facts(app, "Lines")).toHaveText("White repertoire · 1 game");
+
+      await manage("Remove from Files");
+      await expect(main(app).$("aria/Lines.zobrist")).not.toExist();
+      await expect(
+        main(app).$("span=Removed Lines from Files. The file stays in place."),
+      ).toBeDisplayed();
+      await app.$("nav").$("aria/Tactics").click();
+      await showFiles(app);
+      await undo().click();
+      await expect(facts(app, "Lines")).toHaveText("White repertoire · 1 game");
+      await expect(undo()).not.toExist();
+
+      await manage("Remove from Files");
+      await expect(undo()).toBeDisplayed();
+      renameSync(lines, join(work, "Away.zobrist"));
+      await undo().click();
+      await expect(main(app).$('p[role="status"]')).toHaveText(
+        "File unavailable",
+      );
+      await expect(main(app).$("aria/Lines.zobrist")).not.toExist();
     });
   });
 });
