@@ -504,6 +504,24 @@ test("a window without move hints leaves out their switches", () => {
   expect(form(false)).toContain("Show coordinates");
 });
 
+test("board settings show only the move hints that have an answer", () => {
+  const form = (answers: string[]) =>
+    renderToStaticMarkup(
+      <Answered value={(type) => answers.includes(type)}>
+        <BoardSettingsProvider>
+          <BoardSettingsForm />
+        </BoardSettingsProvider>
+      </Answered>,
+    );
+  expect(form([])).not.toMatch(/(Opening repertoire|Live analysis)<\/legend>/);
+  const repertoire = form(["RepertoireMoves"]);
+  expect(repertoire).toContain("Opening repertoire</legend>");
+  expect(repertoire).not.toContain("Live analysis</legend>");
+  const live = form(["LiveAnalysis"]);
+  expect(live).toContain("Live analysis</legend>");
+  expect(live).not.toContain("Opening repertoire</legend>");
+});
+
 function savedProfile(saved: Record<string, string>) {
   const values = new Map(Object.entries(saved));
   return {

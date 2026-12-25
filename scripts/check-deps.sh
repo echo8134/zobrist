@@ -27,6 +27,7 @@ zobrist-online zobrist-store
 zobrist-engine zobrist-core
 zobrist-engine zobrist-stockfish
 zobrist-engine-server zobrist-engine
+zobrist-browser zobrist-board
 zobrist-browser zobrist-core
 zobrist-browser zobrist-engine
 zobrist-cli zobrist-core
