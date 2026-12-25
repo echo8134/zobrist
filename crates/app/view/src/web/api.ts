@@ -19,6 +19,16 @@ export type Register = {
   accountBytes: number;
   accounts: Account[];
 };
+export type Feedback = {
+  id: string;
+  account: { id: string; name: string; email?: string };
+  /** Seconds since 1970. */
+  time: number;
+  app: "web" | "desktop";
+  version?: string;
+  text: string;
+  done: boolean;
+};
 export type User = Account & {
   collections: { id: string; name: string; description?: string }[];
 };
@@ -228,6 +238,20 @@ export function client(
         method: "PUT",
         body: JSON.stringify(decision),
       }),
+    sendFeedback: (text: string) =>
+      request<null>("feedback", {
+        method: "POST",
+        body: JSON.stringify({ text, app: "web" }),
+      }),
+    feedback: (signal?: AbortSignal) =>
+      request<{ items: Feedback[]; warning?: string }>("admin/feedback", {
+        signal: signal ?? null,
+      }),
+    markFeedback: ({ id, account }: Feedback, done: boolean) =>
+      request<Feedback>(
+        `admin/feedback/${encodeURIComponent(account.id)}/${id}`,
+        { method: "PUT", body: JSON.stringify({ done }) },
+      ),
     analyses: () => request<Library>("analyses"),
     analysis: (id: string, version?: number, signal?: AbortSignal) =>
       request<Analysis>(
