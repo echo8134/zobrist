@@ -1,6 +1,7 @@
 import type { Component } from "../component";
 import { comments } from "./comments";
 import { notation } from "./notation";
+import { tactics } from "./tactics";
 
 /**
  * The components of the web app, in the order of the list of the desktop app. The build of the
@@ -10,4 +11,5 @@ import { notation } from "./notation";
 export const components = [
   notation,
   comments,
+  tactics,
 ] as const satisfies readonly Component[];

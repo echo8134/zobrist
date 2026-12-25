@@ -1,13 +1,21 @@
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  use,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { ExerciseBoard, type PageApp } from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
 import { KnownForNow } from "../../controls/KnownForNow";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
+import type { PackagePuzzle } from "../../generated/PackagePuzzle";
 import type { Puzzle } from "../../generated/Puzzle";
 import type { PuzzleAnswer } from "../../generated/PuzzleAnswer";
 import type { PuzzleResult } from "../../generated/PuzzleResult";
 import { ask, errorText } from "../../ipc";
-import { openGame, Positions } from "./Positions";
+import { type Look, openGame, Positions } from "./Positions";
 import styles from "./TacticsPage.module.css";
 
 const { exercise, board, panel, actions } = exercisePage;
@@ -16,13 +24,58 @@ const { game } = styles;
 /** The move of the player stays on the board this long before the reply. */
 const replyDelay = 700;
 
+/** Where puzzles come from: a database of the player, or a package of ready-made ones. */
+export type PuzzleSource = {
+  look: (from: number, all: boolean) => Promise<Look<Puzzle | PackagePuzzle>>;
+  answer: (question: {
+    number: number;
+    /** The right moves so far. */
+    found: ExerciseMove[];
+    /** The next move, or nothing from a player who gives up. */
+    played: ExerciseMove | null;
+    missed: boolean;
+  }) => Promise<{ answer: PuzzleAnswer }>;
+  /** Opens a puzzle on a board, or returns why it cannot. */
+  open: (app: PageApp, number: number) => Promise<string | undefined>;
+  waiting: (from: number) => string;
+  /** Shown if there is no puzzle at all. */
+  empty: ReactNode;
+};
+
+export function databasePuzzles(path: string): PuzzleSource {
+  return {
+    async look(from, all) {
+      const { puzzles, next, seen, known, due } = await ask({
+        type: "ListPuzzles",
+        path,
+        from,
+        all,
+      });
+      return { found: puzzles, next, seen, known: { count: known, due } };
+    },
+    answer: (question) => ask({ type: "AnswerPuzzle", path, ...question }),
+    open: (app, number) => openGame(app, { path, number, ply: 0 }),
+    waiting: (from) =>
+      `Looking for puzzles from game ${from.toLocaleString("en")} on…`,
+    empty: (
+      <p>
+        This database has no puzzles. A puzzle is a game that starts from a set
+        position and has the solution as its moves.
+      </p>
+    ),
+  };
+}
+
 export function Puzzles({
-  path,
+  source,
+  start,
   all,
   app,
   active,
 }: {
-  path: string;
+  source: PuzzleSource;
+  /** The number of the first puzzle to look at. */
+  start?: number;
   /** Whether to show also the puzzles that the player knows for now. */
   all: boolean;
   app: PageApp;
@@ -33,30 +86,18 @@ export function Puzzles({
     new Map(),
   );
   const look = useCallback(
-    async (from: number) => {
-      const { puzzles, next, seen, known, due } = await ask({
-        type: "ListPuzzles",
-        path,
-        from,
-        all,
-      });
-      return { found: puzzles, next, seen, known: { count: known, due } };
-    },
-    [path, all],
+    (from: number) => source.look(from, all),
+    [source, all],
   );
   return (
     <Positions
       active={active}
+      {...(start !== undefined && { start })}
       look={look}
-      waiting={(from) =>
-        `Looking for puzzles from game ${from.toLocaleString("en")} on…`
-      }
+      waiting={source.waiting}
       none={({ count, due }) =>
         due === null ? (
-          <p>
-            This database has no puzzles. A puzzle is a game that starts from a
-            set position and has the solution as its moves.
-          </p>
+          source.empty
         ) : (
           <KnownForNow count={count} kind="puzzle" due={due} />
         )
@@ -65,7 +106,7 @@ export function Puzzles({
       {({ shown, next, again, pager, leftOut }) => (
         <OnePuzzle
           key={shown.number}
-          path={path}
+          source={source}
           puzzle={shown}
           last={results.get(shown.number) ?? shown.last}
           app={app}
@@ -96,7 +137,7 @@ export function LeftOut({ games }: { games: number }) {
 }
 
 function OnePuzzle({
-  path,
+  source,
   puzzle,
   last,
   app,
@@ -105,8 +146,8 @@ function OnePuzzle({
   onResult,
   children,
 }: {
-  path: string;
-  puzzle: Puzzle;
+  source: PuzzleSource;
+  puzzle: Puzzle | PackagePuzzle;
   /** What the try before this one came to. */
   last: PuzzleResult | null;
   app: PageApp;
@@ -137,9 +178,7 @@ function OnePuzzle({
       setBusy(true);
       report(undefined);
       try {
-        const { answer } = await ask({
-          type: "AnswerPuzzle",
-          path,
+        const { answer } = await source.answer({
           number,
           found,
           played,
@@ -165,7 +204,7 @@ function OnePuzzle({
         setBusy(false);
       }
     },
-    [path, number, found, question, missed, onResult],
+    [source, number, found, question, missed, onResult],
   );
   const onMove = useCallback(
     (move: ExerciseMove) => void answer(move),
@@ -218,7 +257,7 @@ function OnePuzzle({
             className="actionButton"
             onClick={async () => {
               report(undefined);
-              report(await openGame(app, { path, number, ply: 0 }));
+              report(await source.open(app, number));
             }}
           >
             Open game
@@ -246,21 +285,26 @@ function verdictText({ answer: { type, notation }, found }: Verdict) {
 }
 
 export function PuzzleTask({
-  puzzle: { name, number, task, position },
+  puzzle,
   last,
   verdict,
 }: {
-  puzzle: Puzzle;
+  puzzle: Puzzle | PackagePuzzle;
   last: PuzzleResult | null;
   verdict: Verdict | undefined;
 }) {
+  const { position } = puzzle;
+  const number = puzzle.number.toLocaleString("en");
+  const own = "name" in puzzle ? puzzle : undefined;
   const answer = verdict?.answer;
   return (
     <>
       <h2>{position.turn === "white" ? "White" : "Black"} to move</h2>
-      <p>{task || "Find the solution."}</p>
+      <p>{own?.task || "Find the solution."}</p>
       <p className={game}>
-        {name && `${name} · `}Game {number.toLocaleString("en")}
+        {"rating" in puzzle
+          ? `Rating ${puzzle.rating} · Puzzle ${number}`
+          : `${puzzle.name ? `${puzzle.name} · ` : ""}Game ${number}`}
       </p>
       {last && (
         <p className={game}>

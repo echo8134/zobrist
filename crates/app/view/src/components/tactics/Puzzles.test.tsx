@@ -46,6 +46,18 @@ test("a puzzle shows its task and no solution", () => {
   ).toEqual(["White to move", "Find the solution.", "Game 1,204"]);
 });
 
+test("a puzzle of a package shows its rating", () => {
+  const { number, last } = puzzle;
+  const ready = { number, position, last, rating: 1866 };
+  expect(
+    lines(<PuzzleTask puzzle={ready} last={null} verdict={undefined} />),
+  ).toEqual([
+    "White to move",
+    "Find the solution.",
+    "Rating 1866 · Puzzle 1,204",
+  ]);
+});
+
 test("a puzzle from before says how it went", () => {
   const again = (last: "Solved" | "Missed") =>
     lines(<PuzzleTask puzzle={puzzle} last={last} verdict={undefined} />).at(

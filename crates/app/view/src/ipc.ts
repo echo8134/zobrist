@@ -148,6 +148,7 @@ export function ask<Asked extends Request>(
         request.type === "OpenPgnText" ||
         request.type === "OpenGame" ||
         request.type === "OpenDatabaseGame" ||
+        request.type === "OpenPackagePuzzle" ||
         request.type === "OpenExplorerGame" ||
         request.type === "OpenBroadcastGame" ||
         request.type === "AcceptCloudGame" ||

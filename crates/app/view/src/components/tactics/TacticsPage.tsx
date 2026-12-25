@@ -4,20 +4,31 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { ExerciseBoard, LibraryRevision, type PageApp } from "../../component";
+import {
+  Answered,
+  ExerciseBoard,
+  LibraryRevision,
+  type PageApp,
+} from "../../component";
 import exercisePage from "../../controls/ExercisePage.module.css";
-import { PageToolbar, ToolbarMenu } from "../../controls/PageToolbar";
+import {
+  PageToolbar,
+  ToolbarChoice,
+  ToolbarMenu,
+} from "../../controls/PageToolbar";
 import type { DatabaseEntry } from "../../generated/DatabaseEntry";
 import type { Exercise } from "../../generated/Exercise";
 import type { ExerciseAnswer } from "../../generated/ExerciseAnswer";
 import type { ExerciseMove } from "../../generated/ExerciseMove";
 import { ask, errorText } from "../../ipc";
+import { PackageContents, PackageList, ratings, usePackages } from "./Packages";
 import { openGame, Positions } from "./Positions";
-import { Puzzles } from "./Puzzles";
+import { databasePuzzles, Puzzles } from "./Puzzles";
 import styles from "./TacticsPage.module.css";
 
 const { page, exercise, board, panel, actions } = exercisePage;
@@ -73,22 +84,26 @@ export function TacticsPage({
   active: boolean;
 }) {
   const library = use(LibraryRevision);
+  const hasDatabases = use(Answered)("ListDatabases");
   const [databases, setDatabases] = useState<
     { path: string; name: string }[] | string
   >();
+  const { packages, loading, problem, download, remove } = usePackages(active);
   const [path, setPath] = useState("");
+  const [packageId, setPackageId] = useState("");
   const [kind, setKind] = useState<Kind>();
   const asked = useSyncExternalStore(subscribe, () => toSolve);
   useEffect(() => {
     if (!active || !asked) return;
     setPath(asked);
+    setPackageId("");
     setKind("mistakes");
     solveMistakes(undefined);
   }, [active, asked]);
 
   // Files or an analysis may have changed the list since the last visit.
   useEffect(() => {
-    if (!active) return;
+    if (!active || !hasDatabases) return;
     let current = true;
     void readDatabases()
       .catch(errorText)
@@ -98,27 +113,62 @@ export function TacticsPage({
     return () => {
       current = false;
     };
-  }, [active, library]);
+  }, [active, library, hasDatabases]);
 
   const listed = typeof databases === "object" ? databases : [];
   // A database that left Files is no longer chosen.
   const chosen = listed.find((entry) => entry.path === path);
+  const downloaded = packages?.filter((entry) => entry.downloaded) ?? [];
+  const opened = downloaded.find(({ id }) => id === packageId);
   const open = (
     <ToolbarMenu
       name="Open"
       icon={FolderOpen}
-      disabled={!listed.length}
-      entries={listed.map((entry) => ({
-        name: entry.name,
-        checked: entry === chosen,
-        disabled: false,
-        run: () => {
-          setPath(entry.path);
-          setKind(undefined);
-        },
-      }))}
+      disabled={!listed.length && !downloaded.length}
+      entries={[
+        ...downloaded.map((entry) => ({
+          name: `Puzzles ${ratings(entry)}`,
+          checked: entry === opened,
+          disabled: false,
+          run: () => setPackageId(entry.id),
+        })),
+        ...listed.map((entry) => ({
+          name: entry.name,
+          checked: !opened && entry === chosen,
+          disabled: false,
+          run: () => {
+            setPath(entry.path);
+            setPackageId("");
+            setKind(undefined);
+          },
+        })),
+        ...(packages
+          ? [
+              {
+                name: "Download puzzles…",
+                disabled: !opened && !chosen,
+                run: () => {
+                  setPath("");
+                  setPackageId("");
+                },
+              },
+            ]
+          : []),
+      ]}
     />
   );
+  if (opened)
+    return (
+      <PackageContents
+        key={opened.id}
+        opened={opened}
+        app={app}
+        active={active}
+      >
+        {open}
+        <h2 className={title}>Puzzles {ratings(opened)}</h2>
+      </PackageContents>
+    );
   if (chosen)
     return (
       <Contents
@@ -140,6 +190,19 @@ export function TacticsPage({
       <PageToolbar name="Tactics">{open}</PageToolbar>
       <div className={page}>
         {typeof databases === "string" && <p role="alert">{databases}</p>}
+        {problem && <p role="alert">{problem}</p>}
+        {packages && packages.length > 0 && (
+          <PackageList
+            packages={packages}
+            loading={loading}
+            download={download}
+            remove={remove}
+            solve={setPackageId}
+          />
+        )}
+        {packages?.length === 0 && !hasDatabases && (
+          <p>There are no puzzles to download at the moment.</p>
+        )}
         {databases?.length === 0 && (
           <p>Open or create a database in Files first.</p>
         )}
@@ -216,13 +279,14 @@ function Contents({
     };
   }, [path, active, library]);
 
+  const puzzles = useMemo(() => databasePuzzles(path), [path]);
   const solving = kind ?? (startsWithPuzzle ? "puzzles" : "mistakes");
   return (
     <>
       <PageToolbar name="Tactics">
         {children}
         {players && (
-          <Choice
+          <ToolbarChoice
             name="Solve"
             choices={[
               ["puzzles", "Puzzles"],
@@ -233,7 +297,7 @@ function Contents({
           />
         )}
         {players && solving === "puzzles" && (
-          <Choice
+          <ToolbarChoice
             name="Show"
             choices={[
               [false, "Left to solve"],
@@ -244,7 +308,7 @@ function Contents({
           />
         )}
         {players && solving === "mistakes" && (
-          <Choice
+          <ToolbarChoice
             name="Mistakes by"
             choices={[
               [null, "Both sides"],
@@ -260,7 +324,7 @@ function Contents({
         {players && solving === "puzzles" && (
           <Puzzles
             key={String(allPuzzles)}
-            path={path}
+            source={puzzles}
             all={allPuzzles}
             app={app}
             active={active}
@@ -277,33 +341,6 @@ function Contents({
         )}
       </div>
     </>
-  );
-}
-
-/** A menu of the bar that shows and changes one choice. */
-function Choice<Value>({
-  name,
-  choices,
-  value,
-  choose,
-}: {
-  name: string;
-  choices: readonly (readonly [Value, string])[];
-  value: Value;
-  choose: (value: Value) => void;
-}) {
-  const current = choices.find(([choice]) => choice === value)?.[1];
-  return (
-    <ToolbarMenu
-      name={name}
-      {...(current && { current })}
-      entries={choices.map(([choice, text]) => ({
-        name: text,
-        checked: choice === value,
-        disabled: false,
-        run: () => choose(choice),
-      }))}
-    />
   );
 }
 

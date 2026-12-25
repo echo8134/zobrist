@@ -26,3 +26,32 @@
   color: var(--analysis-muted);
   font-variant-numeric: tabular-nums;
 }
+.packages {
+  max-width: var(--user-content-width);
+  margin: var(--list-gap-above) 0;
+  padding: 0;
+  border-top: 1px solid var(--list-line-color);
+  list-style: none;
+}
+.packages li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--files-toolbar-gap);
+  min-height: var(--list-row-height);
+  padding: var(--files-toolbar-gap) 0;
+  border-bottom: 1px solid var(--list-line-color);
+}
+.packages strong {
+  flex: 0 0 110px;
+  font-weight: var(--top-bar-name-weight);
+  font-variant-numeric: tabular-nums;
+}
+.size {
+  flex: 1 1 150px;
+  color: var(--analysis-muted);
+  font-variant-numeric: tabular-nums;
+}
+.source {
+  color: var(--analysis-muted);
+}

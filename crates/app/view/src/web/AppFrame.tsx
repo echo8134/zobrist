@@ -4,8 +4,10 @@ import { Answered, ExerciseBoard, PreviewBoard } from "../component";
 import { Frame } from "../frame/Frame";
 import styles from "./AppFrame.module.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
+import type { Client } from "./api";
 import { openGames } from "./games";
 import { answered } from "./invoke";
+import { puzzleAnswers } from "./puzzles";
 
 const { problem: problemLine } = styles;
 
@@ -18,18 +20,31 @@ const start: Answers = {
 };
 
 /** The frame of the desktop app with the games that are open in this browser. */
-export default function AppFrame() {
+export default function AppFrame({
+  api,
+  owner,
+}: {
+  api: Client;
+  /** The account whose results wait in this browser. */
+  owner: string;
+}) {
   const [ready, setReady] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     let left = false;
     let leave = () => {};
-    openGames(setProblem).then(
-      (games) => {
+    Promise.all([openGames(setProblem), import("./rust/zobrist_browser")]).then(
+      ([games, rust]) => {
         if (left) return;
-        const stop = answerWhileSignedIn({ ...start, ...games.answers });
+        const puzzles = puzzleAnswers(api, owner, rust, games);
+        const stop = answerWhileSignedIn({
+          ...start,
+          ...games.answers,
+          ...puzzles.answers,
+        });
         leave = () => {
           stop();
+          puzzles.leave();
           games.clear();
         };
         setReady(true);
@@ -40,7 +55,7 @@ export default function AppFrame() {
       left = true;
       leave();
     };
-  }, []);
+  }, [api, owner]);
 
   return (
     <div className="desktop">

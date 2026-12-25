@@ -41,6 +41,7 @@ test("the icon bar of the web app names only pages that work there", () => {
   const labels = [...bar.matchAll(/<button[^>]* aria-label="([^"]+)"/g)];
   expect(labels.map((match) => match[1])).toEqual([
     "Files",
+    "Tactics",
     "Feedback",
     "Settings",
   ]);
