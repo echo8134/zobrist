@@ -51,12 +51,6 @@ jobs:
           linker=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/"$TARGET"-linux-android29-clang)
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$linker CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$linker
           cd ../viridithas
-          for link in fat fat thin off; do
-            rm -rf target
-            CARGO_PROFILE_RELEASE_LTO=$link cargo test --release --features probe --target "$TARGET-linux-android" --test conversation --no-run >"$link.log" 2>&1 && result=compiled || result=failed
-            echo "LTO $link $result $(grep -o -m1 'SIGSEGV' "$link.log" || true)"
-          done
-          export CARGO_PROFILE_RELEASE_LTO=off
           cargo test --release --features probe --target "$TARGET-linux-android" --test conversation --no-run 2>&1 | tee build.log | grep -E '^error|Finished|Executable' -A12
           test=$(sed -n 's/.*Executable.*(\(.*\))/\1/p' build.log)
           file "$test"
