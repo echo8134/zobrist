@@ -33,7 +33,8 @@ export function useLeaveField(focused: boolean) {
         focused instanceof HTMLElement &&
         focused !== target &&
         (isField(focused) ||
-          (target instanceof Element && target.closest("cg-board")))
+          (target instanceof Element &&
+            target.closest("cg-board, [data-chessboard]")))
       )
         focused.blur();
     };
