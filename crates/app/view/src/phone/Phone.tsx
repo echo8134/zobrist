@@ -69,7 +69,10 @@ function usePages() {
       setPages([...pages, page]);
     },
     back: () => history.back(),
-    toBoard: () => history.go(-pages.length),
+    // Going no step back would load the page again.
+    toBoard: () => {
+      if (pages.length > 0) history.go(-pages.length);
+    },
   };
 }
 
@@ -139,13 +142,17 @@ export function Phone() {
       setProblem(`${failed} ${errorText(error)}`);
     }
   };
+  /** Asks before it deletes moves that the player entered. */
+  const unlessLost = (question: string, answer: string, run: () => void) => {
+    if (tab && wouldLose(tab.picture)) setAsked({ question, answer, run });
+    else run();
+  };
   const startAgain = () =>
-    setAsked({
-      question: "Start a new game? The moves of this one are deleted.",
-      answer: "New game",
-      run: () =>
-        void replace(() => openTab(change), "Cannot start a new game."),
-    });
+    unlessLost(
+      "Start a new game? The moves of this one are deleted.",
+      "New game",
+      () => void replace(() => openTab(change), "Cannot start a new game."),
+    );
   const openGame = ({ path }: DatabaseEntry, number: number) => {
     const run = () =>
       void replace(async () => {
@@ -163,14 +170,11 @@ export function Phone() {
         });
         toBoard();
       }, "Cannot open the game.");
-    if (tab && wouldLose(tab.picture))
-      setAsked({
-        question:
-          "Open this game? The moves of the game on the board are deleted.",
-        answer: "Open game",
-        run,
-      });
-    else run();
+    unlessLost(
+      "Open this game? The moves of the game on the board are deleted.",
+      "Open game",
+      run,
+    );
   };
   const shownPage = pages.at(-1);
   return (

@@ -341,7 +341,7 @@ for (const name of ["club", "club 2"]) {
 }
 photograph("7-imported");
 await page.pressText("club");
-await says("three games", found, /Ada[^]*Cleo[^]*Ben/);
+await says("three games", found, /Ada.*Cleo.*Ben/s);
 await page.type("Find a player", "Ada");
 await until(
   "the two games of Ada",
@@ -351,14 +351,14 @@ photograph("8-games");
 await page.pressText("Cleo Test");
 // The game of the first part has moves, so the app asks before it deletes them.
 await page.pressText("Open game");
-await says("the game on the board", notation, /c4[^]*e5/);
+await says("the game on the board", notation, /c4.*e5/s);
 assert.equal(await page.count(list), 0);
 photograph("9-opened");
 page.close();
 
 adb("shell", "am", "force-stop", app);
 page = await open();
-await says("the opened game after a restart", notation, /c4[^]*e5/);
+await says("the opened game after a restart", notation, /c4.*e5/s);
 await page.press("Databases");
 await says("both databases", list, /club\s+3 games\s+club 2\s+3 games/);
 await page.pressText("club");
