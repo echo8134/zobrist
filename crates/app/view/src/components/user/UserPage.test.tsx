@@ -44,22 +44,24 @@ const button = (markup: string, label: string) =>
     new RegExp(`<button[^>]*>(<svg((?!</svg>).)*</svg>)?${label}</button>`),
   )?.[0];
 
-test("without a Google client every sign-in method is visible and disabled", () => {
+test("without a server every sign-in method is visible and disabled", () => {
   const markup = page({});
   for (const method of ["Google", "Apple", "email"])
     expect(button(markup, `Sign in with ${method}`)).toContain('disabled=""');
   expect(markup).toContain(
-    "Google is unavailable because sign-in is not set up in this copy of Zobrist.",
+    "Google and email are unavailable because sign-in is not set up in this copy of Zobrist.",
   );
-  expect(markup).toContain("Apple and email are unavailable.");
+  expect(markup).toContain("Apple is unavailable.");
 });
 
-test("a configured Google client offers one way to sign in or register, without promising access", () => {
+test("signed out, Google and email offer to sign in or register, without promising access", () => {
   const markup = page({ zobrist: { state: "SignedOut", message: null } });
   expect(button(markup, "Sign in with Google")).not.toContain("disabled");
   expect(button(markup, "Sign in with Apple")).toContain('disabled=""');
-  expect(button(markup, "Sign in with email")).toContain('disabled=""');
-  expect(markup).toContain("Use Google to sign in or create an account.");
+  expect(button(markup, "Sign in with email")).not.toContain("disabled");
+  expect(markup).toContain(
+    "Use Google or email to sign in or create an account.",
+  );
   expect(markup).toContain("Closed beta access is granted separately.");
 });
 
@@ -88,15 +90,46 @@ test("a failed sign-in shows its reason and can be started again", () => {
 
 test("a waiting sign-in can be cancelled and a session can be ended", () => {
   const waiting = page({ zobrist: { state: "Waiting" } });
-  expect(waiting).toContain("Waiting for Google in your browser");
+  expect(waiting).toContain("Waiting for your sign-in in the browser");
   expect(button(waiting, "Cancel")).toBeDefined();
   expect(waiting).not.toContain("Sign in with");
   const signedIn = page({
-    zobrist: { state: "SignedIn", name: "Alice", checkAfter: 60 },
+    zobrist: { state: "SignedIn", name: "Alice", tier: null, checkAfter: 60 },
   });
+  expect(signedIn).not.toContain("Plan:");
   expect(signedIn).toContain("Signed in as <bdi>Alice</bdi>");
   expect(button(signedIn, "Sign out")).toBeDefined();
   expect(signedIn).not.toContain("Sign in with");
+});
+
+test.each([
+  ["free", "Plan: Free"],
+  ["plus", "Plan: Plus"],
+] as const)("an account shows its plan %s", (tier, plan) => {
+  const markup = page({
+    zobrist: { state: "SignedIn", name: "Alice", tier, checkAfter: 60 },
+  });
+  expect(markup.replaceAll("<!-- -->", "")).toContain(plan);
+});
+
+test("a sign-in that needs a code asks for it and can be ended", () => {
+  const markup = page({
+    zobrist: { state: "CodeNeeded", message: "This code is not right." },
+  });
+  expect(markup).toContain("One more step to sign in");
+  expect(markup).toMatch(/<input[^>]*autoComplete="one-time-code"/);
+  expect(button(markup, "Continue")).toContain('disabled=""');
+  expect(button(markup, "Sign out")).toBeDefined();
+  expect(markup).toMatch(/<p role="alert"[^>]*>This code is not right\.<\/p>/);
+  expect(markup).not.toContain("Sign in with");
+});
+
+test("a second step that is not set up leads to the website", () => {
+  const markup = page({ zobrist: { state: "SetUpNeeded", message: null } });
+  expect(button(markup, "Open zobrist.app")).not.toContain("disabled");
+  expect(button(markup, "Check again")).not.toContain("disabled");
+  expect(button(markup, "Sign out")).toBeDefined();
+  expect(markup).not.toContain("<input");
 });
 
 test("a connected Lichess account can be disconnected and leaves its games to My games", () => {

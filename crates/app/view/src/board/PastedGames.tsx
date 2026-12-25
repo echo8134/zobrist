@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { type ComponentType, createContext } from "react";
 import type { App } from "../component";
 import { IconButton } from "../controls/IconButton";
 import { ask, errorText } from "../ipc";
@@ -9,6 +10,15 @@ const { line, refusal } = styles;
 
 const NAME = "Pasted games";
 
+export type PastedGamesProps = {
+  tab: Pick<Tab, "game">;
+  pasted: PastedText;
+  /** The web app has no databases, so it shows no button for one. */
+  savesDatabases: boolean;
+  change: (change: Change) => void;
+  app: Pick<App, "tell">;
+};
+
 /** Above the first game of a pasted text: how many more it holds, and a way to keep them all. */
 export function PastedGames({
   tab: { game },
@@ -16,14 +26,7 @@ export function PastedGames({
   savesDatabases,
   change,
   app,
-}: {
-  tab: Pick<Tab, "game">;
-  pasted: PastedText;
-  /** The web app has no databases, so it shows no button for one. */
-  savesDatabases: boolean;
-  change: (change: Change) => void;
-  app: Pick<App, "tell">;
-}) {
+}: PastedGamesProps) {
   const show = (next: PastedText | undefined) =>
     change({ type: "setPasted", game, pasted: next });
 
@@ -111,3 +114,7 @@ export function PastedGames({
     </div>
   );
 }
+
+/** The web app puts a line in this place that saves the games in the account. */
+export const PastedGamesLine =
+  createContext<ComponentType<PastedGamesProps>>(PastedGames);

@@ -206,12 +206,15 @@ test("refusals have fixed messages and cloud keys stay apart from other sources"
   expect(search.cloudMessages).toEqual({
     Unavailable: "Zobrist Cloud is not set up on this device.",
     SignedOut: "Sign in to Zobrist to use the Cloud databases.",
+    SecondStep: "Finish your sign-in to use the Cloud databases.",
     Waiting: "Your Zobrist account is waiting for approval.",
     Blocked: "Your Zobrist account is blocked.",
     Offline:
       "Zobrist Cloud could not be reached. Check your connection and try again.",
     Expired: "The Zobrist Cloud session has expired. Reconnect to continue.",
     CollectionMissing: "This collection is no longer available.",
+    TooManyDownloads:
+      "You started or continued too many downloads within 24 hours. Try again later.",
     GameMissing: "This game is no longer in the collection.",
     PageMissing: "This page is no longer available.",
     Mismatch: "This game does not reach the board position at the listed move.",
@@ -954,19 +957,26 @@ test("without databases on a device the tile starts at the collections and sends
   expect(asked("SearchDatabasePosition")).toEqual([]);
 });
 
-test("a signed-out player gets a sign-in and no error", async () => {
-  const search = await connectedSearch({
-    type: "Refused",
-    refusal: "SignedOut",
-  });
-  const face = {};
-  search.positionSearch(face).setCloud();
-  const pane = await drawPane(face);
-  expect(pane).toMatch(
+test.each([
+  [
+    "SignedOut",
     /role="status"><span>Sign in to Zobrist to use the Cloud databases\.<\/span><button[^>]*>Sign in</,
-  );
-  expect(pane).not.toContain('role="alert"');
-});
+  ],
+  [
+    "SecondStep",
+    /role="status"><span>Finish your sign-in to use the Cloud databases\.<\/span><button[^>]*>Continue</,
+  ],
+])(
+  "a player who is %s gets a way to sign in and no error",
+  async (refusal, invitation) => {
+    const search = await connectedSearch({ type: "Refused", refusal });
+    const face = {};
+    search.positionSearch(face).setCloud();
+    const pane = await drawPane(face);
+    expect(pane).toMatch(invitation);
+    expect(pane).not.toContain('role="alert"');
+  },
+);
 
 test("signing in continues the click on Cloud, and signing out ends the choice", async () => {
   const search = await import("./positionSearch");
