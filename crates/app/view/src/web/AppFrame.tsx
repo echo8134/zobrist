@@ -7,6 +7,7 @@ import styles from "./AppFrame.module.css";
 import { type Answers, answerWhileSignedIn } from "./answers";
 import type { Client, Draft } from "./api";
 import { hearRefusals, openBoards } from "./boards";
+import { filesAnswers } from "./files/answers";
 import { answered } from "./invoke";
 import { takeSentGame } from "./sentGame";
 
@@ -56,7 +57,12 @@ export default function AppFrame({
       const refused = sent && (await openSent(sent));
       if (left) return;
       if (refused) setProblem(refused);
-      stop = answerWhileSignedIn({ ...start, ...games.answers, ...answers });
+      stop = answerWhileSignedIn({
+        ...start,
+        ...games.answers,
+        ...filesAnswers(api, account),
+        ...answers,
+      });
       setReady(true);
     }
     begin().catch(() =>

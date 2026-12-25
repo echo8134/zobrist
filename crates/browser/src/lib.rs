@@ -2,8 +2,10 @@
 //! and only carries its lines here and the commands back.
 
 mod games;
+mod stored;
 
 pub use games::{BrowserGame, describe_position};
+pub use stored::saved_game;
 
 use shakmaty::{Chess, Position as _};
 use wasm_bindgen::prelude::wasm_bindgen;
