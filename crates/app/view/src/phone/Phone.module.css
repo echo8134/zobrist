@@ -22,6 +22,10 @@
   font-weight: var(--top-bar-name-weight);
 }
 
+.more {
+  position: relative;
+}
+
 /* As wide as the screen, with the two players and the move controls. A low screen makes it smaller,
    so that the engine and the notation keep their room. */
 .board {
@@ -84,10 +88,10 @@
   border-top: 1px solid var(--analysis-line);
 }
 
-/* Held sideways, a phone has the room beside the board. The players and the move controls stand
-   there too, as in BoardPage.module.css. */
+/* Held sideways, a phone in a browser has the room beside the board. The players and the move
+   controls stand there too, as in BoardPage.module.css. */
 @media (min-aspect-ratio: 8 / 5) and (max-height: 500px) and (pointer: coarse) {
-  .phone {
+  .sideways {
     display: grid;
     grid-template-columns:
       calc(
@@ -101,33 +105,33 @@
     grid-template-rows: repeat(4, auto) minmax(0, 1fr);
   }
 
-  .bar,
-  .refusedSave {
+  .sideways > .bar,
+  .sideways > .refusedSave {
     grid-column: 1 / -1;
   }
 
-  .board {
+  .sideways > .board {
     grid-area: 3 / 1 / -1;
     height: auto;
     min-height: 0;
   }
 
-  .engine,
-  .choice,
-  .notation {
+  .sideways > .engine,
+  .sideways > .choice,
+  .sideways > .notation {
     grid-column: 2;
     border-left: 1px solid var(--analysis-line);
   }
 
-  .engine {
+  .sideways > .engine {
     grid-row: 3;
   }
 
-  .choice {
+  .sideways > .choice {
     grid-row: 4;
   }
 
-  .notation {
+  .sideways > .notation {
     grid-row: 5;
   }
 }
@@ -171,6 +175,11 @@
 
 .page .bar {
   padding-left: 0;
+}
+
+.page .bar > :global(.actionButton) {
+  height: calc(var(--icon-button-height) - 8px);
+  margin: 4px 12px 4px 8px;
 }
 
 .page .bar h1 {
@@ -220,6 +229,20 @@
   background: var(--background-color);
   color: inherit;
   font: inherit;
+}
+
+.paste {
+  flex: 1;
+  min-height: 0;
+  max-height: 480px;
+  margin: 8px 12px;
+  padding: var(--field-padding);
+  border: 1px solid var(--field-line-color);
+  border-radius: var(--field-corner-radius);
+  background: var(--background-color);
+  color: inherit;
+  font: inherit;
+  resize: none;
 }
 
 .rows {

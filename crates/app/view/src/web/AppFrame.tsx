@@ -89,7 +89,7 @@ export default function AppFrame({
           <Site value={site}>
             <PreviewBoard value={ReadOnlyBoard}>
               <ExerciseBoard value={MoveBoard}>
-                {phone ? <Phone saves={answered("SaveGameAs")} /> : <Frame />}
+                {phone ? <Phone inBrowser /> : <Frame />}
               </ExerciseBoard>
             </PreviewBoard>
           </Site>

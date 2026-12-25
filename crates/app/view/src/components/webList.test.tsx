@@ -65,5 +65,5 @@ test("the icon bar of the web app names only pages that work there", () => {
 });
 
 test("the phone view stands without the engine that the web app leaves out", () => {
-  expect(renderToStaticMarkup(<Phone saves />)).toContain("<main");
+  expect(renderToStaticMarkup(<Phone inBrowser />)).toContain("<main");
 });
