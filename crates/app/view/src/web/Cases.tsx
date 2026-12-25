@@ -153,6 +153,22 @@ export function CaseList({
   });
   const { sender, ...unsent } = filter;
   const shown = filtered(cases, filter);
+  const write = (number: number, draft?: string) =>
+    setDrafts((drafts) => ({ ...drafts, [number]: draft }));
+  /** The last message takes the notes along, and the server only knows what is saved. */
+  async function moveWithNotes(from: Case, id: string, to?: number) {
+    const joined =
+      from.messages.length === 1
+        ? cases.filter(({ number }) => number === from.number || number === to)
+        : [];
+    for (const { number, state, notes } of joined) {
+      const draft = drafts[number];
+      if (draft === undefined) continue;
+      if (draft !== notes && !(await save(number, state, draft))) return;
+      write(number);
+    }
+    move(id, to);
+  }
   return (
     <>
       <search className="filters">
@@ -216,12 +232,10 @@ export function CaseList({
             key={item.number}
             item={item}
             draft={drafts[item.number]}
-            write={(draft) =>
-              setDrafts((drafts) => ({ ...drafts, [item.number]: draft }))
-            }
+            write={(draft) => write(item.number, draft)}
             busy={busy}
             save={save}
-            move={move}
+            move={(id, number) => void moveWithNotes(item, id, number)}
             remove={remove}
             show={(sender) =>
               setFilter({ state: "all", app: "all", term: "", sender })
