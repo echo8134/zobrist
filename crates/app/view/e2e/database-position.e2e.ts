@@ -863,6 +863,8 @@ describe("the board's position in a collection", () => {
       await app.execute("arguments[0].focus();", await line.getElement());
       nativeKey("home");
       await expect(line).toHaveAttribute("aria-valuenow", "20");
+      nativeKey("right");
+      await expect(line).toHaveAttribute("aria-valuenow", "22");
     });
   }).timeout(60000);
 
