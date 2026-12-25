@@ -145,7 +145,7 @@ mod tests {
                     "Zobrist shows the reason on its page.", "The engine disconnected."
                 ],
                 "databases": [{
-                    "file": "lines.zobrist", "title": "Caro-Kann", "used_as": "BlackRepertoire",
+                    "file": "lines.zobrist", "title": "Caro-Kann", "used_as": ["BlackRepertoire"],
                     "favourite": true, "games": null
                 }],
                 "pgn_files_and_folders": [{"kind": "File", "name": "club.pgn"}],

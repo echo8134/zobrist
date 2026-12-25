@@ -113,6 +113,9 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.open data {
+  white-space: nowrap;
+}
 .groups li:is(:hover, :focus-within, :has([aria-expanded="true"])) {
   background: var(--analysis-tint);
 }
