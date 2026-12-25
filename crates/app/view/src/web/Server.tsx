@@ -22,7 +22,13 @@ export function Server({ api }: { api: Client }) {
       </p>
     );
   return status ? (
-    <StatusList status={status} />
+    <>
+      <StatusList status={status} />
+      <p className="notice">
+        The overview warns when the disk has less room than the accounts may
+        still fill. An update or a new collection needs room on top of that.
+      </p>
+    </>
   ) : (
     <p className="notice" role="status">
       Loading the state of the server…

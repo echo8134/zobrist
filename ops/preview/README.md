@@ -136,7 +136,9 @@ Accounts in `users` and administrators start active. Every version of an
 analysis counts towards the limit, in blocks of 4,096 bytes. An account over its
 limit can still open everything. The free disk space is not checked, so choose a
 total that the disk and its backups can hold. The administration warns when the
-disk no longer can.
+disk has less room than the accounts may still fill. Feedback, the log of what
+accounts use and the new collections of an update need room on top of that, so
+without a warning an update can still be too large.
 
 An administrator lists all accounts with `GET /api/admin/accounts` and decides
 with `PUT /api/admin/accounts/ID`. The body is
