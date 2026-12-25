@@ -38,6 +38,10 @@ export function ImportPage({
   const partsOf = (place: ImportPlace) =>
     parts.filter((offered) => offered.place === place);
   const beside = partsOf(chosen.place);
+  const keyOf = ({ place, part }: ImportChoice) => `${place} ${part}`;
+  // A part asks its site for lists, so it starts only once the player looks at it.
+  const [visited, setVisited] = useState<readonly string[]>([]);
+  if (!visited.includes(keyOf(chosen))) setVisited([...visited, keyOf(chosen)]);
   return (
     <div className={page}>
       <ul className={placeList} aria-label="Import from">
@@ -77,14 +81,13 @@ export function ImportPage({
           </fieldset>
         )}
         {/* A hidden part stays mounted, so its list and its choice outlast a look at another. */}
-        {parts.map(({ place, part, view: Part, app }) => (
-          <div
-            key={`${place} ${part}`}
-            hidden={place !== chosen.place || part !== chosen.part}
-          >
-            <Part app={app} active={active} />
-          </div>
-        ))}
+        {parts
+          .filter((offered) => visited.includes(keyOf(offered)))
+          .map(({ view: Part, app, ...offered }) => (
+            <div key={keyOf(offered)} hidden={keyOf(offered) !== keyOf(chosen)}>
+              <Part app={app} active={active} />
+            </div>
+          ))}
         <DatabaseFolder active={active} />
       </div>
     </div>

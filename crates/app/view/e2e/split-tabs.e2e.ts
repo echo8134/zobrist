@@ -242,7 +242,7 @@ describe("split tabs and the sidebar preview", function () {
       await files.$("aria/To").setValue("2026-03-03");
       await files.$("button=Import games").click();
       await expect(files.$("button=Open database")).toBeDisplayed();
-      await app.$('header [role="tab"]*=My games').click();
+      await app.$('header [role="tab"][aria-label="My games"]').click();
       await expect(left.$("button=Lichess RookExample")).toBeDisplayed();
       await expect(
         pane(app, "Right").$("button=Lichess RookExample"),

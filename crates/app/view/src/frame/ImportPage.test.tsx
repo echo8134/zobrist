@@ -29,8 +29,9 @@ test("the Import page shows one part of one place and offers the others beside i
   expect(markup).toContain('aria-pressed="false">Studies</button>');
   expect(markup).toContain('aria-pressed="true">Your games</button>');
   expect(markup).toContain("<div><p>From and To</p></div>");
-  expect(markup).toContain('<div hidden=""><p>A study</p></div>');
-  expect(markup).toContain('<div hidden=""><p>Choose a file</p></div>');
+  // The others have not been looked at, so they ask for nothing yet.
+  expect(markup).not.toContain("A study");
+  expect(markup).not.toContain("Choose a file");
 });
 
 test("a place with one part has nothing to switch", () => {

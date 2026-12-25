@@ -52,13 +52,16 @@ export async function showGamesImport(
   place: "Lichess" | "Chess.com",
 ) {
   await app.$("nav").$("aria/My games").click();
-  const main = app.$("main:not([hidden])");
-  const toolbar = main.$('[role="toolbar"][aria-label="My games"]');
+  const toolbar = app.$(
+    'main:not([hidden]) [role="toolbar"][aria-label="My games"]',
+  );
   await toolbar.$("button=Import").click();
   await toolbar
     .$(`[role="menuitem"][aria-label="Import from ${place}"]`)
     .click();
-  const panel = main.$(`section[aria-label="Import from ${place}"]`);
+  const panel = app.$(
+    `main:not([hidden]) section[aria-label="Import from ${place}"]`,
+  );
   await expect(panel).toBeDisplayed();
   return panel;
 }

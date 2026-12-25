@@ -126,9 +126,7 @@
   display: grid;
   gap: var(--game-data-name-gap);
   max-width: var(--user-content-width);
-  padding: 12px 0;
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--list-line-color);
+  padding: var(--page-content-gap) 0;
 }
 .panel h2,
 .panel p {

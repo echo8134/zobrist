@@ -235,8 +235,8 @@ describe("My games", () => {
             `section[aria-label="Import from ${service}"]`,
           );
           await expect(panel).toBeDisplayed();
-          await panel.$("button=Close").click();
-          await expect(panel).not.toExist();
+          await expect(main(app).$("h1")).toHaveText("Files");
+          await showMyGames(app);
         }
         await expect(
           app.$$('nav [aria-label="My games"]'),
