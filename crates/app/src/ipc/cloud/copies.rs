@@ -16,13 +16,17 @@ use sha2::{Digest as _, Sha256};
 use sysinfo::{DiskRefreshKind, Disks};
 use ts_rs::TS;
 use url::Url;
-use zobrist_store::{Database, FORMAT_VERSION, OpenError, PendingWrite, publish_new};
+use zobrist_store::{
+    Database, FORMAT_VERSION, OpenError, PendingWrite, publish_new, publish_replacement,
+};
 
 use super::{
     ACCOUNT_LIMIT, CONNECT_WAIT, CloudConnection, CloudRefusal, CloudState, REPLY_WAIT, RootCerts,
     TlsConfig, TlsProvider,
 };
-use crate::ipc::database_collection::{CollectionCard, check_new_collection, publish_listed};
+use crate::ipc::database_collection::{
+    CollectionCard, check_new_collection, delete_listed, publish_listed,
+};
 use crate::ipc::file_collection::{lock_collection, publish_collection, read_list};
 use crate::ipc::{Response, RunningWrite, SharedGames};
 
@@ -60,7 +64,8 @@ pub enum CloudCopyRequest {
     ListCloudCopies,
     /// Ask Zobrist Cloud which collections of the account can be downloaded.
     OfferCloudCopies,
-    /// Start or continue a download and answer when it ends or stops.
+    /// Start or continue a download and answer when it ends or stops. Without a destination, a
+    /// finished copy gets the newest version.
     DownloadCloudCopy {
         /// A collection of the account, or one with an unfinished download.
         collection: String,
@@ -75,6 +80,11 @@ pub enum CloudCopyRequest {
     },
     /// Stop a download and delete what has arrived.
     CancelCloudCopy {
+        /// The collection.
+        collection: String,
+    },
+    /// Delete a finished copy and take it out of Files.
+    RemoveCloudCopy {
         /// The collection.
         collection: String,
     },
@@ -181,6 +191,9 @@ pub struct CloudCopy {
     path: PathBuf,
     /// The finished copy, if its file is still in its place.
     installed: Option<CloudFile>,
+    /// Whether the finished copy has another length than the downloaded file, as after a saved
+    /// game. An update compares the content.
+    changed: bool,
     download: Option<CloudCopyDownload>,
 }
 
@@ -205,6 +218,13 @@ impl SavedCopy {
         let mut name = self.path.clone().into_os_string();
         name.push(".part");
         name.into()
+    }
+
+    /// The license asks for this text beside the games. It stays when the app is gone.
+    fn credit(&self) -> PathBuf {
+        let name = self.path.file_stem().unwrap_or_default().to_string_lossy();
+        self.path
+            .with_file_name(format!("{name} (source and license).txt"))
     }
 }
 
@@ -284,10 +304,18 @@ impl Copies {
                     message,
                 }
             });
+            let length = fs::metadata(&copy.path)
+                .ok()
+                .filter(fs::Metadata::is_file)
+                .map(|file| file.len());
+            let installed = copy.installed.filter(|_| length.is_some());
             CloudCopy {
                 collection,
                 name: copy.name,
-                installed: copy.installed.filter(|_| copy.path.is_file()),
+                changed: installed
+                    .as_ref()
+                    .is_some_and(|installed| length != Some(installed.bytes)),
+                installed,
                 path: copy.path,
                 download,
             }
@@ -542,7 +570,44 @@ impl CloudState {
                 ));
             }
         }
+        self.note(directory, collection, path, None, task)
+    }
+
+    /// Notes the download of a newer version, or nothing if the copy is the newest. The copy stays
+    /// until the new file is checked.
+    fn begin_update(
+        &self,
+        directory: &Path,
+        collection: &str,
+        copy: SavedCopy,
+        task: &PendingWrite,
+    ) -> io::Result<()> {
+        if !copy.path.is_file() {
+            return Err(io::Error::other(
+                "The downloaded database is no longer in its place.",
+            ));
+        }
+        let earlier = Some((copy.name, copy.installed));
+        self.note(directory, collection, copy.path, earlier, task)
+    }
+
+    fn note(
+        &self,
+        directory: &Path,
+        collection: &str,
+        path: PathBuf,
+        earlier: Option<(String, Option<CloudFile>)>,
+        task: &PendingWrite,
+    ) -> io::Result<()> {
         let Described { file, .. } = self.describe(collection, None).map_err(refused)?;
+        let (earlier, installed) = earlier.unzip();
+        let installed = installed.flatten();
+        if installed
+            .as_ref()
+            .is_some_and(|installed| installed.sha256 == file.sha256)
+        {
+            return Ok(());
+        }
         check_readable(file.format_version)?;
         check_room(room(folder(&path)?), file.bytes, file.bytes)?;
         let name = self.desk().session.as_ref().and_then(|session| {
@@ -553,9 +618,9 @@ impl CloudState {
             Some(listed.name.clone())
         });
         let copy = SavedCopy {
-            name: name.unwrap_or_else(|| collection.to_owned()),
+            name: name.or(earlier).unwrap_or_else(|| collection.to_owned()),
             path,
-            installed: None,
+            installed,
             download: Some(Download {
                 file,
                 paused: false,
@@ -582,18 +647,31 @@ impl CloudState {
         let begun = match destination {
             Some(path) => self.begin(directory, collection, path, task),
             None => edit(directory, |copies| {
-                if let Some(copy) = copies.get_mut(collection)
-                    && let Some(download) = &mut copy.download
-                {
+                let copy = copies.get_mut(collection)?;
+                if let Some(download) = &mut copy.download {
                     download.paused = false;
+                    return None;
                 }
+                Some(copy.clone())
+            })
+            .and_then(|finished| {
+                finished.map_or(Ok(()), |copy| {
+                    self.begin_update(directory, collection, copy, task)
+                })
             }),
         };
         let result = begun.map(|()| {
             // A pause needs no explanation. Any other reason to stop stays with the download, since
             // the page that asked may be closed.
-            let failure = match self.load(directory, collection, task) {
-                Ok(Some(copy)) => install(directory, collection, &copy, task)
+            let loaded = self.load(directory, collection, task).and_then(|copy| {
+                copy.map(|copy| {
+                    let earlier = self.untouched(collection, &copy, task)?;
+                    Ok((copy, earlier))
+                })
+                .transpose()
+            });
+            let failure = match loaded {
+                Ok(Some((copy, earlier))) => install(directory, collection, &copy, earlier, task)
                     .err()
                     .filter(|error| error.kind() != ErrorKind::Interrupted),
                 Ok(None) => None,
@@ -801,6 +879,29 @@ impl CloudState {
             && self.digest(collection, &mut File::open(path)?, task)? == file.sha256)
     }
 
+    /// The earlier copy, if it is still exactly the file that was downloaded. Only such a file may
+    /// be replaced, because any other holds games that exist nowhere else.
+    fn untouched(
+        &self,
+        collection: &str,
+        copy: &SavedCopy,
+        task: &PendingWrite,
+    ) -> io::Result<Option<(File, fs::Metadata)>> {
+        let Some(installed) = &copy.installed else {
+            return Ok(None);
+        };
+        let original = match fs::symlink_metadata(&copy.path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            original => original?,
+        };
+        if !original.is_file() || original.len() != installed.bytes {
+            return Ok(None);
+        }
+        let mut current = File::open(&copy.path)?;
+        let digest = self.digest(collection, &mut current, task)?;
+        Ok((digest == installed.sha256).then_some((current, original)))
+    }
+
     fn digest(&self, collection: &str, file: &mut File, task: &PendingWrite) -> io::Result<String> {
         file.seek(SeekFrom::Start(0))?;
         let mut digest = Sha256::new();
@@ -856,59 +957,107 @@ fn write_credit(text: &Path, notice: &str) -> io::Result<bool> {
                 written(&error, text)
             }),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            Ok(fs::read(text).is_ok_and(|found| found == notice.as_bytes()))
+            Ok(untouched_credit(text, notice))
         }
         Err(error) => Err(written(&error, text)),
     }
 }
 
-/// Gives a checked file its name and lists it in Files.
+/// Whether the credit beside a copy is still the one that the app wrote.
+fn untouched_credit(text: &Path, notice: &str) -> bool {
+    fs::read(text).is_ok_and(|found| found == notice.as_bytes())
+}
+
+/// Gives a checked file its name and lists it in Files. It takes the place of an untouched earlier
+/// copy and lies beside any other file.
 fn install(
     directory: &Path,
     collection: &str,
     copy: &SavedCopy,
+    earlier: Option<(File, fs::Metadata)>,
     task: &PendingWrite,
 ) -> io::Result<()> {
     let Some(Download { file, .. }) = &copy.download else {
         return Ok(());
     };
     let folder = folder(&copy.path)?;
-    let name = copy.path.file_stem().unwrap_or_default().to_string_lossy();
-    let card = CollectionCard::reference(copy.name.clone());
-    publish_listed(directory, Some(card), task, || {
-        // The player may have saved another file under this name since the start.
-        let mut path = copy.path.clone();
-        let mut number = 1;
-        loop {
-            let text = path.with_file_name(format!(
-                "{} (source and license).txt",
-                path.file_stem().unwrap_or_default().to_string_lossy()
-            ));
-            if !path.exists() && write_credit(&text, &file.notice)? {
-                match publish_new(&copy.part(), &path) {
-                    Err(error) if error.kind() == ErrorKind::AlreadyExists && path.exists() => {}
-                    Err(error) => return Err(written(&error, &path)),
-                    Ok(()) => break,
-                }
+    let mut finished = SavedCopy {
+        installed: Some(file.clone()),
+        download: None,
+        ..copy.clone()
+    };
+    // A copy that is replaced keeps the title and the tags that the player gave it.
+    let card = earlier
+        .is_none()
+        .then(|| CollectionCard::reference(copy.name.clone()));
+    publish_listed(directory, card, task, || {
+        if let Some((source, original)) = earlier {
+            publish_replacement(&copy.path, &copy.part(), &source, &original)
+                .map_err(|error| written(&error, &copy.path))?;
+            let text = copy.credit();
+            let notice = copy.installed.as_ref().map(|earlier| &earlier.notice);
+            if !text.exists() || notice.is_some_and(|notice| untouched_credit(&text, notice)) {
+                fs::write(&text, &file.notice).map_err(|error| written(&error, &text))?;
             }
-            number += 1;
-            path = folder.join(format!("{name} {number}.zobrist"));
+        } else {
+            let name = copy.path.file_stem().unwrap_or_default().to_string_lossy();
+            // The player may have saved another file under this name since the start.
+            let mut number = 1;
+            loop {
+                if !finished.path.exists() && write_credit(&finished.credit(), &file.notice)? {
+                    match publish_new(&copy.part(), &finished.path) {
+                        Err(error)
+                            if error.kind() == ErrorKind::AlreadyExists
+                                && finished.path.exists() => {}
+                        Err(error) => return Err(written(&error, &finished.path)),
+                        Ok(()) => break,
+                    }
+                }
+                number += 1;
+                finished.path = folder.join(format!("{name} {number}.zobrist"));
+            }
+            // Some drives give the name by a rename, and then the unfinished file is already gone.
+            let _removed = fs::remove_file(copy.part());
         }
-        // Some drives give the name by a rename, and then the unfinished file is already gone.
-        let _removed = fs::remove_file(copy.part());
+        let path = finished.path.clone();
         edit(directory, |copies| {
-            let installed = Some(file.clone());
-            copies.insert(
-                collection.to_owned(),
-                SavedCopy {
-                    name: copy.name.clone(),
-                    path: path.clone(),
-                    installed,
-                    download: None,
-                },
-            );
+            copies.insert(collection.to_owned(), finished);
         })?;
         Ok(path)
+    })
+}
+
+/// Deletes a finished copy with its credit. An unfinished update has to be cancelled first.
+fn remove(directory: &Path, collection: &str) -> io::Result<()> {
+    let gone = |path: &Path| match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(io::Error::other(format!(
+            "Could not delete {}. {error}",
+            path.display()
+        ))),
+        _ => Ok(()),
+    };
+    let Some(copy) = read(directory)?.remove(collection) else {
+        return Ok(());
+    };
+    delete_listed(directory, &copy.path, || {
+        edit(directory, |copies| {
+            // Decided under the lock, since a download can start or end at any moment.
+            if copies
+                .get(collection)
+                .is_some_and(|now| now.download.is_some() || now.path != copy.path)
+            {
+                return Err(io::Error::other(
+                    "This database is being downloaded. Cancel the download first.",
+                ));
+            }
+            gone(&copy.path)?;
+            copies.remove(collection);
+            let text = copy.credit();
+            match &copy.installed {
+                Some(file) if untouched_credit(&text, &file.notice) => gone(&text),
+                _ => Ok(()),
+            }
+        })?
     })
 }
 
@@ -946,6 +1095,10 @@ impl CloudCopyRequest {
                 })?;
                 games.stop_cloud_copy(&collection);
                 Ok(Response::PauseCloudCopy { copies: copies()? })
+            }
+            Self::RemoveCloudCopy { collection } => {
+                remove(directory, &collection)?;
+                Ok(Response::RemoveCloudCopy { copies: copies()? })
             }
             Self::CancelCloudCopy { collection } => {
                 games.stop_cloud_copy(&collection);

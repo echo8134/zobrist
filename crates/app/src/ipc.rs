@@ -692,6 +692,11 @@ pub enum Response {
         /// All copies afterwards.
         copies: Vec<CloudCopy>,
     },
+    /// The copies without the deleted one.
+    RemoveCloudCopy {
+        /// All copies afterwards.
+        copies: Vec<CloudCopy>,
+    },
     /// Public games added to the chosen PGN.
     DownloadLichessGames {
         /// Number published, including zero for an empty export.

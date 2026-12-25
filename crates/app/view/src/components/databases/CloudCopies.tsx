@@ -91,7 +91,11 @@ async function download(
     clearInterval(timer);
     keep({ copies });
     const copy = copies.find((copy) => copy.collection === collection);
-    if (copy?.installed && !copy.download) databaseCreated(app);
+    if (copy?.installed && !copy.download) {
+      databaseCreated(app);
+      // An open list of the replaced file reads the new one.
+      app.tell("databaseWritten", { path: copy.path });
+    }
   } catch (error) {
     report(collection, error);
   } finally {
@@ -141,6 +145,19 @@ function askForOffers() {
     .finally(() => keep({ asking: false }));
 }
 
+async function remove({ collection, path }: CloudCopy, app: PageApp) {
+  report(collection);
+  try {
+    keep({
+      copies: (await ask({ type: "RemoveCloudCopy", collection })).copies,
+    });
+    app.closeDocument(path);
+    databaseCreated(app);
+  } catch (error) {
+    report(collection, error);
+  }
+}
+
 /** The first look at Files goes on with a download that the end of the app cut off. */
 export async function resumeDownload(app: PageApp) {
   if (resumed) return;
@@ -156,8 +173,9 @@ function size(bytes: number) {
     : `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
+/** An update also checks the earlier copy, which can be the longer one. */
 const percent = ({ received, file }: CloudCopyDownload) =>
-  `${Math.floor((received / file.bytes) * 100)}%`;
+  `${Math.min(100, Math.floor((received / file.bytes) * 100))}%`;
 
 function describe({ games, bytes, date }: CloudFile) {
   const day = new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", {
@@ -165,6 +183,106 @@ function describe({ games, bytes, date }: CloudFile) {
     timeZone: "UTC",
   });
   return `${games.toLocaleString("en")} games · ${size(bytes)} · ${day}`;
+}
+
+/** A finished copy with its newer version, if there is one. */
+function Finished({
+  copy,
+  installed,
+  newer,
+  app,
+  busy,
+  showFolder,
+}: {
+  copy: CloudCopy;
+  installed: CloudFile;
+  newer: CloudOffer | undefined;
+  app: PageApp;
+  busy: boolean;
+  showFolder: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const { collection, name, path, changed } = copy;
+  return (
+    <>
+      <button type="button" className={button} onClick={showFolder}>
+        Show in folder
+      </button>
+      <button
+        type="button"
+        className="actionButton mainButton"
+        onClick={() =>
+          openDatabase({ path, title: name, background: false }, app)
+        }
+      >
+        Open database
+      </button>
+      <p>
+        Saved as <bdi>{path}</bdi>
+      </p>
+      {newer && (
+        <div className={actions}>
+          <span>
+            {newer.readable
+              ? `Newer version: ${describe(newer.file)}`
+              : "Update Zobrist to download the newer version."}
+          </span>
+          {newer.readable && (
+            <button
+              type="button"
+              className={button}
+              disabled={busy}
+              onClick={() => void download(collection, app)}
+            >
+              Update
+            </button>
+          )}
+        </div>
+      )}
+      {newer?.readable && changed && (
+        <p>
+          Your copy has changed since the download. It stays in Files, and the
+          newer version is saved beside it.
+        </p>
+      )}
+      <div className={actions}>
+        {asking ? (
+          <>
+            <span>
+              {changed
+                ? "Delete this copy with all changes made in it?"
+                : `Delete this copy and free ${size(installed.bytes)}?`}
+            </span>
+            <button
+              type="button"
+              className={button}
+              onClick={() => {
+                setAsking(false);
+                void remove(copy, app);
+              }}
+            >
+              Delete copy
+            </button>
+            <button
+              type="button"
+              className={button}
+              onClick={() => setAsking(false)}
+            >
+              Keep
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className={button}
+            onClick={() => setAsking(true)}
+          >
+            Remove from this computer…
+          </button>
+        )}
+      </div>
+    </>
+  );
 }
 
 function Progress({
@@ -264,6 +382,7 @@ export function CloudCopyList({
       if (!opened) failed();
     }, failed);
   };
+  const offered = offers?.type === "Offered" ? offers.offers : [];
   const rows = [
     ...copies.map((copy) => ({
       collection: copy.collection,
@@ -272,7 +391,7 @@ export function CloudCopyList({
       copy,
       offer: undefined,
     })),
-    ...(offers?.type === "Offered" ? offers.offers : [])
+    ...offered
       .filter(
         ({ collection }) =>
           !copies.some((copy) => copy.collection === collection),
@@ -328,36 +447,27 @@ export function CloudCopyList({
               resume={active ? undefined : () => void download(collection, app)}
             />
           )}
+          {copy?.installed && copy.download && (
+            <p>Your earlier copy stays usable until the new one is checked.</p>
+          )}
           {copy?.installed && !copy.download && (
-            <>
-              <button
-                type="button"
-                className={button}
-                onClick={() => {
-                  setFailure(undefined);
-                  void ask({ type: "RevealDatabase", path: copy.path }).catch(
-                    (cause: unknown) => setFailure(errorText(cause)),
-                  );
-                }}
-              >
-                Show in folder
-              </button>
-              <button
-                type="button"
-                className="actionButton mainButton"
-                onClick={() =>
-                  openDatabase(
-                    { path: copy.path, title: name, background: false },
-                    app,
-                  )
-                }
-              >
-                Open database
-              </button>
-              <p>
-                Saved as <bdi>{copy.path}</bdi>
-              </p>
-            </>
+            <Finished
+              copy={copy}
+              installed={copy.installed}
+              newer={offered.find(
+                (offer) =>
+                  offer.collection === collection &&
+                  offer.file.sha256 !== copy.installed?.sha256,
+              )}
+              app={app}
+              busy={!!active}
+              showFolder={() => {
+                setFailure(undefined);
+                void ask({ type: "RevealDatabase", path: copy.path }).catch(
+                  (cause: unknown) => setFailure(errorText(cause)),
+                );
+              }}
+            />
           )}
           {errors[collection] && (
             <p role="alert" className={refusal}>

@@ -23,15 +23,15 @@ import { choose, tile } from "./tiles";
 const notice =
   "Synthetic Archive by Ada\nhttps://lumbrasgigabase.com/\nLicense: CC BY-NC 4.0, https://creativecommons.org/licenses/by-nc/4.0/";
 
-function database(work: string) {
+function database(work: string, count = 400) {
   const source = join(work, "archive.pgn");
   const games = Array.from(
-    { length: 400 },
+    { length: count },
     (_, index) =>
       `[Event "Synthetic Open ${index}"]\n[White "Player ${index}"]\n[Black "Ben"]\n[Result "1-0"]\n\n1. ${index % 4 ? "e4 e5" : "d4 d5"} {Note ${index} is long enough to fill the file} 1-0\n`,
   );
   writeFileSync(source, games.join("\n"));
-  const path = join(work, "server.zobrist");
+  const path = join(work, `server-${count}.zobrist`);
   const { status, stderr } = spawnSync(
     fileURLToPath(new URL("../../../../target/debug/zobrist", import.meta.url)),
     ["database", "create", source, path],
@@ -42,8 +42,10 @@ function database(work: string) {
 }
 
 /** Zobrist Cloud and the host of its files. A download stops at `limit` until it is raised. */
-async function offerDownload(bytes: Buffer, limit: number) {
-  const digest = createHash("sha256").update(bytes).digest("hex");
+async function offerDownload(first: Buffer, limit: number) {
+  let bytes = first;
+  let games = 400;
+  let date = "2026-12-01";
   const starts: number[] = [];
   const held = new Set<() => void>();
   let allowed = limit;
@@ -85,11 +87,11 @@ async function offerDownload(bytes: Buffer, limit: number) {
     else if (url.startsWith("/api/collections/archive/download"))
       response.end(
         JSON.stringify({
-          sha256: digest,
-          date: "2026-12-01",
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          date,
           bytes: bytes.length,
           formatVersion: 3,
-          games: 400,
+          games,
           notice,
           url: `${origin}/file`,
           expiresAt: 0,
@@ -105,6 +107,12 @@ async function offerDownload(bytes: Buffer, limit: number) {
   return {
     origin,
     starts,
+    publish(newer: Buffer, count: number, day: string) {
+      bytes = newer;
+      games = count;
+      date = day;
+      allowed = newer.length;
+    },
     allow(limit: number) {
       allowed = limit;
       for (const more of held) more();
@@ -211,6 +219,52 @@ describe("a cloud database on this computer", () => {
       await expect(found.$("aria/Games after e5")).toHaveText("300");
     });
   }).timeout(120_000);
+
+  it("replaces the copy with a newer version and removes it after a question", async () => {
+    const newer = database(work, 440);
+    const cloud = await offerDownload(database(work), Number.MAX_SAFE_INTEGER);
+    const path = join(work, "Complete.zobrist");
+    const lists = (app: WebdriverIO.Browser) =>
+      app.$(`main:not([hidden]) section[aria-label="Reference"]`);
+    try {
+      await withCloudApp(work, cloud.origin, async (app) => {
+        await showDownloads(app);
+        await answerNextPicker("PickNewDatabasePath", path, app);
+        await entry(app).$("button=Choose place…").click();
+        await entry(app).$("button=Open database").click();
+        await expect(documentTab(app, path)).toBeDisplayed();
+
+        cloud.publish(newer, 440, "2027-01-05");
+        await showDownloads(app);
+        await entry(app).$("button=Update").click();
+        await expect(entry(app).$("small")).toHaveText(
+          /^440 games · .* · 5 January 2027$/,
+        );
+        await expect(entry(app).$("button=Update")).not.toExist();
+        expect(readFileSync(path).equals(newer)).toBe(true);
+        await entry(app).$("button=Open database").click();
+        await expect(
+          app.$("main:not([hidden])").$("span*=440 games"),
+        ).toBeDisplayed();
+
+        await showDownloads(app);
+        await entry(app).$("button=Remove from this computer…").click();
+        await entry(app).$("button=Keep").click();
+        expect(existsSync(path)).toBe(true);
+        await entry(app).$("button=Remove from this computer…").click();
+        await entry(app).$("button=Delete copy").click();
+        await expect(entry(app).$("button=Download")).toBeEnabled();
+        await expect(documentTab(app, path)).not.toExist();
+        expect(
+          readdirSync(work).filter((name) => /^Complete/.test(name)),
+        ).toEqual([]);
+        await showFiles(app);
+        await expect(lists(app)).not.toExist();
+      });
+    } finally {
+      cloud.close();
+    }
+  }).timeout(90_000);
 
   it("deletes the unfinished file only after a question", async () => {
     const bytes = database(work);

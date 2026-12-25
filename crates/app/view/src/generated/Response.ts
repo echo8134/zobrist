@@ -383,6 +383,10 @@ copies: Array<CloudCopy>, } | { "type": "CancelCloudCopy",
 /**
  * All copies afterwards.
  */
+copies: Array<CloudCopy>, } | { "type": "RemoveCloudCopy", 
+/**
+ * All copies afterwards.
+ */
 copies: Array<CloudCopy>, } | { "type": "DownloadLichessGames", 
 /**
  * Number published, including zero for an empty export.

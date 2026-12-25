@@ -9,4 +9,9 @@ export type CloudCopy = { collection: string, name: string, path: string,
 /**
  * The finished copy, if its file is still in its place.
  */
-installed: CloudFile | null, download: CloudCopyDownload | null, };
+installed: CloudFile | null, 
+/**
+ * Whether the finished copy has another length than the downloaded file, as after a saved
+ * game. An update compares the content.
+ */
+changed: boolean, download: CloudCopyDownload | null, };

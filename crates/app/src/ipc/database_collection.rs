@@ -25,7 +25,7 @@ pub use puzzles::{Puzzle, PuzzleAnswer, PuzzleQuery, PuzzleQuestion, PuzzleResul
 #[cfg(target_os = "android")]
 pub(super) use selection::write_pgn;
 pub use selection::{PgnReceiver, SelectionAction};
-pub(super) use selection::{check_new_collection, chosen, publish_listed};
+pub(super) use selection::{check_new_collection, chosen, delete_listed, publish_listed};
 pub use training::{
     ColorChoice, NewPositions, Training, TrainingAnswer, TrainingMove, TrainingQuery, TrainingStep,
 };

@@ -19,4 +19,8 @@ collection: string, } | { "type": "CancelCloudCopy",
 /**
  * The collection.
  */
+collection: string, } | { "type": "RemoveCloudCopy", 
+/**
+ * The collection.
+ */
 collection: string, };

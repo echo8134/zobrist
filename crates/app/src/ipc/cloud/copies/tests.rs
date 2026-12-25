@@ -295,7 +295,7 @@ fn a_download_lists_the_checked_file_with_its_credit() {
         app.start().unwrap(),
         json!({
             "collection": "archive", "name": "Synthetic Archive", "path": host.path(),
-            "installed": file, "download": null
+            "installed": file, "changed": false, "download": null
         })
     );
     assert_eq!(fs::read(host.path()).unwrap(), bytes);
@@ -653,4 +653,173 @@ fn a_text_of_the_player_beside_the_file_stays() {
     assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(fs::read_to_string(text("Archive")).unwrap(), "mine");
     assert_eq!(fs::read_to_string(text("Archive 2")).unwrap(), NOTICE);
+}
+
+impl Host {
+    /// Zobrist Cloud has a newer version. It describes the earlier one as well.
+    fn publish(&self, file: Offered) {
+        self.offered.lock().unwrap().insert(0, file);
+    }
+
+    /// The paths in Files with the titles of their cards.
+    fn listed(&self) -> Vec<(PathBuf, String)> {
+        let read = |name: &str| -> Value {
+            serde_json::from_slice(&fs::read(self.profile.path().join(name)).unwrap()).unwrap()
+        };
+        let cards = read("library.json");
+        let paths: Vec<PathBuf> = serde_json::from_value(read("databases.json")).unwrap();
+        paths
+            .into_iter()
+            .map(|path| {
+                let title = &cards[path.to_str().unwrap()]["title"];
+                let title = title.as_str().unwrap_or("no card").to_owned();
+                (path, title)
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn an_update_replaces_the_copy_only_once_the_new_file_is_checked() {
+    let (first, second) = (database("First"), database("Second"));
+    let host = Host::serve(vec![Offered::new(first.clone(), "2026-12-01")], &[]);
+    let app = host.app();
+    app.ask(json!({"type": "OfferCloudCopies"})).unwrap();
+    app.start().unwrap();
+    // The newest copy has nothing to load.
+    assert_eq!(app.go_on()["download"], Value::Null);
+    assert_eq!(host.starts(), [0]);
+
+    let library = host.profile.path().join("library.json");
+    let named = fs::read_to_string(&library).unwrap();
+    fs::write(&library, named.replace("Synthetic Archive", "My archive")).unwrap();
+    host.publish(Offered::new(second.clone(), "2027-01-05"));
+    host.acts.lock().unwrap().push(Act::Hold(9000));
+    let app = host.app();
+    thread::scope(|scope| {
+        let update = scope.spawn(|| app.go_on());
+        app.wait_for("Loading", 9000);
+        assert_eq!(app.list()[0]["name"], "Synthetic Archive");
+        assert_eq!(app.list()[0]["installed"]["date"], "2026-12-01");
+        assert_eq!(app.list()[0]["download"]["file"]["date"], "2027-01-05");
+        assert_eq!(fs::read(host.path()).unwrap(), first);
+        host.hang_up();
+        let copy = update.join().unwrap();
+        assert_eq!(copy["installed"]["date"], "2027-01-05");
+        assert_eq!(copy["changed"], false);
+        assert_eq!(copy["download"], Value::Null);
+    });
+    assert_eq!(fs::read(host.path()).unwrap(), second);
+    assert!(!host.part().exists());
+    assert_eq!(host.listed(), [(host.path(), "My archive".to_owned())]);
+}
+
+#[test]
+fn an_update_never_replaces_games_of_the_player() {
+    let (first, second) = (database("First"), database("Second"));
+    let mut longer = first.clone();
+    longer.extend(b"a saved game");
+    // The same length alone does not prove that the file is the downloaded one.
+    let mut other = first.clone();
+    other[9000] ^= 1;
+    for (mine, changed) in [(longer, true), (other, false)] {
+        let host = Host::serve(vec![Offered::new(first.clone(), "2026-12-01")], &[]);
+        let app = host.app();
+        app.ask(json!({"type": "OfferCloudCopies"})).unwrap();
+        app.start().unwrap();
+        fs::write(host.path(), &mine).unwrap();
+        assert_eq!(app.list()[0]["changed"], changed);
+        host.publish(Offered::new(second.clone(), "2027-01-05"));
+        let copy = app.go_on();
+        let beside = host.profile.path().join("Archive 2.zobrist");
+        assert_eq!(copy["path"], json!(beside));
+        assert_eq!(copy["changed"], false);
+        assert_eq!(fs::read(host.path()).unwrap(), mine);
+        assert_eq!(fs::read(&beside).unwrap(), second);
+        let title = "Synthetic Archive".to_owned();
+        assert_eq!(
+            host.listed(),
+            [(beside, title.clone()), (host.path(), title)]
+        );
+    }
+}
+
+#[test]
+fn a_removed_copy_leaves_neither_its_file_nor_an_entry_in_files() {
+    let host = Host::serve(vec![Offered::new(database("First"), "2026-12-01")], &[]);
+    let app = host.app();
+    app.ask(json!({"type": "OfferCloudCopies"})).unwrap();
+    app.start().unwrap();
+    let text = host.profile.path().join("Archive (source and license).txt");
+    assert!(text.exists());
+    let remove = || app.ask(json!({"type": "RemoveCloudCopy", "collection": "archive"}));
+
+    host.publish(Offered::new(database("Second"), "2027-01-05"));
+    host.acts.lock().unwrap().push(Act::Hold(9000));
+    thread::scope(|scope| {
+        let update = scope.spawn(|| app.go_on());
+        app.wait_for("Loading", 9000);
+        assert_eq!(
+            remove().unwrap_err().to_string(),
+            "This database is being downloaded. Cancel the download first."
+        );
+        app.ask(json!({"type": "PauseCloudCopy", "collection": "archive"}))
+            .unwrap();
+        host.hang_up();
+        update.join().unwrap();
+    });
+    app.ask(json!({"type": "CancelCloudCopy", "collection": "archive"}))
+        .unwrap();
+    // A cancelled update leaves the earlier copy.
+    assert_eq!(app.list()[0]["installed"]["date"], "2026-12-01");
+    assert!(host.path().exists() && !host.part().exists());
+
+    assert_eq!(remove().unwrap()["copies"], json!([]));
+    assert!(!host.path().exists());
+    assert!(!text.exists());
+    assert_eq!(host.listed(), []);
+    let cards = fs::read_to_string(host.profile.path().join("library.json")).unwrap();
+    assert!(!cards.contains("Synthetic Archive"));
+    assert_eq!(remove().unwrap()["copies"], json!([]));
+}
+
+#[test]
+fn an_update_that_could_not_be_noted_is_not_loaded_again() {
+    let (first, second) = (database("First"), database("Second"));
+    let host = Host::serve(vec![Offered::new(first.clone(), "2026-12-01")], &[]);
+    let app = host.app();
+    app.start().unwrap();
+    host.publish(Offered::new(second.clone(), "2027-01-05"));
+    let list = lock_collection(host.profile.path(), "databases.lock").unwrap();
+    let lock = host.profile.path().join("cloud-copies.lock");
+    thread::scope(|scope| {
+        let update = scope.spawn(|| app.go_on());
+        // The last check is that of the earlier copy.
+        app.wait_for("Checking", first.len());
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+        drop(list);
+        assert!(update.join().unwrap()["download"]["message"].is_string());
+    });
+    fs::remove_dir(&lock).unwrap();
+    let copy = app.go_on();
+    assert_eq!(copy["installed"]["date"], "2027-01-05");
+    assert_eq!(copy["path"], json!(host.path()));
+    assert_eq!(fs::read(host.path()).unwrap(), second);
+    assert_eq!(host.starts(), [0, 0]);
+}
+
+#[test]
+fn a_credit_that_the_player_changed_stays() {
+    let host = Host::serve(vec![Offered::new(database("First"), "2026-12-01")], &[]);
+    let app = host.app();
+    app.start().unwrap();
+    let text = host.profile.path().join("Archive (source and license).txt");
+    fs::write(&text, "mine").unwrap();
+    host.publish(Offered::new(database("Second"), "2027-01-05"));
+    assert_eq!(app.go_on()["path"], json!(host.path()));
+    app.ask(json!({"type": "RemoveCloudCopy", "collection": "archive"}))
+        .unwrap();
+    assert!(!host.path().exists());
+    assert_eq!(fs::read_to_string(text).unwrap(), "mine");
 }

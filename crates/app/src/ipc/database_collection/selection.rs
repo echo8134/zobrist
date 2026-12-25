@@ -15,7 +15,9 @@ use zobrist_store::{DatabaseWriter, PendingWrite, read_listed_pgn_games};
 use crate::ipc::{DatabaseGame, pgn_text};
 
 use super::library::{self, CollectionCard};
-use super::{CatalogEdit, Response, RunningWrite, database_error, file_name, open_database};
+use super::{
+    CatalogEdit, Response, RunningWrite, database_error, file_name, open_database, open_files,
+};
 
 /// What to do with the selected games. A destination must be a new file.
 #[derive(Deserialize, TS)]
@@ -262,6 +264,24 @@ pub(in crate::ipc) fn publish_listed(
                 ),
             )
         })?;
+    Ok(())
+}
+
+/// Runs the step that deletes a collection, and takes it and its card out of Files.
+pub(in crate::ipc) fn delete_listed(
+    directory: &Path,
+    path: &Path,
+    delete: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let list = directory.join("databases.json");
+    let catalog = CatalogEdit::open(directory, &list)?;
+    let mut cards = library::read(directory)?;
+    open_files::forget(path);
+    delete()?;
+    if cards.remove(path).is_some() {
+        library::publish(directory, &cards)?;
+    }
+    catalog.update(|paths| paths.remove(path))?;
     Ok(())
 }
 

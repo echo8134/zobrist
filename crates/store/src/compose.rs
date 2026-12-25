@@ -614,7 +614,9 @@ enum Target {
     New(Box<DatabaseWriter>),
 }
 
-fn publish_replacement(
+/// Puts a finished file in the place of a collection, unless that one is no longer the file that
+/// was opened as `source` with the metadata `original`.
+pub fn publish_replacement(
     path: &Path,
     prepared: &Path,
     source: &File,
