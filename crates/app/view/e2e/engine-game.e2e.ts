@@ -77,6 +77,12 @@ describe("a game against the engine", () => {
           await expect(dialog()).toBeDisplayed();
         };
 
+        const start = async () => {
+          // The button waits for the strengths of the engine, and a click before that is lost.
+          await expect(dialog().$("button=Start game")).toBeEnabled();
+          await dialog().$("button=Start game").click();
+        };
+
         await app.$("header").$("aria/New board").click();
         await begin();
         await expect(
@@ -90,7 +96,7 @@ describe("a game against the engine", () => {
         await begin();
         await expect(dialog().$("option=Elo 1600")).toBeExisting();
         await choose("Strength", "1400");
-        await dialog().$("button=Start game").click();
+        await start();
         await expect(dialog()).not.toExist();
         await expect(news()).toHaveText("Your move.");
         await expect(button("Take back")).toBeDisabled();
@@ -130,7 +136,7 @@ describe("a game against the engine", () => {
         // From this position the player takes the other side, on a board of its own.
         await begin();
         await choose("You play", "black");
-        await dialog().$("button=Start game").click();
+        await start();
         await expect(boardTabs()).toBeElementsArrayOfSize(2);
         await expectMove(app, "e4");
         await expect(news()).toHaveText("Your move.");
