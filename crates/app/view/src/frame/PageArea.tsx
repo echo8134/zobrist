@@ -486,12 +486,14 @@ function Start({
       ) : (
         empty
       )}
-      <Today>
-        {pages.map(
-          ({ component: { name, today: Line }, app }) =>
-            Line && <Line key={name} app={app} active={active} />,
-        )}
-      </Today>
+      {pages.some(({ component }) => component.today) && (
+        <Today>
+          {pages.map(
+            ({ component: { name, today: Line }, app }) =>
+              Line && <Line key={name} app={app} active={active} />,
+          )}
+        </Today>
+      )}
     </div>
   );
 }
