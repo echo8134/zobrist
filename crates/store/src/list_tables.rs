@@ -416,8 +416,8 @@ impl IndexPiece {
                     }
                     let group = job * GROUPS + index;
                     let length = GROUP_GAMES.min(games - group * GROUP_GAMES) * N;
-                    let bytes =
-                        self.bytes(offset + (group * (GROUP_GAMES * N + 4)) as u64, length + 4)?;
+                    let place = (group * (GROUP_GAMES * N + 4)) as u64;
+                    let bytes = self.bytes(offset.saturating_add(place), length + 4)?;
                     let (rows, _) = unseal(&bytes)?.as_chunks();
                     for (word, rows) in words.iter_mut().zip(rows.chunks(64)) {
                         *word &= rows

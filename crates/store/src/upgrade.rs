@@ -2,8 +2,8 @@
 //!
 //! # File format, version 2
 //!
-//! Zobrist wrote these files in versions 0.4.0 and 0.5.0. Only their indexes differ from the current format.
-//! They have no ratings, codes, texts and orders, and their footer does not name these.
+//! Zobrist wrote these files from version 0.4.0 on. Only their indexes differ from the current
+//! format. They have no ratings, codes, texts and orders, and their footer does not name these.
 //!
 //! # File format, version 1
 //!
